@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { expectedReleaseAssets, expectedTrackAssets, releaseDraftProblems, releaseProblems, trackDraftProblems, type ReleaseView } from '../src/core/release-check.js';
+import { expectedReleaseAssets, expectedTrackAssets, RELEASE_PLATFORMS, releaseDraftProblems, releaseProblems, trackDraftProblems, type ReleaseView } from '../src/core/release-check.js';
 
 /**
  * NO RELEASE IS PUBLIC WITHOUT ITS NOTES (the owner, 2026-10-22, on beta.38's update window saying "No release notes were
@@ -276,6 +276,50 @@ describe('the release workflow publishes each TRACK as its own draft', () => {
         // Its own track's files, by the stem <track>-<build>-: never a glob over every package.
         expect(s).toMatch(/"\$\{track\}-\$\{build\}-/);
         expect(s).not.toMatch(/gh release upload[^\n]*packages\/\*/);
+    });
+
+    /**
+     * Round tracks-v2026.11.28-1 (run 46193911029): tracks-windows uploaded its packages together with
+     * release/signature-evidence/track-signatures.json in ONE artifact. upload-artifact roots a multi-path artifact at the
+     * paths' least common ancestor — "The least common ancestor is D:\a\genie\genie\release" — so the Windows files landed
+     * in tracks-sign at packages/tracks/packages/*, where `packages/<track>-<build>-*` never looks. Linux was signed and
+     * uploaded, Windows silently was not, and only tracks-verify noticed. The packages artifacts are rooted at
+     * release/tracks/packages, and tracks-sign refuses before it signs when any planned platform is not where it looks.
+     */
+    it('every package artifact tracks-sign reads is rooted at release/tracks/packages, so its files land flat in packages/', () => {
+        for (const id of ['tracks-linux', 'tracks-windows']) {
+            const j = job(id);
+            const uploads = [...j.matchAll(/uses: actions\/upload-artifact@v4\n\s+with:\n\s+name: (\S+)\n\s+path: \|\n((?: {12}\S[^\n]*\n)+)/g)];
+            const mine = uploads.filter((u) => u[1] === id);
+            expect(mine, id).toHaveLength(1);
+            const paths = mine[0]![2]!.trim().split('\n').map((p) => p.trim());
+            expect(paths.length, id).toBeGreaterThan(0);
+            // One directory for every path: a second directory moves the artifact's root up and the files out of reach.
+            for (const p of paths) expect(p, `${id}: ${p}`).toMatch(/^release\/tracks\/packages\/[^/]+$/);
+        }
+    });
+
+    it('the Windows signature evidence is its own artifact, which tracks-sign does not download among the packages', () => {
+        const w = job('tracks-windows');
+        const evidence = w.match(/name: (\S+)\n\s+path: release\/signature-evidence\/track-signatures\.json\n/);
+        expect(evidence).not.toBeNull();
+        expect(evidence![1]!.startsWith('tracks-')).toBe(false);
+        // tracks-sign takes only the round's tracks-* artifacts (linux, windows, plan), merged into packages/.
+        expect(job('tracks-sign')).toMatch(/actions\/download-artifact@v4\n\s+with:\n\s+pattern: tracks-\*\n\s+path: packages\n\s+merge-multiple: true\n/);
+    });
+
+    it('tracks-sign refuses, before it signs anything, when a planned track is missing any platform\'s package or manifest', () => {
+        const s = job('tracks-sign');
+        // The platforms it checks are exactly the ones tracks-verify will require (release-check's RELEASE_PLATFORMS).
+        const want = RELEASE_PLATFORMS.map((p) => `${p.platform}-${p.arch}:${p.archive}`).sort();
+        const checked = s.match(/for pa in ([^;\n]+); do/)?.[1]?.trim().split(/\s+/).sort();
+        expect(checked).toEqual(want);
+        const refuse = at(s, /::error::[^\n]*is missing[^\n]*nothing was signed or uploaded/);
+        const sign = at(s, /node scripts\/sign-manifest\.mjs/);
+        expect(refuse).toBeGreaterThan(-1);
+        expect(sign).toBeGreaterThan(refuse);
+        // The old per-track glob signed whatever happened to match and said nothing about what did not.
+        expect(s).not.toMatch(/for m in packages\/[^\n]*\*\.manifest\.json/);
     });
 
     it('tracks-verify writes each track\'s notes, then checks its draft by release-check, after the upload', () => {
