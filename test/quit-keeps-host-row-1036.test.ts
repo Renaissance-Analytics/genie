@@ -119,34 +119,25 @@ describe('scripts/quit-keeps-host-cdp.mjs runs as a CI row', () => {
     });
 
     it('L5: the tray (the launcher\u2019s) and its question are photographed; Escape cancels and nothing stops', () => {
-        expect(script).toMatch(/shot\(`tray-menu-\$\{WIN \? 'windows' : 'linux'\}\.png`\)/);
+        // The tray menu is photographed on Windows only (the probe shows it at the icon); on Linux the tray panel replaced
+        // it, and launcher-install proves the panel.
+        expect(script).toMatch(/shot\('tray-menu-windows\.png'\)/);
         expect(script).toMatch(/shot\(`quit-prompt-\$\{WIN \? 'windows' : 'linux'\}\.png`\)/);
         expect(script).toMatch(/'25t\. Cancel stopped NOTHING: the launcher, the host and the providers all alive'/);
     });
 
-    it('a Linux tray menu the row opened is closed by a click outside it, reached by ydotool alone, and shown to be gone before the question\'s Escape (gates 1128-113206-1315d5, 1128-125327-bdfbd1)', () => {
-        // A GTK menu on Waybar's bar never has the keyboard, so no Escape closes it; a click outside does. The cursor gets
-        // there by ydotool's small corrected steps (large ones overshot; Hyprland's dispatch is refused by its Lua config).
-        const close = script.slice(script.indexOf('function closeLinuxTrayMenu('), script.indexOf('function activeWindow('));
-        const move = script.slice(script.indexOf('function ydotoolMoveTo('), script.indexOf('let menuBefore'));
-        expect(close).toMatch(/ydotoolMoveTo\(at\.x, at\.y\)/);
-        expect(close).toMatch(/ydotool\(\['click', '0xC0'\]\)/);
-        expect(close).toMatch(/menuPixelsStill\(open, screenPixels\(\)\)/);
-        expect(move).toMatch(/ydotool\(\['mousemove', '-x', String\(Math\.max\(-120, Math\.min\(120, dx\)\)\), '-y', String\(Math\.max\(-120, Math\.min\(120, dy\)\)\)\]\)/);
-        expect(move).toMatch(/const c = cursorAt\(\);/);
-        for (const part of [close, move]) {
-            expect(part).not.toMatch(/dispatch|hl\.|eval|moveCursor\(/);
+    it('on Linux the row never opens the native right-click tray menu, so nothing is left open to take the question\'s Escape (gates 1128-113206-1315d5, 1128-125327-bdfbd1, 1128-135504-8137cf)', () => {
+        // What a person sees on Linux is the tray panel (a left click), which launcher-install proves; Waybar's own menu
+        // (a right click) could not be closed reliably from a row: no keyboard, a pointer that overshot, dispatches refused.
+        for (const gone of ['openLinuxTrayMenu', 'closeLinuxTrayMenu', 'ydotoolMoveTo', 'menuPixelsStill', "ydotool(['click', '0xC1'])", "'17c."]) {
+            expect(script).not.toContain(gone);
         }
-        // The screen is read just before the right-click, so what the menu drew can be told from what was there.
-        const open = script.slice(script.indexOf('function openLinuxTrayMenu('), script.indexOf('function ydotoolMoveTo('));
-        expect(open.indexOf('menuBefore = screenPixels();')).toBeGreaterThan(-1);
-        expect(open.indexOf('menuBefore = screenPixels();')).toBeLessThan(open.indexOf("ydotool(['click', '0xC1'])"));
-        // Closed is a CHECK, before the question at 25s is answered with Escape: a menu left open fails the row there.
-        const gate = script.indexOf("'17c. the tray menu this row opened is closed again (its pixels are gone from the screen)'");
-        expect(gate).toBeGreaterThan(-1);
-        expect(gate).toBeLessThan(script.indexOf("step('25q'"));
-        expect(script).toMatch(/check\(gone\.closed, '17c\./);
-        // Where the question's Escape goes is said before it is pressed.
+        const step17 = script.slice(script.indexOf("'17m. the TRAY"), script.indexOf("step('18'"));
+        expect(step17).toMatch(/if \(WIN\) \{/);
+        expect(step17).not.toMatch(/linuxMenu/);
+        // The question is still answered with Escape, and Cancel still stops nothing.
+        expect(script).toMatch(/'25s\. Escape CANCELLED it \(the launcher said so\)'/);
+        expect(script).toMatch(/'25t\. Cancel stopped NOTHING: the launcher, the host and the providers all alive'/);
         expect(script).toMatch(/the keyboard goes to: \$\{JSON\.stringify\(activeWindow\(\)\)\}/);
     });
 
