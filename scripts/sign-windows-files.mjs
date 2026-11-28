@@ -46,7 +46,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     if (process.platform !== 'win32' || files.length === 0) { console.error('usage (Windows): sign-windows-files.mjs <file.exe|file.dll>...'); process.exit(2); }
     try {
         const o = signOptionsOf(readFileSync(new URL('../electron-builder.yml', import.meta.url), 'utf8'));
-        const ps = (cmd) => spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], { stdio: 'inherit' }).status;
+        // Windows PowerShell 5.1 with its own module path: started from a pwsh 7 step it inherited pwsh's PSModulePath and
+        // could not autoload PowerShellGet (round tracks-v2026.11.28-1: Install-Module was CommandNotFound).
+        const psEnv = { ...process.env };
+        delete psEnv.PSModulePath;
+        const ps = (cmd) => spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], { stdio: 'inherit', env: psEnv }).status;
         // NuGet may be there already (it is on GitHub's runners); the module install is what must work.
         ps('Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser');
         if (ps('Install-Module -Name TrustedSigning -MinimumVersion 0.5.0 -Force -Repository PSGallery -Scope CurrentUser') !== 0) throw new Error('the TrustedSigning module could not be installed');
