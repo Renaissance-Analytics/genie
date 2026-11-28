@@ -468,13 +468,20 @@ jobs:
       - name: verify every Windows signature in the packages
         shell: pwsh
         run: ./scripts/verify-track-signatures.ps1
+      # The packages alone, so the artifact is rooted at release/tracks/packages and lands flat in tracks-sign's packages/.
+      # A second directory in this list moves the root to their common ancestor (release/), and tracks-sign then finds no
+      # Windows file (round tracks-v2026.11.28-1). The evidence goes as its own artifact, which tracks-sign never downloads.
       - uses: actions/upload-artifact@v4
         with:
           name: tracks-windows
           path: |
             release/tracks/packages/*.zip
             release/tracks/packages/*.manifest.json
-            release/signature-evidence/track-signatures.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signature-evidence-windows
+          path: release/signature-evidence/track-signatures.json
           if-no-files-found: error
 
   tracks-sign:
@@ -492,6 +499,7 @@ jobs:
           node-version: '22'
       - uses: actions/download-artifact@v4
         with:
+          pattern: tracks-*
           path: packages
           merge-multiple: true
       - name: sign and upload
@@ -516,10 +524,26 @@ jobs:
             echo "::error::GENIE_MANIFEST_PUBLIC_KEY is not the key built into the launcher (RELEASE_PUBLIC_KEY in native/launcher/src/keys.rs) — no launcher would trust what this job signs; nothing was signed or uploaded"
             exit 1
           fi
+          # Every planned track, every platform tracks-verify requires (release-check's RELEASE_PLATFORMS): its package and
+          # its manifest must be here before anything is signed. A missing one is a broken round, never a partial upload.
           files=()
+          missing=0
           for track in $tracks; do
-            for m in packages/"${track}-${build}-"*.manifest.json; do files+=("$m"); done
+            for pa in win32-x64:zip linux-x64:tar.zst; do
+              stem="packages/${track}-${build}-${pa%%:*}"
+              for f in "$stem.${pa#*:}" "$stem.manifest.json"; do
+                if [ ! -f "$f" ]; then
+                  echo "::error::$f is missing — the round's ${pa%%:*} artifact did not land in packages/; nothing was signed or uploaded"
+                  missing=1
+                fi
+              done
+              files+=("$stem.manifest.json")
+            done
           done
+          if [ "$missing" != 0 ]; then
+            find packages -type f | sort
+            exit 1
+          fi
           node scripts/sign-manifest.mjs "${files[@]}"
           for track in $tracks; do
             tag="${track}-v${build}"
