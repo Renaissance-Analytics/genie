@@ -153,204 +153,6 @@ function pressKey(key) {
     if (WIN) spawnSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${key === 'Escape' ? '{ESC}' : key}')`], { timeout: SYNC_MS, windowsHide: true });
     else spawnSync('wtype', ['-k', key], { timeout: SYNC_MS });
 }
-/**
- * THE LINUX TRAY'S MENU, OPENED AS A PERSON OPENS IT (best effort, for the screenshot): Waybar draws a StatusNotifierItem's
- * menu, and only a pointer opens it. The icon is found as the bar's pixels that changed when the launcher put it up
- * (grim -t ppm, before and after); Hyprland puts the cursor on it (its own dispatch, checked with `hyprctl cursorpos`), and
- * ydotool presses the right button. Each step says whether it worked; the row does not fail on it.
- */
-function screenPixels() {
-    const r = spawnSync('grim', ['-t', 'ppm', '-'], { maxBuffer: 64 * 1024 * 1024, timeout: SYNC_MS, encoding: 'buffer' });
-    if (r.status !== 0 || !r.stdout || r.stdout.length < 16) return null;
-    const buf = r.stdout;
-    const fields = [];
-    let i = 0;
-    const space = (b) => b === 0x20 || b === 0x0a || b === 0x0d || b === 0x09;
-    while (fields.length < 4 && i < buf.length) {
-        while (space(buf[i])) i++;
-        let j = i;
-        while (j < buf.length && !space(buf[j])) j++;
-        fields.push(buf.subarray(i, j).toString('latin1'));
-        i = j;
-    }
-    if (fields[0] !== 'P6' || fields[3] !== '255') return null;
-    return { w: Number(fields[1]), h: Number(fields[2]), px: buf.subarray(i + 1) };
-}
-function trayIconOf(before, after) {
-    if (!before || !after || before.w !== after.w) return null;
-    const rows = Math.min(30, after.h);
-    const changed = [];
-    for (let x = Math.floor(after.w * 0.6); x < after.w; x++) {
-        let d = 0;
-        for (let y = 0; y < rows; y++) { const k = (y * after.w + x) * 3; d += Math.abs(after.px[k] - before.px[k]) + Math.abs(after.px[k + 1] - before.px[k + 1]) + Math.abs(after.px[k + 2] - before.px[k + 2]); }
-        if (d > 120) changed.push(x);
-    }
-    if (changed.length === 0) return null;
-    // The rightmost run of changed columns ends where the new icon ends (what shifted left of it changed too).
-    const right = changed[changed.length - 1];
-    return { x: right - 9, y: Math.round(rows * 0.45) };
-}
-function cursorAt() {
-    const r = spawnSync('hyprctl', ['-i', '0', 'cursorpos'], { encoding: 'utf8', timeout: SYNC_MS });
-    const m = /(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/.exec(r.stdout ?? '');
-    return m ? { x: Number(m[1]), y: Number(m[2]) } : null;
-}
-/** Runs of columns in the bar's right part where `hit(x)` is true: [{from, to}], left to right. */
-function runs(w, from, hit) {
-    const out = [];
-    for (let x = from; x < w; x++) {
-        if (!hit(x)) continue;
-        const last = out[out.length - 1];
-        if (last && x - last.to <= 3) last.to = x; else out.push({ from: x, to: x });
-    }
-    return out;
-}
-const lum = (img, x, y) => { const k = (y * img.w + x) * 3; return (img.px[k] + img.px[k + 1] + img.px[k + 2]) / 3; };
-const YDOTOOL_SOCK = '/tmp/genie-ydotool.sock';
-let ydotoolUp = false;
-/** ydotool and its daemon (uinput, as root): a pointer the way a person's mouse is one. */
-function ydotool(args) {
-    if (!ydotoolUp) {
-        if (spawnSync('sh', ['-c', 'command -v ydotool'], { timeout: SYNC_MS }).status !== 0) {
-            spawnSync('sudo', ['-n', 'pacman', '-S', '--needed', '--noconfirm', 'ydotool'], { timeout: 180_000, stdio: 'ignore' });
-        }
-        const ids = `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`;
-        spawn('sudo', ['-n', 'ydotoold', `--socket-path=${YDOTOOL_SOCK}`, `--socket-own=${ids}`], { detached: true, stdio: 'ignore' }).unref();
-        spawnSync('sleep', ['1.5']);
-        ydotoolUp = true;
-    }
-    return spawnSync('ydotool', args, { encoding: 'utf8', timeout: SYNC_MS, env: { ...process.env, YDOTOOL_SOCKET: YDOTOOL_SOCK } });
-}
-/** Move the cursor to (x, y): Hyprland's own dispatch where it takes one, else ydotool's moves, corrected against where
- * `hyprctl cursorpos` says the cursor is (pointer acceleration makes one move land short or long). The way, or null. */
-function moveCursor(x, y) {
-    for (let i = 0; i < 12; i++) {
-        const c = cursorAt();
-        if (!c) break;
-        const dx = Math.round(x - c.x);
-        const dy = Math.round(y - c.y);
-        if (Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return `ydotool, ${i} move(s)`;
-        const r = ydotool(['mousemove', '-x', String(Math.max(-400, Math.min(400, dx))), '-y', String(Math.max(-400, Math.min(400, dy)))]);
-        if (r.status !== 0) { console.log(`  linux tray: ydotool mousemove: ${String(r.stderr ?? '').trim().slice(0, 120)}`); break; }
-        spawnSync('sleep', ['0.15']);
-    }
-    const tries = [
-        ['hyprctl', ['-i', '0', 'dispatch', 'movecursor', String(x), String(y)]],
-        ['hyprctl', ['-i', '0', 'eval', `hl.dispatch("movecursor", "${x} ${y}")`]],
-        ['hyprctl', ['-i', '0', 'eval', `hl.dispatch("movecursor ${x} ${y}")`]],
-    ];
-    for (const [cmd, args] of tries) {
-        const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: SYNC_MS });
-        const c = cursorAt();
-        if (c && Math.abs(c.x - x) <= 3 && Math.abs(c.y - y) <= 3) return args.slice(2).join(' ');
-        console.log(`  linux tray: ${args.slice(2).join(' ')} -> ${String(r.stdout ?? '').trim().slice(0, 80)} (cursor ${JSON.stringify(c)})`);
-    }
-    return null;
-}
-/**
- * Omarchy keeps the tray's icons in a drawer behind its "<" (Waybar's group drawer, opened on hover): the cursor goes to
- * the "<" (the leftmost light glyph of the bar's right group), the bar is read again, and the icons that appeared are the
- * tray's; ours is right-clicked.
- */
-function openLinuxTrayMenu() {
-    const bar = screenPixels();
-    if (!bar) { console.log('  linux tray: the screen could not be read (grim -t ppm)'); return false; }
-    const rows = Math.min(28, bar.h);
-    const bright = (img) => (x) => { for (let y = 4; y < rows - 4; y++) if (lum(img, x, y) > 120) return true; return false; };
-    const glyphs = runs(bar.w, Math.floor(bar.w * 0.75), bright(bar));
-    console.log(`  linux tray: the bar's right group: ${JSON.stringify(glyphs)}`);
-    if (glyphs.length === 0) return false;
-    const expander = { x: Math.round((glyphs[0].from + glyphs[0].to) / 2), y: Math.round(rows / 2) };
-    const how = moveCursor(expander.x, expander.y);
-    if (!how) { console.log('  linux tray: Hyprland did not move the cursor'); return false; }
-    console.log(`  linux tray: the cursor is on the drawer at ${expander.x},${expander.y} (${how})`);
-    spawnSync('sleep', ['1.2']);
-    const open = screenPixels();
-    if (!open) return false;
-    const changed = runs(open.w, Math.floor(open.w * 0.5), (x) => { for (let y = 0; y < rows; y++) if (Math.abs(lum(open, x, y) - lum(bar, x, y)) > 40) return true; return false; });
-    console.log(`  linux tray: what the drawer showed: ${JSON.stringify(changed)}`);
-    // The revealed icons are the ones that were not there; the drawer's own glyph changing is not one (it is at the expander).
-    const icons = changed.filter((r) => r.to - r.from >= 8 && Math.abs((r.from + r.to) / 2 - expander.x) > 10);
-    if (icons.length === 0) return false;
-    const ours = icons[icons.length - 1];
-    const at = { x: Math.round((ours.from + ours.to) / 2), y: expander.y };
-    const moved = moveCursor(at.x, at.y);
-    if (!moved) return false;
-    menuBefore = screenPixels();
-    const click = ydotool(['click', '0xC1']);
-    console.log(`  linux tray: right-click on ${at.x},${at.y} (ydotool exit ${click.status}${click.stderr ? `: ${String(click.stderr).trim().slice(0, 120)}` : ''})`);
-    return click.status === 0;
-}
-let barBefore = null;
-/**
- * THE LINUX TRAY'S MENU CLOSED AGAIN, as it was opened: Esc through ydotool's own device, then a click on the bar's empty
- * middle (a GTK popup menu closes on a click outside it). wtype's Escape goes to the focused window, not to the menu, so
- * a menu this row opened stayed open and took the Escape meant for the launcher's "Shut down everything?" (gate
- * 1128-113206-1315d5, the first gate whose VM had ydotool when this row ran: the launcher-install row installs it). Says
- * what each step answered.
- */
-/**
- * The cursor to (x, y) by ydotool alone, the way this row reaches the tray's drawer: relative steps of at most 120 px,
- * each corrected against where `hyprctl cursorpos` (a read, which this Hyprland answers) says the cursor is. Large
- * steps overshot under pointer acceleration and ran out of tries (gate 1128-125327-bdfbd1: aimed at 384, left at 75),
- * and Hyprland's own dispatch is refused by its Lua config, so none is used here. True when within 3 px.
- */
-function ydotoolMoveTo(x, y) {
-    for (let i = 0; i < 40; i++) {
-        const c = cursorAt();
-        if (!c) return false;
-        const dx = Math.round(x - c.x);
-        const dy = Math.round(y - c.y);
-        if (Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return true;
-        const r = ydotool(['mousemove', '-x', String(Math.max(-120, Math.min(120, dx))), '-y', String(Math.max(-120, Math.min(120, dy)))]);
-        if (r.status !== 0) return false;
-        spawnSync('sleep', ['0.08']);
-    }
-    return false;
-}
-/** The screen before the row right-clicked the tray (openLinuxTrayMenu): what the menu changed is measured against it. */
-let menuBefore = null;
-/**
- * Of the pixels the open menu changed (against `menuBefore`), how many still look as they did while it was open: the
- * menu's own pixels, so a share near 1 means it is still there. Waybar's menu is a popup of its bar's layer surface, so
- * neither `hyprctl layers` nor `clients` lists it: the screen is the only witness.
- */
-function menuPixelsStill(open, now) {
-    if (!menuBefore || !open || !now || open.w !== menuBefore.w || now.w !== open.w) return null;
-    const diff = (a, b, k) => Math.abs(a.px[k] - b.px[k]) + Math.abs(a.px[k + 1] - b.px[k + 1]) + Math.abs(a.px[k + 2] - b.px[k + 2]);
-    let changed = 0;
-    let still = 0;
-    for (let y = 28; y < open.h; y += 2) {
-        for (let x = Math.floor(open.w / 2); x < open.w; x += 2) {
-            const k = (y * open.w + x) * 3;
-            if (diff(open, menuBefore, k) < 60) continue;
-            changed++;
-            if (diff(now, open, k) < 24) still++;
-        }
-    }
-    return { changed, still, share: changed ? still / changed : 0 };
-}
-/**
- * THE LINUX TRAY'S MENU CLOSED AGAIN, and shown to be. A GTK menu on Waybar's bar never has the keyboard (the bar's layer
- * takes none), so Escape cannot close it, by wtype or by ydotool (gates 1128-113206-1315d5 and 1128-125327-bdfbd1): a
- * click outside it does. The cursor goes to the bar's empty middle by ydotool alone (`ydotoolMoveTo`), the left button
- * is clicked there, and the screen is read: the pixels the menu drew must be gone. Returns whether they are, with why.
- */
-function closeLinuxTrayMenu() {
-    const open = screenPixels();
-    const w = open?.w ?? 1280;
-    const tries = [];
-    for (const at of [{ x: Math.round(w * 0.3), y: 13 }, { x: Math.round(w * 0.4), y: 13 }]) {
-        const moved = ydotoolMoveTo(at.x, at.y);
-        const click = moved ? ydotool(['click', '0xC0']) : null;
-        spawnSync('sleep', ['0.6']);
-        const still = menuPixelsStill(open, screenPixels());
-        tries.push(`click on the bar's empty middle ${at.x},${at.y}: ${moved ? `ydotool exit ${click.status}` : `the cursor did not get there (it is at ${JSON.stringify(cursorAt())})`}; the menu's pixels still there: ${still ? `${still.still} of ${still.changed}` : 'not measurable'}`);
-        if (still && still.changed > 50 && still.share < 0.2) return { closed: true, detail: tries.join('; ') };
-        if (still && still.changed <= 50) return { closed: false, detail: `${tries.join('; ')}; the menu changed only ${still.changed} pixels: it cannot be told apart` };
-    }
-    return { closed: false, detail: tries.join('; ') };
-}
 /** The window Hyprland sends the keyboard to now (title, pid): where a pressed key goes. */
 function activeWindow() {
     if (WIN) return null;
@@ -821,8 +623,6 @@ if (WIN) {
 const installed = launcherCli(['install', '--profile', 'both', '--from', PACKAGES, '--yes'], 300_000);
 if (installed.code !== 0) refuse(`the launcher did not install the packages: ${installed.out.slice(0, 400)}`);
 console.log(`  ${installed.out.split(/\r?\n/).join(' | ')}`);
-// The bar before the launcher's icon is in it (Linux): what changes is where the icon went.
-if (!WIN) barBefore = screenPixels();
 step('0.5b', 'the launcher started (serve, with its tray probe) (≤ 30 s)');
 mkdirSync(OUT, { recursive: true });
 {
@@ -947,17 +747,16 @@ try {
     const said = Number(/· (\d+) agents?\]/.exec(header)?.[1] ?? 0);
     check(menu.code === 0 && said >= AGENTS && items.includes('Open Genie') && items.includes('Stop host') && items.includes('Shut down everything') && items.includes('Close Genie window (unavailable)'),
         '17m. the TRAY (the launcher\'s) says the host runs the agents, offers Open Genie, Stop host and Shut down everything; Close Genie is unavailable with no window', menu.out.slice(0, 400));
-    // Windows: the probe showed the menu at the icon. Linux: a pointer opens Waybar's menu (best effort, said either way).
-    const linuxMenu = WIN ? true : openLinuxTrayMenu();
-    await sleep(1_500);
-    shot(`tray-menu-${WIN ? 'windows' : 'linux'}.png`);
-    console.log(`  the tray menu ${linuxMenu ? 'was opened for this screenshot' : 'could not be opened on this desktop: the screenshot shows the bar and its icon only'}`);
-    if (linuxMenu && !WIN) {
-        // The question at 25s is answered with Escape: a menu left open would take it. Measured, never assumed.
-        const gone = closeLinuxTrayMenu();
-        console.log(`  linux tray: ${gone.detail}`);
-        check(gone.closed, '17c. the tray menu this row opened is closed again (its pixels are gone from the screen)', gone.detail);
-    } else pressKey('Escape');
+    // Windows: the probe showed the menu at the icon; photographed, then closed with Escape. Linux: the native right-click
+    // menu is not opened. What a person sees there is the tray panel (a left click), which launcher-install proves; Waybar's
+    // menu could not be closed reliably from here (no keyboard on the bar's layer, a pointer that overshot, dispatches the
+    // Lua config refuses) and an open one took the Escape meant for 25s's question (gates 1128-113206-1315d5,
+    // 1128-125327-bdfbd1, 1128-135504-8137cf).
+    if (WIN) {
+        await sleep(1_500);
+        shot('tray-menu-windows.png');
+        pressKey('Escape');
+    }
 
     // -------------------------------------------------------------------------------- Genie opened again
     lifecycleAt = readOr(LIFECYCLE).length;
