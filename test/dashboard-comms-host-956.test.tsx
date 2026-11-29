@@ -97,8 +97,10 @@ describe('CONTROL: the host probe alone (beta.65 as shipped)', () => {
         const rows = rowsFrom(hostProbe);
         expect(rows.map((r) => r.collaborators)).toEqual([null, null, null, null]);
         await render(rows);
-        for (const name of NAMES) expect(cell(name).textContent).toBe('');
-        hover(cell('kai'), 700, 120);
+        // No agent has a count, so the board draws no Comms column at all (Tynn #769): nothing to show, nothing to hover.
+        // The positive control is the describe below: with the host's mail, kai's cell is there and shows 2.
+        for (const name of NAMES) expect(host.querySelector(`[data-agent="${name}"] [data-comms-cell]`)).toBeNull();
+        expect(host.querySelector('[data-column-header="comms"]')).toBeNull();
         expect(host.querySelector('[data-flight-paths]')).toBeNull();
     });
 });

@@ -31,19 +31,24 @@ export function providerName(provider: string): string {
     return providerLogin(provider)?.name ?? provider;
 }
 
-export function ProviderLogo({ provider, size = 'sm', className = '' }: { provider: string; size?: ProviderLogoSize; className?: string }) {
+/**
+ * `title`: what it says on hover instead of the bare name (the Dashboard's agent cell puts the ACCOUNT there, Tynn #769), read
+ * after the name by a screen reader too.
+ */
+export function ProviderLogo({ provider, size = 'sm', className = '', title }: { provider: string; size?: ProviderLogoSize; className?: string; title?: string | undefined }) {
     const name = providerName(provider);
+    const said = title ? `${name} · ${title}` : name;
     const px = PROVIDER_LOGO_PX[size];
     const Mark = MARKS[provider];
     return (
         <span
             role="img"
-            aria-label={name}
-            title={name}
+            aria-label={said}
+            title={said}
             data-provider-logo={provider}
             // The caller's colour token wins; with none, the secondary text token. Never both: two `text-` colours resolve by
             // stylesheet order, not by which was meant.
-            className={`inline-flex shrink-0 items-center justify-center ${/\btext-\[var\(--fg-/.test(className) ? '' : 'text-[var(--fg-2)] '}${BOX[size]} ${className}`.trim()}
+            className={`inline-flex shrink-0 items-center justify-center ${/\btext-\[var\(--/.test(className) ? '' : 'text-[var(--fg-2)] '}${BOX[size]} ${className}`.trim()}
         >
             {Mark ? (
                 <Mark size={px} />

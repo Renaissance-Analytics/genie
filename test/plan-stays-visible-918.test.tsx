@@ -105,6 +105,8 @@ describe('the hover list', () => {
         );
         expect(html.match(/data-plan-hover=""/g)?.length).toBe(1);
         // Both rows still show their step and target: the hover adds, it never replaces.
-        expect(html.match(/Build the popover/g)?.length).toBe(2);
+        // Counted as TEXT: the row with no plan also carries it as its tooltip (Tynn #769), the planned row's hover lists it.
+        expect(html.match(/>Build the popover</g)?.length).toBe(2);
+        expect(html).toContain('title="Build the popover"');
     });
 });

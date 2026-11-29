@@ -294,22 +294,127 @@ export type CommsCell = { count: number; level: CommsLevel | null } | null;
  *  3. **A cell with no light.** `level: null` — the count is a fact we hold, the recency is
  *     not. `ActivityLight` renders nothing for it, because a grey dot asserts "quiet".
  *
- * And the case that is NOT nothing: a measured `0`. The agent told us it works alone, which
- * is information, and suppressing it would be indistinguishable from never having looked.
- * With no collaborators there is no edge, so there is no recency either — whatever the clock
- * says, a light there would be traffic on a link that does not exist.
+ * And a measured `0` (Tynn #769; the owner, 2026-11-29, a board whose Comms column was twenty zeros: "so much wasted
+ * space"): **no cell either**. It used to render, as the fact "works alone"; on a board where most agents work alone
+ * it was a column of zeros nobody reads, and it held the column open. An agent with collaborators shows their count;
+ * one without shows nothing, the same as Context below its threshold.
  */
 export function commsOf(row: AgentRow): CommsCell {
     if (row.fidelity !== 'declared') return null;
-    if (row.collaborators === null) return null;
+    if (row.collaborators === null || row.collaborators <= 0) return null;
 
     const level: CommsLevel | null =
-        row.collaborators === 0 || row.commsAgeSeconds === null ? null
+        row.commsAgeSeconds === null ? null
         : row.commsAgeSeconds <= COMMS_LIVE_WITHIN ? 'live'
         : row.commsAgeSeconds <= COMMS_RECENT_WITHIN ? 'recent'
         : 'quiet';
 
     return { count: row.collaborators, level };
+}
+
+/** The board's columns, in order. */
+export type DashboardColumn = 'agent' | 'workspace' | 'status' | 'target' | 'delivery' | 'comms' | 'context' | 'windows';
+
+/**
+ * EACH COLUMN'S TRACK (Tynn #769; the owner, 2026-11-29, ~1130 px and ~20 agents: "so much wasted space and cutoff data").
+ * They were fixed (`150px 120px …`): every name cut to a letter beside its account's address, the workspace cut at 120 px,
+ * while three empty columns kept their width. Now:
+ *  - **agent** is `max-content`: the longest name on the board sets it, so a name is never cut (its cell caps a
+ *    pathological one, with the whole name as its tooltip). The header and every row share the ONE grid (subgrid), which is
+ *    what lets a content-sized track line up.
+ *  - **workspace** grows to its name up to 16rem (`fit-content`), then cuts with its tooltip.
+ *  - **status / target / delivery** share what is left, target the largest share; their minimums keep a word readable.
+ *  - **comms / context / windows** are as wide as what they show. The first and last tracks must be content-sized: in a
+ *    subgrid the row's own padding is added to their items, and a fixed track (windows was 1.75rem) cannot grow for it.
+ */
+export const COLUMN_TRACK: Readonly<Record<DashboardColumn, string>> = {
+    agent: 'max-content',
+    workspace: 'minmax(6rem,max-content)',
+    status: 'minmax(6rem,1fr)',
+    target: 'minmax(6rem,2fr)',
+    delivery: 'minmax(6rem,1.25fr)',
+    comms: 'max-content',
+    context: 'max-content',
+    windows: 'max-content',
+};
+
+export const COLUMN_LABEL: Readonly<Record<DashboardColumn, string>> = {
+    agent: 'Agent', workspace: 'Workspace', status: 'Status', target: 'Current target', delivery: 'Latest delivery',
+    comms: 'Comms', context: 'Context', windows: 'Open in a new window',
+};
+
+/**
+ * THE COLUMNS THIS BOARD DRAWS: a column no row fills is not drawn at all (Tynn #769), header and cells both, so its width
+ * goes to the columns that have something to say. Agent, Workspace and Status always have something. `windows` is whether
+ * any row may open windows (a renderer fact: its openers and the window's scope).
+ */
+export function dashboardColumns(rows: readonly AgentRow[], has: { windows: boolean }): readonly DashboardColumn[] {
+    const columns: DashboardColumn[] = ['agent', 'workspace', 'status'];
+    if (rows.some((row) => targetOf(row) !== null)) columns.push('target');
+    if (rows.some((row) => row.delivery !== null)) columns.push('delivery');
+    if (rows.some((row) => commsOf(row) !== null)) columns.push('comms');
+    if (rows.some((row) => contextOf(row) !== null)) columns.push('context');
+    if (has.windows) columns.push('windows');
+    return columns;
+}
+
+/**
+ * EACH COLUMN'S FLOOR, in px, for fitting (the tracks' own minimums; comms and context as wide as what they show). The agent's
+ * is estimated from the longest name (`agentColumnPx`): its track is `max-content`, which only layout knows exactly.
+ */
+const COLUMN_MIN_PX: Readonly<Record<Exclude<DashboardColumn, 'agent'>, number>> = {
+    workspace: 96, status: 96, target: 96, delivery: 96, comms: 56, context: 80, windows: 28,
+};
+/** The row's own edge: `pl-7` + its 2 px status border + `pr-5`; and the table's column gap (`gap-x-4`). */
+const ROW_EDGE_PX = 28 + 2 + 20;
+const COLUMN_GAP_PX = 16;
+/** Least needed first: what the board gives up as it narrows. The floors keep Workspace and Current target both down to ~580 px; below that Current target goes first, then Workspace. Agent and Status are never dropped. */
+export const DROP_ORDER: readonly DashboardColumn[] = ['delivery', 'context', 'comms', 'windows', 'target', 'workspace'];
+
+/**
+ * The agent column's width, estimated: the longest name (capped at the cell's 28ch) at ~7.3 px a character in the 13px
+ * medium face, plus the fidelity dot, the provider logo and their gaps. Generous on purpose: an overestimate drops a
+ * column early, an underestimate overflows the board.
+ */
+export function agentColumnPx(names: readonly string[]): number {
+    const longest = Math.min(28, Math.max(5, ...names.map((name) => name.length)));
+    return Math.ceil(longest * 7.3) + 40;
+}
+
+/** The narrowest these columns can be laid out: the agent's estimate, each floor, the gaps between, the row's edge. */
+export function columnsMinPx(columns: readonly DashboardColumn[], names: readonly string[]): number {
+    const tracks = columns.reduce((sum, column) => sum + (column === 'agent' ? agentColumnPx(names) : COLUMN_MIN_PX[column]), 0);
+    return tracks + COLUMN_GAP_PX * Math.max(0, columns.length - 1) + ROW_EDGE_PX;
+}
+
+/**
+ * THE COLUMNS THAT FIT THE BOARD (Tynn #769). The board's width is the window's less the sidebar and genie's chat dock
+ * (on every page, resizable): ~1130 px on the owner's screen, ~400 px in a 1130 px window with the dock at its default.
+ * Drawing every column at any width cut the name (the fixed grid) or overflowed the board sideways. Columns are
+ * dropped in `DROP_ORDER` until what is left fits `width` (the table's measured width); Agent and Status always stay.
+ * `width: null` (not measured: a server render, a test with no layout) keeps every column given.
+ */
+export function fitColumns(columns: readonly DashboardColumn[], { width, names }: { width: number | null; names: readonly string[] }): readonly DashboardColumn[] {
+    if (width === null) return columns;
+    let kept = [...columns];
+    for (const drop of DROP_ORDER) {
+        if (columnsMinPx(kept, names) <= width) break;
+        kept = kept.filter((column) => column !== drop);
+    }
+    return kept;
+}
+
+/** The grid template for those columns: one value, set once on the table (the header and rows are its subgrids). */
+export function dashboardGridTemplate(columns: readonly DashboardColumn[]): string {
+    return columns.map((column) => COLUMN_TRACK[column]).join(' ');
+}
+
+/** What the agent cell's provider logo says on hover about the account (Tynn #1084, #769), and whether it is a warning. */
+export function accountWords(account: AgentRow['account']): { words: string; warn: boolean } | null {
+    if (!account) return null;
+    if (account.stays) return { words: `Stays on ${account.label}: ${account.stays}`, warn: true };
+    if (account.movesTo) return { words: `On ${account.label} until idle, then ${account.movesTo}`, warn: true };
+    return { words: `On ${account.label}`, warn: false };
 }
 
 /** What occupies the "current target" column — they are mutually exclusive. */

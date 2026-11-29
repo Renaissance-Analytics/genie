@@ -1,0 +1,386 @@
+#!/usr/bin/env node
+/**
+ * THE DASHBOARD TABLE AT 1130 PX (Tynn #769), measured in a real window on a TEST MACHINE, never a desktop.
+ *
+ *   node scripts/dashboard-table-cdp.mjs [out-dir]     (an Azure queue job runs it; it refuses anywhere but CI or a test machine)
+ *
+ * The owner's report (2026-11-29, a ~1130 px window, ~20 agents): the AGENT column cut every name to a letter, Workspace and
+ * Current target were cut, Latest delivery and Context were empty on every row, Comms was a column of zeros. This opens the
+ * built app on a seeded home: five workspaces (long names), twenty stub-codex agents (scripts/stub-codex.mjs, PLAN MODE: each
+ * turn reports its own plan, so each row has its own Current target, and keeps streaming), nothing delivered, no mail. The
+ * window is sized to 1130 px and the table is measured from the DOM. It reads the columns by GEOMETRY (each header cell's
+ * x-range, whatever the markup calls it), so the same script measures the board before the fix and after it.
+ *
+ * Checks: (1) twenty agent rows (the control); (2) every agent name is whole (its box is not narrower than its text);
+ * (3) no column is empty on every row; (4) no Comms cell reads "0"; (5) every text cut with an ellipsis carries its whole
+ * text as a tooltip; (6) the header's columns line up with every row's cells (the control for 2-3); (7) no blank width at
+ * the right: the last column ends at the table's edge; (8) nothing scrolls sideways (genie's chat sits beside the board on every
+ * page, so at 1130 px the board is ~400 px wide).
+ *
+ * Two shapes, genie's chat dock (on every page) narrowed to its minimum with its own separator and the window sized so the
+ * BOARD measures: A, ~1130 px (the owner's report); B, ~600 px (the fallback: Workspace, Status and Current target still
+ * drawn). Out: A-1-window.png, A-2-table.png, B-1-window.png, B-2-table.png, proof.json. Exit 0 all proven; 1 a check failed;
+ * 2 cannot run here.
+ */
+import { mainWindow } from './cdp-main-window.mjs';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { spawn, spawnSync } from 'node:child_process';
+import { endOwnRun } from './end-own-tree.mjs';
+import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+process.env.GENIE_PAGE_PROBE ??= '1';
+if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron, and runs only on CI or a test machine'); process.exit(2); }
+const WIN = process.platform === 'win32';
+const RUN_BEGAN = Date.now();
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'dashboard-table'));
+const PORT = Number(process.env.DASHBOARD_TABLE_CDP_PORT ?? 9365);
+const WIDTH = Number(process.env.DASHBOARD_TABLE_WIDTH ?? 1130);
+const HEIGHT = 900;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (text) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${text}`);
+mkdirSync(OUT, { recursive: true });
+
+const root = mkdtempSync(join(tmpdir(), 'dashboard-table-'));
+const home = join(root, 'home');
+const data = join(root, 'user-data');
+const genieHome = join(home, '.genie');
+const runtime = join(genieHome, 'runtime');
+mkdirSync(runtime, { recursive: true });
+mkdirSync(data, { recursive: true });
+mkdirSync(join(home, 'AppData', 'Roaming'), { recursive: true });
+mkdirSync(join(home, 'AppData', 'Local'), { recursive: true });
+
+// THE SEED. Fixture names only (no person, no address).
+const WORKSPACES = [
+    { id: 'northwind', name: 'Operation Northwind Platform' },
+    { id: 'storefront', name: 'Atlas Web Storefront Rewrite' },
+    { id: 'docsguides', name: 'lumen-docs-and-guides' },
+    { id: 'orbitapi', name: 'orbit-api' },
+    { id: 'tools', name: 'tools' },
+];
+const NAMES = [
+    'release-captain', 'migration-shepherd', 'billing-reconciler', 'docs-gardener', 'flaky-test-hunter',
+    'perf-budget-keeper', 'dependency-wrangler', 'onboarding-guide', 'security-sentinel', 'api-contract-keeper',
+    'design-system-steward', 'localization-scout', 'search-indexer', 'payments-auditor', 'mobile-shell-builder',
+    'changelog-writer', 'infra-cost-watcher', 'accessibility-checker', 'schema-cartographer', 'incident-scribe',
+];
+const hex = (n) => n.toString(16).padStart(2, '0').repeat(16);
+const AGENTS = NAMES.map((name, i) => ({ name, id: `agent_${hex(0xd0 + i)}`, ws: WORKSPACES[i % WORKSPACES.length].id }));
+const wsPaths = {};
+for (const w of WORKSPACES) {
+    const path = join(homedir(), 'projects', w.id);
+    mkdirSync(path, { recursive: true });
+    wsPaths[w.id] = path;
+    writeFileSync(join(path, 'project.json'), `${JSON.stringify({ name: w.name }, null, 2)}\n`);
+}
+writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify(WORKSPACES.map((w) => ({ id: w.id, path: wsPaths[w.id] })), null, 2));
+const nowIso = new Date().toISOString();
+writeFileSync(join(runtime, 'agents.json'), JSON.stringify(AGENTS.map((a) => ({
+    id: a.id, workspaceId: a.ws, provider: 'codex', name: a.name, instructions: null, threadId: null,
+    createdAt: nowIso, lastUsedAt: null, mode: 'manual', accessScope: 'none',
+})), null, 2));
+writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', whats_new_seen_version: JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version }, null, 2));
+
+/** Each agent's own plan: 9 steps, 2 done, step 3 in progress, its text long enough to need the width. */
+const TARGETS = ['NOW: engine release notes for the beta line, then the changelog', 'Move the billing tables to the new schema', 'Reconcile the invoices against the ledger export', 'Prune stale pages', 'Quarantine the flaky upload test'];
+const planOf = (a, i) => Array.from({ length: 9 }, (_, s) => ({ content: s === 2 ? `${TARGETS[i % TARGETS.length]} (${a.name})` : `Step ${s + 1} for ${a.name}`, status: s < 2 ? 'completed' : s === 2 ? 'in_progress' : 'pending' }));
+const stub = join(ROOT, 'scripts', 'stub-codex.mjs');
+chmodSync(stub, 0o755);
+const PLAN_MARKER = join(tmpdir(), 'genie-stub-codex-plan');
+rmSync(PLAN_MARKER, { force: true });
+rmSync(`${PLAN_MARKER}.result`, { force: true });
+rmSync(join(tmpdir(), 'genie-stub-codex-ticker'), { force: true });
+
+class Cdp {
+    #socket; #next = 1; #pending = new Map();
+    static async connect(url) {
+        const cdp = new Cdp();
+        cdp.#socket = new WebSocket(url);
+        cdp.#socket.addEventListener('message', (event) => {
+            const frame = JSON.parse(event.data);
+            const done = cdp.#pending.get(frame.id);
+            if (typeof done === 'function') { cdp.#pending.delete(frame.id); done(frame); }
+        });
+        await new Promise((resolveOpen, reject) => { cdp.#socket.addEventListener('open', resolveOpen, { once: true }); cdp.#socket.addEventListener('error', () => reject(new Error('CDP socket error')), { once: true }); });
+        return cdp;
+    }
+    send(method, params = {}, ms = 15_000) {
+        const id = this.#next++;
+        return new Promise((r, reject) => {
+            const timer = setTimeout(() => { this.#pending.delete(id); reject(new Error(`no answer to ${method} within ${ms} ms`)); }, ms);
+            this.#pending.set(id, (frame) => { clearTimeout(timer); r(frame); });
+            this.#socket.send(JSON.stringify({ id, method, params }));
+        });
+    }
+    async evaluate(expression) {
+        const frame = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
+        if (frame.error) throw new Error(`CDP error: ${JSON.stringify(frame.error)}`);
+        if (frame.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
+        return frame.result?.result?.value;
+    }
+    close() { this.#socket.close(); }
+}
+
+const nodeDir = dirname(process.execPath);
+const env = {
+    ...process.env,
+    HOME: home, USERPROFILE: home, GENIE_HOME: genieHome,
+    APPDATA: join(home, 'AppData', 'Roaming'),
+    LOCALAPPDATA: join(home, 'AppData', 'Local'),
+    XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
+    GENIE2_CODEX_BINARY: stub, GENIE_PAGE_PROBE: '1',
+    PATH: `${nodeDir}${delimiter}${process.env.PATH ?? ''}`,
+};
+const electron = createRequire(import.meta.url)('electron');
+const logFd = openSync(join(OUT, 'electron.log'), 'a');
+const app = spawn(electron, ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=basic']), `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: !WIN, windowsHide: false });
+
+const processes = () => (WIN ? '' : spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout ?? '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(' '); return { pid: Number(l.slice(0, i)), args: l.slice(i + 1) }; });
+async function endEverything() {
+    let left = false;
+    rmSync(PLAN_MARKER, { force: true });
+    let hostPid = null;
+    try { hostPid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
+    for (const p of processes()) if (p.args.includes(data) || p.args.includes(genieHome) || p.pid === hostPid) { try { process.kill(p.pid, 'SIGKILL'); } catch { /* gone */ } }
+    if (WIN) {
+        const ended = await endOwnRun({ app, hostPid, since: RUN_BEGAN, log: say });
+        if (!ended.ok) { left = true; say(`FAIL LEFT RUNNING by this row's own cleanup: ${ended.words}`); }
+    } else {
+        try { process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ }
+    }
+    try { rmSync(root, { recursive: true, force: true }); } catch { /* the VM is deleted anyway */ }
+    return left;
+}
+const finish = async (code) => { const left = await endEverything(); process.exit(left ? 1 : code); };
+setTimeout(() => { say('FAIL the run\'s own deadline, 9 minutes'); void finish(1); }, 9 * 60_000).unref?.();
+
+const proof = { width: WIDTH, checks: [], notes: [], seen: {} };
+const check = (name, ok, detail) => { proof.checks.push({ name, ok: Boolean(ok), detail }); say(`${ok ? 'PASS' : 'FAIL'} ${name}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); return Boolean(ok); };
+
+let cdp;
+const ev = (expression) => cdp.evaluate(expression);
+async function waitFor(label, expression, ms = 30_000) {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+        try { if (await ev(expression)) return true; } catch { /* no document yet */ }
+        await sleep(300);
+    }
+    proof.notes.push(`timed out waiting for ${label}`);
+    say(`NOTE timed out waiting for ${label}`);
+    return false;
+}
+async function shot(name, clip) {
+    await sleep(700);
+    const r = await cdp.send('Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale: 1 } } : {}) });
+    if (!r.result?.data) throw new Error(`${name}: no image came back`);
+    writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, 'base64'));
+    say(`shot ${name}`);
+}
+async function sizeWindow(width) {
+    const t = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
+    const page = mainWindow(t);
+    const browser = await Cdp.connect((await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json()).webSocketDebuggerUrl);
+    const w = await browser.send('Browser.getWindowForTarget', { targetId: page.id });
+    if (w.result?.windowId) await browser.send('Browser.setWindowBounds', { windowId: w.result.windowId, bounds: { windowState: 'normal', left: 0, top: 0, width, height: HEIGHT } });
+    browser.close();
+    const hypr = (...args) => (WIN ? { status: 1, stdout: '' } : spawnSync('hyprctl', args, { encoding: 'utf8', env: process.env }));
+    const active = hypr('activewindow', '-j');
+    if (active.status === 0) {
+        try { if (JSON.parse(active.stdout).floating === false) hypr('dispatch', 'togglefloating'); } catch { /* not json */ }
+        hypr('dispatch', 'resizeactive', 'exact', String(width), String(HEIGHT));
+        hypr('dispatch', 'moveactive', 'exact', '0', '0');
+    }
+    await sleep(2000);
+    const inner = JSON.parse(await ev('JSON.stringify({ w: window.innerWidth, h: window.innerHeight })'));
+    proof.seen.windowInner = inner;
+    // The page itself is made exactly WIDTH wide: the claim is about a 1130 px board, whatever frame the OS draws round it.
+    if (inner.w !== width) await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await sleep(500);
+    proof.seen.pageInner = JSON.parse(await ev('JSON.stringify({ w: window.innerWidth, h: window.innerHeight })'));
+}
+
+/**
+ * THE TABLE, measured. The header is the element whose children read "Agent" and "Status" (always drawn); each header child is a column,
+ * its x-range read from the layout. A row's content is its visible leaves (text, an icon, a bar), each placed in the column
+ * its centre falls in.
+ */
+const MEASURE = `(() => {
+  const surface = document.querySelector('[data-surface="dashboard"]');
+  if (!surface) return JSON.stringify({ error: 'no dashboard' });
+  const header = [...surface.querySelectorAll('div')].find((d) => { const t = [...d.children].map((c) => (c.textContent ?? '').trim()); return t.includes('Agent') && t.includes('Status'); });
+  if (!header) return JSON.stringify({ error: 'no header' });
+  const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; };
+  const columns = [...header.children].map((c) => ({ label: (c.textContent ?? '').trim() || c.getAttribute('title') || c.getAttribute('aria-label') || '?', ...box(c) }));
+  const rows = [...surface.querySelectorAll('[role="row"][data-agent]')];
+  const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0; };
+  const leavesOf = (row) => [...row.querySelectorAll('*')].filter((el) => {
+    if (!visible(el)) return false;
+    if (el.closest('svg') && el.tagName.toLowerCase() !== 'svg') return false;
+    if (el.tagName.toLowerCase() === 'svg') return true;
+    if (el.childElementCount === 0 && (el.textContent ?? '').trim() !== '') return true;
+    const bg = getComputedStyle(el).backgroundColor;
+    return el.childElementCount === 0 && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent';
+  });
+  const columnAt = (x) => columns.findIndex((c) => x >= c.left - 0.5 && x <= c.right + 0.5);
+  const filled = columns.map(() => 0);
+  const zeros = [];
+  const cutNoTip = [];
+  const planCut = [];
+  const commsAt = columns.findIndex((c) => /^comms$/i.test(c.label));
+  for (const row of rows) {
+    const seen = new Set();
+    for (const leaf of leavesOf(row)) {
+      const r = leaf.getBoundingClientRect();
+      const at = columnAt(r.left + r.width / 2);
+      if (at >= 0) seen.add(at);
+      if (at === commsAt && (leaf.textContent ?? '').trim() === '0') zeros.push(row.querySelector('[data-agent-name]')?.textContent ?? row.getAttribute('data-agent'));
+    }
+    for (const at of seen) filled[at] += 1;
+    for (const el of row.querySelectorAll('*')) {
+      if (!visible(el) || getComputedStyle(el).textOverflow !== 'ellipsis' || el.scrollWidth <= el.clientWidth + 1) continue;
+      const words = (el.textContent ?? '').trim();
+      // A target under its plan's hover: the hover lists the whole plan; it is opened and read below, with a real pointer.
+      if (el.closest('[data-plan-hover]')) { planCut.push({ agent: row.getAttribute('data-agent'), words }); continue; }
+      const tip = el.closest('[title]')?.getAttribute('title') ?? '';
+      if (!tip.includes(words)) cutNoTip.push({ text: words.slice(0, 60), tip: tip.slice(0, 60), column: columns[columnAt(el.getBoundingClientRect().left + 2)]?.label ?? null });
+    }
+  }
+  const names = rows.map((row) => { const n = row.querySelector('[data-agent-name]'); return { name: (n?.textContent ?? '').trim(), shown: n ? n.clientWidth : 0, needs: n ? n.scrollWidth : 0 }; });
+  // Every row's cells start where the header's columns start (direct children of the row, against the header's).
+  const lefts = columns.map((c) => c.left);
+  const misaligned = rows.filter((row) => { const own = [...row.children].map((c) => c.getBoundingClientRect().left); return own.length !== lefts.length || own.some((x, i) => Math.abs(x - lefts[i]) > 1.5); }).length;
+  const hs = getComputedStyle(header);
+  const contentRight = header.getBoundingClientRect().right - parseFloat(hs.paddingRight) - parseFloat(hs.borderRightWidth);
+  // Anything scrolled sideways, from the table up through the board's scroll containers: the board does not fit.
+  const sideways = [];
+  for (let el = header.parentElement; el && el !== document.body; el = el.parentElement) {
+    if (el.scrollWidth > el.clientWidth + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowX)) sideways.push({ tag: el.tagName.toLowerCase(), attrs: [...el.attributes].map((a) => a.name).filter((n) => n.startsWith('data-')).join(' '), over: el.scrollWidth - el.clientWidth });
+  }
+  return JSON.stringify({
+    sideways, boardWidth: Math.round(surface.getBoundingClientRect().width),
+    rows: rows.length, columns: columns.map((c, i) => ({ label: c.label, left: Math.round(c.left), width: Math.round(c.width), filledRows: filled[i] })),
+    names, zeros, cutNoTip, planCut, misaligned, rightGap: Math.round(contentRight - columns.at(-1).right),
+    table: (() => { const list = rows[0]?.parentElement; const top = header.getBoundingClientRect().top; const bottom = Math.max(...rows.map((r) => r.getBoundingClientRect().bottom)); const l = surface.getBoundingClientRect(); return { x: Math.max(0, l.left), y: Math.max(0, top - 4), width: l.width, height: Math.max(40, bottom - top + 8) }; })(),
+  });
+})()`;
+
+let failed = false;
+try {
+    const page = await (async () => { const until = Date.now() + 90_000; while (Date.now() < until) { try { const p = mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()); if (p) return p; } catch { /* not up */ } await sleep(500); } return null; })();
+    if (!page) throw new Error('the Electron window never appeared on its debugger port');
+    cdp = await Cdp.connect(page.webSocketDebuggerUrl);
+    await cdp.send('Runtime.enable');
+    await cdp.send('Page.enable');
+    await waitForPageProbe(cdp);
+    check('0. the app is up, on a seeded home of its own', await waitFor('the Dashboard', `Boolean(document.querySelector('[data-surface="dashboard"]'))`, 60_000));
+    if (await waitFor("the What's new window (if it shows)", `Boolean(document.querySelector('[data-action="whats-new-close"]'))`, 8_000)) {
+        const closed = await closeWhatsNew(ev);
+        check("0b. the What's new window was shown and is closed with its Close button", closed.closed);
+    }
+    await sizeWindow(WIDTH);
+    const seen = JSON.parse(await ev(`window.genieTest.snapshot().then((s) => JSON.stringify({ agents: (s.agents ?? []).filter((a) => a.name !== 'genie').length }))`));
+    if (seen.agents < AGENTS.length) throw new Error(`the seed was not read: ${JSON.stringify(seen)}`);
+    await ev(`window.location.hash = '#genie://dashboard'; true`);
+
+    // Each agent's turn publishes ITS plan (the marker is rewritten before each prompt) and keeps streaming: twenty working
+    // rows. Waited on the session, not the board: a board too narrow for Current target does not draw it (Tynn #769).
+    for (const [i, a] of AGENTS.entries()) {
+        writeFileSync(PLAN_MARKER, JSON.stringify({ owner: process.pid, steps: planOf(a, i) }));
+        await ev(`window.genieTest.agents.restart(${JSON.stringify(a.id)}, 'graceful').then((r) => JSON.stringify(r))`);
+        await waitFor(`${a.name}'s session`, `window.genieTest.agentDetail(${JSON.stringify(a.id)}).then((d) => d?.session?.running === true)`, 60_000);
+        await ev(`window.genieTest.prompt(${JSON.stringify(a.id)}, 'keep going with the plan').then((r) => JSON.stringify(r))`);
+        await waitFor(`${a.name} working`, `window.genieTest.agentDetail(${JSON.stringify(a.id)}).then((d) => d?.session?.turnState === 'working')`, 20_000);
+    }
+    await sleep(4000);
+
+    /** One shape of the board: shot, measured, checked. `tag` prefixes its shots and its checks. */
+    async function measureShape(tag, words) {
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: HEIGHT - 5, button: 'none' });
+        await sleep(800);
+        const m = JSON.parse(await ev(MEASURE));
+        proof.seen[tag] = m;
+        if (m.error) throw new Error(m.error);
+        say(`${tag}: ${words}, board ${m.boardWidth} px, columns ${m.columns.map((c) => `${c.label} ${c.width}`).join(' | ')}`);
+        await shot(`${tag}-1-window`);
+        await shot(`${tag}-2-table`, m.table);
+        const c = (n, name, ok, detail) => check(`${tag}.${n} [${words}, board ${m.boardWidth} px] ${name}`, ok, detail);
+        c(1, 'CONTROL: twenty agent rows are on the board', m.rows === AGENTS.length, m.rows);
+        const cut = m.names.filter((n) => n.needs > n.shown + 1 || !NAMES.includes(n.name));
+        c(2, 'every agent name is whole (its box is as wide as its text)', m.names.length === AGENTS.length && cut.length === 0 && m.names.every((n) => n.shown > 0), { cut: cut.slice(0, 4), narrowest: Math.min(...m.names.map((n) => n.shown)) });
+        const empty = m.columns.filter((col) => col.filledRows === 0);
+        c(3, 'no column is empty on every row', empty.length === 0, { empty: empty.map((col) => `${col.label} (${col.width}px)`), columns: m.columns.map((col) => `${col.label} ${col.width}px ${col.filledRows}/20`) });
+        c(4, 'no Comms cell reads "0"', m.zeros.length === 0, { zeros: m.zeros.length });
+        // A cut target with a plan: the pointer on it opens the plan hover, which must hold the whole text (six of them).
+        const planMissing = [];
+        for (const one of m.planCut.slice(0, 6)) {
+            const sel = `[data-surface="dashboard"] [data-agent="${one.agent}"] [data-plan-hover]`;
+            const at = await ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + Math.min(40, r.width / 2), y: r.top + r.height / 2 }; })()`);
+            if (!at) { planMissing.push({ ...one, why: 'no plan cell' }); continue; }
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y, button: 'none' });
+            const open = await waitFor(`${one.agent}'s plan hover`, `Boolean(document.querySelector('[data-plan-full]'))`, 5_000);
+            const shows = open ? await ev(`document.querySelector('[data-plan-full]')?.textContent ?? ''`) : '';
+            if (!shows.includes(one.words)) planMissing.push({ ...one, why: open ? 'the hover does not hold it' : 'no hover opened' });
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: HEIGHT - 5, button: 'none' });
+            await waitFor('the plan hover to close', `!document.querySelector('[data-plan-full]')`, 3_000);
+        }
+        c(5, "every text cut short carries its whole text on hover (a tooltip, or its plan's hover)", m.cutNoTip.length === 0 && planMissing.length === 0, { noTooltip: m.cutNoTip.slice(0, 4), planHover: { cut: m.planCut.length, opened: Math.min(6, m.planCut.length), missing: planMissing.slice(0, 4) } });
+        c(6, "CONTROL: the header's columns line up with every row's cells", m.misaligned === 0, { misaligned: m.misaligned });
+        c(7, "no blank width at the right: the last column ends at the table's edge", Math.abs(m.rightGap) <= 2 && empty.reduce((sum, col) => sum + col.width, 0) === 0, { rightGap: m.rightGap, blankColumnsPx: empty.reduce((sum, col) => sum + col.width, 0) });
+        c(8, 'the board does not scroll sideways: the table fits the width it has', m.sideways.length === 0, { sideways: m.sideways });
+        return m;
+    }
+
+    // The chat dock (on every page) narrowed to its minimum with its own separator, one press at a time (a burst all reads
+    // the same width), so the window can give the board the width under test.
+    const narrowed = await ev(`(() => { const sep = document.querySelector('[data-chat-resize]'); if (!sep) return null; sep.focus(); return Number(sep.getAttribute('aria-valuenow')); })()`);
+    for (let i = 0; narrowed !== null && i < 12; i++) {
+        await ev(`(() => { document.querySelector('[data-chat-resize]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); return true; })()`);
+        await sleep(150);
+    }
+    await sleep(800);
+    const dock = await ev(`Number(document.querySelector('[data-chat-resize]')?.getAttribute('aria-valuenow') ?? 0)`);
+    check("0d. genie's chat dock is narrowed to its minimum with its own separator", narrowed !== null && dock > 0 && dock <= 400, { from: narrowed, dock });
+    proof.seen.dock = dock;
+
+    /** Size the WINDOW so the BOARD (the Dashboard surface) is `board` px wide, measured; two passes settle it. */
+    async function sizeBoard(board) {
+        for (let pass = 0; pass < 2; pass++) {
+            const now = JSON.parse(await ev(`JSON.stringify({ inner: window.innerWidth, board: Math.round(document.querySelector('[data-surface="dashboard"]').getBoundingClientRect().width) })`));
+            if (Math.abs(now.board - board) <= 4) break;
+            await sizeWindow(now.inner + (board - now.board));
+        }
+        return Math.round(await ev(`document.querySelector('[data-surface="dashboard"]').getBoundingClientRect().width`));
+    }
+
+    // A. THE OWNER'S BOARD: ~1130 px wide, twenty agents. Every filled column, every name whole, nothing empty.
+    const boardA = await sizeBoard(1130);
+    check("A.0 the board is sized to the owner's ~1130 px", Math.abs(boardA - 1130) <= 8, { board: boardA });
+    const a = await measureShape('A', "the owner's board, ~1130 px");
+    const labelsA = a.columns.map((c) => c.label);
+    check("A.9 Workspace, Status and Current target are all drawn on the owner's board", ['Workspace', 'Status', 'Current target'].every((l) => labelsA.includes(l)), labelsA);
+    const wsCut = a.cutNoTip.filter((x) => x.column === 'Workspace').length;
+    proof.seen.workspaceCut = wsCut;
+    // B. A NARROWER BOARD, ~600 px: the fallback. Workspace, Status and Current target still all drawn.
+    const boardB = await sizeBoard(600);
+    check('B.0 the board is sized to ~600 px', Math.abs(boardB - 600) <= 8, { board: boardB });
+    const b = await measureShape('B', 'a narrower board, ~600 px');
+    const labelsB = b.columns.map((c) => c.label);
+    check('B.9 Workspace, Status and Current target are all still drawn at ~600 px', ['Workspace', 'Status', 'Current target'].every((l) => labelsB.includes(l)), labelsB);
+} catch (error) {
+    failed = true;
+    say(`FAIL ${error?.stack ?? error}`);
+    proof.error = String(error?.message ?? error);
+    try { await shot('99-failed'); } catch { /* no window */ }
+}
+
+proof.ok = !failed && proof.checks.every((c) => c.ok);
+writeFileSync(join(OUT, 'proof.json'), `${JSON.stringify(proof, null, 2)}\n`);
+say(proof.ok ? 'ALL PROVEN' : `NOT PROVEN: ${proof.checks.filter((c) => !c.ok).map((c) => c.name).join('; ') || proof.error}`);
+await finish(proof.ok ? 0 : 1);
