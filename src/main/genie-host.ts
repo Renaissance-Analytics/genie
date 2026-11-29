@@ -1938,7 +1938,6 @@ async function main(): Promise<void> {
         load: () => { try { return JSON.parse(readFileSync(limitAlertsFile, 'utf8')); } catch { return {}; } },
         accounts: () => headroomFeed.accounts(),
         alerts: () => parseLimitAlerts(settings.snapshot()[LIMIT_ALERTS_SETTING]),
-        nameOf: (accountId, provider) => accounts.get(accountId)?.label ?? provider,
         save: (state) => { try { writeFileSync(limitAlertsFile, JSON.stringify(state)); } catch (error) { say(`rate-limit alerts: could not save what is armed: ${error instanceof Error ? error.message : String(error)}`); } },
         emit: (signal) => { limitNotices.record(signal); engine.callback({ name: 'toolSignal', signal }); },
     });

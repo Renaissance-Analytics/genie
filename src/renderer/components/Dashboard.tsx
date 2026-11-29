@@ -22,7 +22,7 @@ import { agentStatusStyle } from '../agent-status-color.js';
 import { useDashboardFilter, useNeedsYouFilter } from '../dashboard-filter.js';
 import { DAY_MS, deckBand, dismissableOlderThan, dismissableStale, signalStrip, type DeckItem, type SignalAction, type SignalState } from '../../core/deck.js';
 import type { ApprovalAnswering } from '../../core/approval-answering.js';
-import { groupWaiting, needsYouChipCount, needsYouRows, waitingBadges, type WaitingBadge, type WaitingKind } from '../../core/waiting.js';
+import { groupWaiting, needsYouChipCount, needsYouRows, waitingBadges, withoutGone, type WaitingBadge, type WaitingKind } from '../../core/waiting.js';
 import { DeckRow, type RowProps } from './DeckRow.js';
 import { dashboardAction, isTypingTarget, stepFocus } from '../../core/keys.js';
 import {
@@ -586,6 +586,8 @@ export interface DashboardWaiting {
     onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[]) => void) | undefined;
     /** The last refused action, said beside THAT item (or under the header for the two bulk dismissals). */
     formRefusal?: { itemId: string; reason: string } | null | undefined;
+    /** Items the host answered as no longer waiting (core/waiting.ts `rememberGone`, Tynn issue #770): not drawn. */
+    gone?: ReadonlySet<string> | undefined;
     /** Dismiss an agent's question without an answer, with the notes written in its form. Absent = not offered. */
     onDismiss?: ((item: DeckItem, notes: string[]) => void) | undefined;
     /** "Dismiss all older than 1 day": the age, in ms. Absent = not offered. */
@@ -710,7 +712,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const { filter, toggle } = useDashboardFilter();
     const { sleeping: showSleeping, stopped: showStopped } = filter;
     const needsYou = useNeedsYouFilter();
-    const items = waiting?.items ?? NO_ITEMS;
+    // What the host said is gone is not drawn (Tynn issue #770): the window's copy of it is the stale one.
+    const items = withoutGone(waiting?.items ?? NO_ITEMS, waiting?.gone);
     // "Needs you": only the agents with something waiting - the Sleeping / Stopped filters do not hide one that needs the person.
     const shown = waiting && needsYou.on ? dashboardRows(needsYouRows(all, items), { sleeping: true, stopped: true }) : dashboardRows(all, filter);
     const groups = groupWaiting(items, new Set(shown.map((row) => row.id)));
@@ -719,7 +722,9 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const focusKey = focusItem === null ? null : ([...groups.byAgent].find(([, list]) => list.some((i) => i.id === focusItem))?.[0] ?? (groups.genie.some((i) => i.id === focusItem) ? GENIE_ROW : null));
     const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set(waiting?.initiallyOpen ?? []));
     const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
-    const isOpen = (key: string): boolean => !closed.has(key) && (opened.has(key) || key === focusKey || (needsYou.on && waiting !== undefined));
+    // THE GENIE ROW IS OPEN until the person folds it (Tynn issue #770): what it holds needs the person, and one more click
+    // to see it is a click too many on the page he lives on.
+    const isOpen = (key: string): boolean => !closed.has(key) && (key === GENIE_ROW || opened.has(key) || key === focusKey || (needsYou.on && waiting !== undefined));
     const toggleOpen = (key: string): void => {
         const wasOpen = isOpen(key);
         setOpened((prev) => { const next = new Set(prev); if (wasOpen) next.delete(key); else next.add(key); return next; });
@@ -905,6 +910,22 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full border-[1.5px] border-[var(--fg-3)]" />Observed — terminal activity, commits and file writes only</span>
                 <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full border-[1.5px] border-dashed border-[var(--fg-3)]" />Remote — presence only</span>
             </div> : null}
+            {/*
+             * THE GENIE ROW, AT THE TOP (Tynn issue #770; the owner, 2026-11-29: "WHY ARE THESE STUPID NOTIFICATIONS STILL AT THE
+             * BOTTOM OF THE DASHBOARD"): what belongs to no agent (a flow signal, a workstation item, Genie's own asks), and what
+             * waits on an agent with no row on screen. Above the agent table, open, where the person looks first.
+             */}
+            {rowProps && groups.genie.length > 0 ? (
+                <div data-waiting-genie="" className="shrink-0 border-b border-[var(--border-1)]">
+                    <div className="flex h-8 items-center gap-3 border-b border-[var(--border-1)] pl-7 pr-5 text-[13px]">
+                        <Icon name="sparkles" size="sm" className="shrink-0 text-[var(--fg-3)]" />
+                        <span className="font-medium">Genie</span>
+                        <span className="text-xs text-[var(--fg-3)]">items that belong to no agent</span>
+                        <WaitingBadges owner={GENIE_ROW} badges={waitingBadges(groups.genie)} open={isOpen(GENIE_ROW)} onToggle={() => toggleOpen(GENIE_ROW)} />
+                    </div>
+                    {isOpen(GENIE_ROW) ? <WaitingItems owner={GENIE_ROW} items={groups.genie} row={rowProps} /> : null}
+                </div>
+            ) : null}
             <div ref={setTableEl} data-dashboard-table="" className="grid gap-x-4" style={{ gridTemplateColumns: dashboardGridTemplate(columns) }}>
             <div data-dashboard-columns="" className={`${SUBGRID} ${ROW_EDGE} h-7 items-center border-b border-[var(--border-1)] border-l-transparent text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]`}>
                 {columns.map((column) => column === 'windows'
@@ -918,18 +939,6 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                     {openTray === row.id ? <RowTrayView row={row} onNavigate={go} onTerminal={terminalOpenerFor(row)} /> : null}
                     {rowProps && groups.byAgent.has(row.id) && isOpen(row.id) ? <WaitingItems owner={row.id} items={groups.byAgent.get(row.id)!} row={rowProps} /> : null}
                 </Fragment>)}
-                {/* THE GENIE ROW: what belongs to no agent (a flow signal, a workstation item, Genie's own asks), and what waits on an agent with no row on screen. */}
-                {rowProps && groups.genie.length > 0 ? (
-                    <div data-waiting-genie="" className="col-span-full">
-                        <div className="flex h-8 items-center gap-3 border-b border-[var(--border-1)] pl-7 pr-5 text-[13px]">
-                            <Icon name="sparkles" size="sm" className="shrink-0 text-[var(--fg-3)]" />
-                            <span className="font-medium">Genie</span>
-                            <span className="text-xs text-[var(--fg-3)]">items that belong to no agent</span>
-                            <WaitingBadges owner={GENIE_ROW} badges={waitingBadges(groups.genie)} open={isOpen(GENIE_ROW)} onToggle={() => toggleOpen(GENIE_ROW)} />
-                        </div>
-                        {isOpen(GENIE_ROW) ? <WaitingItems owner={GENIE_ROW} items={groups.genie} row={rowProps} /> : null}
-                    </div>
-                ) : null}
             </div>
             </div>
             {workspaces.length === 0 ? <p data-dashboard-no-active-workspaces="" role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">No active workspaces. Redock a hibernated workspace from the sidebar to see it here.</p>

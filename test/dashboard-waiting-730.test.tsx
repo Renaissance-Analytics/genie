@@ -95,8 +95,9 @@ describe('the badges on each agent’s row', () => {
 });
 
 describe('opening a row shows its items with their own actions', () => {
-    it('closed by default: no items under any row', () => {
-        expect(ssr()).not.toContain('data-waiting-items=');
+    it('closed by default: no items under any AGENT row; the Genie row alone is open (Tynn issue #770)', () => {
+        const html = ssr();
+        expect([...html.matchAll(/data-waiting-items="([^"]+)"/g)].map((m) => m[1])).toEqual(['genie:']);
     });
 
     it('a question: its form in place, with Answer and Dismiss', () => {

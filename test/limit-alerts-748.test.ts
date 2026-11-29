@@ -255,7 +255,7 @@ describe('the host service', () => {
     const reset = T0 + 2 * HOUR;
     const make = (accounts: () => AccountHeadroom[], alerts: () => RateLimitAlert[], disk: { state: unknown }) => {
         const said: LimitAlertSignal[] = [];
-        const service = new LimitAlertService({ load: () => disk.state, accounts, alerts, nameOf: () => 'Work account', save: (s) => { disk.state = JSON.parse(JSON.stringify(s)); }, emit: (s) => said.push(s) });
+        const service = new LimitAlertService({ load: () => disk.state, accounts, alerts, save: (s) => { disk.state = JSON.parse(JSON.stringify(s)); }, emit: (s) => said.push(s) });
         return { service, said };
     };
 
@@ -265,7 +265,7 @@ describe('the host service', () => {
         service.check();
         service.check();
         expect(said).toHaveLength(1);
-        expect(said[0]).toMatchObject({ kind: 'limit-alert', alertId: 'l1', sound: 'alert-vega', title: 'Work account: 95% of the 5-hour window used' });
+        expect(said[0]).toMatchObject({ kind: 'limit-alert', alertId: 'l1', sound: 'alert-vega', title: '95% of the 5-hour window used', provider: 'claude' });
     });
 
     it('with no alerts set it reads nothing and says nothing (the default)', () => {
@@ -289,7 +289,7 @@ describe('the host service', () => {
 
     it('a state file that cannot be read starts empty', () => {
         const said: LimitAlertSignal[] = [];
-        const service = new LimitAlertService({ load: () => { throw new Error('unreadable'); }, accounts: () => [account(A, live('5h', 95, reset))], alerts: () => [alert90], nameOf: () => 'Work account', save: () => {}, emit: (s) => said.push(s) });
+        const service = new LimitAlertService({ load: () => { throw new Error('unreadable'); }, accounts: () => [account(A, live('5h', 95, reset))], alerts: () => [alert90], save: () => {}, emit: (s) => said.push(s) });
         service.check();
         expect(said).toHaveLength(1);
     });
@@ -299,7 +299,7 @@ describe('with no window open the notice is not lost', () => {
     const reset = T0 + 2 * HOUR;
     const fire = (book: LimitNoticeBook) => {
         const service = new LimitAlertService({
-            load: () => ({}), accounts: () => [account(A, live('5h', 95, reset))], alerts: () => [alert90], nameOf: () => 'Work account', save: () => {},
+            load: () => ({}), accounts: () => [account(A, live('5h', 95, reset))], alerts: () => [alert90], save: () => {},
             emit: (signal) => book.record(signal), now: () => T0,
         });
         service.check();
@@ -312,7 +312,7 @@ describe('with no window open the notice is not lost', () => {
         fire(book);
         const items = book.items(T0 + 1);
         expect(items).toHaveLength(1);
-        expect(items[0]).toMatchObject({ source: 'genie', agentId: null, workspaceId: null, blocking: false, title: 'Work account: 95% of the 5-hour window used', at: T0 });
+        expect(items[0]).toMatchObject({ source: 'genie', agentId: null, workspaceId: null, blocking: false, title: '95% of the 5-hour window used', provider: 'claude', at: T0 });
         expect(items[0]!.id.startsWith(LIMIT_NOTICE_DECK_PREFIX)).toBe(true);
         expect(items[0]!.detail).toMatch(/Resets .*(AM|PM)/);
     });

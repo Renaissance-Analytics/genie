@@ -1,6 +1,7 @@
 import { Badge, Button, Icon } from '@particle-academy/react-fancy';
 import { useState, type ReactNode, type RefObject } from 'react';
 import { QuestionForm } from './QuestionForm.js';
+import { ProviderLogo } from './ProviderLogo.js';
 import { personText } from '../../core/person-text.js';
 import { answeringFor, type ApprovalAnswering } from '../../core/approval-answering.js';
 import {
@@ -91,6 +92,9 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, f
                 {/* Blocking is the most important bit on the item, so it is the first thing on the row. An agent has
                     STOPPED — unless it no longer waits, and then the row says that instead. */}
                 {item.blocking && !stale ? <span data-blocking-dot className="size-2 shrink-0 rounded-full bg-[var(--warning)]" /> : null}
+
+                {/* The provider an item is about, as its logo (Tynn issue #770): a rate-limit notice names no account. */}
+                {item.provider ? <span data-deck-provider={item.provider} className="shrink-0 text-[var(--fg-3)]"><ProviderLogo provider={item.provider} size="sm" /></span> : null}
 
                 {item.agentName ? (
                     <Button size="xs" type="button" data-deck-agent={item.agentId} onClick={() => onOpenItem(item)} className="shrink-0 font-medium">

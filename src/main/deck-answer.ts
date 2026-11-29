@@ -1,7 +1,7 @@
 import type { FeatureAction } from '../renderer/features.js';
 import { approvalNoteText } from '../core/approval-note.js';
 import type { DeckItem } from '../core/deck.js';
-import { deckAnswerNotes, deckNoteRefusal } from '../core/deck-answer-wire.js';
+import { DECK_ITEM_GONE, deckAnswerNotes, deckNoteRefusal } from '../core/deck-answer-wire.js';
 import { resolveDeckAnswer, resolveDeckForm } from '../core/deck-resolve.js';
 import { HUMAN } from '../core/inbox.js';
 import type { AttentionStore } from './attention-store.js';
@@ -51,8 +51,8 @@ export interface DeckAnswerPorts {
 
 const NEEDS_WINDOW = (what: string): string => `${what} needs Genie’s window on this machine: open Genie there`;
 
-/** No longer on this host's Deck: answered, dismissed, withdrawn — or never one of its items. */
-export const DECK_ITEM_GONE = 'This is no longer waiting here: it was answered, dismissed or withdrawn. Nothing was sent.';
+/** No longer on this host's Deck (core/deck-answer-wire.ts, where the window reads it too). */
+export { DECK_ITEM_GONE };
 
 /** The item this answer names, as THIS host holds it; `null` when it holds none by that id. */
 async function ownItem(ports: DeckAnswerPorts, id: unknown): Promise<DeckItem | null> {
