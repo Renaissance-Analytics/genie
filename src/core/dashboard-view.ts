@@ -329,9 +329,9 @@ export type DashboardColumn = 'agent' | 'workspace' | 'status' | 'target' | 'del
 export const COLUMN_TRACK: Readonly<Record<DashboardColumn, string>> = {
     agent: 'max-content',
     workspace: 'fit-content(16rem)',
-    status: 'minmax(9rem,1fr)',
-    target: 'minmax(8rem,2fr)',
-    delivery: 'minmax(8rem,1.25fr)',
+    status: 'minmax(6rem,1fr)',
+    target: 'minmax(6rem,2fr)',
+    delivery: 'minmax(6rem,1.25fr)',
     comms: 'max-content',
     context: 'max-content',
     windows: '1.75rem',

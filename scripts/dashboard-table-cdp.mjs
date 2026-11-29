@@ -289,6 +289,14 @@ try {
         await waitFor(`${a.name}'s target on its row`, `Boolean(document.querySelector('[data-surface="dashboard"] [data-agent="${a.id}"] [data-plan-hover]'))`, 30_000);
     }
     await sleep(3000);
+    // A fresh home opens genie's chat beside the board. The owner's board (the report) had the window's width beside the
+    // sidebar: the chat is shot as it opened, then closed with its own Close button, and the table measured without it.
+    if (await ev(`Boolean(document.querySelector('[aria-label="Close chat"]'))`)) {
+        await shot('00-with-chat');
+        await ev(`(() => { document.querySelector('[aria-label="Close chat"]').click(); return true; })()`);
+        check('0c. genie\'s chat, open on the fresh home, is closed with its Close button', await waitFor('the chat to close', `!document.querySelector('[aria-label="Close chat"]')`, 10_000));
+        await sleep(1000);
+    } else proof.notes.push('no chat was open beside the board');
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: WIDTH - 5, y: HEIGHT - 5, button: 'none' });
     await sleep(800);
     const m = JSON.parse(await ev(MEASURE));
