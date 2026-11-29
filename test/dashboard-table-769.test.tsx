@@ -89,8 +89,10 @@ describe('the agent NAME gets the width first (Tynn #769)', () => {
     it('an account the agent moves off (or stays on) is the logo in the warning colour, the words in its tooltip', () => {
         const html = render([row(0, { account: { label: ACCOUNT, movesTo: 'other@example.test' } }), row(1)]);
         const moving = element(html, 'data-column="agent"', html.indexOf('data-agent="agent_0"'));
-        expect(moving).toMatch(/data-provider-logo="claude"[^>]*title="[^"]*On work-account@example\.test until idle, then other@example\.test"/);
-        expect(moving).toMatch(/data-provider-logo="claude"[^>]*class="[^"]*text-\[var\(--warning\)\]/);
+        // The logo's own opening tag, whatever order React writes its attributes in.
+        const logo = /<span[^>]*data-provider-logo="claude"[^>]*>/.exec(moving)![0];
+        expect(logo).toMatch(/title="[^"]*On work-account@example\.test until idle, then other@example\.test"/);
+        expect(logo).toMatch(/class="[^"]*text-\[var\(--warning\)\]/);
         // CONTROL: the agent that stays put is not in the warning colour.
         expect(element(html, 'data-column="agent"', html.indexOf('data-agent="agent_1"'))).not.toContain('--warning');
         expect(text(html)).not.toContain('other@example.test');
@@ -137,9 +139,12 @@ describe('a column no row fills is not drawn (Tynn #769)', () => {
 describe('Workspace and Current target take the freed width, and say the whole text where they still cut (Tynn #769)', () => {
     it('the target column takes the largest share; workspace grows to its name up to a cap', () => {
         const tracks = view.dashboardGridTemplate(view.dashboardColumns(BOARD, { windows: true })).split(/\s+(?![^(]*\))/);
-        expect(tracks[1]).toMatch(/^fit-content\(/);
+        // Workspace never collapses to nothing while it is drawn (the first Azure run measured it at 0 px): a 6rem floor, then
+        // as wide as its name; the name itself is capped at 16rem in the cell, with its tooltip.
+        expect(tracks[1]).toBe('minmax(6rem,max-content)');
         const fr = (t: string) => Number(/([\d.]+)fr/.exec(t)?.[1] ?? 0);
         expect(fr(tracks[3]!)).toBeGreaterThan(fr(tracks[2]!));
+        expect(element(render(BOARD), 'data-open-workspace=')).toMatch(/max-w-\[16rem\]/);
     });
 
     it('every workspace name and every target text has its whole text as a tooltip', () => {
@@ -150,5 +155,49 @@ describe('Workspace and Current target take the freed width, and say the whole t
             expect(element(html, 'data-column="workspace"', at)).toContain(`title="${ws.name}"`);
             expect(element(html, 'data-column="target"', at)).toContain(`title="${r.target}"`);
         }
+    });
+});
+
+/**
+ * THE BOARD BESIDE GENIE'S CHAT (Tynn #769, found by the first Azure run): genie's chat pane is on every page, so at a
+ * 1130 px window the board itself is about 400 px wide. The fixed grid overflowed it by 368 px; a whole name plus every
+ * column cannot fit. So the board measures its own width and draws the columns that fit, dropping the least needed first
+ * (Latest delivery, Context, Comms, the windows menu, Workspace, Current target). Agent and Status always stay. Unknown
+ * width (server render, a test with no layout) = every filled column.
+ */
+describe('a narrow board drops columns rather than cut the name or scroll sideways (Tynn #769)', () => {
+    const ALL = ['agent', 'workspace', 'status', 'target', 'delivery', 'comms', 'context', 'windows'] as const;
+    const names = NAMES;
+    it('wide enough: every filled column stays', () => {
+        expect(view.fitColumns(ALL, { width: 1400, names })).toEqual(ALL);
+    });
+    it('beside the chat (~400 px): agent and status, nothing that would not fit', () => {
+        const fit = view.fitColumns(ALL, { width: 402, names });
+        expect(fit.slice(0, 1)).toEqual(['agent']);
+        expect(fit).toContain('status');
+        expect(fit).not.toContain('delivery');
+        expect(fit).not.toContain('comms');
+        expect(fit).not.toContain('context');
+        // What is drawn fits: the agent's estimate, each kept column's minimum, the gaps and the row's padding.
+        expect(view.columnsMinPx(fit, names)).toBeLessThanOrEqual(402);
+    });
+    it('the drop order: delivery first, then context, comms, windows, workspace, target', () => {
+        const widths = [2000, 1000, 900, 800, 700, 600, 500, 450, 400, 350, 300];
+        const seen = widths.map((width) => view.fitColumns(ALL, { width, names }));
+        const order = ['delivery', 'context', 'comms', 'windows', 'workspace', 'target'];
+        // As the board narrows, a column once dropped stays dropped, and none goes before one earlier in the order.
+        for (let i = 1; i < seen.length; i++) for (const c of seen[i]!) expect(seen[i - 1]).toContain(c);
+        for (const fit of seen) {
+            const dropped = order.filter((c) => !fit.includes(c as never));
+            expect(dropped).toEqual(order.slice(0, dropped.length));
+        }
+        // CONTROL: the range really does drop all six somewhere.
+        expect(seen.at(-1)).toEqual(['agent', 'status']);
+    });
+    it('a column the board does not draw is not brought back by fitting', () => {
+        expect(view.fitColumns(['agent', 'workspace', 'status'], { width: 2000, names })).toEqual(['agent', 'workspace', 'status']);
+    });
+    it('width unknown: every filled column (the server render above)', () => {
+        expect(view.fitColumns(ALL, { width: null, names })).toEqual(ALL);
     });
 });
