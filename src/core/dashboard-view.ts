@@ -294,22 +294,80 @@ export type CommsCell = { count: number; level: CommsLevel | null } | null;
  *  3. **A cell with no light.** `level: null` — the count is a fact we hold, the recency is
  *     not. `ActivityLight` renders nothing for it, because a grey dot asserts "quiet".
  *
- * And the case that is NOT nothing: a measured `0`. The agent told us it works alone, which
- * is information, and suppressing it would be indistinguishable from never having looked.
- * With no collaborators there is no edge, so there is no recency either — whatever the clock
- * says, a light there would be traffic on a link that does not exist.
+ * And a measured `0` (Tynn #769; the owner, 2026-11-29, a board whose Comms column was twenty zeros: "so much wasted
+ * space"): **no cell either**. It used to render, as the fact "works alone"; on a board where most agents work alone
+ * it was a column of zeros nobody reads, and it held the column open. An agent with collaborators shows their count;
+ * one without shows nothing, the same as Context below its threshold.
  */
 export function commsOf(row: AgentRow): CommsCell {
     if (row.fidelity !== 'declared') return null;
-    if (row.collaborators === null) return null;
+    if (row.collaborators === null || row.collaborators <= 0) return null;
 
     const level: CommsLevel | null =
-        row.collaborators === 0 || row.commsAgeSeconds === null ? null
+        row.commsAgeSeconds === null ? null
         : row.commsAgeSeconds <= COMMS_LIVE_WITHIN ? 'live'
         : row.commsAgeSeconds <= COMMS_RECENT_WITHIN ? 'recent'
         : 'quiet';
 
     return { count: row.collaborators, level };
+}
+
+/** The board's columns, in order. */
+export type DashboardColumn = 'agent' | 'workspace' | 'status' | 'target' | 'delivery' | 'comms' | 'context' | 'windows';
+
+/**
+ * EACH COLUMN'S TRACK (Tynn #769; the owner, 2026-11-29, ~1130 px and ~20 agents: "so much wasted space and cutoff data").
+ * They were fixed (`150px 120px …`): every name cut to a letter beside its account's address, the workspace cut at 120 px,
+ * while three empty columns kept their width. Now:
+ *  - **agent** is `max-content`: the longest name on the board sets it, so a name is never cut (its cell caps a
+ *    pathological one, with the whole name as its tooltip). The header and every row share the ONE grid (subgrid), which is
+ *    what lets a content-sized track line up.
+ *  - **workspace** grows to its name up to 16rem (`fit-content`), then cuts with its tooltip.
+ *  - **status / target / delivery** share what is left, target the largest share; their minimums keep a word readable.
+ *  - **comms / context** are as wide as what they show; **windows** is the one icon.
+ */
+export const COLUMN_TRACK: Readonly<Record<DashboardColumn, string>> = {
+    agent: 'max-content',
+    workspace: 'fit-content(16rem)',
+    status: 'minmax(9rem,1fr)',
+    target: 'minmax(8rem,2fr)',
+    delivery: 'minmax(8rem,1.25fr)',
+    comms: 'max-content',
+    context: 'max-content',
+    windows: '1.75rem',
+};
+
+export const COLUMN_LABEL: Readonly<Record<DashboardColumn, string>> = {
+    agent: 'Agent', workspace: 'Workspace', status: 'Status', target: 'Current target', delivery: 'Latest delivery',
+    comms: 'Comms', context: 'Context', windows: 'Open in a new window',
+};
+
+/**
+ * THE COLUMNS THIS BOARD DRAWS: a column no row fills is not drawn at all (Tynn #769), header and cells both, so its width
+ * goes to the columns that have something to say. Agent, Workspace and Status always have something. `windows` is whether
+ * any row may open windows (a renderer fact: its openers and the window's scope).
+ */
+export function dashboardColumns(rows: readonly AgentRow[], has: { windows: boolean }): readonly DashboardColumn[] {
+    const columns: DashboardColumn[] = ['agent', 'workspace', 'status'];
+    if (rows.some((row) => targetOf(row) !== null)) columns.push('target');
+    if (rows.some((row) => row.delivery !== null)) columns.push('delivery');
+    if (rows.some((row) => commsOf(row) !== null)) columns.push('comms');
+    if (rows.some((row) => contextOf(row) !== null)) columns.push('context');
+    if (has.windows) columns.push('windows');
+    return columns;
+}
+
+/** The grid template for those columns: one value, set once on the table (the header and rows are its subgrids). */
+export function dashboardGridTemplate(columns: readonly DashboardColumn[]): string {
+    return columns.map((column) => COLUMN_TRACK[column]).join(' ');
+}
+
+/** What the agent cell's provider logo says on hover about the account (Tynn #1084, #769), and whether it is a warning. */
+export function accountWords(account: AgentRow['account']): { words: string; warn: boolean } | null {
+    if (!account) return null;
+    if (account.stays) return { words: `Stays on ${account.label}: ${account.stays}`, warn: true };
+    if (account.movesTo) return { words: `On ${account.label} until idle, then ${account.movesTo}`, warn: true };
+    return { words: `On ${account.label}`, warn: false };
 }
 
 /** What occupies the "current target" column — they are mutually exclusive. */

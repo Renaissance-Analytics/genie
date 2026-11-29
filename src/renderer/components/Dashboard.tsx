@@ -26,8 +26,13 @@ import { groupWaiting, needsYouChipCount, needsYouRows, waitingBadges, type Wait
 import { DeckRow, type RowProps } from './DeckRow.js';
 import { dashboardAction, isTypingTarget, stepFocus } from '../../core/keys.js';
 import {
+    accountWords,
+    COLUMN_LABEL,
     commsOf,
     contextOf,
+    dashboardColumns,
+    dashboardGridTemplate,
+    type DashboardColumn,
     fixRoute,
     dashboardRows,
     shownState,
@@ -91,9 +96,15 @@ type WindowOpened = { ok: true } | { ok: false; reason: string };
 
 const NO_ITEMS: readonly DeckItem[] = [];
 
-/** One shared template: Agent · Workspace · Status · Target · Delivery · Comms · Context · Windows. */
-const GRID =
-    'grid grid-cols-[150px_120px_minmax(160px,1.15fr)_minmax(0,1.1fr)_minmax(0,1.45fr)_60px_84px_36px] gap-4 pl-7 pr-5';
+/**
+ * THE TABLE'S GRID (Tynn #769): ONE template, on the table, from `dashboardGridTemplate` (core/dashboard-view.ts) - only the
+ * columns some row fills, the agent's track sized to the longest name. The header, the list and every row are its SUBGRIDS,
+ * so a content-sized column lines up across rows; a row's padding and left border are the same on the header (a transparent
+ * border), so the first column starts at the same x everywhere. The template is set as a `style` value: it is data (which
+ * columns this board has), not a styling choice a class could name.
+ */
+const SUBGRID = 'col-span-full grid grid-cols-subgrid';
+const ROW_EDGE = 'border-l-2 pl-7 pr-5';
 
 /** Dot colour carries STATE. Shape (below) carries what Genie can see. */
 /** One status colour for the whole row, fidelity dot and census chip. */
@@ -153,7 +164,7 @@ function DeliveryCell({ delivery }: { delivery: Delivery | null }) {
 
     const mono = delivery.kind === 'commit' || delivery.kind === 'file';
     return (
-        <div data-delivery={delivery.kind} className="flex min-w-0 items-center gap-2">
+        <div data-delivery={delivery.kind} title={delivery.sub ? `${delivery.main} · ${delivery.sub}` : delivery.main} className="flex min-w-0 items-center gap-2">
             <Icon name={DELIVERY_ICON[delivery.kind]} size="sm" className="shrink-0 text-[var(--fg-3)]" />
             <span className={`truncate text-xs ${mono ? 'font-mono' : ''}`}>{delivery.main}</span>
             {delivery.sub ? (
@@ -210,7 +221,7 @@ function WaitingBadges({ owner, badges, open, onToggle }: { owner: string; badge
 /** An agent's items (or the Genie row's), opened under its row: the Deck's own rows, with their own actions. */
 function WaitingItems({ owner, items, row }: { owner: string; items: readonly DeckItem[]; row: RowProps }) {
     return (
-        <div data-waiting-items={owner} className="border-b border-[var(--border-1)] bg-[var(--bg-1)]">
+        <div data-waiting-items={owner} className="col-span-full border-b border-[var(--border-1)] bg-[var(--bg-1)]">
             <div className="ml-5 border-l-2 border-[var(--accent)]/50">
                 {items.map((item) => <DeckRow key={item.id} item={item} {...row} />)}
             </div>
@@ -228,7 +239,7 @@ function RowTrayView({ row, onNavigate, onTerminal }: { row: AgentRow; onNavigat
     const terminal = useTerminalOpener(onTerminal);
     const k = (n: number) => `${Math.round(n / 1000)}k`;
     return (
-        <div data-row-tray={row.id} className="flex flex-col gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] py-3 pl-7 pr-5 text-[12px]">
+        <div data-row-tray={row.id} className="col-span-full flex flex-col gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] py-3 pl-7 pr-5 text-[12px]">
             {tray.target ? (
                 <div data-tray-section="target" className="flex flex-col gap-0.5">
                     <span className="text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]">Target</span>
@@ -280,8 +291,10 @@ function useTerminalOpener(onTerminal: (() => void | Promise<WindowOpened>) | un
     return { failed, open };
 }
 
-function AgentRowView({ row, workspaceName, workspaceColor, workspaceFault, workspacePulsed = false, onLocateRepo, onLocateFolder, onOpenWorkspace, onOpen, onFix, focused = false, reveal = null, onReveal, onArc, emoji, windows, waiting, switchOffer }: {
+function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFault, workspacePulsed = false, onLocateRepo, onLocateFolder, onOpenWorkspace, onOpen, onFix, focused = false, reveal = null, onReveal, onArc, emoji, windows, waiting, switchOffer }: {
     row: AgentRow;
+    /** The columns this board draws (core/dashboard-view.ts `dashboardColumns`): a cell is drawn for each, and only those. */
+    columns: readonly DashboardColumn[];
     workspaceName: string;
     workspaceColor?: string | undefined;
     workspaceFault?: WorkspaceFault | null | undefined;
@@ -312,6 +325,8 @@ function AgentRowView({ row, workspaceName, workspaceColor, workspaceFault, work
     const target = targetOf(row);
     const comms = commsOf(row);
     const context = contextOf(row);
+    const account = accountWords(row.account);
+    const has = (column: DashboardColumn) => columns.includes(column);
     // A Terminal that did not open is said on the row's windows button (Tynn #851), never a dead click; the next try clears it.
     const { failed: terminalFailed, open: openTerminal } = useTerminalOpener(windows?.onTerminal);
 
@@ -325,21 +340,20 @@ function AgentRowView({ row, workspaceName, workspaceColor, workspaceFault, work
             {...(role ? { 'data-reveal': role } : {})}
             // The windows column's button and its menu (portalled, still React children of this row) open windows, not the agent.
             onClick={(event) => { if (event.target instanceof Element && event.target.closest('[data-column="windows"],[data-react-fancy-dropdown]')) return; onOpen(row.id); }}
-            className={`${GRID} relative h-8 cursor-pointer items-center border-b border-[var(--border-1)] text-[13px] transition-opacity border-l-2 border-l-[var(--agent-status)] bg-[color-mix(in_srgb,var(--agent-status)_9%,transparent)] hover:bg-[color-mix(in_srgb,var(--agent-status)_15%,transparent)] ${focused ? 'bg-[var(--bg-2)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
+            className={`${SUBGRID} ${ROW_EDGE} relative h-8 cursor-pointer items-center border-b border-[var(--border-1)] text-[13px] transition-opacity border-l-[var(--agent-status)] bg-[color-mix(in_srgb,var(--agent-status)_9%,transparent)] hover:bg-[color-mix(in_srgb,var(--agent-status)_15%,transparent)] ${focused ? 'bg-[var(--bg-2)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
             // The reveal: the rest dims to .32; the row and its peers carry a 2px violet left border (the board).
             style={{ ...stateStyle(shownState(row)), ...(shownState(row) === 'sleeping' ? { opacity: 0.5 } : {}), ...(role === 'dim' ? { opacity: 0.32 } : role ? { boxShadow: 'inset 2px 0 0 var(--violet-400)' } : {}) }}
         >
-            <div className="flex min-w-0 items-center gap-2">
+            <div data-column="agent" className="flex min-w-0 items-center gap-2">
                 <FidelityDot fidelity={row.fidelity} state={shownState(row)} />
-                <span data-agent-name="" className="truncate font-medium">{row.name}</span>
+                {/* The whole name (Tynn #769): its track is as wide as the longest name; only a pathological one is capped, and says itself on hover. */}
+                <span data-agent-name="" title={row.name} className="max-w-[28ch] truncate font-medium">{row.name}</span>
                 {emoji ? <span data-row-emoji={emoji} className="shrink-0 animate-pulse" aria-label="what it just did">{emoji}</span> : null}
-                <ProviderLogo provider={row.provider} />
-                {row.account ? (
-                    // The account it is really on (Tynn #1084), and where it moves at its next idle.
-                    <span data-row-account="" className={`shrink-0 truncate text-xs ${row.account.movesTo || row.account.stays ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`} title={row.account.stays ? `Stays on ${row.account.label}: ${row.account.stays}` : row.account.movesTo ? `On ${row.account.label} until idle, then ${row.account.movesTo}` : `On ${row.account.label}`}>
-                        {row.account.stays ? `${row.account.label} (stays)` : row.account.movesTo ? `${row.account.label} → ${row.account.movesTo}` : row.account.label}
-                    </span>
-                ) : null}
+                {/*
+                 * The account it is really on (Tynn #1084) is its PROVIDER LOGO, the account in the tooltip (Tynn #769: the
+                 * address beside every name cut every name to a letter). Moving off it, or staying on it, is the warning colour.
+                 */}
+                <ProviderLogo provider={row.provider} title={account?.words} className={account?.warn ? 'text-[var(--warning)]' : ''} />
                 {switchOffer ? (
                     <Button type="button" size="xs" variant="ghost" icon="arrow-right-left" data-switch-offer-row={switchOffer.offer.id}
                         aria-label={`${offerWords(switchOffer.offer)} Switch account`}
@@ -353,25 +367,26 @@ function AgentRowView({ row, workspaceName, workspaceColor, workspaceFault, work
                 {workspaceColor ? <WorkspaceSwatch color={workspaceColor} /> : null}
                 {onOpenWorkspace ? (
                     <Button type="button" variant="ghost" size="xs" data-open-workspace={row.workspaceId} className="min-w-0 px-0 text-xs font-normal text-[var(--fg-2)]" labelClassName="truncate" onClick={(event) => { event.stopPropagation(); onOpenWorkspace(row.workspaceId); }} title={workspaceName}>{workspaceName}</Button>
-                ) : <span className="truncate text-xs text-[var(--fg-3)]">{workspaceName}</span>}
+                ) : <span className="truncate text-xs text-[var(--fg-3)]" title={workspaceName}>{workspaceName}</span>}
                 {workspaceFault?.kind === 'folder'
                     ? <Button type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-missing={row.workspaceId} data-action="locate-folder" aria-label="Locate folder" title={`Locate folder (${workspaceFault.text})`} className="shrink-0 px-1 text-[var(--warning)]" onClick={(event) => { event.stopPropagation(); onLocateFolder?.(row.workspaceId); }} />
                     : workspaceFault ? <Button type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-fault={workspaceFault.repo} data-action="locate-repo" aria-label="Locate repo" title={workspaceFault.text} className="shrink-0 px-1 text-[var(--warning)]" onClick={(event) => { event.stopPropagation(); onLocateRepo?.(row.workspaceId, workspaceFault.repo); }} /> : null}
             </div>
-            <div className="flex min-w-0 items-center gap-1.5">
+            <div data-column="status" className="flex min-w-0 items-center gap-1.5">
                 <span className={`shrink-0 font-medium ${STATUS_TONE[status.tone]}`}>{status.word}</span>
                 {waiting ? <WaitingBadges owner={row.id} badges={waiting.badges} open={waiting.open} onToggle={waiting.onToggle} /> : null}
-                {status.detail ? <span className="truncate text-xs text-[var(--fg-3)]" {...(status.title ? { title: status.title } : {})}>{status.detail}</span> : null}
+                {status.detail ? <span className="truncate text-xs text-[var(--fg-3)]" title={status.title ?? status.detail}>{status.detail}</span> : null}
             </div>
 
-            <div className="flex min-w-0 items-center gap-2">
+            {has('target') ? <div data-column="target" className="flex min-w-0 items-center gap-2">
                 {target?.kind === 'target' ? (
                     // Hovered, the whole plan (Tynn #918); the step and target stay as they are.
                     <PlanHover plan={target.plan}>
                         {target.step ? (
                             <span className="shrink-0 font-mono text-[11px] text-[var(--fg-4)]">{target.step}</span>
                         ) : null}
-                        <span className="truncate text-[var(--fg-2)]">{target.text}</span>
+                        {/* With a plan, its hover lists the whole plan (this step in it); without one, the whole text is the tooltip. */}
+                        <span className="truncate text-[var(--fg-2)]" {...(target.plan ? {} : { title: target.text })}>{target.text}</span>
                     </PlanHover>
                 ) : null}
 
@@ -406,9 +421,9 @@ function AgentRowView({ row, workspaceName, workspaceColor, workspaceFault, work
                         ))}
                     </div>
                 ) : null}
-            </div>
+            </div> : null}
 
-            <DeliveryCell delivery={row.delivery} />
+            {has('delivery') ? <div data-column="delivery" className="min-w-0"><DeliveryCell delivery={row.delivery} /></div> : null}
 
             {/*
              * Comms. Absent for observed and remote agents, and absent when the count could
@@ -419,7 +434,8 @@ function AgentRowView({ row, workspaceName, workspaceColor, workspaceFault, work
              * passed. Violet overrides the component's generic emerald ramp because the board
              * specifies violet for comms, and `tailwind-merge` resolves the later class.
              */}
-            <div
+            {has('comms') ? <div
+                data-column="comms"
                 data-comms-cell=""
                 className="flex items-center gap-1.5 text-xs text-[var(--fg-2)]"
                 {...(comms && comms.count > 0 && onReveal ? { onMouseEnter: (event: ReactMouseEvent) => { onReveal(row.id); onArc?.enter(row.id, event); }, onMouseMove: (event: ReactMouseEvent) => onArc?.move(event), onMouseLeave: () => { onReveal(null); onArc?.leave(); } } : {})}
@@ -438,10 +454,10 @@ function AgentRowView({ row, workspaceName, workspaceColor, workspaceFault, work
                         />
                     </>
                 ) : null}
-            </div>
+            </div> : null}
 
             {/* Context: a WARNING, not a readout. Nothing below 160k; amber there, red at 180k. */}
-            <div className="flex items-center gap-1.5">
+            {has('context') ? <div data-column="context" className="flex items-center gap-1.5">
                 {context ? (
                     <>
                         <span className="block h-1 w-9 overflow-hidden rounded-sm bg-[var(--bg-3)]">
@@ -458,10 +474,10 @@ function AgentRowView({ row, workspaceName, workspaceColor, workspaceFault, work
                         </span>
                     </>
                 ) : null}
-            </div>
+            </div> : null}
 
             {/* The windows column (Tynn #706): an icon Button and a menu of Terminal / Files, each in a NEW window; this one stays. */}
-            <div data-column="windows" className="flex items-center justify-end">
+            {has('windows') ? <div data-column="windows" className="flex items-center justify-end">
                 {windows ? (
                     <Dropdown placement="bottom-end">
                         <Dropdown.Trigger>
@@ -481,7 +497,7 @@ function AgentRowView({ row, workspaceName, workspaceColor, workspaceFault, work
                         </Dropdown.Items>
                     </Dropdown>
                 ) : null}
-            </div>
+            </div> : null}
         </div>
     );
 }
@@ -757,6 +773,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
         return row.id === genie?.id ? 'Genie' : workspace?.name ?? (workspace?.path ? workspace.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? row.workspaceId : row.workspaceId);
     };
     const legend = rows.some((row) => row.fidelity !== 'declared');
+    // The columns this board draws (Tynn #769): only those some shown row fills; the windows column when any row opens windows.
+    const columns = dashboardColumns(shown, { windows: shown.some(opensWindows) });
 
     if (workspaces === null) {
         return (
@@ -874,20 +892,22 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full border-[1.5px] border-[var(--fg-3)]" />Observed — terminal activity, commits and file writes only</span>
                 <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full border-[1.5px] border-dashed border-[var(--fg-3)]" />Remote — presence only</span>
             </div> : null}
-            <div className={`${GRID} h-7 items-center border-b border-[var(--border-1)] text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]`}>
-                {['Agent', 'Workspace', 'Status', 'Current target', 'Latest delivery', 'Comms', 'Context'].map((label) => <span key={label} className="truncate">{label}</span>)}
-                {/* Icon only (Tynn #706): the tooltip says what the column is. */}
-                <div data-column-header="windows" title="Open in a new window" aria-label="Open in a new window" className="flex items-center justify-end"><Icon name="app-window" size="xs" /></div>
+            <div data-dashboard-table="" className="grid gap-x-4" style={{ gridTemplateColumns: dashboardGridTemplate(columns) }}>
+            <div data-dashboard-columns="" className={`${SUBGRID} ${ROW_EDGE} h-7 items-center border-b border-[var(--border-1)] border-l-transparent text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]`}>
+                {columns.map((column) => column === 'windows'
+                    // Icon only (Tynn #706): the tooltip says what the column is.
+                    ? <div key={column} data-column-header="windows" title={COLUMN_LABEL.windows} aria-label={COLUMN_LABEL.windows} className="flex items-center justify-end"><Icon name="app-window" size="xs" /></div>
+                    : <span key={column} data-column-header={column} className="truncate">{COLUMN_LABEL[column]}</span>)}
             </div>
-            <div data-dashboard-list="">
+            <div data-dashboard-list="" className={SUBGRID}>
                 {shown.map((row) => <Fragment key={row.id}>
-                    <AgentRowView waiting={groups.byAgent.has(row.id) ? { badges: waitingBadges(groups.byAgent.get(row.id)!), open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onFix={onFix} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
+                    <AgentRowView columns={columns} waiting={groups.byAgent.has(row.id) ? { badges: waitingBadges(groups.byAgent.get(row.id)!), open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onFix={onFix} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
                     {openTray === row.id ? <RowTrayView row={row} onNavigate={go} onTerminal={terminalOpenerFor(row)} /> : null}
                     {rowProps && groups.byAgent.has(row.id) && isOpen(row.id) ? <WaitingItems owner={row.id} items={groups.byAgent.get(row.id)!} row={rowProps} /> : null}
                 </Fragment>)}
                 {/* THE GENIE ROW: what belongs to no agent (a flow signal, a workstation item, Genie's own asks), and what waits on an agent with no row on screen. */}
                 {rowProps && groups.genie.length > 0 ? (
-                    <div data-waiting-genie="">
+                    <div data-waiting-genie="" className="col-span-full">
                         <div className="flex h-8 items-center gap-3 border-b border-[var(--border-1)] pl-7 pr-5 text-[13px]">
                             <Icon name="sparkles" size="sm" className="shrink-0 text-[var(--fg-3)]" />
                             <span className="font-medium">Genie</span>
@@ -897,6 +917,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                         {isOpen(GENIE_ROW) ? <WaitingItems owner={GENIE_ROW} items={groups.genie} row={rowProps} /> : null}
                     </div>
                 ) : null}
+            </div>
             </div>
             {workspaces.length === 0 ? <p data-dashboard-no-active-workspaces="" role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">No active workspaces. Redock a hibernated workspace from the sidebar to see it here.</p>
                 : waiting && needsYou.on && shown.length === 0 && groups.genie.length === 0 ? <p data-needs-you="empty" role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">Nothing needs you.</p>

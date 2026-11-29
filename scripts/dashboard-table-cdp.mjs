@@ -229,6 +229,7 @@ const MEASURE = `(() => {
   const filled = columns.map(() => 0);
   const zeros = [];
   const cutNoTip = [];
+  const planCut = [];
   const commsAt = columns.findIndex((c) => /^comms$/i.test(c.label));
   for (const row of rows) {
     const seen = new Set();
@@ -242,6 +243,8 @@ const MEASURE = `(() => {
     for (const el of row.querySelectorAll('*')) {
       if (!visible(el) || getComputedStyle(el).textOverflow !== 'ellipsis' || el.scrollWidth <= el.clientWidth + 1) continue;
       const words = (el.textContent ?? '').trim();
+      // A target under its plan's hover: the hover lists the whole plan; it is opened and read below, with a real pointer.
+      if (el.closest('[data-plan-hover]')) { planCut.push({ agent: row.getAttribute('data-agent'), words }); continue; }
       const tip = el.closest('[title]')?.getAttribute('title') ?? '';
       if (!tip.includes(words)) cutNoTip.push({ text: words.slice(0, 60), tip: tip.slice(0, 60), column: columns[columnAt(el.getBoundingClientRect().left + 2)]?.label ?? null });
     }
@@ -254,7 +257,7 @@ const MEASURE = `(() => {
   const contentRight = header.getBoundingClientRect().right - parseFloat(hs.paddingRight) - parseFloat(hs.borderRightWidth);
   return JSON.stringify({
     rows: rows.length, columns: columns.map((c, i) => ({ label: c.label, left: Math.round(c.left), width: Math.round(c.width), filledRows: filled[i] })),
-    names, zeros, cutNoTip, misaligned, rightGap: Math.round(contentRight - columns.at(-1).right),
+    names, zeros, cutNoTip, planCut, misaligned, rightGap: Math.round(contentRight - columns.at(-1).right),
     table: (() => { const list = rows[0]?.parentElement; const top = header.getBoundingClientRect().top; const bottom = Math.max(...rows.map((r) => r.getBoundingClientRect().bottom)); const l = surface.getBoundingClientRect(); return { x: Math.max(0, l.left), y: Math.max(0, top - 4), width: l.width, height: Math.max(40, bottom - top + 8) }; })(),
   });
 })()`;
@@ -300,7 +303,21 @@ try {
     const empty = m.columns.filter((c) => c.filledRows === 0);
     check('3. no column is empty on every row', empty.length === 0, { empty: empty.map((c) => `${c.label} (${c.width}px)`), columns: m.columns });
     check('4. no Comms cell reads "0"', m.zeros.length === 0, { zeros: m.zeros.length });
-    check('5. every text cut short carries its whole text as a tooltip', m.cutNoTip.length === 0, m.cutNoTip.slice(0, 6));
+    // A cut target with a plan: the pointer on it opens the plan hover, which must hold the whole text.
+    const planMissing = [];
+    for (const cut of m.planCut) {
+        const sel = `[data-surface="dashboard"] [data-agent="${cut.agent}"] [data-plan-hover]`;
+        const at = await ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + Math.min(40, r.width / 2), y: r.top + r.height / 2 }; })()`);
+        if (!at) { planMissing.push({ ...cut, why: 'no plan cell' }); continue; }
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y, button: 'none' });
+        const open = await waitFor(`${cut.agent}'s plan hover`, `Boolean(document.querySelector('[data-plan-full]'))`, 5_000);
+        const shows = open ? await ev(`document.querySelector('[data-plan-full]')?.textContent ?? ''`) : '';
+        if (!shows.includes(cut.words)) planMissing.push({ ...cut, why: open ? 'the hover does not hold it' : 'no hover opened' });
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: WIDTH - 5, y: HEIGHT - 5, button: 'none' });
+        await waitFor('the plan hover to close', `!document.querySelector('[data-plan-full]')`, 3_000);
+    }
+    proof.seen.planCut = { cut: m.planCut.length, missing: planMissing };
+    check('5. every text cut short carries its whole text on hover (a tooltip, or its plan\'s hover)', m.cutNoTip.length === 0 && planMissing.length === 0, { noTooltip: m.cutNoTip.slice(0, 6), planHover: { cut: m.planCut.length, missing: planMissing.slice(0, 4) } });
     check('6. CONTROL: the header\'s columns line up with every row\'s cells', m.misaligned === 0, { misaligned: m.misaligned });
     check('7. no blank width at the right: the last column ends at the table\'s edge', Math.abs(m.rightGap) <= 2 && empty.reduce((s, c) => s + c.width, 0) === 0, { rightGap: m.rightGap, blankColumnsPx: empty.reduce((s, c) => s + c.width, 0) });
 } catch (error) {

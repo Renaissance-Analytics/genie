@@ -63,12 +63,14 @@ describe('the grid is the board\u2019s, exactly', () => {
     it('uses one column template for the header and for every agent row', () => {
         // The template is a single constant on purpose. Transcribing it twice is how a header
         // and its body drift by a few pixels and nobody can say when it started.
+        // Tynn #769: the template is set ONCE, on the table, and the header, the list and every row are its subgrids - the
+        // only way a content-sized name column lines up across rows.
         const html = render([row({ id: 'a' }), row({ id: 'b' }), row({ id: 'c' })]);
-        const template = 'grid-cols-[150px_120px_minmax(160px,1.15fr)_minmax(0,1.1fr)_minmax(0,1.45fr)_60px_84px_36px]';
 
-        // 3 agent rows + 1 column header. COUNT, not "contains" — one row rendering a
-        // different template would pass a `toContain`.
-        expect(html.split(template).length - 1).toBe(4);
+        // ONE template. COUNT, not "contains" — a row carrying a template of its own would pass a `toContain`.
+        expect(html.split('grid-template-columns:').length - 1).toBe(1);
+        // 3 agent rows + the list + 1 column header, each a subgrid.
+        expect(html.split('grid-cols-subgrid').length - 1).toBe(5);
     });
 
     it('keeps 32px agent rows and one 28px column header; the view header and empty CTA may wrap', () => {
@@ -179,11 +181,11 @@ describe('a cell Genie cannot see is ABSENT, and the control proves the cell exi
         expect([...rowHtml(bare, 'fresh').matchAll(/>\s*0\s*</g)]).toEqual([]);
         expect(rowHtml(bare, 'fresh')).not.toContain('\u2014');  // and no em-dash, which reads as zero
 
-        // POSITIVE CONTROL: a measured zero IS rendered. `collaborators: 0` is the agent
-        // telling us it works alone, which is a fact, and suppressing it would be
-        // indistinguishable from never having looked.
-        const measured = render([row({ id: 'alone', collaborators: 0, commsAgeSeconds: null })]);
-        expect(rowHtml(measured, 'alone')).toMatch(/>0</);
+        // A measured zero is not drawn either (Tynn #769: a Comms column of zeros held the column open for nothing), while a
+        // real count beside it IS: the positive control that the cell is there to hold one.
+        const measured = render([row({ id: 'alone', collaborators: 0, commsAgeSeconds: null }), row({ id: 'pair', collaborators: 2, commsAgeSeconds: 8 })]);
+        expect([...rowHtml(measured, 'alone').matchAll(/>\s*0\s*</g)]).toEqual([]);
+        expect(rowHtml(measured, 'pair')).toContain('>2</span>');
     });
 });
 
@@ -281,7 +283,7 @@ describe('the first run \u2014 found by opening the window, not by a test', () =
 
         // And it does NOT draw a table with nothing in it: column headers over a void read as
         // a list that failed to load.
-        expect(html).not.toContain('Current target');
+        expect(html).not.toContain('data-column-header');
     });
 
     it('draws the table the moment there IS a workspace, even an empty one', () => {
@@ -291,7 +293,8 @@ describe('the first run \u2014 found by opening the window, not by a test', () =
         const html = render([], [{ id: 'tynn', path: 'C:/_Projects/tynn.ai' }]);
 
         expect(html).not.toContain('data-dashboard="first-run"');
-        expect(html).toContain('Current target');
+        // The columns every board has (no agent fills a target yet, so that column is not drawn: Tynn #769).
+        expect([...html.matchAll(/data-column-header="([a-z]+)"/g)].map((m) => m[1])).toEqual(['agent', 'workspace', 'status']);
         expect(html).toContain('data-add-agent="tynn"');
     });
 
@@ -322,7 +325,8 @@ describe('the column headers cannot spill out of their row', () => {
         const headerRow = html.slice(html.indexOf('uppercase'), html.indexOf('data-dashboard-list=')).replace(/<div[^>]*data-column-header="windows"[\s\S]*?<\/div>/, '');
         const spans = [...headerRow.matchAll(/<span[^>]*>/g)];
 
-        expect(spans.length).toBe(7);
+        // One label per column the board draws (Tynn #769: this row fills Agent, Workspace, Status, Current target, Comms).
+        expect(spans.map((s) => /data-column-header="([a-z]+)"/.exec(s[0])?.[1])).toEqual(['agent', 'workspace', 'status', 'target', 'comms']);
         expect(spans.filter((s) => !s[0].includes('truncate'))).toEqual([]);
     });
 

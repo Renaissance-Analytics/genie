@@ -170,17 +170,13 @@ describe('the comms cell — a zero would claim an agent works alone', () => {
         expect(commsOf(row({ collaborators: 4, commsAgeSeconds: null }))).toEqual({ count: 4, level: null });
     });
 
-    it('renders a MEASURED zero, because that is a fact', () => {
-        // The other half of the discipline, and the half that is usually forgotten: a
-        // declared agent reporting no collaborators HAS told us something. `null` means
-        // Genie could not attribute the count; `0` means the agent genuinely works alone.
-        // Only the first may render nothing.
-        //
-        // And with no collaborators there is no edge, so there is no recency to report
-        // whatever the clock says — a light here would be traffic on a link that does not
-        // exist. An earlier draft of this suite asserted exactly that nonsense, from a
-        // fixture default, and the failure was the fixture rather than the code.
-        expect(commsOf(row({ collaborators: 0, commsAgeSeconds: 8 }))).toEqual({ count: 0, level: null });
+    it('draws no cell for a measured zero either, and still draws a real count (Tynn #769)', () => {
+        // A zero used to render as the fact "works alone". On the owner's board (2026-11-29) that was a column of twenty
+        // zeros nobody read, holding the column open: "so much wasted space". An agent with no collaborators has no edge,
+        // so there is no count and no light to draw; the column is drawn only when some agent has one.
+        expect(commsOf(row({ collaborators: 0, commsAgeSeconds: 8 }))).toBeNull();
+        // CONTROL: one collaborator is a cell.
+        expect(commsOf(row({ collaborators: 1, commsAgeSeconds: 8 }))).toEqual({ count: 1, level: 'live' });
     });
 
     it('gives observed and remote agents no comms cell', () => {
