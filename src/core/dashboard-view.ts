@@ -324,7 +324,8 @@ export type DashboardColumn = 'agent' | 'workspace' | 'status' | 'target' | 'del
  *    what lets a content-sized track line up.
  *  - **workspace** grows to its name up to 16rem (`fit-content`), then cuts with its tooltip.
  *  - **status / target / delivery** share what is left, target the largest share; their minimums keep a word readable.
- *  - **comms / context** are as wide as what they show; **windows** is the one icon.
+ *  - **comms / context / windows** are as wide as what they show. The first and last tracks must be content-sized: in a
+ *    subgrid the row's own padding is added to their items, and a fixed track (windows was 1.75rem) cannot grow for it.
  */
 export const COLUMN_TRACK: Readonly<Record<DashboardColumn, string>> = {
     agent: 'max-content',
@@ -334,7 +335,7 @@ export const COLUMN_TRACK: Readonly<Record<DashboardColumn, string>> = {
     delivery: 'minmax(6rem,1.25fr)',
     comms: 'max-content',
     context: 'max-content',
-    windows: '1.75rem',
+    windows: 'max-content',
 };
 
 export const COLUMN_LABEL: Readonly<Record<DashboardColumn, string>> = {
