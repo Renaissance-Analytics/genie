@@ -82,3 +82,15 @@ fn the_release_build_never_has_the_test_keys() {
     let (_, keys) = sources().into_iter().find(|(n, _)| n == "keys.rs").unwrap();
     assert!(keys.contains("#[cfg(feature = \"test-keys\")]"), "the test key is read only under the feature");
 }
+
+/// No unmaintained crate is built into the launcher (Dependabot alert 93: `atty`, "potential unaligned read", unmaintained;
+/// `std::io::IsTerminal` replaces it). It came in through the Linux tray: ksni 0.2 -> dbus-codegen 0.9 -> clap 2 -> atty.
+#[test]
+fn no_unmaintained_crate_is_in_the_lockfile() {
+    let lock = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock")).unwrap();
+    let names: Vec<&str> = lock.lines().filter_map(|l| l.strip_prefix("name = \"")?.strip_suffix('"')).collect();
+    // CONTROL: the lockfile was read and its packages found (a crate the launcher names itself is among them).
+    assert!(names.contains(&"serde") && names.contains(&"genie-launcher"), "the lockfile's packages were read: {} found", names.len());
+    let unmaintained: Vec<&str> = names.iter().copied().filter(|n| ["atty"].contains(n)).collect();
+    assert!(unmaintained.is_empty(), "unmaintained crates in Cargo.lock: {unmaintained:?}");
+}
