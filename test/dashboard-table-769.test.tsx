@@ -201,3 +201,33 @@ describe('a narrow board drops columns rather than cut the name or scroll sidewa
         expect(view.fitColumns(ALL, { width: null, names })).toEqual(ALL);
     });
 });
+
+describe('a dropped column is dropped from every row too (Tynn #769, found by the Azure run: rows wrapped)', () => {
+    const at = (boardWidth: number) => renderToStaticMarkup(
+        <Dashboard rows={BOARD} workspaces={WORKSPACES} onOpenAgent={() => {}} onAddAgent={() => {}} onOpenWorkspace={() => {}} onOpenTerminalWindow={() => {}} boardWidth={boardWidth} />,
+    );
+    /** Each row's own cells: the direct children of its opening tag, by their data-column. */
+    const rowColumns = (html: string, id: string) => {
+        const row = element(html, `data-agent="${id}"`);
+        const inner = row.slice(row.indexOf('>') + 1, -'</div>'.length);
+        const out: string[] = [];
+        let depth = 0;
+        for (const tag of inner.matchAll(/<\/?div\b[^>]*>/g)) {
+            if (tag[0].startsWith('</')) { depth -= 1; continue; }
+            if (depth === 0) out.push(/data-column="([a-z]+)"/.exec(tag[0])?.[1] ?? '?');
+            if (!tag[0].endsWith('/>')) depth += 1;
+        }
+        return out;
+    };
+    it('beside the chat (402 px): the header and every row draw the same columns, and no workspace cell', () => {
+        const html = at(402);
+        expect(headers(html)).toEqual(['agent', 'status']);
+        for (const r of BOARD) expect(rowColumns(html, r.id), r.id).toEqual(['agent', 'status']);
+        expect(cells(html, 'workspace')).toBe(0);
+    });
+    it('CONTROL: wider (620 px), Workspace comes back, on the header and on every row', () => {
+        const html = at(620);
+        expect(headers(html)).toContain('workspace');
+        for (const r of BOARD) expect(rowColumns(html, r.id), r.id).toEqual(headers(html));
+    });
+});
