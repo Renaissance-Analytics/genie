@@ -273,8 +273,13 @@ describe('the release workflow publishes each TRACK as its own draft', () => {
         const s = job('tracks-sign');
         expect(s).toMatch(/needs\.tracks-guard\.outputs\.tracks/);
         expect(s).toMatch(/--json isDraft[\s\S]*::error::[^\n]*not a draft[\s\S]*gh release upload "\$tag"/);
-        // Its own track's files, by the stem <track>-<build>-: never a glob over every package.
-        expect(s).toMatch(/"\$\{track\}-\$\{build\}-/);
+        // Its own track's files, by the stem <track>-<build>-: never a glob over every package. Read on the upload line itself
+        // (the quoting moved when the per-platform check came in: "packages/${track}-${build}-"*, not packages/"${track}…).
+        const upload = /gh release upload "\$tag"[^\n]*/.exec(s)?.[0] ?? '';
+        expect(upload).toMatch(/ "packages\/\$\{track\}-\$\{build\}-"\* /);
+        expect(upload).toContain('"packages/${track}-${build}.fingerprint.json"');
+        // What is signed is that track's per-platform stem, the same one the check before it looks for.
+        expect(s).toMatch(/stem="packages\/\$\{track\}-\$\{build\}-\$\{pa%%:\*\}"/);
         expect(s).not.toMatch(/gh release upload[^\n]*packages\/\*/);
     });
 
