@@ -111,7 +111,8 @@ describe('opening a row shows its items with their own actions', () => {
     it('an approval a toast carries: a marker, and no second set of buttons; CONTROL: not carried, its own card answers', () => {
         const carried = ssr(waiting({ initiallyOpen: ['a_meridian'], toastIds: new Set(['appr_1']) }));
         expect(carried).toContain('data-approval-marker');
-        expect(carried).not.toContain('data-approval-option');
+        // Its own Allow / Deny are not drawn (the Genie row, open since Tynn issue #770, draws the flow item's own Open).
+        expect(carried).not.toMatch(/data-approval-option="(allow|deny)"/);
         const own = ssr(waiting({ initiallyOpen: ['a_meridian'] }));
         expect(own).not.toContain('data-approval-marker');
         expect(own).toContain('data-approval-option="allow"');

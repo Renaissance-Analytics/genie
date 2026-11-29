@@ -5,7 +5,8 @@ import type { AgentRow } from '../src/core/dashboard-view.js';
 import type { DeckItem, SignalState } from '../src/core/deck.js';
 import { DECK_ITEM_GONE, isDeckItemGone } from '../src/core/deck-answer-wire.js';
 import { LimitAlertService, LimitNoticeBook, limitNoticeTitle, type LimitAlertSignal, type RateLimitAlert } from '../src/core/limit-alerts.js';
-import type { AccountHeadroom, WindowReading } from '../src/core/headroom-board.js';
+import type { AccountHeadroom } from '../src/core/headroom-board.js';
+import type { WindowReading } from '../src/core/headroom.js';
 import { rememberGone, withoutGone } from '../src/core/waiting.js';
 import { Dashboard, type DashboardWaiting } from '../src/renderer/components/Dashboard.js';
 
@@ -61,7 +62,7 @@ describe('the Genie row is at the top of the Dashboard', () => {
 
 describe('a notice whose window resets leaves the list at that moment', () => {
     afterEach(() => { vi.useRealTimers(); });
-    const signal = (expiresAtMs: number): LimitAlertSignal => ({ kind: 'limit-alert', id: 'genie:limit-alert:al_1:acct:7d:1', at: NOW, expiresAtMs, alertId: 'al_1', sound: 'alert-vega', title: '95% of the weekly window used', body: 'b' });
+    const signal = (expiresAtMs: number): LimitAlertSignal => ({ kind: 'limit-alert', id: 'genie:limit-alert:al_1:acct:7d:1', at: NOW, expiresAtMs, alertId: 'al_1', sound: 'alert-vega', title: '95% of the weekly window used', body: 'b', provider: 'claude' });
 
     it('its book says it changed when the window resets, and forgets it on disk', () => {
         vi.useFakeTimers({ now: NOW });
@@ -158,5 +159,19 @@ describe('a rate-limit notice names no account email', () => {
         const html = ssr(waiting({ items: [{ ...NOTICE, provider: 'claude' }] }));
         const card = html.slice(html.indexOf(`data-deck-item="${NOTICE.id}"`));
         expect(card).toMatch(/data-deck-provider="claude"/);
+    });
+});
+
+describe('every notice on the Deck reaches the window when it changes', () => {
+    it("genie-host touches the estate on each notice source's change, so the Dashboard is pushed the list without it", async () => {
+        const { readFileSync } = await import('node:fs');
+        const code = readFileSync('src/main/genie-host.ts', 'utf8');
+        const list = /notices: \[([^\]]+)\]/.exec(code)?.[1] ?? '';
+        const sources = [...list.matchAll(/\.\.\.(\w+)\.items\(/g)].map((m) => m[1]!);
+        // CONTROL: the list is read — the five sources the Deck carries today.
+        expect(sources).toEqual(['attachHost', 'limitNotices', 'playwrightInstaller', 'phpPatchNotices', 'stalledTurns']);
+        const pushes = (s: string) => [`${s}.onChange(() => { phoneTouch(); })`, `${s}.onChange(() => phoneRegistry.touch())`].some((wiring) => code.includes(wiring));
+        const unpushed = sources.filter((s) => !pushes(s));
+        expect(unpushed).toEqual([]);
     });
 });

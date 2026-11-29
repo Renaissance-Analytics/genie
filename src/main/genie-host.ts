@@ -2250,6 +2250,12 @@ async function main(): Promise<void> {
     // What could not be restored (P7.3) changed: a sign-in landed, an item was put away, the first look finished. The Deck
     // is read with the estate, so a window already watching hears it now, not when something else happens to push.
     attachHost.onChange(() => { phoneTouch(); });
+    // EVERY NOTICE ON THE DECK PUSHES WHEN IT CHANGES (Tynn issue #770). A rate-limit notice fired, dismissed or past its
+    // window's reset, a Playwright install that failed or was put away, a stalled turn: each is read with the estate, and
+    // none touched it — so the owner's Dashboard kept a reset window's notice, and Dismiss left a dismissed one on screen.
+    limitNotices.onChange(() => { phoneTouch(); });
+    playwrightInstaller.onChange(() => { phoneTouch(); });
+    stalledTurns.onChange(() => { phoneTouch(); });
     stores.onEvent((event) => { if (event.store === 'registry') void phoneRegistry.refresh(); else phoneTouch(); });
     // The registry was written (P7): a workspace added, or pointed at another folder, is looked at now.
     stores.onEvent((event) => { if (event.store === 'registry') { void missingWorkspaces.check(); } });
