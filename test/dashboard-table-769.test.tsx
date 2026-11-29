@@ -238,3 +238,19 @@ describe('a dropped column is dropped from every row too (Tynn #769, found by th
         for (const r of BOARD) expect(rowColumns(html, r.id), r.id).toEqual(headers(html));
     });
 });
+
+describe('the edge tracks hold the row edge (Tynn #769, found by the Azure run at 1130 px)', () => {
+    it('the first and the last track are sized to their content, so the row padding the subgrid hands them fits', () => {
+        // In a subgrid the row's own padding (pl-7 + its border, pr-5) is added to the items in its FIRST and LAST tracks. A
+        // fixed last track (1.75rem) could not grow for it: the windows cell measured 8 px with its button spilling out.
+        for (const windows of [true, false]) {
+            const tracks = view.dashboardGridTemplate(view.dashboardColumns(BOARD, { windows })).split(/\s+(?![^(]*\))/);
+            expect(tracks[0], `first, windows=${windows}`).toBe('max-content');
+            // Content-sized, or a share of what is left (its text truncates in it): never a fixed length.
+            expect(tracks.at(-1), `last, windows=${windows}`).toMatch(/max-content|\dfr/);
+            expect(tracks.at(-1), `last, windows=${windows}`).not.toMatch(/^[\d.]+(px|rem)$/);
+        }
+        // CONTROL: a middle track is still a share of what is left.
+        expect(view.dashboardGridTemplate(view.dashboardColumns(BOARD, { windows: true }))).toMatch(/\dfr/);
+    });
+});
