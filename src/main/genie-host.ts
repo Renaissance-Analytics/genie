@@ -1933,6 +1933,8 @@ async function main(): Promise<void> {
     const limitNotices = new LimitNoticeBook(
         () => { try { return JSON.parse(readFileSync(limitNoticesFile, 'utf8')); } catch { return []; } },
         (notices) => { try { writeFileSync(limitNoticesFile, JSON.stringify(notices)); } catch (error) { say(`rate-limit alerts: could not save the notices: ${error instanceof Error ? error.message : String(error)}`); } },
+        // A notice kept without its provider is drawn with the logo of the account its id names (Tynn issue #770).
+        (accountId) => accounts.list().find((a) => a.id === accountId)?.provider,
     );
     const limitAlerts = new LimitAlertService({
         load: () => { try { return JSON.parse(readFileSync(limitAlertsFile, 'utf8')); } catch { return {}; } },

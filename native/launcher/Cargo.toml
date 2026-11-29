@@ -48,8 +48,10 @@ tao = { version = "0.38", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-# The tray (src/tray.rs, L5): a StatusNotifierItem over D-Bus, with no GTK (the spec's choice).
-ksni = "0.2"
+# The tray (src/tray.rs, L5): a StatusNotifierItem over D-Bus, with no GTK (the spec's choice). 0.3, on zbus with its
+# blocking API and the async-io executor (no tokio): 0.2 built its D-Bus code with dbus-codegen 0.9, whose clap 2 pulled in
+# the unmaintained atty (Dependabot alert 93; tests/source_guard.rs holds that no such crate comes back).
+ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
 # GTK, which the setup window's webview already links (WebKitGTK): show_uri opens the download page (src/ui.rs).
 gtk = { version = "0.19", optional = true }
 

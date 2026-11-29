@@ -809,6 +809,7 @@ mod win {
 mod linux {
     use super::{act, decode_png_rgba, menu, tooltip, view, Item, View, ICON_PNG};
     use crate::control::Context;
+    use ksni::blocking::TrayMethods;
     use std::sync::Arc;
 
     struct GenieTray {
@@ -866,14 +867,17 @@ mod linux {
             .unwrap_or_default();
         let first = view(&ctx);
         eprintln!("genie: tray menu: {}", super::menu_text(&menu(&first)).join(" | "));
-        let service = ksni::TrayService::new(GenieTray { ctx: Arc::clone(&ctx), view: first, icon, dotted });
-        let handle = service.handle();
-        // Its own thread, its error said (no session bus: no tray), never a panic: the launcher's release build aborts on one.
-        std::thread::spawn(move || {
-            if let Err(e) = service.run() {
+        // ksni runs the service on its own thread. A desktop whose panel is not up yet (the launcher starts at logon) is not
+        // an error: assume_sni_available keeps the service waiting for the panel, as ksni 0.2 did. Its error is said (no
+        // session bus: no tray), never a panic: the launcher's release build aborts on one.
+        let tray = GenieTray { ctx: Arc::clone(&ctx), view: first, icon, dotted };
+        let handle = match tray.assume_sni_available(true).spawn() {
+            Ok(handle) => handle,
+            Err(e) => {
                 eprintln!("genie: the tray could not be put up (StatusNotifierItem over D-Bus): {e}");
+                return;
             }
-        });
+        };
         loop {
             std::thread::sleep(std::time::Duration::from_secs(5));
             let v = view(&ctx);

@@ -244,6 +244,18 @@ export function limitNoticeTitle(title: string): string {
     return title.replace(/^[^\s:]*@[^\s:]*:\s+/, '');
 }
 
+/**
+ * The account a notice's id names (`genie:limit-alert:<alert>:<account>:<window>:<reset>`, as LimitAlertService makes it; an
+ * account id may hold a colon), or null for an id that names none.
+ */
+export function limitNoticeAccountId(id: string): string | null {
+    if (!id.startsWith(LIMIT_NOTICE_DECK_PREFIX)) return null;
+    const parts = id.slice(LIMIT_NOTICE_DECK_PREFIX.length).split(':');
+    if (parts.length < 4) return null;
+    const account = parts.slice(1, -2).join(':');
+    return account === '' ? null : account;
+}
+
 export function limitNoticeDeckItem(n: LimitNotice): DeckItem {
     return {
         id: n.id,
@@ -282,10 +294,18 @@ export class LimitNoticeBook {
     #notices: LimitNotice[];
     readonly #save: (notices: readonly LimitNotice[]) => void;
     readonly #listeners = new Set<() => void>();
+    readonly #providerOf: (accountId: string) => string | undefined;
     #timer: ReturnType<typeof setTimeout> | null = null;
 
-    constructor(load: () => unknown, save: (notices: readonly LimitNotice[]) => void) {
+    /**
+     * `providerOf` names an account's provider (the host's accounts). A notice kept before the provider rode on it has
+     * none, and its card had no logo (Tynn issue #770, the owner's second card): it is given the provider of the account
+     * its id names, read when the Deck is, since the accounts may not be loaded when the book is. An unknown account
+     * gives none — never a guessed one.
+     */
+    constructor(load: () => unknown, save: (notices: readonly LimitNotice[]) => void, providerOf: (accountId: string) => string | undefined = () => undefined) {
         this.#save = save;
+        this.#providerOf = providerOf;
         const saved = ((): unknown => { try { return load(); } catch { return []; } })();
         this.#notices = Array.isArray(saved) ? saved.filter(isNotice) : [];
         // One kept past its reset goes at once (a timer of 0), and is said: the Deck was built before it was known gone.
@@ -315,7 +335,12 @@ export class LimitNoticeBook {
 
     /** The Deck items now: a notice whose window has reset is not one. */
     items(nowMs: number): DeckItem[] {
-        return this.#notices.filter((n) => n.expiresAtMs > nowMs).map(limitNoticeDeckItem);
+        return this.#notices.filter((n) => n.expiresAtMs > nowMs).map((n) => limitNoticeDeckItem(n.provider ? n : { ...n, provider: this.#provider(n.id) }));
+    }
+
+    #provider(id: string): string | undefined {
+        const account = limitNoticeAccountId(id);
+        return account === null ? undefined : this.#providerOf(account);
     }
 
     onChange(listener: () => void): () => void {
