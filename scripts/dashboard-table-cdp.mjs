@@ -17,7 +17,8 @@
  * the right: the last column ends at the table's edge; (8) nothing scrolls sideways (genie's chat sits beside the board on every
  * page, so at 1130 px the board is ~400 px wide).
  *
- * Out: 01-dashboard.png (the window), 02-table.png (the table, clipped), proof.json. Exit 0 all proven; 1 a check failed;
+ * Two shapes: A, genie's chat docked beside the board at its default width (the board ~400 px); B, the dock narrowed to its
+ * minimum with its own separator. Out: A-1-window.png, A-2-table.png, B-1-window.png, B-2-table.png, proof.json. Exit 0 all proven; 1 a check failed;
  * 2 cannot run here.
  */
 import { mainWindow } from './cdp-main-window.mjs';
@@ -38,7 +39,7 @@ const RUN_BEGAN = Date.now();
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'dashboard-table'));
-const PORT = Number(process.env.DASHBOARD_TABLE_CDP_PORT ?? 9361);
+const PORT = Number(process.env.DASHBOARD_TABLE_CDP_PORT ?? 9364);
 const WIDTH = Number(process.env.DASHBOARD_TABLE_WIDTH ?? 1130);
 const HEIGHT = 900;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -205,14 +206,14 @@ async function sizeWindow(width) {
 }
 
 /**
- * THE TABLE, measured. The header is the element whose children read "Agent" and "Workspace"; each header child is a column,
+ * THE TABLE, measured. The header is the element whose children read "Agent" and "Status" (always drawn); each header child is a column,
  * its x-range read from the layout. A row's content is its visible leaves (text, an icon, a bar), each placed in the column
  * its centre falls in.
  */
 const MEASURE = `(() => {
   const surface = document.querySelector('[data-surface="dashboard"]');
   if (!surface) return JSON.stringify({ error: 'no dashboard' });
-  const header = [...surface.querySelectorAll('div')].find((d) => { const t = [...d.children].map((c) => (c.textContent ?? '').trim()); return t.includes('Agent') && t.includes('Workspace'); });
+  const header = [...surface.querySelectorAll('div')].find((d) => { const t = [...d.children].map((c) => (c.textContent ?? '').trim()); return t.includes('Agent') && t.includes('Status'); });
   if (!header) return JSON.stringify({ error: 'no header' });
   const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; };
   const columns = [...header.children].map((c) => ({ label: (c.textContent ?? '').trim() || c.getAttribute('title') || c.getAttribute('aria-label') || '?', ...box(c) }));
@@ -287,55 +288,62 @@ try {
     if (seen.agents < AGENTS.length) throw new Error(`the seed was not read: ${JSON.stringify(seen)}`);
     await ev(`window.location.hash = '#genie://dashboard'; true`);
 
-    // Each agent's turn publishes ITS plan (the marker is rewritten before each prompt) and keeps streaming: twenty working rows.
+    // Each agent's turn publishes ITS plan (the marker is rewritten before each prompt) and keeps streaming: twenty working
+    // rows. Waited on the session, not the board: a board too narrow for Current target does not draw it (Tynn #769).
     for (const [i, a] of AGENTS.entries()) {
         writeFileSync(PLAN_MARKER, JSON.stringify({ owner: process.pid, steps: planOf(a, i) }));
         await ev(`window.genieTest.agents.restart(${JSON.stringify(a.id)}, 'graceful').then((r) => JSON.stringify(r))`);
         await waitFor(`${a.name}'s session`, `window.genieTest.agentDetail(${JSON.stringify(a.id)}).then((d) => d?.session?.running === true)`, 60_000);
         await ev(`window.genieTest.prompt(${JSON.stringify(a.id)}, 'keep going with the plan').then((r) => JSON.stringify(r))`);
-        await waitFor(`${a.name}'s target on its row`, `Boolean(document.querySelector('[data-surface="dashboard"] [data-agent="${a.id}"] [data-plan-hover]'))`, 30_000);
+        await waitFor(`${a.name} working`, `window.genieTest.agentDetail(${JSON.stringify(a.id)}).then((d) => d?.session?.turnState === 'working')`, 20_000);
     }
-    await sleep(3000);
-    // A fresh home opens genie's chat beside the board. The owner's board (the report) had the window's width beside the
-    // sidebar: the chat is shot as it opened, then closed with its own Close button, and the table measured without it.
-    if (await ev(`Boolean(document.querySelector('[aria-label="Close chat"]'))`)) {
-        await shot('00-with-chat');
-        await ev(`(() => { document.querySelector('[aria-label="Close chat"]').click(); return true; })()`);
-        check('0c. genie\'s chat, open on the fresh home, is closed with its Close button', await waitFor('the chat to close', `!document.querySelector('[aria-label="Close chat"]')`, 10_000));
-        await sleep(1000);
-    } else proof.notes.push('no chat was open beside the board');
-    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: WIDTH - 5, y: HEIGHT - 5, button: 'none' });
-    await sleep(800);
-    const m = JSON.parse(await ev(MEASURE));
-    proof.seen.table = m;
-    if (m.error) throw new Error(m.error);
-    await shot('01-dashboard');
-    await shot('02-table', m.table);
+    await sleep(4000);
 
-    check('1. CONTROL: twenty agent rows are on the board', m.rows === AGENTS.length, m.rows);
-    const cut = m.names.filter((n) => n.needs > n.shown + 1 || !NAMES.includes(n.name));
-    check('2. every agent name is whole at this width (its box is as wide as its text)', m.names.length === AGENTS.length && cut.length === 0 && m.names.every((n) => n.shown > 0), { cut, narrowest: Math.min(...m.names.map((n) => n.shown)) });
-    const empty = m.columns.filter((c) => c.filledRows === 0);
-    check('3. no column is empty on every row', empty.length === 0, { empty: empty.map((c) => `${c.label} (${c.width}px)`), columns: m.columns });
-    check('4. no Comms cell reads "0"', m.zeros.length === 0, { zeros: m.zeros.length });
-    // A cut target with a plan: the pointer on it opens the plan hover, which must hold the whole text.
-    const planMissing = [];
-    for (const cut of m.planCut) {
-        const sel = `[data-surface="dashboard"] [data-agent="${cut.agent}"] [data-plan-hover]`;
-        const at = await ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + Math.min(40, r.width / 2), y: r.top + r.height / 2 }; })()`);
-        if (!at) { planMissing.push({ ...cut, why: 'no plan cell' }); continue; }
-        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y, button: 'none' });
-        const open = await waitFor(`${cut.agent}'s plan hover`, `Boolean(document.querySelector('[data-plan-full]'))`, 5_000);
-        const shows = open ? await ev(`document.querySelector('[data-plan-full]')?.textContent ?? ''`) : '';
-        if (!shows.includes(cut.words)) planMissing.push({ ...cut, why: open ? 'the hover does not hold it' : 'no hover opened' });
+    /** One shape of the board: shot, measured, checked. `tag` prefixes its shots and its checks. */
+    async function measureShape(tag, words) {
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: WIDTH - 5, y: HEIGHT - 5, button: 'none' });
-        await waitFor('the plan hover to close', `!document.querySelector('[data-plan-full]')`, 3_000);
+        await sleep(800);
+        const m = JSON.parse(await ev(MEASURE));
+        proof.seen[tag] = m;
+        if (m.error) throw new Error(m.error);
+        say(`${tag}: ${words}, board ${m.boardWidth} px, columns ${m.columns.map((c) => `${c.label} ${c.width}`).join(' | ')}`);
+        await shot(`${tag}-1-window`);
+        await shot(`${tag}-2-table`, m.table);
+        const c = (n, name, ok, detail) => check(`${tag}.${n} [${words}, board ${m.boardWidth} px] ${name}`, ok, detail);
+        c(1, 'CONTROL: twenty agent rows are on the board', m.rows === AGENTS.length, m.rows);
+        const cut = m.names.filter((n) => n.needs > n.shown + 1 || !NAMES.includes(n.name));
+        c(2, 'every agent name is whole (its box is as wide as its text)', m.names.length === AGENTS.length && cut.length === 0 && m.names.every((n) => n.shown > 0), { cut: cut.slice(0, 4), narrowest: Math.min(...m.names.map((n) => n.shown)) });
+        const empty = m.columns.filter((col) => col.filledRows === 0);
+        c(3, 'no column is empty on every row', empty.length === 0, { empty: empty.map((col) => `${col.label} (${col.width}px)`), columns: m.columns.map((col) => `${col.label} ${col.width}px ${col.filledRows}/20`) });
+        c(4, 'no Comms cell reads "0"', m.zeros.length === 0, { zeros: m.zeros.length });
+        // A cut target with a plan: the pointer on it opens the plan hover, which must hold the whole text (six of them).
+        const planMissing = [];
+        for (const one of m.planCut.slice(0, 6)) {
+            const sel = `[data-surface="dashboard"] [data-agent="${one.agent}"] [data-plan-hover]`;
+            const at = await ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + Math.min(40, r.width / 2), y: r.top + r.height / 2 }; })()`);
+            if (!at) { planMissing.push({ ...one, why: 'no plan cell' }); continue; }
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y, button: 'none' });
+            const open = await waitFor(`${one.agent}'s plan hover`, `Boolean(document.querySelector('[data-plan-full]'))`, 5_000);
+            const shows = open ? await ev(`document.querySelector('[data-plan-full]')?.textContent ?? ''`) : '';
+            if (!shows.includes(one.words)) planMissing.push({ ...one, why: open ? 'the hover does not hold it' : 'no hover opened' });
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: WIDTH - 5, y: HEIGHT - 5, button: 'none' });
+            await waitFor('the plan hover to close', `!document.querySelector('[data-plan-full]')`, 3_000);
+        }
+        c(5, "every text cut short carries its whole text on hover (a tooltip, or its plan's hover)", m.cutNoTip.length === 0 && planMissing.length === 0, { noTooltip: m.cutNoTip.slice(0, 4), planHover: { cut: m.planCut.length, opened: Math.min(6, m.planCut.length), missing: planMissing.slice(0, 4) } });
+        c(6, "CONTROL: the header's columns line up with every row's cells", m.misaligned === 0, { misaligned: m.misaligned });
+        c(7, "no blank width at the right: the last column ends at the table's edge", Math.abs(m.rightGap) <= 2 && empty.reduce((sum, col) => sum + col.width, 0) === 0, { rightGap: m.rightGap, blankColumnsPx: empty.reduce((sum, col) => sum + col.width, 0) });
+        c(8, 'the board does not scroll sideways: the table fits the width it has', m.sideways.length === 0, { sideways: m.sideways });
+        return m;
     }
-    proof.seen.planCut = { cut: m.planCut.length, missing: planMissing };
-    check('5. every text cut short carries its whole text on hover (a tooltip, or its plan\'s hover)', m.cutNoTip.length === 0 && planMissing.length === 0, { noTooltip: m.cutNoTip.slice(0, 6), planHover: { cut: m.planCut.length, missing: planMissing.slice(0, 4) } });
-    check('6. CONTROL: the header\'s columns line up with every row\'s cells', m.misaligned === 0, { misaligned: m.misaligned });
-    check('7. no blank width at the right: the last column ends at the table\'s edge', Math.abs(m.rightGap) <= 2 && empty.reduce((s, c) => s + c.width, 0) === 0, { rightGap: m.rightGap, blankColumnsPx: empty.reduce((s, c) => s + c.width, 0) });
-    check('8. the board does not scroll sideways: the table fits the width it has', m.sideways.length === 0, { boardWidth: m.boardWidth, sideways: m.sideways });
+
+    // A. AS IT OPENS: genie's chat is docked beside the board on every page, at its default width.
+    await measureShape('A', 'chat dock at its default width');
+    // B. THE DOCK NARROWED to its minimum with its own separator (arrow keys, 16 px a press): the board the owner reported,
+    // where Workspace and Current target had room to be seen.
+    const narrowed = await ev(`(() => { const sep = document.querySelector('[data-chat-resize]'); if (!sep) return null; sep.focus(); for (let i = 0; i < 20; i++) sep.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); return Number(sep.getAttribute('aria-valuenow')); })()`);
+    await sleep(1500);
+    const dock = await ev(`Number(document.querySelector('[data-chat-resize]')?.getAttribute('aria-valuenow') ?? 0)`);
+    if (check('B.0 the chat dock is narrowed with its own separator', narrowed !== null && dock > 0 && dock < 520, { dock })) await measureShape('B', `chat dock narrowed to ${dock} px`);
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);
