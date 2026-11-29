@@ -39,7 +39,7 @@ const RUN_BEGAN = Date.now();
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'dashboard-table'));
-const PORT = Number(process.env.DASHBOARD_TABLE_CDP_PORT ?? 9364);
+const PORT = Number(process.env.DASHBOARD_TABLE_CDP_PORT ?? 9365);
 const WIDTH = Number(process.env.DASHBOARD_TABLE_WIDTH ?? 1130);
 const HEIGHT = 900;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -340,10 +340,15 @@ try {
     await measureShape('A', 'chat dock at its default width');
     // B. THE DOCK NARROWED to its minimum with its own separator (arrow keys, 16 px a press): the board the owner reported,
     // where Workspace and Current target had room to be seen.
-    const narrowed = await ev(`(() => { const sep = document.querySelector('[data-chat-resize]'); if (!sep) return null; sep.focus(); for (let i = 0; i < 20; i++) sep.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); return Number(sep.getAttribute('aria-valuenow')); })()`);
+    // One press at a time, each after the last has rendered: a burst all reads the same width (the first run moved 16 px).
+    const narrowed = await ev(`(() => { const sep = document.querySelector('[data-chat-resize]'); if (!sep) return null; sep.focus(); return Number(sep.getAttribute('aria-valuenow')); })()`);
+    for (let i = 0; narrowed !== null && i < 12; i++) {
+        await ev(`(() => { document.querySelector('[data-chat-resize]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); return true; })()`);
+        await sleep(150);
+    }
     await sleep(1500);
     const dock = await ev(`Number(document.querySelector('[data-chat-resize]')?.getAttribute('aria-valuenow') ?? 0)`);
-    if (check('B.0 the chat dock is narrowed with its own separator', narrowed !== null && dock > 0 && dock < 520, { dock })) await measureShape('B', `chat dock narrowed to ${dock} px`);
+    if (check('B.0 the chat dock is narrowed to its minimum with its own separator', narrowed !== null && dock > 0 && dock <= 400, { from: narrowed, dock })) await measureShape('B', `chat dock narrowed to ${dock} px`);
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);
