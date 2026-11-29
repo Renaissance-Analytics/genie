@@ -14,7 +14,8 @@
  * Checks: (1) twenty agent rows (the control); (2) every agent name is whole (its box is not narrower than its text);
  * (3) no column is empty on every row; (4) no Comms cell reads "0"; (5) every text cut with an ellipsis carries its whole
  * text as a tooltip; (6) the header's columns line up with every row's cells (the control for 2-3); (7) no blank width at
- * the right: the last column ends at the table's edge.
+ * the right: the last column ends at the table's edge; (8) nothing scrolls sideways (genie's chat sits beside the board on every
+ * page, so at 1130 px the board is ~400 px wide).
  *
  * Out: 01-dashboard.png (the window), 02-table.png (the table, clipped), proof.json. Exit 0 all proven; 1 a check failed;
  * 2 cannot run here.
@@ -255,7 +256,13 @@ const MEASURE = `(() => {
   const misaligned = rows.filter((row) => { const own = [...row.children].map((c) => c.getBoundingClientRect().left); return own.length !== lefts.length || own.some((x, i) => Math.abs(x - lefts[i]) > 1.5); }).length;
   const hs = getComputedStyle(header);
   const contentRight = header.getBoundingClientRect().right - parseFloat(hs.paddingRight) - parseFloat(hs.borderRightWidth);
+  // Anything scrolled sideways, from the table up through the board's scroll containers: the board does not fit.
+  const sideways = [];
+  for (let el = header.parentElement; el && el !== document.body; el = el.parentElement) {
+    if (el.scrollWidth > el.clientWidth + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowX)) sideways.push({ tag: el.tagName.toLowerCase(), attrs: [...el.attributes].map((a) => a.name).filter((n) => n.startsWith('data-')).join(' '), over: el.scrollWidth - el.clientWidth });
+  }
   return JSON.stringify({
+    sideways, boardWidth: Math.round(surface.getBoundingClientRect().width),
     rows: rows.length, columns: columns.map((c, i) => ({ label: c.label, left: Math.round(c.left), width: Math.round(c.width), filledRows: filled[i] })),
     names, zeros, cutNoTip, planCut, misaligned, rightGap: Math.round(contentRight - columns.at(-1).right),
     table: (() => { const list = rows[0]?.parentElement; const top = header.getBoundingClientRect().top; const bottom = Math.max(...rows.map((r) => r.getBoundingClientRect().bottom)); const l = surface.getBoundingClientRect(); return { x: Math.max(0, l.left), y: Math.max(0, top - 4), width: l.width, height: Math.max(40, bottom - top + 8) }; })(),
@@ -328,6 +335,7 @@ try {
     check('5. every text cut short carries its whole text on hover (a tooltip, or its plan\'s hover)', m.cutNoTip.length === 0 && planMissing.length === 0, { noTooltip: m.cutNoTip.slice(0, 6), planHover: { cut: m.planCut.length, missing: planMissing.slice(0, 4) } });
     check('6. CONTROL: the header\'s columns line up with every row\'s cells', m.misaligned === 0, { misaligned: m.misaligned });
     check('7. no blank width at the right: the last column ends at the table\'s edge', Math.abs(m.rightGap) <= 2 && empty.reduce((s, c) => s + c.width, 0) === 0, { rightGap: m.rightGap, blankColumnsPx: empty.reduce((s, c) => s + c.width, 0) });
+    check('8. the board does not scroll sideways: the table fits the width it has', m.sideways.length === 0, { boardWidth: m.boardWidth, sideways: m.sideways });
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);

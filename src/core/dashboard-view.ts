@@ -328,7 +328,7 @@ export type DashboardColumn = 'agent' | 'workspace' | 'status' | 'target' | 'del
  */
 export const COLUMN_TRACK: Readonly<Record<DashboardColumn, string>> = {
     agent: 'max-content',
-    workspace: 'fit-content(16rem)',
+    workspace: 'minmax(6rem,max-content)',
     status: 'minmax(6rem,1fr)',
     target: 'minmax(6rem,2fr)',
     delivery: 'minmax(6rem,1.25fr)',
@@ -355,6 +355,51 @@ export function dashboardColumns(rows: readonly AgentRow[], has: { windows: bool
     if (rows.some((row) => contextOf(row) !== null)) columns.push('context');
     if (has.windows) columns.push('windows');
     return columns;
+}
+
+/**
+ * EACH COLUMN'S FLOOR, in px, for fitting (the tracks' own minimums; comms and context as wide as what they show). The agent's
+ * is estimated from the longest name (`agentColumnPx`): its track is `max-content`, which only layout knows exactly.
+ */
+const COLUMN_MIN_PX: Readonly<Record<Exclude<DashboardColumn, 'agent'>, number>> = {
+    workspace: 96, status: 96, target: 96, delivery: 96, comms: 56, context: 80, windows: 28,
+};
+/** The row's own edge: `pl-7` + its 2 px status border + `pr-5`; and the table's column gap (`gap-x-4`). */
+const ROW_EDGE_PX = 28 + 2 + 20;
+const COLUMN_GAP_PX = 16;
+/** Least needed first: what the board gives up as it narrows. Agent and Status are never dropped. */
+export const DROP_ORDER: readonly DashboardColumn[] = ['delivery', 'context', 'comms', 'windows', 'workspace', 'target'];
+
+/**
+ * The agent column's width, estimated: the longest name (capped at the cell's 28ch) at ~7.3 px a character in the 13px
+ * medium face, plus the fidelity dot, the provider logo and their gaps. Generous on purpose: an overestimate drops a
+ * column early, an underestimate overflows the board.
+ */
+export function agentColumnPx(names: readonly string[]): number {
+    const longest = Math.min(28, Math.max(5, ...names.map((name) => name.length)));
+    return Math.ceil(longest * 7.3) + 40;
+}
+
+/** The narrowest these columns can be laid out: the agent's estimate, each floor, the gaps between, the row's edge. */
+export function columnsMinPx(columns: readonly DashboardColumn[], names: readonly string[]): number {
+    const tracks = columns.reduce((sum, column) => sum + (column === 'agent' ? agentColumnPx(names) : COLUMN_MIN_PX[column]), 0);
+    return tracks + COLUMN_GAP_PX * Math.max(0, columns.length - 1) + ROW_EDGE_PX;
+}
+
+/**
+ * THE COLUMNS THAT FIT THE BOARD (Tynn #769). Genie's chat sits beside the board on every page, so at a 1130 px window the
+ * board is about 400 px wide: drawing every column cut the name (the fixed grid) or overflowed it sideways. Columns are
+ * dropped in `DROP_ORDER` until what is left fits `width` (the table's measured width); Agent and Status always stay.
+ * `width: null` (not measured: a server render, a test with no layout) keeps every column given.
+ */
+export function fitColumns(columns: readonly DashboardColumn[], { width, names }: { width: number | null; names: readonly string[] }): readonly DashboardColumn[] {
+    if (width === null) return columns;
+    let kept = [...columns];
+    for (const drop of DROP_ORDER) {
+        if (columnsMinPx(kept, names) <= width) break;
+        kept = kept.filter((column) => column !== drop);
+    }
+    return kept;
 }
 
 /** The grid template for those columns: one value, set once on the table (the header and rows are its subgrids). */

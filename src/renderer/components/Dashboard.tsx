@@ -32,6 +32,7 @@ import {
     contextOf,
     dashboardColumns,
     dashboardGridTemplate,
+    fitColumns,
     type DashboardColumn,
     fixRoute,
     dashboardRows,
@@ -366,8 +367,8 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
             <div data-column="workspace" data-workspace={row.workspaceId} {...(workspacePulsed ? { 'data-workspace-pulse': 'true' } : {})} className={`flex min-w-0 items-center gap-1.5${workspacePulsed ? ` ${WORKSPACE_PULSE}` : ''}`}>
                 {workspaceColor ? <WorkspaceSwatch color={workspaceColor} /> : null}
                 {onOpenWorkspace ? (
-                    <Button type="button" variant="ghost" size="xs" data-open-workspace={row.workspaceId} className="min-w-0 px-0 text-xs font-normal text-[var(--fg-2)]" labelClassName="truncate" onClick={(event) => { event.stopPropagation(); onOpenWorkspace(row.workspaceId); }} title={workspaceName}>{workspaceName}</Button>
-                ) : <span className="truncate text-xs text-[var(--fg-3)]" title={workspaceName}>{workspaceName}</span>}
+                    <Button type="button" variant="ghost" size="xs" data-open-workspace={row.workspaceId} className="min-w-0 max-w-[16rem] px-0 text-xs font-normal text-[var(--fg-2)]" labelClassName="truncate" onClick={(event) => { event.stopPropagation(); onOpenWorkspace(row.workspaceId); }} title={workspaceName}>{workspaceName}</Button>
+                ) : <span className="max-w-[16rem] truncate text-xs text-[var(--fg-3)]" title={workspaceName}>{workspaceName}</span>}
                 {workspaceFault?.kind === 'folder'
                     ? <Button type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-missing={row.workspaceId} data-action="locate-folder" aria-label="Locate folder" title={`Locate folder (${workspaceFault.text})`} className="shrink-0 px-1 text-[var(--warning)]" onClick={(event) => { event.stopPropagation(); onLocateFolder?.(row.workspaceId); }} />
                     : workspaceFault ? <Button type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-fault={workspaceFault.repo} data-action="locate-repo" aria-label="Locate repo" title={workspaceFault.text} className="shrink-0 px-1 text-[var(--warning)]" onClick={(event) => { event.stopPropagation(); onLocateRepo?.(row.workspaceId, workspaceFault.repo); }} /> : null}
@@ -737,6 +738,15 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const arcs = useFlightPaths(shown, (row) => workspaces?.find((workspace) => workspace.id === row.workspaceId)?.color);
     const arcHandlers = arcs.handlers;
     const [ownTray, setOwnTray] = useState<string | null>(null);
+    // The table's own width (Tynn #769), measured: which columns fit. `null` until laid out (and in a server render).
+    const [tableEl, setTableEl] = useState<HTMLDivElement | null>(null);
+    const [tableWidth, setTableWidth] = useState<number | null>(null);
+    useEffect(() => {
+        if (!tableEl || typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver((entries) => { const width = entries[0]?.contentRect.width; if (width) setTableWidth(Math.round(width)); });
+        observer.observe(tableEl);
+        return () => observer.disconnect();
+    }, [tableEl]);
     const openTray = trayId ?? ownTray;
     // Whether a row may open windows (Tynn #706: never Genie's own row, only workspaces this window may open), and its shell
     // opener: one for the windows column and the tray's `Terminal →` (Tynn #851, #857).
@@ -774,7 +784,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     };
     const legend = rows.some((row) => row.fidelity !== 'declared');
     // The columns this board draws (Tynn #769): only those some shown row fills; the windows column when any row opens windows.
-    const columns = dashboardColumns(shown, { windows: shown.some(opensWindows) });
+    // And of those, the ones that FIT the table as measured (beside genie's chat the board is ~400 px): least needed dropped first.
+    const columns = fitColumns(dashboardColumns(shown, { windows: shown.some(opensWindows) }), { width: tableWidth, names: shown.map((row) => row.name) });
 
     if (workspaces === null) {
         return (
@@ -892,7 +903,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full border-[1.5px] border-[var(--fg-3)]" />Observed — terminal activity, commits and file writes only</span>
                 <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full border-[1.5px] border-dashed border-[var(--fg-3)]" />Remote — presence only</span>
             </div> : null}
-            <div data-dashboard-table="" className="grid gap-x-4" style={{ gridTemplateColumns: dashboardGridTemplate(columns) }}>
+            <div ref={setTableEl} data-dashboard-table="" className="grid gap-x-4" style={{ gridTemplateColumns: dashboardGridTemplate(columns) }}>
             <div data-dashboard-columns="" className={`${SUBGRID} ${ROW_EDGE} h-7 items-center border-b border-[var(--border-1)] border-l-transparent text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]`}>
                 {columns.map((column) => column === 'windows'
                     // Icon only (Tynn #706): the tooltip says what the column is.
