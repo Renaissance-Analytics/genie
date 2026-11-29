@@ -101,10 +101,14 @@ export interface LimitAlertFiring {
 
 const WINDOW_WORDS: Readonly<Record<string, string>> = { '5h': '5-hour', '7d': 'weekly' };
 
-/** The notice for a firing, naming the account, the window and when it resets. */
-export function limitAlertWords(f: LimitAlertFiring, accountName: string): { title: string; body: string } {
+/**
+ * The notice for a firing: the figure, the window and when it resets. `accountName`, when given, leads the title; the
+ * service gives none (Tynn issue #770: an account's label is often its email, and no address is drawn in Genie's UI) —
+ * the provider rides on the notice as its logo instead.
+ */
+export function limitAlertWords(f: LimitAlertFiring, accountName?: string): { title: string; body: string } {
     const window = WINDOW_WORDS[f.window] ?? f.window;
-    return { title: `${accountName}: ${f.usedPct}% of the ${window} window used`, body: `Passed your ${f.alert.thresholdPct}% alert. Resets ${clockAmPm(f.resetsAtMs)}.` };
+    return { title: `${accountName ? `${accountName}: ` : ''}${f.usedPct}% of the ${window} window used`, body: `Passed your ${f.alert.thresholdPct}% alert. Resets ${clockAmPm(f.resetsAtMs)}.` };
 }
 
 /** What is armed: for each `account|window|alert`, the reset time of the window it fired in. */
@@ -169,6 +173,8 @@ export interface LimitAlertSignal {
     readonly sound: string;
     readonly title: string;
     readonly body: string;
+    /** The provider whose window it is (`claude`): drawn as its logo, never as a name or an account address. */
+    readonly provider: string;
 }
 
 /**
@@ -179,7 +185,6 @@ export interface LimitAlertServiceOptions {
     readonly load: () => unknown;
     readonly accounts: () => readonly AccountHeadroom[];
     readonly alerts: () => readonly RateLimitAlert[];
-    readonly nameOf: (accountId: string, provider: string) => string;
     readonly save: (state: ArmedState) => void;
     readonly emit: (signal: LimitAlertSignal) => void;
     readonly now?: () => number;
@@ -203,8 +208,8 @@ export class LimitAlertService {
         const now = JSON.stringify(this.#watcher.snapshot());
         if (now !== this.#saved) { this.#saved = now; this.#o.save(this.#watcher.snapshot()); }
         for (const f of fired) {
-            const words = limitAlertWords(f, this.#o.nameOf(f.accountId, f.provider));
-            this.#o.emit({ kind: 'limit-alert', id: `${LIMIT_NOTICE_DECK_PREFIX}${f.alert.id}:${f.accountId}:${f.window}:${f.resetsAtMs}`, at: (this.#o.now ?? Date.now)(), expiresAtMs: f.resetsAtMs, alertId: f.alert.id, sound: f.alert.sound, ...words });
+            const words = limitAlertWords(f);
+            this.#o.emit({ kind: 'limit-alert', id: `${LIMIT_NOTICE_DECK_PREFIX}${f.alert.id}:${f.accountId}:${f.window}:${f.resetsAtMs}`, at: (this.#o.now ?? Date.now)(), expiresAtMs: f.resetsAtMs, alertId: f.alert.id, sound: f.alert.sound, provider: f.provider, ...words });
         }
     }
 }
@@ -224,10 +229,20 @@ export interface LimitNotice {
     readonly at: number;
     /** When the window it names resets; the notice is dropped from then on. */
     readonly expiresAtMs: number;
+    /** Its provider, drawn as the logo. Absent on a notice kept before Tynn issue #770. */
+    readonly provider?: string | undefined;
 }
 
 /** The notices kept at most: the oldest go first. */
 export const LIMIT_NOTICE_CAP = 20;
+
+/**
+ * A kept notice's title without the account address it led with before Tynn issue #770 (`name@host: 95% of …`): one kept
+ * from then is drawn as a new one would be, never with an address.
+ */
+export function limitNoticeTitle(title: string): string {
+    return title.replace(/^[^\s:]*@[^\s:]*:\s+/, '');
+}
 
 export function limitNoticeDeckItem(n: LimitNotice): DeckItem {
     return {
@@ -236,13 +251,14 @@ export function limitNoticeDeckItem(n: LimitNotice): DeckItem {
         agentId: null,
         agentName: null,
         workspaceId: null,
-        title: n.title,
+        title: limitNoticeTitle(n.title),
         blocking: false,
         priority: 'normal',
         at: n.at,
         answer: { kind: 'inline', options: [{ id: 'dismiss', label: 'Dismiss', tone: 'neutral' }] },
         forwardedFrom: null,
         detail: n.body,
+        ...(n.provider ? { provider: n.provider } : {}),
     };
 }
 
@@ -250,25 +266,43 @@ function isNotice(v: unknown): v is LimitNotice {
     if (typeof v !== 'object' || v === null) return false;
     const r = v as Record<string, unknown>;
     return typeof r['id'] === 'string' && r['id'].startsWith(LIMIT_NOTICE_DECK_PREFIX) && typeof r['title'] === 'string' && typeof r['body'] === 'string'
-        && typeof r['at'] === 'number' && typeof r['expiresAtMs'] === 'number';
+        && typeof r['at'] === 'number' && typeof r['expiresAtMs'] === 'number' && (r['provider'] === undefined || typeof r['provider'] === 'string');
 }
 
+/** A timer is armed at most this far ahead (setTimeout's limit is ~24.8 days); a later expiry re-arms when it fires. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * THE NOTICES KEPT, AND WHEN THEY GO (Tynn issue #770). A notice leaves at its window's reset: a timer is armed for the
+ * soonest expiry, and when it fires the expired ones are forgotten (on disk too) and the listeners told, so every Deck
+ * that shows them is pushed a list without them. It used to be filtered only when read — and nothing re-read it, so the
+ * owner's Dashboard kept a reset window's notice, and its Dismiss answered "This is no longer waiting here".
+ */
 export class LimitNoticeBook {
     #notices: LimitNotice[];
     readonly #save: (notices: readonly LimitNotice[]) => void;
     readonly #listeners = new Set<() => void>();
+    #timer: ReturnType<typeof setTimeout> | null = null;
 
     constructor(load: () => unknown, save: (notices: readonly LimitNotice[]) => void) {
         this.#save = save;
         const saved = ((): unknown => { try { return load(); } catch { return []; } })();
         this.#notices = Array.isArray(saved) ? saved.filter(isNotice) : [];
+        // One kept past its reset goes at once (a timer of 0), and is said: the Deck was built before it was known gone.
+        this.#arm();
     }
 
     /** Keep a fired alert's notice (one per id; a repeat of the same id is the same notice). */
     record(signal: LimitAlertSignal): void {
         if (this.#notices.some((n) => n.id === signal.id)) return;
-        this.#notices = [...this.#notices, { id: signal.id, title: signal.title, body: signal.body, at: signal.at, expiresAtMs: signal.expiresAtMs }].slice(-LIMIT_NOTICE_CAP);
+        this.#notices = [...this.#notices, { id: signal.id, title: signal.title, body: signal.body, at: signal.at, expiresAtMs: signal.expiresAtMs, ...(signal.provider ? { provider: signal.provider } : {}) }].slice(-LIMIT_NOTICE_CAP);
         this.#changed();
+    }
+
+    /** Stop the expiry timer (a host shutting down). */
+    close(): void {
+        if (this.#timer !== null) clearTimeout(this.#timer);
+        this.#timer = null;
     }
 
     dismiss(id: string): boolean {
@@ -291,6 +325,26 @@ export class LimitNoticeBook {
 
     #changed(): void {
         this.#save(this.#notices);
+        this.#arm();
         for (const l of [...this.#listeners]) l();
+    }
+
+    /** The timer for the soonest expiry; none when nothing is kept. It never holds a process open. */
+    #arm(): void {
+        this.close();
+        if (this.#notices.length === 0) return;
+        const soonest = Math.min(...this.#notices.map((n) => n.expiresAtMs));
+        const delay = Math.min(MAX_TIMER_MS, Math.max(0, soonest - Date.now()));
+        this.#timer = setTimeout(() => this.#expire(), delay);
+        (this.#timer as { unref?: () => void }).unref?.();
+    }
+
+    #expire(): void {
+        this.#timer = null;
+        const now = Date.now();
+        const live = this.#notices.filter((n) => n.expiresAtMs > now);
+        if (live.length === this.#notices.length) { this.#arm(); return; }
+        this.#notices = live;
+        this.#changed();
     }
 }

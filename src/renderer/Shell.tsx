@@ -42,6 +42,7 @@ import { UpdateWindow } from './components/UpdateWindow.js';
 import { Workspace, type WorkspaceOpsProps } from './components/Workspace.js';
 import { PanelHostContext } from './components/PluginPane.js';
 import { useArtboardWaiting } from './artboard-waiting.js';
+import { rememberGone } from '../core/waiting.js';
 import { WorkspaceTabs } from './components/WorkspaceTabs.js';
 import { readPlanOpen, writePlanOpen } from '../core/plan-column.js';
 import { addTab, agentTabsOf, parseTabs, serializeTabs, workspaceViewRoute } from '../core/workspace-tabs.js';
@@ -549,6 +550,14 @@ export function Shell({
         setDeckRefusal(null);
         void Promise.resolve(onFeature(action)).then((outcome) => { if (outcome && !outcome.ok) setDeckRefusal({ itemId, reason: outcome.reason }); });
     };
+    // WHAT THE HOST SAYS IS GONE LEAVES THE DASHBOARD (Tynn issue #770): an answer or Dismiss refused as "no longer waiting"
+    // drops the item from the window's list, instead of keeping it on screen with that line in red; it is forgotten once
+    // the host's own list no longer carries it.
+    const deckItemsNow = snapshot.deckItems ?? NO_DECK_ITEMS;
+    const [deckGone, setDeckGone] = useState<ReadonlySet<string>>(() => new Set());
+    useEffect(() => {
+        setDeckGone((prev) => rememberGone(rememberGone(prev, deckRefusal, deckItemsNow), deckFormRefusal ?? null, deckItemsNow));
+    }, [deckRefusal, deckFormRefusal, deckItemsNow]);
     const [installAsked, setInstallAsked] = useState(false);
     const askInstall = (): void => {
         setInstallAsked(true);
@@ -933,6 +942,7 @@ export function Shell({
                                 onTrustWorkspace: (workspaceId) => trustFromCard(workspaceId)?.() ?? Promise.resolve({ ok: false, reason: 'Genie does not have that workspace here.' }),
                                 onAnswerForm: onAnswerDeckForm,
                                 formRefusal: deckRefusal ?? deckFormRefusal ?? null,
+                                gone: deckGone,
                                 busy: deckBusy,
                                 // Dismiss without an answer - one (with the notes written in its form), every stale one shown, or
                                 // every question older than a day; the agents are told (main).

@@ -38,6 +38,7 @@ describe.each([
     ['sound-picker (CONTROL: a registered row)', 'sound-picker'],
     ['plan-popover (Tynn #1021)', 'plan-popover'],
     ['dashboard-table (Tynn #769)', 'dashboard-table'],
+    ['dashboard-notices (Tynn issue #770)', 'dashboard-notices'],
 ])('%s is a row of both CI scripts', (_title, row) => {
     it('Linux: in ROWS, with a row function that builds, needs the display, and runs its script under a timeout', () => {
         expect(linuxRows()).toContain(row);

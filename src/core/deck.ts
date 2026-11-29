@@ -97,6 +97,8 @@ export interface DeckItem {
     why?: string | undefined;
     /** The technical detail (an error, its paths): drawn once, folded with the rest of the item, never in its title (Tynn #693). */
     detail?: string | undefined;
+    /** The provider it is about (a rate-limit notice: `claude`), drawn as its logo — never an account name or address (Tynn issue #770). */
+    provider?: string | undefined;
 }
 
 /**

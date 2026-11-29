@@ -12,6 +12,18 @@ import type { DeckItem } from './deck.js';
  */
 export type DeckItemRef = Pick<DeckItem, 'id'> & { readonly revision?: number | undefined };
 
+/** No longer on the host's Deck: answered, dismissed, withdrawn — or never one of its items (main/deck-answer.ts). */
+export const DECK_ITEM_GONE = 'This is no longer waiting here: it was answered, dismissed or withdrawn. Nothing was sent.';
+
+/**
+ * WHETHER A REFUSAL SAYS THE ITEM IS GONE (Tynn issue #770): the host's "no longer waiting" answers — the Deck's, a
+ * question's, and attach-host's. The window then drops the item instead of drawing it with that line in red; the person
+ * asked for it to go, and it has. Matched inside Electron's "Error invoking remote method …" wrapping too.
+ */
+export function isDeckItemGone(reason: string): boolean {
+    return /\bno longer waiting\b/.test(reason);
+}
+
 /** The longest note an answer may carry, in characters. Over it the answer is refused in words, never cut. */
 export const DECK_NOTE_MAX_CHARS = 4_000;
 

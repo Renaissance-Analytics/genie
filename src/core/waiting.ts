@@ -1,5 +1,6 @@
 import { deckBand, isStale, needsYouCount, type DeckItem } from './deck.js';
 import type { AgentRow } from './dashboard-view.js';
+import { isDeckItemGone } from './deck-answer-wire.js';
 
 /**
  * WHAT WAITS ON THE PERSON, SEEN FROM THE AGENT'S ROW (Tynn #730, the owner's option B). The Deck is no longer a page:
@@ -88,4 +89,21 @@ export function needsYouRows<T extends Pick<AgentRow, 'id'>>(rows: readonly T[],
 /** The chip's number: what is WAITING on the person (a stale item is not), the same number as the sidebar's badge. */
 export function needsYouChipCount(items: readonly DeckItem[]): number {
     return needsYouCount(items);
+}
+
+/**
+ * WHAT THE HOST SAYS IS GONE LEAVES THE LIST (Tynn issue #770; the owner, 2026-11-29). An answer refused as "no longer
+ * waiting" means the host's own Deck has no such item: the window's copy is the stale one. Its id is remembered, so the
+ * item is not drawn (nor its red line), until the host's list no longer carries it either — then it is forgotten.
+ */
+export function rememberGone(gone: ReadonlySet<string>, refusal: { readonly itemId: string; readonly reason: string } | null, items: readonly DeckItem[]): ReadonlySet<string> {
+    const present = new Set(items.map((item) => item.id));
+    const next = new Set([...gone].filter((id) => present.has(id)));
+    if (refusal && present.has(refusal.itemId) && isDeckItemGone(refusal.reason)) next.add(refusal.itemId);
+    return next.size === gone.size && [...next].every((id) => gone.has(id)) ? gone : next;
+}
+
+/** The items to draw: every one but those the host said are gone. */
+export function withoutGone(items: readonly DeckItem[], gone: ReadonlySet<string> | undefined): readonly DeckItem[] {
+    return !gone || gone.size === 0 ? items : items.filter((item) => !gone.has(item.id));
 }
