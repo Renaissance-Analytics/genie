@@ -1,0 +1,154 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { Dashboard } from '../src/renderer/components/Dashboard.js';
+import * as view from '../src/core/dashboard-view.js';
+import type { AgentRow } from '../src/core/dashboard-view.js';
+
+/**
+ * THE DASHBOARD TABLE GIVES ITS WIDTH TO WHAT IS THERE (Tynn #769; the owner, 2026-11-29, a ~1130 px window with ~20 agents:
+ * "this is poor design, so much wasted space and cutoff data"). The AGENT column cut every name to a letter because the
+ * account's address sat beside it on every row; Latest delivery and Context were empty on every row; Comms was a column of
+ * zeros; Workspace and Current target were cut.
+ *
+ * The contract, as markup (react-dom/server: no browser on this desktop). Whether a name really fits at 1130 px is a LAYOUT
+ * claim, measured in a real window on an Azure VM by scripts/dashboard-table-cdp.mjs; what is checked here is what makes it
+ * true: the name's track is sized to its content (`max-content`) on ONE grid that the header and every row share (subgrid),
+ * nothing else in the name's cell is text, and a column no row fills is not drawn. Fixture names only: no person, no address.
+ */
+
+const ACCOUNT = 'work-account@example.test';
+const NAMES = [
+    'release-captain', 'migration-shepherd', 'billing-reconciler', 'docs-gardener', 'flaky-test-hunter',
+    'perf-budget-keeper', 'dependency-wrangler', 'onboarding-guide', 'security-sentinel', 'api-contract-keeper',
+    'design-system-steward', 'localization-scout', 'search-indexer', 'payments-auditor', 'mobile-shell-builder',
+    'changelog-writer', 'infra-cost-watcher', 'accessibility-checker', 'schema-cartographer', 'incident-scribe',
+];
+const WORKSPACES = [
+    { id: 'northwind', name: 'Operation Northwind Platform', path: '/work/northwind' },
+    { id: 'storefront', name: 'Atlas Web Storefront Rewrite', path: '/work/storefront' },
+    { id: 'docs', name: 'lumen-docs-and-guides', path: '/work/docs' },
+    { id: 'api', name: 'orbit-api', path: '/work/api' },
+];
+
+function row(i: number, over: Partial<AgentRow> = {}): AgentRow {
+    return {
+        id: `agent_${i}`, name: NAMES[i % NAMES.length]!, provider: 'claude', workspaceId: WORKSPACES[i % WORKSPACES.length]!.id,
+        fidelity: 'declared', state: 'working', duration: '3m', ask: null, reason: null, fixes: [], step: '2/9',
+        target: `NOW: engine release notes for the ${NAMES[i % NAMES.length]} lane, then the changelog`,
+        activity: null, delivery: null, collaborators: 0, commsAgeSeconds: null, contextUsed: null, contextSize: 200_000,
+        account: { label: ACCOUNT },
+        ...over,
+    };
+}
+/** The owner's board: twenty agents, nothing delivered, no context warning, no collaborators. */
+const BOARD = NAMES.map((_, i) => row(i));
+
+const render = (rows: readonly AgentRow[]) => renderToStaticMarkup(
+    <Dashboard rows={rows} workspaces={WORKSPACES} onOpenAgent={() => {}} onAddAgent={() => {}} onOpenWorkspace={() => {}} onOpenTerminalWindow={() => {}} />,
+);
+/** One element's markup, by an attribute that starts it, to its matching close tag. */
+function element(html: string, marker: string, from = 0): string {
+    const at = html.indexOf(marker, from);
+    expect(at, `${marker} is in the markup`).toBeGreaterThan(-1);
+    const root = html.lastIndexOf('<', at);
+    const tag = /^<(\w+)/.exec(html.slice(root))![1]!;
+    const tags = new RegExp(`<\\/?${tag}\\b[^>]*>`, 'g'); tags.lastIndex = root;
+    let depth = 0;
+    for (let t = tags.exec(html); t; t = tags.exec(html)) {
+        if (!t[0].endsWith('/>')) depth += t[0].startsWith('</') ? -1 : 1;
+        if (depth === 0) return html.slice(root, tags.lastIndex);
+    }
+    throw new Error(`${marker} did not close`);
+}
+const text = (html: string) => html.replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&#x27;/g, "'").trim();
+const headers = (html: string) => [...html.matchAll(/data-column-header="([a-z]+)"/g)].map((m) => m[1]);
+const cells = (html: string, column: string) => html.split(`data-column="${column}"`).length - 1;
+
+describe('the agent NAME gets the width first (Tynn #769)', () => {
+    it('the name column is sized to its content, on one grid the header and all twenty rows share', () => {
+        const html = render(BOARD);
+        const table = element(html, 'data-dashboard-table');
+        // ONE template, on the table; the header and every row take its tracks (subgrid), so a content-sized column lines up.
+        expect(table.match(/grid-template-columns:/g)).toHaveLength(1);
+        expect(/grid-template-columns:([^;"]+)/.exec(table)![1]!.trim().split(/\s+(?![^(]*\))/)[0]).toBe('max-content');
+        expect(html.split('grid-cols-subgrid').length - 1).toBe(1 /* header */ + 1 /* the list */ + BOARD.length);
+    });
+
+    it('the name cell holds the whole name and no other words: the account is its provider logo, the address on hover', () => {
+        const html = render(BOARD);
+        for (const r of BOARD) {
+            const agent = element(html, 'data-column="agent"', html.indexOf(`data-agent="${r.id}"`));
+            expect(text(agent)).toBe(r.name);
+            expect(agent).toMatch(new RegExp(`data-agent-name=""[^>]*title="${r.name}"|title="${r.name}"[^>]*data-agent-name=""`));
+            expect(agent).toMatch(/data-provider-logo="claude"[^>]*title="[^"]*work-account@example\.test|title="[^"]*work-account@example\.test[^"]*"[^>]*data-provider-logo="claude"/);
+        }
+        // The address is nowhere on the board as text.
+        expect(text(html)).not.toContain(ACCOUNT);
+    });
+
+    it('an account the agent moves off (or stays on) is the logo in the warning colour, the words in its tooltip', () => {
+        const html = render([row(0, { account: { label: ACCOUNT, movesTo: 'other@example.test' } }), row(1)]);
+        const moving = element(html, 'data-column="agent"', html.indexOf('data-agent="agent_0"'));
+        expect(moving).toMatch(/data-provider-logo="claude"[^>]*title="[^"]*On work-account@example\.test until idle, then other@example\.test"/);
+        expect(moving).toMatch(/data-provider-logo="claude"[^>]*class="[^"]*text-\[var\(--warning\)\]/);
+        // CONTROL: the agent that stays put is not in the warning colour.
+        expect(element(html, 'data-column="agent"', html.indexOf('data-agent="agent_1"'))).not.toContain('--warning');
+        expect(text(html)).not.toContain('other@example.test');
+    });
+});
+
+describe('a column no row fills is not drawn (Tynn #769)', () => {
+    it("the owner's board: no Latest delivery, no Comms, no Context column, and no cell for them", () => {
+        const html = render(BOARD);
+        expect(headers(html)).toEqual(['agent', 'workspace', 'status', 'target', 'windows']);
+        expect(text(element(html, 'data-dashboard-columns'))).not.toMatch(/Latest delivery|Comms|Context/);
+        for (const column of ['delivery', 'comms', 'context']) expect(cells(html, column), column).toBe(0);
+        // CONTROL: the columns that ARE filled have a cell on every row.
+        for (const column of ['agent', 'workspace', 'status', 'target']) expect(cells(html, column), column).toBe(BOARD.length);
+        expect(/grid-template-columns:([^;"]+)/.exec(html)![1]!.trim().split(/\s+(?![^(]*\))/)).toHaveLength(5);
+    });
+
+    it('CONTROL: one row with a delivery, collaborators and a context warning brings each column back, a cell on every row', () => {
+        const filled = row(3, {
+            delivery: { kind: 'commit', main: 'a1b2c3d', sub: 'Release notes', plus: 12, minus: 3, age: '4m' },
+            collaborators: 3, commsAgeSeconds: 10, contextUsed: 170_000,
+        });
+        const html = render([...BOARD.slice(0, 3), filled, ...BOARD.slice(4)]);
+        expect(headers(html)).toEqual(['agent', 'workspace', 'status', 'target', 'delivery', 'comms', 'context', 'windows']);
+        for (const column of ['delivery', 'comms', 'context']) expect(cells(html, column), column).toBe(BOARD.length);
+        expect(/grid-template-columns:([^;"]+)/.exec(html)![1]!.trim().split(/\s+(?![^(]*\))/)).toHaveLength(8);
+    });
+
+    it('a zero count shows nothing: no "0" in any Comms cell, while a real count still shows', () => {
+        const html = render([row(0, { collaborators: 0 }), row(1, { collaborators: 4, commsAgeSeconds: 10 })]);
+        expect(text(element(html, 'data-column="comms"', html.indexOf('data-agent="agent_0"')))).toBe('');
+        expect(text(element(html, 'data-column="comms"', html.indexOf('data-agent="agent_1"')))).toBe('4');
+        expect(view.commsOf(row(0, { collaborators: 0 }))).toBeNull();
+        expect(view.commsOf(row(0, { collaborators: 4, commsAgeSeconds: 10 }))).toEqual({ count: 4, level: 'live' });
+    });
+
+    it('no window opener on any row: no windows column either', () => {
+        const html = renderToStaticMarkup(<Dashboard rows={BOARD} workspaces={WORKSPACES} onOpenAgent={() => {}} onAddAgent={() => {}} scopeWorkspaceId="elsewhere" />);
+        expect(headers(html)).toEqual(['agent', 'workspace', 'status', 'target']);
+        expect(cells(html, 'windows')).toBe(0);
+    });
+});
+
+describe('Workspace and Current target take the freed width, and say the whole text where they still cut (Tynn #769)', () => {
+    it('the target column takes the largest share; workspace grows to its name up to a cap', () => {
+        const tracks = view.dashboardGridTemplate(view.dashboardColumns(BOARD, { windows: true })).split(/\s+(?![^(]*\))/);
+        expect(tracks[1]).toMatch(/^fit-content\(/);
+        const fr = (t: string) => Number(/([\d.]+)fr/.exec(t)?.[1] ?? 0);
+        expect(fr(tracks[3]!)).toBeGreaterThan(fr(tracks[2]!));
+    });
+
+    it('every workspace name and every target text has its whole text as a tooltip', () => {
+        const html = render(BOARD);
+        for (const r of BOARD) {
+            const at = html.indexOf(`data-agent="${r.id}"`);
+            const ws = WORKSPACES.find((w) => w.id === r.workspaceId)!;
+            expect(element(html, 'data-column="workspace"', at)).toContain(`title="${ws.name}"`);
+            expect(element(html, 'data-column="target"', at)).toContain(`title="${r.target}"`);
+        }
+    });
+});
