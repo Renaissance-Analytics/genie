@@ -367,8 +367,8 @@ const COLUMN_MIN_PX: Readonly<Record<Exclude<DashboardColumn, 'agent'>, number>>
 /** The row's own edge: `pl-7` + its 2 px status border + `pr-5`; and the table's column gap (`gap-x-4`). */
 const ROW_EDGE_PX = 28 + 2 + 20;
 const COLUMN_GAP_PX = 16;
-/** Least needed first: what the board gives up as it narrows. Agent and Status are never dropped. */
-export const DROP_ORDER: readonly DashboardColumn[] = ['delivery', 'context', 'comms', 'windows', 'workspace', 'target'];
+/** Least needed first: what the board gives up as it narrows. The floors keep Workspace and Current target both down to ~580 px; below that Current target goes first, then Workspace. Agent and Status are never dropped. */
+export const DROP_ORDER: readonly DashboardColumn[] = ['delivery', 'context', 'comms', 'windows', 'target', 'workspace'];
 
 /**
  * The agent column's width, estimated: the longest name (capped at the cell's 28ch) at ~7.3 px a character in the 13px
@@ -387,8 +387,9 @@ export function columnsMinPx(columns: readonly DashboardColumn[], names: readonl
 }
 
 /**
- * THE COLUMNS THAT FIT THE BOARD (Tynn #769). Genie's chat sits beside the board on every page, so at a 1130 px window the
- * board is about 400 px wide: drawing every column cut the name (the fixed grid) or overflowed it sideways. Columns are
+ * THE COLUMNS THAT FIT THE BOARD (Tynn #769). The board's width is the window's less the sidebar and genie's chat dock
+ * (on every page, resizable): ~1130 px on the owner's screen, ~400 px in a 1130 px window with the dock at its default.
+ * Drawing every column at any width cut the name (the fixed grid) or overflowed the board sideways. Columns are
  * dropped in `DROP_ORDER` until what is left fits `width` (the table's measured width); Agent and Status always stay.
  * `width: null` (not measured: a server render, a test with no layout) keeps every column given.
  */

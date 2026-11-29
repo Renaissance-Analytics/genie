@@ -17,8 +17,9 @@
  * the right: the last column ends at the table's edge; (8) nothing scrolls sideways (genie's chat sits beside the board on every
  * page, so at 1130 px the board is ~400 px wide).
  *
- * Two shapes: A, genie's chat docked beside the board at its default width (the board ~400 px); B, the dock narrowed to its
- * minimum with its own separator. Out: A-1-window.png, A-2-table.png, B-1-window.png, B-2-table.png, proof.json. Exit 0 all proven; 1 a check failed;
+ * Two shapes, genie's chat dock (on every page) narrowed to its minimum with its own separator and the window sized so the
+ * BOARD measures: A, ~1130 px (the owner's report); B, ~600 px (the fallback: Workspace, Status and Current target still
+ * drawn). Out: A-1-window.png, A-2-table.png, B-1-window.png, B-2-table.png, proof.json. Exit 0 all proven; 1 a check failed;
  * 2 cannot run here.
  */
 import { mainWindow } from './cdp-main-window.mjs';
@@ -301,7 +302,7 @@ try {
 
     /** One shape of the board: shot, measured, checked. `tag` prefixes its shots and its checks. */
     async function measureShape(tag, words) {
-        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: WIDTH - 5, y: HEIGHT - 5, button: 'none' });
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: HEIGHT - 5, button: 'none' });
         await sleep(800);
         const m = JSON.parse(await ev(MEASURE));
         proof.seen[tag] = m;
@@ -326,7 +327,7 @@ try {
             const open = await waitFor(`${one.agent}'s plan hover`, `Boolean(document.querySelector('[data-plan-full]'))`, 5_000);
             const shows = open ? await ev(`document.querySelector('[data-plan-full]')?.textContent ?? ''`) : '';
             if (!shows.includes(one.words)) planMissing.push({ ...one, why: open ? 'the hover does not hold it' : 'no hover opened' });
-            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: WIDTH - 5, y: HEIGHT - 5, button: 'none' });
+            await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: HEIGHT - 5, button: 'none' });
             await waitFor('the plan hover to close', `!document.querySelector('[data-plan-full]')`, 3_000);
         }
         c(5, "every text cut short carries its whole text on hover (a tooltip, or its plan's hover)", m.cutNoTip.length === 0 && planMissing.length === 0, { noTooltip: m.cutNoTip.slice(0, 4), planHover: { cut: m.planCut.length, opened: Math.min(6, m.planCut.length), missing: planMissing.slice(0, 4) } });
@@ -336,19 +337,42 @@ try {
         return m;
     }
 
-    // A. AS IT OPENS: genie's chat is docked beside the board on every page, at its default width.
-    await measureShape('A', 'chat dock at its default width');
-    // B. THE DOCK NARROWED to its minimum with its own separator (arrow keys, 16 px a press): the board the owner reported,
-    // where Workspace and Current target had room to be seen.
-    // One press at a time, each after the last has rendered: a burst all reads the same width (the first run moved 16 px).
+    // The chat dock (on every page) narrowed to its minimum with its own separator, one press at a time (a burst all reads
+    // the same width), so the window can give the board the width under test.
     const narrowed = await ev(`(() => { const sep = document.querySelector('[data-chat-resize]'); if (!sep) return null; sep.focus(); return Number(sep.getAttribute('aria-valuenow')); })()`);
     for (let i = 0; narrowed !== null && i < 12; i++) {
         await ev(`(() => { document.querySelector('[data-chat-resize]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); return true; })()`);
         await sleep(150);
     }
-    await sleep(1500);
+    await sleep(800);
     const dock = await ev(`Number(document.querySelector('[data-chat-resize]')?.getAttribute('aria-valuenow') ?? 0)`);
-    if (check('B.0 the chat dock is narrowed to its minimum with its own separator', narrowed !== null && dock > 0 && dock <= 400, { from: narrowed, dock })) await measureShape('B', `chat dock narrowed to ${dock} px`);
+    check("0d. genie's chat dock is narrowed to its minimum with its own separator", narrowed !== null && dock > 0 && dock <= 400, { from: narrowed, dock });
+    proof.seen.dock = dock;
+
+    /** Size the WINDOW so the BOARD (the Dashboard surface) is `board` px wide, measured; two passes settle it. */
+    async function sizeBoard(board) {
+        for (let pass = 0; pass < 2; pass++) {
+            const now = JSON.parse(await ev(`JSON.stringify({ inner: window.innerWidth, board: Math.round(document.querySelector('[data-surface="dashboard"]').getBoundingClientRect().width) })`));
+            if (Math.abs(now.board - board) <= 4) break;
+            await sizeWindow(now.inner + (board - now.board));
+        }
+        return Math.round(await ev(`document.querySelector('[data-surface="dashboard"]').getBoundingClientRect().width`));
+    }
+
+    // A. THE OWNER'S BOARD: ~1130 px wide, twenty agents. Every filled column, every name whole, nothing empty.
+    const boardA = await sizeBoard(1130);
+    check("A.0 the board is sized to the owner's ~1130 px", Math.abs(boardA - 1130) <= 8, { board: boardA });
+    const a = await measureShape('A', "the owner's board, ~1130 px");
+    const labelsA = a.columns.map((c) => c.label);
+    check("A.9 Workspace, Status and Current target are all drawn on the owner's board", ['Workspace', 'Status', 'Current target'].every((l) => labelsA.includes(l)), labelsA);
+    const wsCut = a.cutNoTip.filter((x) => x.column === 'Workspace').length;
+    proof.seen.workspaceCut = wsCut;
+    // B. A NARROWER BOARD, ~600 px: the fallback. Workspace, Status and Current target still all drawn.
+    const boardB = await sizeBoard(600);
+    check('B.0 the board is sized to ~600 px', Math.abs(boardB - 600) <= 8, { board: boardB });
+    const b = await measureShape('B', 'a narrower board, ~600 px');
+    const labelsB = b.columns.map((c) => c.label);
+    check('B.9 Workspace, Status and Current target are all still drawn at ~600 px', ['Workspace', 'Status', 'Current target'].every((l) => labelsB.includes(l)), labelsB);
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);
