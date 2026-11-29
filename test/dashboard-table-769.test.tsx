@@ -162,7 +162,7 @@ describe('Workspace and Current target take the freed width, and say the whole t
  * THE BOARD BESIDE GENIE'S CHAT (Tynn #769, found by the first Azure run): genie's chat pane is on every page, so at a
  * 1130 px window the board itself is about 400 px wide. The fixed grid overflowed it by 368 px; a whole name plus every
  * column cannot fit. So the board measures its own width and draws the columns that fit, dropping the least needed first
- * (Latest delivery, Context, Comms, the windows menu, Workspace, Current target). Agent and Status always stay. Unknown
+ * (Latest delivery, Context, Comms, the windows menu; below ~600 px Current target, then Workspace). Agent and Status always stay. Unknown
  * width (server render, a test with no layout) = every filled column.
  */
 describe('a narrow board drops columns rather than cut the name or scroll sideways (Tynn #769)', () => {
@@ -181,10 +181,17 @@ describe('a narrow board drops columns rather than cut the name or scroll sidewa
         // What is drawn fits: the agent's estimate, each kept column's minimum, the gaps and the row's padding.
         expect(view.columnsMinPx(fit, names)).toBeLessThanOrEqual(402);
     });
-    it('the drop order: delivery first, then context, comms, windows, workspace, target', () => {
+    it("the owner's board (~1130 px): every filled column stays; at ~600 px Workspace, Status and Current target all still stay", () => {
+        expect(view.fitColumns(ALL, { width: 1130, names })).toEqual(ALL);
+        for (const width of [600, 620, 700]) {
+            const fit = view.fitColumns(ALL, { width, names });
+            for (const kept of ['agent', 'workspace', 'status', 'target']) expect(fit, `${kept} at ${width}`).toContain(kept);
+        }
+    });
+    it('the drop order: delivery first, then context, comms, windows; below ~600 px Current target, then Workspace', () => {
         const widths = [2000, 1000, 900, 800, 700, 600, 500, 450, 400, 350, 300];
         const seen = widths.map((width) => view.fitColumns(ALL, { width, names }));
-        const order = ['delivery', 'context', 'comms', 'windows', 'workspace', 'target'];
+        const order = ['delivery', 'context', 'comms', 'windows', 'target', 'workspace'];
         // As the board narrows, a column once dropped stays dropped, and none goes before one earlier in the order.
         for (let i = 1; i < seen.length; i++) for (const c of seen[i]!) expect(seen[i - 1]).toContain(c);
         for (const fit of seen) {
