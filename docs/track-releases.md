@@ -97,5 +97,7 @@ the test VM (`scripts/ci/throwaway-manifest-key.mjs`), and their launchers are b
 **Rotation.** A manifest may name `nextKey`, signed by the current key. A launcher that verified it trusts the next key
 from then on, with no launcher update. Change `RELEASE_PUBLIC_KEY`, and the environment's two values, together.
 
+**Tag rules.** The `release` environment deploys only from tags matching `v*` and `tracks-v*` (its deployment tag policies; `tracks-v*` added 2026-11-28 for the first round). A `tracks-dev-v*` round needs its own policy first.
+
 **Approvals.** `tracks-linux`, `tracks-windows` and `tracks-sign` each run in the `release` environment, so each waits for
 its reviewers. The Linux and Windows jobs wait together, and signing comes after them.
