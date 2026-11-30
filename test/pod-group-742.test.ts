@@ -199,8 +199,7 @@ describe('Proof-of-Done names the Tynn project and the Slice (one line per Slice
         await flush();
         const items = h.queue.deckItems();
         expect(items).toHaveLength(1);
-        expect(items[0]!.title.split('
-').filter((l) => l.startsWith('• '))).toEqual(['• Acme Widgets · Slice #95 Group Proof-of-Done · the tasks you finished in it']);
+        expect(items[0]!.title.split('\n').filter((l) => l.startsWith('• '))).toEqual(['• Acme Widgets · Slice #95 Group Proof-of-Done · the tasks you finished in it']);
     });
 
     it('a task Tynn would not describe still names the repository, never a bare id alone', async () => {
