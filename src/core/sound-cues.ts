@@ -217,6 +217,110 @@ export function cueOfAlert(alert: { kind: AlertKind; workspace: string; agent: s
     };
 }
 
+/**
+ * WHAT HAPPENED, IN A FEW WORDS (Tynn issue #771; the owner, 2026-11-30, of a row of chips each only an icon and an age:
+ * "this is not helpful at all"). What a chip says after its subject: "atlas · Replied", "Fancy · Flow ran". One per kind,
+ * typed as a Record so a kind added to ALERT_KINDS has no chip words until it is given some.
+ */
+const CUE_EVENT: Readonly<Record<CueKind, string>> = {
+    question: 'Asks you',
+    approval: 'Waits for approval',
+    broken: 'Broke',
+    limited: 'Paused by a limit',
+    started: 'Started',
+    replied: 'Replied',
+    finished: 'Finished',
+    thumbsup: 'Ready',
+    stopped: 'Stopped',
+    resumed: 'Resumed',
+    edits: 'Edited files',
+    runs: 'Ran commands',
+    reads: 'Read files',
+    fetches: 'Fetched the web',
+    plans: 'Updated its plan',
+    mail: 'Mail for you',
+    agentmail: 'Wrote to an agent',
+    exits: 'Process exited',
+    siteup: 'Site up',
+    sitedown: 'Site down',
+    serviceup: 'Service started',
+    flowdone: 'Flow ran',
+    ghissue: 'New issue',
+    ghpr: 'New PR',
+    ghsecurity: 'Security alert',
+    ghci: 'CI failed',
+    ratelimit: 'Limit alert',
+};
+
+export function cueEvent(kind: CueKind): string {
+    return CUE_EVENT[kind];
+}
+
+/** The names a chip's subject is read from at draw time: an agent the roster learned after its cue was kept is named too. */
+export interface CueNames {
+    readonly agents?: Readonly<Record<string, string>> | undefined;
+    readonly workspaces?: Readonly<Record<string, string>> | undefined;
+}
+
+const GITHUB_KINDS: ReadonlySet<CueKind> = new Set(['ghissue', 'ghpr', 'ghsecurity', 'ghci']);
+
+/**
+ * WHO OR WHERE A CUE IS ABOUT, in words: its agent's name, else its workspace's, else what raised it — GitHub's watch, the
+ * accounts' rate-limit alert, else Genie itself. Never blank: a chip with no subject is what #771 was.
+ */
+export function cueSubject(cue: SoundCue, names: CueNames = {}): string {
+    const agent = cue.agentId ? names.agents?.[cue.agentId] : undefined;
+    if (agent) return agent;
+    if (cue.who) return cue.who;
+    if (cue.workspaceId) return names.workspaces?.[cue.workspaceId] ?? cue.workspaceId;
+    if (GITHUB_KINDS.has(cue.kind)) return 'GitHub';
+    if (cue.kind === 'ratelimit') return 'Accounts';
+    return 'Genie';
+}
+
+/** One chip: every cue of one kind on one subject, newest first. */
+export interface CueGroup {
+    readonly key: string;
+    readonly kind: CueKind;
+    readonly subject: string;
+    readonly event: string;
+    readonly count: number;
+    /** How many of them are unseen (a workspace dashboard's log keeps seen ones, dimmed). */
+    readonly unseen: number;
+    /** The newest: what the chip opens, and its age. */
+    readonly newest: SoundCue;
+    readonly ids: readonly string[];
+}
+
+/**
+ * THE ROW'S CHIPS (Tynn issue #771): the cues grouped by kind and subject — an agent's by the agent, else a workspace's by
+ * the workspace, else by what raised it — in the order of each group's newest. Sixty flow runs on one workspace are one
+ * chip that says so, with 60 beside it.
+ */
+export function groupCues(list: readonly SoundCue[], names: CueNames = {}): CueGroup[] {
+    const groups = new Map<string, { kind: CueKind; subject: string; cues: SoundCue[] }>();
+    for (const cue of list) {
+        const subject = cueSubject(cue, names);
+        const place = cue.agentId ? `agent:${cue.agentId}` : cue.workspaceId ? `workspace:${cue.workspaceId}` : `machine:${subject}`;
+        const key = `${cue.kind}|${place}`;
+        const group = groups.get(key);
+        if (group) group.cues.push(cue);
+        else groups.set(key, { kind: cue.kind, subject, cues: [cue] });
+    }
+    return [...groups.entries()]
+        .map(([key, g]) => {
+            const cues = [...g.cues].sort((a, b) => b.at - a.at);
+            return { key, kind: g.kind, subject: g.subject, event: cueEvent(g.kind), count: cues.length, unseen: cues.filter((c) => !c.seen).length, newest: cues[0]!, ids: cues.map((c) => c.id) };
+        })
+        .sort((a, b) => b.newest.at - a.newest.at);
+}
+
+/** These cues marked seen (one chip's, cleared where it is shown). */
+export function seeCues(cues: SoundCues, ids: readonly string[]): SoundCues {
+    const which = new Set(ids);
+    return see(cues, (c) => which.has(c.id));
+}
+
 /** "3 min ago", short: what a cue's entry says beside it. */
 export function cueAge(at: number, now: number): string {
     const s = Math.max(0, Math.round((now - at) / 1000));

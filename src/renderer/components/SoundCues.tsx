@@ -1,6 +1,6 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { useEffect, useState } from 'react';
-import { CUE_LOOK, cueAge, cueVerb, unseenCues, workspaceLog, type CueTone, type SoundCue } from '../../core/sound-cues.js';
+import { CUE_LOOK, cueAge, cueVerb, groupCues, unseenCues, workspaceLog, type CueTone, type SoundCue } from '../../core/sound-cues.js';
 import { useSoundCues } from '../sound-cues-context.js';
 
 /**
@@ -61,22 +61,25 @@ function useMinute(): number {
     return now;
 }
 
-/** How many entries a strip shows before it says how many more. */
-const STRIP_MAX = 14;
+/** How many cues a workspace dashboard's log reads (before grouping): enough that a busy kind does not push out the rest. */
+const LOG_MAX = 60;
 
 /**
- * THE ACTIVITY: what sounded, newest first, each entry a door to what it is about (opening it sees it) with its own
- * clear (the Deck's rule: dealt with where it is shown). The Dashboard's shows what is UNSEEN, everywhere, and is not drawn
- * when nothing is (the signal strip's rule: silent unless something is true). A workspace dashboard's shows what happened
- * there and to the whole machine, seen ones too, dimmed — arriving at the workspace is what sees them.
+ * THE ACTIVITY: what sounded, as chips that each SAY what they are (Tynn issue #771; the owner, 2026-11-30, of fourteen
+ * chips each only the same icon and an age, and "+46": "this is not helpful at all"). A chip is one kind of event on one
+ * subject — an agent, else a workspace, else what raised it — with how many times, newest first: its subject and the
+ * event in a few words, the icon and the age beside them. Opening it goes to what it is about and sees the whole chip; its
+ * × sees it in place (the Deck's rule: dealt with where it is shown). The Dashboard's shows what is UNSEEN, everywhere,
+ * and is not drawn when nothing is (the signal strip's rule: silent unless something is true), with one "Clear all". A
+ * workspace dashboard's shows what happened there and to the whole machine, seen ones too, dimmed — arriving at the
+ * workspace is what sees them.
  */
 export function SoundActivity({ scope }: { scope: 'dashboard' | { workspaceId: string } }) {
-    const { cues, onOpen, onSee, onSeeAll } = useSoundCues();
+    const { cues, names, onOpen, onSee, onSeeAll } = useSoundCues();
     const now = useMinute();
-    const list = scope === 'dashboard' ? unseenCues(cues) : workspaceLog(cues, scope.workspaceId, STRIP_MAX);
+    const list = scope === 'dashboard' ? unseenCues(cues) : workspaceLog(cues, scope.workspaceId, LOG_MAX);
     if (list.length === 0) return null;
-    const shown = list.slice(0, STRIP_MAX);
-    const more = list.length - shown.length;
+    const groups = groupCues(list, names);
     const unseen = list.filter((c) => !c.seen).length;
     const label = scope === 'dashboard' ? `${unseen} unseen event${unseen === 1 ? '' : 's'}` : 'Recent events';
     return (
@@ -88,28 +91,36 @@ export function SoundActivity({ scope }: { scope: 'dashboard' | { workspaceId: s
                 <Icon name="bell" size="xs" />
                 {unseen > 0 ? <span data-sound-unseen={unseen} className="font-mono text-[11px] tabular-nums">{unseen}</span> : null}
             </span>
-            {shown.map((cue) => (
-                <span key={cue.id} role="listitem" data-cue-id={cue.id} data-cue-kind={cue.kind} data-cue-seen={String(cue.seen)}
-                    className={`group flex h-6 min-w-0 items-center rounded-md border ${cue.seen ? 'border-transparent opacity-55' : 'border-[var(--border-1)] bg-[var(--bg-2)]'}`}>
-                    <Button type="button" variant="ghost" size="xs" labelClassName="contents" data-cue-open={cue.id} title={cueWords(cue)} aria-label={cueWords(cue)}
-                        onClick={() => onOpen?.(cue)} className="flex h-6 min-w-0 items-center gap-1 px-1.5">
-                        <CueIcon cue={cue} />
-                        {cue.who ? <span className="max-w-[9rem] truncate text-[11px] text-[var(--fg-2)]">{cue.who}</span> : null}
-                        <span className="font-mono text-[10px] text-[var(--fg-4)]">{cueAge(cue.at, now)}</span>
-                    </Button>
-                    {!cue.seen && onSee ? (
-                        <Button type="button" variant="ghost" size="xs" labelClassName="contents" data-cue-see={cue.id} title="Seen" aria-label={`Seen: ${cueWords(cue)}`}
-                            onClick={() => onSee(cue.id)} className="flex size-5 items-center justify-center p-0 text-[var(--fg-4)] hover:text-[var(--fg-1)]">
-                            <Icon name="x" size="xs" />
+            {groups.map((group) => {
+                const seen = group.unseen === 0;
+                const age = cueAge(group.newest.at, now);
+                const named = `${group.subject} · ${group.event}`;
+                const spoken = `${named}${group.count > 1 ? `, ${group.count} times, latest ${age}` : `, ${age}`}`;
+                return (
+                    <span key={group.key} role="listitem" data-cue-group={group.key} data-cue-id={group.newest.id} data-cue-kind={group.kind} data-cue-count={group.count} data-cue-seen={String(seen)}
+                        className={`group flex h-6 min-w-0 items-center rounded-md border ${seen ? 'border-transparent opacity-55' : 'border-[var(--border-1)] bg-[var(--bg-2)]'}`}>
+                        <Button type="button" variant="ghost" size="xs" labelClassName="contents" data-cue-open={group.newest.id} title={`${spoken}\n${cueWords(group.newest)}`} aria-label={spoken}
+                            onClick={() => onOpen?.(group.newest, group.ids)} className="flex h-6 min-w-0 items-center gap-1 px-1.5">
+                            <CueIcon cue={group.newest} />
+                            <span data-cue-subject="" className="max-w-[10rem] truncate text-[11px] font-medium text-[var(--fg-1)]">{group.subject}</span>
+                            <span data-cue-event="" className="truncate text-[11px] text-[var(--fg-3)]">{group.event}</span>
+                            {group.count > 1 ? <span data-cue-count={group.count} className="rounded bg-[var(--bg-3,var(--bg-1))] px-1 font-mono text-[10px] tabular-nums text-[var(--fg-2)]">{group.count}</span> : null}
+                            <span className="font-mono text-[10px] text-[var(--fg-4)]">{age}</span>
                         </Button>
-                    ) : null}
-                </span>
-            ))}
-            {more > 0 ? <span data-sound-more={more} className="font-mono text-[11px] text-[var(--fg-4)]">+{more}</span> : null}
+                        {!seen && onSee ? (
+                            <Button type="button" variant="ghost" size="xs" labelClassName="contents" data-cue-see={group.newest.id} title="Clear" aria-label={`Clear: ${named}`}
+                                onClick={() => onSee(group.ids)} className="flex size-5 items-center justify-center p-0 text-[var(--fg-4)] hover:text-[var(--fg-1)]">
+                                <Icon name="x" size="xs" />
+                            </Button>
+                        ) : null}
+                    </span>
+                );
+            })}
             {unseen > 0 && onSeeAll && scope === 'dashboard' ? (
-                <Button type="button" variant="ghost" size="xs" labelClassName="contents" data-cue-see-all="" title="All seen" aria-label="Mark every event seen"
-                    onClick={onSeeAll} className="ml-auto flex size-6 items-center justify-center p-0 text-[var(--fg-3)] hover:text-[var(--fg-1)]">
-                    <Icon name="check-check" size="sm" />
+                <Button type="button" variant="ghost" size="xs" labelClassName="contents" data-cue-see-all="" title="Clear all" aria-label="Clear all"
+                    onClick={onSeeAll} className="ml-auto flex h-6 items-center gap-1 px-2 text-[11px] text-[var(--fg-3)] hover:text-[var(--fg-1)]">
+                    <Icon name="check-check" size="xs" />
+                    Clear all
                 </Button>
             ) : null}
         </div>

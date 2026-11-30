@@ -64,7 +64,7 @@ import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
 import type { ToolStatus } from '../core/toolchain.js';
 import { setCustomSoundLoader } from './alert-sound.js';
 import { soundAndCue } from './sound-and-cue.js';
-import { addCue, cueOfAction, cueOfAlert, NO_CUES, seeAgent, seeAll, seeCue, seeRoute, type NewCue, type SoundCue, type SoundCues } from '../core/sound-cues.js';
+import { addCue, cueOfAction, cueOfAlert, NO_CUES, seeAgent, seeAll, seeCues, seeRoute, type NewCue, type SoundCue, type SoundCues } from '../core/sound-cues.js';
 import { SoundCuesContext, type SoundCuesView } from './sound-cues-context.js';
 import { alertVolume } from '../core/sound-volume.js';
 import { clientSoundValues } from './client-sound-settings.js';
@@ -2273,12 +2273,17 @@ function DesktopApp({ bridge }: AppProps) {
     const soundCuesView: SoundCuesView = {
         cues: soundCues,
         osAgentId: snapshot.osAgent?.id ?? null,
-        onOpen: (cue: SoundCue) => {
-            setSoundCues((s) => seeCue(cue.agentId ? seeAgent(s, cue.agentId) : s, cue.id));
+        // What a chip names (Tynn issue #771): read now, so an agent the roster learned after its cue was kept is named too.
+        names: {
+            agents: Object.fromEntries((snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents).map((a) => [a.id, a.name])),
+            workspaces: Object.fromEntries((snapshot.workspaces ?? []).map((w) => [w.id, w.name ?? w.path.split(/[\\/]/).filter(Boolean).pop() ?? w.id])),
+        },
+        onOpen: (cue: SoundCue, ids: readonly string[]) => {
+            setSoundCues((s) => seeCues(cue.agentId ? seeAgent(s, cue.agentId) : s, ids));
             if (cue.agentId) setChatPick(cue.agentId);
             else if (cue.workspaceId && snapshot.workspaces?.some((w) => w.id === cue.workspaceId)) navigate(`genie://workspace/${cue.workspaceId}`);
         },
-        onSee: (id: string) => setSoundCues((s) => seeCue(s, id)),
+        onSee: (ids: readonly string[]) => setSoundCues((s) => seeCues(s, ids)),
         onSeeAll: () => setSoundCues((s) => seeAll(s)),
     };
     return (
