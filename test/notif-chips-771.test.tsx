@@ -121,3 +121,38 @@ describe('a click goes to what the chip is about, and clears the chip', () => {
         expect(onSee).toHaveBeenCalledWith(ids);
     });
 });
+
+/**
+ * THE SECOND SCREENSHOT (the owner, 2026-11-30: "what is this nonsense at the top of the dashboard?"): chips of a chat icon,
+ * an agent and an age ("tynn now", "tynn 1m", "stoic 4m"…) — each one reply of an agent — mixed with icon-only chips, and
+ * above them "3 messages not collected". A reply is in that agent's chat already: the row says WHO replied and how many
+ * times, and the chip opens that chat. The mail line is a different thing — mail between agents that the receiving agent
+ * has not read — and says so.
+ */
+describe('the second screenshot: replies, one chip per agent', () => {
+    it('twenty replies from two agents and four nameless events are four chips that each name what they are about', () => {
+        const NAMED = { agents: { t: 'tynn', s: 'stoic' }, workspaces: { w: 'Tynn' } };
+        const cues = cuesOf(
+            ...Array.from({ length: 12 }, () => cue('replied', { agentId: 't', workspaceId: 'w', who: 'tynn' })),
+            ...Array.from({ length: 8 }, () => cue('replied', { agentId: 's', workspaceId: 'w', who: 'stoic' })),
+            ...Array.from({ length: 2 }, () => cue('flowdone', { workspaceId: 'w' })),
+            ...Array.from({ length: 2 }, () => cue('ghpr')),
+        );
+        const html = within({ cues, osAgentId: null, names: NAMED }, <SoundActivity scope="dashboard" />);
+        expect(html.match(/data-cue-group=/g)).toHaveLength(4);
+        const text = textOf(html);
+        expect(text).toContain('tynn Replied 12');
+        expect(text).toContain('stoic Replied 8');
+        expect(text).toContain('Tynn Flow ran 2');
+        expect(text).toContain('GitHub New PR 2');
+    });
+});
+
+describe('"messages not collected" says whose mail it is', () => {
+    it('mail between agents, waiting for the agent it was sent to', async () => {
+        const { signalStrip } = await import('../src/core/deck.js');
+        const label = (n: number) => signalStrip({ flowsRunning: 0, uncollectedMail: n, githubBlocked: false, osAgentWorking: false }).find((s) => s.kind === 'mail')?.label;
+        expect(label(3)).toBe('3 messages between agents, not read yet');
+        expect(label(1)).toBe('1 message between agents, not read yet');
+    });
+});
