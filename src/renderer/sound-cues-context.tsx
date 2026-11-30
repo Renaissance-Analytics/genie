@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import { NO_CUES, type SoundCue, type SoundCues } from '../core/sound-cues.js';
+import { NO_CUES, type CueNames, type SoundCue, type SoundCues } from '../core/sound-cues.js';
 
 /**
  * WHAT SOUNDED, FOR EVERY SURFACE THAT SHOWS IT (Tynn #1057): the sidebar's rows, the Dashboard's activity and each
@@ -10,10 +10,12 @@ export interface SoundCuesView {
     readonly cues: SoundCues;
     /** Genie's own agent (its rail row is `genie`); `null` = none here. */
     readonly osAgentId: string | null;
-    /** Open what a cue is about: its agent, else its workspace, else the Dashboard. Opening marks it seen. */
-    readonly onOpen?: ((cue: SoundCue) => void) | undefined;
-    /** Mark one cue seen, where it is shown (the Deck's rule: cleared without navigating). */
-    readonly onSee?: ((id: string) => void) | undefined;
+    /** The agents' and workspaces' names a chip's subject is read from (Tynn issue #771). */
+    readonly names?: CueNames | undefined;
+    /** Open what a chip is about (its newest cue: its agent, else its workspace); opening marks every cue in the chip seen. */
+    readonly onOpen?: ((cue: SoundCue, ids: readonly string[]) => void) | undefined;
+    /** Mark a chip's cues seen, where it is shown (the Deck's rule: cleared without navigating). */
+    readonly onSee?: ((ids: readonly string[]) => void) | undefined;
     /** Mark every cue seen. */
     readonly onSeeAll?: (() => void) | undefined;
 }
