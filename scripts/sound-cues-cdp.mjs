@@ -30,7 +30,11 @@ process.env.GENIE_PAGE_PROBE ??= '1';
 const PORT = Number(process.env.SOUND_CUES_CDP_PORT ?? 9355);
 const BASE = process.env.SOUND_CUES_BASE === '1';
 const PLATFORM = process.platform === 'win32' ? 'windows' : process.platform;
-const LABEL = BASE ? 'base' : 'after';
+// A job's mode, where an env var does not reach the run (the Windows rows run in the signed-in session): a file in the tree,
+// `sound-cues-mode.txt`, of KEY=VALUE lines (SOUND_CUES_FLOOD=1, SOUND_CUES_LABEL=before).
+const MODE = (() => { try { return Object.fromEntries(readFileSync('sound-cues-mode.txt', 'utf8').split('\n').map((l) => l.trim().split('=')).filter((p) => p.length === 2)); } catch { return {}; } })();
+const FLOOD = (process.env.SOUND_CUES_FLOOD ?? MODE.SOUND_CUES_FLOOD) === '1';
+const LABEL = process.env.SOUND_CUES_LABEL || MODE.SOUND_CUES_LABEL || (BASE ? 'base' : 'after');
 const failures = [];
 const RUN_BEGAN = Date.now();
 function check(ok, label, detail = '') {
@@ -176,7 +180,7 @@ async function click(cdp, selector) {
 }
 /** A picture of the window, or of what `selector` draws (`scale` 2 for a row, so its icon can be read). */
 async function shot(cdp, name, selector = null, scale = 1) {
-    const file = `sound-cues-1057-${name}-${LABEL}-${PLATFORM}.png`;
+    const file = `${FLOOD ? 'notif-chips-771' : 'sound-cues-1057'}-${name}-${LABEL}-${PLATFORM}.png`;
     try {
         // Every board back at its left edge, as a person who has not scrolled sees it.
         await cdp.evaluate(`(() => { for (const el of document.querySelectorAll('*')) if (el.scrollLeft) el.scrollLeft = 0; return true; })()`);
@@ -225,7 +229,42 @@ try {
     await shot(cdp, 'row-before', '[data-rail="expanded"] [data-workspace="tynn"]', 3);
     await shot(cdp, 'dashboard-before');
 
-    if (BASE) {
+    if (FLOOD) {
+        // SIXTY EVENTS (Tynn issue #771): the owner's row — a bell "60", fourteen chips each only the same icon and an age, "+46".
+        // Most of them one kind on one place with no name of its own (a flow run on a workspace), then an agent's replies and
+        // starts, CI failures and rate-limit alerts. A chip must say what it is about; same-kind events are one chip.
+        check(await waitFor(cdp, `typeof window.genieSoundProbe === 'function'`, 20_000), 'F1. the probe’s door is open (GENIE_PAGE_PROBE)');
+        for (const [key, value] of [['notification_sounds', false], ['sound_flowdone', 'synth'], ['sound_replied', 'synth'], ['sound_started', 'synth'], ['sound_ghci', 'synth']]) {
+            await cdp.evaluate(`${bridge}.features.act({ kind: 'settings.set', key: ${JSON.stringify(key)}, value: ${JSON.stringify(value)} }).then(() => true)`);
+        }
+        check(await waitFor(cdp, `${bridge}.features.snapshot().then((f) => f.settings?.values?.notification_sounds === false && f.settings?.values?.sound_flowdone === 'synth')`, 15_000), 'F2. the sounds are OFF, and a sound is chosen for the four kinds');
+        await sleep(1500);
+        for (let i = 0; i < 2; i++) await action(cdp, { agentId: null, kind: 'limit-alert', sound: 'synth', title: 'Claude: 9% of the 5-hour limit left', body: 'Resets at 16:00' });
+        for (let i = 0; i < 4; i++) await action(cdp, { agentId: null, kind: 'ghci' });
+        for (let i = 0; i < 6; i++) await action(cdp, { agentId: WREN.id, kind: 'started' });
+        for (let i = 0; i < 8; i++) await action(cdp, { agentId: ATLAS.id, kind: 'replied' });
+        for (let i = 0; i < 40; i++) await action(cdp, { agentId: null, kind: 'flowdone', workspaceId: 'fancy' });
+        await sleep(9000);
+        const unseen = await cdp.evaluate(`document.querySelector('[data-sound-unseen]')?.getAttribute('data-sound-unseen') ?? null`);
+        check(unseen === '60', 'F3. the bell counts sixty unseen (the positive control: all sixty reached the row)', String(unseen));
+        await shot(cdp, 'dashboard');
+        await shot(cdp, 'strip', '[data-sound-activity="dashboard"]', 2);
+        const chips = JSON.parse(await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('[data-sound-activity="dashboard"] [role="listitem"]')].map((e) => [e.getAttribute('data-cue-kind'), e.getAttribute('data-cue-count'), e.textContent.replace(/\\s+/g, ' ').trim()]))`));
+        console.log(`  chips: ${JSON.stringify(chips)}`);
+        check(chips.length === 5, 'F4. sixty events are five chips: one per kind and subject', String(chips.length));
+        const said = (kind, count, words) => chips.some(([k, c, t]) => k === kind && c === count && words.every((w) => t.includes(w)));
+        check(said('flowdone', '40', ['fancy', 'Flow ran']) && said('replied', '8', ['atlas', 'Replied']) && said('started', '6', ['wren', 'Started']) && said('ghci', '4', ['GitHub', 'CI failed']) && said('ratelimit', '2', ['Accounts']), 'F5. each chip says its subject and its event, with its count', JSON.stringify(chips));
+        check(!(await cdp.evaluate(`Boolean(document.querySelector('[data-sound-more]'))`)), 'F6. no "+N": nothing is hidden');
+        check(await click(cdp, '[data-cue-group][data-cue-kind="flowdone"] [data-cue-open]'), 'F7. the Fancy flow-run chip takes a click');
+        check(await waitFor(cdp, `location.hash.includes('workspace/fancy')`, 10_000), 'F8. it opens the workspace it is about', await cdp.evaluate('location.hash'));
+        await go(cdp, 'genie://dashboard');
+        await sleep(800);
+        check(await cdp.evaluate(`!document.querySelector('[data-sound-activity="dashboard"] [data-cue-kind="flowdone"]')`), 'F9. back on the Dashboard, all forty of that chip are cleared');
+        await shot(cdp, 'after-open');
+        check(await click(cdp, '[data-cue-see-all]'), 'F10. "Clear all" takes a click');
+        await sleep(800);
+        check(!(await cdp.evaluate(`Boolean(document.querySelector('[data-sound-activity="dashboard"]'))`)), 'F11. the row is gone');
+    } else if (BASE) {
         // A tree from before #1057: what the owner sees today. Its rows draw a folder; there is no probe's door to raise events.
         check(before.folders === 3, 'B1. (before #1057) every workspace row draws a folder icon', JSON.stringify(before));
     } else {
