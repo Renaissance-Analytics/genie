@@ -8,7 +8,9 @@ import type { KeychainRead, KeychainResult, SecretName } from './keychain.js';
  * else: no file, no log line, no workspace. Its public half is registered with the signed-in person's Tynn. Tynn then lists
  * the claims waiting for this key; the host checks each claim's hash is the SHA-256 of the claim's canonical form (RFC 8785)
  * and signs the 32 bytes — alone when Tynn says an agent's Done may be signed by the agent, after the person's Sign when it
- * says HITL. A signed PoD is written as a git note on each attested commit and the notes ref is pushed.
+ * says HITL — and then only for a task the PERSON finished, asked once per Slice (Tynn #772: an agent's task is backed by its
+ * Slice's gate, merge and review, and is never put to the person). A signed PoD is written as a git note on each attested
+ * commit and the notes ref is pushed.
  *
  * NOTHING HERE BLOCKS. A failed request, a commit that is not here yet, a push that has no route: each is said in the log,
  * kept for the next poll, and never stops the next claim.
@@ -102,6 +104,14 @@ export class ProofOfDone {
     readonly #signed = new Set<string>();
     /** Each task's words, as Tynn describes it, by project and task: asked once a run, however often its claim is listed. */
     readonly #tasks = new Map<string, Promise<TaskWords | null>>();
+    /**
+     * ONE ASK PER SLICE (Tynn #772). The line the person is asked to sign for each Slice, made once a run so every claim of
+     * the Slice joins the one ask (the approval queue joins asks with the same words); and the person's answer for each
+     * Slice this run, so a later task of a Slice they signed is signed without asking again, and one they declined is not
+     * asked again.
+     */
+    readonly #sliceLines = new Map<string, Promise<string>>();
+    readonly #sliceAnswers = new Map<string, 'allowed' | 'denied'>();
     #retrying = false;
 
     constructor(ports: PodPorts) {
@@ -229,12 +239,14 @@ export class ProofOfDone {
                 try {
                     const res = await this.#ports.tynn.request(`/api/v1/projects/${encodeURIComponent(String(project))}/tasks/${encodeURIComponent(String(task))}`, { method: 'GET' });
                     if (!res.ok) return null;
-                    const body = (await res.json().catch(() => null)) as { number?: unknown; title?: unknown; project?: { name?: unknown } | null } | null;
+                    const body = (await res.json().catch(() => null)) as { number?: unknown; title?: unknown; project?: { name?: unknown } | null; slice?: { number?: unknown; title?: unknown } | null } | null;
                     const title = typeof body?.title === 'string' && body.title.trim() !== '' ? body.title.trim() : null;
                     if (title === null) return null;
                     const number = typeof body?.number === 'number' || (typeof body?.number === 'string' && body.number !== '') ? String(body!.number) : null;
                     const projectName = typeof body?.project?.name === 'string' && body.project.name.trim() !== '' ? body.project.name.trim() : null;
-                    return { number, title, project: projectName };
+                    const sliceTitle = typeof body?.slice?.title === 'string' && body.slice.title.trim() !== '' ? body.slice.title.trim() : null;
+                    const sliceNumber = typeof body?.slice?.number === 'number' || (typeof body?.slice?.number === 'string' && body.slice.number !== '') ? String(body!.slice!.number) : null;
+                    return { number, title, project: projectName, slice: sliceTitle === null ? null : { number: sliceNumber, title: sliceTitle } };
                 } catch { return null; }
             })();
             // A lookup that failed is asked again next time: only an answer is kept.
@@ -242,6 +254,16 @@ export class ProofOfDone {
             this.#tasks.set(key, words);
         }
         return words;
+    }
+
+    /** The one line a Slice is asked with, made once a run from the first of its claims. */
+    #sliceLine(slice: string, claim: unknown): Promise<string> {
+        let line = this.#sliceLines.get(slice);
+        if (!line) {
+            line = this.#taskWords(claim).then((words) => describeSlice(claim, words));
+            this.#sliceLines.set(slice, line);
+        }
+        return line;
     }
 
     /** Everything started so far has finished (a claim waiting on the person included). */
@@ -257,14 +279,33 @@ export class ProofOfDone {
         if (given.length !== 32 || !given.equals(expected)) { this.#say(`claim ${id} refused: its hash is not the SHA-256 of its claim`); return; }
 
         if (item.approval === 'hitl' && !this.#signed.has(id)) {
-            const asking = new AbortController();
-            this.#asking.set(id, asking);
-            let verdict: 'allowed' | 'denied' | 'expired';
-            try { verdict = await this.#ports.approve({ id, detail: describe(item.claim, await this.#taskWords(item.claim)), signal: asking.signal }); }
-            finally { if (this.#asking.get(id) === asking) this.#asking.delete(id); }
-            // Withdrawn while it waited: whatever the ask answered after that, Tynn is no longer waiting for this claim.
-            if (asking.signal.aborted) { this.#say(`claim ${id} withdrawn: Tynn no longer lists it as waiting`); return; }
-            if (verdict !== 'allowed') { this.#say(`claim ${id} not signed: ${verdict === 'expired' ? 'nobody answered within 30 minutes, so the request expired' : 'the person declined'}`); return; }
+            // AN AGENT'S TASK IS NEVER PUT TO THE PERSON (Tynn #772): a task finished inside a Slice is backed by the Slice's
+            // gate run, merge and independent review, which Tynn enforces at accept. A per-task Sign was only noise, and a
+            // person-approval claim is never signed without the person either: it is left with Tynn.
+            if (finishedByAgent(item.claim)) {
+                this.#say(`claim ${id} not asked: an agent finished this task, so its Slice's gate, merge and review stand for it`, `agent:${id}`);
+                return;
+            }
+            const slice = sliceOf(item.claim);
+            const answered = this.#sliceAnswers.get(slice);
+            if (answered === 'denied') { this.#say(`claim ${id} not signed: the person declined its Slice`, `declined:${id}`); return; }
+            if (answered !== 'allowed') {
+                const asking = new AbortController();
+                this.#asking.set(id, asking);
+                let verdict: 'allowed' | 'denied' | 'expired';
+                try { verdict = await this.#ports.approve({ id, detail: await this.#sliceLine(slice, item.claim), signal: asking.signal }); }
+                finally { if (this.#asking.get(id) === asking) this.#asking.delete(id); }
+                // Withdrawn while it waited: whatever the ask answered after that, Tynn is no longer waiting for this claim.
+                if (asking.signal.aborted) { this.#say(`claim ${id} withdrawn: Tynn no longer lists it as waiting`); return; }
+                if (verdict !== 'allowed') {
+                    // A Proof-of-Done ask never expires on the Deck (Tynn #772); an 'expired' from elsewhere is not a Deny.
+                    if (verdict === 'denied') this.#sliceAnswers.set(slice, 'denied');
+                    else this.#handled.delete(id);
+                    this.#say(`claim ${id} not signed: ${verdict === 'denied' ? 'the person declined its Slice' : 'the ask ended unanswered'}`);
+                    return;
+                }
+                this.#sliceAnswers.set(slice, 'allowed');
+            }
             this.#signed.add(id);
         } else if (item.approval !== 'agent' && item.approval !== 'hitl') {
             this.#say(`claim ${id} refused: unknown approval`);
@@ -366,20 +407,34 @@ function commitsOf(claim: unknown): string[] {
     return [...new Set(shas.filter((s): s is string => typeof s === 'string' && SHA.test(s)))];
 }
 
-/** A task as Tynn describes it: its number on the board, its title, and its project's name. */
-interface TaskWords { readonly number: string | null; readonly title: string; readonly project: string | null }
+/** A task as Tynn describes it: its number on the board, its title, its project's name, and its Slice. */
+interface TaskWords { readonly number: string | null; readonly title: string; readonly project: string | null; readonly slice: { readonly number: string | null; readonly title: string } | null }
+
+/** Whether an agent finished the task the claim is for: Tynn names that agent as the claim's `claimant.agent` (Tynn #856). */
+function finishedByAgent(claim: unknown): boolean {
+    const agent = (claim as { claimant?: { agent?: unknown } } | null)?.claimant?.agent;
+    return (typeof agent === 'string' && agent !== '') || typeof agent === 'number';
+}
+
+/** The Slice a claim's task is in (`request.slice`; an older claim's `story`): the key its one ask is kept by. */
+function sliceOf(claim: unknown): string {
+    const r = (claim as { request?: { project?: unknown; slice?: unknown; story?: unknown; task?: unknown } } | null)?.request;
+    const id = r?.slice ?? r?.story;
+    return id !== undefined && id !== null && id !== ''
+        ? `slice\u0000${String(r?.project ?? '')}\u0000${String(id)}`
+        : `task\u0000${String(r?.project ?? '')}\u0000${String(r?.task ?? '?')}`;
+}
 
 /**
- * What the person is asked to sign, in one line (Tynn #742): the Tynn project, the task's number and title, the How Done?
- * score, the commits. Without Tynn's words for the task, the claim's own repository and task stand in.
+ * What the person is asked to sign, one line per Slice (Tynn #772): the Tynn project, the Slice's number and title. Without
+ * Tynn's words, the claim's own repository and Slice stand in. No task and no score: the line stands for every task the
+ * person finished in the Slice, and stays the same as more of them join it.
  */
-function describe(claim: unknown, words: TaskWords | null): string {
-    const c = claim as { request?: { task?: unknown; story?: unknown }; work?: { repo?: unknown }; score?: { value?: unknown; checkpoint?: unknown } } | null;
+function describeSlice(claim: unknown, words: TaskWords | null): string {
+    const c = claim as { request?: { slice?: unknown; story?: unknown; task?: unknown }; work?: { repo?: unknown } } | null;
     const repo = typeof c?.work?.repo === 'string' && c.work.repo !== '' ? c.work.repo : null;
-    const what = words
-        ? `${words.project ?? repo ?? 'Tynn'} · ${words.number !== null ? `#${words.number} ` : ''}${words.title}`
-        : `${repo ?? 'Tynn'} · task ${String(c?.request?.task ?? c?.request?.story ?? '?')} (Tynn did not send its title)`;
-    const score = c?.score ? `${String(c.score.value)} (${String(c.score.checkpoint)})` : 'unscored';
-    const commits = commitsOf(claim).map((s) => s.slice(0, 7)).join(', ');
-    return `${what} · How Done? ${score}${commits ? ` · commits ${commits}` : ''}`;
+    if (words?.slice) return `${words.project ?? repo ?? 'Tynn'} · Slice ${words.slice.number !== null ? `#${words.slice.number} ` : ''}${words.slice.title} · the tasks you finished in it`;
+    const slice = c?.request?.slice ?? c?.request?.story;
+    const what = slice !== undefined && slice !== null && slice !== '' ? `Slice ${String(slice)}` : `task ${String(c?.request?.task ?? '?')}`;
+    return `${words?.project ?? repo ?? 'Tynn'} · ${what} (Tynn did not send its title) · the tasks you finished in it`;
 }

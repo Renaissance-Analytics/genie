@@ -182,15 +182,11 @@ describe('signing what Tynn asks for', () => {
         expect(r.asked).toEqual([]);
     });
 
-    it('asks the person for an hitl claim, naming the task, the score and the commits, and signs only on Sign', async () => {
+    it('asks the person for an hitl claim THEY finished by its Slice (Tynn #772), naming the repository and the Slice, and signs only on Sign', async () => {
         const { r } = await asTheHost((k) => ({ pending: [item({ host_key_id: k, approval: 'hitl' })], approval: 'allowed' }));
         await r.pod.tick();
         await r.pod.idle();
-        expect(r.asked).toHaveLength(1);
-        expect(r.asked[0]).toContain('7');
-        expect(r.asked[0]).toContain('0.800');
-        expect(r.asked[0]).toContain('C5');
-        expect(r.asked[0]).toContain('aaaaaaa');
+        expect(r.asked).toEqual(['acme/widgets · Slice 742 (Tynn did not send its title) · the tasks you finished in it']);
         expect(r.calls.some((c) => c.path === '/api/v1/pod/pod-1/signature')).toBe(true);
     });
 

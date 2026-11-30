@@ -41,7 +41,7 @@ interface Pending {
 
 const VERBS: Record<string, string> = {
     'gapps.install': 'install an app',
-    // The host's own Proof-of-Done signing (proof-of-done.ts): the detail names the task, its How Done? score and the commits.
+    // The host's own Proof-of-Done signing (proof-of-done.ts): the detail names the Tynn project and the Slice (Tynn #772).
     'pod.sign': 'sign a Proof-of-Done',
     create: 'open a terminal',
     write: 'write to a terminal',
@@ -76,7 +76,8 @@ const VERBS: Record<string, string> = {
  */
 const GROUPED: Readonly<Record<string, { readonly asks: (n: number) => string; readonly allow: string; readonly deny: string; readonly from: string }>> = {
     'pod.sign': {
-        asks: (n) => (n === 1 ? 'Genie asks you to sign 1 Proof-of-Done for your Tynn work:' : `Genie asks you to sign ${n} Proof-of-Done claims for your Tynn work:`),
+        // One line per Slice (Tynn #772): the person signs the tasks THEY finished in it, once; an agent's are never asked.
+        asks: (n) => (n === 1 ? 'Genie asks you to sign the Proof-of-Done for 1 Slice of your Tynn work:' : `Genie asks you to sign the Proof-of-Done for ${n} Slices of your Tynn work:`),
         allow: 'Sign all',
         deny: 'Deny all',
         // Genie's own request, for the person's Tynn: never a workspace of this machine (Tynn #742).
@@ -84,10 +85,16 @@ const GROUPED: Readonly<Record<string, { readonly asks: (n: number) => string; r
     },
 };
 const GROUP_PREFIX = 'appr_group_';
-const EXPIRED_GROUP_PREFIX = 'apprx_group_';
 const grouped = (action: string): boolean => Object.hasOwn(GROUPED, action);
 /** The Deck id of a grouped action's one item. */
 export const approvalGroupId = (action: string): string => `${GROUP_PREFIX}${action}`;
+
+/**
+ * ASKS THAT NEVER EXPIRE (Tynn #772; the owner, 2026-11-30: "why is it expiring?"). A Proof-of-Done sign waits until the
+ * person answers it or Tynn withdraws it: nothing is waiting on it in a hurry, so a 30-minute timer only turned real asks
+ * into a pile of "expired" notices with nothing left to act on. Every other ask keeps its timeout (Tynn #1006).
+ */
+export const NEVER_EXPIRES: readonly string[] = ['pod.sign'];
 
 /** Actions an agent's autonomy never approves for it: each waits for the person — unless a switch below answers it. */
 export const PERSON_ONLY_ACTIONS: readonly string[] = ['agents.create', 'page.submit', 'page.click', 'flows.stop'];
@@ -270,24 +277,6 @@ export class ApprovalQueue {
                 revision: this.#joins.get(action) ?? 0,
             }];
         });
-        const expiredGroups = Object.entries(GROUPED).flatMap(([action, group]): DeckItem[] => {
-            const members = this.#expired.filter((e) => e.action === action);
-            if (members.length === 0) return [];
-            return [{
-                id: `${EXPIRED_GROUP_PREFIX}${action}`,
-                source: 'agent-question',
-                agentId: null,
-                agentName: 'Genie',
-                workspaceId: null,
-                workspaceName: group.from,
-                title: [`${members.length === 1 ? '1 request' : `${members.length} requests`} to ${VERBS[action] ?? action} expired, no answer in 30 min:`, ...members.map((m) => `• ${m.detail}`)].join('\n'),
-                blocking: false,
-                priority: 'normal',
-                at: Math.max(...members.map((m) => m.at)),
-                answer: { kind: 'inline', options: [{ id: 'dismiss', label: 'Dismiss', tone: 'neutral' }] },
-                forwardedFrom: null,
-            }];
-        });
         return pending.filter((p) => !grouped(p.action)).map((p): DeckItem => ({
             id: p.id,
             source: 'agent-question',
@@ -302,7 +291,7 @@ export class ApprovalQueue {
             answer: { kind: 'inline', options: [{ id: 'allow', label: 'Allow', tone: 'ok' }, { id: 'deny', label: 'Deny', tone: 'bad' }] },
             forwardedFrom: null,
             ...(p.why ? { why: p.why } : {}),
-        })).concat(groups, this.#expired.filter((e) => !grouped(e.action)).map((e): DeckItem => ({
+        })).concat(groups, this.#expired.map((e): DeckItem => ({
             id: e.id,
             source: 'agent-question',
             agentId: e.caller.agentId,
@@ -314,7 +303,7 @@ export class ApprovalQueue {
             at: e.at,
             answer: { kind: 'inline', options: [{ id: 'dismiss', label: 'Dismiss', tone: 'neutral' }] },
             forwardedFrom: null,
-        })), expiredGroups);
+        })));
     }
 
     /** Deny everything pending, with the reason — for a quit or a hibernate. */
@@ -333,9 +322,7 @@ export class ApprovalQueue {
     /** An expired request's Deck item, dismissed by the person. False for an id that is not an expired item. */
     dismissExpired(id: string): boolean {
         const before = this.#expired.length;
-        // A grouped notice goes whole: every expired request it lists.
-        const action = id.startsWith(EXPIRED_GROUP_PREFIX) ? id.slice(EXPIRED_GROUP_PREFIX.length) : null;
-        this.#expired = this.#expired.filter((e) => (action !== null && grouped(action) ? e.action !== action : e.id !== id));
+        this.#expired = this.#expired.filter((e) => e.id !== id);
         if (this.#expired.length === before) return false;
         this.#changed();
         return true;
@@ -345,14 +332,14 @@ export class ApprovalQueue {
     sweep(): number {
         let n = 0;
         for (const p of [...this.#pending.values()]) {
+            if (NEVER_EXPIRES.includes(p.action)) continue;
             if (this.#now() - p.at > this.#timeoutMs) {
                 // EXPIRED, not denied (Tynn #1006): nobody answered. Each caller hears 'expired', and the Deck keeps a notice
                 // the person dismisses, so neither the person nor the agent reads it as a Deny.
                 this.#pending.delete(p.id);
                 this.#expired = [...this.#expired, { id: `apprx_${p.id.slice('appr_'.length)}`, caller: p.caller, action: p.action, detail: p.detail, at: this.#now() }];
-                // The last 20 notices are kept; a grouped action's are ONE notice, so each of its requests is kept in it.
-                const singles = this.#expired.filter((e) => !grouped(e.action));
-                if (singles.length > 20) { const drop = new Set(singles.slice(0, singles.length - 20)); this.#expired = this.#expired.filter((e) => !drop.has(e)); }
+                // The last 20 notices are kept.
+                if (this.#expired.length > 20) this.#expired = this.#expired.slice(-20);
                 for (const r of p.resolvers) r('expired');
                 n += 1;
             }

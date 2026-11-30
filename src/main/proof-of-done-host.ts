@@ -48,7 +48,8 @@ export function noteFile(file: string): PodPorts['retry'] {
 }
 
 /**
- * THE PERSON'S SIGN, ON THE DECK: a HITL claim parks as a `pod.sign` approval. Its signal is the claim's: when Tynn stops
+ * THE PERSON'S SIGN, ON THE DECK: a HITL claim the person finished parks as a `pod.sign` approval, one line per Slice, and
+ * never expires (Tynn #772; an agent's task is never asked). Its signal is the claim's: when Tynn stops
  * listing the claim (Tynn #858) the approval leaves the Deck, recorded as cancelled with that reason, and is never signed.
  */
 export function podApproval(approvals: Pick<ApprovalQueue, 'gate'>, caller: Caller): PodPorts['approve'] {

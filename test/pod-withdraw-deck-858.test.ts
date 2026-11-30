@@ -13,7 +13,7 @@ import { podApproval } from '../src/main/proof-of-done-host.js';
  * takes none away.
  */
 
-const CLAIM = (task: number) => ({ v: 'pod/1', request: { system: 'tynn', project: 'p1', task, story: 742 }, work: { repo: 'acme/w', commits: ['a'.repeat(40)] }, score: { value: '0.800', checkpoint: 'C5' }, nonce: `n${task}` });
+const CLAIM = (task: number) => ({ v: 'pod/1', request: { system: 'tynn', project: 'p1', task, story: task * 100 }, work: { repo: 'acme/w', commits: ['a'.repeat(40)] }, score: { value: '0.800', checkpoint: 'C5' }, nonce: `n${task}` });
 const hash = (claim: unknown) => createHash('sha256').update(canonicalize(claim), 'utf8').digest().toString('base64url');
 const caller: Caller = { agentId: 'genie-proof-of-done' as Caller['agentId'], agentName: 'Genie', workspaceId: '', workspacePath: '' };
 const flush = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
@@ -61,19 +61,19 @@ describe('a superseded claim leaves the Deck (Tynn #858)', () => {
         h.setPending([h.claim('pod-1', 7), h.claim('pod-2', 8)]);
         await h.pod.tick();
         await flush();
-        // Both claims are lines of ONE ask (Tynn #742).
+        // Both claims are lines of ONE ask (Tynn #742); each is in a Slice of its own, so each is its own line (Tynn #772).
         expect(h.queue.deckItems()).toHaveLength(1);
-        expect(h.queue.deckItems()[0]!.title).toContain('task 7');
-        expect(h.queue.deckItems()[0]!.title).toContain('task 8');
+        expect(h.queue.deckItems()[0]!.title).toContain('Slice 700');
+        expect(h.queue.deckItems()[0]!.title).toContain('Slice 800');
 
         h.setPending([h.claim('pod-2', 8)]);
         await h.pod.tick();
         await flush();
         const left = h.queue.deckItems();
         expect(left).toHaveLength(1);
-        expect(left[0]!.title).toContain('task 8');
-        expect(left[0]!.title).not.toContain('task 7');
-        expect(h.queue.lastCancelled()).toEqual([{ action: 'pod.sign', detail: expect.stringContaining('task 7'), reason: 'Tynn no longer lists this claim as waiting' }]);
+        expect(left[0]!.title).toContain('Slice 800');
+        expect(left[0]!.title).not.toContain('Slice 700');
+        expect(h.queue.lastCancelled()).toEqual([{ action: 'pod.sign', detail: expect.stringContaining('Slice 700'), reason: 'Tynn no longer lists this claim as waiting' }]);
         expect(h.signed).toEqual([]);
 
         // CONTROL: the card that stayed is still the person's to answer, and Sign still signs it.

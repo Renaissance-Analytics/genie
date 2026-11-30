@@ -35,7 +35,7 @@ describe('the approval queue groups Proof-of-Done asks', () => {
         expect(group!.title).toContain('#12 Group the asks');
         expect(group!.title).toContain('#13 Name the project');
         expect(group!.title).toContain('Beta · #4 Ship it');
-        expect(group!.title).toMatch(/3 Proof-of-Done/);
+        expect(group!.title).toMatch(/Proof-of-Done for 3 Slices/);
         expect(group!.answer).toEqual({ kind: 'inline', options: [{ id: 'allow', label: 'Sign all', tone: 'ok' }, { id: 'deny', label: 'Deny all', tone: 'bad' }] });
         expect(group).toMatchObject({ source: 'agent-question', agentName: 'Genie', workspaceId: null, blocking: true });
         expect(group!.id.startsWith('appr_')).toBe(true);
@@ -88,18 +88,17 @@ describe('the approval queue groups Proof-of-Done asks', () => {
         expect(q.deckItems()).toEqual([]);
     });
 
-    it('claims nobody answered in time are ONE expired notice, dismissed at once', async () => {
+    it('claims nobody answers are NEVER expired (Tynn #772): past the timeout they still wait, and no expired notice appears', async () => {
         let clock = 1_000;
         const q = new ApprovalQueue({ now: () => clock, timeoutMs: 100 });
-        const asks = [q.gate(genie, 'pod.sign', 'A · #1 one'), q.gate(genie, 'pod.sign', 'A · #2 two')];
+        void q.gate(genie, 'pod.sign', 'A · Slice #1 one');
+        void q.gate(genie, 'pod.sign', 'A · Slice #2 two');
         clock += 1_000;
-        q.sweep();
-        expect(await Promise.all(asks)).toEqual(['expired', 'expired']);
-        const notices = q.deckItems();
-        expect(notices).toHaveLength(1);
-        expect(notices[0]!.id.startsWith('apprx_')).toBe(true);
-        expect(q.dismissExpired(notices[0]!.id)).toBe(true);
-        expect(q.deckItems()).toEqual([]);
+        expect(q.sweep()).toBe(0);
+        const items = q.deckItems();
+        expect(items).toHaveLength(1);
+        expect(items[0]!.id.startsWith('appr_group_')).toBe(true);
+        expect(items[0]!.blocking).toBe(true);
     });
 
     it('the item names Tynn, never "a workspace not known here", on its toast', () => {
@@ -144,10 +143,11 @@ describe('Sign all signs only the list the person read', () => {
     });
 });
 
-describe('Proof-of-Done names the Tynn project and the task', () => {
+describe('Proof-of-Done names the Tynn project and the Slice (one line per Slice, Tynn #772)', () => {
     const CLAIM = (task: string) => ({ v: 'pod/1', request: { system: 'tynn', project: 'p1', task, story: 's1' }, work: { repo: 'acme/widgets', commits: ['a'.repeat(40)] }, score: { value: '0.100', checkpoint: 'C1' }, nonce: `n${task}` });
     const hash = (claim: unknown) => createHash('sha256').update(canonicalize(claim), 'utf8').digest().toString('base64url');
     const TASKS: Record<string, { number: number; title: string }> = { t7: { number: 12, title: 'Group the asks' }, t8: { number: 13, title: 'Name the project' }, t9: { number: 14, title: 'Late arrival' } };
+    const SLICE = { id: 's1', number: 95, title: 'Group Proof-of-Done' };
 
     function host(options: { taskStatus?: number; signStatus?: () => number } = {}) {
         const queue = new ApprovalQueue({ now: () => 1_000 });
@@ -172,7 +172,7 @@ describe('Proof-of-Done names the Tynn project and the task', () => {
                         lookups.push(task[1]!);
                         const status = options.taskStatus ?? 200;
                         const t = TASKS[task[1]!]!;
-                        return { ok: status < 300, status, json: async () => ({ kind: 'task', id: task[1], number: t.number, title: t.title, project: { id: 'p1', name: 'Acme Widgets' } }) };
+                        return { ok: status < 300, status, json: async () => ({ kind: 'task', id: task[1], number: t.number, title: t.title, project: { id: 'p1', name: 'Acme Widgets' }, slice: SLICE }) };
                     }
                     const status = options.signStatus?.() ?? 200;
                     if (status < 300) signed.push(path);
@@ -191,7 +191,7 @@ describe('Proof-of-Done names the Tynn project and the task', () => {
         return { queue, pod, signed, lookups, claim, setPending: (p: unknown[]) => { pending = p; } };
     }
 
-    it('each line is the project and the task number and title, with its score', async () => {
+    it('the tasks the person finished in one Slice are ONE line: the project and the Slice number and title', async () => {
         const h = host();
         await h.pod.tick();
         h.setPending([h.claim('pod-1', 't7'), h.claim('pod-2', 't8')]);
@@ -199,9 +199,7 @@ describe('Proof-of-Done names the Tynn project and the task', () => {
         await flush();
         const items = h.queue.deckItems();
         expect(items).toHaveLength(1);
-        expect(items[0]!.title).toContain('Acme Widgets · #12 Group the asks');
-        expect(items[0]!.title).toContain('Acme Widgets · #13 Name the project');
-        expect(items[0]!.title).toContain('How Done? 0.100');
+        expect(items[0]!.title.split('\n').filter((l) => l.startsWith('• '))).toEqual(['• Acme Widgets · Slice #95 Group Proof-of-Done · the tasks you finished in it']);
     });
 
     it('a task Tynn would not describe still names the repository, never a bare id alone', async () => {
@@ -211,11 +209,10 @@ describe('Proof-of-Done names the Tynn project and the task', () => {
         await h.pod.tick();
         await flush();
         const title = h.queue.deckItems()[0]!.title;
-        expect(title).toContain('acme/widgets');
-        expect(title).toContain('How Done? 0.100');
+        expect(title).toContain('acme/widgets · Slice s1');
     });
 
-    it('a claim that arrives joins the one item; one Tynn no longer lists leaves it; Sign all signs each through its own signature', async () => {
+    it('a claim of the Slice that arrives joins its one line; one Tynn no longer lists leaves it; Sign all signs each through its own signature', async () => {
         const h = host();
         await h.pod.tick();
         h.setPending([h.claim('pod-1', 't7'), h.claim('pod-2', 't8')]);
@@ -226,9 +223,7 @@ describe('Proof-of-Done names the Tynn project and the task', () => {
         await flush();
         const items = h.queue.deckItems();
         expect(items).toHaveLength(1);
-        expect(items[0]!.title).not.toContain('#12 Group the asks');
-        expect(items[0]!.title).toContain('#13 Name the project');
-        expect(items[0]!.title).toContain('#14 Late arrival');
+        expect(items[0]!.title).toContain('Slice #95 Group Proof-of-Done');
         expect(h.signed).toEqual([]);
 
         h.queue.resolve(items[0]!.id, 'allow');
