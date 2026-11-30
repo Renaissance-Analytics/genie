@@ -256,7 +256,7 @@ try {
         check(said('flowdone', '40', ['fancy', 'Flow ran']) && said('replied', '8', ['atlas', 'Replied']) && said('started', '6', ['wren', 'Started']) && said('ghci', '4', ['GitHub', 'CI failed']) && said('ratelimit', '2', ['Accounts']), 'F5. each chip says its subject and its event, with its count', JSON.stringify(chips));
         check(!(await cdp.evaluate(`Boolean(document.querySelector('[data-sound-more]'))`)), 'F6. no "+N": nothing is hidden');
         check(await click(cdp, '[data-cue-group][data-cue-kind="flowdone"] [data-cue-open]'), 'F7. the Fancy flow-run chip takes a click');
-        check(await waitFor(cdp, `location.hash.includes('workspace/fancy')`, 10_000), 'F8. it opens the workspace it is about', await cdp.evaluate('location.hash'));
+        check(await waitFor(cdp, `location.hash.endsWith('/fancy/dashboard')`, 10_000), 'F8. it opens the workspace it is about: genie://<host>/fancy/dashboard', await cdp.evaluate('location.hash'));
         await go(cdp, 'genie://dashboard');
         await sleep(800);
         check(await cdp.evaluate(`!document.querySelector('[data-sound-activity="dashboard"] [data-cue-kind="flowdone"]')`), 'F9. back on the Dashboard, all forty of that chip are cleared');

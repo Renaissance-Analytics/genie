@@ -56,13 +56,14 @@ describe('a chip names its subject', () => {
 
 describe('events of one kind on one subject are one chip with a count', () => {
     it('sixty events are five chips, newest first, each with its count', () => {
-        const groups = groupCues(SIXTY(), NAMES);
+        const sixty = SIXTY();
+        const groups = groupCues(sixty, NAMES);
         expect(groups.map((g) => [g.subject, g.kind, g.count])).toEqual([
             ['Accounts', 'ratelimit', 2], ['GitHub', 'ghci', 4], ['wren', 'started', 6], ['atlas', 'replied', 8], ['Fancy', 'flowdone', 40],
         ]);
         const fancy = groups.find((g) => g.kind === 'flowdone')!;
         expect(fancy.ids).toHaveLength(40);
-        expect(fancy.newest.at).toBe(Math.max(...SIXTY().filter((c) => c.kind === 'flowdone').map((c) => c.at)));
+        expect(fancy.newest.at).toBe(Math.max(...sixty.filter((c) => c.kind === 'flowdone').map((c) => c.at)));
     });
     it('the same kind on two subjects is two chips', () => {
         const groups = groupCues(cuesOf(cue('finished', { agentId: 'a1', who: 'atlas' }), cue('finished', { agentId: 'a2', who: 'wren' })), NAMES);
