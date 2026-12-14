@@ -399,6 +399,15 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
 export function adoptFeatureEnvironment(home: string, incoming: Readonly<Record<string, string>>, target: NodeJS.ProcessEnv = process.env,
     platform: Platform = process.platform as Platform): void {
     adoptWindowEnv(target, incoming, platform);
+    restoreHostEnvironment(home, target, platform);
+}
+
+/**
+ * The host's own toolchain environment (PATH order, PHP's ini, each language's default, PLAYWRIGHT_BROWSERS_PATH), from its
+ * files. genie-host runs this at boot, before anything is spawned: since Launcher L4 the launcher starts the host, so it no
+ * longer inherits a client's process.env that the client's boot had restored (beta.67 regression). And after each window env.
+ */
+export function restoreHostEnvironment(home: string, target: NodeJS.ProcessEnv = process.env, platform: Platform = process.platform as Platform): void {
     const env = { get: (key: string) => target[key], set: (key: string, value: string) => { target[key] = value; }, unset: (key: string) => { delete target[key]; } };
     const dataDir = join(home, 'genie2-toolchain');
     restoreToolchainEnv({ platform, env, fs: nodeToolchainFs(), dataDir });
