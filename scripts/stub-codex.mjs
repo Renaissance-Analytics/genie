@@ -93,6 +93,20 @@ function planScript() {
         return Array.isArray(script.steps) ? script : null;
     } catch { return null; }
 }
+/**
+ * REPLY MODE (scripts/chat-long-lines-cdp.mjs, Tynn #784): while `<tmpdir>/genie-stub-codex-reply` holds `{ owner, text }`
+ * with a live owner pid, a turn answers with exactly that text, one whole agent message, and ends. Read at each turn.
+ * Without the file nothing below changes.
+ */
+function replyScript() {
+    const marker = join(tmpdir(), 'genie-stub-codex-reply');
+    if (!existsSync(marker)) return null;
+    try {
+        const script = JSON.parse(readFileSync(marker, 'utf8'));
+        process.kill(script.owner, 0);
+        return typeof script.text === 'string' ? script : null;
+    } catch { return null; }
+}
 /** The `genie` MCP server this provider was given (thread/start or thread/resume): `{ url, headers }`, or null. */
 let genieServer = null;
 function keepGenieServer(params) {
@@ -394,6 +408,17 @@ function handle(frame) {
                 void askGenie(asking.questions).finally(() => {
                     send({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: TURN_ID, status: 'completed', items: [], error: null } } });
                 });
+                return;
+            }
+
+            const replying = replyScript();
+            if (replying) {
+                note(`reply: ${replying.text.length} characters`);
+                const item = { type: 'agentMessage', id: `stub_reply_${Date.now()}`, text: replying.text };
+                setTimeout(() => {
+                    send({ jsonrpc: '2.0', method: 'item/completed', params: { threadId, turnId: TURN_ID, item } });
+                    send({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: TURN_ID, status: 'completed', items: [], error: null } } });
+                }, 50);
                 return;
             }
 
