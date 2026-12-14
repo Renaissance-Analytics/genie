@@ -114,3 +114,28 @@ export function shapePaths(shape: Readonly<Record<string, string>>): Set<string>
     const keys = Object.keys(shape);
     return new Set(keys.filter((k) => shape[k] !== 'list' || !keys.some((o) => o.startsWith(`${k}.`))));
 }
+
+/**
+ * The board the GC-1 screenshots photograph (shot 02 and on): two proposed, two ready (one a hotfix), two running (one a
+ * hotfix), one awaiting review, one blocked, one accepted. Counted toward WIP by Tynn's rule: running 1 (the hotfix does
+ * not count) + awaiting review 1 + blocked 1 = 3. Numbered explicitly so the pictures and the tests agree.
+ */
+export function shotCards(): CardJson[] {
+    return [
+        card('p1', 'proposed', { number: 1, title: 'Export the board as CSV' }),
+        card('p2', 'proposed', { number: 2, title: 'Keyboard: J/K between cards' }),
+        card('r1', 'ready', { number: 3, title: 'Pull next from the tray' }),
+        card('r2', 'ready', { number: 4, title: 'Release chip opens the release', release: HOTFIX, hotfix: true }),
+        card('u1', 'running', { number: 5, title: 'Board reads board.v1', holder: ADA, age_hours: 30, attempts: 2 }),
+        card('u2', 'running', { number: 6, title: 'Hotfix: WIP counter overflow', release: HOTFIX, hotfix: true, holder: BOT, age_hours: 3 }),
+        card('w1', 'awaiting_review', { number: 7, title: 'Live board follows slice events', holder: BOT, age_hours: 52, evidence: { pr: 'https://github.com/acme/app/pull/12', merged: true, gate: true, review: false }, pr_url: 'https://github.com/acme/app/pull/12' }),
+        card('b1', 'blocked', { number: 8, title: 'Assign from the eligible list', blocked_reason: 'Waiting on Tynn: GET /claimants for agents' }),
+        card('a1', 'accepted', { number: 9, title: 'Columns by Slice state', accepted_at: '2026-12-10T11:00:00+00:00', evidence: { pr: 'https://github.com/acme/app/pull/9', merged: true, gate: true, review: true } }),
+    ];
+}
+
+/** One repository's board of `cards` with WIP limit `limit`: Tynn's count, only the limit set. */
+export function repoBoardWithLimit(cards: readonly CardJson[], limit: number | null, over: Record<string, unknown> = {}): Record<string, unknown> {
+    const json = repoBoardJson(cards, over);
+    return { ...json, wip: { ...(json.wip as Record<string, unknown>), limit } };
+}

@@ -5,7 +5,7 @@ import { parseRoute } from '../src/core/route.js';
 import { tabStrip } from '../src/core/workspace-tabs.js';
 import { TynnBoardPanel } from '../src/renderer/components/TynnBoardPanel.js';
 import { WorkspaceTabs } from '../src/renderer/components/WorkspaceTabs.js';
-import { ADA, BOT, boardJson, card, HOTFIX, repoBoardJson, sliceJson } from './tynn-board-fixture.js';
+import { ADA, BOT, boardJson, card, HOTFIX, repoBoardJson, repoBoardWithLimit, shotCards, sliceJson } from './tynn-board-fixture.js';
 
 /**
  * THE TYNN TAB'S PULL BOARD (workspace-ux 0.15.0, PM GC-1 Tynn #1099): five columns with their counts, proposed
@@ -79,20 +79,52 @@ describe('the columns', () => {
     });
 });
 
-describe('the WIP counter', () => {
-    const repo = (count: number, limit: number) => parseBoard(repoBoardJson(
-        Array.from({ length: count }, (_, i) => card(`u${i}`, 'running')), { wip: { count, limit, per_agent: null, counts: ['running', 'blocked', 'awaiting_review'] } },
-    ))!;
+describe('the WIP meter: once, in the board header (review of shot 02)', () => {
+    // The photographed board: running 2 (one a hotfix), awaiting review 1, blocked 1 → 3 count toward WIP.
+    const shot = (limit: number | null) => parseBoard(repoBoardWithLimit(shotCards(), limit))!;
+    const meters = (html: string) => [...html.matchAll(/data-tynn-wip-meter="/g)].length;
 
-    it('each counted column shows the count against the limit, and turns at the limit and again over it', () => {
-        expect(columnOf(render(ready(repo(1, 3))), 'running')).toMatch(/data-tynn-wip-counter="under"[^>]*>1\/3</);
-        expect(columnOf(render(ready(repo(3, 3))), 'blocked')).toMatch(/data-tynn-wip-counter="at"[^>]*>3\/3</);
-        expect(columnOf(render(ready(repo(4, 3))), 'awaiting_review')).toMatch(/data-tynn-wip-counter="over"[^>]*>4\/3</);
-        expect(columnOf(render(ready(repo(1, 3))), 'ready')).not.toMatch(/data-tynn-wip-counter/);
+    it('counts what Tynn counts on the photographed board: 3 (the running hotfix does not count)', () => {
+        expect(shot(4).wip?.count).toBe(3);
     });
 
-    it('no limit: no counter', () => {
-        expect(render(ready(VIEW))).not.toMatch(/data-tynn-wip-counter/);
+    it('is drawn exactly once, beside the lenses, as "WIP 3/4"; no column repeats it', () => {
+        const html = render(ready(shot(4)));
+        expect(meters(html)).toBe(1);
+        expect(html).toMatch(/aria-label="Lens"[\s\S]*?data-tynn-wip-meter="under"[^>]*>WIP 3\/4</);
+        expect(html).not.toMatch(/data-tynn-wip-counter/);
+        for (const key of ['ready', 'running', 'awaiting_review', 'blocked', 'accepted']) expect(columnOf(html, key)).not.toMatch(/\d+\/4</);
+    });
+
+    it('says which columns count, and that hotfix Slices do not', () => {
+        const html = render(ready(shot(4)));
+        expect(html).toMatch(/data-tynn-wip-meter="under"[^>]*title="Work in progress: 3 of 4\. Counts Running, Blocked and Awaiting review; hotfix Slices do not count\."/);
+    });
+
+    it('turns at the limit and again over it', () => {
+        expect(render(ready(shot(3)))).toMatch(/data-tynn-wip-meter="at"[^>]*>WIP 3\/3</);
+        expect(render(ready(shot(2)))).toMatch(/data-tynn-wip-meter="over"[^>]*>WIP 3\/2</);
+    });
+
+    it('no limit: no meter', () => {
+        expect(meters(render(ready(shot(null))))).toBe(0);
+        expect(meters(render(ready(VIEW)))).toBe(0);
+    });
+});
+
+describe('every icon-only control is named (a screen reader says it; a pointer shows it)', () => {
+    it('each button with no visible text, on the photographed board and on a claim-required one, has an aria-label and a title', () => {
+        const claimRequired = parseBoard(repoBoardWithLimit(shotCards(), 4, { claims: { mode: 'required', policy: 'any', can_assign: true } }))!;
+        for (const view of [parseBoard(repoBoardWithLimit(shotCards(), 4))!, claimRequired]) {
+            const html = render(ready(view));
+            const bare = [...html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].filter((m) => m[2]!.replace(/<[^>]*>/g, '').trim() === '');
+            expect(bare.length).toBeGreaterThan(10);
+            for (const [, attrs] of bare) {
+                expect(attrs, attrs).toMatch(/aria-label="[^"]+"/);
+                expect(attrs, attrs).toMatch(/title="[^"]+"/);
+            }
+            expect(bare.filter((m) => /data-tynn-verb=/.test(m[1]!)).length).toBeGreaterThan(5);
+        }
     });
 });
 
