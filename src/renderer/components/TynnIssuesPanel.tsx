@@ -211,6 +211,7 @@ function LinksBack({ links }: { links: readonly IssueLink[] }) {
             {links.map((l, i) => (
                 <Button key={`${l.kind}-${l.url}-${i}`} href={l.url} target="_blank" rel="noreferrer" title={l.url} variant="ghost" size="xs"
                     data-issue-link={l.kind}
+                    labelClassName="inline-flex min-w-0 items-center gap-1.5"
                     className="inline-flex w-fit min-w-0 items-center gap-1.5 text-[12px] text-[var(--accent)] hover:underline">
                     <Icon name="external-link" size="xs" />
                     <span className="shrink-0 font-medium">{linkLabel(l)}</span>

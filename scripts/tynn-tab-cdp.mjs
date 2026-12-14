@@ -494,6 +494,8 @@ try {
     const becameText = await ev(`(document.querySelector('[data-issue-form="i1"] [data-issue-links]')?.innerText ?? '') + ' || ' + (document.querySelector('[data-issue-form="i1"] [data-issue-link="slice"]')?.getAttribute('href') ?? '')`);
     check(Boolean(became) && sentTriage?.body?.action === 'propose' && sentTriage?.body?.release_id === 'rel-24', 'A11-a-triage-shows-what-the-issue-became', `sent ${JSON.stringify(sentTriage?.body ?? null)} (Tynn-Version ${sentTriage?.version ?? 'none'}); shown: ${String(becameText).replace(/\s+/g, ' ').slice(0, 160)}`);
     await ev(`document.querySelector('[data-issue-form="i1"] [data-issue-links]')?.scrollIntoView({ block: 'center' })`);
+    // The "Slice proposed" Flash comes and goes (the owner, 2026-11-16); photograph what stays once it has gone.
+    await waitFor('the done Flash to go', `!(document.body.innerText ?? '').includes('Slice proposed')`, 8_000);
     await shot('4b-issues-became');
 
     await section('board');
