@@ -209,12 +209,13 @@ function LinksBack({ links }: { links: readonly IssueLink[] }) {
         <div data-issue-links="" className="flex flex-col gap-1 rounded-md border border-[var(--border-1)] p-2">
             <p className="text-[11px] font-medium text-[var(--fg-3)]">Became</p>
             {links.map((l, i) => (
-                <a key={`${l.kind}-${l.url}-${i}`} data-issue-link={l.kind} href={l.url} target="_blank" rel="noreferrer" title={l.url}
-                    className="inline-flex min-w-0 items-center gap-1.5 text-[12px] text-[var(--accent)] hover:underline">
+                <Button key={`${l.kind}-${l.url}-${i}`} href={l.url} target="_blank" rel="noreferrer" title={l.url} variant="ghost" size="xs"
+                    data-issue-link={l.kind}
+                    className="inline-flex w-fit min-w-0 items-center gap-1.5 text-[12px] text-[var(--accent)] hover:underline">
                     <Icon name="external-link" size="xs" />
                     <span className="shrink-0 font-medium">{linkLabel(l)}</span>
                     {l.title ? <span className="min-w-0 truncate text-[var(--fg-2)]">{l.title}</span> : null}
-                </a>
+                </Button>
             ))}
         </div>
     );
@@ -323,7 +324,7 @@ function IssueForm({ view, issue, op, triaging, onTriaging, onAction, onClose, o
     };
     const id = issue?.id ?? null;
     return (
-        <aside data-issue-form={issue?.id ?? 'new'} className="flex w-[380px] shrink-0 flex-col gap-2 overflow-y-auto border-l border-[var(--border-1)] bg-[var(--bg-1)] p-3">
+        <aside data-issue-form={issue?.id ?? 'new'} className="flex w-[min(380px,50%)] min-w-[260px] shrink-0 flex-col gap-2 overflow-y-auto border-l border-[var(--border-1)] bg-[var(--bg-1)] p-3">
             <div className="flex items-center gap-2">
                 <h3 className="text-[13px] font-semibold text-[var(--fg-1)]">{isNew ? 'New issue' : `Issue ${issue.number}`}</h3>
                 <span className="ml-auto"><IconButton icon="x" label="Close" onClick={onClose} data={{ 'data-issue-close-form': '' }} /></span>
@@ -414,10 +415,10 @@ export function TynnIssuesPanel({ state, onFilters, onAction, open = null, onOpe
     const openIssue = open !== null && open !== 'new' ? view.issues.find((i) => i.id === open) ?? (held?.id === open ? held : null) : null;
     const setOpen = (id: string | null) => onOpen?.(id);
     return (
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1">
             <div data-tynn-issues="" className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
                 <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex items-center gap-0.5" role="group" aria-label="Status">
+                    <div className="flex flex-wrap items-center gap-0.5" role="group" aria-label="Status">
                         {STATUS_TABS.map((t) => <Pill key={t.id} on={f.status === t.id} label={t.label} onClick={() => go({ status: t.id })} data={{ 'data-issues-status': t.id }} />)}
                     </div>
                     <div className="flex items-center gap-0.5" role="group" aria-label="Source">
@@ -456,7 +457,7 @@ export function TynnIssuesPanel({ state, onFilters, onAction, open = null, onOpe
             ) : open !== null && openIssue !== null ? (
                 <IssueForm key={openIssue.id} view={view} issue={openIssue} op={op} triaging={triaging} onTriaging={(a) => onTriaging?.(a)} onAction={onAction} onClose={() => setOpen(null)} onRetry={onRetry} />
             ) : open !== null ? (
-                <aside data-issue-form="missing" className="flex w-[380px] shrink-0 flex-col gap-2 border-l border-[var(--border-1)] p-3 text-[12px]">
+                <aside data-issue-form="missing" className="flex w-[min(380px,50%)] min-w-[260px] shrink-0 flex-col gap-2 border-l border-[var(--border-1)] p-3 text-[12px]">
                     <p className="font-semibold text-[var(--fg-1)]">Issue not found</p>
                     <p className="text-[var(--fg-3)]">This issue may have been deleted.</p>
                     <span><IconButton icon="x" label="Close" onClick={() => setOpen(null)} data={{ 'data-issue-close-form': '' }} /></span>

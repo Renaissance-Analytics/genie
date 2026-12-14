@@ -145,7 +145,7 @@ describe('an open issue', () => {
         expect(row).not.toBe('');
         for (const [a, word] of Object.entries(words)) {
             const button = el(html, `data-issue-action="${a}"`);
-            expect(button).toMatch(/<svg/);
+            expect(button).toMatch(/data-react-fancy-icon/);
             // Visible text, not only an aria-label: the word is the button's own text.
             expect(button.replace(/<[^>]*>/g, '').trim()).toBe(word);
             expect(row).toContain(`data-issue-action="${a}"`);

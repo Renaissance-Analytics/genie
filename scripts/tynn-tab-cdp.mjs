@@ -172,10 +172,16 @@ const ISSUES = {
     ],
     filters: { status: 'open', source: null, q: null },
     statuses: ['open', 'proposed', 'spiked', 'correction', 'discarded', 'resolved'],
-    features: [{ id: 'f1', name: 'Exports' }, { id: 'f2', name: 'Appearance' }],
+    features: [{ id: 'f1', title: 'Exports' }, { id: 'f2', title: 'Appearance' }],
     triage_releases: [{ id: 'rel-24', number: '2.4.0', title: 'Winter release', status: 'active' }, { id: 'rel-25', number: '2.5.0', title: 'Spring planning', status: 'accepted' }],
     can_triage: true,
 };
+/** The queue under a status filter, as Tynn's: a triaged issue leaves Open and shows under Proposed (and All). */
+function issuesBody(status) {
+    const rows = ISSUES.issues.map((i) => (tynn.triaged && i.id === 'i1' ? BECAME : i));
+    const shown = status === 'all' ? rows : rows.filter((i) => i.status === status);
+    return { ...ISSUES, issues: shown, filters: { ...ISSUES.filters, status } };
+}
 const REL = { id: 'rel-24', number: '2.4.0', kind: 'roadmap', colour: '#6366f1' };
 const card = (n, title, state, label, over = {}) => ({ id: `s-${n}`, number: n, slug: title.toLowerCase().replace(/[^a-z0-9]+/g, '-'), title, state, state_label: label, kind: 'slice', url: `https://tynn.ai/p/sample-project/slices/${n}`, release: REL, hotfix: false, holder: null, age_hours: 6, attempts: 1, evidence: { pr: null, merged: false, gate: false, review: false }, blocked_reason: null, pr_url: null, accepted_at: null, updated_at: isoIn(-0.3), ...over });
 function boardBody(repositoryId) {
@@ -197,7 +203,7 @@ function boardBody(repositoryId) {
     };
 }
 
-const tynn = { mode: 'match', seq: 0, log: [] };
+const tynn = { mode: 'match', seq: 0, log: [], triaged: false };
 function metaBody() {
     if (tynn.mode === 'newer') return { current: NEWER_DATE, versions: [{ date: NEWER_DATE, sunset: null }], min_genie: '2.0.0-beta.66' };
     return { current: API_DATE, versions: [{ date: API_DATE, sunset: null }], min_genie: '2.0.0-beta.66' };
@@ -225,9 +231,10 @@ function tynnAnswers(req, res) {
         const base = `/api/v1/projects/${PROJECT}`;
         if (req.method === 'GET' && path === `${base}/home`) return reply(200, homeBody(url.searchParams.get('section') === 'details' ? 'details' : 'dashboard'));
         if (req.method === 'GET' && path === `${base}/releases/overview`) return reply(200, RELEASES);
-        if (req.method === 'GET' && path === `${base}/issues`) return reply(200, ISSUES);
-        // The triage door (workspace-ux 0.15.0): Propose answers the issue as Tynn now has it, with the Slice it became.
-        if (req.method === 'POST' && path === `${base}/issues/i1/triage`) return reply(200, BECAME);
+        if (req.method === 'GET' && path === `${base}/issues`) return reply(200, issuesBody(url.searchParams.get('status') ?? 'open'));
+        // The triage door (workspace-ux 0.15.0): Propose answers the issue as Tynn now has it, with the Slice it became; from
+        // then on the queue has it under Proposed, as Tynn's does.
+        if (req.method === 'POST' && path === `${base}/issues/i1/triage`) { tynn.triaged = true; return reply(200, BECAME); }
         if (req.method === 'GET' && path === `${base}/board`) return reply(200, boardBody(url.searchParams.get('repo') === 'all' ? null : null));
         if (req.method === 'GET' && path === `${base}/repos/${REPO}/board`) return reply(200, boardBody(REPO));
         if (req.method === 'GET' && path === `${base}/agents`) return reply(200, { project_id: PROJECT, agents: [] });
@@ -459,6 +466,15 @@ try {
     const triage = { propose: 'Slice', spike: 'Spike', correction: 'Correction', discard: 'Discard', resolve: 'Resolve' };
     const del = actions.find((a) => a.id === 'delete');
     check(Object.entries(triage).every(([id, word]) => actions.some((a) => a.id === id && !a.disabled && a.inRow && a.text === word)) && !actions.some((a) => a.id === 'convert' || a.id === 'close') && (!del || (del.danger && !del.inRow)), 'A10-issues-offers-the-five-triage-verbs-each-with-its-word-and-delete-apart', actions.map((a) => `${a.id}:"${a.text}"${a.inRow ? '[row]' : ''}${a.danger ? '[danger]' : ''}${a.disabled ? '(off)' : ''}`).join(' | '));
+    // The open issue's form fits the tab (the review of 4-issues.png: it was cut off on the right, Delete out of sight).
+    const fit = JSON.parse(await ev(`JSON.stringify((() => {
+        const tab = document.querySelector('[data-tynn-tab]')?.getBoundingClientRect();
+        const form = document.querySelector('[data-issue-form="i1"]')?.getBoundingClientRect();
+        const del = document.querySelector('[data-issue-action="delete"]')?.getBoundingClientRect();
+        const r = (b) => (b ? Math.round(b.right) : null);
+        return { tab: r(tab), form: r(form), del: r(del), delWidth: del ? Math.round(del.width) : null };
+    })())`) ?? '{}');
+    check(fit.tab !== null && fit.form !== null && fit.form <= fit.tab + 1 && fit.del !== null && fit.del <= fit.tab + 1 && fit.delWidth > 0, 'A10b-the-open-issue-fits-the-tab-delete-in-sight', JSON.stringify(fit));
     await shot('4-issues');
     // A triage, end to end: Propose into the Winter release; Tynn answers what the issue became.
     await ev(`(() => { document.querySelector('[data-issue-action="propose"]')?.click(); return true; })()`);
@@ -473,11 +489,11 @@ try {
     })()`);
     await sleep(300);
     await ev(`(() => { const b = document.querySelector('[data-issue-confirm-triage="issue.propose"]'); b?.click(); return Boolean(b) && !b.disabled; })()`);
-    const became = await waitFor('"Became" with the Slice link', `(() => { const b = document.querySelector('[data-issue-became]'); const l = document.querySelector('[data-issue-link="slice"]'); return Boolean(b && l && (b.innerText ?? '').includes('Became') && l.getAttribute('href') === ${JSON.stringify(BECAME_SLICE.url)}); })()`, 20_000);
+    const became = await waitFor('"Became" with the Slice link', `(() => { const f = document.querySelector('[data-issue-form="i1"] [data-issue-links]'); const l = f?.querySelector('[data-issue-link="slice"]'); return Boolean(f && l && (f.innerText ?? '').includes('Became') && l.getAttribute('href') === ${JSON.stringify(BECAME_SLICE.url)}); })()`, 20_000);
     const sentTriage = tynn.log.find((e) => e.method === 'POST' && e.path.endsWith('/issues/i1/triage'));
-    const becameText = await ev(`(document.querySelector('[data-issue-became]')?.innerText ?? '') + ' || ' + (document.querySelector('[data-issue-link="slice"]')?.innerText ?? '')`);
+    const becameText = await ev(`(document.querySelector('[data-issue-form="i1"] [data-issue-links]')?.innerText ?? '') + ' || ' + (document.querySelector('[data-issue-form="i1"] [data-issue-link="slice"]')?.getAttribute('href') ?? '')`);
     check(Boolean(became) && sentTriage?.body?.action === 'propose' && sentTriage?.body?.release_id === 'rel-24', 'A11-a-triage-shows-what-the-issue-became', `sent ${JSON.stringify(sentTriage?.body ?? null)} (Tynn-Version ${sentTriage?.version ?? 'none'}); shown: ${String(becameText).replace(/\s+/g, ' ').slice(0, 160)}`);
-    await ev(`document.querySelector('[data-issue-became]')?.scrollIntoView({ block: 'center' })`);
+    await ev(`document.querySelector('[data-issue-form="i1"] [data-issue-links]')?.scrollIntoView({ block: 'center' })`);
     await shot('4b-issues-became');
 
     await section('board');
