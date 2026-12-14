@@ -15,6 +15,7 @@ import { createRequire } from 'node:module';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
+import { deflateSync } from 'node:zlib';
 
 export const WIN = process.platform === 'win32';
 export const OS = WIN ? 'windows' : 'linux';
@@ -207,7 +208,10 @@ export function pressKey(key) {
 function screenPixels() {
     const r = spawnSync('grim', ['-t', 'ppm', '-'], { maxBuffer: 64 * 1024 * 1024, timeout: SYNC_MS, encoding: 'buffer' });
     if (r.status !== 0 || !r.stdout || r.stdout.length < 16) return null;
-    const buf = r.stdout;
+    return parsePpm(r.stdout);
+}
+/** grim's `-t ppm` output (binary P6, maxval 255) as { w, h, px } (px: RGB, row by row); null for anything else. */
+export function parsePpm(buf) {
     const fields = [];
     let i = 0;
     const space = (b) => b === 0x20 || b === 0x0a || b === 0x0d || b === 0x09;
@@ -220,6 +224,85 @@ function screenPixels() {
     }
     if (fields[0] !== 'P6' || fields[3] !== '255') return null;
     return { w: Number(fields[1]), h: Number(fields[2]), px: buf.subarray(i + 1) };
+}
+
+// ---------------------------------------------------------------- the tray panel's own pixels (Tynn #788)
+/** The tray panel's page paints its padding nothing but this (#100c28). */
+export const PANEL_RGB = [0x10, 0x0c, 0x28];
+const near = (img, k, rgb, tol) => Math.abs(img.px[k] - rgb[0]) <= tol && Math.abs(img.px[k + 1] - rgb[1]) <= tol && Math.abs(img.px[k + 2] - rgb[2]) <= tol;
+/**
+ * THE PANEL'S EDGE PIXELS: every pixel of its padding bands (left, right, top and bottom, inside its border and clear of
+ * its rounded corners) in a frame of exactly its window's rectangle, compared with its colour. Tolerance 12 a channel
+ * (the compositor's own rounding). A toast, a tooltip, a window drawn over it, or the panel not yet drawn to its full
+ * rectangle (Hyprland's pop-in, #788) changes them. The row allows 3% of them to differ.
+ */
+export function edgePixels(img, rgb = PANEL_RGB, tol = 12) {
+    let n = 0;
+    let off = 0;
+    let first = null;
+    const look = (u, v) => {
+        if (u < 0 || v < 0 || u >= img.w || v >= img.h) return;
+        n++;
+        const k = (v * img.w + u) * 3;
+        if (!near(img, k, rgb, tol)) { off++; if (!first) first = `(${u},${v}) rgb(${img.px[k]},${img.px[k + 1]},${img.px[k + 2]})`; }
+    };
+    for (let v = 18; v < img.h - 18; v++) for (const u of [2, 3, 4, img.w - 5, img.w - 4, img.w - 3]) look(u, v);
+    for (let u = 18; u < img.w - 18; u++) for (const v of [2, 3, img.h - 4, img.h - 3]) look(u, v);
+    return { n, off, first };
+}
+/**
+ * WHERE THE PANEL IS DRAWN, as the frame shows it: the first and last column, and row, at least `share` of whose pixels
+ * are the panel's colour (its words and icons sit inside; what is behind it is not its colour). { x, y, w, h } in the
+ * frame's own coordinates, or null when nothing of it is there.
+ */
+export function panelBounds(img, rgb = PANEL_RGB, tol = 12, share = 0.3) {
+    const cols = new Uint32Array(img.w);
+    const rows = new Uint32Array(img.h);
+    for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) if (near(img, (y * img.w + x) * 3, rgb, tol)) { cols[x]++; rows[y]++; }
+    const firstLast = (counts, len) => { let a = -1; let b = -1; for (let i = 0; i < counts.length; i++) if (counts[i] >= len * share) { if (a < 0) a = i; b = i; } return a < 0 ? null : [a, b]; };
+    const xs = firstLast(cols, img.h);
+    const ys = firstLast(rows, img.w);
+    if (!xs || !ys) return null;
+    return { x: xs[0], y: ys[0], w: xs[1] - xs[0] + 1, h: ys[1] - ys[0] + 1 };
+}
+const boundsMatch = (b, rect, slack) => Boolean(b) && Math.abs(b.x - rect.x) <= slack && Math.abs(b.y - rect.y) <= slack && Math.abs(b.w - rect.w) <= slack && Math.abs(b.h - rect.h) <= slack;
+/**
+ * UNTIL THE PANEL IS DRAWN (#788): frames from `grab` (each { w, h, px }, or null) until the panel's drawn bounds match
+ * `rect` (in the frame's coordinates, within `slack` px) on two frames in a row, or `timeoutMs` passes. It never decides
+ * the check: an unsettled panel is still read by the edge check, which fails as it always did. Each frame's bounds and
+ * time are returned, for the log.
+ */
+export async function untilDrawn(grab, rect, { everyMs = 80, timeoutMs = 5_000, slack = 2 } = {}) {
+    const t0 = Date.now();
+    const frames = [];
+    let run = 0;
+    for (;;) {
+        const img = await grab();
+        const b = img ? panelBounds(img) : null;
+        const match = boundsMatch(b, rect, slack);
+        frames.push({ ms: Date.now() - t0, bounds: b, match });
+        run = match ? run + 1 : 0;
+        if (run >= 2) return { settled: true, frames };
+        if (Date.now() - t0 >= timeoutMs) return { settled: false, frames };
+        if (everyMs > 0) await new Promise((r) => setTimeout(r, everyMs));
+    }
+}
+/** A frame ({ w, h, px } RGB) as a PNG file's bytes (8-bit RGB, no filter), so the frame a check read can be kept. */
+export function pngOf(img) {
+    const table = pngOf.crc ??= Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+    const crc = (buf) => { let c = 0xffffffff; for (const b of buf) c = table[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+    const chunk = (type, data) => {
+        const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+        const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+        const sum = Buffer.alloc(4); sum.writeUInt32BE(crc(body));
+        return Buffer.concat([len, body, sum]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(img.w, 0); ihdr.writeUInt32BE(img.h, 4); ihdr[8] = 8; ihdr[9] = 2;
+    const stride = img.w * 3;
+    const raw = Buffer.alloc((stride + 1) * img.h);
+    for (let y = 0; y < img.h; y++) img.px.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 function cursorAt() {
     const r = spawnSync('hyprctl', ['-i', '0', 'cursorpos'], { encoding: 'utf8', timeout: SYNC_MS });
