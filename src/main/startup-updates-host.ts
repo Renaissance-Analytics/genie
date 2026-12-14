@@ -43,7 +43,12 @@ export function startupLimitMs(env: Readonly<Record<string, string | undefined>>
 
 /** The registry URL of a package's latest version, or null when the name is not one the registry could hold. */
 export function npmLatestUrl(pkg: string): string | null {
-    return `https://registry.npmjs.org/${pkg.replace('/', '%2F')}/latest`;
+    // npm's rule for a new package name (validate-npm-package-name): lower case, URL-safe, an optional `@scope/`, <= 214.
+    const name = /^(?:@([a-z0-9-~][a-z0-9-._~]*)\/)?([a-z0-9-~][a-z0-9-._~]*)$/.exec(pkg);
+    if (name === null || pkg.length > 214) return null;
+    const [, scope, bare] = name;
+    const path = scope === undefined ? encodeURIComponent(bare!) : `@${encodeURIComponent(scope)}%2F${encodeURIComponent(bare!)}`;
+    return `https://registry.npmjs.org/${path}/latest`;
 }
 
 const npmLatest = async (fetchJson: (url: string) => Promise<unknown>, pkg: string): Promise<string | null> => {
