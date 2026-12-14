@@ -18,8 +18,11 @@
  * A. A MATCHING TYNN (meta serves 2026-12-01): every /api/v1 request carried the date (and the fake's 426 is live: the
  *    control); /api/meta was read with no credential; the tab opens on Home with no WIP or VIP in its nav; Home's
  *    Dashboard, Home's Details (the Rules link, no claim settings), Releases, Issues and the Board are photographed.
- * B. A NEWER TYNN (meta serves only 2027-03-01), the app and its host started again: the tab says "This Genie needs a
- *    matching Tynn" (photographed), and the fake saw no project page call after meta.
+ *    Issues: its status tabs (no 'converted'), the five triage buttons on an open issue, and a Propose sent through the
+ *    triage door that ends on "Became" with the Slice link Tynn answered. Board: the pull board's columns and cards.
+ * B. A NEWER TYNN (meta serves only 2027-03-01), the app and its host started again: the tab draws the notice (icon,
+ *    "Update Genie to use this Tynn", the reason without a min_genie this Genie already meets, Genie's own update
+ *    button), the button shows its step when clicked (photographed both), and the fake saw no project page call after meta.
  *
  * Prints `### tynn-tab <check>=PASS|FAIL  detail`, then `### tynn-tab=PASS|FAIL`. Shots and proof.json in
  * ci-out/tynn-tab/. Capped at 9 min; every exit ends what it started.
@@ -157,6 +160,8 @@ const RELEASES = {
     ],
 };
 const issue = (over) => ({ id: 'i1', issue_number: 31, title: 'Dark mode for the whole app', description: 'The settings page and the charts stay light when the OS is dark.', status: 'open', type: 'enhancement', priority: 'normal', source: 'feedback', context_url: null, from: 'Test Person', release_number: null, feature_ids: [], solutions: [], actions: ['propose', 'spike', 'correction', 'discard', 'resolve'], links: [], slices: [], spike_group: null, github: null, created_at: isoIn(-1), ...over });
+const BECAME_SLICE = { kind: 'slice', number: 49, title: 'Dark mode for the whole app', url: 'https://tynn.ai/p/sample-project/slices/49' };
+const BECAME = issue({ status: 'proposed', actions: ['propose'], release_number: '2.4.0', links: [BECAME_SLICE], slices: [BECAME_SLICE] });
 const ISSUES = {
     project_id: PROJECT, cursor: 'c-1',
     issues: [
@@ -198,12 +203,16 @@ function metaBody() {
     return { current: API_DATE, versions: [{ date: API_DATE, sunset: null }], min_genie: '2.0.0-beta.66' };
 }
 function tynnAnswers(req, res) {
-    req.resume();
+    let sent = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => { sent += chunk; });
     req.on('end', () => {
         const url = new URL(req.url ?? '/', 'https://tynn.ai');
         const path = url.pathname;
         const version = req.headers['tynn-version'] ?? null;
-        const entry = { seq: ++tynn.seq, mode: tynn.mode, method: req.method, path, query: url.search, version, auth: Boolean(req.headers.authorization), status: 0 };
+        let body = null;
+        try { body = sent ? JSON.parse(sent) : null; } catch { body = sent; }
+        const entry = { seq: ++tynn.seq, mode: tynn.mode, method: req.method, path, query: url.search, version, auth: Boolean(req.headers.authorization), status: 0, body };
         tynn.log.push(entry);
         const reply = (status, body) => { entry.status = status; res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
         if (path === '/api/meta' && req.method === 'GET') return reply(200, metaBody());
@@ -217,6 +226,8 @@ function tynnAnswers(req, res) {
         if (req.method === 'GET' && path === `${base}/home`) return reply(200, homeBody(url.searchParams.get('section') === 'details' ? 'details' : 'dashboard'));
         if (req.method === 'GET' && path === `${base}/releases/overview`) return reply(200, RELEASES);
         if (req.method === 'GET' && path === `${base}/issues`) return reply(200, ISSUES);
+        // The triage door (workspace-ux 0.15.0): Propose answers the issue as Tynn now has it, with the Slice it became.
+        if (req.method === 'POST' && path === `${base}/issues/i1/triage`) return reply(200, BECAME);
         if (req.method === 'GET' && path === `${base}/board`) return reply(200, boardBody(url.searchParams.get('repo') === 'all' ? null : null));
         if (req.method === 'GET' && path === `${base}/repos/${REPO}/board`) return reply(200, boardBody(REPO));
         if (req.method === 'GET' && path === `${base}/agents`) return reply(200, { project_id: PROJECT, agents: [] });
@@ -436,24 +447,55 @@ try {
     await shot('3-releases');
 
     await section('issues');
-    await sleep(1500);
+    await waitFor('the Issues queue', `Boolean(document.querySelector('[data-issue-card="i1"]'))`, 30_000);
     await settled('Issues');
-    const issuesText = await tabText();
-    check(true, 'A9-issues-photographed', issuesText.slice(0, 200));
+    const tabs = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-issues-status]')].map((el) => ({ id: el.getAttribute('data-issues-status'), label: (el.innerText ?? '').trim() })))`) ?? '[]');
+    const wantTabs = ISSUES.statuses;
+    const tabIds = tabs.map((t) => t.id);
+    check(wantTabs.every((id) => tabIds.includes(id)) && !tabIds.includes('converted'), 'A9-issues-has-the-status-tabs', tabs.map((t) => `${t.id}:${t.label}`).join(' | '));
+    await ev(`(() => { const el = document.querySelector('[data-issue-card="i1"]'); el?.click(); return Boolean(el); })()`);
+    await waitFor('the open issue\'s triage', `Boolean(document.querySelector('[data-issue-action="propose"]'))`, 15_000);
+    const actions = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-issue-action]')].map((el) => ({ id: el.getAttribute('data-issue-action'), label: el.getAttribute('aria-label') ?? (el.innerText ?? '').trim(), disabled: el.disabled === true })))`) ?? '[]');
+    const triage = ['propose', 'spike', 'correction', 'discard', 'resolve'];
+    check(triage.every((id) => actions.some((a) => a.id === id && !a.disabled)) && !actions.some((a) => a.id === 'convert' || a.id === 'close'), 'A10-issues-offers-the-five-triage-buttons', actions.map((a) => `${a.id}:${a.label}${a.disabled ? '(off)' : ''}`).join(' | '));
     await shot('4-issues');
+    // A triage, end to end: Propose into the Winter release; Tynn answers what the issue became.
+    await ev(`(() => { document.querySelector('[data-issue-action="propose"]')?.click(); return true; })()`);
+    await waitFor('the Propose form', `Boolean(document.querySelector('[data-issue-triage-form="issue.propose"] select'))`, 15_000);
+    await ev(`(() => {
+        const select = document.querySelector('[data-issue-triage-form="issue.propose"] select');
+        if (!select) return false;
+        const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+        set.call(select, 'rel-24');
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    })()`);
+    await sleep(300);
+    await ev(`(() => { const b = document.querySelector('[data-issue-confirm-triage="issue.propose"]'); b?.click(); return Boolean(b) && !b.disabled; })()`);
+    const became = await waitFor('"Became" with the Slice link', `(() => { const b = document.querySelector('[data-issue-became]'); const l = document.querySelector('[data-issue-link="slice"]'); return Boolean(b && l && (b.innerText ?? '').includes('Became') && l.getAttribute('href') === ${JSON.stringify(BECAME_SLICE.url)}); })()`, 20_000);
+    const sentTriage = tynn.log.find((e) => e.method === 'POST' && e.path.endsWith('/issues/i1/triage'));
+    const becameText = await ev(`(document.querySelector('[data-issue-became]')?.innerText ?? '') + ' || ' + (document.querySelector('[data-issue-link="slice"]')?.innerText ?? '')`);
+    check(Boolean(became) && sentTriage?.body?.action === 'propose' && sentTriage?.body?.release_id === 'rel-24', 'A11-a-triage-shows-what-the-issue-became', `sent ${JSON.stringify(sentTriage?.body ?? null)} (Tynn-Version ${sentTriage?.version ?? 'none'}); shown: ${String(becameText).replace(/\s+/g, ' ').slice(0, 160)}`);
+    await ev(`document.querySelector('[data-issue-became]')?.scrollIntoView({ block: 'center' })`);
+    await shot('4b-issues-became');
 
     await section('board');
-    await sleep(1500);
+    await waitFor('the board\'s cards', `(document.querySelector('[data-tynn-tab]')?.innerText ?? '').includes('Paginate the activity feed')`, 30_000);
     await settled('the Board');
     const boardText = await tabText();
-    check(true, 'A10-board-photographed', boardText.slice(0, 200));
+    const columns = ['Ready', 'Running', 'Awaiting review', 'Blocked', 'Accepted'];
+    const cards = ['Keyboard shortcuts sheet', 'Paginate the activity feed', 'CSV export keeps every row', 'Sign-in survives a restart', 'Release notes page'];
+    const lower = boardText.toLowerCase();
+    const missing = [...columns, ...cards].filter((w) => !lower.includes(w.toLowerCase()));
+    const old = ['Backlog', 'In progress', 'QA', 'Done'].filter((w) => new RegExp(`(^|\\n)${w}(\\n|$)`, 'i').test(boardText));
+    check(missing.length === 0 && old.length === 0, 'A12-the-board-draws-the-pull-board', `missing: ${missing.join(', ') || 'none'}; old column words: ${old.join(', ') || 'none'}; ${boardText.replace(/\s+/g, ' ').slice(0, 200)}`);
     await shot('5-board');
 
     const v1 = tynn.log.filter((e) => e.path.startsWith('/api/v1/'));
     const undated = v1.filter((e) => e.version !== API_DATE);
-    check(v1.length > 0 && undated.length === 0, 'A11-every-api-v1-request-carried-tynn-version-2026-12-01', `${v1.length} /api/v1 request(s), ${undated.length} without the date${undated.length ? `: ${undated.slice(0, 5).map((e) => `${e.method} ${e.path} (${e.version})`).join('; ')}` : ''}`);
+    check(v1.length > 0 && undated.length === 0, 'A13-every-api-v1-request-carried-tynn-version-2026-12-01', `${v1.length} /api/v1 request(s), ${undated.length} without the date${undated.length ? `: ${undated.slice(0, 5).map((e) => `${e.method} ${e.path} (${e.version})`).join('; ')}` : ''}`);
     const metaA = tynn.log.filter((e) => e.path === '/api/meta');
-    check(metaA.length > 0 && metaA.every((e) => !e.auth), 'A12-api-meta-was-read-with-no-credential', `${metaA.length} read(s); with a credential: ${metaA.filter((e) => e.auth).length}`);
+    check(metaA.length > 0 && metaA.every((e) => !e.auth), 'A14-api-meta-was-read-with-no-credential', `${metaA.length} read(s); with a credential: ${metaA.filter((e) => e.auth).length}`);
     const pages = [...new Set(v1.filter((e) => PAGE_CALL.test(e.path)).map((e) => `${e.method} ${e.path}${e.query} -> ${e.status}`))];
     const unknown = [...new Set(v1.filter((e) => e.status === 404).map((e) => `${e.method} ${e.path}`))];
     say(`A: the page calls Tynn answered: ${pages.join(' ; ')}`);
@@ -472,7 +514,26 @@ try {
     const words = await waitFor('"This Genie needs a matching Tynn"', `(document.querySelector('[data-tynn-tab]')?.innerText ?? '').includes('This Genie needs a matching Tynn')`, 45_000);
     const shownB = await tabText();
     check(Boolean(words), 'B2-the-tab-says-this-genie-needs-a-matching-tynn', shownB.slice(0, 220));
+    // THE NOTICE (the coordinator's review of 6-mismatch.png): icon, title, the reason without a min_genie this Genie
+    // already meets, and Genie's own update button.
+    const notice = JSON.parse(await ev(`JSON.stringify((() => {
+        const n = document.querySelector('[data-tynn-mismatch]');
+        const b = n?.querySelector('button[data-tynn-update]');
+        return { kind: n?.getAttribute('data-tynn-mismatch') ?? null, icon: Boolean(n?.querySelector('[data-tynn-mismatch-icon] svg')),
+            title: (n?.querySelector('h2')?.innerText ?? '').trim(), reason: (n?.querySelector('[data-tynn-mismatch-reason]')?.innerText ?? '').trim(),
+            button: b ? { label: (b.innerText ?? '').trim(), phase: b.getAttribute('data-update-phase'), disabled: b.disabled === true } : null };
+    })())`) ?? '{}');
+    check(notice.kind === 'update-genie' && notice.icon && notice.title === 'Update Genie to use this Tynn', 'B5-the-mismatch-is-a-notice-with-an-icon-and-a-title', JSON.stringify({ kind: notice.kind, icon: notice.icon, title: notice.title }));
+    check(/newer than this Genie/.test(notice.reason ?? '') && !/beta\.66/.test(notice.reason ?? ''), 'B6-the-reason-says-tynn-is-newer-and-does-not-quote-a-min-genie-this-genie-meets', notice.reason);
+    check(Boolean(notice.button) && notice.button.disabled === false, 'B7-the-notice-offers-genies-own-update', JSON.stringify(notice.button));
     await shot('6-mismatch');
+    if (notice.button && !notice.button.disabled) {
+        await ev(`(() => { document.querySelector('[data-tynn-mismatch] button[data-tynn-update]')?.click(); return true; })()`);
+        const moved = await waitFor('the update button to show its step', `(() => { const b = document.querySelector('[data-tynn-mismatch] button[data-tynn-update]'); return Boolean(b && b.getAttribute('data-update-phase') !== ${JSON.stringify(notice.button.phase)}) || Boolean(document.querySelector('[data-tynn-update-note]')); })()`, 20_000);
+        const after = await ev(`JSON.stringify({ phase: document.querySelector('[data-tynn-update]')?.getAttribute('data-update-phase') ?? null, label: (document.querySelector('[data-tynn-update]')?.innerText ?? '').trim(), note: (document.querySelector('[data-tynn-update-note]')?.innerText ?? '').trim() })`);
+        check(Boolean(moved), 'B8-the-update-button-shows-what-it-is-doing', `before ${notice.button.phase}; after ${after}`);
+        await shot('7-mismatch-after-update-check');
+    }
     const afterB = tynn.log.filter((e) => e.seq > mark);
     const firstMeta = afterB.find((e) => e.path === '/api/meta');
     const pageCallsAfter = firstMeta ? afterB.filter((e) => e.seq > firstMeta.seq && PAGE_CALL.test(e.path)) : [];
