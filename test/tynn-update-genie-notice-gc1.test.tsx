@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TynnVersionMismatch } from '../src/core/tynn-api-version.js';
@@ -92,7 +92,7 @@ describe('the Tynn tab draws the notice', () => {
         const calls: string[] = [];
         return { calls, state, check: () => { calls.push('check'); }, download: () => { calls.push('download'); }, install: () => { calls.push('install'); }, openLauncher: () => { calls.push('launcher'); } };
     };
-    const render = async (el: JSX.Element) => { await act(async () => { root.render(el); }); await act(async () => { await Promise.resolve(); }); };
+    const render = async (el: ReactElement) => { await act(async () => { root.render(el); }); await act(async () => { await Promise.resolve(); }); };
 
     it('Genie to update: icon, title, Tynn\'s reason, and a button that checks for the update', async () => {
         const c = controls(null);

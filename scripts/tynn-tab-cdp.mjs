@@ -455,9 +455,10 @@ try {
     check(wantTabs.every((id) => tabIds.includes(id)) && !tabIds.includes('converted'), 'A9-issues-has-the-status-tabs', tabs.map((t) => `${t.id}:${t.label}`).join(' | '));
     await ev(`(() => { const el = document.querySelector('[data-issue-card="i1"]'); el?.click(); return Boolean(el); })()`);
     await waitFor('the open issue\'s triage', `Boolean(document.querySelector('[data-issue-action="propose"]'))`, 15_000);
-    const actions = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-issue-action]')].map((el) => ({ id: el.getAttribute('data-issue-action'), label: el.getAttribute('aria-label') ?? (el.innerText ?? '').trim(), disabled: el.disabled === true })))`) ?? '[]');
-    const triage = ['propose', 'spike', 'correction', 'discard', 'resolve'];
-    check(triage.every((id) => actions.some((a) => a.id === id && !a.disabled)) && !actions.some((a) => a.id === 'convert' || a.id === 'close'), 'A10-issues-offers-the-five-triage-buttons', actions.map((a) => `${a.id}:${a.label}${a.disabled ? '(off)' : ''}`).join(' | '));
+    const actions = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-issue-action]')].map((el) => ({ id: el.getAttribute('data-issue-action'), label: el.getAttribute('aria-label') ?? '', text: (el.innerText ?? '').trim(), inRow: Boolean(el.closest('[data-issue-triage-row]')), danger: Boolean(el.closest('[data-issue-danger]')), disabled: el.disabled === true })))`) ?? '[]');
+    const triage = { propose: 'Slice', spike: 'Spike', correction: 'Correction', discard: 'Discard', resolve: 'Resolve' };
+    const del = actions.find((a) => a.id === 'delete');
+    check(Object.entries(triage).every(([id, word]) => actions.some((a) => a.id === id && !a.disabled && a.inRow && a.text === word)) && !actions.some((a) => a.id === 'convert' || a.id === 'close') && (!del || (del.danger && !del.inRow)), 'A10-issues-offers-the-five-triage-verbs-each-with-its-word-and-delete-apart', actions.map((a) => `${a.id}:"${a.text}"${a.inRow ? '[row]' : ''}${a.danger ? '[danger]' : ''}${a.disabled ? '(off)' : ''}`).join(' | '));
     await shot('4-issues');
     // A triage, end to end: Propose into the Winter release; Tynn answers what the issue became.
     await ev(`(() => { document.querySelector('[data-issue-action="propose"]')?.click(); return true; })()`);

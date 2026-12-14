@@ -70,12 +70,13 @@ const OP_WORDS: Readonly<Record<string, { running: string; done: string }>> = {
 };
 
 /** Each triage action's button: its icon and its name for a screen reader (icons over words). */
-export const TRIAGE_LOOK: Readonly<Record<string, { icon: string; label: string; confirm: string }>> = {
-    'issue.propose': { icon: 'git-pull-request', label: 'Propose a Slice', confirm: 'Propose' },
-    'issue.spike': { icon: 'hourglass', label: 'Open a Spike group', confirm: 'Open Spike group' },
-    'issue.correction': { icon: 'circle-alert', label: 'Record a correction', confirm: 'Record correction' },
-    'issue.discard': { icon: 'ban', label: 'Discard', confirm: 'Discard' },
-    'issue.resolve': { icon: 'check', label: 'Resolve', confirm: 'Resolve' },
+/** Each triage verb: its icon, the ONE word on its button (an icon alone cannot be told apart; review 2026-12-13), its full label. */
+export const TRIAGE_LOOK: Readonly<Record<string, { icon: string; word: string; label: string; confirm: string }>> = {
+    'issue.propose': { icon: 'git-pull-request', word: 'Slice', label: 'Propose a Slice', confirm: 'Propose' },
+    'issue.spike': { icon: 'hourglass', word: 'Spike', label: 'Open a Spike group', confirm: 'Open Spike group' },
+    'issue.correction': { icon: 'circle-alert', word: 'Correction', label: 'Record a correction', confirm: 'Record correction' },
+    'issue.discard': { icon: 'ban', word: 'Discard', label: 'Discard', confirm: 'Discard' },
+    'issue.resolve': { icon: 'check', word: 'Resolve', label: 'Resolve', confirm: 'Resolve' },
 };
 
 const CLOSE_ASK: Readonly<Record<string, string>> = {
@@ -102,7 +103,7 @@ function Pill({ on, label, onClick, data, icon }: { on: boolean; label: string; 
     );
 }
 
-function IconButton({ icon, label, onClick, disabled = false, data, tone }: { icon: string; label: string; onClick: () => void; disabled?: boolean; data: Record<string, string>; tone?: 'danger' }) {
+function IconButton({ icon, label, word, onClick, disabled = false, data, tone }: { icon: string; label: string; word?: string; onClick: () => void; disabled?: boolean; data: Record<string, string>; tone?: 'danger' }) {
     return (
         <Button variant="ghost" size="sm"
             type="button"
@@ -110,10 +111,11 @@ function IconButton({ icon, label, onClick, disabled = false, data, tone }: { ic
             title={label}
             disabled={disabled}
             onClick={(e) => { e.stopPropagation(); onClick(); }}
-            className={`inline-flex items-center gap-1 rounded-md border border-[var(--border-1)] px-2 py-1 text-[12px] hover:bg-[var(--bg-2)] disabled:opacity-40 ${tone === 'danger' ? 'text-[var(--danger,var(--warning))]' : 'text-[var(--fg-2)]'}`}
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[12px] disabled:opacity-40 ${tone === 'danger' ? 'border-[color-mix(in_srgb,var(--danger,#ef4444)_45%,transparent)] text-[var(--danger,#ef4444)] hover:bg-[color-mix(in_srgb,var(--danger,#ef4444)_12%,transparent)]' : 'border-[var(--border-1)] text-[var(--fg-2)] hover:bg-[var(--bg-2)]'}`}
             {...data}
         >
             <Icon name={icon} size="xs" />
+            {word ? <span>{word}</span> : null}
         </Button>
     );
 }
@@ -349,15 +351,16 @@ function IssueForm({ view, issue, op, triaging, onTriaging, onAction, onClose, o
                     <TriageForm key={triaging} action={triaging} view={view} busy={busy} op={op} onCancel={() => onTriaging(null)}
                         onSend={(body) => onAction({ action: triaging, issueId: id, body })} />
                 ) : null}
+                {id !== null && triage.length > 0 ? (
+                    <div data-issue-triage-row="" role="group" aria-label="Triage" className="flex flex-wrap items-center gap-1.5">
+                        {triage.map((a) => (
+                            <IconButton key={a} icon={TRIAGE_LOOK[a]!.icon} word={TRIAGE_LOOK[a]!.word} label={TRIAGE_LOOK[a]!.label} disabled={busy} onClick={() => onTriaging(a)} data={{ 'data-issue-action': a.slice('issue.'.length) }} />
+                        ))}
+                    </div>
+                ) : null}
                 <div className="flex flex-wrap items-center gap-1.5">
-                    {id !== null ? triage.map((a) => (
-                        <IconButton key={a} icon={TRIAGE_LOOK[a]!.icon} label={TRIAGE_LOOK[a]!.label} disabled={busy} onClick={() => onTriaging(a)} data={{ 'data-issue-action': a.slice('issue.'.length) }} />
-                    )) : null}
-                    {deletable && id !== null ? (
-                        <IconButton icon="trash-2" label="Delete" tone="danger" disabled={busy} onClick={() => onAction({ action: 'issue.delete', issueId: id })} data={{ 'data-issue-action': 'delete' }} />
-                    ) : null}
                     {maySave ? (
-                        <span className="ml-auto">
+                        <span>
                             <PrimaryButton
                                 type="submit"
                                 icon={isNew ? 'plus' : 'check'}
@@ -367,6 +370,11 @@ function IssueForm({ view, issue, op, triaging, onTriaging, onAction, onClose, o
                                 disabled={form.title.trim() === ''}
                                 data={{ 'data-issue-action': isNew ? 'create' : 'save' }}
                             />
+                        </span>
+                    ) : null}
+                    {deletable && id !== null ? (
+                        <span data-issue-danger="" className="ml-auto">
+                            <IconButton icon="trash-2" label="Delete this issue" tone="danger" disabled={busy} onClick={() => onAction({ action: 'issue.delete', issueId: id })} data={{ 'data-issue-action': 'delete' }} />
                         </span>
                     ) : null}
                 </div>
