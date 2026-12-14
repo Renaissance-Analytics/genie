@@ -60,7 +60,7 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     'workspaces.wake': ['work'], 'workspaces.remove': ['work'], 'workspaces.listRepos': ['work'],
     'workspaces.tynnBoard': ['work', 'all'], 'workspaces.tynnBoardAction': ['work', { kind: 'refresh' }],
     'workspaces.tynnBoardChanges': ['work', {}, 'c1', []], 'workspaces.tynnIssueChanges': ['work', {}, 'c1', []],
-    'workspaces.tynnPage': ['work', 'wip', { view: 'attention' }],
+    'workspaces.tynnPage': ['work', 'releases', { view: 'attention' }],
     'workspaces.tynnIssues': ['work', { status: 'open' }],
     'workspaces.tynnIssueAction': ['work', { action: 'issue.resolve', issueId: 'i1', body: { reason: 'Done' } }],
     'workspaces.tynnPageAction': ['work', { action: 'details.update', body: { vision: 'Ship it' } }],

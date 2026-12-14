@@ -1,14 +1,12 @@
 import { Icon, Sidebar } from '@particle-academy/react-fancy';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { performBoardAction, performClaimThenStart, type BoardActionInput, type BoardOp, type LiveState } from '../../core/tynn-board.js';
-import { PageFollower, readTynnSection, WIP_POLL_MS, writeTynnSection, TYNN_FIRST_SECTION, TYNN_SECTIONS, type HomeView, type ReleasesView, type VipView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState, type TynnSectionId, type TynnTabHost, type WipLens, type WipView } from '../../core/tynn-pages.js';
+import { type BoardOp, type LiveState } from '../../core/tynn-board.js';
+import { PageFollower, readTynnSection, writeTynnSection, TYNN_FIRST_SECTION, TYNN_SECTIONS, type HomeView, type ReleasesView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState, type TynnSectionId, type TynnTabHost } from '../../core/tynn-pages.js';
 import { TynnBoardTab } from './TynnBoardPanel.js';
 import { TynnFeaturesPanel } from './TynnFeaturesPanel.js';
-import { TynnVipPanel } from './TynnVipPanel.js';
 import { TynnHomePanel } from './TynnHomePanel.js';
 import type { FeaturesView } from '../../core/tynn-features.js';
 import { TynnReleasesPanel } from './TynnReleasesPanel.js';
-import { TynnWipPanel } from './TynnWipPanel.js';
 import { TynnIssuesTab } from './TynnIssuesPanel.js';
 import type { TynnIssuesHost } from '../../core/tynn-issues.js';
 
@@ -42,71 +40,6 @@ export function TynnSectionNav({ current, onSection, offered }: { current: TynnS
                 })}
             </nav>
         </Sidebar>
-    );
-}
-
-const CLAIM_START = /^task\.claim-start$/;
-
-/** WIP: reads the page at a lens and story, acts through the board door, and reads again — live on the board's rings. */
-export function TynnWipTab({ workspaceId, host }: { workspaceId: string; host: TynnTabHost }) {
-    const [query, setQuery] = useState<{ view?: WipLens; story?: string; version?: string }>({});
-    const [state, setState] = useState<TynnPageState<WipView>>({ state: 'loading' });
-    const [op, setOp] = useState<BoardOp | null>(null);
-    const [lastInput, setLastInput] = useState<BoardActionInput | null>(null);
-    const [live, setLive] = useState<LiveState | undefined>(undefined);
-    const queryRef = useRef(query);
-    queryRef.current = query;
-    const read = useCallback(async () => {
-        if (!host.page) { setState({ state: 'error', reason: 'This Genie cannot read Tynn\'s WIP page.' }); return; }
-        const r = await host.page(workspaceId, 'wip', queryRef.current);
-        if (r.ok && r.page === 'wip') setState((s) => ({ state: 'ready', view: r.view, op: s.state === 'ready' ? s.op ?? null : null }));
-        else if (r.ok) setState({ state: 'error', reason: 'Tynn answered with a different workspace page.' });
-        else setState(r.state === 'not-linked' ? { state: 'not-linked' } : r.state === 'signed-out' ? { state: 'signed-out', reason: r.reason } : { state: 'error', reason: r.reason });
-    }, [host, workspaceId]);
-    useEffect(() => { void read(); }, [read, query]);
-    // LIVE: the board's channel and events; each burst of rings is one read of WIP, one at a time (as tynn.ai reloads).
-    useEffect(() => {
-        const { watch } = host;
-        if (!watch) return undefined;
-        const follower = new PageFollower({ read, schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); } });
-        const stop = watch(workspaceId, (signal) => {
-            if ('state' in signal) setLive(signal.state);
-            else follower.ring();
-        });
-        return () => { stop(); follower.stop(); setLive(undefined); };
-    }, [host, workspaceId, read]);
-    // Not live (no socket, or it dropped): read again every WIP_POLL_MS while the tab is visible, and as it becomes visible.
-    useEffect(() => {
-        if (live === 'live') return undefined;
-        const visible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
-        const tick = setInterval(() => { if (visible()) void read(); }, WIP_POLL_MS);
-        const onVisible = () => { if (visible()) void read(); };
-        if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
-        return () => { clearInterval(tick); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible); };
-    }, [live, read]);
-    const act = async (input: BoardActionInput) => {
-        setLastInput(input);
-        const r = CLAIM_START.test(input.action)
-            ? await performClaimThenStart(host, workspaceId, 'task', input.ids, setOp)
-            : await performBoardAction(host, workspaceId, input, setOp);
-        if (!r.ok && (r.state === 'not-linked' || r.state === 'signed-out')) {
-            setState(r.state === 'not-linked' ? { state: 'not-linked' } : { state: 'signed-out', reason: r.reason });
-            return;
-        }
-        await read();
-    };
-    const shown: TynnPageState<WipView> = state.state === 'ready' ? { ...state, op } : state;
-    return (
-        <TynnWipPanel
-            state={shown}
-            onLens={(lens) => { setOp(null); setQuery((q) => ({ ...(q.version !== undefined ? { version: q.version } : {}), view: lens })); }}
-            onStory={(slug) => { setOp(null); setQuery((q) => ({ ...q, story: slug })); }}
-            onAction={(input) => { void act(input); }}
-            onRetry={lastInput ? () => { void act(lastInput); } : undefined}
-            live={live}
-            version={query.version}
-            onVersion={(id) => { setOp(null); setQuery({ version: id }); }}
-        />
     );
 }
 
@@ -209,59 +142,6 @@ export function TynnFeaturesTab({ workspaceId, host }: { workspaceId: string; ho
     return <TynnFeaturesPanel state={shown} onAct={(input) => { void act(input); }} onRetry={lastInput ? () => { void act(lastInput); } : undefined} live={live} />;
 }
 
-/**
- * VIP (row V1): the lane read whole through the host's page door, live on the board's rings (one read per burst). A
- * story's move and the Release are board verbs, through the board's door; Start VIP is the lane's own write. Each says
- * running, then done, or Tynn's reason with Retry, and the lane is read again.
- */
-export function TynnVipTab({ workspaceId, host }: { workspaceId: string; host: TynnTabHost }) {
-    const [state, setState] = useState<TynnPageState<VipView>>({ state: 'loading' });
-    const [op, setOp] = useState<BoardOp | null>(null);
-    const [retry, setRetry] = useState<(() => void) | null>(null);
-    const [live, setLive] = useState<LiveState | undefined>(undefined);
-    const read = useCallback(async () => {
-        if (!host.page) { setState({ state: 'error', reason: 'This Genie cannot read Tynn\'s VIP lane.' }); return; }
-        const r = await host.page(workspaceId, 'vip', {});
-        if (r.ok && r.page === 'vip') setState({ state: 'ready', view: r.view });
-        else if (r.ok) setState({ state: 'error', reason: 'Tynn answered with a different workspace page.' });
-        else setState(r.state === 'not-linked' ? { state: 'not-linked' } : r.state === 'signed-out' ? { state: 'signed-out', reason: r.reason } : { state: 'error', reason: r.reason });
-    }, [host, workspaceId]);
-    useEffect(() => { void read(); }, [read]);
-    useEffect(() => {
-        const { watch } = host;
-        if (!watch) return undefined;
-        const follower = new PageFollower({ read, schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); } });
-        const stop = watch(workspaceId, (signal) => {
-            if ('state' in signal) setLive(signal.state);
-            else follower.ring();
-        });
-        return () => { stop(); follower.stop(); setLive(undefined); };
-    }, [host, workspaceId, read]);
-    const settled = async (r: { ok: true } | { ok: false; state: string; reason: string }) => {
-        if (!r.ok && (r.state === 'not-linked' || r.state === 'signed-out')) {
-            setOp(null);
-            setState(r.state === 'not-linked' ? { state: 'not-linked' } : { state: 'signed-out', reason: r.reason });
-            return;
-        }
-        await read();
-    };
-    const act = async (input: BoardActionInput) => {
-        setRetry(() => () => { void act(input); });
-        await settled(await performBoardAction(host, workspaceId, input, setOp));
-    };
-    const start = async (input: TynnPageActionInput) => {
-        setRetry(() => () => { void start(input); });
-        if (!host.pageAct) { setOp({ action: input.action, phase: 'failed', reason: 'This Genie cannot start VIP work here.' }); return; }
-        setOp({ action: input.action, phase: 'running' });
-        const r = await host.pageAct(workspaceId, input);
-        if (r.ok) { setOp({ action: input.action, phase: 'done' }); await read(); return; }
-        if (r.state === 'not-linked' || r.state === 'signed-out') { await settled(r); return; }
-        setOp({ action: input.action, phase: 'failed', reason: r.reason });
-    };
-    const shown: TynnPageState<VipView> = state.state === 'ready' ? { ...state, op } : state;
-    return <TynnVipPanel state={shown} onAction={(i) => { void act(i); }} onStart={(i) => { void start(i); }} onRetry={retry ?? undefined} live={live} />;
-}
-
 export function TynnReleasesTab({ workspaceId, host }: { workspaceId: string; host: TynnTabHost }) {
     const [state, setState] = useState<TynnPageState<ReleasesView>>({ state: 'loading' });
     const [live, setLive] = useState<LiveState | undefined>(undefined);
@@ -304,11 +184,9 @@ export function TynnTab({ workspaceId, host, issues, initialSection }: { workspa
             {offered.length > 1 ? <TynnSectionNav current={section} onSection={choose} offered={offered} /> : null}
             <div className="flex min-h-0 min-w-0 flex-1 overflow-auto">
                 {section === 'issues' && issues ? <TynnIssuesTab workspaceId={workspaceId} host={issues} />
-                    : section === 'wip' && host.page ? <TynnWipTab workspaceId={workspaceId} host={host} />
                     : section === 'releases' && host.page ? <TynnReleasesTab workspaceId={workspaceId} host={host} />
                     : section === 'home' && host.page ? <TynnHomeTab workspaceId={workspaceId} host={host} />
                     : section === 'features' && host.page ? <TynnFeaturesTab workspaceId={workspaceId} host={host} />
-                    : section === 'vip' && host.page ? <TynnVipTab workspaceId={workspaceId} host={host} />
                         : <TynnBoardTab workspaceId={workspaceId} host={host} />}
             </div>
         </div>

@@ -310,7 +310,7 @@ const read = (rel: string) => readFileSync(new URL(rel, SRC), 'utf8');
 
 describe('no Genie caller of Tynn forgets the header', () => {
     /** Files that build an `/api/v1/` URL for their OWN fetch (not TynnAccount.request), and the API they talk to. */
-    const OWN_FETCH: Record<string, 'tynn' | 'not-tynn'> = {
+    const OWN_FETCH: Record<string, 'tynn' | 'not-tynn' | 'through-request'> = {
         'main/tynn-account.ts': 'tynn',
         'main/crash-report-host.ts': 'tynn',
         'main/tynn-network.ts': 'tynn',
@@ -318,6 +318,9 @@ describe('no Genie caller of Tynn forgets the header', () => {
         'main/marketplace-host.ts': 'tynn',
         'main/publish-plugin.ts': 'tynn',
         'main/mailpit-reader.ts': 'not-tynn', // Mailpit's own /api/v1, a local mail catcher, not Tynn
+        // Its `fetch` is the board follower's port (catch-up since a cursor), answered through TynnAccount.request; the
+        // /api/v1 paths it builds are handed to request() too. It does no HTTP of its own.
+        'core/tynn-board.ts': 'through-request',
     };
 
     it('each of them uses the header helper', () => {

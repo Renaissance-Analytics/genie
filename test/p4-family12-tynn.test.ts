@@ -96,7 +96,7 @@ type Ws = GenieBridge['workspaces'];
 const rows: Array<{ name: string; method: string; args: unknown[]; result: unknown; call: (ws: Ws) => Promise<unknown> }> = [
     { name: 'tynnBoard', method: 'workspaces.tynnBoard', args: ['work', { mine: true }], result: { ok: true, state: 'live', columns: [] }, call: (ws) => ws.tynnBoard!('work', { mine: true } as never) },
     { name: 'tynnBoardAction', method: 'workspaces.tynnBoardAction', args: ['work', { action: 'move', ids: { story: 's1' } }], result: { ok: true }, call: (ws) => ws.tynnBoardAction!('work', { action: 'move', ids: { story: 's1' } } as never) },
-    { name: 'tynnPage', method: 'workspaces.tynnPage', args: ['work', 'wip', { q: 'a' }], result: { ok: true, page: 'wip', view: {} }, call: (ws) => ws.tynnPage!('work', 'wip' as never, { q: 'a' } as never) },
+    { name: 'tynnPage', method: 'workspaces.tynnPage', args: ['work', 'releases', { q: 'a' }], result: { ok: true, page: 'releases', view: {} }, call: (ws) => ws.tynnPage!('work', 'releases' as never, { q: 'a' } as never) },
     { name: 'tynnPageAction', method: 'workspaces.tynnPageAction', args: ['work', { action: 'save' }], result: { ok: false, state: 'error', reason: 'Tynn said no' }, call: (ws) => ws.tynnPageAction!('work', { action: 'save' } as never) },
     { name: 'tynnBoardChanges', method: 'workspaces.tynnBoardChanges', args: ['work', {}, 'c1', ['s1']], result: { ok: true, cursor: 'c2', changed: [] }, call: (ws) => ws.tynnBoardChanges!('work', {} as never, 'c1', ['s1']) },
     { name: 'tynnIssues', method: 'workspaces.tynnIssues', args: ['work', { status: 'open' }], result: { ok: true, view: { issues: [] } }, call: (ws) => ws.tynnIssues!('work', { status: 'open' } as never) },

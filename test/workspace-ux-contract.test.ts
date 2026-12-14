@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+// Releases' own import (the board block imports from the same module by name).
+import * as releaseKind from '../src/core/release-kind.js';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
@@ -18,19 +20,25 @@ import { RELEASE_KINDS, VERSION_COLOURS } from '../src/core/release-kind.js';
 import { SLICE_STATES } from '../src/core/slice-state.js';
 import {
     RELEASES_ANSWER,
+    RELEASES_API,
     RELEASES_DATA_API,
     RELEASES_FIELDS,
+    RELEASES_GAPS,
     RELEASES_LIVE,
     RELEASES_QUERY,
+    RELEASES_STATE_GAPS,
     RELEASES_STATES,
-    RELEASES_TOP_STORIES,
+    RELEASES_TOP_SLICES,
     RELEASES_TOTALS,
+    TYNN_PAGES,
+    TYNN_SECTIONS,
     HOME_ANSWER,
     HOME_API,
     HOME_DASHBOARD,
     HOME_DATA_API,
     HOME_DETAILS,
     HOME_DETAILS_FIELDS,
+    HOME_FIELDS,
     HOME_LIVE,
     HOME_QUERY,
     HOME_RANGES,
@@ -51,31 +59,6 @@ import {
     FEATURES_STATES,
     FEATURES_TABS,
 } from '../src/core/tynn-features.js';
-import {
-    VIP_ANSWER,
-    VIP_API,
-    VIP_COLUMNS,
-    VIP_DATA_API,
-    VIP_FIELDS,
-    VIP_FLOW,
-    VIP_LIVE,
-    VIP_RELEASE,
-    VIP_START,
-    VIP_STATES,
-} from '../src/core/tynn-pages.js';
-import {
-    WIP_ACTIONS,
-    WIP_ANSWER,
-    WIP_COUNTS,
-    WIP_DATA_API,
-    WIP_FIELDS,
-    WIP_LENSES,
-    WIP_LIVE,
-    WIP_QUERY,
-    WIP_QUICK_ACTIONS,
-    WIP_STATES,
-    WIP_TASK_ORDER,
-} from '../src/core/tynn-pages.js';
 import {
     ISSUE_PRIORITIES,
     ISSUE_TYPE_LOOK,
@@ -251,56 +234,6 @@ describe('the Tynn tab\'s board, against the contract', () => {
     });
 });
 
-describe('the Tynn tab\'s WIP, against the contract (0.6.0)', () => {
-    type Wip = {
-        data: {
-            api: { method: string; path: string };
-            query: string[];
-            lenses: Record<string, string[]>;
-            answer: string[];
-            counts: string[];
-            fields: Record<string, string[]>;
-            taskOrder: string[];
-            quickActions: Record<string, Record<string, { verb: string; guard?: string }>>;
-            live: Record<string, unknown>;
-        };
-        states: Array<{ id: string }>;
-        actions: Action[];
-    };
-    const wip = contract.surfaces.find((s) => s.id === 'wip') as unknown as Wip | undefined;
-
-    it('is in the contract', () => {
-        expect(wip).toBeDefined();
-    });
-
-    it('reads WIP where the contract says, with its query, lenses, counts, fields and task order', () => {
-        expect(WIP_DATA_API).toEqual(wip!.data.api);
-        expect(WIP_QUERY).toEqual(wip!.data.query);
-        expect(WIP_LENSES).toEqual(wip!.data.lenses);
-        expect(WIP_ANSWER).toEqual(wip!.data.answer);
-        expect(WIP_COUNTS).toEqual(wip!.data.counts);
-        expect(WIP_FIELDS).toEqual(wip!.data.fields);
-        expect(WIP_TASK_ORDER).toEqual(wip!.data.taskOrder);
-        expect(WIP_QUICK_ACTIONS).toEqual(wip!.data.quickActions);
-    });
-
-    it('offers exactly the contract\'s actions, through the board\'s API, and each one-click step has one', () => {
-        expect([...WIP_ACTIONS].sort()).toEqual(wip!.actions.map((a) => a.id).sort());
-        for (const action of wip!.actions) expect({ id: action.id, ...BOARD_API[action.id] }).toEqual({ id: action.id, ...action.api });
-        for (const step of Object.values(WIP_QUICK_ACTIONS.task)) expect(WIP_ACTIONS).toContain(`task.${step.verb}`);
-    });
-
-    it('goes live as the contract says: the board\'s channel and events, read again on a ring', () => {
-        const { about: _about, web: _web, ...shape } = wip!.data.live;
-        expect(WIP_LIVE).toEqual(shape);
-        expect(WIP_LIVE.channel).toBe(BOARD_LIVE.channel);
-    });
-
-    it('has a view for every state the contract names', () => {
-        expect([...WIP_STATES].sort()).toEqual(wip!.states.map((s) => s.id).sort());
-    });
-});
-
 describe('the Tynn tab\'s Issues, against the contract (0.7.0)', () => {
     type Issues = {
         scope: string;
@@ -371,9 +304,26 @@ describe('the Tynn tab\'s Issues, against the contract (0.7.0)', () => {
     });
 });
 
-describe('the Tynn tab\'s Releases, against the contract (0.8.0)', () => {
+describe('WIP and VIP are gone (0.15.0)', () => {
+    it('the contract has no wip or vip surface, and the tab has no such page or section', () => {
+        const ids = contract.surfaces.map((s) => s.id);
+        expect(ids).not.toContain('wip');
+        expect(ids).not.toContain('vip');
+        expect(TYNN_PAGES as readonly string[]).not.toContain('wip');
+        expect(TYNN_PAGES as readonly string[]).not.toContain('vip');
+        expect(TYNN_SECTIONS.map((s) => s.id as string)).not.toContain('wip');
+        expect(TYNN_SECTIONS.map((s) => s.id as string)).not.toContain('vip');
+        // CONTROL: the pages the contract does name are the tab's.
+        for (const page of TYNN_PAGES) expect(ids).toContain(page);
+    });
+});
+
+describe('the Tynn tab\'s Releases, against the contract (0.15.0)', () => {
     type Releases = {
-        data: { api: { method: string; path: string }; query: string[]; answer: string[]; fields: Record<string, string[]>; order: string; topStories: number; totals: string[]; live: Record<string, unknown> };
+        data: {
+            api: { method: string; path: string }; query: string[]; answer: string[]; fields: Record<string, string[]>; order: string; topSlices: number; totals: string[];
+            list: { method: string; path: string }; decision: { method: string; path: string }; releaseKinds: string[]; live: Record<string, unknown>;
+        };
         states: Array<{ id: string }>;
         actions: Action[];
     };
@@ -383,31 +333,44 @@ describe('the Tynn tab\'s Releases, against the contract (0.8.0)', () => {
         expect(releases).toBeDefined();
     });
 
-    it('reads Releases where the contract says, with its query, answer, fields, top stories and totals', () => {
+    it('reads Releases at the overview, with its query, answer, fields, top Slices and totals', () => {
         expect(RELEASES_DATA_API).toEqual(releases!.data.api);
         expect(RELEASES_QUERY).toEqual(releases!.data.query);
         expect(RELEASES_ANSWER).toEqual(releases!.data.answer);
         expect(RELEASES_FIELDS).toEqual(releases!.data.fields);
-        expect(RELEASES_TOP_STORIES).toBe(releases!.data.topStories);
+        expect(RELEASES_TOP_SLICES).toBe(releases!.data.topSlices);
         expect(RELEASES_TOTALS).toEqual(releases!.data.totals);
+        expect([...releaseKind.RELEASE_KINDS]).toEqual(releases!.data.releaseKinds);
         // Genie keeps Tynn's order: it sorts nothing itself.
         expect(releases!.data.order).toBe('newest first');
     });
 
-    it('offers only its read, goes live on the board\'s rings as the contract says, and has a view for every state', () => {
-        expect(releases!.actions.map((a) => ({ id: a.id, ...a.api }))).toEqual([{ id: 'releases.list', ...RELEASES_DATA_API }]);
+    it('calls exactly the contract\'s API for every action it offers, and names every action it does not', () => {
+        const ids = new Set(releases!.actions.map((a) => a.id));
+        for (const action of releases!.actions) {
+            const offered = RELEASES_API[action.id];
+            if (offered) expect({ id: action.id, ...offered }).toEqual({ id: action.id, ...action.api });
+            else expect(RELEASES_GAPS[action.id], `${action.id} is neither offered nor a named gap`).toMatch(/\S/);
+        }
+        for (const id of [...Object.keys(RELEASES_API), ...Object.keys(RELEASES_GAPS)]) expect(ids.has(id), `${id} is not in the contract`).toBe(true);
+        expect(Object.keys(RELEASES_API).filter((id) => Object.hasOwn(RELEASES_GAPS, id))).toEqual([]);
+    });
+
+    it('goes live on the board\'s rings as the contract says, and draws every state the contract names or says why not', () => {
         const { about: _about, web: _web, ...shape } = releases!.data.live;
         expect(RELEASES_LIVE).toEqual(shape);
         expect(RELEASES_LIVE.channel).toBe(BOARD_LIVE.channel);
-        expect([...RELEASES_STATES].sort()).toEqual(releases!.states.map((s) => s.id).sort());
+        const named = releases!.states.map((s) => s.id).sort();
+        expect([...RELEASES_STATES, ...Object.keys(RELEASES_STATE_GAPS)].sort()).toEqual(named);
+        for (const why of Object.values(RELEASES_STATE_GAPS)) expect(why).toMatch(/\S/);
     });
 });
 
-describe('the Tynn tab\'s Home, against the contract (0.9.0)', () => {
+describe('the Tynn tab\'s Home, against the contract (0.15.0)', () => {
     type Home = {
         data: {
             api: { method: string; path: string }; query: string[]; sections: string[]; ranges: number[]; answer: string[]; dashboard: string[]; details: string[];
-            write: { action: string; guard: string; fields: string[] }; live: Record<string, unknown>;
+            fields: Record<string, string[]>; write: { action: string; guard: string; fields: string[] }; live: Record<string, unknown>;
         };
         states: Array<{ id: string }>;
         actions: Action[];
@@ -418,7 +381,7 @@ describe('the Tynn tab\'s Home, against the contract (0.9.0)', () => {
         expect(home).toBeDefined();
     });
 
-    it('reads the Home where the contract says, with its query, sections, ranges, answer, dashboard and details', () => {
+    it('reads the Home where the contract says, with its query, sections, ranges, answer, dashboard, details and their rows', () => {
         expect(HOME_DATA_API).toEqual(home!.data.api);
         expect(HOME_QUERY).toEqual(home!.data.query);
         expect(HOME_SECTIONS).toEqual(home!.data.sections);
@@ -426,6 +389,7 @@ describe('the Tynn tab\'s Home, against the contract (0.9.0)', () => {
         expect(HOME_ANSWER).toEqual(home!.data.answer);
         expect(HOME_DASHBOARD).toEqual(home!.data.dashboard);
         expect(HOME_DETAILS).toEqual(home!.data.details);
+        expect(HOME_FIELDS).toEqual(home!.data.fields);
     });
 
     it('saves the Details at exactly the contract\'s door, with the web form\'s fields, behind its guard', () => {
@@ -488,42 +452,3 @@ describe('the Tynn tab\'s Features, against the contract (0.10.0)', () => {
     });
 });
 
-describe('the Tynn tab\'s VIP lane, against the contract (0.11.0)', () => {
-    type Vip = {
-        data: {
-            api: { method: string; path: string }; answer: string[]; fields: Record<string, string[]>; columns: string[];
-            flow: Record<string, string | null>; release: { action: string; when: string }; start: { action: string; guard: string; body: string[] };
-            live: Record<string, unknown>;
-        };
-        states: Array<{ id: string }>;
-        actions: Action[];
-    };
-    const vip = contract.surfaces.find((s) => s.id === 'vip') as unknown as Vip | undefined;
-
-    it('is in the contract', () => {
-        expect(vip).toBeDefined();
-    });
-
-    it('reads the lane where the contract says, with its answer, fields, columns and each column\'s next', () => {
-        expect(VIP_DATA_API).toEqual(vip!.data.api);
-        expect(VIP_ANSWER).toEqual(vip!.data.answer);
-        expect(VIP_FIELDS).toEqual(vip!.data.fields);
-        expect(VIP_COLUMNS).toEqual(vip!.data.columns);
-        expect(VIP_FLOW).toEqual(vip!.data.flow);
-        expect(VIP_RELEASE).toEqual(vip!.data.release);
-        expect(VIP_START).toEqual(vip!.data.start);
-    });
-
-    it('starts VIP work at the page\'s own door, and moves and releases through the board\'s exactly as the contract says', () => {
-        expect(Object.keys(VIP_API).sort()).toEqual(vip!.actions.map((a) => a.id).sort());
-        for (const action of vip!.actions) expect({ id: action.id, ...VIP_API[action.id] }).toEqual({ id: action.id, ...action.api });
-        // The board verbs are the board's: the very same doors (Genie offers no second copy of them).
-        for (const id of ['story.move', 'version.release']) expect(VIP_API[id]).toEqual(BOARD_API[id]);
-    });
-
-    it('goes live on the board\'s rings as the contract says, with a view for every state', () => {
-        const { about: _about, web: _web, ...shape } = vip!.data.live;
-        expect(VIP_LIVE).toEqual(shape);
-        expect([...VIP_STATES].sort()).toEqual(vip!.states.map((s) => s.id).sort());
-    });
-});
