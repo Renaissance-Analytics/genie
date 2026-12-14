@@ -372,22 +372,35 @@ function CardView({ card, scope, readOnly, onScope, onAction, claim }: CardProps
 }
 
 const WIP_LOOK: Readonly<Record<'under' | 'at' | 'over', string>> = {
-    under: 'text-[var(--fg-3)]',
-    at: 'rounded bg-[var(--warning)]/15 px-1 text-[var(--warning)]',
-    over: 'rounded bg-[var(--danger,#dc2626)]/15 px-1 text-[var(--danger,#dc2626)]',
+    under: 'rounded bg-[var(--bg-2)] px-1.5 text-[var(--fg-2)]',
+    at: 'rounded bg-[var(--warning)]/15 px-1.5 text-[var(--warning)]',
+    over: 'rounded bg-[var(--danger,#dc2626)]/15 px-1.5 text-[var(--danger,#dc2626)]',
 };
 
+/** "A", "A and B", "A, B and C". */
+function listed(words: readonly string[]): string {
+    return words.length <= 1 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
+/**
+ * The board's ONE WIP meter (the review of shot 02): Tynn's count against the limit, beside the lenses — never repeated per
+ * column, since it is one number for the board. Its title says which columns count and that hotfix Slices do not.
+ */
+function WipMeter({ view }: { view: BoardView }) {
+    const level = wipLevel(view.wip);
+    if (level === null || view.wip === null) return null;
+    const label = (key: string) => view.columns.find((c) => c.key === key)?.label ?? key;
+    const title = `Work in progress: ${view.wip.count} of ${view.wip.limit}. Counts ${listed(view.wip.counts.map(label))}; hotfix Slices do not count.`;
+    return <span data-tynn-wip-meter={level} title={title} className={`text-[11px] font-medium tabular-nums ${WIP_LOOK[level]}`}>{`WIP ${view.wip.count}/${view.wip.limit}`}</span>;
+}
+
 function Column({ column, view, scope, onScope, onAction, claim }: { column: BoardColumnView; view: BoardView; scope: BoardScope; onScope: TynnBoardPanelProps['onScope']; onAction: TynnBoardPanelProps['onAction']; claim: ClaimProps }) {
-    const level = column.counted ? wipLevel(view.wip) : null;
     return (
         <section data-tynn-column={column.key} {...(column.counted ? { 'data-tynn-counted': '' } : {})} className="flex min-h-0 min-w-[200px] flex-1 basis-0 flex-col gap-2 rounded-md bg-[var(--bg-2)] p-2">
             <h3 className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--fg-2)]">
                 {column.label}
                 <span data-tynn-column-count={String(column.count)} className="text-[var(--fg-3)]">{column.count}</span>
                 {column.counted ? <span title="Counts toward WIP" className="text-[var(--fg-4)]"><Icon name="gauge" size="xs" /></span> : null}
-                {level !== null && view.wip !== null
-                    ? <span data-tynn-wip-counter={level} title={`Work in progress: ${view.wip.count} of ${view.wip.limit}`} className={`ml-auto text-[11px] ${WIP_LOOK[level]}`}>{view.wip.count}/{view.wip.limit}</span>
-                    : null}
             </h3>
             {column.cards.length === 0
                 ? <p data-tynn-empty={column.key} className="py-2 text-center text-[11px] text-[var(--fg-4)]">No Slices</p>
@@ -515,6 +528,7 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
                             <Button key={l} variant="ghost" size="sm" type="button" data-tynn-lens={l} aria-pressed={lens === l} onClick={() => onScope(l === 'all' ? without(scope, 'lens') : { ...scope, lens: l })} className={toggleClass(lens === l)}>{LENS_LABEL[l]}</Button>
                         ))}
                     </span>
+                    <WipMeter view={view} />
                     {scope.release !== undefined ? (
                         <span data-tynn-release-filter={scope.release} className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-2)] px-2 py-0.5 text-[11px] text-[var(--fg-2)]">
                             {releaseShown !== null ? `${releaseShown.kind === 'hotfix' ? 'Hotfix' : 'Release'} ${releaseShown.number}` : 'One release'}
