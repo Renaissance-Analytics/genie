@@ -67,7 +67,7 @@ describe('the panel\'s drawn bounds (#788)', () => {
         expect(panelBounds(img)).toEqual({ x: 20, y: 20, w: W, h: H });
     });
     it('smaller, and centred, while it pops in', () => {
-        const b = panelBounds(panelAt(0.95));
+        const b = panelBounds(panelAt(0.95))!;
         expect(b.w).toBeLessThan(W - 10);
         expect(b.h).toBeLessThan(H - 10);
         expect(b.x).toBeGreaterThan(4);
@@ -85,7 +85,7 @@ describe('the wait until the panel is drawn (#788)', () => {
         const got = await untilDrawn(() => seq[Math.min(i++, seq.length - 1)], rect, { everyMs: 0, timeoutMs: 10_000 });
         expect(got.settled).toBe(true);
         expect(got.frames.length).toBe(5);
-        expect(got.frames.slice(0, 3).every((f: { match: boolean }) => !f.match)).toBe(true);
+        expect(got.frames.slice(0, 3).every((f) => !f.match)).toBe(true);
     });
     it('one matching frame is not enough', async () => {
         const seq = [1, 0.95, 1, 1].map(panelAt);
@@ -108,7 +108,7 @@ describe('the sampled frame, kept (#788)', () => {
         const body = Buffer.from([1, 2, 3, 4, 5, 6]);
         const img = parsePpm(Buffer.concat([Buffer.from('P6\n2 1\n255\n', 'latin1'), body]));
         expect(img).toMatchObject({ w: 2, h: 1 });
-        expect([...img.px]).toEqual([1, 2, 3, 4, 5, 6]);
+        expect([...img!.px]).toEqual([1, 2, 3, 4, 5, 6]);
         expect(parsePpm(Buffer.from('P5\n1 1\n255\n\0', 'latin1'))).toBeNull();
     });
     it('pngOf writes a PNG of the frame\'s own pixels', () => {
