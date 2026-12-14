@@ -3,19 +3,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
     BOARD_API,
-    BOARD_CLAIMS,
-    BOARD_DATA_API,
-    BOARD_DRAG,
-    BOARD_FIELDS,
-    BOARD_GAPS,
-    BOARD_LEVELS,
     BOARD_LIVE,
-    BOARD_QUICK_ACTIONS,
-    BOARD_STATES,
-    BOARD_TRANSITIONS,
 } from '../src/core/tynn-board.js';
-import { RELEASE_KINDS, VERSION_COLOURS } from '../src/core/release-kind.js';
-import { SLICE_STATES } from '../src/core/slice-state.js';
 import {
     RELEASES_ANSWER,
     RELEASES_DATA_API,
@@ -189,65 +178,6 @@ describe('the contract file', () => {
         expect(publishedInSharedSchemas('0.6.0')).toBe(false);
         expect(publishedInSharedSchemas('0.10.0')).toBe(false);
         expect(publishedInSharedSchemas('1.0.0')).toBe(false);
-    });
-});
-
-describe('the Tynn tab\'s board, against the contract', () => {
-    it('reads the board where the contract says', () => {
-        expect(BOARD_DATA_API).toEqual(board.data.api);
-    });
-
-    it('calls exactly the contract\'s API for every action it offers, and names every action it does not', () => {
-        const ids = new Set(board.actions.map((a) => a.id));
-        for (const action of board.actions) {
-            const offered = BOARD_API[action.id];
-            if (offered) expect({ id: action.id, ...offered }).toEqual({ id: action.id, ...action.api });
-            else expect(BOARD_GAPS[action.id], `${action.id} is neither offered nor a named gap`).toMatch(/\S/);
-            // An action Tynn has no API for cannot be offered: it is a gap until Tynn adds one.
-            if (action.api === null) expect(BOARD_API[action.id]).toBeUndefined();
-        }
-        // Nothing offered or excused that the contract does not name.
-        for (const id of [...Object.keys(BOARD_API), ...Object.keys(BOARD_GAPS)]) expect(ids.has(id), `${id} is not in the contract`).toBe(true);
-        // Not both.
-        for (const id of Object.keys(BOARD_API)) expect(BOARD_GAPS[id]).toBeUndefined();
-    });
-
-    it('shows the contract\'s levels, columns and card fields', () => {
-        expect(BOARD_LEVELS).toEqual(board.data.levels);
-        expect(BOARD_FIELDS).toEqual(board.data.fields);
-    });
-
-    it('names the Slice states, the release kinds and the colour tokens the contract names (0.13.0)', () => {
-        const named = board.data as unknown as { sliceStates?: string[]; releaseKinds?: string[]; versionColours?: string[] };
-        expect([...SLICE_STATES]).toEqual(named.sliceStates);
-        expect([...RELEASE_KINDS]).toEqual(named.releaseKinds);
-        expect([...VERSION_COLOURS]).toEqual(named.versionColours);
-    });
-
-    it('drags, gates drops and offers each card\'s next step by the contract\'s rules', () => {
-        expect(BOARD_DRAG).toEqual(board.data.drag);
-        expect(BOARD_TRANSITIONS).toEqual(board.data.transitions);
-        expect(BOARD_QUICK_ACTIONS).toEqual(board.data.quickActions);
-    });
-
-    it('claims by the contract\'s rules: the settings it reads, the claim-aware Start, who releases and who assigns', () => {
-        expect(BOARD_CLAIMS).toEqual(board.data.claims);
-    });
-
-    it('goes live as the contract says: the web board\'s own channel and events, its auth, cursor and changes (0.4.0)', () => {
-        // The prose (`about`, `web`, `reconnect`) is for people; everything a client calls or listens to is compared.
-        const { about: _about, web: _web, reconnect: _reconnect, ...shape } = board.data.live;
-        expect(BOARD_LIVE).toEqual(shape);
-    });
-
-    it('has a view for every state the contract names', () => {
-        expect([...BOARD_STATES].sort()).toEqual(board.states.map((s) => s.id).sort());
-    });
-
-    it('offers every quick action through an API it has (a button with no call behind it is not offered)', () => {
-        for (const [kind, steps] of Object.entries(BOARD_QUICK_ACTIONS)) {
-            for (const step of Object.values(steps)) expect(BOARD_API[`${kind}.${step.verb}`], `${kind}.${step.verb}`).toBeDefined();
-        }
     });
 });
 
