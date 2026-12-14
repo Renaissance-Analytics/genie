@@ -113,6 +113,19 @@ describe('genie-host restores its own toolchain environment at boot', () => {
         expect(target[PLAYWRIGHT_BROWSERS_ENV]).toBe(dirs.browsers);
     });
 
+    it('a workspace that sets its own PLAYWRIGHT_BROWSERS_PATH keeps it for its kept processes and flows: Genie’s folder goes FIRST', () => {
+        // Users set the rules: Genie's folder is the default under the workspace's own service variables, never over them.
+        const src = readFileSync(join(__dirname, '..', 'src', 'main', 'genie-host.ts'), 'utf8');
+        const lines = src.match(/envFor: \(\w+(: string)?\) => \(\{ \.\.\.[^}]*\}\)/g) ?? [];
+        const withFolder = lines.filter((l) => l.includes('playwrightHost.browsersEnv()'));
+        expect(withFolder).toHaveLength(2);
+        for (const l of withFolder) expect(l.indexOf('playwrightHost.browsersEnv()')).toBeLessThan(l.indexOf('engine.serviceEnvFor('));
+        // What that shape does: the workspace's value wins, and Genie's folder fills in only when the workspace has none.
+        const folder = { [PLAYWRIGHT_BROWSERS_ENV]: DIRS.browsers };
+        expect({ ...folder, ...{ [PLAYWRIGHT_BROWSERS_ENV]: '/work/own-browsers' } }[PLAYWRIGHT_BROWSERS_ENV]).toBe('/work/own-browsers');
+        expect({ ...folder, ...{ DB_URL: 'x' } }[PLAYWRIGHT_BROWSERS_ENV]).toBe(DIRS.browsers);
+    });
+
     it('is called in genie-host before anything is spawned, and kept processes and flows get the browsers folder', () => {
         const src = readFileSync(join(__dirname, '..', 'src', 'main', 'genie-host.ts'), 'utf8');
         const restore = src.indexOf('restoreHostEnvironment(home');
@@ -120,6 +133,6 @@ describe('genie-host restores its own toolchain environment at boot', () => {
         expect(restore).toBeLessThan(src.indexOf('new ProcessSupervisor('));
         expect(restore).toBeLessThan(src.indexOf('new SessionEngineServer('));
         expect(restore).toBeLessThan(src.indexOf('relay = startSpawnRelay('));
-        expect(src.match(/envFor: \(\w+(: string)?\) => \(\{ \.\.\.engine\.serviceEnvFor\(\w+\), \.\.\.playwrightHost\.browsersEnv\(\) \}\)/g) ?? []).toHaveLength(2);
+        expect(src.match(/envFor: \(\w+(: string)?\) => \(\{ \.\.\.playwrightHost\.browsersEnv\(\), \.\.\.engine\.serviceEnvFor\(\w+\) \}\)/g) ?? []).toHaveLength(2);
     });
 });
