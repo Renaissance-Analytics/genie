@@ -211,11 +211,14 @@ function tynn(answers: Record<string, { status: number; body: unknown }>, opts: 
 const deps = (ports: TynnBoardPorts | null): PanelsHostDeps => ({ workspacePath: (id) => (id === 'w' ? ws : null), send: async () => {}, now: () => 'now', tynn: async () => ports });
 const link = () => writeFile(join(ws, 'project.json'), JSON.stringify({ tynn: { projectId: 'p1', project: 'tynn' } }));
 const DOOR = '/api/v1/projects/p1/releases/v1/decision';
-const BOARD = {
-    project_id: 'p1', level: 'versions', version_id: null, story_id: null, stories: null, tasks: null, active_version: null, active_story: null,
-    versions: [
-        { id: 'v0', number: '0.16.0', title: 'Shipped', status: 'released', story_count: 1, stories_done: 1, task_count: 0, tasks_done: 0 },
-        { id: 'v1', number: '0.17.0', title: 'PM rollout', status: 'active', story_count: 2, stories_done: 1, task_count: 0, tasks_done: 0 },
+// Tynn's release list (REST 2026-12-01 `release.list`, GET /releases): the 0.15.0 board carries no version cards.
+const RELEASES = {
+    ok: true, type: 'release', version: '2026-12-01', meta: { count: 4 },
+    data: [
+        { id: 'v0', number: '0.16.0', title: 'Shipped', status: 'released', release_kind: 'roadmap', updated_at: '2026-11-01T00:00:00Z' },
+        { id: 'v2', number: '0.18.0', title: 'Next up', status: 'draft', release_kind: 'roadmap', updated_at: '2026-11-03T00:00:00Z' },
+        { id: 'v1', number: '0.17.0', title: 'PM rollout', status: 'active', release_kind: 'roadmap', updated_at: '2026-11-02T00:00:00Z' },
+        { id: 'h1', number: '0.17.1', title: 'Hotfix', status: 'accepted', release_kind: 'hotfix', updated_at: '2026-11-04T00:00:00Z' },
     ],
 };
 
@@ -286,11 +289,16 @@ describe('the Repository panel\'s Tag release, by workspace (the host)', () => {
         expect((await run('git', ['-C', sub, 'tag', '--list'])).stdout.trim()).toBe('');
     });
 
-    it('tagOptions for a linked workspace: linked, HEAD, and the versions still to release (not released ones)', async () => {
+    it('tagOptions for a linked workspace: linked, HEAD, and the releases still to release from Tynn\'s release list (not released ones; the one in flight first)', async () => {
         await link();
-        const t = tynn({ '/api/v1/projects/p1/board': { status: 200, body: BOARD } });
+        const t = tynn({ '/api/v1/projects/p1/releases': { status: 200, body: RELEASES } });
         const r = await repoCall(deps(t.ports), 'tagOptions', 'w', '');
-        expect(r).toEqual({ ok: true, value: { linked: true, head: await git('rev-parse', 'HEAD'), versions: [{ id: 'v1', number: '0.17.0', title: 'PM rollout', status: 'active' }], reason: null } });
+        expect(r).toEqual({ ok: true, value: { linked: true, head: await git('rev-parse', 'HEAD'), versions: [
+            { id: 'v1', number: '0.17.0', title: 'PM rollout', status: 'active' },
+            { id: 'h1', number: '0.17.1', title: 'Hotfix', status: 'accepted' },
+            { id: 'v2', number: '0.18.0', title: 'Next up', status: 'draft' },
+        ], reason: null } });
+        expect(t.calls).toEqual([{ path: '/api/v1/projects/p1/releases', method: 'GET' }]);
     });
 });
 

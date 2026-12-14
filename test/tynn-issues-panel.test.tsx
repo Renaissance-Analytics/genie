@@ -138,6 +138,28 @@ describe('an open issue', () => {
         expect(html).not.toMatch(/data-issue-action="convert"|Convert to a story/);
     });
 
+    it('each triage verb shows its icon AND a word, in a row of its own; Delete stands apart on the right, a danger icon, away from Save (review of shots 02/03, 2026-12-13)', () => {
+        const html = render({ open: 'i1' });
+        const words: Record<string, string> = { propose: 'Slice', spike: 'Spike', correction: 'Correction', discard: 'Discard', resolve: 'Resolve' };
+        const row = el(html, 'data-issue-triage-row=""');
+        expect(row).not.toBe('');
+        for (const [a, word] of Object.entries(words)) {
+            const button = el(html, `data-issue-action="${a}"`);
+            expect(button).toMatch(/<svg/);
+            // Visible text, not only an aria-label: the word is the button's own text.
+            expect(button.replace(/<[^>]*>/g, '').trim()).toBe(word);
+            expect(row).toContain(`data-issue-action="${a}"`);
+        }
+        // Delete is not a triage verb: outside the triage row, in its own danger spot after Save, icon only with a label.
+        expect(row).not.toContain('data-issue-action="delete"');
+        const danger = el(html, 'data-issue-danger=""');
+        expect(danger).toContain('data-issue-action="delete"');
+        expect(tag(html, 'data-issue-action="delete"')).toMatch(/aria-label="Delete this issue"/);
+        expect(el(html, 'data-issue-action="delete"').replace(/<[^>]*>/g, '').trim()).toBe('');
+        expect(html.indexOf('data-issue-action="save"')).toBeLessThan(html.indexOf('data-issue-danger=""'));
+        expect(danger).toMatch(/ml-auto/);
+    });
+
     it('has no triage buttons and no Save for a person who may not triage', () => {
         const html = render({ open: 'i1', state: { state: 'ready', view: QUEUE({ can_triage: false }) } });
         for (const a of [...TRIAGE, 'delete', 'save']) expect(html).not.toMatch(new RegExp(`data-issue-action="${a}"`));
