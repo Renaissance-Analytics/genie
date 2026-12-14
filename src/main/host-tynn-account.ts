@@ -1,3 +1,4 @@
+import { GENIE_BUILD_VERSION } from './genie-build-version.js';
 import { hostHttpsFetch, type HostHttpsOptions } from './host-https-fetch.js';
 import type { SessionFetch, TynnAccountPorts, TynnSecrets } from './tynn-account.js';
 
@@ -33,6 +34,8 @@ export function hostTynnPorts(options: HostTynnOptions): TynnAccountPorts {
         host: options.host,
         secrets: options.secrets,
         ...(options.schedule ? { schedule: options.schedule } : {}),
+        // Held to Tynn's min_genie (PM GC-1); an unbuilt run has none, and the API date alone decides.
+        ...(GENIE_BUILD_VERSION ? { genieVersion: GENIE_BUILD_VERSION } : {}),
         cookies: {
             set: async (host, name, value) => { jar.set(host, (jar.get(host) ?? new Map<string, string>()).set(name, value)); },
             get: async (host, name) => jar.get(host)?.get(name) ?? null,

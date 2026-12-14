@@ -1,3 +1,4 @@
+import { tynnApiRefusal } from '../core/tynn-api-version.js';
 import {
     assignBody,
     boardActionRequest,
@@ -50,10 +51,16 @@ export async function bodyOf(res: { json(): Promise<unknown> }): Promise<unknown
     try { return await res.json(); } catch { return null; }
 }
 
-/** Tynn's own words for a refusal: the first `errors.status` message, else `message`, else the status. */
+/**
+ * Tynn's own words for a refusal: the dated API's refusals (426 update Genie, 400 a date this Tynn does not serve, 410 a
+ * removed call and what replaced it; PM GC-1), else the first `errors.status` message, else `message`, else the status.
+ */
 export async function refusal(res: { status: number; json(): Promise<unknown> }): Promise<TynnBoardRefusal> {
     if (res.status === 404 || res.status === 401 || res.status === 403) return REFUSED;
-    const body = (await bodyOf(res)) as { message?: unknown; errors?: Record<string, unknown> } | null;
+    const raw = await bodyOf(res);
+    const contract = tynnApiRefusal(res.status, raw);
+    if (contract) return { ok: false, state: 'error', reason: contract.reason };
+    const body = raw as { message?: unknown; errors?: Record<string, unknown> } | null;
     const firstError = body?.errors ? Object.values(body.errors).flat().find((m): m is string => typeof m === 'string') : undefined;
     const reason = firstError ?? (typeof body?.message === 'string' && body.message !== '' ? body.message : `Tynn answered ${res.status}`);
     return { ok: false, state: res.status === 422 ? 'transition-refused' : 'error', reason };

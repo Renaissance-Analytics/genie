@@ -14,7 +14,7 @@ import { RepoChangesView, TagReleaseForm } from '../src/renderer/components/Repo
 /**
  * PM G-4 (Tynn #937; spec pm-model.md row G-4, §17 answer 2): GENIE REFUSES TO TAG A RELEASE WITHOUT A SIGNED RELEASE
  * DECISION IN TYNN — for workspaces linked to Tynn only. The Repository panel's "Tag release" asks Tynn (PM-3's read-only
- * door, GET /api/v1/projects/{p}/versions/{v}/release-decision?commit=) for the version the person picked and the EXACT
+ * door, GET /api/v1/projects/{p}/releases/{r}/decision?commit=, since PM GC-1) for the version the person picked and the EXACT
  * commit being tagged (HEAD's full SHA), and tags only when the decision is signed, holds, is unused, and was signed for
  * that commit. Otherwise it refuses in Tynn's words and makes no tag, locally or on the remote. A workspace with no Tynn
  * link tags as any git does. Measured against a real git, with a directory as the remote.
@@ -37,7 +37,7 @@ const decision = (over: Record<string, unknown> = {}, top: Record<string, unknow
 
 describe('judging Tynn\'s release decision (pure)', () => {
     it('asks the version\'s own door, with the exact commit', () => {
-        expect(releaseDecisionPath('p 1', 'v/1', HEAD)).toBe(`/api/v1/projects/p%201/versions/v%2F1/release-decision?commit=${HEAD}`);
+        expect(releaseDecisionPath('p 1', 'v/1', HEAD)).toBe(`/api/v1/projects/p%201/releases/v%2F1/decision?commit=${HEAD}`);
     });
 
     it('a signed, valid, unused decision for this version and this commit lets the tag through', () => {
@@ -210,7 +210,7 @@ function tynn(answers: Record<string, { status: number; body: unknown }>, opts: 
 }
 const deps = (ports: TynnBoardPorts | null): PanelsHostDeps => ({ workspacePath: (id) => (id === 'w' ? ws : null), send: async () => {}, now: () => 'now', tynn: async () => ports });
 const link = () => writeFile(join(ws, 'project.json'), JSON.stringify({ tynn: { projectId: 'p1', project: 'tynn' } }));
-const DOOR = '/api/v1/projects/p1/versions/v1/release-decision';
+const DOOR = '/api/v1/projects/p1/releases/v1/decision';
 const BOARD = {
     project_id: 'p1', level: 'versions', version_id: null, story_id: null, stories: null, tasks: null, active_version: null, active_story: null,
     versions: [

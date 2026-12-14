@@ -1,3 +1,4 @@
+import { withTynnVersion } from '../core/tynn-api-version.js';
 import { renameOver } from '../core/atomic-rename.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, rm, writeFile } from 'node:fs/promises';
@@ -187,7 +188,7 @@ export class MarketplaceClient implements PublisherKeyRegistry {
                 if (page >= 50) throw new Error('Publisher registry page limit exceeded');
                 aborted(controller.signal);
                 const url = `${this.#origin}/api/v1/marketplace/publisher-keys${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`;
-                const response = await untilAbort(this.#options.fetch(url, { method: 'GET', credentials: 'omit', redirect: 'error', headers: { Accept: 'application/json' }, signal: controller.signal }), controller.signal);
+                const response = await untilAbort(this.#options.fetch(url, { method: 'GET', credentials: 'omit', redirect: 'error', headers: withTynnVersion({ Accept: 'application/json' }), signal: controller.signal }), controller.signal);
                 if (!response.ok || response.status !== 200) throw new Error(`Publisher registry answered ${response.status}`);
                 const data: unknown = JSON.parse(await responseText(response, controller.signal));
                 if (!record(data) || !('next_cursor' in data) || (data.next_cursor !== null && (typeof data.next_cursor !== 'string' || !ULID.test(data.next_cursor)))) throw new Error('Invalid publisher registry page or cursor');

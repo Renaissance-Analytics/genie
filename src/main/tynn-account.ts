@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { chmod, lstat, readFile, rm } from 'node:fs/promises';
+import { judgeTynnMeta, TYNN_META_PATH, tynnApiRefusal, withTynnVersion } from '../core/tynn-api-version.js';
 import { signInCodeFrom, tynnSignInUrl } from '../core/tynn-sign-in.js';
 import type { KeychainRead, KeychainResult, SecretName } from './keychain.js';
 import type { MigrationSource, OldRead } from './keychain-migration.js';
@@ -46,7 +47,12 @@ export interface TynnAccountPorts {
     readonly schedule?: (ms: number, fn: () => void) => () => void;
     /** The clock (`Date.now` in the app). */
     readonly now?: () => number;
+    /** The Genie this is, as built (genie-build-version.ts): held to Tynn's `min_genie` (PM GC-1). Absent: the date alone decides. */
+    readonly genieVersion?: string;
 }
+
+/** How long a verdict of /api/meta stands before a refused call asks again (a Tynn may be upgraded under Genie). */
+const META_RECHECK_MS = 5 * 60 * 1000;
 
 /**
  * A path that answered 404 while /me still answered 200 does not ask /me again for this long (Tynn #755). A 404 is Tynn's
@@ -182,6 +188,9 @@ export class TynnAccount implements TynnAccountPort {
     /** Whose the record on disk says it is, whether or not the keychain has answered: a locked keychain is not signed out. */
     #savedUser: string | null = null;
     #through: string | null = null;
+    /** "This Genie needs a matching Tynn …" while Tynn does not serve the API date Genie speaks (PM GC-1); null when it does. */
+    #mismatch: string | null = null;
+    #metaAt = Number.NEGATIVE_INFINITY;
     #usedCodes: string[] = [];
     #authWork: Promise<unknown> = Promise.resolve();
     #diskWork: Promise<unknown> = Promise.resolve();
@@ -312,11 +321,45 @@ export class TynnAccount implements TynnAccountPort {
         if (this.#credential !== credential) return;
         if (res.status === 401 || res.status === 419) { await this.#forget(credential); return; }
         if (res.status === 404) { this.#unconfirmed(); throw new Error(UNREACHABLE); }
+        if (await this.#versionRefused(res)) return;
         if (!res.ok) throw new Error(UNREACHABLE);
         const me = parseMe(await res.json());
         if (this.#credential !== credential) return;
         if (!me || me.id !== credential.userId) { await this.#forget(credential); return; }
         this.#set(me, credential.host);
+        await this.#checkMeta(signal);
+    }
+
+    /**
+     * THE DATED API (PM GC-1). Tynn's /api/meta, read once Tynn has confirmed who is signed in: no credential, no cookies.
+     * A Tynn that does not serve the date Genie speaks (older, newer, or past its sunset), or that needs a newer Genie,
+     * gives the verdict the person reads, and the account makes no call in the dark while it stands. A fault is no verdict.
+     */
+    async #checkMeta(signal?: AbortSignal): Promise<void> {
+        let res: TynnResponse;
+        try { res = await this.#fetch(TYNN_META_PATH, { method: 'GET', ...(signal ? { signal } : {}) }, null, undefined, true); }
+        catch { return; }
+        if (res.status >= 500) return;
+        const body = await res.json().catch(() => null);
+        this.#metaAt = (this.#ports.now ?? Date.now)();
+        this.#noteMismatch(judgeTynnMeta(res.status, body, this.#metaAt, this.#ports.genieVersion ?? null));
+    }
+
+    /** A 426 update_genie or a 400 version is the account's verdict, not one call's: it stands until /api/meta says otherwise. */
+    async #versionRefused(res: TynnResponse): Promise<boolean> {
+        if (res.status !== 426 && res.status !== 400) return false;
+        const refused = tynnApiRefusal(res.status, await res.json().catch(() => null));
+        if (!refused || refused.kind === 'removed') return false;
+        this.#noteMismatch(refused.reason);
+        return true;
+    }
+
+    /** What the person reads while Tynn and this Genie do not speak the same API date; null when they do. */
+    mismatch(): string | null { return this.#mismatch; }
+    #noteMismatch(verdict: string | null): void {
+        if (this.#mismatch === verdict) return;
+        this.#mismatch = verdict;
+        for (const l of this.#listeners) l();
     }
 
     /** Read again what is kept: the move of an older Genie's pairing has finished, or the keychain answers now. */
@@ -365,6 +408,8 @@ export class TynnAccount implements TynnAccountPort {
             await this.#ports.cookies.clear(host);
             await this.#ports.cookies.set(host, 'genie_token', code);
             const res = await this.#fetch('/api/v1/me', { method: 'GET' }, null, host);
+            const versionRefusal = res.status === 426 || res.status === 400 ? tynnApiRefusal(res.status, await res.json().catch(() => null)) : null;
+            if (versionRefusal) { this.#noteMismatch(versionRefusal.reason); return { ok: false, reason: versionRefusal.reason }; }
             if (!res.ok) return { ok: false, reason: 'Tynn did not accept that code. Codes work once and expire 5 minutes after the Tynn page opens — open Tynn again for a fresh one.' };
             const body = await res.json() as Record<string, unknown> | null;
             const me = parseMe(body);
@@ -374,6 +419,7 @@ export class TynnAccount implements TynnAccountPort {
             this.#usedCodes = [...this.#usedCodes, hash].slice(-8);
             await this.#persist(issued);
             this.#credential = issued; this.#savedUser = issued.userId; this.#set(me, host); accepted = true;
+            await this.#checkMeta();
             return { ok: true, user: me!.user };
         } catch { return { ok: false, reason: 'Tynn pairing could not be completed. Check your connection and OS keychain, then try again.' }; }
         finally {
@@ -404,7 +450,13 @@ export class TynnAccount implements TynnAccountPort {
     async request(path: string, init: { method: Method; body?: unknown; signal?: AbortSignal }): Promise<TynnResponse> {
         const credential = this.#credential;
         if (!credential || credential.host !== this.host()) throw new Error('Sign in to Tynn first');
+        if (this.#mismatch !== null) {
+            // Asked again at most every META_RECHECK_MS: Tynn may have been upgraded (or Genie updated) since.
+            if ((this.#ports.now ?? Date.now)() - this.#metaAt >= META_RECHECK_MS) await this.#checkMeta(init.signal);
+            if (this.#mismatch !== null) throw new Error(this.#mismatch);
+        }
         const res = await this.#fetch(path, init, credential);
+        if (this.#credential === credential && await this.#versionRefused(res)) return res;
         if (this.#credential === credential) {
             if (res.status === 401 || res.status === 419) await this.#forget(credential);
             else if (res.status === 404 && path === '/api/v1/me') { this.#unconfirmed(); if (!this.#retry) this.#retryAfter(0); }
@@ -429,12 +481,15 @@ export class TynnAccount implements TynnAccountPort {
         return res;
     }
 
-    async #fetch(path: string, init: { method: Method; body?: unknown; signal?: AbortSignal }, credential: Credential | null, exchangeHost?: string): Promise<TynnResponse> {
+    async #fetch(path: string, init: { method: Method; body?: unknown; signal?: AbortSignal }, credential: Credential | null, exchangeHost?: string, anonymous = false): Promise<TynnResponse> {
         const host = credential?.host ?? exchangeHost ?? this.host();
-        if (!path.startsWith('/api/v1/') || path.includes('\\') || /[\r\n]/.test(path)) throw new Error('Invalid Tynn API path');
+        // /api/v1/* only, and the one exact path outside it: /api/meta (PM GC-1), asked with no credential and no cookies.
+        const meta = path === TYNN_META_PATH;
+        if ((!meta && !path.startsWith('/api/v1/')) || (meta && (credential !== null || !anonymous)) || path.includes('\\') || /[\r\n]/.test(path)) throw new Error('Invalid Tynn API path');
         const url = new URL(`${host}${path}`);
-        if (url.origin !== new URL(host).origin || !url.pathname.startsWith('/api/v1/') || url.username || url.password) throw new Error('Invalid Tynn API origin or path');
-        const headers: Record<string, string> = { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
+        if (url.origin !== new URL(host).origin || !(meta ? url.pathname === TYNN_META_PATH : url.pathname.startsWith('/api/v1/')) || url.username || url.password) throw new Error('Invalid Tynn API origin or path');
+        // Every request names the API date Genie speaks (spec part 5 §3.1); without it Tynn answers 426.
+        const headers: Record<string, string> = withTynnVersion({ Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' });
         if (credential) headers.Authorization = `Bearer ${credential.token}`;
         if (init.body !== undefined) headers['Content-Type'] = 'application/json';
         const cancelled = () => Object.assign(new Error('Tynn request cancelled.'), { name: 'AbortError' });
@@ -456,7 +511,7 @@ export class TynnAccount implements TynnAccountPort {
         const failure = (named?: string) => init.signal?.aborted ? cancelled() : new Error(named ?? UNREACHABLE);
         try {
             const res = await Promise.race([this.#ports.fetch(url.href, {
-                method: init.method, headers, credentials: credential ? 'omit' : 'include', redirect: 'error', signal: controller.signal,
+                method: init.method, headers, credentials: credential || anonymous ? 'omit' : 'include', redirect: 'error', signal: controller.signal,
                 ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
             }), interrupted]);
             this.#noteRoute(null);

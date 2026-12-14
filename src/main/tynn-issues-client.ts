@@ -1,3 +1,4 @@
+import { tynnApiRefusal } from '../core/tynn-api-version.js';
 import {
     closeBody,
     convertBody,
@@ -40,7 +41,11 @@ async function bodyOf(res: { json(): Promise<unknown> }): Promise<unknown> {
 /** Tynn's own words: the first message under `errors`, else `message`, else the status. Every 404/401/403 is "sign in again". */
 async function refusal(res: { status: number; json(): Promise<unknown> }): Promise<IssueRefusal> {
     if (res.status === 404 || res.status === 401 || res.status === 403) return REFUSED;
-    const body = (await bodyOf(res)) as { message?: unknown; errors?: Record<string, unknown> } | null;
+    const raw = await bodyOf(res);
+    // The dated API's refusals (PM GC-1): update Genie, a date this Tynn does not serve, a removed call and its replacement.
+    const contract = tynnApiRefusal(res.status, raw);
+    if (contract) return { ok: false, state: 'error', reason: contract.reason };
+    const body = raw as { message?: unknown; errors?: Record<string, unknown> } | null;
     const firstError = body?.errors ? Object.values(body.errors).flat().find((m): m is string => typeof m === 'string') : undefined;
     const reason = firstError ?? (typeof body?.message === 'string' && body.message !== '' ? body.message : `Tynn answered ${res.status}`);
     return { ok: false, state: res.status === 422 ? 'transition-refused' : 'error', reason };

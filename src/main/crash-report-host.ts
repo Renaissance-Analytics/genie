@@ -1,3 +1,4 @@
+import { withTynnVersion } from '../core/tynn-api-version.js';
 import { checkBeforeSend, crashReportText, crashSignatures, factsFromRecord, redactCrashText, redactionWords, type CrashFacts, type RedactionContext } from '../core/crash-report.js';
 import type { SafeModeView } from '../core/safe-mode.js';
 import { hangNoticeView, type HangNotice } from '../core/crash-record.js';
@@ -80,7 +81,7 @@ export function crashReportHost(deps: CrashReportDeps) {
             try {
                 res = await deps.fetch(`${deps.tynnHost}/api/v1/workstations/${encodeURIComponent(id.workstationId)}/crash-reports`, {
                     method: 'POST',
-                    headers: { Authorization: await deps.authHeader(), 'Content-Type': 'application/json', Accept: 'application/json' },
+                    headers: withTynnVersion({ Authorization: await deps.authHeader(), 'Content-Type': 'application/json', Accept: 'application/json' }),
                     body: JSON.stringify({ kind: f.view.cause, genieVersion: f.genieVersion, platform: `${f.os}-${f.arch}`, message: text, stack: stackOrNone(crashSignatures(f).map((s) => redactCrashText(s, ctx()))), notes }),
                 });
             } catch (error) {
