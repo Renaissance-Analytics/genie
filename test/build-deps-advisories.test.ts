@@ -55,11 +55,14 @@ describe('the lockfile', () => {
  */
 type LockPackage = { version?: string; dependencies?: Record<string, string>; optionalDependencies?: Record<string, string> };
 const lockPackages = lock.packages as Record<string, LockPackage>;
-const parts = (v: string): number[] => v.split('-')[0].split('.').map((n) => Number(n));
+const parts = (v: string): [number, number, number] => {
+    const [major = 0, minor = 0, patch = 0] = (v.split('-')[0] ?? '').split('.').map((n) => Number(n));
+    return [major, minor, patch];
+};
 const atLeast = (v: string, min: string): boolean => {
     const a = parts(v);
     const b = parts(min);
-    for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+    for (const i of [0, 1, 2] as const) if (a[i] !== b[i]) return a[i] > b[i];
     return true;
 };
 const inRange = (v: string, lo: string, hi: string): boolean => atLeast(v, lo) && atLeast(hi, v);
