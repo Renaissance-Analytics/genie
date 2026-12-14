@@ -143,7 +143,8 @@ describe('a card', () => {
     });
 
     it('its release chip: a roadmap release in its colour; a hotfix in its colour, said in words', () => {
-        expect(cardOf(html, 'u1')).toMatch(/data-tynn-release="roadmap" data-tynn-release-colour="blue"[^>]*>[^<]*0\.4\.0/);
+        // A Fancy Button holding a Fancy Badge in Tynn's colour token (no palette class in Genie's source: tokens-not-palette).
+        expect(cardOf(html, 'u1')).toMatch(/data-tynn-release="roadmap" data-tynn-release-colour="blue"[^>]*>(?:<span[^>]*>)*0\.4\.0</);
         expect(cardOf(html, 'u1')).not.toMatch(/Hotfix/);
         expect(cardOf(html, 'h1')).toMatch(/data-tynn-release="hotfix" data-tynn-release-colour="red"/);
         expect(cardOf(html, 'h1')).toMatch(/Hotfix/);

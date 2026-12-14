@@ -1,4 +1,5 @@
-import { Button, Icon } from '@particle-academy/react-fancy';
+import { Badge, Button, Icon } from '@particle-academy/react-fancy';
+import { RELEASE_COLOURS, type ReleaseColour } from '../../core/release-kind.js';
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Flash } from './Flash.js';
 import {
@@ -193,18 +194,8 @@ export function OpLine({ op, onRetry }: { op: BoardOp; onRetry?: (() => void) | 
 
 const inputClass = 'w-full rounded border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-[12px] text-[var(--fg-1)]';
 
-/** Tynn's colour tokens as chips (full class names, so the styles are built). A token Genie does not know is slate. */
-const CHIP: Readonly<Record<string, string>> = {
-    slate: 'bg-slate-500/15 text-slate-600 dark:text-slate-300',
-    blue: 'bg-blue-500/15 text-blue-600 dark:text-blue-300',
-    teal: 'bg-teal-500/15 text-teal-600 dark:text-teal-300',
-    green: 'bg-green-500/15 text-green-600 dark:text-green-300',
-    amber: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
-    orange: 'bg-orange-500/15 text-orange-600 dark:text-orange-300',
-    red: 'bg-red-500/90 text-white',
-    pink: 'bg-pink-500/15 text-pink-600 dark:text-pink-300',
-    violet: 'bg-violet-500/15 text-violet-600 dark:text-violet-300',
-};
+/** Tynn's colour token as Fancy's Badge colour (the theme's palette, never a class here). A token Genie does not know is slate. */
+const tokenOf = (colour: string | null | undefined): ReleaseColour => ((RELEASE_COLOURS as readonly string[]).includes(colour ?? '') ? colour as ReleaseColour : 'slate');
 
 /** A card's release: its number in its colour token; a hotfix says so in words. Pressing it narrows the board to it. */
 function ReleaseChip({ release, onPick }: { release: BoardRelease; onPick: () => void }) {
@@ -212,18 +203,22 @@ function ReleaseChip({ release, onPick }: { release: BoardRelease; onPick: () =>
     const colour = release.colour ?? (hotfix ? 'red' : 'slate');
     const label = `${hotfix ? 'Hotfix' : 'Release'} ${release.number}: show only its Slices`;
     return (
-        <button
+        <Button
+            variant="ghost"
+            size="xs"
             type="button"
             data-tynn-release={release.kind}
             data-tynn-release-colour={colour}
             title={label}
             aria-label={label}
             onClick={(e) => { e.stopPropagation(); onPick(); }}
-            className={`inline-flex items-center gap-0.5 rounded-full px-1.5 text-[10px] font-medium ${CHIP[colour] ?? CHIP.slate}`}
+            className="rounded-full p-0"
         >
-            {release.number}
-            {hotfix ? <span className="font-semibold"> Hotfix</span> : null}
-        </button>
+            <Badge size="sm" color={tokenOf(colour)} variant={hotfix ? 'solid' : 'soft'}>
+                {release.number}
+                {hotfix ? <span className="font-semibold"> Hotfix</span> : null}
+            </Badge>
+        </Button>
     );
 }
 
