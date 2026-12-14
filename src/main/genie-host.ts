@@ -6,7 +6,7 @@ import { featureDownload } from './feature-download.js';
 import { HostFeatures } from './features-host.js';
 import { launcherToolchain } from './launcher-toolchain.js';
 import { FeatureCallers } from './feature-callers.js';
-import { nativeFeatureToolchain, adoptFeatureEnvironment } from './feature-native-toolchain.js';
+import { nativeFeatureToolchain, adoptFeatureEnvironment, restoreHostEnvironment } from './feature-native-toolchain.js';
 import { applyStartupUpdates } from './startup-updates-host.js';
 import { featureWorkspaceFiles } from './feature-workspace-files.js';
 import { syncWorkspaceFiles } from './host-workspace-files.js';
@@ -418,6 +418,10 @@ async function main(): Promise<void> {
     const attached = await attachDataRoot(home, { build, machine: machineMarkOf(await machineIdRead), log: (line) => { say(line); lifecycleLog(line); } })
         .catch((error: unknown) => { const line = `data root: not attached: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); return { kind: 'first' as const, moved: [], notRemoved: [], swept: Promise.resolve() }; });
     void attached.swept;
+    // THIS HOST'S TOOLCHAIN ENVIRONMENT, BEFORE ANYTHING IS SPAWNED (its spawn hosts, sessions, kept processes, sites): the
+    // launcher starts the host now (Launcher L4), so nothing hands it a client's restored process.env any more. Without this,
+    // a restarted host gave its agents and processes no PLAYWRIGHT_BROWSERS_PATH, PATH order or PHP ini (beta.67 regression).
+    restoreHostEnvironment(home);
     /*
      * SAFE MODE (Tynn #386; safe-mode-host.ts), opened here: only the host that holds the endpoint reads and removes the
      * clean-exit marker (a second host exited above, touching nothing). With no marker the last run did not end cleanly,
@@ -2801,7 +2805,7 @@ async function main(): Promise<void> {
                 resolve: (text) => resolveOnRoster(text, hostRegistry.listAgents(), hostRegistry.workspaceSlugs()),
                 agent: (id) => { const r = hostRegistry.find(id); return r ? { name: r.name, workspaceId: r.workspaceId } : null; },
                 supervisor: processSupervisor,
-                envFor: (id) => engine.serviceEnvFor(id),
+                envFor: (id) => ({ ...engine.serviceEnvFor(id), ...playwrightHost.browsersEnv() }),
                 addKnowledge: async (entry) => ({ id: own.knowledge.add(entry as never).id }),
                 attention: own.attention,
                 safeMode: safeNow,
@@ -2842,7 +2846,7 @@ async function main(): Promise<void> {
             const deps = {
                 supervisor: processSupervisor,
                 // The workspace's service variables, from this host's own engines (Tynn #1044).
-                envFor: (workspaceId: string) => engine.serviceEnvFor(workspaceId),
+                envFor: (workspaceId: string) => ({ ...engine.serviceEnvFor(workspaceId), ...playwrightHost.browsersEnv() }),
                 // Each kept process's OWN app credential, minted here (P5a.2), window or no window.
                 appEnv: (p: { readonly kind: 'process'; readonly id: string; readonly name: string; readonly workspaceId: string }) => appInboxDoor.envFor(p),
                 asleep: (workspaceId: string) => hostRegistry.workspace(workspaceId)?.asleep === true,
