@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HOST_TOOLS, pacmanInstalls, planInstall, planUpdate, pacmanSteps } from '../src/core/toolchain.js';
-import { pacmanVersion, parsePacmanQ, parsePacmanSi, parsePacmanTargets, upgradedByInstall } from '../src/core/pacman.js';
+import { pacmanVersion, parsePacmanQ, parsePacmanQu, parsePacmanSi, parsePacmanTargets, upgradedByInstall } from '../src/core/pacman.js';
 import type { ElevatedBatch as ElevateBatch, ElevatedResult as ElevateResult } from '../src/core/elevation.js';
 import { detectPackageManager, installTool, type ToolchainOpsPorts } from '../src/main/toolchain-ops.js';
 import { pacmanSync, withPacmanLatest } from '../src/main/pacman.js';
@@ -143,6 +143,15 @@ describe('pacman output, parsed', () => {
         expect(upgradedByInstall([{ name: 'git', version: '2.56.0-1' }], installed, ['git'])).toEqual([]);
         expect(upgradedByInstall([{ name: 'git', version: '2.56.0-1' }, { name: 'readline', version: '8.3-2' }], installed, ['git'])).toEqual(['readline 8.3-1 → 8.3-2']);
     });
+
+    it("pacman -Qu: each installed package the repositories have newer; one pacman.conf ignores is the person's hold, not counted", () => {
+        // As pacman 7 prints it (Tynn #785), with an IgnorePkg line.
+        expect(parsePacmanQu("openssl 3.6.5-1 -> 4.1.1-1\ncurl 8.23.0-1 -> 8.24.0-1\nlinux 6.17.1-1 -> 6.18.2-1 [ignored]\nwarning: database file for 'core' does not exist\n")).toEqual([
+            { name: 'openssl', from: '3.6.5-1', to: '4.1.1-1' },
+            { name: 'curl', from: '8.23.0-1', to: '8.24.0-1' },
+        ]);
+        expect(parsePacmanQu('')).toEqual([]);
+    });
 });
 
 // --- the machine side -----------------------------------------------------------------------------------------------
@@ -150,7 +159,7 @@ describe('pacman output, parsed', () => {
 type Call = { binary: string; args: readonly string[]; env?: Readonly<Record<string, string>> | undefined };
 
 /** An Arch machine: pacman and yay answer, `pkg` is absent until an elevated batch installs it. */
-function arch(opts: { tool: string; pkg: string; banner: string; si?: string; sp?: string; q?: string; checkupdatesExit?: number }) {
+function arch(opts: { tool: string; pkg: string; banner: string; si?: string; sp?: string; q?: string; qu?: string; checkupdatesExit?: number }) {
     const calls: Call[] = [];
     const batches: ElevateBatch[] = [];
     let installed = false;
@@ -160,6 +169,8 @@ function arch(opts: { tool: string; pkg: string; banner: string; si?: string; sp
         if (binary === 'checkupdates') return { stdout: '', exitCode: opts.checkupdatesExit ?? 2 };
         if (binary === 'pacman' && args[0] === '-Si') return { stdout: opts.si ?? `Repository      : extra\nName            : ${opts.pkg}\nVersion         : 2.56.1-1\n`, exitCode: opts.si === '' ? 1 : 0 };
         if (binary === 'pacman' && args[0] === '-Sp') return { stdout: opts.sp ?? `${opts.pkg} 2.56.1-1\n`, exitCode: 0 };
+        // `pacman -Qu` exits 1 when nothing is out of date, and prints nothing.
+        if (binary === 'pacman' && args[0] === '-Qu') return { stdout: opts.qu ?? '', exitCode: opts.qu ? 0 : 1 };
         if (binary === 'pacman' && args[0] === '-Q') return { stdout: opts.q ?? 'pacman 7.1.0.r9.g54d9411-3\nicu 77.1-1\n', exitCode: 0 };
         if (binary === 'yay' && args[0] === '--version') return { stdout: 'yay v13.0.1', exitCode: 0 };
         if (binary === opts.tool && installed) return { stdout: opts.banner, exitCode: 0 };
@@ -254,6 +265,17 @@ describe('installing with pacman', () => {
         expect(m.batches).toEqual([]);
     });
 
+    it('REFUSES an install on a system behind its repositories (Tynn #785): php 8.5.13 needs libssl.so.4, which only the not-yet-upgraded openssl 4 has', async () => {
+        // Measured (job 1214-083311-fdb1ea): php declares no openssl dependency, so -Sp is php and php-cgi alone and the
+        // transaction check passes; pacman installs php, and php cannot start: "libssl.so.4: cannot open shared object file".
+        const si = 'Repository      : extra\nName            : php\nVersion         : 8.5.13-1\n\nRepository      : extra\nName            : php-cgi\nVersion         : 8.5.13-1\n';
+        const m = arch({ tool: 'php', pkg: 'php', banner: 'PHP 8.5.13 (cli)', si, sp: 'php 8.5.13-1\nphp-cgi 8.5.13-1\n', q: 'openssl 3.6.5-1\ncurl 8.23.0-1\nsqlite 3.54.0-1\nglibc 2.44-1\n', qu: 'openssl 3.6.5-1 -> 4.1.1-1\ncurl 8.23.0-1 -> 8.24.0-1\nsqlite 3.54.0-1 -> 3.54.1-1\nglibc 2.44-1 -> 2.44-2\n' });
+        expect(await installTool('php', true, m.ports)).toEqual({ kind: 'refused', reason: "this system is behind Arch's repositories (openssl 3.6.5-1 → 4.1.1-1, curl 8.23.0-1 → 8.24.0-1, sqlite 3.54.0-1 → 3.54.1-1 and 1 more), so installing php from them now would be a partial upgrade Arch does not support; update the whole system first (omarchy-update, or pacman -Syu), then install php" });
+        expect(m.batches).toEqual([]);
+        // Read from Genie's own fresh copy, without root.
+        expect(m.calls.find((c) => c.args[0] === '-Qu')!.args).toEqual(['-Qu', '--dbpath', '/home/genie/.genie/genie2-toolchain/pacman-sync']);
+    });
+
     it('PHP: php and php-cgi, each checked in the official repositories and in the transaction, under ONE prompt', async () => {
         const si = 'Repository      : extra\nName            : php\nVersion         : 8.5.12-1\n\nRepository      : extra\nName            : php-cgi\nVersion         : 8.5.12-1\n';
         const m = arch({ tool: 'php', pkg: 'php', banner: 'PHP 8.5.12 (cli)', si, sp: 'php 8.5.12-1\nphp-cgi 8.5.12-1\n' });
@@ -325,6 +347,18 @@ describe('updating with pacman', () => {
         const r = await runUpdate('git', { platform: 'linux', packageManager: 'pacman', pacman: sync }, run, null, undefined, elevate);
         expect(r).toEqual({ kind: 'repaired', from: '2.55.0', to: '2.56.1' });
         expect(batches).toEqual([{ title: 'Update git', items: ['git'], steps: [{ command: 'pacman', args: ['-Sy'] }, { command: 'pacman', args: ['-S', '--needed', '--noconfirm', 'git'] }] }]);
+    });
+
+    it('git: an update on a system where only git is behind goes ahead; anything else behind refuses it (Tynn #785)', async () => {
+        const ok = arch({ tool: 'git', pkg: 'git', banner: 'git version 2.55.0', q: 'git 2.55.0-1\n', qu: 'git 2.55.0-1 -> 2.56.1-1\n' });
+        const batches: ElevateBatch[] = [];
+        const elevate = async (batch: ElevateBatch): Promise<ElevateResult> => { batches.push(batch); return { kind: 'ran', exitCode: 0, output: '', failedStep: null }; };
+        await runUpdate('git', { platform: 'linux', packageManager: 'pacman', pacman: pacmanSync({ run: ok.run, dbPath: '/db', now: () => 0 }) }, ok.run, null, undefined, elevate);
+        expect(batches).toHaveLength(1);
+        const behind = arch({ tool: 'git', pkg: 'git', banner: 'git version 2.55.0', q: 'git 2.55.0-1\nopenssl 3.6.5-1\n', qu: 'git 2.55.0-1 -> 2.56.1-1\nopenssl 3.6.5-1 -> 4.1.1-1\n' });
+        const never = async (): Promise<ElevateResult> => { throw new Error('must not elevate'); };
+        const r = await runUpdate('git', { platform: 'linux', packageManager: 'pacman', pacman: pacmanSync({ run: behind.run, dbPath: '/db', now: () => 0 }) }, behind.run, null, undefined, never);
+        expect(r).toEqual({ kind: 'refused', reason: "this system is behind Arch's repositories (openssl 3.6.5-1 → 4.1.1-1), so updating git from them now would be a partial upgrade Arch does not support; update the whole system first (omarchy-update, or pacman -Syu), then update git" });
     });
 
     it('git: an update that would upgrade another installed package is refused by name', async () => {
