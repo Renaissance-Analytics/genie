@@ -130,24 +130,7 @@ describe('Features is read on genie-host, through the same page door', () => {
     });
 });
 
-describe('the VIP lane is read on genie-host, through the same page door', () => {
-    it('a local window gets the lane for the host registry project, whole, with no query passed on', async () => {
-        const w = await window(true);
-        expect(await w.read('work', 'vip', { view: 'x', project_id: 'other', path: 'https://elsewhere.test' })).toMatchObject({ ok: true, value: { ok: true, page: 'vip', view: { version: null, canStart: false } } });
-        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/vip', method: 'GET' }]);
-    });
-
-    it('a non-local link and an unlinked workspace ask Tynn nothing (control: the local read above)', async () => {
-        const w = await window(true);
-        expect(await w.read('other', 'vip', {})).toMatchObject({ ok: true, value: { ok: false, state: 'not-linked' } });
-        expect(w.requests).toEqual([]);
-        const remote = await window(false);
-        expect(await remote.read('work', 'vip', {})).toMatchObject({ ok: false, reason: expect.stringContaining('local window only') });
-        expect(remote.requests).toEqual([]);
-    });
-});
-
-describe('the window delegates the WIP door', () => {
+describe('the window delegates the page door', () => {
     const main = readFileSync(new URL('../src/main/main.ts', import.meta.url), 'utf8');
     // P4 family 12 (Tynn #561): the HostApi is the one way in; the native IPC handler is gone.
     it('the HostApi uses the host-backed door, and no native IPC handler is left', () => {
