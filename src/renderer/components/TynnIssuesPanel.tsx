@@ -110,6 +110,7 @@ function IconButton({ icon, label, word, onClick, disabled = false, data, tone }
             aria-label={label}
             title={label}
             disabled={disabled}
+            labelClassName="inline-flex items-center gap-1"
             onClick={(e) => { e.stopPropagation(); onClick(); }}
             className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[12px] disabled:opacity-40 ${tone === 'danger' ? 'border-[color-mix(in_srgb,var(--danger,#ef4444)_45%,transparent)] text-[var(--danger,#ef4444)] hover:bg-[color-mix(in_srgb,var(--danger,#ef4444)_12%,transparent)]' : 'border-[var(--border-1)] text-[var(--fg-2)] hover:bg-[var(--bg-2)]'}`}
             {...data}
@@ -126,6 +127,7 @@ function PrimaryButton({ icon, label, busyLabel, busy, disabled, data, type = 'b
         <Button variant="ghost" size="sm"
             type={type}
             disabled={busy || disabled}
+            labelClassName="inline-flex items-center gap-1"
             onClick={onClick}
             className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-[var(--accent-fg,white)] hover:opacity-90 disabled:opacity-50"
             {...data}
