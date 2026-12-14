@@ -56,7 +56,7 @@ $Rows = @(
     'deps', 'electron-binary',
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
-    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-notices', 'ftq-survives-restart',
+    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-notices', 'chat-long-lines', 'ftq-survives-restart',
     'trust-step', 'accounts-popover', 'claude-accounts', 'usage-on-switch', 'limit-hold', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
@@ -421,6 +421,8 @@ function Row-plan-popover { Need-Build; Need-TestMachine; Run 'plan-popover-cdp'
 function Row-dashboard-table { Need-Build; Need-TestMachine; Run 'dashboard-table-cdp' { node scripts/dashboard-table-cdp.mjs } }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 function Row-dashboard-notices { Need-Build; Need-TestMachine; Run 'dashboard-notices-cdp' { node scripts/dashboard-notices-cdp.mjs } }
+# Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
+function Row-chat-long-lines { Need-Build; Need-TestMachine; Run 'chat-long-lines-cdp' { node scripts/chat-long-lines-cdp.mjs } }
 function Row-php-live-shots { Need-Build; Need-TestMachine; Run 'php-live-shots-cdp' { node scripts/php-live-shots-cdp.mjs } }
 function Row-php-card-shots { Need-Build; Need-TestMachine; Run 'php-card-shots-cdp' { node scripts/php-live-shots-cdp.mjs --card } }
 function Row-ftq-survives-restart { Need-Build; Need-TestMachine; Run 'ftq-survives-restart-cdp' { node scripts/ftq-survives-restart-cdp.mjs } }
@@ -719,6 +721,7 @@ function Ceiling([string]$name) {
         { $_ -in 'plan-popover', 'ftq-survives-restart' } { return 480 }
         'dashboard-table' { return 720 }
         'dashboard-notices' { return 600 }
+        'chat-long-lines' { return 480 }
         'php-live-shots' { return 1200 }
         'php-card-shots' { return 3000 }
         'claude-accounts' { return 300 }
