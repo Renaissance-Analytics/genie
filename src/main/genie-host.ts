@@ -2805,7 +2805,7 @@ async function main(): Promise<void> {
                 resolve: (text) => resolveOnRoster(text, hostRegistry.listAgents(), hostRegistry.workspaceSlugs()),
                 agent: (id) => { const r = hostRegistry.find(id); return r ? { name: r.name, workspaceId: r.workspaceId } : null; },
                 supervisor: processSupervisor,
-                envFor: (id) => ({ ...engine.serviceEnvFor(id), ...playwrightHost.browsersEnv() }),
+                envFor: (id) => ({ ...playwrightHost.browsersEnv(), ...engine.serviceEnvFor(id) }),
                 addKnowledge: async (entry) => ({ id: own.knowledge.add(entry as never).id }),
                 attention: own.attention,
                 safeMode: safeNow,
@@ -2846,7 +2846,7 @@ async function main(): Promise<void> {
             const deps = {
                 supervisor: processSupervisor,
                 // The workspace's service variables, from this host's own engines (Tynn #1044).
-                envFor: (workspaceId: string) => ({ ...engine.serviceEnvFor(workspaceId), ...playwrightHost.browsersEnv() }),
+                envFor: (workspaceId: string) => ({ ...playwrightHost.browsersEnv(), ...engine.serviceEnvFor(workspaceId) }),
                 // Each kept process's OWN app credential, minted here (P5a.2), window or no window.
                 appEnv: (p: { readonly kind: 'process'; readonly id: string; readonly name: string; readonly workspaceId: string }) => appInboxDoor.envFor(p),
                 asleep: (workspaceId: string) => hostRegistry.workspace(workspaceId)?.asleep === true,
