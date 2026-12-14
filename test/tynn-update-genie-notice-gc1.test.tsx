@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TynnVersionMismatch } from '../src/core/tynn-api-version.js';
 import { updateGenieButton, type TynnUpdateControls, type TynnUpdateSignal } from '../src/core/tynn-update-notice.js';
 import { readTynnPage } from '../src/main/tynn-page-client.js';
+import { readTynnIssues } from '../src/main/tynn-issues-client.js';
+import { readTynnBoard } from '../src/main/tynn-board-client.js';
 import { TynnTab } from '../src/renderer/components/TynnTab.js';
 
 /**
@@ -59,6 +61,15 @@ describe('the page door reads a mismatch as its own state, never a bare error', 
         const body = { code: 'update_genie', message: 'This Genie is older than Tynn.', min_genie: '2.0.0-beta.66' };
         const r = await readTynnPage(ports(() => Promise.resolve({ ok: false, status: 426, json: async () => body })), 'w1', 'releases', {});
         expect(r).toMatchObject({ ok: false, state: 'mismatch', kind: 'update-genie' });
+    });
+    it('the Issues and board doors read it the same way (thrown, and as a 426)', async () => {
+        const thrown = () => Promise.reject(new TynnVersionMismatch('update-genie', 'Update Genie.'));
+        const body = { code: 'update_genie', message: 'This Genie is older than Tynn.' };
+        const said426 = () => Promise.resolve({ ok: false, status: 426, json: async () => body });
+        expect(await readTynnIssues(ports(thrown), 'w1', {})).toEqual({ ok: false, state: 'mismatch', kind: 'update-genie', reason: 'Update Genie.' });
+        expect(await readTynnIssues(ports(said426), 'w1', {})).toMatchObject({ ok: false, state: 'mismatch', kind: 'update-genie' });
+        expect(await readTynnBoard(ports(thrown), 'w1', {} as never)).toEqual({ ok: false, state: 'mismatch', kind: 'update-genie', reason: 'Update Genie.' });
+        expect(await readTynnBoard(ports(said426), 'w1', {} as never)).toMatchObject({ ok: false, state: 'mismatch', kind: 'update-genie' });
     });
     it('any other failure is still an error', async () => {
         const r = await readTynnPage(ports(() => Promise.reject(new Error('offline'))), 'w1', 'home', {});
