@@ -9,6 +9,7 @@ import { preparePrivateCredential, useAclHelper, writePrivateCredential } from '
 import { TynnAccount } from '../src/main/tynn-account.js';
 import { tynnAgentIdentities } from '../src/main/tynn-agent-identities.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
+import { isTynnMetaCall, matchingTynnMeta } from './helpers/tynn-meta.js';
 
 const execute = promisify(execFile);
 // Native ACL calls have a60s bound; allow two slow calls plus setup/ACL verification in these cases.
@@ -107,18 +108,20 @@ describe.skipIf(process.platform !== 'win32')('native Windows private credential
         const scopes = ['discovery', 'projects', 'workstations', 'agents', 'agent-tokens', 'issue-watch', 'issues', 'inbox'].map(scope => `genie:${scope}`);
         const original = JSON.stringify({ version: 1, state: 'signed-in', host: 'https://fixture.invalid', userId: 'fixture-user', scopes, tokenEnc: Buffer.from(`fixture:${token}`).toString('base64') });
         await writeFile(legacyFile, original);
-        let requests = 0;
+        let requests = 0; let metaRequests = 0;
         const cipher = { isAvailable: () => true, encrypt: (text: string) => Buffer.from(`fixture:${text}`), decrypt: (bytes: Buffer) => bytes.toString().slice('fixture:'.length) };
         const ports = { file, legacyFile, secrets: fakeKeychain({ 'tynn/pairing': token }), host: () => 'https://fixture.invalid',
             cookies: { clear: async () => {}, get: async () => null, set: async () => {} },
-            fetch: async (_url: string, init: { headers: Record<string, string> }) => {
+            fetch: async (url: string, init: { method: string; credentials: string; headers: Record<string, string> }) => {
+                // /api/meta is the dated-API check (PM GC-1), anonymous by design: answered as a cutover Tynn, counted apart.
+                if (isTynnMetaCall(url.slice('https://fixture.invalid'.length), init)) { metaRequests++; return matchingTynnMeta(); }
                 requests++; expect(init.headers.Authorization).toBe(`Bearer ${token}`);
                 return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'fixture-user', name: 'Fixture', email: 'fixture@example.invalid' }) };
             },
         };
         const account = await TynnAccount.open(ports);
         expect(await readAclSet(shared), 'pairing migration preserves shared home ACL').toEqual(sharedBefore);
-        expect(account.status().signedIn).toBe(true); expect(requests).toBe(1);
+        expect(account.status().signedIn).toBe(true); expect(requests).toBe(1); expect(metaRequests).toBe(1);
         await expect(stat(legacyFile)).rejects.toMatchObject({ code: 'ENOENT' });
         expect(await readFile(file, 'utf8')).toBe(original);
         const identityDirectory = join(home, 'agent-credentials'); await mkdir(identityDirectory);

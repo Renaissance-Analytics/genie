@@ -11,6 +11,7 @@ import { hostTynnPorts } from '../src/main/host-tynn-account.js';
 import { TynnAccount } from '../src/main/tynn-account.js';
 import { issueCa, issueLeaf, type IssuedPem } from '../src/main/x509.js';
 import { fakeKeychain, plainCredentialStore } from './helpers/tynn-storage.js';
+import { MATCHING_TYNN_META, TYNN_META_PATH } from './helpers/tynn-meta.js';
 
 /**
  * THE HOST'S CALLS TO TYNN, OVER REAL TLS (P3.4 cut c; the coordinator, 2026-11-02: "it can break sign-in outright"). A window's
@@ -334,6 +335,8 @@ describe('the host’s account over it, against a real TLS server', () => {
         const state = { revoked: false };
         const url = await tlsServer(GENIE_CA, (req, res) => {
             const reply = (status: number, body: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+            // /api/meta is the dated-API check (PM GC-1): a cutover Tynn answers it to anyone, with no bearer and no cookie.
+            if (req.url === TYNN_META_PATH && req.method === 'GET' && !req.headers.authorization && !req.headers.cookie) return reply(200, MATCHING_TYNN_META);
             if (req.url === '/api/v1/me' && req.headers.cookie === `genie_token=${CODE}`) return reply(200, { ...USER, pairing_token: TOKEN, pairing_scopes: SCOPES });
             // TYNN ANSWERS EVERY UNAUTHORIZED REQUEST WITH 404 (the owner, 2026-10-26).
             if (req.headers.authorization !== `Bearer ${TOKEN}` || state.revoked) return reply(404, { message: 'Not Found' });
@@ -352,6 +355,7 @@ describe('the host’s account over it, against a real TLS server', () => {
         const account = await openAccount(url, secrets);
         expect(await account.signIn(CODE)).toMatchObject({ ok: true });
         expect(secrets.held.get('tynn/pairing')).toBe(TOKEN);
+        expect(account.mismatch(), 'the dated-API check went over the same verified TLS, and this Tynn matches').toBeNull();
     });
 
     it('A 404 FROM TYNN IS SIGNED OUT, AND THE CREDENTIAL IS KEPT: the window’s rule, by the window’s code', async () => {

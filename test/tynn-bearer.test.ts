@@ -1,4 +1,5 @@
 import { fakeKeychain } from './helpers/tynn-storage.js';
+import { isTynnMetaCall, matchingTynnMeta } from './helpers/tynn-meta.js';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,6 +31,8 @@ function fixture() {
             if (state.error) throw new Error(state.error);
             const answer = (status: number, body: unknown) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) });
             if (target.origin !== HOST) return answer(403, { message: 'wrong origin' });
+            // /api/meta is the dated-API check (PM GC-1): a cutover Tynn answers it to anyone, before any auth check.
+            if (isTynnMetaCall(path, init)) return matchingTynnMeta();
             const bearer = init.headers.Authorization ?? init.headers.authorization;
             const cookies = init.credentials !== 'omit';
             const session = cookies && state.session && jar.get('laravel_session') === 'sess';

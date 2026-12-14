@@ -10,6 +10,7 @@ import { hostTynnPorts } from '../src/main/host-tynn-account.js';
 import { settleStaleLegacyPairing, TynnAccount, tynnPairingSource, type TynnAccountPorts } from '../src/main/tynn-account.js';
 import { TynnAccountService } from '../src/main/tynn-account-service.js';
 import type { PrivateCredentialStore } from '../src/main/private-credentials.js';
+import { isTynnMetaCall, MATCHING_TYNN_META } from './helpers/tynn-meta.js';
 
 /**
  * THE TYNN ACCOUNT IS THE HOST'S (P3.4 cut c; plan §13). The pairing token is in the keychain as `tynn/pairing`, the file says who
@@ -57,10 +58,13 @@ function tynnFake() {
     const t = {
         calls: [] as Array<{ url: string; method: string; cookie: string | null; authorization: string | null }>,
         revoked: 0,
-        fetch: async (url: string, init: { method: string; headers: Record<string, string>; signal?: AbortSignal }) => {
+        fetch: async (url: string, init: { method: string; headers: Record<string, string>; credentials?: string; signal?: AbortSignal }) => {
             const headers = new Headers(init.headers);
             t.calls.push({ url, method: init.method, cookie: headers.get('cookie'), authorization: headers.get('authorization') });
             const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+            // /api/meta is the dated-API check (PM GC-1): a cutover Tynn answers it to anyone, before any auth check. Asked
+            // with no bearer and no cookie, or it is not that call.
+            if (isTynnMetaCall(new URL(url).pathname, init) && headers.get('cookie') === null) return reply(200, MATCHING_TYNN_META);
             if (url.endsWith('/api/v1/pairing-token') && init.method === 'DELETE') { t.revoked += 1; return reply(200, { revoked: true }); }
             if (headers.get('cookie')?.includes(`genie_token=${CODE}`)) return reply(200, { ...USER, pairing_token: TOKEN, pairing_scopes: SCOPES });
             if (headers.get('authorization') === `Bearer ${TOKEN}`) return reply(200, USER);
