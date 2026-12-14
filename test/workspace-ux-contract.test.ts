@@ -150,14 +150,14 @@ const publishedInSharedSchemas = (v: string) => compareVersions(v, LAST_SHARED_S
 const board = contract.surfaces.find((s) => s.id === 'board')!;
 
 describe('the contract file', () => {
-    it('pins VIP, Features, Home, Releases, Issues and WIP to the 0.13.0 contract published by tynn.ai #495', () => {
+    it('pins the board, Issues, Releases, Home and Features to the 0.15.0 contract (tynn.ai release/pm-cutover, PM C-5/C-7; WIP and VIP are gone)', () => {
         expect(pin).toEqual({
             repository: 'Renaissance-Analytics/tynn.ai',
             contract: 'workspace-ux',
-            version: '0.13.0',
-            commit: '22bb08b07db2a7f36e4923574c8eab9bd7be5744',
-            path: 'contracts/workspace-ux/0.13.0/workspace-ux.json',
-            sha256: '53aa84c3e7693201bc590e4d687c06e88aa6b0e3b3a39b7158a2761ad7708ade',
+            version: '0.15.0',
+            commit: '6e65af1a03f55e568c6b5402cf210f9a3aa2fa5a',
+            path: 'contracts/workspace-ux/0.15.0/workspace-ux.json',
+            sha256: '831f76b80c4e3cd53e06ba4d4a66c0e9f0a6e781d3ac2848feccc58f10c0b06b',
         });
     });
 
