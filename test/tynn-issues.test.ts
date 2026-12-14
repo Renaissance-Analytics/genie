@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
     applyIssueChanges,
-    closeBody,
-    convertBody,
     issueActionRequest,
     issueChangesPath,
     issueChannel,
@@ -14,7 +12,12 @@ import {
     normalizeIssueFilters,
     parseIssueChanges,
     parseIssueQueue,
-    triageOf,
+    ISSUES_BODIES,
+    ISSUES_SPIKE_FORM,
+    ISSUES_SPIKE_LEFT_OUT,
+    mayDelete,
+    triageActionsOf,
+    triageBody,
     type IssueQueueView,
 } from '../src/core/tynn-issues.js';
 import { readTynnIssueChanges, readTynnIssues, runTynnIssueAction } from '../src/main/tynn-issues-client.js';
@@ -28,35 +31,41 @@ import type { SocketLike } from '../src/main/issue-watch-client.js';
  * THE TYNN TAB'S ISSUES (genie#1295 row I1, workspace-ux 0.7.0 surface `issues`).
  *
  * tynn.ai's Issues page, natively: the project's one intake queue, filtered by status (Open first), by source and by a
- * search; file, edit, delete, convert into a story, resolve or discard with a reason — through Tynn's issue-queue door
+ * search; file, edit, delete, and triage through ONE door (POST /issues/{id}/triage: propose a Slice on a release, open a
+ * Spike group, record a correction, discard or resolve with a reason), the issue showing what it became — through Tynn's issue-queue door
  * (`/api/v1/projects/{id}/issues…`, pairing scope `genie:issue-queue`) as the person. Every refusal Tynn makes is its 404,
  * which the tab reads as "sign in to Tynn again" (an older pairing has no issue-queue scope); an illegal step is a 422 in
  * Tynn's own words. Live on the queue's own channel: a ring is a doorbell, the tab asks what changed since its cursor.
  */
 const issue = (over: Record<string, unknown> = {}) => ({
     id: 'i1', issue_number: 7, title: 'Dark mode', description: 'Please', status: 'open', type: 'enhancement', priority: 'normal',
-    source: 'issue', context_url: null, from: 'Ada', version_number: null, feature_ids: [], solutions: [], converted_story_id: null,
-    converted_story_number: null, github: null, created_at: '2026-10-31T10:00:00+00:00', ...over,
+    source: 'issue', context_url: null, from: 'Ada', release_number: null, feature_ids: [], solutions: [],
+    actions: ['propose', 'spike', 'correction', 'discard', 'resolve'], links: [], slices: [], spike_group: null,
+    github: null, created_at: '2026-10-31T10:00:00+00:00', ...over,
 });
 const QUEUE = {
     project_id: 'p1', cursor: '2026-10-31T12:00:00Z',
     issues: [issue(), issue({ id: 'i2', issue_number: 6, title: 'Slow export', source: 'feedback', created_at: '2026-10-30T10:00:00+00:00', github: { repo: 'acme/app', number: 42, url: 'https://github.com/acme/app/issues/42', state: 'open' } })],
     filters: { status: 'open', source: null, q: '' },
-    statuses: ['open', 'converted', 'discarded', 'resolved'],
+    statuses: ['open', 'proposed', 'spiked', 'correction', 'discarded', 'resolved'],
     features: [{ id: 'f1', title: 'Theming', slug: 'theming' }],
-    convertible_versions: [{ id: 'v1', number: '0.4', title: 'Now', status: 'active' }],
+    triage_releases: [{ id: 'r1', number: '0.4', title: 'Now', status: 'active' }, { id: 'r2', number: '0.3', title: 'Then', status: 'accepted' }],
     can_triage: true,
 };
 const view = () => parseIssueQueue(QUEUE)!;
 
 describe('the queue, as the tab reads it', () => {
-    it('reads Tynn\'s answer: the issues, the filters it applied, features, versions to convert onto, and the cursor', () => {
+    it('reads Tynn\'s answer: the issues, the filters it applied, features, the releases a Slice may be proposed on, and the cursor', () => {
         const v = view();
         expect(v.issues.map((i) => i.id)).toEqual(['i1', 'i2']);
         expect(v.issues[0]).toMatchObject({ number: '#7', title: 'Dark mode', status: 'open', type: 'enhancement', from: 'Ada', github: null });
         expect(v.issues[1]!.github).toEqual({ repo: 'acme/app', number: 42, url: 'https://github.com/acme/app/issues/42', state: 'open' });
         expect(v.filters).toEqual({ status: 'open', source: null, q: '' });
-        expect(v.versions).toEqual([{ id: 'v1', number: '0.4', title: 'Now', status: 'active' }]);
+        expect(v.releases).toEqual([{ id: 'r1', number: '0.4', title: 'Now', status: 'active' }, { id: 'r2', number: '0.3', title: 'Then', status: 'accepted' }]);
+        expect(v).not.toHaveProperty('versions');
+        expect(v.issues[0]).toMatchObject({ releaseNumber: null, actions: ['propose', 'spike', 'correction', 'discard', 'resolve'], links: [], slices: [], spikeGroup: null });
+        expect(v.issues[0]).not.toHaveProperty('versionNumber');
+        expect(v.issues[0]).not.toHaveProperty('convertedStoryNumber');
         expect(v.features).toEqual([{ id: 'f1', title: 'Theming' }]);
         expect(v.canTriage).toBe(true);
         expect(v.cursor).toBe('2026-10-31T12:00:00Z');
@@ -69,11 +78,43 @@ describe('the queue, as the tab reads it', () => {
         expect(parseIssueQueue({ ...QUEUE, issues: [{ title: 'x' }, issue()] })!.issues).toHaveLength(1);
     });
 
-    it('offers triage only on an open issue, and only to a person who may triage', () => {
+    it('reads what an issue became: every link back, its Slices and its Spike group, each {kind, number, title, url}', () => {
+        const slice = { kind: 'slice', number: 12, title: 'Dark mode toggle', url: 'https://tynn.ai/slice/01S' };
+        const group = { kind: 'spike_group', number: 3, title: 'Can we theme it?', url: 'https://tynn.ai/p/x/spikes?group=3' };
+        const correction = { kind: 'correction', number: 9, title: 'Login', url: 'https://tynn.ai/slice/01C' };
+        const row = parseIssueQueue({ ...QUEUE, issues: [issue({
+            status: 'proposed', release_number: '0.4', actions: ['propose'],
+            links: [slice, group, correction, { kind: 'story', number: 1, title: 'old', url: 'https://tynn.ai/x' }, { kind: 'slice', number: 2, title: 'no url' }],
+            slices: [{ number: 12, title: 'Dark mode toggle', url: 'https://tynn.ai/slice/01S' }],
+            spike_group: { number: 3, title: 'Can we theme it?', url: 'https://tynn.ai/p/x/spikes?group=3' },
+        })] })!.issues[0]!;
+        // A kind the contract does not name, or a link with no url, is dropped: never a dead link.
+        expect(row.links).toEqual([slice, group, correction]);
+        expect(row.slices).toEqual([slice]);
+        expect(row.spikeGroup).toEqual(group);
+        expect(row.releaseNumber).toBe('0.4');
+        expect(row.actions).toEqual(['propose']);
+        // A link to anywhere but http(s) is not a link.
+        const bad = parseIssueQueue({ ...QUEUE, issues: [issue({ links: [{ kind: 'slice', number: 1, title: 'x', url: 'javascript:alert(1)' }] })] })!.issues[0]!;
+        expect(bad.links).toEqual([]);
+    });
+
+    it('offers the triage actions Tynn names on the row, in the door\'s order, only to a person who may triage', () => {
         const v = view();
-        expect(triageOf(v, v.issues[0]!)).toBe(true);
-        expect(triageOf({ ...v, canTriage: false }, v.issues[0]!)).toBe(false);
-        expect(triageOf(v, { ...v.issues[0]!, status: 'resolved' })).toBe(false);
+        expect(triageActionsOf(v, v.issues[0]!)).toEqual(['issue.propose', 'issue.spike', 'issue.correction', 'issue.discard', 'issue.resolve']);
+        // A proposed issue takes another Slice and nothing else (tynn.ai IssueTriage::actionsIn).
+        expect(triageActionsOf(v, { ...v.issues[0]!, status: 'proposed', actions: ['propose'] })).toEqual(['issue.propose']);
+        expect(triageActionsOf(v, { ...v.issues[0]!, status: 'resolved', actions: [] })).toEqual([]);
+        expect(triageActionsOf({ ...v, canTriage: false }, v.issues[0]!)).toEqual([]);
+        // A verb Tynn names that the door does not have is not offered.
+        expect(triageActionsOf(v, { ...v.issues[0]!, actions: ['convert', 'resolve'] })).toEqual(['issue.resolve']);
+    });
+
+    it('offers delete only on an open issue, to a person who may triage', () => {
+        const v = view();
+        expect(mayDelete(v, v.issues[0]!)).toBe(true);
+        expect(mayDelete({ ...v, canTriage: false }, v.issues[0]!)).toBe(false);
+        expect(mayDelete(v, { ...v.issues[0]!, status: 'proposed' })).toBe(false);
     });
 
     it('asks with the page\'s filters, leaving out the defaults; an unknown status or source is the default', () => {
@@ -93,9 +134,12 @@ describe('each action, where the contract says', () => {
         expect(issueActionRequest('p1', 'issue.create', null)).toEqual({ method: 'POST', path: '/api/v1/projects/p1/issues' });
         expect(issueActionRequest('p1', 'issue.update', 'i 1')).toEqual({ method: 'PATCH', path: '/api/v1/projects/p1/issues/i%201' });
         expect(issueActionRequest('p1', 'issue.delete', 'i1')).toEqual({ method: 'DELETE', path: '/api/v1/projects/p1/issues/i1' });
-        expect(issueActionRequest('p1', 'issue.convert', 'i1')).toEqual({ method: 'POST', path: '/api/v1/projects/p1/issues/i1/convert' });
-        expect(issueActionRequest('p1', 'issue.resolve', 'i1')).toEqual({ method: 'POST', path: '/api/v1/projects/p1/issues/i1/close' });
-        expect(issueActionRequest('p1', 'issue.discard', 'i1')).toEqual({ method: 'POST', path: '/api/v1/projects/p1/issues/i1/close' });
+        for (const a of ['issue.propose', 'issue.spike', 'issue.correction', 'issue.discard', 'issue.resolve']) {
+            expect(issueActionRequest('p1', a, 'i1')).toEqual({ method: 'POST', path: '/api/v1/projects/p1/issues/i1/triage' });
+        }
+        // Convert and close are gone (410 in Tynn's REST fixture): never sent.
+        expect(issueActionRequest('p1', 'issue.convert', 'i1')).toBeNull();
+        expect(issueActionRequest('p1', 'issue.close', 'i1')).toBeNull();
         // An action on an issue needs the issue; an action the tab does not have is not sent.
         expect(issueActionRequest('p1', 'issue.update', null)).toBeNull();
         expect(issueActionRequest('p1', 'issue.teleport', 'i1')).toBeNull();
@@ -114,12 +158,33 @@ describe('each action, where the contract says', () => {
         expect(issueEditBody(before, { title: '' })).toBeNull();
     });
 
-    it('converts onto a version, and closes with a verdict and a reason — never without one', () => {
-        expect(convertBody({ version_id: 'v1' })).toEqual({ version_id: 'v1' });
-        expect(convertBody({})).toBeNull();
-        expect(closeBody('issue.resolve', { reason: ' Shipped ' })).toEqual({ verdict: 'resolve', reason: 'Shipped' });
-        expect(closeBody('issue.discard', { reason: 'No' })).toEqual({ verdict: 'discard', reason: 'No' });
-        expect(closeBody('issue.resolve', { reason: '  ' })).toBeNull();
+    it('proposes a Slice on a chosen release, with an optional title and description — nothing copied from the issue', () => {
+        expect(triageBody('issue.propose', { release_id: 'r1' })).toEqual({ action: 'propose', release_id: 'r1' });
+        expect(triageBody('issue.propose', { release_id: 'r1', title: ' Toggle ', description: 'Body', junk: 1 })).toEqual({ action: 'propose', release_id: 'r1', title: 'Toggle', description: 'Body' });
+        expect(triageBody('issue.propose', { title: 'x' })).toBeNull();
+    });
+
+    it('opens a Spike group with only the fields it was given, each optional', () => {
+        expect(triageBody('issue.spike', {})).toEqual({ action: 'spike' });
+        expect(triageBody('issue.spike', { question: ' Can we? ', success_boundary: '', baseline: 'b', timebox_ends_at: '2026-12-20', release_id: 'r1', verdict: 'x' }))
+            .toEqual({ action: 'spike', question: 'Can we?', baseline: 'b', timebox_ends_at: '2026-12-20', release_id: 'r1' });
+        // The form offers every Spike field but those it names as left out, with the reason.
+        const declared = Object.keys(ISSUES_BODIES['issue.spike']!).filter((k) => k !== 'action');
+        expect([...ISSUES_SPIKE_FORM, ...Object.keys(ISSUES_SPIKE_LEFT_OUT)].sort()).toEqual([...declared].sort());
+        for (const why of Object.values(ISSUES_SPIKE_LEFT_OUT)) expect(why).toMatch(/\S/);
+    });
+
+    it('records a correction on a Slice (by number or id) with its claim, and an optional scope', () => {
+        expect(triageBody('issue.correction', { slice: ' 12 ', claim: 'It still fails', scope: '' })).toEqual({ action: 'correction', slice: '12', claim: 'It still fails' });
+        expect(triageBody('issue.correction', { slice: 12, claim: 'x', scope: 'login' })).toEqual({ action: 'correction', slice: '12', claim: 'x', scope: 'login' });
+        expect(triageBody('issue.correction', { slice: '12' })).toBeNull();
+    });
+
+    it('discards and resolves with a reason — never without one', () => {
+        expect(triageBody('issue.resolve', { reason: ' Shipped ' })).toEqual({ action: 'resolve', reason: 'Shipped' });
+        expect(triageBody('issue.discard', { reason: 'No' })).toEqual({ action: 'discard', reason: 'No' });
+        expect(triageBody('issue.resolve', { reason: '  ' })).toBeNull();
+        expect(triageBody('issue.convert', { version_id: 'v1' })).toBeNull();
     });
 });
 
@@ -206,21 +271,29 @@ describe('reading and acting through the pairing', () => {
 
         const close = ports({ status: 200, body: issue({ status: 'resolved' }) });
         await runTynnIssueAction(close.p, 'w1', { action: 'issue.resolve', issueId: 'i1', body: { reason: 'Done' } });
-        expect(close.calls[0]).toEqual({ path: '/api/v1/projects/p1/issues/i1/close', method: 'POST', body: { verdict: 'resolve', reason: 'Done' } });
+        expect(close.calls[0]).toEqual({ path: '/api/v1/projects/p1/issues/i1/triage', method: 'POST', body: { action: 'resolve', reason: 'Done' } });
+
+        const slice = { kind: 'slice', number: 12, title: 'Toggle', url: 'https://tynn.ai/slice/01S' };
+        const propose = ports({ status: 200, body: issue({ status: 'proposed', actions: ['propose'], links: [slice], slices: [slice] }) });
+        const r2 = await runTynnIssueAction(propose.p, 'w1', { action: 'issue.propose', issueId: 'i1', body: { release_id: 'r1', title: 'Toggle' } });
+        expect(propose.calls[0]).toEqual({ path: '/api/v1/projects/p1/issues/i1/triage', method: 'POST', body: { action: 'propose', release_id: 'r1', title: 'Toggle' } });
+        expect(r2).toMatchObject({ ok: true, issue: { status: 'proposed', slices: [slice] } });
     });
 
     it('refuses to send what the web form would not, with the reason, and asks Tynn nothing', async () => {
         const { p, calls } = ports({ status: 200, body: {} });
         expect(await runTynnIssueAction(p, 'w1', { action: 'issue.create', issueId: null, body: { title: ' ' } })).toMatchObject({ ok: false, state: 'error' });
         expect(await runTynnIssueAction(p, 'w1', { action: 'issue.discard', issueId: 'i1', body: {} })).toMatchObject({ ok: false, reason: expect.stringMatching(/reason/i) });
-        expect(await runTynnIssueAction(p, 'w1', { action: 'issue.convert', issueId: 'i1', body: {} })).toMatchObject({ ok: false, reason: expect.stringMatching(/version/i) });
+        expect(await runTynnIssueAction(p, 'w1', { action: 'issue.propose', issueId: 'i1', body: {} })).toMatchObject({ ok: false, reason: expect.stringMatching(/release/i) });
+        expect(await runTynnIssueAction(p, 'w1', { action: 'issue.correction', issueId: 'i1', body: { slice: '12' } })).toMatchObject({ ok: false, reason: expect.stringMatching(/claim/i) });
+        expect(await runTynnIssueAction(p, 'w1', { action: 'issue.convert', issueId: 'i1', body: { version_id: 'v1' } })).toMatchObject({ ok: false, state: 'error' });
         expect(calls).toEqual([]);
     });
 
     it('says a refused step in Tynn\'s own words (422), and every other refusal as "sign in again" (404)', async () => {
-        const twice = ports({ status: 422, body: { message: 'x', errors: { issue: ['This issue has already been converted.'] } } });
-        expect(await runTynnIssueAction(twice.p, 'w1', { action: 'issue.convert', issueId: 'i1', body: { version_id: 'v1' } }))
-            .toEqual({ ok: false, state: 'transition-refused', reason: 'This issue has already been converted.' });
+        const twice = ports({ status: 422, body: { message: 'x', errors: { issue: ['Issue #7 is already resolved: it takes no more triage.'] } } });
+        expect(await runTynnIssueAction(twice.p, 'w1', { action: 'issue.discard', issueId: 'i1', body: { reason: 'No' } }))
+            .toEqual({ ok: false, state: 'transition-refused', reason: 'Issue #7 is already resolved: it takes no more triage.' });
         expect(await runTynnIssueAction(ports({ status: 404, body: {} }).p, 'w1', { action: 'issue.delete', issueId: 'i1' })).toMatchObject({ ok: false, state: 'signed-out' });
     });
 
