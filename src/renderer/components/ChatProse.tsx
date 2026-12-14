@@ -4,6 +4,7 @@ import { NO_REFS, liftChatBlocks, prepareChatMarkdown, type ChatRefs } from '../
 import { COPIED_MS, inlineCopyText, resultCopyPayload } from '../../core/chat-copy.js';
 import { personText } from '../../core/person-text.js';
 import { copyToClipboard, genieClipboardWriter } from '../clipboard.js';
+import { CONTAINED_PROSE } from '../prose-contain.js';
 
 /**
  * AN AGENT'S PROSE, WITH MOIC'S MARKUP (genie#1263) — used by the chat and by the Stream's message rows.
@@ -22,6 +23,9 @@ import { copyToClipboard, genieClipboardWriter } from '../clipboard.js';
  *
  * - inline code and web links get ONE hover copy button of Genie's, over the reply (genie#1556, `InlineCopyButton`):
  *   fancy draws no button on them.
+ *
+ * - held to its column (Tynn #784, `renderer/prose-contain.ts` CONTAINED_PROSE): a code block and a table scroll sideways
+ *   inside their own box, at most the prose's width; long unbroken text wraps anywhere.
  *
  * A Genie link (`#file:` / `#agent:` / `#workspace:`) is an ordinary anchor: whoever draws this delegates the click
  * (ChatFlyout's log, StreamRow), and only a person's click on a LINK navigates (genie#1265). A click on a copy button is a
@@ -187,7 +191,7 @@ export const ChatProse = memo(function ChatProse({ text, refs = NO_REFS, streami
     };
     return (
         <div data-chat-prose="" className="relative flex min-w-0 flex-col" onClick={stopCopyClick} onMouseOver={onOver} onFocus={onOver} onMouseLeave={hide}>
-            <ContentRenderer value={value} format="markdown" lineSpacing={1.5} extensions={CHAT_BLOCKS} streaming={streaming ? 'progressive' : false} clipboardWriter={genieClipboardWriter} className={`${className} ${PILLS} ${TABLES}`} />
+            <ContentRenderer value={value} format="markdown" lineSpacing={1.5} extensions={CHAT_BLOCKS} streaming={streaming ? 'progressive' : false} clipboardWriter={genieClipboardWriter} className={`${className} ${PILLS} ${TABLES} ${CONTAINED_PROSE}`} />
             {hover ? <InlineCopyButton key={`${hover.kind}:${hover.text}`} hover={hover} /> : null}
         </div>
     );
