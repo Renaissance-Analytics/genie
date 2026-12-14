@@ -23,7 +23,10 @@ describe('your message, as you typed it', () => {
         const bubble = /<div[^>]*data-chat-user-text=""[^>]*>([^<]*)</.exec(html());
         expect(bubble).not.toBeNull();
         expect(bubble![0]).toMatch(/whitespace-pre-wrap/);
-        expect(bubble![0]).toMatch(/break-words/);
+        // A long word breaks ANYWHERE (Tynn #784): `break-words` (overflow-wrap: break-word) let a long token size the
+        // right-packed bubble wider than its column, and it overflowed off the LEFT of the pane. Never back.
+        expect(bubble![0]).toMatch(/\[overflow-wrap:anywhere\]/);
+        expect(bubble![0]).not.toMatch(/\bbreak-words\b/);
         // The text itself arrives with its newlines (the markup does not flatten them).
         expect(bubble![1]).toBe(TEXT.replace(/&/g, '&amp;'));
     });
