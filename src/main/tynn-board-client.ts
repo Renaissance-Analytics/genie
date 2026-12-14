@@ -1,19 +1,21 @@
 import { tynnApiRefusal, TynnVersionMismatch, type TynnMismatchKind } from '../core/tynn-api-version.js';
 import {
     assignBody,
+    BOARD_LENSES,
     boardActionRequest,
     boardChangesPath,
     boardDetailRequest,
     boardQueryPath,
-    createBody,
-    editBody,
     parseBoard,
     parseBoardChanges,
     parseClaimants,
     parseDetail,
+    proposeBody,
+    verbBody,
     type BoardChanges,
     type BoardDetail,
     type BoardIds,
+    type BoardLens,
     type BoardMethod,
     type BoardScope,
     type BoardView,
@@ -75,18 +77,24 @@ export async function refusal(res: { status: number; json(): Promise<unknown> })
     return { ok: false, state: res.status === 422 ? 'transition-refused' : 'error', reason };
 }
 
+/** The scope as this side takes it: a repository (or `all`), a release, a lens Tynn knows, and a Slice to open. */
 function scopeOf(raw: unknown): BoardScope {
-    const s = (raw ?? {}) as { version?: unknown; story?: unknown; focus?: unknown };
-    const at: BoardScope = typeof s.story === 'string' && s.story !== '' ? { story: s.story } : typeof s.version === 'string' && s.version !== '' ? { version: s.version } : {};
-    return typeof s.focus === 'string' && /^(story|task):./.test(s.focus) ? { ...at, focus: s.focus } : at;
+    const s = (raw ?? {}) as { repo?: unknown; release?: unknown; lens?: unknown; focus?: unknown };
+    const lens = (BOARD_LENSES as readonly unknown[]).includes(s.lens) ? (s.lens as BoardLens) : undefined;
+    return {
+        ...(typeof s.repo === 'string' && s.repo !== '' ? { repo: s.repo } : {}),
+        ...(typeof s.release === 'string' && s.release !== '' ? { release: s.release } : {}),
+        ...(lens !== undefined ? { lens } : {}),
+        ...(typeof s.focus === 'string' && /^slice:./.test(s.focus) ? { focus: s.focus } : {}),
+    };
 }
 
 type BoardRead = { ok: true; view: BoardView; detail?: BoardDetail | null; detailRefused?: string | null };
 
 /**
- * The workspace's board at a scope (`{}` versions, `{version}` its stories, `{story}` its tasks) and, when the scope
- * names a focus (`story:<id>` / `task:<id>`, tynn.ai's `?focus=`), that card's detail. A detail Tynn will not show is said
- * beside the board; it never takes the board away.
+ * The workspace's board (GET /board?repo=all, or /repos/{id}/board for one repository; narrowed by a release and a lens)
+ * and, when the scope names a focus (`slice:<id>`), that card's Slice (GET /slices/{id}). A Slice Tynn will not show is
+ * said beside the board; it never takes the board away.
  */
 export async function readTynnBoard(ports: TynnBoardPorts, workspaceId: string, scope: BoardScope): Promise<BoardRead | TynnBoardRefusal> {
     const projectId = ports.projectFor(workspaceId);
@@ -97,7 +105,7 @@ export async function readTynnBoard(ports: TynnBoardPorts, workspaceId: string, 
     try { res = await ports.request(boardQueryPath(projectId, at), { method: 'GET' }); }
     catch (error) { return thrownRefusal(error); }
     if (!res.ok) return refusal(res);
-    const view = parseBoard(await bodyOf(res));
+    const view = parseBoard(await bodyOf(res), at);
     if (!view) return { ok: false, state: 'error', reason: 'Tynn answered with something that is not a board.' };
 
     const detailCall = boardDetailRequest(projectId, at.focus);
@@ -106,19 +114,11 @@ export async function readTynnBoard(ports: TynnBoardPorts, workspaceId: string, 
     try { dres = await ports.request(detailCall.path, { method: 'GET' }); }
     catch (error) { return { ok: true, view, detail: null, detailRefused: error instanceof Error ? error.message : String(error) }; }
     if (!dres.ok) {
-        const why = dres.status === 404 ? 'Tynn did not show this card. It may have been deleted, or it is not in this project.' : (await refusal(dres)).reason;
+        const why = dres.status === 404 ? 'Tynn did not show this Slice. It may have been deleted, or it is not in this project.' : (await refusal(dres)).reason;
         return { ok: true, view, detail: null, detailRefused: why };
     }
     const detail = parseDetail(await bodyOf(dres));
-    return detail ? { ok: true, view, detail } : { ok: true, view, detail: null, detailRefused: 'Tynn answered with something that is not a card.' };
-}
-
-/** A drag: the column, the place in it, and the person's Shift override. Anything else is not sent. */
-function dragBody(raw: unknown): { status: string; order: number; override?: boolean } | null {
-    if (typeof raw !== 'object' || raw === null) return null;
-    const b = raw as { status?: unknown; order?: unknown; override?: unknown };
-    if (typeof b.status !== 'string' || b.status === '' || typeof b.order !== 'number' || !Number.isInteger(b.order)) return null;
-    return { status: b.status, order: b.order, ...(b.override === true ? { override: true } : {}) };
+    return detail ? { ok: true, view, detail } : { ok: true, view, detail: null, detailRefused: 'Tynn answered with something that is not a Slice.' };
 }
 
 /** The project's eligible claimants (GET /claimants), for the Assign picker. */
@@ -130,7 +130,30 @@ async function readClaimants(ports: TynnBoardPorts, path: string): Promise<{ ok:
     return res.ok ? { ok: true, claimants: parseClaimants(await bodyOf(res)) } : refusal(res);
 }
 
-/** One action on the board, by the contract's id (`task.start`, `story.move`, `version.delete`…). */
+/**
+ * The body an action sends, or why it is refused here before anything is sent: a propose's title (and description and
+ * release), a verb's reason when Tynn wants one, an assign's claimant. Everything else sends no body.
+ */
+function bodyFor(action: string, raw: unknown): { body: unknown } | { refused: string } {
+    const [kind, verb = ''] = action.split('.') as [string, string | undefined];
+    if (action === 'slice.propose') {
+        const body = proposeBody(raw, {});
+        return body === null ? { refused: 'A new Slice needs a title.' } : { body };
+    }
+    if (verb === 'assign') {
+        const body = assignBody(raw);
+        return body === null ? { refused: 'Pick a person or an agent to assign.' } : { body };
+    }
+    if (kind === 'slice') {
+        const body = verbBody(verb, raw);
+        return body === null ? { refused: `Tynn needs a reason to ${verb} a Slice.` } : { body: Object.keys(body).length > 0 ? body : null };
+    }
+    // A release's or a task's verb: a reason when one is given (Tynn's refusal says when one is needed), else nothing.
+    const reason = typeof raw === 'object' && raw !== null && typeof (raw as { reason?: unknown }).reason === 'string' ? (raw as { reason: string }).reason.trim() : '';
+    return { body: reason === '' ? null : { reason } };
+}
+
+/** One action on the board, by the contract's id (`slice.run`, `release.review`, `task.done`…). */
 export async function runTynnBoardAction(ports: TynnBoardPorts, workspaceId: string, input: { action: string; ids: BoardIds; body?: unknown }): Promise<{ ok: true; claimants?: Claimant[] } | TynnBoardRefusal> {
     const projectId = ports.projectFor(workspaceId);
     if (projectId === null) return NOT_LINKED;
@@ -138,48 +161,34 @@ export async function runTynnBoardAction(ports: TynnBoardPorts, workspaceId: str
     if (request === null) return { ok: false, state: 'error', reason: `The Tynn tab does not offer ${input.action}.` };
     if (input.action === 'board.claimants') return readClaimants(ports, request.path);
     if (request.method === 'GET') return { ok: false, state: 'error', reason: `${input.action} is read with the board (its focus), not run.` };
-    const [kind, verb] = input.action.split('.') as [string, string];
-    let body: unknown = null;
-    if (verb === 'move') {
-        body = dragBody(input.body);
-        if (body === null) return { ok: false, state: 'error', reason: 'A move names a column and a place in it.' };
-    } else if (verb === 'create' && (kind === 'story' || kind === 'task')) {
-        body = createBody(kind, input.ids ?? {}, input.body);
-        if (body === null) return { ok: false, state: 'error', reason: `A new ${kind} needs a title and a description.` };
-    } else if (verb === 'edit' && (kind === 'story' || kind === 'task')) {
-        body = editBody(kind, input.body);
-        if (body === null) return { ok: false, state: 'error', reason: 'Nothing to save, or the title is empty.' };
-    } else if (verb === 'assign') {
-        body = assignBody(input.body);
-        if (body === null) return { ok: false, state: 'error', reason: 'Pick a person or an agent to assign.' };
-    }
+    const shaped = request.method === 'DELETE' ? { body: null } : bodyFor(input.action, input.body);
+    if ('refused' in shaped) return { ok: false, state: 'error', reason: shaped.refused };
     if (!ports.signedIn()) return SIGNED_OUT;
     let res;
-    try { res = await ports.request(request.path, { method: request.method, ...(body ? { body } : {}) }); }
+    try { res = await ports.request(request.path, { method: request.method, ...(shaped.body ? { body: shaped.body } : {}) }); }
     catch (error) { return thrownRefusal(error); }
     return res.ok ? { ok: true } : refusal(res);
 }
 
 /**
- * Row B4: what changed on the workspace's board since a cursor (GET /board/changes), and — when the open card (the
- * scope's focus) is among the rows that changed — that card's detail again, so an edit made elsewhere shows in the
- * flyout too. Never the whole board.
+ * What changed on the workspace's board since a cursor (GET /board/changes, board_changes.v1), and — when the open card
+ * (the scope's focus) is among the cards that changed — its Slice again, so a change made elsewhere shows in the detail
+ * too. Never the whole board. (`ids` the rings named are not sent: Tynn answers every card on the board.)
  */
 export async function readTynnBoardChanges(
     ports: TynnBoardPorts,
     workspaceId: string,
     scope: BoardScope,
     cursor: string,
-    ids: readonly string[],
+    _ids: readonly string[],
 ): Promise<{ ok: true; changes: BoardChanges; detail?: BoardDetail | null } | TynnBoardRefusal> {
     const projectId = ports.projectFor(workspaceId);
     if (projectId === null) return NOT_LINKED;
     if (!ports.signedIn()) return SIGNED_OUT;
     if (typeof cursor !== 'string' || cursor === '') return { ok: false, state: 'error', reason: 'No cursor to catch up from.' };
     const at = scopeOf(scope);
-    const asked = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string' && id !== '').slice(0, 200) : [];
     let res;
-    try { res = await ports.request(boardChangesPath(projectId, at, cursor, asked), { method: 'GET' }); }
+    try { res = await ports.request(boardChangesPath(projectId, at, cursor), { method: 'GET' }); }
     catch (error) { return thrownRefusal(error); }
     if (!res.ok) return refusal(res);
     const changes = parseBoardChanges(await bodyOf(res));

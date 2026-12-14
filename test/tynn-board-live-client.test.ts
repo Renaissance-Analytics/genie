@@ -3,9 +3,10 @@ import type { SocketLike } from '../src/main/issue-watch-client.js';
 import { TynnBoardLive, type BoardLiveRing, type TynnBoardLivePorts } from '../src/main/tynn-board-live.js';
 import type { LiveState } from '../src/core/tynn-board.js';
 import { readTynnBoardChanges, type TynnBoardPorts } from '../src/main/tynn-board-client.js';
+import { card, changesJson, sliceJson, type CardJson } from './tynn-board-fixture.js';
 
 /**
- * THE LIVE BOARD, LISTENING TO TYNN (genie#1295 row B4, workspace-ux 0.4.0).
+ * THE LIVE BOARD, LISTENING TO TYNN (genie#1295 row B4; workspace-ux 0.15.0: slice.*, release.* and task.* events).
  *
  * One socket for the Tynn tabs that are open: Genie asks Tynn where to dial (`/api/v1/broadcasting-config`), dials, has
  * Tynn sign each open board's channel — the board's own, `private-project-board.{id}` (workspace-ux 0.5.0) — at the board door
@@ -91,8 +92,10 @@ describe('going live', () => {
         h.rings.length = 0;
 
         const s = h.sockets[0]!;
-        s.emit({ event: 'task.updated', channel: `private-project-board.${P1}`, data: JSON.stringify({ task: { id: 't1', story_id: 's1', status: 'done' } }) });
-        s.emit({ event: 'story.deleted', channel: `private-project-board.${P1}`, data: JSON.stringify({ story: { id: 's2', project_version_id: 'v1' } }) });
+        s.emit({ event: 'task.updated', channel: `private-project-board.${P1}`, data: JSON.stringify({ task: { id: 't1', slice_id: 's1', status: 'done' } }) });
+        s.emit({ event: 'slice.deleted', channel: `private-project-board.${P1}`, data: JSON.stringify({ slice: { id: 's2', release_id: 'r1' } }) });
+        // The old board's events are not the board's any more (workspace-ux 0.15.0).
+        s.emit({ event: 'story.updated', channel: `private-project-board.${P1}`, data: JSON.stringify({ story: { id: 's3', project_version_id: 'v1' } }) });
         s.emit({ event: 'issue.created', channel: `private-project-board.${P1}`, data: '{}' });
         s.emit({ event: 'task.updated', channel: `private-project-board.${P2}`, data: '{}' });
         s.emit({ event: 'comment.created', channel: `private-project-board.${P1}`, data: '{}' });
@@ -102,7 +105,7 @@ describe('going live', () => {
 
         expect(h.rings).toEqual([
             { projectId: P1, ring: { ids: ['t1', 's1'], catchUp: false } },
-            { projectId: P1, ring: { ids: ['s2', 'v1'], catchUp: false } },
+            { projectId: P1, ring: { ids: ['s2', 'r1'], catchUp: false } },
         ]);
     });
 
@@ -215,8 +218,7 @@ describe('dropping and coming back', () => {
 });
 
 describe('asking Tynn what changed (the pairing door, the workspace\'s own project)', () => {
-    const story = (id: string) => ({ id, story_number: 1, title: `Story ${id}`, status: 'backlog', order: 0, task_count: 0, tasks_done: 0, claimed_by: null, claimed_by_me: false, can_start: true, can_move_to_qa: false, version_active: true });
-    const answer = (rows: unknown[]) => ({ project_id: 'p1', level: 'stories', version_id: 'v1', story_id: null, cursor: 'c1', ids: ['s1'], rows, active_version: null, active_story: null, claims: null });
+    const answer = (slices: unknown[], ids: string[]) => changesJson(slices as CardJson[], ids, 'c1');
     function ports(answers: Array<{ status: number; body: unknown }>) {
         const calls: string[] = [];
         let i = 0;
@@ -232,23 +234,23 @@ describe('asking Tynn what changed (the pairing door, the workspace\'s own proje
         return { p, calls };
     }
 
-    it('asks the changes since the cursor for the scope, and answers them parsed', async () => {
-        const { p, calls } = ports([{ status: 200, body: answer([story('s1')]) }]);
-        const r = await readTynnBoardChanges(p, 'ws1', { version: 'v1' }, 'c0', ['s1']);
-        expect(calls).toEqual(['/api/v1/projects/p1/board/changes?version=v1&since=c0&ids%5B%5D=s1']);
+    it('asks GET /board/changes since the cursor for the board shown, and answers it parsed (board_changes.v1)', async () => {
+        const { p, calls } = ports([{ status: 200, body: answer([card('s1', 'running')], ['s1']) }]);
+        const r = await readTynnBoardChanges(p, 'ws1', { repo: 'repo1' }, 'c0', ['s1']);
+        expect(calls).toEqual(['/api/v1/projects/p1/board/changes?since=c0&repo=repo1']);
         expect(r.ok && r.changes.cursor).toBe('c1');
         expect(r.ok && r.changes.cards.map((c) => c.id)).toEqual(['s1']);
+        expect(r.ok && r.changes.ids).toEqual(['s1']);
     });
 
-    it('re-reads the open card\'s detail when that card changed, and only then', async () => {
-        const detail = { kind: 'story', id: 's1', story_number: 1, title: 'Story s1', status: 'backlog', description: 'd' };
-        const { p, calls } = ports([{ status: 200, body: answer([story('s1')]) }, { status: 200, body: detail }]);
-        const r = await readTynnBoardChanges(p, 'ws1', { version: 'v1', focus: 'story:s1' }, 'c0', []);
-        expect(calls.at(-1)).toBe('/api/v1/projects/p1/stories/s1');
+    it('re-reads the open card\'s Slice when that card changed, and only then', async () => {
+        const { p, calls } = ports([{ status: 200, body: answer([card('s1', 'running')], ['s1']) }, { status: 200, body: sliceJson('s1') }]);
+        const r = await readTynnBoardChanges(p, 'ws1', { focus: 'slice:s1' }, 'c0', []);
+        expect(calls.at(-1)).toBe('/api/v1/projects/p1/slices/s1');
         expect(r.ok && r.detail?.id).toBe('s1');
 
-        const quiet = ports([{ status: 200, body: answer([]) }]);
-        const q = await readTynnBoardChanges(quiet.p, 'ws1', { version: 'v1', focus: 'story:s1' }, 'c0', []);
+        const quiet = ports([{ status: 200, body: answer([], ['s1']) }]);
+        const q = await readTynnBoardChanges(quiet.p, 'ws1', { focus: 'slice:s1' }, 'c0', []);
         expect(quiet.calls).toHaveLength(1);
         expect(q.ok && q.detail).toBeUndefined();
     });

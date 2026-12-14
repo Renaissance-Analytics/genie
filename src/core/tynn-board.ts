@@ -1,50 +1,56 @@
 /**
- * THE TYNN TAB'S BOARD (genie#1295) — tynn.ai's board, natively in Genie.
+ * THE TYNN TAB'S BOARD: Tynn's PULL board, natively in Genie (genie#1295; PM GC-1, Tynn #1099).
  *
- * The owner, 2026-10-27: a Tynn workspace tab with "full parity" with tynn.ai's workspace, "the only difference being no
- * user menus or project picker menus", built NATIVE on Tynn's API ("the mcp is for agents, the api is for apps"). The
- * board is the first slice: versions → a version's stories → a story's tasks, tynn.ai's columns, each card's one-click
- * next step with tynn.ai's guards, drag gated by tynn.ai's transitions (Shift drops anywhere, as on tynn.ai), delete.
+ * Tynn's PM cutover replaced Stories and Versions with Slices and Releases, and the board with the pull board
+ * (workspace-ux 0.15.0): Slices by state in five columns (ready, running, awaiting review, blocked, accepted for
+ * acceptedDays), proposed collapsed apart, narrowed by a release and a lens, a WIP counter against the repository's limit,
+ * and Pull next. A card moves only by a Slice verb, never by a drop. The owner's ruling: the PM refactor REPLACES the old,
+ * so nothing of the old board (levels, drags, transitions, quick steps, legacy status) is kept here.
  *
- * EVERYTHING BELOW THAT DESCRIBES BEHAVIOUR IS DECLARED AGAINST contracts/workspace-ux.json, the workspace-UX contract
- * tynn.ai declares against too. test/workspace-ux-contract.test.ts fails when these declarations and the contract
- * disagree, and tynn.ai's own check fails when its routes, state machines or web board disagree with it — so a change on
- * either side that the other has not heard about is a red build, not a quiet drift. An action Genie does not offer yet
- * is named in BOARD_GAPS with the reason.
+ * EVERYTHING BELOW THAT DESCRIBES BEHAVIOUR IS DECLARED AGAINST contracts/workspace-ux.json, which tynn.ai declares
+ * against too: test/workspace-ux-contract-board.test.ts fails when these declarations and the contract disagree. An action
+ * Genie does not offer yet is named in BOARD_GAPS with the reason, and a state it does not draw in BOARD_STATE_GAPS.
  */
 
-import { releaseLookOf, type ReleaseLook } from './release-kind.js';
+import { RELEASE_COLOURS, RELEASE_KINDS, type ReleaseColour } from './release-kind.js';
 import type { TynnMismatchKind } from './tynn-api-version.js';
-import { LEGACY_STATUS_STATE, SLICE_STATE_LABEL, sliceStateLabel, sliceStateOf, type ShownSliceState } from './slice-state.js';
+import { SLICE_STATE_LABEL, sliceStateOf, type ShownSliceState, type SliceState } from './slice-state.js';
 
-export type BoardLevel = 'versions' | 'stories' | 'tasks';
-export type BoardKind = 'version' | 'story' | 'task';
-/** Where the tab is: a version's stories, a story's tasks, and (as tynn.ai's `?focus=`) the card whose detail is open. */
-export interface BoardScope { readonly version?: string; readonly story?: string; readonly focus?: string }
-export interface BoardIds { readonly versionId?: string; readonly storyId?: string; readonly taskId?: string }
+// ── Declared against the contract (workspace-ux 0.15.0, surfaces[board]) ───────────────────────────────────────────
 
-// ── Declared against the contract ───────────────────────────────────────────────────────────────────────────────────
+/** One repository's board. */
+export const BOARD_DATA_API = { method: 'GET', path: '/repos/{repositoryId}/board' } as const;
+/** The whole project's board (every repository's Slices on one board). */
+export const BOARD_DATA_ALL = { method: 'GET', path: '/board', query: { repo: 'all' } } as const;
+export const BOARD_QUERY = ['release', 'lens'] as const;
+export const BOARD_LENSES = ['mine', 'attention', 'blocked'] as const;
+export type BoardLens = (typeof BOARD_LENSES)[number];
+export const BOARD_COLUMNS = ['ready', 'running', 'awaiting_review', 'blocked', 'accepted'] as const;
+export type BoardColumnKey = (typeof BOARD_COLUMNS)[number];
+export const BOARD_COLLAPSED = ['proposed'] as const;
+export const BOARD_ACCEPTED_DAYS = 14;
+export const BOARD_ANSWER = ['schema', 'project_id', 'repository_id', 'cursor', 'columns', 'proposed', 'claims', 'repository', 'wip', 'next', 'pull_url'] as const;
+export const BOARD_SCHEMA = 'board.v1';
 
-export const BOARD_DATA_API = { method: 'GET', path: '/board' } as const;
-
-/** The board's levels and their columns, in tynn.ai's order. A status with no column (released, archived) is off the board. */
-export const BOARD_LEVELS = {
-    versions: { scope: 'none', columns: ['draft', 'accepted', 'active', 'review'] },
-    stories: { scope: 'version', columns: ['backlog', 'blocked', 'in_progress', 'qa', 'done'] },
-    tasks: { scope: 'story', columns: ['backlog', 'blocked', 'doing', 'qa', 'done'] },
-} as const satisfies Record<BoardLevel, { scope: string; columns: readonly string[] }>;
-
-/** What a card reads from Tynn's row (the rest of the row is ignored). */
+/** What the tab reads from Tynn's answer (the rest is ignored). */
 export const BOARD_FIELDS = {
-    version: ['id', 'number', 'title', 'status', 'release_kind', 'colour', 'story_count', 'stories_done', 'task_count', 'tasks_done'],
-    story: ['id', 'story_number', 'title', 'status', 'state', 'order', 'task_count', 'tasks_done', 'claimed_by', 'claimed_by_me', 'can_start', 'can_move_to_qa', 'version_active'],
-    task: ['id', 'task_number', 'title', 'status', 'order', 'story_id', 'claimed_by', 'claimed_by_me', 'can_start', 'version_active'],
-} as const satisfies Record<BoardKind, readonly string[]>;
+    repository: ['id', 'name', 'rules_url'],
+    column: ['key', 'label', 'count', 'counted', 'items'],
+    proposed: ['count', 'items'],
+    card: ['id', 'number', 'slug', 'title', 'state', 'state_label', 'kind', 'url', 'release', 'hotfix', 'holder', 'age_hours', 'attempts', 'evidence', 'blocked_reason', 'pr_url', 'accepted_at', 'updated_at'],
+    release: ['id', 'number', 'kind', 'colour'],
+    holder: ['type', 'id', 'name'],
+    evidence: ['pr', 'merged', 'gate', 'review'],
+    task: ['id', 'task_number', 'title', 'status', 'order'],
+} as const;
+
+/** The WIP keys read (the contract's `hotfix` is a rule about the counts: Tynn already leaves hotfix Slices out). */
+export const BOARD_WIP = ['count', 'limit', 'per_agent', 'counts'] as const;
 
 /**
- * Claims, as tynn.ai's board does them (row B3): the board answer's `claims` {mode, policy, can_assign}; a backlog card's
- * Start by claim mode (off or already mine: start; optional: choose Claim + Start or Start; required: claim, then start);
- * only the claimant releases (`claimed_by_me`); only a person who may manage the project assigns (`can_assign`).
+ * Claims: the answer's `claims` {mode, policy, can_assign}; a ready card's Run by claim mode (off or already mine: run;
+ * optional: Claim + Run or Run; required: claim, then run); only the claimant releases (`claimed_by_me`); only a person
+ * who may manage the project assigns (`can_assign`).
  */
 export const BOARD_CLAIMS = {
     field: 'claims',
@@ -58,177 +64,146 @@ export const BOARD_CLAIMS = {
 export type ClaimMode = (typeof BOARD_CLAIMS.modes)[number];
 export type StartPlan = (typeof BOARD_CLAIMS.start)[keyof typeof BOARD_CLAIMS.start];
 
-export const BOARD_DRAG = { versions: false, stories: true, tasks: true, override: 'shift' } as const;
-
-/** Where a dragged card may land, as Tynn's state machines allow it (and tynn.ai's board gates its drops). */
-export const BOARD_TRANSITIONS = {
-    story: {
-        backlog: ['in_progress', 'blocked'],
-        in_progress: ['qa', 'blocked', 'backlog'],
-        qa: ['done', 'in_progress', 'blocked', 'backlog'],
-        blocked: ['backlog', 'in_progress', 'qa', 'archived'],
-        done: ['archived', 'in_progress', 'backlog'],
-        archived: [],
-    },
-    task: {
-        backlog: ['doing', 'blocked'],
-        doing: ['qa', 'blocked', 'backlog'],
-        qa: ['done', 'doing', 'blocked', 'backlog'],
-        blocked: ['backlog', 'doing', 'qa', 'archived'],
-        done: ['archived', 'doing', 'backlog'],
-        archived: [],
-    },
-} as const satisfies Record<'story' | 'task', Record<string, readonly string[]>>;
-
-/** Each card's one-click next step by status, and the card field that must be true for it (tynn.ai's card buttons). */
-export const BOARD_QUICK_ACTIONS: Readonly<Record<BoardKind, Readonly<Record<string, { readonly verb: string; readonly guard?: string }>>>> = {
-    version: {
-        draft: { verb: 'accept' },
-        accepted: { verb: 'start' },
-        active: { verb: 'review' },
-        review: { verb: 'release' },
-        vip: { verb: 'release' },
-        rejected: { verb: 'restart' },
-    },
-    story: {
-        backlog: { verb: 'start', guard: 'can_start' },
-        in_progress: { verb: 'ready', guard: 'can_move_to_qa' },
-        qa: { verb: 'done' },
-        blocked: { verb: 'restart' },
-    },
-    task: {
-        backlog: { verb: 'start', guard: 'can_start' },
-        doing: { verb: 'ready', guard: 'version_active' },
-        qa: { verb: 'done', guard: 'version_active' },
-        blocked: { verb: 'restart' },
-    },
-};
-
-/** The actions the Tynn tab offers, and the call behind each — under `/api/v1/projects/{projectId}`. */
+/** The actions the board offers, and the call behind each, under `/api/v1/projects/{projectId}`. */
 export type BoardMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+const post = (path: string) => ({ method: 'POST' as const, path });
 export const BOARD_API: Readonly<Record<string, { readonly method: BoardMethod; readonly path: string }>> = {
-    'version.accept': { method: 'POST', path: '/versions/{versionId}/accept' },
-    'version.start': { method: 'POST', path: '/versions/{versionId}/start' },
-    'version.review': { method: 'POST', path: '/versions/{versionId}/review' },
-    'version.release': { method: 'POST', path: '/versions/{versionId}/release' },
-    'version.restart': { method: 'POST', path: '/versions/{versionId}/restart' },
-    'version.delete': { method: 'DELETE', path: '/versions/{versionId}' },
-    'story.start': { method: 'POST', path: '/stories/{storyId}/start' },
-    'story.ready': { method: 'POST', path: '/stories/{storyId}/ready' },
-    'story.done': { method: 'POST', path: '/stories/{storyId}/done' },
-    'story.restart': { method: 'POST', path: '/stories/{storyId}/restart' },
-    'story.block': { method: 'POST', path: '/stories/{storyId}/block' },
-    'story.move': { method: 'POST', path: '/stories/{storyId}/move' },
-    'story.delete': { method: 'DELETE', path: '/stories/{storyId}' },
-    'story.create': { method: 'POST', path: '/stories' },
-    'story.edit': { method: 'PATCH', path: '/stories/{storyId}' },
-    'story.detail': { method: 'GET', path: '/stories/{storyId}' },
-    'story.claim': { method: 'POST', path: '/stories/{storyId}/claim' },
-    'story.unclaim': { method: 'POST', path: '/stories/{storyId}/release' },
-    'story.assign': { method: 'POST', path: '/stories/{storyId}/assign' },
-    'task.start': { method: 'POST', path: '/tasks/{taskId}/start' },
-    'task.ready': { method: 'POST', path: '/tasks/{taskId}/ready' },
-    'task.done': { method: 'POST', path: '/tasks/{taskId}/done' },
-    'task.restart': { method: 'POST', path: '/tasks/{taskId}/restart' },
-    'task.block': { method: 'POST', path: '/tasks/{taskId}/block' },
-    'task.move': { method: 'POST', path: '/tasks/{taskId}/move' },
+    'slice.propose': post('/slices'),
+    'slice.ready': post('/slices/{sliceId}/ready'),
+    'slice.unready': post('/slices/{sliceId}/unready'),
+    'slice.run': post('/slices/{sliceId}/run'),
+    'slice.submit': post('/slices/{sliceId}/submit'),
+    'slice.block': post('/slices/{sliceId}/block'),
+    'slice.unblock': post('/slices/{sliceId}/unblock'),
+    'slice.abandon': post('/slices/{sliceId}/abandon'),
+    'slice.fail': post('/slices/{sliceId}/fail'),
+    'slice.cancel': post('/slices/{sliceId}/cancel'),
+    'slice.repropose': post('/slices/{sliceId}/repropose'),
+    'slice.claim': post('/slices/{sliceId}/claim'),
+    'slice.unclaim': post('/slices/{sliceId}/unclaim'),
+    'slice.assign': post('/slices/{sliceId}/assign'),
+    'slice.detail': { method: 'GET', path: '/slices/{sliceId}' },
+    'release.accept': post('/releases/{releaseId}/accept'),
+    'release.reject': post('/releases/{releaseId}/reject'),
+    'release.activate': post('/releases/{releaseId}/activate'),
+    'release.review': post('/releases/{releaseId}/review'),
+    'release.release': post('/releases/{releaseId}/release'),
+    'release.reopen': post('/releases/{releaseId}/reopen'),
+    'release.archive': post('/releases/{releaseId}/archive'),
+    'release.delete': { method: 'DELETE', path: '/releases/{releaseId}' },
+    'task.start': post('/tasks/{taskId}/start'),
+    'task.submit': post('/tasks/{taskId}/submit'),
+    'task.done': post('/tasks/{taskId}/done'),
+    'task.reopen': post('/tasks/{taskId}/reopen'),
+    'task.block': post('/tasks/{taskId}/block'),
+    'task.claim': post('/tasks/{taskId}/claim'),
+    'task.unclaim': post('/tasks/{taskId}/unclaim'),
+    'task.assign': post('/tasks/{taskId}/assign'),
     'task.delete': { method: 'DELETE', path: '/tasks/{taskId}' },
-    'task.create': { method: 'POST', path: '/tasks' },
-    'task.edit': { method: 'PATCH', path: '/tasks/{taskId}' },
-    'task.detail': { method: 'GET', path: '/tasks/{taskId}' },
-    'task.claim': { method: 'POST', path: '/tasks/{taskId}/claim' },
-    'task.unclaim': { method: 'POST', path: '/tasks/{taskId}/release' },
-    'task.assign': { method: 'POST', path: '/tasks/{taskId}/assign' },
     'board.claimants': { method: 'GET', path: '/claimants' },
 };
 
-/** What tynn.ai's board offers that this tab does not yet — each needs Tynn's JSON door first (.ai/plans/genie-2-tynn-tab-parity.md). */
-const NEEDS_VERSION_API = 'Tynn has no pairing-token API for creating or editing versions yet (genie-2-tynn-tab-parity.md, row B2: versions)';
+/** The contract's actions this board does not offer yet, and why. GC-2 (Tynn #1064) is the Slice panel. */
+const GC2 = 'GC-2 (Tynn #1064)';
 export const BOARD_GAPS: Readonly<Record<string, string>> = {
-    'version.create': NEEDS_VERSION_API,
-    'version.edit': NEEDS_VERSION_API,
-};
-
-/** Every state the tab draws (TynnBoardPanel), as the contract names them. */
-export const BOARD_STATES = ['loading', 'empty-column', 'drill-down', 'illegal-drop', 'override-armed', 'transition-refused', 'detail', 'create-in-backlog', 'claim-start', 'claimed', 'assign', 'live', 'reconnecting', 'not-linked', 'signed-out'] as const;
-
-// ── The view ────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-const KIND_OF: Record<BoardLevel, BoardKind> = { versions: 'version', stories: 'story', tasks: 'task' };
-
-/** Few words (the owner: reduce reading): a column is its status, as tynn.ai labels it. */
-export const COLUMN_LABEL: Readonly<Record<string, string>> = {
-    draft: 'Draft', accepted: 'Accepted', active: 'Active', review: 'Review',
-    backlog: 'Backlog', blocked: 'Blocked', in_progress: 'In progress', doing: 'Doing', qa: 'QA', done: 'Done',
+    'board.pull': 'Tynn gives the web\'s Pull next no API; the board\'s Pull next runs slice.run on the answer\'s `next` instead',
+    'slice.delete': 'Tynn\'s contract gives deleting a Slice no API (only a proposed Slice with no history may go); cancel instead',
+    'release.detail': 'Tynn\'s contract gives a release\'s page no API; the Releases page shows a release',
+    'slice.accept': `Accepting needs the Slice evidence panel (its acceptance checklist and what is missing): ${GC2}`,
+    'slice.reject': `Rejecting needs the Slice evidence panel (the changes requested): ${GC2}`,
+    'slice.edit': `Editing a Slice's own fields is the Slice panel's: ${GC2}`,
+    'slice.move': `Moving a Slice to another release (its release picker) is the Slice panel's: ${GC2}`,
+    'release.create': `Creating and editing a release (its form) waits for the Releases page's realignment: ${GC2}`,
+    'release.edit': `Creating and editing a release (its form) waits for the Releases page's realignment: ${GC2}`,
+    'task.create': `A Slice's tasks are in its slice.v1 body, edited in the Slice panel: ${GC2}`,
+    'task.edit': `A Slice's tasks are in its slice.v1 body, edited in the Slice panel: ${GC2}`,
+    'task.detail': `A Slice's tasks are in its slice.v1 body; a task's own detail is the Slice panel's: ${GC2}`,
+    'task.move': `A Slice's tasks are in its slice.v1 body, ordered in the Slice panel: ${GC2}`,
 };
 
 /**
- * A story is a Slice since Tynn PM-1 (Tynn #933, PM G-0): its column is still keyed by the legacy status the board
- * answer and the contract carry, and named for the Slice state that status stands for (spec §13.1). Tasks are not Slices.
+ * The verbs a card offers by its state: the edges of Tynn's own state machine (SliceWorkflow::VERBS on tynn.ai
+ * release/pm-cutover; `abandon` is its `release`, running → ready), less the ones that are gaps (accept, reject: GC-2).
+ * Claim, unclaim and assign are the holder's controls, not state edges. A state with no edge offers nothing.
  */
-export const STORY_COLUMN_LABEL: Readonly<Record<string, string>> = Object.fromEntries(
-    Object.entries(LEGACY_STATUS_STATE).map(([status, state]) => [status, SLICE_STATE_LABEL[state]]),
-);
-const columnLabel = (level: BoardLevel, status: string): string => (level === 'stories' ? STORY_COLUMN_LABEL[status] : undefined) ?? COLUMN_LABEL[status] ?? status;
+export const SLICE_VERBS: Readonly<Partial<Record<SliceState, readonly string[]>>> = {
+    proposed: ['ready', 'cancel'],
+    ready: ['run', 'unready', 'block', 'cancel'],
+    running: ['submit', 'abandon', 'fail', 'block', 'cancel'],
+    awaiting_review: ['block', 'cancel'],
+    blocked: ['unblock', 'cancel'],
+    accepted: [],
+};
+/** Verbs Tynn refuses without a `reason` (SliceWorkflow::NEEDS_REASON; reject is GC-2). */
+export const SLICE_VERB_NEEDS_REASON: readonly string[] = ['unready', 'fail', 'reject', 'block', 'cancel', 'repropose'];
 
-/** A step is an icon (named for a screen reader), as tynn.ai's card buttons are. */
-const STEP: Readonly<Record<string, { icon: string; label: string }>> = {
-    accept: { icon: 'check', label: 'Accept' },
-    start: { icon: 'play', label: 'Start' },
-    review: { icon: 'eye', label: 'Review' },
-    release: { icon: 'rocket', label: 'Release' },
-    restart: { icon: 'rotate-ccw', label: 'Restart' },
-    ready: { icon: 'shield-check', label: 'Ready for QA' },
-    done: { icon: 'circle-check', label: 'Done' },
-    block: { icon: 'ban', label: 'Block' },
+/** Every state the tab draws (TynnBoardPanel), as the contract names them. */
+export const BOARD_STATES = [
+    'loading', 'repo-picker', 'empty-column', 'proposed-collapsed', 'wip-counter', 'wip-at-limit', 'pull-next', 'refused',
+    'hotfix', 'lens', 'detail', 'read-only', 'claimed', 'assign', 'live', 'reconnecting', 'not-linked', 'signed-out',
+] as const;
+/** The contract's states the tab does not draw yet, and why. */
+export const BOARD_STATE_GAPS: Readonly<Record<string, string>> = {
+    'delete-proposed': `Tynn's contract gives deleting a Slice no API (slice.delete); the Delete is the Slice panel's: ${GC2}`,
 };
 
-/** A story's steps, named for the Slice verbs they now are (spec §7.2: start = run, ready = submit, done = accept); same calls. */
-const STORY_STEP: Readonly<Record<string, { icon: string; label: string }>> = {
-    start: { icon: 'play', label: 'Run' },
-    ready: { icon: 'shield-check', label: 'Submit for review' },
-    done: { icon: 'circle-check', label: 'Accept' },
-};
+/** The release kinds and colour tokens a card's release chip draws (release-kind.ts holds the contract's lists). */
+export const BOARD_RELEASE_KINDS = RELEASE_KINDS;
+export const BOARD_RELEASE_COLOURS = RELEASE_COLOURS;
 
-export interface BoardStep { readonly verb: string; readonly actionId: string; readonly disabled: boolean; readonly icon: string; readonly label: string }
+// ── The view ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Where the tab is: one repository (`repo`, or `all` for the project's), narrowed by a release and a lens; the open card. */
+export interface BoardScope { readonly repo?: string; readonly release?: string; readonly lens?: BoardLens; readonly focus?: string }
+export interface BoardIds { readonly sliceId?: string; readonly releaseId?: string; readonly taskId?: string }
+
+export interface BoardStep { readonly verb: string; readonly actionId: string; readonly label: string; readonly icon: string; readonly needsReason: boolean }
+export interface BoardClaim { readonly type: 'user' | 'agent'; readonly id: string; readonly name: string; readonly initials: string; readonly mine: boolean }
+export interface BoardRelease { readonly id: string; readonly number: string; readonly kind: (typeof RELEASE_KINDS)[number]; readonly colour: ReleaseColour | null }
+export interface BoardEvidence { readonly pr: string | null; readonly merged: boolean; readonly gate: boolean; readonly review: boolean }
 export interface BoardCard {
     readonly id: string;
-    readonly kind: BoardKind;
-    /** `0.4` for a version, `#7` for a story or task. */
+    /** `#12`. */
     readonly number: string | null;
     readonly title: string;
-    readonly status: string;
-    /** A story's Slice state: Tynn's `state` (unknown when it is not one Genie knows), or an older Tynn's status mapped (sliceStateOf); null for versions and tasks. */
-    readonly state: ShownSliceState | null;
-    /** A version's kind and colour token (workspace-ux 0.13.0); null for stories and tasks, and from a Tynn that sends none. */
-    readonly release: ReleaseLook | null;
-    readonly order: number;
-    /** `3/5` — done of total, under a version's or story's card. */
-    readonly progress: string | null;
-    readonly claimedBy: string | null;
-    /** Who holds the card, as its badge draws them; `mine` when it is this person (who may release it). */
-    readonly claim: BoardClaim | null;
-    readonly quick: BoardStep | null;
-    /** Where opening the card goes: a version's stories, a story's tasks; a task opens nothing. */
-    readonly drill: BoardScope | null;
+    readonly state: ShownSliceState;
+    /** Tynn's own word for the state (SliceState::label()). */
+    readonly stateLabel: string;
+    readonly url: string | null;
+    readonly release: BoardRelease | null;
+    readonly hotfix: boolean;
+    readonly holder: BoardClaim | null;
+    /** Hours since it started running; null for work that never ran. */
+    readonly ageHours: number | null;
+    readonly attempts: number;
+    readonly evidence: BoardEvidence;
+    readonly blockedReason: string | null;
+    readonly prUrl: string | null;
+    readonly updatedAt: string | null;
+    /** The verbs its state has an edge for; none on a read-only board. */
+    readonly verbs: readonly BoardStep[];
 }
-export interface BoardClaim { readonly type: 'user' | 'agent'; readonly id: string; readonly name: string; readonly initials: string; readonly mine: boolean }
-/** The project's claim settings for this person; null from a Tynn that does not send them (Start is then plain). */
+/** The project's claim settings for this person; null from an answer without them (Run is then plain). */
 export interface BoardClaims { readonly mode: ClaimMode; readonly policy: string; readonly canAssign: boolean }
-export interface BoardColumnView { readonly status: string; readonly label: string; readonly cards: readonly BoardCard[] }
+export interface BoardColumnView { readonly key: BoardColumnKey; readonly label: string; readonly count: number; readonly counted: boolean; readonly cards: readonly BoardCard[] }
+export interface BoardWip { readonly count: number; readonly limit: number | null; readonly perAgent: number | null; readonly counts: readonly string[] }
 export interface BoardView {
-    readonly level: BoardLevel;
-    readonly versionId: string | null;
-    readonly storyId: string | null;
-    /** One level up (the versions board is `{}`); null on the versions board itself. */
-    readonly up: BoardScope | null;
-    readonly crumbs: ReadonlyArray<{ readonly label: string; readonly scope: BoardScope }>;
+    readonly projectId: string | null;
+    /** The repository this board is; null on the whole project's. */
+    readonly repositoryId: string | null;
+    readonly repository: { readonly id: string; readonly name: string; readonly rulesUrl: string | null } | null;
     readonly columns: readonly BoardColumnView[];
-    readonly draggable: boolean;
+    readonly proposed: { readonly count: number; readonly cards: readonly BoardCard[] };
     readonly claims: BoardClaims | null;
-    /** Every card at the level, in Tynn's order, including those no column shows (a released version). */
-    readonly cards: readonly BoardCard[];
-    /** Where the live board's first "what changed since" starts (row B4); null from a Tynn that does not send one. */
+    readonly wip: BoardWip | null;
+    /** The oldest ready Slice the person may pull (one repository's board only), or null. */
+    readonly next: BoardCard | null;
+    readonly pullUrl: string | null;
+    /** A person who may read but not write: no verbs, no Pull next, no New. */
+    readonly readOnly: boolean;
+    /** The board is narrowed (a release or a lens): its counts are Tynn's, not recounted from the cards shown. */
+    readonly narrowed: boolean;
+    /** Where the live board's first "what changed since" starts. */
     readonly cursor: string | null;
 }
 
@@ -241,18 +216,14 @@ export type TynnBoardState =
         readonly state: 'ready';
         readonly view: BoardView;
         readonly refused?: string | null;
-        /** The open card's detail (the scope's focus), or null with why when Tynn would not show it. */
+        /** The open card's Slice (the scope's focus), or null with why when Tynn would not show it. */
         readonly detail?: BoardDetail | null;
         readonly detailRefused?: string | null;
-        /** The create or edit in flight, or how the last one ended. */
+        /** The action in flight, or how the last one ended. */
         readonly op?: BoardOp | null;
     };
 
-/** One action on the board: the contract's id, the item's ids, and — for a drag — the column, the place and Shift. */
-/**
- * One action on the board: the contract's id, the item's ids, and its body: for a drag the column, the place and Shift;
- * for a create the title and description (the parent is in `ids`); for an edit the fields that change.
- */
+/** One action on the board: the contract's id, the item's ids, and its body (a propose's fields, a verb's reason, an assignee). */
 export interface BoardActionInput { readonly action: string; readonly ids: BoardIds; readonly body?: Readonly<Record<string, unknown>> }
 export type BoardRefusal =
     | { ok: false; state: 'not-linked' | 'signed-out' | 'transition-refused' | 'error'; reason: string }
@@ -263,9 +234,9 @@ export interface TynnBoardHost {
     read(workspaceId: string, scope: BoardScope): Promise<{ ok: true; view: BoardView; detail?: BoardDetail | null; detailRefused?: string | null } | BoardRefusal>;
     /** One action; `board.claimants` answers the project's eligible claimants. */
     act(workspaceId: string, input: BoardActionInput): Promise<{ ok: true; claimants?: readonly Claimant[] } | BoardRefusal>;
-    /** Row B4: what changed at a scope since a cursor (and the open card's detail, when that card changed). */
+    /** What changed on the board since a cursor (and the open card's Slice, when that card changed). */
     changes?(workspaceId: string, scope: BoardScope, cursor: string, ids: readonly string[]): Promise<{ ok: true; changes: BoardChanges; detail?: BoardDetail | null } | BoardRefusal>;
-    /** Row B4: follow the workspace's board — its live state and its rings — until the answer is called. */
+    /** Follow the workspace's board — its live state and its rings — until the answer is called. */
     watch?(workspaceId: string, listener: (signal: BoardLiveSignal) => void): () => void;
 }
 
@@ -274,86 +245,130 @@ const isRow = (v: unknown): v is Row => typeof v === 'object' && v !== null && !
 const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : typeof v === 'number' ? String(v) : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
-function quickStep(kind: BoardKind, status: string, row: Row): BoardStep | null {
-    const step = BOARD_QUICK_ACTIONS[kind][status];
-    if (!step) return null;
-    const look = (kind === 'story' ? STORY_STEP[step.verb] : undefined) ?? STEP[step.verb] ?? { icon: 'arrow-right', label: step.verb };
-    return { verb: step.verb, actionId: `${kind}.${step.verb}`, disabled: step.guard !== undefined && row[step.guard] !== true, icon: look.icon, label: look.label };
+/** A verb's button: few words, an icon each (the owner: icons over words, named for a screen reader). */
+const STEP: Readonly<Record<string, { icon: string; label: string }>> = {
+    ready: { icon: 'check', label: 'Ready' },
+    unready: { icon: 'arrow-left', label: 'Back to proposed' },
+    run: { icon: 'play', label: 'Run' },
+    submit: { icon: 'arrow-up-to-line', label: 'Submit for review' },
+    abandon: { icon: 'rotate-ccw', label: 'Abandon' },
+    fail: { icon: 'circle-x', label: 'Fail' },
+    block: { icon: 'ban', label: 'Block' },
+    unblock: { icon: 'circle-play', label: 'Unblock' },
+    cancel: { icon: 'archive-x', label: 'Cancel' },
+    repropose: { icon: 'corner-left-up', label: 'Propose again' },
+};
+
+function stepsFor(state: ShownSliceState, readOnly: boolean): BoardStep[] {
+    if (readOnly || state === 'unknown') return [];
+    return (SLICE_VERBS[state] ?? []).map((verb) => {
+        const look = STEP[verb] ?? { icon: 'arrow-right', label: verb };
+        return { verb, actionId: `slice.${verb}`, label: look.label, icon: look.icon, needsReason: SLICE_VERB_NEEDS_REASON.includes(verb) };
+    });
 }
 
-function card(kind: BoardKind, row: Row): BoardCard | null {
+function releaseOf(raw: unknown): BoardRelease | null {
+    if (!isRow(raw)) return null;
+    const id = str(raw.id);
+    const kind = RELEASE_KINDS.find((k) => k === raw.kind);
+    if (id === null || kind === undefined) return null;
+    return { id, number: str(raw.number) ?? '', kind, colour: RELEASE_COLOURS.find((c) => c === raw.colour) ?? null };
+}
+
+function holderOf(raw: unknown, mine: boolean): BoardClaim | null {
+    if (!isRow(raw)) return null;
+    const type = raw.type === 'agent' ? 'agent' : raw.type === 'user' ? 'user' : null;
+    const id = str(raw.id);
+    if (type === null || id === null) return null;
+    const name = str(raw.name) ?? (type === 'agent' ? 'An agent' : 'Someone');
+    return { type, id, name, initials: initialsOf(name), mine };
+}
+
+function evidenceOf(raw: unknown): BoardEvidence {
+    const e = isRow(raw) ? raw : {};
+    return { pr: str(e.pr), merged: e.merged === true, gate: e.gate === true, review: e.review === true };
+}
+
+function card(row: Row, readOnly: boolean): BoardCard | null {
     const id = str(row.id);
-    const status = str(row.status);
-    if (id === null || status === null) return null;
-    const n = kind === 'version' ? str(row.number) : str(kind === 'story' ? row.story_number : row.task_number);
-    const [done, total]: [number | null, number | null] = kind === 'version' ? [num(row.stories_done), num(row.story_count)] : kind === 'story' ? [num(row.tasks_done), num(row.task_count)] : [null, null];
-    const claimRow = isRow(row.claimed_by) ? row.claimed_by : null;
-    const claim = claimRow ? str(claimRow.name) : null;
-    const claimType = claimRow?.type === 'agent' ? 'agent' : claimRow?.type === 'user' ? 'user' : null;
-    const claimId = claimRow ? str(claimRow.id) : null;
+    if (id === null) return null;
+    const state = sliceStateOf(row);
+    const n = str(row.number);
     return {
         id,
-        kind,
-        number: n === null ? null : kind === 'version' ? n : `#${n}`,
+        number: n === null ? null : `#${n}`,
         title: str(row.title) ?? '',
-        status,
-        state: kind === 'story' ? sliceStateOf(row) : null,
-        release: kind === 'version' ? releaseLookOf(row) : null,
-        order: num(row.order) ?? 0,
-        progress: total !== null && total > 0 ? `${done ?? 0}/${total}` : null,
-        claimedBy: claim,
-        claim: claim !== null && claimType !== null && claimId !== null
-            ? { type: claimType, id: claimId, name: claim, initials: initialsOf(claim), mine: row.claimed_by_me === true }
-            : null,
-        quick: quickStep(kind, status, row),
-        drill: kind === 'version' ? { version: id } : kind === 'story' ? { story: id } : null,
+        state,
+        stateLabel: str(row.state_label) ?? (state === 'unknown' ? 'Unknown' : SLICE_STATE_LABEL[state]),
+        url: str(row.url),
+        release: releaseOf(row.release),
+        hotfix: row.hotfix === true,
+        holder: holderOf(row.holder, row[BOARD_CLAIMS.release] === true),
+        ageHours: num(row.age_hours),
+        attempts: num(row.attempts) ?? 0,
+        evidence: evidenceOf(row.evidence),
+        blockedReason: str(row.blocked_reason),
+        prUrl: str(row.pr_url),
+        updatedAt: str(row.updated_at),
+        verbs: stepsFor(state, readOnly),
     };
 }
 
-/** Tynn's board answer (GET /board) as the tab draws it; null when it is not a board — never an empty one. */
-export function parseBoard(json: unknown): BoardView | null {
-    if (!isRow(json)) return null;
-    const level = json.level;
-    if (level !== 'versions' && level !== 'stories' && level !== 'tasks') return null;
-    const rows = json[level];
-    if (!Array.isArray(rows)) return null;
-    const kind = KIND_OF[level];
-    const cards = rows.filter(isRow).map((r) => card(kind, r)).filter((c): c is BoardCard => c !== null);
-    const columns = columnsOf(level, cards);
+const cardsOf = (rows: unknown, readOnly: boolean): BoardCard[] =>
+    (Array.isArray(rows) ? rows : []).filter(isRow).map((r) => card(r, readOnly)).filter((c): c is BoardCard => c !== null);
 
-    const activeVersion = isRow(json.active_version) ? json.active_version : null;
-    const activeStory = isRow(json.active_story) ? json.active_story : null;
-    const versionId = str(json.version_id) ?? (activeVersion ? str(activeVersion.id) : null);
-    const storyId = str(json.story_id) ?? (activeStory ? str(activeStory.id) : null);
-    const storyVersion = activeStory ? str(activeStory.version_id) : null;
-
-    const upVersion = versionId ?? storyVersion;
-    const up: BoardScope | null = level === 'versions' ? null : level === 'stories' ? {} : upVersion !== null ? { version: upVersion } : {};
+function wipOf(raw: unknown): BoardWip | null {
+    if (!isRow(raw)) return null;
     return {
-        level, versionId, storyId, up, crumbs: crumbsOf(level, activeVersion, activeStory, storyId), columns,
-        draggable: BOARD_DRAG[level], claims: parseClaims(json[BOARD_CLAIMS.field]), cards, cursor: str(json.cursor),
+        count: num(raw.count) ?? 0,
+        limit: num(raw.limit),
+        perAgent: num(raw.per_agent),
+        counts: Array.isArray(raw.counts) ? raw.counts.filter((s): s is string => typeof s === 'string') : [],
     };
 }
 
-function columnsOf(level: BoardLevel, cards: readonly BoardCard[]): BoardColumnView[] {
-    return BOARD_LEVELS[level].columns.map((status) => ({
-        status,
-        label: columnLabel(level, status),
-        cards: cards.filter((c) => c.status === status).sort((a, b) => a.order - b.order),
-    }));
+/**
+ * Tynn's board answer (board.v1) as the tab draws it; null when it is not one — never an empty board. Each card stays in
+ * the column Tynn dealt it to. `scope` says whether the board is narrowed (a release or a lens).
+ */
+export function parseBoard(json: unknown, scope: BoardScope = {}): BoardView | null {
+    if (!isRow(json) || json.schema !== BOARD_SCHEMA || !Array.isArray(json.columns)) return null;
+    const repositoryRow = isRow(json.repository) ? json.repository : null;
+    const repositoryId = str(json.repository_id);
+    const pullUrl = str(json.pull_url);
+    // Tynn's read-only board (PullBoard::readOnly): one repository's, with no pull door. The whole project's never has one.
+    const readOnly = repositoryId !== null && pullUrl === null;
+    const given = new Map(json.columns.filter(isRow).map((c) => [c.key, c]));
+    const columns = BOARD_COLUMNS.map((key): BoardColumnView => {
+        const c = given.get(key);
+        const cards = cardsOf(c?.items, readOnly);
+        return { key, label: str(c?.label) ?? SLICE_STATE_LABEL[key], count: num(c?.count) ?? cards.length, counted: c?.counted === true, cards };
+    });
+    const proposedRow = isRow(json.proposed) ? json.proposed : {};
+    const proposedCards = cardsOf(proposedRow.items, readOnly);
+    const nextRow = isRow(json.next) ? card(json.next, readOnly) : null;
+    return {
+        projectId: str(json.project_id),
+        repositoryId,
+        repository: repositoryRow && str(repositoryRow.id) !== null
+            ? { id: str(repositoryRow.id)!, name: str(repositoryRow.name) ?? str(repositoryRow.id)!, rulesUrl: str(repositoryRow.rules_url) }
+            : null,
+        columns,
+        proposed: { count: num(proposedRow.count) ?? proposedCards.length, cards: proposedCards },
+        claims: parseClaims(json[BOARD_CLAIMS.field]),
+        wip: wipOf(json.wip),
+        next: readOnly ? null : nextRow,
+        pullUrl,
+        readOnly,
+        narrowed: scope.release !== undefined || scope.lens !== undefined,
+        cursor: str(json.cursor),
+    };
 }
 
-function crumbsOf(level: BoardLevel, activeVersion: Row | null, activeStory: Row | null, storyId: string | null): Array<{ label: string; scope: BoardScope }> {
-    const crumbs: Array<{ label: string; scope: BoardScope }> = [];
-    if (level !== 'versions' && activeVersion) {
-        const id = str(activeVersion.id);
-        if (id !== null) crumbs.push({ label: str(activeVersion.number) ?? str(activeVersion.title) ?? id, scope: { version: id } });
-    }
-    if (level === 'tasks' && activeStory && storyId !== null) {
-        const n = str(activeStory.story_number);
-        crumbs.push({ label: [n !== null ? `#${n}` : null, str(activeStory.title)].filter(Boolean).join(' '), scope: { story: storyId } });
-    }
-    return crumbs;
+/** The WIP counter against the limit: under it, at it, over it; null when the repository sets none. */
+export function wipLevel(wip: BoardWip | null): 'under' | 'at' | 'over' | null {
+    if (wip === null || wip.limit === null) return null;
+    return wip.count > wip.limit ? 'over' : wip.count === wip.limit ? 'at' : 'under';
 }
 
 export function parseClaims(raw: unknown): BoardClaims | null {
@@ -372,9 +387,10 @@ export function initialsOf(name: string): string {
     return (first + last).toUpperCase();
 }
 
-/** How a backlog card's Start runs under the project's claim mode, as tynn.ai's Claim.jsx decides it. */
-export function startPlan(card: Pick<BoardCard, 'claim'>, claims: BoardClaims | null): StartPlan {
-    if (claims === null || card.claim?.mine === true) return BOARD_CLAIMS.start.mine;
+/** How a ready card's Run (or a task's Start) goes under the project's claim mode, as tynn.ai's Claim.jsx decides it. */
+export function startPlan(item: { readonly holder?: BoardClaim | null; readonly claim?: { readonly mine: boolean } | null }, claims: BoardClaims | null): StartPlan {
+    const mine = item.holder?.mine === true || item.claim?.mine === true;
+    if (claims === null || mine) return BOARD_CLAIMS.start.mine;
     return BOARD_CLAIMS.start[claims.mode];
 }
 
@@ -396,20 +412,47 @@ export function assignBody(raw: unknown): { assignee_type: 'user' | 'agent'; ass
     return (raw.type === 'user' || raw.type === 'agent') && id !== null ? { assignee_type: raw.type, assignee_id: id } : null;
 }
 
-/** May a card dragged from `from` land in `to`? Its own column (a reorder) always; Shift anywhere; versions never drag. */
-export function canDrop(level: BoardLevel, from: string, to: string, override: boolean): boolean {
-    if (!BOARD_DRAG[level]) return false;
-    if (from === to || override) return true;
-    const graph: Readonly<Record<string, readonly string[]>> = level === 'stories' ? BOARD_TRANSITIONS.story : BOARD_TRANSITIONS.task;
-    return (graph[from] ?? []).includes(to);
+/**
+ * What a propose sends (POST /slices, SliceDoor's propose arguments): a title, a description when given, and a release —
+ * the one named, else the one the board is narrowed to. Never a state: a Slice starts proposed. Null without a title.
+ */
+export function proposeBody(raw: unknown, scope: BoardScope): Record<string, string> | null {
+    const b = isRow(raw) ? raw : {};
+    const title = typeof b.title === 'string' ? b.title.trim() : '';
+    if (title === '') return null;
+    const out: Record<string, string> = { title };
+    const description = typeof b.description === 'string' ? b.description.trim() : '';
+    if (description !== '') out.description = description;
+    const release = str(b.release_id) ?? scope.release ?? null;
+    if (release !== null) out.release_id = release;
+    return out;
+}
+
+/** What a verb sends: its reason when Tynn wants one (null without it: nothing is sent); otherwise nothing. */
+export function verbBody(verb: string, raw: unknown): Record<string, string> | null {
+    if (!SLICE_VERB_NEEDS_REASON.includes(verb)) return {};
+    const reason = isRow(raw) && typeof raw.reason === 'string' ? raw.reason.trim() : '';
+    return reason === '' ? null : { reason };
 }
 
 const base = (projectId: string) => `/api/v1/projects/${encodeURIComponent(projectId)}`;
+const isLens = (v: unknown): v is BoardLens => typeof v === 'string' && (BOARD_LENSES as readonly string[]).includes(v);
+const oneRepo = (scope: BoardScope): string | null => (typeof scope.repo === 'string' && scope.repo !== '' && scope.repo !== 'all' ? scope.repo : null);
 
-/** GET the board for a scope — always under the workspace's own project. */
+function narrowing(scope: BoardScope, q: URLSearchParams): void {
+    if (typeof scope.release === 'string' && scope.release !== '') q.append('release', scope.release);
+    if (isLens(scope.lens)) q.append('lens', scope.lens);
+}
+
+/** GET the board: one repository's, or the whole project's (`?repo=all`), narrowed — always the workspace's own project. */
 export function boardQueryPath(projectId: string, scope: BoardScope): string {
-    const q = scope.story !== undefined ? `?story=${encodeURIComponent(scope.story)}` : scope.version !== undefined ? `?version=${encodeURIComponent(scope.version)}` : '';
-    return `${base(projectId)}${BOARD_DATA_API.path}${q}`;
+    const repo = oneRepo(scope);
+    const q = new URLSearchParams();
+    if (repo === null) q.append('repo', BOARD_DATA_ALL.query.repo);
+    narrowing(scope, q);
+    const path = repo === null ? BOARD_DATA_ALL.path : BOARD_DATA_API.path.replace('{repositoryId}', encodeURIComponent(repo));
+    const query = q.toString();
+    return `${base(projectId)}${path}${query === '' ? '' : `?${query}`}`;
 }
 
 /** The call behind an offered action, its ids encoded; null for an action not offered or an id it needs and lacks. */
@@ -417,7 +460,7 @@ export function boardActionRequest(projectId: string, action: string, ids: Board
     const api = BOARD_API[action];
     if (!api) return null;
     let missing = false;
-    const path = api.path.replace(/\{(versionId|storyId|taskId)\}/g, (_m, key: keyof BoardIds) => {
+    const path = api.path.replace(/\{(sliceId|releaseId|taskId)\}/g, (_m, key: keyof BoardIds) => {
         const value = ids[key];
         if (typeof value !== 'string' || value === '') { missing = true; return ''; }
         return encodeURIComponent(value);
@@ -425,197 +468,62 @@ export function boardActionRequest(projectId: string, action: string, ids: Board
     return missing ? null : { method: api.method, path: `${base(projectId)}${path}` };
 }
 
-/** The ids an action on a card needs, from the card itself. */
-export function idsOf(c: Pick<BoardCard, 'id' | 'kind'>): BoardIds {
-    return c.kind === 'version' ? { versionId: c.id } : c.kind === 'story' ? { storyId: c.id } : { taskId: c.id };
+/** The ids an action on a card needs. */
+export function idsOf(c: Pick<BoardCard, 'id'>): BoardIds {
+    return { sliceId: c.id };
 }
 
-// ── Row B2: create, edit and the detail flyout (workspace-ux 0.2.0) ──────────────────────────────────────────────────
+// ── A card's detail: its Slice (slice.v1), minimal until the Slice panel (GC-2) ───────────────────────────────────
 
-/** The kind a "New …" in the start column makes at a level; null where Tynn has no API for it yet (versions). */
-export function newItemKind(level: BoardLevel): 'story' | 'task' | null {
-    return level === 'stories' ? 'story' : level === 'tasks' ? 'task' : null;
-}
-
-/** A card's detail as the flyout draws it: Tynn's FocusPayloadService answer, trimmed to what is shown and edited. */
 export interface BoardDetail {
-    readonly kind: 'story' | 'task';
     readonly id: string;
     readonly number: string | null;
     readonly title: string;
     readonly description: string;
-    readonly status: string;
-    /** A story's Slice state (sliceStateOf); null for a task. */
-    readonly state: ShownSliceState | null;
-    /** What the flyout calls its status: a story's Slice state label, a task's status label. */
-    readonly statusLabel: string;
-    /** A story's acceptance criteria. */
+    readonly state: ShownSliceState;
+    readonly stateLabel: string;
     readonly acceptanceCriteria: readonly string[];
-    /** A story's tasks. */
     readonly tasks: ReadonlyArray<{ readonly id: string; readonly number: string | null; readonly title: string; readonly status: string }>;
-    readonly features: readonly string[];
-    /** A task's verification steps and code area. */
-    readonly verificationSteps: readonly string[];
-    readonly codeArea: string | null;
-    /** A story's version, a task's story. */
-    readonly parent: { readonly id: string; readonly label: string } | null;
-    /** A story's tags, persona, outcome metric, risk, effort points and definition of done (tynn.ai's flyout). */
-    readonly tags: readonly string[];
-    readonly persona: string | null;
-    readonly outcomeMetric: string | null;
-    readonly riskLevel: RiskLevel | null;
-    readonly effortPoints: number | null;
-    readonly dodReference: string | null;
-    /** A task's environment; null when Tynn's detail did not carry it, so it is neither shown as empty nor sent back. */
-    readonly envRequirements: readonly string[] | null;
-    readonly blockingOn: readonly string[];
-    readonly produces: readonly string[];
+    /** Run attempts. */
+    readonly attempts: number;
 }
-
-export const RISK_LEVELS = ['low', 'medium', 'high'] as const;
-export type RiskLevel = (typeof RISK_LEVELS)[number];
-const riskOf = (v: unknown): RiskLevel | null => (typeof v === 'string' && (RISK_LEVELS as readonly string[]).includes(v) ? (v as RiskLevel) : null);
-const effortOf = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null);
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 const hash = (n: string | null) => (n === null ? null : `#${n}`);
 
-/** Tynn's detail answer (GET /stories/{id}, /tasks/{id}) as the flyout draws it; null when it is not a story or task. */
+/** Tynn's Slice answer (slice.v1, also a verb's 200) as the detail draws it; null when it is not one. */
 export function parseDetail(json: unknown): BoardDetail | null {
-    if (!isRow(json)) return null;
-    const kind = json.kind;
-    if (kind !== 'story' && kind !== 'task') return null;
-    const id = str(json.id);
-    const status = str(json.status);
-    if (id === null || status === null) return null;
-    const parentRow = kind === 'story' ? json.version : json.story;
-    let parent: BoardDetail['parent'] = null;
-    if (isRow(parentRow) && str(parentRow.id) !== null) {
-        const n = str(parentRow.number);
-        const label = kind === 'story' ? (n ?? str(parentRow.title) ?? '') : [hash(n), str(parentRow.title)].filter(Boolean).join(' ');
-        parent = { id: str(parentRow.id)!, label };
-    }
-    const state = kind === 'story' ? sliceStateOf(json) : null;
+    if (!isRow(json) || json.schema !== 'slice.v1' || !isRow(json.slice)) return null;
+    const s = json.slice;
+    const id = str(s.id);
+    if (id === null) return null;
+    const state = sliceStateOf(s);
     return {
-        kind,
         id,
-        number: hash(str(json.number)),
-        title: str(json.title) ?? '',
-        description: typeof json.description === 'string' ? json.description : '',
-        status,
+        number: hash(str(s.number)),
+        title: str(s.title) ?? '',
+        description: typeof s.description === 'string' ? s.description : '',
         state,
-        statusLabel: state !== null ? sliceStateLabel(state) : (COLUMN_LABEL[status] ?? status),
-        acceptanceCriteria: strings(json.acceptance_criteria),
-        tasks: Array.isArray(json.tasks)
-            ? json.tasks.filter(isRow).flatMap((t) => {
+        stateLabel: str(s.state_label) ?? (state === 'unknown' ? 'Unknown' : SLICE_STATE_LABEL[state]),
+        acceptanceCriteria: strings(s.acceptance_criteria),
+        tasks: Array.isArray(s.tasks)
+            ? s.tasks.filter(isRow).flatMap((t) => {
                 const tid = str(t.id);
-                return tid === null ? [] : [{ id: tid, number: hash(str(t.number)), title: str(t.title) ?? '', status: str(t.status) ?? '' }];
+                return tid === null ? [] : [{ id: tid, number: hash(str(t.task_number)), title: str(t.title) ?? '', status: str(t.status) ?? '' }];
             })
             : [],
-        features: Array.isArray(json.features) ? json.features.flatMap((f) => (isRow(f) ? [str(f.title)] : [str(f)])).filter((f): f is string => f !== null) : [],
-        verificationSteps: strings(json.verification_steps),
-        codeArea: str(json.code_area),
-        parent,
-        tags: strings(json.tags),
-        persona: str(json.persona),
-        outcomeMetric: str(json.outcome_metric),
-        riskLevel: riskOf(json.risk_level),
-        effortPoints: effortOf(json.effort_points),
-        dodReference: str(json.dod_reference),
-        envRequirements: Array.isArray(json.env_requirements) ? strings(json.env_requirements) : null,
-        blockingOn: strings(json.blocking_on),
-        produces: strings(json.produces),
+        attempts: Array.isArray(s.runs) ? s.runs.length : 0,
     };
 }
 
-/** The detail call for a focus (`story:<id>` or `task:<id>`, as tynn.ai's `?focus=`); null for anything else. */
+/** The detail call for a focus (`slice:<id>`); null for anything else. */
 export function boardDetailRequest(projectId: string, focus: string | undefined): { method: BoardMethod; path: string } | null {
-    const m = typeof focus === 'string' ? /^(story|task):(.+)$/.exec(focus) : null;
-    const id = m?.[2];
-    if (!m || id === undefined) return null;
-    return m[1] === 'story' ? boardActionRequest(projectId, 'story.detail', { storyId: id }) : boardActionRequest(projectId, 'task.detail', { taskId: id });
+    const m = typeof focus === 'string' ? /^slice:(.+)$/.exec(focus) : null;
+    const id = m?.[1];
+    return id === undefined ? null : boardActionRequest(projectId, 'slice.detail', { sliceId: id });
 }
 
-const lines = (v: unknown): string[] | null => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter((x) => x !== '') : null);
-
-/**
- * What a create sends: the parent (from the card's scope), a title and a description, both required by Tynn. Never a
- * status: a new item starts in backlog (tynn.ai#365). Null when something required is missing.
- */
-export function createBody(kind: 'story' | 'task', ids: BoardIds, raw: unknown): Record<string, string> | null {
-    const b = isRow(raw) ? raw : {};
-    const parent = kind === 'story' ? ids.versionId : ids.storyId;
-    const title = typeof b.title === 'string' ? b.title.trim() : '';
-    const description = typeof b.description === 'string' ? b.description.trim() : '';
-    if (typeof parent !== 'string' || parent === '' || title === '' || description === '') return null;
-    return { [kind === 'story' ? 'version_id' : 'story_id']: parent, title, description };
-}
-
-/** A free-text field: trimmed; empty clears it (null); anything else is not sent (undefined). */
-const text = (v: unknown): string | null | undefined => (typeof v === 'string' ? (v.trim() === '' ? null : v.trim()) : v === null ? null : undefined);
-
-/**
- * What an edit sends: only the fields tynn.ai's flyout edits. A story: title, description, acceptance criteria, tags,
- * persona, outcome metric, risk, effort points, definition of done. A task: title, description, verification steps, code
- * area, environment, blocking-on, produces. Never a status: that moves through the workflow. A risk or an effort Tynn
- * would refuse is not sent; an empty one clears. Null when there is nothing to change or the title would be empty.
- */
-export function editBody(kind: 'story' | 'task', raw: unknown): Record<string, unknown> | null {
-    const b = isRow(raw) ? raw : {};
-    const out: Record<string, unknown> = {};
-    if (b.title !== undefined) {
-        if (typeof b.title !== 'string' || b.title.trim() === '') return null;
-        out.title = b.title.trim();
-    }
-    if (typeof b.description === 'string') out.description = b.description;
-    const listFields = kind === 'story' ? ['acceptance_criteria', 'tags'] : ['verification_steps', 'env_requirements', 'blocking_on', 'produces'];
-    for (const key of listFields) {
-        const list = lines(b[key]);
-        if (list !== null) out[key] = list;
-    }
-    if (kind === 'story') {
-        for (const key of ['persona', 'outcome_metric', 'dod_reference']) {
-            const value = text(b[key]);
-            if (value !== undefined) out[key] = value;
-        }
-        if (b.risk_level === '' || b.risk_level === null) out.risk_level = null;
-        else if (riskOf(b.risk_level) !== null) out.risk_level = b.risk_level;
-        if (b.effort_points === '' || b.effort_points === null) out.effort_points = null;
-        else if (effortOf(b.effort_points) !== null) out.effort_points = b.effort_points;
-    } else {
-        if (typeof b.code_area === 'string') out.code_area = b.code_area.trim();
-        else if (b.code_area === null) out.code_area = null;
-    }
-    return Object.keys(out).length > 0 ? out : null;
-}
-
-/** What the detail holds for each field an edit can send, as Tynn names it; `undefined` = not known here, never sent. */
-function heldValues(d: BoardDetail): Record<string, unknown> {
-    const common = { title: d.title, description: d.description };
-    return d.kind === 'story'
-        ? { ...common, acceptance_criteria: d.acceptanceCriteria, tags: d.tags, persona: d.persona, outcome_metric: d.outcomeMetric, risk_level: d.riskLevel, effort_points: d.effortPoints, dod_reference: d.dodReference }
-        : { ...common, verification_steps: d.verificationSteps, code_area: d.codeArea ?? '', env_requirements: d.envRequirements ?? undefined, blocking_on: d.blockingOn, produces: d.produces };
-}
-
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-
-/**
- * The edit the person made: the form's fields (cleaned as editBody cleans them) that differ from what the detail holds.
- * A field the detail could not show (an environment an older Tynn did not send) is never sent, so a save cannot wipe
- * what Tynn keeps. `{}` when nothing changed.
- */
-export function changedEdit(detail: BoardDetail, form: Readonly<Record<string, unknown>>): Record<string, unknown> {
-    const cleaned = editBody(detail.kind, form) ?? {};
-    const held = heldValues(detail);
-    const out: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(cleaned)) {
-        if (held[key] === undefined) continue;
-        if (!same(held[key], key === 'code_area' && value === null ? '' : value)) out[key] = value;
-    }
-    return out;
-}
-
-/** A create or an edit, in flight or ended: what the tab says while it runs, and after. */
+/** An action, in flight or ended: what the tab says while it runs, and after. */
 export interface BoardOp { readonly action: string; readonly phase: 'running' | 'done' | 'failed'; readonly reason?: string }
 
 /** Run one action and say so: `running` first, then `done` or `failed` with the reason (never silent, never a hang). */
@@ -637,13 +545,13 @@ export async function performBoardAction(
 }
 
 /**
- * tynn.ai's "Claim + Start": claim, and start only once the claim has landed (a required-mode project will not start an
- * unclaimed card). One progress line for both (`<kind>.claim-start`): running, then done, or the step's own reason.
+ * tynn.ai's "Claim + Run" (a task's "Claim + Start"): claim, and run only once the claim has landed (a required-mode
+ * project will not run an unclaimed Slice). One progress line for both (`<kind>.claim-start`).
  */
 export async function performClaimThenStart(
     host: Pick<TynnBoardHost, 'act'>,
     workspaceId: string,
-    kind: 'story' | 'task',
+    kind: 'slice' | 'task',
     ids: BoardIds,
     report: (op: BoardOp) => void,
 ): Promise<{ ok: true } | BoardRefusal> {
@@ -658,52 +566,46 @@ export async function performClaimThenStart(
         }
     };
     let r = await run('claim');
-    if (r.ok) r = await run('start');
+    if (r.ok) r = await run(kind === 'slice' ? 'run' : 'start');
     report(r.ok ? { action, phase: 'done' } : { action, phase: 'failed', reason: r.reason });
     return r;
 }
 
-// ── Row B4: the live board (workspace-ux 0.5.0) ──────────────────────────────────────────────────────────────────────
+// ── The live board (workspace-ux 0.15.0 data.live) ──────────────────────────────────────────────────────────────────
 
 /**
- * How the board goes live, as the contract's `data.live` declares it (its prose left out). The events are the web
- * board's own; the channel is the board's own (0.5.0, the owner's "split per audience"): Tynn admits to it exactly
- * whoever may open the board, and rings the board's events there too. Genie never listens to a second stream, and never
- * to the project's general channel (its issues, its comments).
+ * How the board goes live, as the contract's `data.live` declares it (its prose left out): the board's own channel, the
+ * Slice, release and task events, the signing door, and what changed since a cursor (board_changes.v1).
  */
 export const BOARD_LIVE = {
     channel: 'private-project-board.{projectId}',
     push: { method: 'GET', path: '/api/v1/broadcasting-config', scope: 'genie:discovery' },
     auth: { method: 'POST', path: '/broadcasting-auth', body: ['socket_id', 'channel_name'] },
-    events: ['version.created', 'version.updated', 'version.deleted', 'story.created', 'story.updated', 'story.deleted', 'task.created', 'task.updated', 'task.deleted'],
+    events: ['release.created', 'release.updated', 'release.deleted', 'slice.created', 'slice.updated', 'slice.deleted', 'task.created', 'task.updated', 'task.deleted'],
     cursor: 'cursor',
     changes: {
         method: 'GET',
         path: '/board/changes',
-        query: ['since', 'ids[]', 'version', 'story', 'level', 'features[]', 'product'],
-        answer: ['project_id', 'level', 'version_id', 'story_id', 'cursor', 'ids', 'rows', 'active_version', 'active_story', 'claims'],
+        query: ['since', 'repo'],
+        schema: 'board_changes.v1',
+        answer: ['schema', 'cursor', 'slices', 'ids'],
     },
 } as const;
 
 /** The live icon: following Tynn, getting there, the link dropped, or not live at all (no icon). */
 export type LiveState = 'connecting' | 'live' | 'reconnecting' | 'off';
-/** A ring: the ids an event named (the item and its parent), or a catch-up after (re)subscribing. */
+/** A ring: the ids an event named (the item and what it belongs to), or a catch-up after (re)subscribing. */
 export interface BoardRing { readonly ids: readonly string[]; readonly catchUp: boolean }
 export type BoardLiveSignal = { readonly state: LiveState } | { readonly ring: BoardRing };
 
-/** What changed at a level since a cursor (GET /board/changes). */
+/** What changed on the board since a cursor (board_changes.v1). */
 export interface BoardChanges {
-    readonly level: BoardLevel;
-    readonly versionId: string | null;
-    readonly storyId: string | null;
     /** The next ask's cursor. */
     readonly cursor: string;
-    /** Every row now at the level; a card not among them is gone. */
+    /** Every card on the board now; a card not among them is gone. */
     readonly ids: readonly string[];
+    /** The cards that changed since the cursor. */
     readonly cards: readonly BoardCard[];
-    readonly activeVersion: Readonly<Record<string, unknown>> | null;
-    readonly activeStory: Readonly<Record<string, unknown>> | null;
-    readonly claims: BoardClaims | null;
 }
 
 export function liveChannel(projectId: string): string {
@@ -715,63 +617,52 @@ export function liveReconnectDelay(attempt: number): number {
     return Math.min(30_000, 1_000 * 2 ** Math.max(0, attempt));
 }
 
-/** The ids a board event names: the item, and the parent it belongs to (a task's story, a story's version). */
+/** The ids a board event names: the item, and what it belongs to (a task's Slice, a Slice's release). */
 export function ringIds(event: string, data: unknown): string[] {
     const kind = event.split('.')[0] ?? '';
     const row = isRow(data) && isRow(data[kind]) ? (data[kind] as Row) : null;
     if (row === null) return [];
-    const parent = kind === 'task' ? row.story_id : kind === 'story' ? row.project_version_id : null;
+    const parent = kind === 'task' ? row.slice_id : kind === 'slice' ? row.release_id : null;
     return [str(row.id), str(parent)].filter((id): id is string => id !== null);
 }
 
-/** GET what changed since a cursor, in the board's scope; `ids[]` asks for rows by id whatever their age. */
-export function boardChangesPath(projectId: string, scope: BoardScope, cursor: string, ids: readonly string[]): string {
+/** GET what changed since a cursor, for the board shown (the project's or one repository's, as narrowed). */
+export function boardChangesPath(projectId: string, scope: BoardScope, cursor: string): string {
     const q = new URLSearchParams();
-    if (scope.story !== undefined) q.append('story', scope.story);
-    else if (scope.version !== undefined) q.append('version', scope.version);
     q.append('since', cursor);
-    for (const id of ids) q.append('ids[]', id);
+    q.append('repo', oneRepo(scope) ?? BOARD_DATA_ALL.query.repo);
+    // The board narrowed by a release or a lens: Tynn's changes are read through the same narrowing, so `ids` is this board's.
+    narrowing(scope, q);
     return `${base(projectId)}${BOARD_LIVE.changes.path}?${q.toString()}`;
 }
 
-/** Tynn's changes answer; null when it is not one. */
-export function parseBoardChanges(json: unknown): BoardChanges | null {
+/** Tynn's changes answer (board_changes.v1); null when it is not one. */
+export function parseBoardChanges(json: unknown, readOnly = false): BoardChanges | null {
     if (!isRow(json)) return null;
-    const level = json.level;
-    if (level !== 'versions' && level !== 'stories' && level !== 'tasks') return null;
     const cursor = str(json.cursor);
-    if (cursor === null || !Array.isArray(json.ids) || !Array.isArray(json.rows)) return null;
-    const kind = KIND_OF[level];
+    if (cursor === null || !Array.isArray(json.ids) || !Array.isArray(json.slices)) return null;
     return {
-        level,
-        versionId: str(json.version_id),
-        storyId: str(json.story_id),
         cursor,
         ids: json.ids.map(str).filter((id): id is string => id !== null),
-        cards: json.rows.filter(isRow).map((r) => card(kind, r)).filter((c): c is BoardCard => c !== null),
-        activeVersion: isRow(json.active_version) ? json.active_version : null,
-        activeStory: isRow(json.active_story) ? json.active_story : null,
-        claims: parseClaims(json[BOARD_CLAIMS.field]),
+        cards: cardsOf(json.slices, readOnly),
     };
 }
 
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const sameCards = (a: readonly BoardCard[], b: readonly BoardCard[]) => a.length === b.length && a.every((c, i) => c === b[i]);
 
 /**
- * Apply what changed to the board, touching only what changed: a card whose row did not change keeps its object, a
- * column whose cards did not change keeps its object, and when nothing changed the very same view comes back — so the
- * tab redraws only what changed (the owner's rule for live views: never rebuild the whole view per update). `missing`
- * is the ids the answer says are at the level that the view holds no card for: ask for them; never invent them.
- * An answer for another level or scope (the person moved on while it was out) changes nothing.
+ * Apply what changed to the board, touching only what changed: a card that did not change keeps its object, a column
+ * whose cards did not change keeps its object, and when nothing changed the very same view comes back — so the tab
+ * redraws only what changed (the owner's rule for live views). A card goes to the column its state names, in the order
+ * of Tynn's `ids` (the board's own order); one whose state has no column here leaves. `missing` is the ids on the board
+ * the view holds no card for and the answer did not carry: ask for them; never invent them.
  */
 export function applyBoardChanges(view: BoardView, changes: BoardChanges): { view: BoardView; missing: string[] } {
-    const sameScope = changes.level === view.level
-        && (view.level !== 'tasks' || changes.storyId === view.storyId)
-        && (view.level !== 'stories' || changes.versionId === view.versionId);
-    if (!sameScope) return { view, missing: [] };
-
-    const held = new Map(view.cards.map((c) => [c.id, c]));
-    const fresh = new Map(changes.cards.map((c) => [c.id, c]));
+    const held = new Map<string, BoardCard>();
+    for (const c of [...view.columns.flatMap((col) => col.cards), ...view.proposed.cards]) held.set(c.id, c);
+    if (view.next !== null && !held.has(view.next.id)) held.set(view.next.id, view.next);
+    const fresh = new Map(changes.cards.map((c) => [c.id, view.readOnly ? { ...c, verbs: [] } : c]));
     const missing: string[] = [];
     const cards: BoardCard[] = [];
     for (const id of changes.ids) {
@@ -782,18 +673,30 @@ export function applyBoardChanges(view: BoardView, changes: BoardChanges): { vie
         else cards.push(next);
     }
 
-    const columns = columnsOf(view.level, cards).map((col, i) => {
-        const old = view.columns[i];
-        return old !== undefined && old.cards.length === col.cards.length && old.cards.every((c, j) => c === col.cards[j]) ? old : col;
+    const columns = view.columns.map((old) => {
+        const mine = cards.filter((c) => c.state === old.key);
+        return sameCards(mine, old.cards) ? old : { ...old, cards: mine, count: mine.length };
     });
-    const nextCrumbs = changes.activeVersion !== null || changes.activeStory !== null
-        ? crumbsOf(view.level, changes.activeVersion, changes.activeStory, view.storyId)
-        : view.crumbs;
-    const crumbs = sameJson(nextCrumbs, view.crumbs) ? view.crumbs : nextCrumbs;
-    const claims = changes.claims !== null && !sameJson(changes.claims, view.claims) ? changes.claims : view.claims;
-    const unchanged = cards.length === view.cards.length && cards.every((c, i) => c === view.cards[i])
-        && columns.every((c, i) => c === view.columns[i]) && crumbs === view.crumbs && claims === view.claims;
-    return unchanged ? { view, missing } : { view: { ...view, cards, columns, crumbs, claims }, missing };
+    const proposedCards = cards.filter((c) => c.state === 'proposed');
+    const proposed = sameCards(proposedCards, view.proposed.cards) ? view.proposed : { count: proposedCards.length, cards: proposedCards };
+
+    // Pull next is the card it named, as it is now; once it is no longer ready (run elsewhere) or gone, there is none to pull.
+    let next = view.next;
+    if (next !== null) {
+        const now = fresh.get(next.id) ?? (changes.ids.includes(next.id) ? next : null);
+        next = now !== null && now.state === 'ready' ? (sameJson(now, view.next) ? view.next : now) : null;
+    }
+
+    // WIP follows the counted columns (a hotfix never counts) — unless the board is narrowed, when Tynn's count stands.
+    let wip = view.wip;
+    const columnsChanged = columns.some((c, i) => c !== view.columns[i]);
+    if (wip !== null && columnsChanged && !view.narrowed) {
+        const count = columns.filter((c) => c.counted).flatMap((c) => c.cards).filter((c) => !c.hotfix).length;
+        if (count !== wip.count) wip = { ...wip, count };
+    }
+
+    const unchanged = !columnsChanged && proposed === view.proposed && next === view.next && wip === view.wip;
+    return unchanged ? { view, missing } : { view: { ...view, columns, proposed, next, wip }, missing };
 }
 
 /** How long a burst of rings is gathered into one ask. */
@@ -878,3 +781,4 @@ export class BoardFollower<C = BoardChanges> {
         if (this.#again) { this.#again = false; this.#arm(); }
     }
 }
+

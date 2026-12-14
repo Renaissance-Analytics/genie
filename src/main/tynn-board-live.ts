@@ -4,7 +4,10 @@ import type { SocketLike } from './issue-watch-client.js';
 import { PusherLink } from './pusher-link.js';
 
 /**
- * THE LIVE BOARD, LISTENING TO TYNN (genie#1295 row B4, workspace-ux 0.5.0 `data.live`).
+ * THE LIVE BOARD, LISTENING TO TYNN (genie#1295 row B4; workspace-ux 0.15.0 `data.live`, PM GC-1 Tynn #1099).
+ *
+ * Since the PM cutover the board rings on Slice, release and task events (BOARD_LIVE.events: slice.*, release.*,
+ * task.*); a ring names the item and what it belongs to (ringIds), and the tab asks GET /board/changes what changed.
  *
  * Tynn rings the board's events on the board's own channel (`project-board.{id}`, routes/channels.php: exactly whoever
  * may open the board) as well as on the project's. Genie listens to the board's channel and those SAME events — never a
