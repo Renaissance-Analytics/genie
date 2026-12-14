@@ -15,7 +15,7 @@ import {
     type IssueRefusal,
     type IssueRow,
 } from '../core/tynn-issues.js';
-import type { TynnBoardPorts } from './tynn-board-client.js';
+import { thrownRefusal, type TynnBoardPorts } from './tynn-board-client.js';
 
 /**
  * THE TYNN TAB'S ISSUES TALK TO TYNN AS AN APP (genie#1295 row I1; the owner: "the mcp is for agents, the api is for apps").
@@ -45,14 +45,14 @@ async function refusal(res: { status: number; json(): Promise<unknown> }): Promi
     const raw = await bodyOf(res);
     // The dated API's refusals (PM GC-1): update Genie, a date this Tynn does not serve, a removed call and its replacement.
     const contract = tynnApiRefusal(res.status, raw);
-    if (contract) return { ok: false, state: 'error', reason: contract.reason };
+    if (contract) return contract.kind === 'removed' ? { ok: false, state: 'error', reason: contract.reason } : { ok: false, state: 'mismatch', kind: contract.kind, reason: contract.reason };
     const body = raw as { message?: unknown; errors?: Record<string, unknown> } | null;
     const firstError = body?.errors ? Object.values(body.errors).flat().find((m): m is string => typeof m === 'string') : undefined;
     const reason = firstError ?? (typeof body?.message === 'string' && body.message !== '' ? body.message : `Tynn answered ${res.status}`);
     return { ok: false, state: res.status === 422 ? 'transition-refused' : 'error', reason };
 }
 
-const failure = (error: unknown): IssueRefusal => ({ ok: false, state: 'error', reason: error instanceof Error ? error.message : String(error) });
+const failure = (error: unknown): IssueRefusal => thrownRefusal(error);
 
 /** The workspace's queue under the page's filters. */
 export async function readTynnIssues(ports: TynnBoardPorts, workspaceId: string, filters: unknown): Promise<{ ok: true; view: IssueQueueView } | IssueRefusal> {

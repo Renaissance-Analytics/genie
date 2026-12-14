@@ -95,7 +95,7 @@ export async function readTynnBoard(ports: TynnBoardPorts, workspaceId: string, 
     const at = scopeOf(scope);
     let res;
     try { res = await ports.request(boardQueryPath(projectId, at), { method: 'GET' }); }
-    catch (error) { return { ok: false, state: 'error', reason: error instanceof Error ? error.message : String(error) }; }
+    catch (error) { return thrownRefusal(error); }
     if (!res.ok) return refusal(res);
     const view = parseBoard(await bodyOf(res));
     if (!view) return { ok: false, state: 'error', reason: 'Tynn answered with something that is not a board.' };
@@ -126,7 +126,7 @@ async function readClaimants(ports: TynnBoardPorts, path: string): Promise<{ ok:
     if (!ports.signedIn()) return SIGNED_OUT;
     let res;
     try { res = await ports.request(path, { method: 'GET' }); }
-    catch (error) { return { ok: false, state: 'error', reason: error instanceof Error ? error.message : String(error) }; }
+    catch (error) { return thrownRefusal(error); }
     return res.ok ? { ok: true, claimants: parseClaimants(await bodyOf(res)) } : refusal(res);
 }
 
@@ -156,7 +156,7 @@ export async function runTynnBoardAction(ports: TynnBoardPorts, workspaceId: str
     if (!ports.signedIn()) return SIGNED_OUT;
     let res;
     try { res = await ports.request(request.path, { method: request.method, ...(body ? { body } : {}) }); }
-    catch (error) { return { ok: false, state: 'error', reason: error instanceof Error ? error.message : String(error) }; }
+    catch (error) { return thrownRefusal(error); }
     return res.ok ? { ok: true } : refusal(res);
 }
 
@@ -180,7 +180,7 @@ export async function readTynnBoardChanges(
     const asked = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string' && id !== '').slice(0, 200) : [];
     let res;
     try { res = await ports.request(boardChangesPath(projectId, at, cursor, asked), { method: 'GET' }); }
-    catch (error) { return { ok: false, state: 'error', reason: error instanceof Error ? error.message : String(error) }; }
+    catch (error) { return thrownRefusal(error); }
     if (!res.ok) return refusal(res);
     const changes = parseBoardChanges(await bodyOf(res));
     if (!changes) return { ok: false, state: 'error', reason: 'Tynn answered with something that is not a list of changes.' };
