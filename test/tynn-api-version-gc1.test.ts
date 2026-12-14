@@ -8,6 +8,8 @@ import {
     compareGenieVersions,
     judgeTynnMeta,
     tynnApiRefusal,
+    tynnMetaVerdict,
+    TynnVersionMismatch,
     withTynnVersion,
 } from '../src/core/tynn-api-version.js';
 import { releaseDecisionPath } from '../src/core/release-tag.js';
@@ -123,6 +125,44 @@ describe("judging Tynn's /api/meta", () => {
     });
 });
 
+describe('the mismatch says who must update, and quotes min_genie only when this Genie is below it (review 2026-12-13)', () => {
+    const now = Date.parse('2026-12-02T00:00:00Z');
+    const newer = (min: string) => ({ current: '2027-03-01', versions: [{ date: '2027-03-01', sunset: null }], min_genie: min });
+
+    it('a newer Tynn, and this Genie already meets min_genie: no min_genie, it says the Tynn is newer and to update', () => {
+        const v = tynnMetaVerdict(200, newer('2.0.0-beta.66'), now, '2.0.0-beta.67');
+        expect(v?.kind).toBe('update-genie');
+        expect(v?.reason).not.toMatch(/beta\.66/);
+        expect(v?.reason).toMatch(/This Tynn is newer than this Genie/);
+        expect(v?.reason).toMatch(/2027-03-01/);
+        expect(v?.reason).toMatch(/Update Genie/);
+        expect(judgeTynnMeta(200, newer('2.0.0-beta.66'), now, '2.0.0-beta.67')).toBe(v?.reason);
+    });
+
+    it('a newer Tynn and a Genie below min_genie: both versions are named', () => {
+        const v = tynnMetaVerdict(200, newer('2.0.0-beta.66'), now, '2.0.0-beta.60');
+        expect(v?.kind).toBe('update-genie');
+        expect(v?.reason).toMatch(/needs Genie 2\.0\.0-beta\.66 or newer, and this is Genie 2\.0\.0-beta\.60/);
+    });
+
+    it('a newer Tynn when this Genie does not know its own version: min_genie is not quoted', () => {
+        const v = tynnMetaVerdict(200, newer('2.0.0-beta.66'), now);
+        expect(v?.kind).toBe('update-genie');
+        expect(v?.reason).not.toMatch(/beta\.66/);
+    });
+
+    it('an older Tynn (or one before the dated API) is Tynn\'s to update, not Genie\'s', () => {
+        expect(tynnMetaVerdict(404, { message: 'Not Found' }, now)?.kind).toBe('update-tynn');
+        const v = tynnMetaVerdict(200, { current: '2026-06-01', versions: [{ date: '2026-06-01', sunset: null }] }, now, '2.0.0-beta.67');
+        expect(v?.kind).toBe('update-tynn');
+        expect(v?.reason).not.toMatch(/Update Genie/);
+    });
+
+    it('the same date and a Genie below min_genie is Genie\'s to update', () => {
+        expect(tynnMetaVerdict(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.80' }, now, '2.0.0-beta.67')?.kind).toBe('update-genie');
+    });
+});
+
 describe('reading a refusal of the dated contract', () => {
     it('426 update_genie: Tynn\'s words, then what to do', () => {
         const r = tynnApiRefusal(426, { code: 'update_genie', message: 'This Genie is older than Tynn. Update Genie to keep using Tynn. Scripts: send a Tynn-Version header.', min_genie: '2.0.0-beta.66' });
@@ -133,7 +173,8 @@ describe('reading a refusal of the dated contract', () => {
 
     it('400 code:version: names the dates Tynn speaks', () => {
         const r = tynnApiRefusal(400, { code: 'version', supported: ['2027-03-01'] });
-        expect(r?.kind).toBe('needs-matching-tynn');
+        expect(r?.kind).toBe('update-genie'); // Tynn speaks a newer date: this Genie is the one to update
+        expect(tynnApiRefusal(400, { code: 'version', supported: ['2026-06-01'] })?.kind).toBe('update-tynn');
         expect(r?.reason).toMatch(/needs a matching Tynn/);
         expect(r?.reason).toMatch(/2027-03-01/);
     });
@@ -250,7 +291,11 @@ describe('TynnAccount speaks the dated contract', () => {
         expect(account.mismatch()).toMatch(/needs a matching Tynn/);
         expect(changed).toBeGreaterThan(0);
         const before = t.calls.length;
-        await expect(account.request('/api/v1/projects', { method: 'GET' })).rejects.toThrow(/needs a matching Tynn/);
+        const thrown = await account.request('/api/v1/projects', { method: 'GET' }).then(() => null, (e: unknown) => e);
+        expect(thrown).toBeInstanceOf(TynnVersionMismatch);
+        expect((thrown as TynnVersionMismatch).kind).toBe('update-genie');
+        expect((thrown as Error).message).toMatch(/needs a matching Tynn/);
+        expect(account.mismatchKind()).toBe('update-genie');
         expect(t.calls.length).toBe(before);
     });
 
@@ -261,6 +306,7 @@ describe('TynnAccount speaks the dated contract', () => {
         await account.signIn(CODE);
         expect(account.status().signedIn).toBe(true);
         expect(account.mismatch()).toMatch(/older than this Genie/);
+        expect(account.mismatchKind()).toBe('update-tynn');
     });
 
     it("a Genie older than Tynn's min_genie is told to update, even when the date matches", async () => {
