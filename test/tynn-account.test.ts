@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { TynnAccount, type TynnAccountPorts } from '../src/main/tynn-account.js';
 
 import { fakeTynnStorage, PAIRING_SCOPES, PAIRING_TOKEN, plainCredentialStore } from './helpers/tynn-storage.js';
+import { isTynnMetaCall, matchingTynnMeta } from './helpers/tynn-meta.js';
 
 /** Existing account behavior, now over a durable scoped bearer. Cookies are exchange-only. */
 const HOST = 'https://tynn.example';
@@ -34,6 +35,8 @@ function fakeTynn(opts: { reachable?: boolean; authFail?: 401 | 404; privateStor
             const path = url.slice(HOST.length);
             calls.push({ method: init.method, path, headers: init.headers, ...(init.body !== undefined ? { body: JSON.parse(init.body) } : {}) });
             const ok = (status: number, body: unknown) => ({ ok: status < 300, status, text: async () => (body === undefined ? '' : JSON.stringify(body)) });
+            // /api/meta is the dated-API check (PM GC-1): a cutover Tynn answers it to anyone, before any auth check.
+            if (isTynnMetaCall(path, init)) return matchingTynnMeta();
             const bearer = init.headers.Authorization === `Bearer ${PAIRING_TOKEN}` && sessionLive;
             if (path === '/api/v1/me') {
                 if (init.credentials === 'include' && !sessionLive && jar.get('genie_token') === CODE && codeValid) {
@@ -143,8 +146,10 @@ describe('TynnAccount.signIn — Genie 1’s redeemToken', () => {
         expect(await account.signIn(CODE)).toEqual({ ok: true, user: { name: 'Ada', email: 'ada@example.com' } });
         expect(account.status()).toEqual({ signedIn: true, host: HOST, user: { name: 'Ada', email: 'ada@example.com' } });
         expect(t.jar.size).toBe(0);
-        // No saved credential: launch makes no authenticated probe. Only the exchange reaches /me.
-        expect(t.calls.map((c) => `${c.method} ${c.path}`)).toEqual(['GET /api/v1/me']);
+        // No saved credential: launch makes no authenticated probe. Only the exchange reaches /me; once it confirms the
+        // person, the dated-API check (PM GC-1) asks /api/meta, with no credential.
+        expect(t.calls.map((c) => `${c.method} ${c.path}`)).toEqual(['GET /api/v1/me', 'GET /api/meta']);
+        expect(t.calls[1]!.headers.Authorization, 'the meta check carries no bearer').toBeUndefined();
     });
 
     it('a pasted genie:// URL works as well as the bare code', async () => {
@@ -254,9 +259,9 @@ describe('TynnAccount.request — every call uses the scoped bearer', () => {
         await account.signIn(CODE);
         const res = await account.request('/api/v1/user/issue-watch/refresh', { method: 'POST', body: { project_id: 'p1' } });
         expect(res.status).toBe(200);
-        expect(t.calls.at(-1)).toEqual({ method: 'POST', path: '/api/v1/user/issue-watch/refresh', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/json', Authorization: `Bearer ${PAIRING_TOKEN}` }, body: { project_id: 'p1' } });
+        expect(t.calls.at(-1)).toEqual({ method: 'POST', path: '/api/v1/user/issue-watch/refresh', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Tynn-Version': '2026-12-01', 'Content-Type': 'application/json', Authorization: `Bearer ${PAIRING_TOKEN}` }, body: { project_id: 'p1' } });
         await account.request('/api/v1/projects', { method: 'GET' });
-        expect(t.calls.at(-1)!.headers).toEqual({ Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', Authorization: `Bearer ${PAIRING_TOKEN}` });
+        expect(t.calls.at(-1)!.headers).toEqual({ Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Tynn-Version': '2026-12-01', Authorization: `Bearer ${PAIRING_TOKEN}` });
     });
 
     // Tynn #839: revoking a share link is a DELETE (Genie 1's revokeWorkspaceShareLink) — a write, so it carries the token.
@@ -324,7 +329,10 @@ describe('TynnAccount.request — every call uses the scoped bearer', () => {
         expect(await s.fire()).toBe(true);
         expect(account.status()).toMatchObject({ signedIn: true, user: { name: 'Ada' } });
         expect(changes, 'announced, so agents without Tynn recover').toEqual([true]);
-        expect(t.calls.filter((c) => c.headers.Authorization === undefined), 'no new pairing exchange').toHaveLength(1);
+        // The pairing exchange is the one /me call with no bearer. (/api/meta also goes without one, by design: it is the
+        // dated-API check, PM GC-1, asked after each confirmed /me, and is not an exchange.)
+        expect(t.calls.filter((c) => c.path === '/api/v1/me' && c.headers.Authorization === undefined), 'no new pairing exchange').toHaveLength(1);
+        expect(t.calls.filter((c) => c.headers.Authorization === undefined).map((c) => c.path), 'nothing else went without the bearer').toEqual(['/api/v1/me', '/api/meta', '/api/meta']);
         expect((await TynnAccount.open(t.ports)).status().signedIn, 'and the next launch restores it').toBe(true);
     });
 

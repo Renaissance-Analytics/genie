@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TynnAccount, type SessionFetch } from '../src/main/tynn-account.js';
 import { fakeTynnStorage, PAIRING_SCOPES, PAIRING_TOKEN } from './helpers/tynn-storage.js';
+import { isTynnMetaCall, matchingTynnMeta } from './helpers/tynn-meta.js';
 
 const DEADLINE = 30_000;
 const USER = { id: 'deadline-user', name: 'Ada', email: 'ada@example.invalid' };
@@ -17,12 +18,20 @@ const reply = (body: unknown) => ({ ok: true, status: 200, text: async () => JSO
 
 async function fixture() {
     const storage = fakeTynnStorage();
-    const state = { calls: 0, fetch: (async (_url, init) => reply(init.credentials === 'include' ? { ...USER, pairing_token: PAIRING_TOKEN, pairing_scopes: PAIRING_SCOPES } : USER)) as SessionFetch };
-    const ports = { ...storage, host: () => 'https://fixture.invalid', cookies: { clear: async () => {}, get: async () => null, set: async () => {} },
-        fetch: ((url, init) => { state.calls++; return state.fetch(url, init); }) as SessionFetch };
+    const state = { calls: 0, metaCalls: 0, fetch: (async (_url, init) => reply(init.credentials === 'include' ? { ...USER, pairing_token: PAIRING_TOKEN, pairing_scopes: PAIRING_SCOPES } : USER)) as SessionFetch };
+    const host = 'https://fixture.invalid';
+    // /api/meta is the dated-API check (PM GC-1), asked after each confirmed /me. It is answered here as a cutover Tynn
+    // answers it, apart from the scripted sequence: each test's script and its count see only the calls it was written for.
+    const ports = { ...storage, host: () => host, cookies: { clear: async () => {}, get: async () => null, set: async () => {} },
+        fetch: (async (url, init) => {
+            if (isTynnMetaCall(url.slice(host.length), init)) { state.metaCalls++; return matchingTynnMeta(); }
+            state.calls++; return state.fetch(url, init);
+        }) as SessionFetch };
     const account = await TynnAccount.open(ports);
     expect((await account.signIn(CODE)).ok).toBe(true);
-    state.calls = 0;
+    expect(state.metaCalls, 'the sign-in asked /api/meta once, and this Tynn matches').toBe(1);
+    expect(account.mismatch()).toBeNull();
+    state.calls = 0; state.metaCalls = 0;
     return { account, ports, state };
 }
 // Observe settlement immediately so expected rejection never becomes an unhandled promise.

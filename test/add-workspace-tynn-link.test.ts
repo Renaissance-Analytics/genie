@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fakeTynnStorage, PAIRING_SCOPES, PAIRING_TOKEN } from './helpers/tynn-storage.js';
+import { isTynnMetaCall, matchingTynnMeta } from './helpers/tynn-meta.js';
 import { parseEnvelopePlan, type EnvelopePlan } from '../src/core/envelope-plan.js';
 import { parseTynnOwner, parseTynnProjectInput, tynnProjectSlug } from '../src/core/tynn.js';
 import { buildEnvelope, type EnvelopePorts } from '../src/main/envelope-wizard-host.js';
@@ -201,6 +202,8 @@ describe('TynnAccount: owner-options and create-project over the scoped pairing 
                 const path = url.slice(HOST.length);
                 calls.push({ method: init.method, path, headers: init.headers, ...(init.body !== undefined ? { body: JSON.parse(init.body) } : {}) });
                 const res = (status: number, body: unknown) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) });
+                // /api/meta is the dated-API check (PM GC-1): a cutover Tynn answers it to anyone, before any auth check.
+                if (isTynnMetaCall(path, init)) return matchingTynnMeta();
                 if (path === '/api/v1/me') return res(200, { id: '7', name: 'Ada', email: 'ada@example.com', pairing_token: PAIRING_TOKEN, pairing_scopes: PAIRING_SCOPES });
                 if (path === '/api/v1/projects/owner-options' && init.method === 'GET') return res(200, { data: [{ kind: 'user', id: '7', label: 'Personal (your account)' }] });
                 if (path === '/api/v1/projects' && init.method === 'POST') return res(answer.status, answer.body);
