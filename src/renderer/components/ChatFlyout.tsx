@@ -16,6 +16,7 @@ import type { Approval } from '../../core/approval.js';
 import { toPromptCmds, type ProviderCommand } from '../../core/provider-commands.js';
 import { chatLinkTarget, type ChatRefs } from '../../core/chat-markup.js';
 import { ChatProse } from './ChatProse.js';
+import { PERSON_MESSAGE, PERSON_TEXT } from '../prose-contain.js';
 import { atThreadEnd, clampChatDockWidth, readChatDockWidth, writeChatDockWidth } from '../../core/chat-width.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import type { Fidelity } from '../../core/dashboard-view.js';
@@ -1223,10 +1224,11 @@ export function ChatMessages({ messages, thread, refs: replyRefs, mailOnly, onOp
                     );
                 }
                 return who === 'you' ? (
-                    <div key={m.id} data-chat-message={m.id} data-who="you" className="flex max-w-[86%] flex-col items-end gap-1 self-end">
+                    <div key={m.id} data-chat-message={m.id} data-who="you" className={PERSON_MESSAGE}>
                         <div className="font-mono text-[11px] text-[var(--fg-3)]">you{stamp ? <> · {stamp}</> : null}</div>
-                        {/* As you typed it (the owner, 2026-10-21): your newlines kept, a long word or URL broken rather than overflowing. */}
-                        <div data-chat-user-text="" className={`whitespace-pre-wrap break-words rounded-[10px] border px-2.5 py-2 text-[13px] leading-normal ${m.delivered || m.queued ? 'border-[var(--border-1)] bg-[var(--bg-2)]' : m.withdrawn ? 'border-dashed border-[var(--border-2)] bg-[var(--bg-2)] text-[var(--fg-3)]' : 'border-dashed border-[var(--danger)] bg-[var(--bg-2)]'}`}>{m.text}</div>
+                        {/* As you typed it (the owner, 2026-10-21): your newlines kept, a long word, URL or token broken ANYWHERE so the bubble
+                            stays in its column (Tynn #784, renderer/prose-contain.ts PERSON_TEXT). */}
+                        <div data-chat-user-text="" className={`${PERSON_TEXT} rounded-[10px] border px-2.5 py-2 text-[13px] leading-normal ${m.delivered || m.queued ? 'border-[var(--border-1)] bg-[var(--bg-2)]' : m.withdrawn ? 'border-dashed border-[var(--border-2)] bg-[var(--bg-2)] text-[var(--fg-3)]' : 'border-dashed border-[var(--danger)] bg-[var(--bg-2)]'}`}>{m.text}</div>
                         {/* What it sent (Tynn #642): a kept image is the composer's own pill, its thumbnail read from the host on first hover. */}
                         {m.attachments ? <SentAttachments id={m.id} names={m.attachments} refs={m.attachmentRefs} load={loadAttachment} /> : null}
                         {/*
@@ -1264,7 +1266,7 @@ export function ChatMessages({ messages, thread, refs: replyRefs, mailOnly, onOp
                         )}
                     </div>
                 ) : (
-                    <div key={m.id} data-chat-message={m.id} data-who={who} className="flex max-w-[94%] flex-col gap-1">
+                    <div key={m.id} data-chat-message={m.id} data-who={who} className="flex min-w-0 max-w-[94%] flex-col gap-1">
                         <div className="font-mono text-[11px] text-[var(--fg-3)]"><span className="text-[var(--violet-400)]">{m.from}</span>{stamp ? <> · {stamp}</> : null}</div>
                         {/* An agent's or a peer's reply, RENDERED (the owner): Markdown through Fancy's ContentRenderer, sanitised by default. */}
                         <ChatReply text={m.text} refs={replyRefs} streaming={m.id === thread?.arriving} />

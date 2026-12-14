@@ -1,5 +1,6 @@
 import { Button } from '@particle-academy/react-fancy';
 import type { HeldSend } from '../../core/send-grace.js';
+import { PERSON_MESSAGE, PERSON_TEXT } from '../prose-contain.js';
 
 /**
  * MESSAGES HELD FOR THE UNDO WINDOW (Tynn #745, core/send-grace.ts): drawn where the message will be — as your message,
@@ -14,9 +15,9 @@ export function ChatHeldSends({ held, now, onUndo, onSendNow }: { held: readonly
     return (
         <>
             {held.map((h) => (
-                <div key={h.id} data-chat-held={h.id} data-who="you" className="flex max-w-[86%] flex-col items-end gap-1 self-end">
+                <div key={h.id} data-chat-held={h.id} data-who="you" className={PERSON_MESSAGE}>
                     <div className="font-mono text-[11px] text-[var(--fg-3)]">you</div>
-                    <div data-chat-user-text="" className="whitespace-pre-wrap break-words rounded-[10px] border border-dashed border-[var(--border-2)] bg-[var(--bg-2)] px-2.5 py-2 text-[13px] leading-normal opacity-80">{h.text}</div>
+                    <div data-chat-user-text="" className={`${PERSON_TEXT} rounded-[10px] border border-dashed border-[var(--border-2)] bg-[var(--bg-2)] px-2.5 py-2 text-[13px] leading-normal opacity-80`}>{h.text}</div>
                     {h.attachments && h.attachments.length > 0 ? (
                         <div className="flex flex-wrap justify-end gap-1">
                             {h.attachments.map((a) => <span key={a.id} data-chat-held-file={a.id} className="max-w-[14rem] truncate rounded border border-dashed border-[var(--border-2)] px-1.5 font-mono text-[11px] text-[var(--fg-3)]">{a.name}</span>)}
