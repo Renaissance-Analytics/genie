@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { releaseLookOf } from '../src/core/release-kind.js';
 import { sliceStateOf } from '../src/core/slice-state.js';
 
+/** A row as Tynn sends it: any keys (a legacy `status` included), only `state` read. */
+const tynnRow = (row: Record<string, unknown>): Record<string, unknown> => row;
+
 /**
  * PM G-0 (Tynn #933), CARRIED TO THE PM CUTOVER (workspace-ux 0.15.0, PM GC-1 Tynn #1099). A Slice's `state` is the
  * persisted SliceState and the only state Tynn sends: the legacy `status` and the map from it are gone (the owner: the
@@ -21,8 +24,8 @@ describe("a Slice's state is Tynn's `state`, never inferred", () => {
     });
 
     it('a legacy status is not read: a row without a state is unknown, whatever its status says', () => {
-        expect(sliceStateOf({ status: 'qa' })).toBe('unknown');
-        expect(sliceStateOf({ state: 'ready', status: 'done' })).toBe('ready');
+        expect(sliceStateOf(tynnRow({ status: 'qa' }))).toBe('unknown');
+        expect(sliceStateOf(tynnRow({ state: 'ready', status: 'done' }))).toBe('ready');
     });
 });
 

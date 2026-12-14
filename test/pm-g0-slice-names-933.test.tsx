@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { sharedProtocol } from '../src/core/genie-protocol.js';
 import { SLICE_STATE_LABEL, sliceStateOf } from '../src/core/slice-state.js';
 
+/** A row as Tynn sends it: any keys (a legacy `status` included), only `state` read. */
+const tynnRow = (row: Record<string, unknown>): Record<string, unknown> => row;
+
 /**
  * PM G-0 (Tynn #933; spec .ai/plans/specs/pm-model.md §7, §11, §16), carried to the PM cutover (workspace-ux 0.15.0,
  * PM GC-1 Tynn #1099). Genie tells its agents the Slice verbs; a Slice's state is Tynn's `state` and nothing else (the
@@ -37,8 +40,8 @@ describe('a Slice\'s state', () => {
     });
 
     it('is never mapped from a legacy status: a row that names none of the nine is unknown', () => {
-        for (const status of ['backlog', 'in_progress', 'qa', 'done', 'blocked', 'archived']) expect(sliceStateOf({ status })).toBe('unknown');
-        expect(sliceStateOf({ state: 'nonsense', status: 'qa' })).toBe('unknown');
+        for (const status of ['backlog', 'in_progress', 'qa', 'done', 'blocked', 'archived']) expect(sliceStateOf(tynnRow({ status }))).toBe('unknown');
+        expect(sliceStateOf(tynnRow({ state: 'nonsense', status: 'qa' }))).toBe('unknown');
     });
 
     it('has a label for all nine states', () => {

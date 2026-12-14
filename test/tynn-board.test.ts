@@ -21,6 +21,9 @@ import {
 import { sliceStateOf } from '../src/core/slice-state.js';
 import { ADA, BOT, boardJson, card, HOTFIX, repoBoardJson, sliceJson } from './tynn-board-fixture.js';
 
+/** A row as Tynn sends it: any keys (a legacy `status` included), only `state` read. */
+const tynnRow = (row: Record<string, unknown>): Record<string, unknown> => row;
+
 /**
  * THE PULL BOARD'S MODEL (workspace-ux 0.15.0, PM GC-1 Tynn #1099): Tynn's board.v1 answer read as the tab draws it.
  * Five columns (ready, running, awaiting review, blocked, accepted) with Tynn's counts and whether each counts toward
@@ -255,7 +258,7 @@ describe('a Slice\'s state is Tynn\'s `state`, and only that (no legacy status: 
     it('a known state is itself; anything else, or none, is unknown — never mapped from a status', () => {
         expect(sliceStateOf({ state: 'ready' })).toBe('ready');
         expect(sliceStateOf({ state: 'nonsense' })).toBe('unknown');
-        expect(sliceStateOf({ status: 'qa' })).toBe('unknown');
+        expect(sliceStateOf(tynnRow({ status: 'qa' }))).toBe('unknown');
         expect(sliceStateOf({})).toBe('unknown');
     });
 });

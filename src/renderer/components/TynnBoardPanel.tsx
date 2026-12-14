@@ -264,7 +264,6 @@ function ReasonForm({ step, onSend, onClose }: { step: BoardStep; onSend: (reaso
     return (
         <form
             data-tynn-reason-form={step.actionId}
-            onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => { e.preventDefault(); if (reason.trim() !== '') onSend(reason.trim()); }}
             className="flex flex-col gap-1"
         >
