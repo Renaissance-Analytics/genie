@@ -1,11 +1,14 @@
 import type { BoardOp, BoardRefusal, BoardLiveSignal, LiveState } from './tynn-board.js';
 
 /**
- * THE TYNN TAB'S ISSUES (genie#1295 row I1, workspace-ux 0.7.0 surface `issues`) — tynn.ai's Issues page, natively.
+ * THE TYNN TAB'S ISSUES (genie#1295 row I1; workspace-ux 0.15.0 surface `issues`, PM GC-1 Tynn #1099) — tynn.ai's
+ * Issues page, natively.
  *
  * The project's one intake queue: ideas, reports and defects before they become work. Status tabs (Open first), a source
- * filter, a search; file, edit, delete, convert into a story, resolve or discard with a reason. Everything here is
- * declared against the workspace-UX contract (test/workspace-ux-contract.test.ts holds it to contracts/workspace-ux.json)
+ * filter, a search; file, edit, delete, and TRIAGE through Tynn's one door (`POST /issues/{id}/triage`): propose a Slice
+ * on a release, open a Spike group, record a correction on an accepted Slice, discard or resolve with a reason. An issue is
+ * triaged, never copied: what it became links back to it, and the issue shows those links. Everything here is declared
+ * against the workspace-UX contract (test/workspace-ux-contract-issues.test.ts holds it to contracts/workspace-ux.json)
  * and talks to Tynn's issue-queue door (`/api/v1/projects/{id}/issues…`, pairing scope `genie:issue-queue`) as the person:
  * Tynn's own page gate, builder, actions and policies decide, and every refusal is its 404.
  */
@@ -15,15 +18,17 @@ export const ISSUES_SCOPE = 'genie:issue-queue';
 export const ISSUES_DATA_API = { method: 'GET', path: '/issues' } as const;
 export const ISSUES_QUERY = ['status', 'source', 'q'] as const;
 export const ISSUES_FILTERS = {
-    status: ['open', 'converted', 'resolved', 'discarded', 'all'],
+    status: ['open', 'proposed', 'spiked', 'correction', 'discarded', 'resolved', 'all'],
     default: 'open',
     source: ['feedback', 'issue', 'wish', 'github'],
 } as const;
 export const ISSUES_LIMIT = 100;
-export const ISSUES_ANSWER = ['project_id', 'cursor', 'issues', 'filters', 'statuses', 'features', 'convertible_versions', 'can_triage'] as const;
+export const ISSUES_ANSWER = ['project_id', 'cursor', 'issues', 'filters', 'statuses', 'features', 'triage_releases', 'can_triage'] as const;
 export const ISSUES_FIELDS = {
-    issue: ['id', 'issue_number', 'title', 'description', 'status', 'type', 'priority', 'source', 'context_url', 'from', 'version_number', 'feature_ids', 'solutions', 'converted_story_id', 'converted_story_number', 'github', 'created_at'],
+    issue: ['id', 'issue_number', 'title', 'description', 'status', 'type', 'priority', 'source', 'context_url', 'from', 'release_number', 'feature_ids', 'solutions', 'actions', 'links', 'slices', 'spike_group', 'github', 'created_at'],
 } as const;
+/** Every status an issue can have (the contract's `data.statuses`): open, then what triage made of it. */
+export const ISSUES_STATUSES = ['open', 'proposed', 'spiked', 'correction', 'discarded', 'resolved'] as const;
 
 /** tynn.ai's issue types, in its order, each with its icon, label and the colour on the card's edge (Issues.jsx). */
 export const ISSUE_TYPE_LOOK: Readonly<Record<string, { readonly label: string; readonly icon: string; readonly border: string | null }>> = {
@@ -43,9 +48,21 @@ export const ISSUES_FORM = {
     required: ['title'],
     defaults: { type: 'enhancement', priority: 'normal' },
 } as const;
-export const ISSUES_TRIAGE = { guard: 'can_triage', while: 'open' } as const;
-export const ISSUES_CONVERT_STATUSES = ['active', 'accepted'] as const;
-export const ISSUES_CLOSE_VERDICTS = { resolve: 'resolved', discard: 'discarded' } as const;
+/**
+ * Triage: ONE door for every verdict (the contract's `data.triage`). `actions` is the door's verbs in the order a page
+ * offers them; each issue row names the ones this person may take on it now (tynn.ai IssueTriage::actionsIn: an open
+ * issue all five, a proposed one another Slice, the rest none). `releases` is the answer's list a Slice is proposed on.
+ * A link back is {kind, number, title, url}, of the kinds below.
+ */
+export const ISSUES_TRIAGE = {
+    door: { method: 'POST', path: '/issues/{issueId}/triage', body: ['action'] },
+    actions: ['propose', 'spike', 'correction', 'discard', 'resolve'],
+    releases: 'triage_releases',
+    link: ['kind', 'number', 'title', 'url'],
+    linkKinds: ['slice', 'spike_group', 'correction'],
+} as const;
+/** Delete is not triage: only on an open issue, for a person who may triage (as before the cutover). */
+export const ISSUES_DELETE_WHILE = 'open';
 
 export type IssueMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 /** Every action the tab offers, by the contract's id, with the method and path it calls (under the project). */
@@ -55,15 +72,44 @@ export const ISSUES_API: Readonly<Record<string, { readonly method: IssueMethod;
     'issue.create': { method: 'POST', path: '/issues' },
     'issue.update': { method: 'PATCH', path: '/issues/{issueId}' },
     'issue.delete': { method: 'DELETE', path: '/issues/{issueId}' },
-    'issue.convert': { method: 'POST', path: '/issues/{issueId}/convert' },
-    'issue.resolve': { method: 'POST', path: '/issues/{issueId}/close' },
-    'issue.discard': { method: 'POST', path: '/issues/{issueId}/close' },
+    'issue.propose': { method: 'POST', path: '/issues/{issueId}/triage' },
+    'issue.spike': { method: 'POST', path: '/issues/{issueId}/triage' },
+    'issue.correction': { method: 'POST', path: '/issues/{issueId}/triage' },
+    'issue.discard': { method: 'POST', path: '/issues/{issueId}/triage' },
+    'issue.resolve': { method: 'POST', path: '/issues/{issueId}/triage' },
 };
-/** A contract action the tab does not offer yet, with why. None: the Issues page is whole. */
+/** A contract action the tab does not offer yet, with why. None: every action is offered (one Spike field is left out, below). */
 export const ISSUES_GAPS: Readonly<Record<string, string>> = {};
 
+/** Each action's body as the contract declares it: `action` (the door's verb) and each field, `required` or `optional`. */
+export const ISSUES_BODIES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+    'issue.propose': { action: 'propose', release_id: 'required', title: 'optional', description: 'optional' },
+    'issue.spike': {
+        action: 'spike', question: 'optional', success_boundary: 'optional', baseline: 'optional', representative_data: 'optional',
+        timebox_ends_at: 'optional', repository_id: 'optional', release_id: 'optional',
+    },
+    'issue.correction': { action: 'correction', slice: 'required', claim: 'required', scope: 'optional' },
+    'issue.discard': { action: 'discard', reason: 'required' },
+    'issue.resolve': { action: 'resolve', reason: 'required' },
+};
+/** The status each action leaves the issue in (the contract's `to`). */
+export const ISSUES_TO: Readonly<Record<string, string>> = {
+    'issue.create': 'open',
+    'issue.propose': 'proposed',
+    'issue.spike': 'spiked',
+    'issue.correction': 'correction',
+    'issue.discard': 'discarded',
+    'issue.resolve': 'resolved',
+};
+/** The Spike group fields the tab's Spike form asks for. */
+export const ISSUES_SPIKE_FORM = ['question', 'success_boundary', 'baseline', 'representative_data', 'timebox_ends_at', 'release_id'] as const;
+/** The optional Spike fields the form does not ask for, with why. Tynn opens the group without them. */
+export const ISSUES_SPIKE_LEFT_OUT: Readonly<Record<string, string>> = {
+    repository_id: 'The Issues answer lists no repositories to choose from, so the form cannot offer one; the full Spike group form is Tynn #936 (PM G-3, the owner decides a Spike group in Genie).',
+};
+
 /** Every state the tab draws (TynnIssuesPanel), as the contract names them. */
-export const ISSUES_STATES = ['loading', 'status-tabs', 'source-filter', 'search', 'empty', 'card', 'open-issue', 'not-found', 'create', 'triage', 'convert', 'close-reason', 'refused', 'live', 'reconnecting', 'not-linked', 'signed-out'] as const;
+export const ISSUES_STATES = ['loading', 'status-tabs', 'source-filter', 'search', 'empty', 'card', 'open-issue', 'not-found', 'create', 'triage', 'propose', 'link-back', 'close-reason', 'refused', 'live', 'reconnecting', 'not-linked', 'signed-out'] as const;
 
 /** How the queue goes live, as the contract's `data.live` declares it (its prose left out): the queue's own channel. */
 export const ISSUES_LIVE = {
@@ -85,6 +131,8 @@ export const ISSUES_LIVE = {
 export interface IssueFilters { readonly status: string; readonly source: string | null; readonly q: string }
 export interface IssueGithub { readonly repo: string; readonly number: number; readonly url: string | null; readonly state: string | null }
 export interface IssueSolution { readonly title: string; readonly description: string | null }
+/** What an issue became, linking back: a Slice, a Spike group, or the Slice a correction was recorded on. */
+export interface IssueLink { readonly kind: string; readonly number: number | null; readonly title: string | null; readonly url: string }
 export interface IssueRow {
     readonly id: string;
     /** `#7`. */
@@ -98,19 +146,26 @@ export interface IssueRow {
     readonly contextUrl: string | null;
     /** Who raised it, when anyone is recorded; never invented. */
     readonly from: string | null;
-    readonly versionNumber: string | null;
+    /** The release it was raised on, when Tynn records one. */
+    readonly releaseNumber: string | null;
     readonly featureIds: readonly string[];
     readonly solutions: readonly IssueSolution[];
-    readonly convertedStoryNumber: number | null;
+    /** The triage verbs this person may take on it now, as Tynn names them on the row. */
+    readonly actions: readonly string[];
+    /** Every link back, in Tynn's order (Slices, the Spike group, the correction). */
+    readonly links: readonly IssueLink[];
+    readonly slices: readonly IssueLink[];
+    readonly spikeGroup: IssueLink | null;
     readonly github: IssueGithub | null;
     readonly createdAt: string | null;
 }
-export interface IssueVersion { readonly id: string; readonly number: string; readonly title: string; readonly status: string }
+/** A release a Slice may be proposed on (the answer's `triage_releases`: active first, then accepted). */
+export interface IssueRelease { readonly id: string; readonly number: string; readonly title: string; readonly status: string }
 export interface IssueQueueView {
     readonly issues: readonly IssueRow[];
     readonly filters: IssueFilters;
     readonly features: readonly { readonly id: string; readonly title: string }[];
-    readonly versions: readonly IssueVersion[];
+    readonly releases: readonly IssueRelease[];
     readonly canTriage: boolean;
     readonly cursor: string | null;
 }
@@ -157,6 +212,18 @@ export function normalizeIssueFilters(raw: unknown): IssueFilters {
     return { status, source, q };
 }
 
+const LINK_KINDS: readonly string[] = ISSUES_TRIAGE.linkKinds;
+/** A link back, or null: a kind the contract does not name, or a url that is not http(s), is never drawn as a link. */
+function parseLink(raw: unknown, kind?: string): IssueLink | null {
+    if (!isRow(raw)) return null;
+    const k = kind ?? str(raw.kind);
+    const url = str(raw.url);
+    if (k === null || !LINK_KINDS.includes(k) || url === null || !/^https?:\/\//i.test(url)) return null;
+    return { kind: k, number: num(raw.number), title: str(raw.title), url };
+}
+const links = (raw: unknown, kind?: string): IssueLink[] =>
+    Array.isArray(raw) ? raw.map((l) => parseLink(l, kind)).filter((l): l is IssueLink => l !== null) : [];
+
 export function parseIssueRow(raw: unknown): IssueRow | null {
     if (!isRow(raw)) return null;
     const id = str(raw.id);
@@ -177,12 +244,15 @@ export function parseIssueRow(raw: unknown): IssueRow | null {
         source: str(raw.source),
         contextUrl: str(raw.context_url),
         from: str(raw.from),
-        versionNumber: str(raw.version_number),
+        releaseNumber: str(raw.release_number),
         featureIds: Array.isArray(raw.feature_ids) ? raw.feature_ids.filter((x): x is string => typeof x === 'string') : [],
         solutions: Array.isArray(raw.solutions)
             ? raw.solutions.filter(isRow).map((s) => ({ title: str(s.title) ?? '', description: str(s.description) })).filter((s) => s.title !== '')
             : [],
-        convertedStoryNumber: num(raw.converted_story_number),
+        actions: Array.isArray(raw.actions) ? raw.actions.filter((x): x is string => typeof x === 'string') : [],
+        links: links(raw.links),
+        slices: links(raw.slices, 'slice'),
+        spikeGroup: parseLink(raw.spike_group, 'spike_group'),
         github: gh && ghRepo !== null && ghNumber !== null ? { repo: ghRepo, number: ghNumber, url: str(gh.url), state: str(gh.state) } : null,
         createdAt: str(raw.created_at),
     };
@@ -199,8 +269,8 @@ export function parseIssueQueue(json: unknown): IssueQueueView | null {
         features: Array.isArray(json.features)
             ? json.features.filter(isRow).map((f) => ({ id: str(f.id) ?? '', title: str(f.title) ?? '' })).filter((f) => f.id !== '')
             : [],
-        versions: Array.isArray(json.convertible_versions)
-            ? json.convertible_versions.filter(isRow).map((v) => ({ id: str(v.id) ?? '', number: str(v.number) ?? '', title: str(v.title) ?? '', status: str(v.status) ?? '' })).filter((v) => v.id !== '')
+        releases: Array.isArray(json.triage_releases)
+            ? json.triage_releases.filter(isRow).map((v) => ({ id: str(v.id) ?? '', number: str(v.number) ?? '', title: str(v.title) ?? '', status: str(v.status) ?? '' })).filter((v) => v.id !== '')
             : [],
         canTriage: json.can_triage === true,
         cursor: str(json.cursor),
@@ -215,9 +285,18 @@ export function parseIssueChanges(json: unknown): IssueChanges | null {
     return { cursor, ids: json.ids.filter((x): x is string => typeof x === 'string'), rows: rows(json.rows) };
 }
 
-/** Triage (delete, resolve, discard, convert) — offered only on an open issue, to a person who may triage. */
-export function triageOf(view: Pick<IssueQueueView, 'canTriage'>, issue: Pick<IssueRow, 'status'>): boolean {
-    return view.canTriage && issue.status === ISSUES_TRIAGE.while;
+/**
+ * The triage actions (contract ids, in the door's order) offered on an issue: the verbs Tynn names on its row, to a person
+ * who may triage. A verb the door does not have is never offered.
+ */
+export function triageActionsOf(view: Pick<IssueQueueView, 'canTriage'>, issue: Pick<IssueRow, 'actions'>): string[] {
+    if (!view.canTriage) return [];
+    return ISSUES_TRIAGE.actions.filter((verb) => issue.actions.includes(verb)).map((verb) => `issue.${verb}`);
+}
+
+/** Delete: only on an open issue, to a person who may triage. */
+export function mayDelete(view: Pick<IssueQueueView, 'canTriage'>, issue: Pick<IssueRow, 'status'>): boolean {
+    return view.canTriage && issue.status === ISSUES_DELETE_WHILE;
 }
 
 /**
@@ -305,16 +384,27 @@ export function issueEditBody(before: IssueRow, raw: unknown): Record<string, un
     return Object.keys(out).length > 0 ? out : null;
 }
 
-export function convertBody(raw: unknown): { version_id: string } | null {
-    const v = isRow(raw) ? str(raw.version_id) : null;
-    return v === null ? null : { version_id: v };
-}
-
-/** Resolve or discard: the verdict the action names, and the reason — never without one. */
-export function closeBody(action: string, raw: unknown): { verdict: 'resolve' | 'discard'; reason: string } | null {
-    const verdict = action === 'issue.resolve' ? 'resolve' : action === 'issue.discard' ? 'discard' : null;
-    const reason = isRow(raw) && typeof raw.reason === 'string' ? raw.reason.trim() : '';
-    return verdict === null || reason === '' ? null : { verdict, reason };
+/**
+ * A triage action's body for the door: `action` (its verb) and only the fields the contract declares for it, each a
+ * trimmed non-empty string; null when a required one is missing, or the action is not a triage action. A description is
+ * sent as written (Markdown), only trimmed to decide whether it is there.
+ */
+export function triageBody(action: string, raw: unknown): ({ action: string } & Record<string, string>) | null {
+    if (!Object.hasOwn(ISSUES_BODIES, action)) return null;
+    const spec = ISSUES_BODIES[action]!;
+    const b = isRow(raw) ? raw : {};
+    const out: { action: string } & Record<string, string> = { action: spec.action! };
+    for (const [field, need] of Object.entries(spec)) {
+        if (field === 'action') continue;
+        const v = b[field];
+        const text = typeof v === 'string' ? v.trim() : typeof v === 'number' && Number.isFinite(v) ? String(v) : '';
+        if (text === '') {
+            if (need === 'required') return null;
+            continue;
+        }
+        out[field] = field === 'description' && typeof v === 'string' ? v : text;
+    }
+    return out;
 }
 
 export function issueChannel(projectId: string): string {

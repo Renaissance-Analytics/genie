@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { parseIssueQueue, performIssueAction, type IssueOp } from '../src/core/tynn-issues.js';
-import { TynnIssuesPanel } from '../src/renderer/components/TynnIssuesPanel.js';
+import { TRIAGE_LOOK, TynnIssuesPanel } from '../src/renderer/components/TynnIssuesPanel.js';
 import { ICON_NAMES } from '../src/renderer/icons.js';
 import { ISSUE_TYPE_LOOK } from '../src/core/tynn-issues.js';
 
@@ -40,6 +40,8 @@ const QUEUE = (over: Record<string, unknown> = {}) => parseIssueQueue({
     ...over,
 })!;
 const noop = () => {};
+/** The disabled ATTRIBUTE (the class list always carries `disabled:opacity-50`, so a substring check proves nothing). */
+const DISABLED = /\sdisabled(?:=""|\s|>|\/)/;
 const render = (props: Partial<Parameters<typeof TynnIssuesPanel>[0]> = {}) =>
     renderToStaticMarkup(<TynnIssuesPanel state={{ state: 'ready', view: QUEUE() }} onFilters={noop} onAction={noop} {...props} />);
 const tag = (html: string, attr: string) => html.match(new RegExp(`<[^>]*${attr}[^>]*>`))?.[0] ?? '';
@@ -111,6 +113,12 @@ describe('the cards', () => {
     it('register every type\'s icon (an unregistered name is a blank)', () => {
         for (const look of Object.values(ISSUE_TYPE_LOOK)) expect(ICON_NAMES).toContain(look.icon);
     });
+
+    it('register every triage action\'s icon, and name one for each action the door has', () => {
+        expect(Object.keys(TRIAGE_LOOK)).toEqual(['issue.propose', 'issue.spike', 'issue.correction', 'issue.discard', 'issue.resolve']);
+        for (const look of Object.values(TRIAGE_LOOK)) expect(ICON_NAMES).toContain(look.icon);
+        expect(ICON_NAMES).toContain('link');
+    });
 });
 
 describe('an open issue', () => {
@@ -162,13 +170,13 @@ describe('an open issue', () => {
         expect(form).toMatch(/<option value="r1" selected[^>]*>v0\.4 Now \(active\)/);
         expect(form).toMatch(/<option value="r2"[^>]*>v0\.3 Then \(accepted\)/);
         expect(form).toMatch(/<input[^>]*aria-label="Slice title \(optional\)"/);
-        expect(tag(html, 'data-issue-confirm-triage="issue.propose"')).not.toContain('disabled');
+        expect(tag(html, 'data-issue-confirm-triage="issue.propose"')).not.toMatch(DISABLED);
     });
 
     it('says there is no release to propose on, and offers no Propose, when Tynn lists none', () => {
         const html = render({ open: 'i1', triaging: 'issue.propose', state: { state: 'ready', view: QUEUE({ triage_releases: [] }) } });
         expect(html).toContain('No active or accepted release to propose a Slice on.');
-        expect(tag(html, 'data-issue-confirm-triage="issue.propose"')).toContain('disabled');
+        expect(tag(html, 'data-issue-confirm-triage="issue.propose"')).toMatch(DISABLED);
     });
 
     it('opens a Spike group with its question, success boundary, baseline, representative data, time-box and release', () => {
@@ -183,7 +191,16 @@ describe('an open issue', () => {
         expect(form).toMatch(/<input[^>]*aria-label="Slice \(number or id\)"/);
         expect(form).toMatch(/<textarea[^>]*aria-label="Claim"/);
         expect(form).toMatch(/<input[^>]*aria-label="Scope \(optional\)"/);
-        expect(tag(html, 'data-issue-confirm-triage="issue.correction"')).toContain('disabled');
+        expect(tag(html, 'data-issue-confirm-triage="issue.correction"')).toMatch(DISABLED);
+    });
+
+    it('stays on a triaged issue as Tynn answered it, showing what it became, when the queue\'s filters no longer hold it', () => {
+        const answered = parseIssueQueue({ project_id: 'p1', cursor: 'c', filters: {}, issues: [issue({ id: 'i9', issue_number: 9, status: 'proposed', actions: ['propose'], links: [SLICE], slices: [SLICE] })] })!.issues[0]!;
+        const html = render({ open: 'i9', held: answered });
+        expect(html).toMatch(/data-issue-form="i9"/);
+        expect(el(html, 'data-issue-link="slice"')).toContain('Slice #12');
+        // Held is only for the issue that is open.
+        expect(render({ open: 'nope', held: answered })).toContain('This issue may have been deleted.');
     });
 
     it('says an issue that is gone is gone', () => {
@@ -193,7 +210,7 @@ describe('an open issue', () => {
     it('asks for a reason before it resolves or discards', () => {
         const html = render({ open: 'i1', triaging: 'issue.discard' });
         expect(html).toMatch(/<textarea[^>]*aria-label="Why is this not being done\?"/);
-        expect(tag(html, 'data-issue-confirm-triage="issue.discard"')).toContain('disabled');
+        expect(tag(html, 'data-issue-confirm-triage="issue.discard"')).toMatch(DISABLED);
         expect(render({ open: 'i1', triaging: 'issue.resolve' })).toMatch(/<textarea[^>]*aria-label="How was this dealt with\?"/);
     });
 });
@@ -225,8 +242,8 @@ describe('every action says what it is doing', () => {
         expect(el(failed, 'data-issue-retry')).toMatch(/Retry/);
         const running = render({ open: 'i1', triaging: 'issue.propose', op: { action: 'issue.propose', phase: 'running' } });
         expect(running).toContain('Proposing a Slice…');
-        expect(tag(running, 'data-issue-action="propose"')).toContain('disabled');
-        expect(tag(running, 'data-issue-confirm-triage="issue.propose"')).toContain('disabled');
+        expect(tag(running, 'data-issue-action="propose"')).toMatch(DISABLED);
+        expect(tag(running, 'data-issue-confirm-triage="issue.propose"')).toMatch(DISABLED);
     });
 });
 
@@ -244,18 +261,18 @@ describe('the states with nothing to show, and live', () => {
 });
 
 describe('the tab\'s nav', () => {
-    it('lists Issues in tynn.ai\'s place (before WIP and the board) with tynn.ai\'s icon', async () => {
+    it('lists Issues in tynn.ai\'s place (before the board) with tynn.ai\'s icon', async () => {
         const { TYNN_SECTIONS } = await import('../src/core/tynn-pages.js');
         const ids = TYNN_SECTIONS.map((s) => s.id);
         expect(ids.indexOf('issues')).toBeGreaterThanOrEqual(0);
-        expect(ids.indexOf('issues')).toBeLessThan(ids.indexOf('wip'));
+        expect(ids.indexOf('issues')).toBeLessThan(ids.indexOf('board'));
         expect(TYNN_SECTIONS.find((s) => s.id === 'issues')).toMatchObject({ icon: 'sparkles', label: 'Issues' });
     });
 
     it('offers Issues only where the window can reach it', async () => {
         const { TynnSectionNav } = await import('../src/renderer/components/TynnTab.js');
         expect(renderToStaticMarkup(<TynnSectionNav current="board" onSection={noop} />)).toMatch(/aria-label="Issues"/);
-        const without = renderToStaticMarkup(<TynnSectionNav current="board" onSection={noop} offered={['wip', 'board']} />);
+        const without = renderToStaticMarkup(<TynnSectionNav current="board" onSection={noop} offered={['board']} />);
         expect(without).not.toMatch(/aria-label="Issues"/);
         expect(without).toMatch(/aria-label="Board"/);
     });
