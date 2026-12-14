@@ -14,6 +14,7 @@
  */
 
 import { releaseLookOf, type ReleaseLook } from './release-kind.js';
+import type { TynnMismatchKind } from './tynn-api-version.js';
 import { LEGACY_STATUS_STATE, SLICE_STATE_LABEL, sliceStateLabel, sliceStateOf, type ShownSliceState } from './slice-state.js';
 
 export type BoardLevel = 'versions' | 'stories' | 'tasks';
@@ -253,7 +254,10 @@ export type TynnBoardState =
  * for a create the title and description (the parent is in `ids`); for an edit the fields that change.
  */
 export interface BoardActionInput { readonly action: string; readonly ids: BoardIds; readonly body?: Readonly<Record<string, unknown>> }
-export type BoardRefusal = { ok: false; state: 'not-linked' | 'signed-out' | 'transition-refused' | 'error'; reason: string };
+export type BoardRefusal =
+    | { ok: false; state: 'not-linked' | 'signed-out' | 'transition-refused' | 'error'; reason: string }
+    /** This Genie and this Tynn do not match (PM GC-1): who must update. Drawn as a notice, never a grey line. */
+    | { ok: false; state: 'mismatch'; kind: TynnMismatchKind; reason: string };
 /** What the tab needs from the host: the board at a scope, and one action — both for the WORKSPACE's own project. */
 export interface TynnBoardHost {
     read(workspaceId: string, scope: BoardScope): Promise<{ ok: true; view: BoardView; detail?: BoardDetail | null; detailRefused?: string | null } | BoardRefusal>;

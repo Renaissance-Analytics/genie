@@ -1,4 +1,4 @@
-import { tynnApiRefusal } from '../core/tynn-api-version.js';
+import { tynnApiRefusal, TynnVersionMismatch, type TynnMismatchKind } from '../core/tynn-api-version.js';
 import {
     assignBody,
     boardActionRequest,
@@ -37,7 +37,16 @@ export interface TynnBoardPorts {
     request(path: string, init: { method: BoardMethod; body?: unknown }): Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 }
 
-export type TynnBoardRefusal = { ok: false; state: 'not-linked' | 'signed-out' | 'transition-refused' | 'error'; reason: string };
+export type TynnBoardRefusal =
+    | { ok: false; state: 'not-linked' | 'signed-out' | 'transition-refused' | 'error'; reason: string }
+    /** This Genie and this Tynn do not match (PM GC-1): who must update, and why. The Tynn tab draws it as a notice. */
+    | { ok: false; state: 'mismatch'; kind: TynnMismatchKind; reason: string };
+
+/** A failed call as a refusal: the account's typed mismatch is its own state; anything else is an error in its words. */
+export function thrownRefusal(error: unknown): TynnBoardRefusal {
+    if (error instanceof TynnVersionMismatch) return { ok: false, state: 'mismatch', kind: error.kind, reason: error.message };
+    return { ok: false, state: 'error', reason: error instanceof Error ? error.message : String(error) };
+}
 
 export const NOT_LINKED: TynnBoardRefusal = { ok: false, state: 'not-linked', reason: 'This workspace has no Tynn project.' };
 export const SIGNED_OUT: TynnBoardRefusal = { ok: false, state: 'signed-out', reason: 'Genie is not signed in to Tynn. Settings → Accounts → Tynn.' };
@@ -59,7 +68,7 @@ export async function refusal(res: { status: number; json(): Promise<unknown> })
     if (res.status === 404 || res.status === 401 || res.status === 403) return REFUSED;
     const raw = await bodyOf(res);
     const contract = tynnApiRefusal(res.status, raw);
-    if (contract) return { ok: false, state: 'error', reason: contract.reason };
+    if (contract) return contract.kind === 'removed' ? { ok: false, state: 'error', reason: contract.reason } : { ok: false, state: 'mismatch', kind: contract.kind, reason: contract.reason };
     const body = raw as { message?: unknown; errors?: Record<string, unknown> } | null;
     const firstError = body?.errors ? Object.values(body.errors).flat().find((m): m is string => typeof m === 'string') : undefined;
     const reason = firstError ?? (typeof body?.message === 'string' && body.message !== '' ? body.message : `Tynn answered ${res.status}`);

@@ -47,7 +47,7 @@ describe('the update button, from Genie\'s own update state', () => {
 });
 
 describe('the page door reads a mismatch as its own state, never a bare error', () => {
-    const ports = (request: () => Promise<{ ok: boolean; status: number; text(): Promise<string> }>) => ({
+    const ports = (request: () => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>) => ({
         projectFor: () => 'p1', signedIn: () => true, request,
     }) as unknown as Parameters<typeof readTynnPage>[0];
 
@@ -56,8 +56,8 @@ describe('the page door reads a mismatch as its own state, never a bare error', 
         expect(r).toEqual({ ok: false, state: 'mismatch', kind: 'update-genie', reason: 'This Genie needs a matching Tynn. Update Genie.' });
     });
     it('Tynn\'s 426 update_genie is the same notice', async () => {
-        const body = JSON.stringify({ code: 'update_genie', message: 'This Genie is older than Tynn.', min_genie: '2.0.0-beta.66' });
-        const r = await readTynnPage(ports(() => Promise.resolve({ ok: false, status: 426, text: async () => body })), 'w1', 'releases', {});
+        const body = { code: 'update_genie', message: 'This Genie is older than Tynn.', min_genie: '2.0.0-beta.66' };
+        const r = await readTynnPage(ports(() => Promise.resolve({ ok: false, status: 426, json: async () => body })), 'w1', 'releases', {});
         expect(r).toMatchObject({ ok: false, state: 'mismatch', kind: 'update-genie' });
     });
     it('any other failure is still an error', async () => {

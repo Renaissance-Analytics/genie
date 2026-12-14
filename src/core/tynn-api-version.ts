@@ -62,16 +62,33 @@ export function compareGenieVersions(a: string, b: string): number | null {
     return 0;
 }
 
+/** Who must update when this Genie and this Tynn do not match: Genie (Tynn is newer) or Tynn (it is older). */
+export type TynnMismatchKind = 'update-genie' | 'update-tynn';
+export interface TynnMismatch { readonly kind: TynnMismatchKind; readonly reason: string }
+
+/**
+ * The account refuses a Tynn call because this Genie and this Tynn do not match (no call is made). Typed, so every
+ * client reads it as its own state, never by its words.
+ */
+export class TynnVersionMismatch extends Error {
+    constructor(readonly kind: TynnMismatchKind, reason: string) {
+        super(reason);
+        this.name = 'TynnVersionMismatch';
+    }
+}
+
 /**
  * Tynn's `/api/meta` judged: null when Tynn serves the date Genie speaks (and, when Genie knows its own version, Genie
- * is at least Tynn's `min_genie`); otherwise the sentence the person reads. A fault (5xx, unreachable) is no verdict:
- * null, and Tynn is asked again later. A 404 is a Tynn from before the dated API, which is older than this Genie.
+ * is at least Tynn's `min_genie`); otherwise who must update and the sentence the person reads. A fault (5xx,
+ * unreachable) is no verdict: null, and Tynn is asked again later. A 404 is a Tynn from before the dated API, which is
+ * older than this Genie. `min_genie` is quoted only when this Genie is below it: a Genie that meets it reading "needs
+ * Genie X or newer" is told something false (the coordinator's review of 6-mismatch.png, 2026-12-13).
  */
-export function judgeTynnMeta(status: number, body: unknown, now: number, genieVersion?: string | null): string | null {
+export function tynnMetaVerdict(status: number, body: unknown, now: number, genieVersion?: string | null): TynnMismatch | null {
     if (status >= 500) return null;
-    if (status === 404) return `${MATCHING} This Tynn is older than this Genie: it does not serve Tynn's dated API (${TYNN_API_VERSION}).`;
+    if (status === 404) return { kind: 'update-tynn', reason: `${MATCHING} This Tynn is older than this Genie: it does not serve Tynn's dated API (${TYNN_API_VERSION}).` };
     if (status < 200 || status >= 300 || !isRecord(body) || !Array.isArray(body.versions)) {
-        return `${MATCHING} Tynn did not say which API dates it serves (it answered ${status}).`;
+        return { kind: 'update-tynn', reason: `${MATCHING} Tynn did not say which API dates it serves (it answered ${status}).` };
     }
     const served = body.versions
         .filter(isRecord)
@@ -80,23 +97,27 @@ export function judgeTynnMeta(status: number, body: unknown, now: number, genieV
     const live = served.filter((v) => v.sunset === null || !DATE.test(v.sunset) || Date.parse(`${v.sunset}T00:00:00Z`) > now).map((v) => v.date);
     const minGenie = str(body.min_genie);
     const current = str(body.current);
+    const order = genieVersion && minGenie ? compareGenieVersions(genieVersion, minGenie) : null;
+    const below = order !== null && order < 0 ? ` This Tynn needs Genie ${minGenie} or newer, and this is Genie ${genieVersion}.` : '';
     if (!live.includes(TYNN_API_VERSION)) {
         const newest = [...live, ...(current && DATE.test(current) ? [current] : [])].sort().at(-1) ?? null;
         const speaks = live.length > 0 ? live.join(', ') : 'no date this Genie knows';
         if (newest !== null && newest < TYNN_API_VERSION) {
-            return `${MATCHING} This Tynn is older than this Genie: Genie speaks Tynn's API of ${TYNN_API_VERSION}, and this Tynn serves ${speaks}.`;
+            return { kind: 'update-tynn', reason: `${MATCHING} This Tynn is older than this Genie: Genie speaks Tynn's API of ${TYNN_API_VERSION}, and this Tynn serves ${speaks}.` };
         }
-        return `${MATCHING} Genie speaks Tynn's API of ${TYNN_API_VERSION}, and this Tynn serves ${speaks}. Update Genie${minGenie ? ` (this Tynn needs Genie ${minGenie} or newer)` : ''}.`;
+        return { kind: 'update-genie', reason: `${MATCHING} This Tynn is newer than this Genie: it serves Tynn's API of ${speaks}, and this Genie speaks ${TYNN_API_VERSION}.${below} Update Genie to use this Tynn.` };
     }
-    if (genieVersion && minGenie) {
-        const order = compareGenieVersions(genieVersion, minGenie);
-        if (order !== null && order < 0) return `${MATCHING} This Tynn needs Genie ${minGenie} or newer, and this is Genie ${genieVersion}. Update Genie.`;
-    }
+    if (below) return { kind: 'update-genie', reason: `${MATCHING}${below} Update Genie.` };
     return null;
 }
 
+/** The verdict's sentence alone (null = they match). */
+export function judgeTynnMeta(status: number, body: unknown, now: number, genieVersion?: string | null): string | null {
+    return tynnMetaVerdict(status, body, now, genieVersion)?.reason ?? null;
+}
+
 /** Which refusal of the dated contract this is. */
-export type TynnApiRefusalKind = 'update-genie' | 'needs-matching-tynn' | 'removed';
+export type TynnApiRefusalKind = TynnMismatchKind | 'removed';
 export interface TynnApiRefusal { readonly kind: TynnApiRefusalKind; readonly reason: string }
 
 /**
@@ -112,7 +133,8 @@ export function tynnApiRefusal(status: number, body: unknown): TynnApiRefusal | 
     }
     if (status === 400 && body.code === 'version') {
         const supported = Array.isArray(body.supported) ? body.supported.filter((d): d is string => typeof d === 'string') : [];
-        return { kind: 'needs-matching-tynn', reason: `${MATCHING} Genie speaks Tynn's API of ${TYNN_API_VERSION}, and this Tynn serves ${supported.length ? supported.join(', ') : 'another date'}.` };
+        const newest = [...supported].filter((d) => DATE.test(d)).sort().at(-1) ?? null;
+        return { kind: newest !== null && newest < TYNN_API_VERSION ? 'update-tynn' : 'update-genie', reason: `${MATCHING} Genie speaks Tynn's API of ${TYNN_API_VERSION}, and this Tynn serves ${supported.length ? supported.join(', ') : 'another date'}.` };
     }
     if (status === 410 && body.code === 'removed') {
         const use = isRecord(body.use) ? body.use : null;

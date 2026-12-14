@@ -1,4 +1,5 @@
 import { sliceStateLabel, sliceStateOf, type ShownSliceState } from './slice-state.js';
+import type { TynnMismatchKind } from './tynn-api-version.js';
 import { type BoardLiveSignal, BOARD_LIVE, LIVE_QUIET_MS, type BoardOp, type BoardRefusal, type TynnBoardHost } from './tynn-board.js';
 import { parseFeatures, type FeaturesView } from './tynn-features.js';
 import { issuesQueryPath, normalizeIssueFilters, parseIssueQueue, type IssueQueueView } from './tynn-issues.js';
@@ -445,6 +446,7 @@ export type TynnPageState<V> =
     | { readonly state: 'not-linked' }
     | { readonly state: 'signed-out'; readonly reason: string }
     | { readonly state: 'error'; readonly reason: string }
+    | { readonly state: 'mismatch'; readonly kind: TynnMismatchKind; readonly reason: string }
     | { readonly state: 'ready'; readonly view: V; readonly op?: BoardOp | null };
 
 // ── Live: read again, once per burst, one read at a time ────────────────────────────────────────────────────────────

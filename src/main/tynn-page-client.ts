@@ -1,6 +1,6 @@
 import { featuresActionRequest, featuresBody } from '../core/tynn-features.js';
 import { detailsBody, homeActionRequest, parseTynnPage, tynnPagePath, TYNN_PAGES, type TynnPage, type TynnPageActionAnswer, type TynnPageActionInput, type TynnPageView } from '../core/tynn-pages.js';
-import { bodyOf, NOT_LINKED, refusal, SIGNED_OUT, type TynnBoardPorts, type TynnBoardRefusal } from './tynn-board-client.js';
+import { bodyOf, NOT_LINKED, refusal, SIGNED_OUT, thrownRefusal, type TynnBoardPorts, type TynnBoardRefusal } from './tynn-board-client.js';
 import { readTynnIssues } from './tynn-issues-client.js';
 
 /**
@@ -30,7 +30,7 @@ export async function readTynnPage(
     }
     let res;
     try { res = await ports.request(tynnPagePath(projectId, page, asked), { method: 'GET' }); }
-    catch (error) { return { ok: false, state: 'error', reason: error instanceof Error ? error.message : String(error) }; }
+    catch (error) { return thrownRefusal(error); }
     if (!res.ok) return refusal(res);
     const parsed = parseTynnPage(page, await bodyOf(res));
     return parsed ? { ok: true, ...parsed } : { ok: false, state: 'error', reason: `Tynn answered with something that is not its ${page} page.` };
@@ -57,7 +57,7 @@ export async function runTynnPageAction(ports: TynnBoardPorts, workspaceId: stri
         if (!ports.signedIn()) return SIGNED_OUT;
         let answer;
         try { answer = await ports.request(featureRequest.path, { method: featureRequest.method, ...(built.body !== undefined ? { body: built.body } : {}) }); }
-        catch (error) { return { ok: false, state: 'error', reason: error instanceof Error ? error.message : String(error) }; }
+        catch (error) { return thrownRefusal(error); }
         return answer.ok ? { ok: true, page: null } : refusal(answer);
     }
     const request = typeof input.action === 'string' ? homeActionRequest(projectId, input.action) : null;
@@ -68,7 +68,7 @@ export async function runTynnPageAction(ports: TynnBoardPorts, workspaceId: stri
     if (!ports.signedIn()) return SIGNED_OUT;
     let res;
     try { res = await ports.request(request.path, { method: request.method, body }); }
-    catch (error) { return { ok: false, state: 'error', reason: error instanceof Error ? error.message : String(error) }; }
+    catch (error) { return thrownRefusal(error); }
     if (!res.ok) return refusal(res);
     const parsed = parseTynnPage('home', await bodyOf(res));
     return parsed ? { ok: true, ...parsed } : { ok: false, state: 'error', reason: 'Tynn answered with something that is not the project\'s Details.' };

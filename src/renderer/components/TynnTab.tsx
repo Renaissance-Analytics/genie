@@ -1,5 +1,5 @@
 import { Icon, Sidebar } from '@particle-academy/react-fancy';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type BoardOp, type LiveState } from '../../core/tynn-board.js';
 import { PageFollower, readTynnSection, writeTynnSection, TYNN_FIRST_SECTION, TYNN_SECTIONS, type HomeView, type ReleasesView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState, type TynnSectionId, type TynnTabHost } from '../../core/tynn-pages.js';
 import { TynnBoardTab } from './TynnBoardPanel.js';
@@ -9,6 +9,8 @@ import type { FeaturesView } from '../../core/tynn-features.js';
 import { TynnReleasesPanel } from './TynnReleasesPanel.js';
 import { TynnIssuesTab } from './TynnIssuesPanel.js';
 import type { TynnIssuesHost } from '../../core/tynn-issues.js';
+import type { TynnUpdateControls } from '../../core/tynn-update-notice.js';
+import { guardMismatch, TynnMismatchNotice, type TynnMismatchShown } from './TynnMismatchNotice.js';
 
 /**
  * THE TYNN TAB (genie#1295): tynn.ai's workspace for the workspace's own project — its pages in tynn.ai's order with
@@ -172,7 +174,12 @@ function deviceStore(): Storage | null {
     try { return typeof window === 'undefined' ? null : window.localStorage; } catch { return null; }
 }
 
-export function TynnTab({ workspaceId, host, issues, initialSection }: { workspaceId: string; host: TynnTabHost; issues?: TynnIssuesHost | undefined; initialSection?: TynnSectionId }) {
+export function TynnTab({ workspaceId, host: rawHost, issues: rawIssues, initialSection, updates }: { workspaceId: string; host: TynnTabHost; issues?: TynnIssuesHost | undefined; initialSection?: TynnSectionId; updates?: TynnUpdateControls | undefined }) {
+    // A GENIE AND A TYNN THAT DO NOT MATCH (PM GC-1) are one notice in place of the page, whichever page found out.
+    const [mismatch, setMismatch] = useState<TynnMismatchShown | null>(null);
+    const [attempt, setAttempt] = useState(0);
+    const host = useMemo(() => guardMismatch(rawHost, setMismatch), [rawHost]);
+    const issues = useMemo(() => (rawIssues ? guardMismatch(rawIssues, setMismatch) : undefined), [rawIssues]);
     // A page this host cannot read is not offered; the board always is. Issues has its own door (row I1).
     const offered = TYNN_SECTIONS.map((s) => s.id).filter((id) => id === 'board' || (id === 'issues' ? issues !== undefined : host.page !== undefined));
     // A link that names a page wins; else the page you were on (Tynn #545); else Home, as tynn.ai's project opens, or the
@@ -183,12 +190,17 @@ export function TynnTab({ workspaceId, host, issues, initialSection }: { workspa
         <div data-tynn-tab="" className="flex min-h-0 min-w-0 flex-1 flex-col">
             {offered.length > 1 ? <TynnSectionNav current={section} onSection={choose} offered={offered} /> : null}
             <div className="flex min-h-0 min-w-0 flex-1 overflow-auto">
-                {section === 'issues' && issues ? <TynnIssuesTab workspaceId={workspaceId} host={issues} />
-                    : section === 'releases' && host.page ? <TynnReleasesTab workspaceId={workspaceId} host={host} />
-                    : section === 'home' && host.page ? <TynnHomeTab workspaceId={workspaceId} host={host} />
-                    : section === 'features' && host.page ? <TynnFeaturesTab workspaceId={workspaceId} host={host} />
-                        : <TynnBoardTab workspaceId={workspaceId} host={host} />}
+                {mismatch ? <TynnMismatchNotice shown={mismatch} updates={updates} onRecheck={() => { setMismatch(null); setAttempt((n) => n + 1); }} />
+                    : <TynnSectionPage key={`${section} ${attempt}`} section={section} workspaceId={workspaceId} host={host} issues={issues} />}
             </div>
         </div>
     );
+}
+
+function TynnSectionPage({ section, workspaceId, host, issues }: { section: TynnSectionId; workspaceId: string; host: TynnTabHost; issues: TynnIssuesHost | undefined }) {
+    return section === 'issues' && issues ? <TynnIssuesTab workspaceId={workspaceId} host={issues} />
+        : section === 'releases' && host.page ? <TynnReleasesTab workspaceId={workspaceId} host={host} />
+        : section === 'home' && host.page ? <TynnHomeTab workspaceId={workspaceId} host={host} />
+        : section === 'features' && host.page ? <TynnFeaturesTab workspaceId={workspaceId} host={host} />
+            : <TynnBoardTab workspaceId={workspaceId} host={host} />;
 }

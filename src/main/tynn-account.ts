@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { chmod, lstat, readFile, rm } from 'node:fs/promises';
-import { judgeTynnMeta, TYNN_META_PATH, tynnApiRefusal, withTynnVersion } from '../core/tynn-api-version.js';
+import { TYNN_META_PATH, tynnApiRefusal, tynnMetaVerdict, TynnVersionMismatch, withTynnVersion, type TynnMismatch, type TynnMismatchKind } from '../core/tynn-api-version.js';
 import { signInCodeFrom, tynnSignInUrl } from '../core/tynn-sign-in.js';
 import type { KeychainRead, KeychainResult, SecretName } from './keychain.js';
 import type { MigrationSource, OldRead } from './keychain-migration.js';
@@ -189,7 +189,7 @@ export class TynnAccount implements TynnAccountPort {
     #savedUser: string | null = null;
     #through: string | null = null;
     /** "This Genie needs a matching Tynn …" while Tynn does not serve the API date Genie speaks (PM GC-1); null when it does. */
-    #mismatch: string | null = null;
+    #mismatch: TynnMismatch | null = null;
     #metaAt = Number.NEGATIVE_INFINITY;
     #usedCodes: string[] = [];
     #authWork: Promise<unknown> = Promise.resolve();
@@ -342,7 +342,7 @@ export class TynnAccount implements TynnAccountPort {
         if (res.status >= 500) return;
         const body = await res.json().catch(() => null);
         this.#metaAt = (this.#ports.now ?? Date.now)();
-        this.#noteMismatch(judgeTynnMeta(res.status, body, this.#metaAt, this.#ports.genieVersion ?? null));
+        this.#noteMismatch(tynnMetaVerdict(res.status, body, this.#metaAt, this.#ports.genieVersion ?? null));
     }
 
     /** A 426 update_genie or a 400 version is the account's verdict, not one call's: it stands until /api/meta says otherwise. */
@@ -350,14 +350,16 @@ export class TynnAccount implements TynnAccountPort {
         if (res.status !== 426 && res.status !== 400) return false;
         const refused = tynnApiRefusal(res.status, await res.json().catch(() => null));
         if (!refused || refused.kind === 'removed') return false;
-        this.#noteMismatch(refused.reason);
+        this.#noteMismatch({ kind: refused.kind, reason: refused.reason });
         return true;
     }
 
     /** What the person reads while Tynn and this Genie do not speak the same API date; null when they do. */
-    mismatch(): string | null { return this.#mismatch; }
-    #noteMismatch(verdict: string | null): void {
-        if (this.#mismatch === verdict) return;
+    mismatch(): string | null { return this.#mismatch?.reason ?? null; }
+    /** Who must update while they do not match: Genie (this Tynn is newer) or Tynn (it is older); null when they match. */
+    mismatchKind(): TynnMismatchKind | null { return this.#mismatch?.kind ?? null; }
+    #noteMismatch(verdict: TynnMismatch | null): void {
+        if (this.#mismatch?.kind === verdict?.kind && this.#mismatch?.reason === verdict?.reason) return;
         this.#mismatch = verdict;
         for (const l of this.#listeners) l();
     }
@@ -409,7 +411,7 @@ export class TynnAccount implements TynnAccountPort {
             await this.#ports.cookies.set(host, 'genie_token', code);
             const res = await this.#fetch('/api/v1/me', { method: 'GET' }, null, host);
             const versionRefusal = res.status === 426 || res.status === 400 ? tynnApiRefusal(res.status, await res.json().catch(() => null)) : null;
-            if (versionRefusal) { this.#noteMismatch(versionRefusal.reason); return { ok: false, reason: versionRefusal.reason }; }
+            if (versionRefusal && versionRefusal.kind !== 'removed') { this.#noteMismatch({ kind: versionRefusal.kind, reason: versionRefusal.reason }); return { ok: false, reason: versionRefusal.reason }; }
             if (!res.ok) return { ok: false, reason: 'Tynn did not accept that code. Codes work once and expire 5 minutes after the Tynn page opens — open Tynn again for a fresh one.' };
             const body = await res.json() as Record<string, unknown> | null;
             const me = parseMe(body);
@@ -453,7 +455,7 @@ export class TynnAccount implements TynnAccountPort {
         if (this.#mismatch !== null) {
             // Asked again at most every META_RECHECK_MS: Tynn may have been upgraded (or Genie updated) since.
             if ((this.#ports.now ?? Date.now)() - this.#metaAt >= META_RECHECK_MS) await this.#checkMeta(init.signal);
-            if (this.#mismatch !== null) throw new Error(this.#mismatch);
+            if (this.#mismatch !== null) throw new TynnVersionMismatch(this.#mismatch.kind, this.#mismatch.reason);
         }
         const res = await this.#fetch(path, init, credential);
         if (this.#credential === credential && await this.#versionRefused(res)) return res;

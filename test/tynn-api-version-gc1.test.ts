@@ -84,8 +84,8 @@ describe("judging Tynn's /api/meta", () => {
         expect(judgeTynnMeta(200, meta({ current: '2027-03-01', versions: [{ date: '2026-12-01', sunset: '2027-06-01' }, { date: '2027-03-01', sunset: null }] }), now)).toBeNull();
     });
 
-    it('says a NEWER Tynn no longer speaks this Genie, naming both dates and the Genie it wants', () => {
-        const why = judgeTynnMeta(200, meta({ current: '2027-03-01', versions: [{ date: '2027-03-01', sunset: null }], min_genie: '2.0.0-beta.80' }), now);
+    it('says a NEWER Tynn no longer speaks this Genie, naming both dates, and the Genie it wants when this one is below it', () => {
+        const why = judgeTynnMeta(200, meta({ current: '2027-03-01', versions: [{ date: '2027-03-01', sunset: null }], min_genie: '2.0.0-beta.80' }), now, '2.0.0-beta.67');
         expect(why).toMatch(/needs a matching Tynn/);
         expect(why).toMatch(/2026-12-01/);
         expect(why).toMatch(/2027-03-01/);

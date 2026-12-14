@@ -3,6 +3,7 @@ import { routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from
 import type { AttachmentReply } from '../core/thread-store.js';
 import { useActivityFeeds } from './use-activity-feeds.js';
 import type { TynnTabHost } from '../core/tynn-pages.js';
+import type { TynnUpdateControls } from '../core/tynn-update-notice.js';
 import type { TynnIssuesHost } from '../core/tynn-issues.js';
 import { rateLimitAlert, type Headroom } from '../core/headroom.js';
 import { headerLimits, type AccountsSnapshot } from '../core/accounts-view.js';
@@ -564,6 +565,14 @@ export function Shell({
         void updates.install().then((r) => { if (!r) setInstallAsked(false); }, () => { setInstallAsked(false); });
     };
     const restartScreen = installScreen(updateState, installAsked);
+    // The Tynn tab's "Update Genie to use this Tynn" (PM GC-1): the same update, and the same restart screen.
+    const tynnUpdates: TynnUpdateControls = {
+        state: updateState,
+        check: () => { void updates.check(); },
+        download: () => { void updates.download(); },
+        install: askInstall,
+        openLauncher: () => { void updates.openLauncher?.(); },
+    };
     // The update window (what is in the update): open from the header's update button until closed.
     const [updateOpen, setUpdateOpen] = useState(false);
     // An open window is itself a user action. A completed no-update answer ends that interaction, so a later
@@ -1093,6 +1102,7 @@ export function Shell({
                             artboardItem={parsed.artboardItem ?? null}
                             issueWatch={features.issueWatch?.[parsed.workspaceId] ?? null}
                             tynnBoard={tynnBoard}
+                            tynnUpdates={tynnUpdates}
                             tynnIssues={tynnIssues}
                             onRefreshIssueWatch={() => onFeature({ kind: 'issueWatch.refresh', workspaceId: parsed.workspaceId })}
                             {...(features.storage ? { storage: features.storage[parsed.workspaceId] ?? null, onStorageAction: onFeature } : {})}
