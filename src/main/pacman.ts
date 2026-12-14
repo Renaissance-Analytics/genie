@@ -1,5 +1,5 @@
 import { HOST_TOOLS, type PackageManager } from '../core/toolchain.js';
-import { OFFICIAL_REPOSITORIES, pacmanVersion, parsePacmanQ, parsePacmanSi, parsePacmanTargets, upgradedByInstall } from '../core/pacman.js';
+import { OFFICIAL_REPOSITORIES, behindRepositories, pacmanVersion, parsePacmanQ, parsePacmanQu, parsePacmanSi, parsePacmanTargets, upgradedByInstall } from '../core/pacman.js';
 import type { CommandRunner, LatestIndex } from './toolchain-prober.js';
 
 /**
@@ -21,6 +21,8 @@ export interface PacmanSync {
     targets(pkgs: readonly string[]): Promise<Array<{ name: string; version: string }> | null>;
     /** What is installed (`pacman -Q`). */
     installed(): Promise<Map<string, string>>;
+    /** The installed packages the same databases have newer (`pacman -Qu`); `null` when they cannot be read. */
+    pending(): Promise<Array<{ name: string; from: string; to: string }> | null>;
 }
 
 export function pacmanSync(ports: { run: CommandRunner; dbPath: string; now?: () => number }): PacmanSync {
@@ -54,6 +56,12 @@ export function pacmanSync(ports: { run: CommandRunner; dbPath: string; now?: ()
             return out === null ? null : parsePacmanTargets(out);
         },
         installed: async () => parsePacmanQ((await read(['-Q'])) ?? ''),
+        // `-Qu` exits 1 when nothing is out of date; its output (none) says so, not its status.
+        pending: async () => {
+            if (!(await refresh())) return null;
+            const out = await read(['-Qu', '--dbpath', ports.dbPath]);
+            return out === null ? null : parsePacmanQu(out);
+        },
     };
 }
 
@@ -81,7 +89,8 @@ export function withPacmanLatest(base: LatestIndex, ports: { packageManager: () 
 
 /**
  * THE CHECK BEFORE ANY PACMAN INSTALL OR UPDATE (the sync rule): the package is in an official repository, and the
- * transaction upgrades no installed package but `pkg` itself (an update) — nothing, for an install. `null` = go ahead;
+ * transaction upgrades no installed package but `pkg` itself (an update) — nothing, for an install — and no installed
+ * package is behind the repositories but `pkg` itself (Tynn #785: the whole-system rule). `null` = go ahead;
  * otherwise the refusal, in words the card shows.
  */
 export async function pacmanPreflight(sync: PacmanSync, tool: string, pkgs: readonly string[], verb: 'install' | 'update'): Promise<string | null> {
@@ -96,5 +105,14 @@ export async function pacmanPreflight(sync: PacmanSync, tool: string, pkgs: read
     if (targets === null) return `Genie could not work out what ${ing} ${tool} with pacman would change; nothing was ${verb === 'install' ? 'installed' : 'changed'}`;
     const moved = upgradedByInstall(targets, await sync.installed(), verb === 'update' ? pkgs : []);
     if (moved.length > 0) return `${ing} ${tool} with pacman would also upgrade ${moved.join(', ')}, a partial upgrade Arch does not support; update the whole system first (omarchy-update, or pacman -Syu), then ${verb} ${tool}`;
+    // Tynn #785: what the transaction lists is not all it needs (a library a binary loads may come from no dependency
+    // it declares), so nothing installed may be behind the databases the install reads.
+    const pending = await sync.pending();
+    if (pending === null) return `Genie could not read which installed packages Arch's repositories have newer, so it cannot check that ${ing} ${tool} is not a partial upgrade; nothing was ${verb === 'install' ? 'installed' : 'changed'}`;
+    const behind = behindRepositories(pending, verb === 'update' ? pkgs : []);
+    if (behind.length > 0) {
+        const named = behind.length > 3 ? `${behind.slice(0, 3).join(', ')} and ${behind.length - 3} more` : behind.join(', ');
+        return `this system is behind Arch's repositories (${named}), so ${ing} ${tool} from them now would be a partial upgrade Arch does not support; update the whole system first (omarchy-update, or pacman -Syu), then ${verb} ${tool}`;
+    }
     return null;
 }

@@ -45,6 +45,32 @@ export function parsePacmanTargets(output: string): Array<{ name: string; versio
 }
 
 /**
+ * `pacman -Qu`: each installed package the sync databases have newer, `name old -> new`. A line pacman marks
+ * `[ignored]` is a package the person holds in pacman.conf (IgnorePkg); `pacman -Syu` leaves it too, so it is theirs
+ * and not counted.
+ */
+export function parsePacmanQu(output: string): Array<{ name: string; from: string; to: string }> {
+    const out: Array<{ name: string; from: string; to: string }> = [];
+    for (const line of output.split(/\r?\n/)) {
+        const m = /^([a-z0-9@._+-]+) (\S+) -> (\S+)$/.exec(line.trim());
+        if (m) out.push({ name: m[1]!, from: m[2]!, to: m[3]! });
+    }
+    return out;
+}
+
+/**
+ * THE WHOLE-SYSTEM RULE (Tynn #785). Installing from sync databases newer than the installed system is a partial
+ * upgrade, whatever the transaction lists: Arch's php 8.5.13 links libssl.so.4 and declares no openssl dependency, so
+ * `pacman -Sp php` is php alone while the machine still has openssl 3 — pacman installs it and it cannot start
+ * (job 1214-083311-fdb1ea). Package metadata does not say every library a binary loads, so the only check that holds
+ * is that nothing installed is behind: the installed packages the repositories have newer, other than `own` (an
+ * update moves its own package), as `name old → new`.
+ */
+export function behindRepositories(pending: ReadonlyArray<{ readonly name: string; readonly from: string; readonly to: string }>, own: readonly string[]): string[] {
+    return pending.filter((p) => !own.includes(p.name)).map((p) => `${p.name} ${p.from} → ${p.to}`);
+}
+
+/**
  * THE PARTIAL-UPGRADE RULE. The installed packages a transaction would upgrade, other than the ones asked for (`own`:
  * an update moves its own package), as `name old → new`. Empty = the transaction only adds packages, so refreshing
  * the sync database for it upgrades nothing behind the person's back. Arch does not support a partial upgrade; an
