@@ -336,23 +336,77 @@ check(
 // Seeded manual agents are Stopped: hidden by default, reachable through the persistent count button.
 check(await cdp.evaluate(`document.querySelector('[data-dashboard-filter="stopped"]')?.getAttribute('aria-pressed') === 'false' && document.querySelectorAll('[data-surface="dashboard"] [data-agent][data-state="stopped"]').length === 0`), '16a. Stopped agents are hidden by default');
 await cdp.evaluate(`document.querySelector('[data-dashboard-filter="stopped"]').click(); true`);
-await waitFor(cdp, `Boolean(document.querySelector('[data-surface="dashboard"] [data-agent]:has([data-workspace="tynn"])'))`, 'the seeded stopped agents after revealing them');
+/*
+ * THE SEEDED AGENT'S ROW, by the row's own id (scripts/smoke-seed.mjs: atlas, in workspace `tynn`). Not by its Workspace
+ * cell: the table draws only the columns that fit the board (Tynn #769, core/dashboard-view.ts `fitColumns`), and beside
+ * genie's chat dock in a 1024 px window (the Windows VM's screen) the board is ~300 px, so Workspace is dropped from the
+ * header and every row. Found through that cell, the row was "absent" on Windows while it was on screen (Tynn #786).
+ */
+const SEEDED_AGENT_ROW = `[data-surface="dashboard"] [data-agent="agent_${'a1b2c3d4'.repeat(4)}"]`;
+await waitFor(cdp, `Boolean(document.querySelector('${SEEDED_AGENT_ROW}'))`, 'the seeded stopped agents after revealing them');
 const agentRow = await cdp.evaluate(`
     (() => {
-        const row = document.querySelector('[data-surface="dashboard"] [data-agent]:has([data-workspace="tynn"])');
+        const row = document.querySelector('${SEEDED_AGENT_ROW}');
         return row ? JSON.stringify({ id: row.getAttribute('data-agent'), text: row.textContent }) : null;
     })()
 `);
-check(typeof agentRow === 'string', '16. the seeded agent appears on the Dashboard', String(agentRow));
-const flatRows = await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('[data-surface="dashboard"] [data-dashboard-list] [data-agent]')].map((r) => ({ name: r.querySelector('span.font-medium')?.textContent?.trim() ?? '', workspace: Boolean(r.querySelector('[data-column="workspace"]')) })))`);
-const flat = JSON.parse(flatRows || '[]');
-check(flat.length === 3 && flat.every((r) => r.workspace) && flat.map((r) => r.name).join('|') === ['atlas', 'genie', 'wren'].join('|') && await cdp.evaluate(`!document.querySelector('[data-genie-group], [data-group-toggle]')`), '60. one alphabetical table includes genie and every agent with a Workspace cell', flatRows);
+check(typeof agentRow === 'string' && /atlas/.test(JSON.parse(agentRow).text), '16. the seeded agent appears on the Dashboard', String(agentRow));
+/*
+ * 60. ONE ALPHABETICAL TABLE, genie included, and the Workspace cell (Tynn #769's contract, at two widths):
+ *   - at the width the board has, every row draws EXACTLY the header's columns, in its order (a column dropped for width
+ *     is dropped from every row: 49ebbfe71 fixed a workspace cell left behind);
+ *   - with genie's chat dock narrowed to its minimum by its own separator, the board has room on both OSes, and the header
+ *     and every row draw Workspace, the seeded agents' cells naming `tynn`. The dock is put back after.
+ */
+const tableShape = `JSON.stringify({
+    board: Math.round(document.querySelector('[data-surface="dashboard"] [data-dashboard-table]')?.getBoundingClientRect().width ?? 0),
+    header: [...document.querySelectorAll('[data-surface="dashboard"] [data-dashboard-columns] > [data-column-header]')].map((h) => h.getAttribute('data-column-header')),
+    rows: [...document.querySelectorAll('[data-surface="dashboard"] [data-dashboard-list] [data-agent]')].map((r) => ({
+        name: r.querySelector('span.font-medium')?.textContent?.trim() ?? '',
+        columns: [...r.querySelectorAll(':scope > [data-column]')].map((c) => c.getAttribute('data-column')),
+        workspace: r.querySelector(':scope > [data-column="workspace"]')?.getAttribute('data-workspace') ?? null,
+    })),
+    groups: Boolean(document.querySelector('[data-genie-group], [data-group-toggle]')),
+})`;
+const tableHolds = (shape) => shape.rows.length === 3
+    && shape.rows.map((r) => r.name).join('|') === ['atlas', 'genie', 'wren'].join('|')
+    && !shape.groups
+    && shape.header.length >= 2 && shape.header[0] === 'agent' && shape.header.includes('status')
+    && shape.rows.every((r) => r.columns.join('|') === shape.header.join('|'));
+const atDefault = JSON.parse(await cdp.evaluate(tableShape));
+const dockNow = async () => Number(await cdp.evaluate(`document.querySelector('[data-chat-resize]')?.getAttribute('aria-valuenow') ?? 'NaN'`));
+/** Arrow genie's chat dock with its own separator, one press at a time (a burst reads the same width), until it reaches `stop` or stops moving. */
+async function arrowDock(key, stop) {
+    for (let i = 0; i < 40; i++) {
+        const was = await dockNow();
+        if (!Number.isFinite(was) || stop(was)) return;
+        await cdp.evaluate(`(() => { const sep = document.querySelector('[data-chat-resize]'); sep?.focus(); sep?.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true, cancelable: true })); return true; })()`);
+        await new Promise((r) => setTimeout(r, 150));
+        if (await dockNow() === was) return;
+    }
+}
+const dockFrom = await dockNow();
+await arrowDock('ArrowRight', () => false);
+await waitFor(cdp, `Boolean(document.querySelector('[data-surface="dashboard"] [data-dashboard-columns] > [data-column-header="workspace"]'))`, 'the Workspace column once the board has room');
+const atRoom = JSON.parse(await cdp.evaluate(tableShape));
+atRoom.dock = await dockNow();
+// Put the dock back for the checks after (as far as its clamp allows: it never takes more than the window less 560 px).
+await arrowDock('ArrowLeft', (width) => width >= dockFrom);
+const dockBack = await dockNow();
+check(
+    tableHolds(atDefault)
+        && tableHolds(atRoom) && atRoom.header.includes('workspace') && atRoom.board > atDefault.board
+        && atRoom.rows.every((r) => r.workspace !== null && r.workspace !== '')
+        && atRoom.rows.filter((r) => r.name !== 'genie').every((r) => r.workspace === 'tynn'),
+    '60. one alphabetical table includes genie; every row draws exactly the header\'s columns at any width, and with room every agent has a Workspace cell',
+    JSON.stringify({ dockFrom, dockBack, atDefault, atRoom }),
+);
 
 if (typeof agentRow === 'string') {
     // 17. A ROW CLICK OPENS THAT AGENT'S CHAT BESIDE THE DASHBOARD, WHICH STAYS (genie#1209; the owner, 2026-10-26: "on the
     // dashboard page I should be able to click on agent to bring up their chat and stay on the dashboard").
     const rowId = JSON.parse(agentRow).id;
-    await cdp.evaluate(`document.querySelector('[data-surface="dashboard"] [data-agent]:has([data-workspace="tynn"])').click(); true`);
+    await cdp.evaluate(`document.querySelector('${SEEDED_AGENT_ROW}').click(); true`);
     const chatted = await waitFor(
         cdp,
         `Boolean(document.querySelector('[data-chat="pinned"][data-chat-subject="${rowId}"]')) && Boolean(document.querySelector('[data-surface="dashboard"]'))`,
@@ -1227,7 +1281,7 @@ if (!approvalEnabled) {
     await cdp.evaluate(`document.querySelector('[data-nav="genie://dashboard"]').click(); true`);
     await waitFor(cdp, `Boolean(document.querySelector('[data-surface="dashboard"]'))`, 'the Dashboard');
     // The agent's PAGE, by its route (a row click opens its chat beside the board, genie#1209).
-    await cdp.evaluate(`(() => { const id = document.querySelector('[data-surface="dashboard"] [data-agent]:has([data-workspace="tynn"])')?.getAttribute('data-agent'); if (id) window.location.hash = '#genie://agent/' + id + '?tab=stream'; return true; })()`);
+    await cdp.evaluate(`(() => { const id = document.querySelector('${SEEDED_AGENT_ROW}')?.getAttribute('data-agent'); if (id) window.location.hash = '#genie://agent/' + id + '?tab=stream'; return true; })()`);
     const onAgent = await waitFor(cdp, `Boolean(document.querySelector('[data-action="take-over"]'))`, 'the Agent view with its Take over control');
     if (onAgent) {
         await cdp.evaluate(`document.querySelector('[data-action="take-over"]').click(); true`);
