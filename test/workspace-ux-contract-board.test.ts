@@ -130,7 +130,9 @@ describe('the Tynn tab\'s board, against the contract (0.15.0)', () => {
         const old = /\b(story|stories|version|versions|vip)\b/;
         for (const id of [...Object.keys(BOARD_API), ...Object.keys(BOARD_GAPS)]) expect(id).not.toMatch(old);
         for (const e of BOARD_LIVE.events) expect(e).not.toMatch(old);
-        for (const f of Object.values(BOARD_FIELDS).flat()) expect(f).not.toMatch(/^status$|story|version/);
+        // A task keeps its status (tasks are not Slices); a card, a column and a release carry none.
+        const { task: _task, ...sliceFields } = BOARD_FIELDS;
+        for (const f of Object.values(sliceFields).flat()) expect(f).not.toMatch(/^status$|story|version/);
     });
 });
 

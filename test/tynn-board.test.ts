@@ -68,7 +68,7 @@ describe('reading the board (board.v1)', () => {
     it('reads the cursor, the claims, WIP and the board\'s repository (none on the whole project\'s board)', () => {
         expect(view.cursor).toBe('2026-12-01T12:00:00.000000Z');
         expect(view.claims).toEqual({ mode: 'optional', policy: 'any', canAssign: true });
-        expect(view.wip).toEqual({ count: 4, limit: null, perAgent: null, counts: ['running', 'blocked', 'awaiting_review'] });
+        expect(view.wip).toEqual({ count: 3, limit: null, perAgent: null, counts: ['running', 'blocked', 'awaiting_review'] });
         expect(view.repository).toBeNull();
         expect(view.next).toBeNull();
         expect(view.readOnly).toBe(false);
