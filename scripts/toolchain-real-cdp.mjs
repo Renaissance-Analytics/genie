@@ -414,7 +414,8 @@ try {
             // row does not measure). The running kernel's package is held: a new kernel removes the running one's
             // modules, and docker's start below loads some. It is held the way a person holds one (IgnorePkg), which Genie
             // reads as theirs. A whole system's worth of packages takes longer than run()'s 10 minutes.
-            const kpkg = out('pacman', '-Qqo', `/usr/lib/modules/${out('uname', '-r')}`) || 'linux';
+            // Every package that owns the running kernel's modules folder (Omarchy: linux-omarchy and its headers), on ONE line.
+            const kpkg = out('pacman', '-Qqo', `/usr/lib/modules/${out('uname', '-r')}`).split(/\s+/).filter(Boolean).join(' ') || 'linux';
             sudoP('sed', '-i', `/^\\[options\\]/a IgnorePkg = ${kpkg}`, '/etc/pacman.conf');
             const syu = run('sudo', ['-S', '-p', '', 'env', 'OMARCHY_ALLOW_DIRECT_PACMAN=1', 'pacman', '-Syu', '--noconfirm'], { input: `${PW}\n`, timeout: 1_800_000 });
             run('sudo', ['-k']);
