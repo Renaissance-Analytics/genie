@@ -413,7 +413,8 @@ try {
         const click = (sel) => cdp.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b || b.disabled) return false; b.scrollIntoView({ block: 'center' }); b.click(); return true; })()`);
         const shot = async (name) => {
             await sleep(800);
-            const s = await cdp.send('Page.captureScreenshot', { format: 'png' });
+            // The reply is the CDP frame: the image is its result's data.
+            const s = (await cdp.send('Page.captureScreenshot', { format: 'png' }))?.result;
             if (s?.data) { mkdirSync(OUT, { recursive: true }); writeFileSync(join(OUT, `${name}.png`), Buffer.from(s.data, 'base64')); say(`SHOT ci-out/${name}.png`); }
         };
         if (behind.length > 0) {
