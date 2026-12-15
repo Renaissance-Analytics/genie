@@ -70,7 +70,10 @@ SETUP_LOG="$OUT/setup.log"
 echo "--- 1. the downloaded launcher's setup window installs Genie ($BUILD) into $H"
 # GENIE_LAUNCHER_TRAY_PROBE=1: the installed launcher (which inherits it) answers launcher.trayAct, so step 2b chooses the
 # tray's "Open Genie Browser" as a click does (tray::act). Only this home's launcher has it; a person's never does.
-as_person "$H" env GENIE_LAUNCHER_TRAY_PROBE=1 setsid "$H/Downloads/genie" setup --from "$PKG" >"$SETUP_LOG" 2>&1 </dev/null &
+# GENIE_LAUNCHER_TICK_PROBE=1 (Tynn #788): the installed launcher's model changes on every 2 s tick (a host's agent count,
+# the pad's detail), as a busy machine's does, so step 2b's 12 s watch of the tray panel and the launch pad sees them
+# redrawn; a window that comes apart when it is redrawn is caught, not only one that came apart before its photograph.
+as_person "$H" env GENIE_LAUNCHER_TRAY_PROBE=1 GENIE_LAUNCHER_TICK_PROBE=1 setsid "$H/Downloads/genie" setup --from "$PKG" >"$SETUP_LOG" 2>&1 </dev/null &
 pids_started+=($!)
 wait_for() { local what="$1" secs="$2" i; for i in $(seq 1 "$secs"); do grep -q "$what" "$SETUP_LOG" 2>/dev/null && return 0; sleep 1; done; return 1; }
 # Keys as a person's keyboard sends them (wtype: the Wayland virtual-keyboard protocol) to the focused window, which is the
@@ -166,6 +169,9 @@ fi
 
 # --- 2b. all three from the launcher: the host, a client window attached to it, and the Genie Browser from the tray ------
 echo "--- 2b. the launcher's host, its client window and the Genie Browser from the tray, side by side"
+# Tynn #788: the tray panel and the launch pad are each watched 12 s, every frame judged, while the launcher's model
+# changes every tick (GENIE_LAUNCHER_TICK_PROBE, given to the launcher at step 1).
+export GENIE_ROW_WATCH_MS="${GENIE_ROW_WATCH_MS:-12000}"
 node "$ROOT/scripts/launcher-launch-check.mjs" --code "$CODE" --data "$H/.genie" --build "$BUILD" --launcher "$CODE/launcher/$BUILD/genie" --out "$OUT" 2>&1 | tee "$OUT/launch-check.log"
 grep -q '^### launcher-launch=PASS' "$OUT/launch-check.log" || fail "the launcher did not launch all three: $(grep -m1 '^### launcher-launch=' "$OUT/launch-check.log" || echo 'the check said nothing')"
 
