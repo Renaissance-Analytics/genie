@@ -30,7 +30,50 @@ export interface LookupPorts {
     readonly platform: NodeJS.Platform;
     readonly env: NodeJS.ProcessEnv;
     readonly isFile?: (path: string) => boolean;
+    /** Where answers are kept: absent = the shared one when the real disk is read (no `isFile`), none when `isFile` is given; `null` = none. */
+    readonly cache?: ProgramLookupCache | null;
 }
+
+/** How long a found program is believed for the same PATH before PATH is walked again (a program put earlier on an unchanged PATH). */
+export const PROGRAM_LOOKUP_FRESH_MS = 10_000;
+const PROGRAM_LOOKUP_KEPT = 256;
+
+/**
+ * THE PATH WALK IS NOT PAID PER CALL (Tynn #790). Every git read resolves `git`, and the walk is a synchronous stat of each
+ * PATH entry until the file is found: on genie-host's thread, during a build that changes many files, it was 71 ms of a
+ * 224 ms stall on Windows. A FOUND answer is kept for {@link PROGRAM_LOOKUP_FRESH_MS}, keyed on the PATH it was found on
+ * and the file names asked for, and a call inside that time touches no disk: a synchronous stat is what blocks the thread
+ * when the disk is busy, so not even one is made. A new PATH is a new key, so a toolchain change is seen at once; a file
+ * put on or taken off an unchanged PATH is seen once the answer is that old (taken off: until then a start fails as not
+ * found, as it would have a moment before). It is the same walk's answer, so the rules above still hold: only absolute
+ * entries, never the working folder, which is not part of the key because it never takes part. Not found is never kept:
+ * a program installed after is found on the next call. PATHEXT takes no part (only .exe and .com, the walk's own rule).
+ */
+export class ProgramLookupCache {
+    readonly #kept = new Map<string, { readonly path: string; readonly at: number }>();
+    readonly #now: () => number;
+    /** How many walks of PATH this cache has let through (a measure, for tests). */
+    walks = 0;
+    constructor(now: () => number = Date.now) { this.#now = now; }
+
+    find(key: string, walk: () => string | null): string | null {
+        const kept = this.#kept.get(key);
+        if (kept && this.#now() - kept.at < PROGRAM_LOOKUP_FRESH_MS) return kept.path;
+        this.#kept.delete(key);
+        this.walks += 1;
+        const found = walk();
+        if (found !== null) {
+            if (this.#kept.size >= PROGRAM_LOOKUP_KEPT) this.#kept.clear();
+            this.#kept.set(key, { path: found, at: this.#now() });
+        }
+        return found;
+    }
+
+    clear(): void { this.#kept.clear(); }
+}
+
+/** The one cache every real lookup in this process shares. */
+export const programLookupCache = new ProgramLookupCache();
 
 const WHOLE = /^[A-Za-z]:[\\/]|^\\\\/;
 const realIsFile = (path: string): boolean => { try { return statSync(path).isFile(); } catch { return false; } };
@@ -56,7 +99,14 @@ const SYSTEM: Readonly<Record<string, readonly string[]>> = {
 /** The first of these file names in an absolute PATH entry, or `null`. A relative entry and the working folder are never looked in. */
 function onPath(files: readonly string[], ports: LookupPorts): string | null {
     const isFile = ports.isFile ?? realIsFile;
-    for (const raw of (ports.env['PATH'] ?? ports.env['Path'] ?? '').split(';')) {
+    const path = ports.env['PATH'] ?? ports.env['Path'] ?? '';
+    const cache = ports.cache !== undefined ? ports.cache : ports.isFile ? null : programLookupCache;
+    if (!cache) return walkPath(files, path, isFile);
+    return cache.find(`${files.join('|')}\0${path}`, () => walkPath(files, path, isFile));
+}
+
+function walkPath(files: readonly string[], path: string, isFile: (path: string) => boolean): string | null {
+    for (const raw of path.split(';')) {
         const entry = raw.trim().replace(/^"(.*)"$/, '$1');
         if (!WHOLE.test(entry)) continue;
         for (const file of files) {
