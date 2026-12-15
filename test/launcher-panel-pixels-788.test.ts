@@ -149,7 +149,7 @@ function loadPanel() {
     const script = html.slice(html.lastIndexOf('<script>') + 8, html.lastIndexOf('</script>'));
     const dom = fakeDom();
     runInNewContext(script, { window: dom.window, document: dom.document, setTimeout: () => 0, JSON });
-    return { ...dom, render: dom.window.render as (m: unknown) => void };
+    return { items: dom.byId.items as Node, render: dom.window.render as (m: unknown) => void };
 }
 const MODEL = { head: { title: 'Genie', line: "This computer's host · running · 0 agents", state: 'running' }, items: [{ kind: 'item', id: 'openGenie', label: 'Open Genie', icon: 'i-window', strong: true }, { kind: 'sep' }, { kind: 'host', id: 'host:local', label: 'This computer', dot: 'ok', right: '0 agents' }] };
 
@@ -157,26 +157,26 @@ describe('the panel\'s page redraws only what changed (#788)', () => {
     it('draws its items from the model', () => {
         const p = loadPanel();
         p.render(MODEL);
-        expect(p.byId.items.children).toHaveLength(3);
+        expect(p.items.children).toHaveLength(3);
     });
     it('the ticker\'s same model again leaves the items as they are drawn (no emptying, no rebuilding)', () => {
         const p = loadPanel();
         p.render(MODEL);
-        const before = [...p.byId.items.children];
-        const cleared = p.byId.items.cleared;
+        const before = [...p.items.children];
+        const cleared = p.items.cleared;
         p.render(JSON.parse(JSON.stringify(MODEL)));
-        expect(p.byId.items.cleared).toBe(cleared);
-        expect(p.byId.items.children).toEqual(before);
-        expect(p.byId.items.children[0]).toBe(before[0]);
+        expect(p.items.cleared).toBe(cleared);
+        expect(p.items.children).toEqual(before);
+        expect(p.items.children[0]).toBe(before[0]);
     });
     it('a changed model is drawn', () => {
         const p = loadPanel();
         p.render(MODEL);
-        const first = p.byId.items.children[0];
+        const first = p.items.children[0];
         const next = { ...MODEL, items: MODEL.items.map((i) => (i.kind === 'host' ? { ...i, right: '1 agent' } : i)) };
         p.render(next);
-        expect(p.byId.items.children[0]).not.toBe(first);
-        expect(p.byId.items.children).toHaveLength(3);
+        expect(p.items.children[0]).not.toBe(first);
+        expect(p.items.children).toHaveLength(3);
     });
 });
 
