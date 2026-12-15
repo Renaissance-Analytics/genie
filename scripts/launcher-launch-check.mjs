@@ -395,7 +395,7 @@ const WATCH_MS = Number(process.env.GENIE_ROW_WATCH_MS || 0);
 const OVERLAY = process.env.GENIE_ROW_PANEL_OVERLAY === '1';
 /** When the launcher last said this window (`the tray panel`, `the launch pad`) was shown: its own ui log, epoch ms; 0 when it did not say. */
 function shownAt(name) {
-    try { const t = readFileSync(join(data, 'logs', 'genie-launcher-ui.log'), 'utf8').split('\n').filter((l) => l.includes(`${name} is shown`)).pop(); return t ? Number(t.split(' ')[0]) || 0 : 0; } catch { return 0; }
+    try { const t = readFileSync(join(data, 'logs', 'genie-launcher-ui.log'), 'utf8').split('\n').filter((l) => l.includes(`${name} is shown`)).pop(); const ms = /^(\d{13})/.exec(t ?? ''); return ms ? Number(ms[1]) : 0; } catch { return 0; }
 }
 /**
  * WHOLE ON EVERY FRAME (#788): the window's rectangle grabbed every ~100 ms from here until at least HOLD_MS after the

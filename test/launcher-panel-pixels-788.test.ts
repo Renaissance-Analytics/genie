@@ -140,12 +140,12 @@ describe('the row reads the panel seconds after it opened (#788)', () => {
     it('every frame watched is judged, not only the last, and the launch pad is watched and judged the same way', () => {
         expect(check).toMatch(/stayed whole on every frame/);
         expect(check).toMatch(/padEdgePixels/);
-        expect(check).toMatch(/watchWindow\('the launch pad'/);
+        expect(check).toMatch(/watchWindow\(label, 'the launch pad'/);
         expect(check).toMatch(/GENIE_ROW_WATCH_MS/);
     });
     it('the edge check reads the panel only after watching it to at least 6 s past the moment it was shown, and keeps that frame', () => {
         expect(check).toMatch(/const HOLD_MS = 6_000;/);
-        expect(check).toMatch(/shownAt \+ HOLD_MS/);
+        expect(check).toMatch(/shown \+ HOLD_MS/);
         expect(check).toMatch(/watchWindow\(label, 'the tray panel'[^;]*;\s+const px = panelPixels\(/);
         expect(check).toMatch(/keepSample\(label, px\)/);
         expect(check).toMatch(/panel-sampled-/);

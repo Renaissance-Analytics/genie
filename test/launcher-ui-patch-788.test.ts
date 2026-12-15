@@ -124,6 +124,9 @@ function load(page: 'panel' | 'pad') {
     return { root, byId, said, render: window.render as (m: unknown) => void };
 }
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+/** What changed on the page itself: the changes to nodes in the page's tree (a fresh row built off the page, to compare
+ * with the drawn one, is not the page until it is put in). */
+const onPage = (root: El) => log.filter((m) => { let n: Nd | null = m.node; while (n && n !== root) n = n.parentNode; return n === root; });
 const rowsOf = (box: El) => box.children.map((r) => r.getAttribute('data-id') ?? r.className);
 
 // ---------------------------------------------------------------- the tray panel
@@ -142,8 +145,8 @@ const PANEL = {
         { kind: 'item', id: 'closeUi', label: 'Close Genie', icon: null, enabled: true, right: 'agents keep running' },
     ],
 };
-type Item = (typeof PANEL.items)[number] & Record<string, unknown>;
-const withItems = (f: (items: Item[]) => Item[]) => ({ ...copy(PANEL), items: f(copy(PANEL.items) as Item[]) });
+type Item = { [k: string]: unknown; kind: string; id?: string };
+const withItems = (f: (items: Item[]) => Item[]) => ({ ...copy(PANEL), items: f(copy(PANEL.items) as unknown as Item[]) });
 
 describe('the tray panel updates in place (#788)', () => {
     it('draws the model: its rows in order, and its head', () => {
@@ -158,7 +161,7 @@ describe('the tray panel updates in place (#788)', () => {
         p.render(PANEL);
         log = [];
         p.render(copy(PANEL));
-        expect(log).toEqual([]);
+        expect(onPage(p.root)).toEqual([]);
     });
     it('a row whose words changed is changed in place: the same nodes, its text alone, the container never emptied', () => {
         const p = load('panel');
@@ -170,7 +173,7 @@ describe('the tray panel updates in place (#788)', () => {
         expect(box.children).toEqual(before);
         before.forEach((r, i) => expect(box.children[i]).toBe(r));
         expect(log.filter((m) => m.node === box)).toEqual([]);
-        expect(log.map((m) => m.op)).toEqual(['text']);
+        expect(onPage(p.root).map((m) => m.op)).toEqual(['text']);
         expect(box.textContent).toContain('3 agents');
         expect(box.textContent).not.toContain('0 agents');
     });
@@ -179,7 +182,7 @@ describe('the tray panel updates in place (#788)', () => {
         p.render(PANEL);
         log = [];
         p.render({ ...copy(PANEL), head: { ...PANEL.head, line: 'This computer’s host · running · 2 agents' } });
-        expect(log.map((m) => [m.op, m.node])).toEqual([['clear', p.byId('head-line')]]);
+        expect(onPage(p.root).map((m) => [m.op, m.node])).toEqual([['clear', p.byId('head-line')]]);
         expect(p.byId('head-line').textContent).toBe('This computer’s host · running · 2 agents');
     });
     it('a row added in the middle is added alone, the others the same nodes, in the model\'s order', () => {
@@ -188,7 +191,7 @@ describe('the tray panel updates in place (#788)', () => {
         const box = p.byId('items');
         const before = new Map(box.children.map((r) => [r.getAttribute('data-id') ?? '', r]));
         log = [];
-        p.render(withItems((items) => { items.splice(5, 0, { kind: 'host', id: 'host:build-box', label: 'build-box', dot: 'off', right: 'paired', enabled: true } as Item); return items; }));
+        p.render(withItems((items) => { items.splice(5, 0, { kind: 'host', id: 'host:build-box', label: 'build-box', dot: 'off', right: 'paired', enabled: true }); return items; }));
         expect(rowsOf(box)).toEqual(['openGenie', 'openBrowser', 'm-sep', 'm-label', 'host:local', 'host:build-box', 'm-sep', 'stopHost', 'logon', 'm-sep', 'closeUi']);
         for (const id of ['openGenie', 'openBrowser', 'host:local', 'stopHost', 'logon', 'closeUi']) expect(box.children.find((r) => r.getAttribute('data-id') === id)).toBe(before.get(id));
         expect(log.filter((m) => m.node === box).map((m) => m.op)).toEqual(['insert']);
@@ -250,7 +253,7 @@ describe('the launch pad updates in place (#788)', () => {
         p.render(PAD);
         log = [];
         p.render(copy(PAD));
-        expect(log).toEqual([]);
+        expect(onPage(p.root)).toEqual([]);
     });
     it('a changed detail changes that text alone', () => {
         const p = load('pad');
