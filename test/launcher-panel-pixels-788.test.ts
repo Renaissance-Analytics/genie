@@ -160,8 +160,20 @@ describe('the row watches the windows while their model changes every tick (#788
         const at = row.indexOf('scripts/launcher-launch-check.mjs" --code');
         expect(at).toBeGreaterThan(0);
         const before = row.slice(0, at);
-        expect(before).toMatch(/export GENIE_LAUNCHER_TICK_PROBE=1\b/);
+        // given to the launcher where it is started (step 1), not exported later: the running launcher never sees that
+        // (Azure 1215-123548-f1813c: exported at step 2b, the panel still read "0 agents" 12 s on)
+        const start = row.split('\n').find((l) => l.includes('"$H/Downloads/genie" setup'));
+        expect(start).toMatch(/\benv\b[^;]* GENIE_LAUNCHER_TICK_PROBE=1 /);
+        expect(before).not.toMatch(/export GENIE_LAUNCHER_TICK_PROBE/);
         expect(before).toMatch(/export GENIE_ROW_WATCH_MS="\$\{GENIE_ROW_WATCH_MS:-12000\}"/);
+    });
+    it('the watch proves the model changed while it watched: the launcher logs each tick, the check counts them', () => {
+        // the positive control: a watch whose window never redrew proves nothing (1215-123548-f1813c read "0 agents" 12 s on)
+        const ui = readFileSync('native/launcher/src/ui.rs', 'utf8');
+        expect(ui).toMatch(/ui_say!\("genie: \{\}: tick probe \{tick\}: \{\}", surface\.name\(\), /);
+        const check = readFileSync('scripts/launcher-launch-check.mjs', 'utf8');
+        expect(check).toMatch(/model changed while it was watched/);
+        expect(check).toMatch(/ticks\.length >= 3/);
     });
 });
 
