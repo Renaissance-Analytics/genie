@@ -45,6 +45,7 @@ import { mailpitInboxUrl } from '../../core/mailpit-name.js';
 import { deleteDataVerdict, soleHolderOf } from '../../core/service-tenancy.js';
 import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from './AddForms.js';
 import { RowIconButton, RowMenu } from './RowMenu.js';
+import { siteReach, type SiteReach } from '../../core/site-reach.js';
 import { engineChoiceActions, engineName, processActions, scheduledActions, serviceActions, siteActions as siteRowActions, type RowAction } from './hosting-rows.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
 import { flowReach } from '../../core/flow-reach.js';
@@ -384,25 +385,26 @@ export function FlowsSurface({ data, onAction, workspaces = [] }: SurfaceProps) 
  * once, is never sent twice, and ends in success or the reason with Retry. The Hosting tab and a workspace's Sites modal
  * both draw this, so the rule cannot differ between them. The one place the rows hold state; SiteRow stays hook-free.
  */
-export function SiteList({ sites, editing, onAction, workspaces = [] }: { sites: readonly HostedSite[]; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; workspaces?: readonly { id: string; path: string; name?: string | undefined }[] }) {
+export function SiteList({ sites, editing, onAction, workspaces = [], frontDoor }: { sites: readonly HostedSite[]; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; workspaces?: readonly { id: string; path: string; name?: string | undefined }[]; /** Tynn #1103: what each row says about the person's normal browser. */ frontDoor?: FrontDoorStatus | undefined }) {
     const siteActions = useSiteActions(onAction);
     return (
         <ul className="divide-y divide-[var(--border-1)]">
             {sites.map((s) => (
-                <SiteRow key={s.id} site={s} editing={editing?.siteId === s.id ? editing : null} pending={siteActions.pending(s.id)} refusal={siteActions.refusal(s.id)} onAction={(a) => { siteActions.click(a); }} {...(workspaces.length > 0 ? { workspace: workspaceLabel(workspaces, s.workspaceId) } : {})} />
+                <SiteRow key={s.id} site={s} editing={editing?.siteId === s.id ? editing : null} pending={siteActions.pending(s.id)} refusal={siteActions.refusal(s.id)} onAction={(a) => { siteActions.click(a); }} {...(workspaces.length > 0 ? { workspace: workspaceLabel(workspaces, s.workspaceId) } : {})} {...(frontDoor ? { reach: siteReach(frontDoor, s.host) } : {})} />
             ))}
         </ul>
     );
 }
 
 /** The step a site row says (genie#1393): the click in flight first, then main's own progress; `null` when settled. */
-export type SiteRowStep = 'restarting' | 'stopping' | 'starting' | 'answering' | 'slow';
+export type SiteRowStep = 'restarting' | 'stopping' | 'starting' | 'answering' | 'slow' | 'opening';
 
 /** Which action a pending click sent: that control spins, the others are only disabled. */
 const PENDING_ACTION: Readonly<Record<SitePending, FeatureAction['kind']>> = {
     restart: 'hosting.restartSite',
     stop: 'hosting.stopSite',
     start: 'hosting.startSite',
+    open: 'hosting.openInYourBrowser',
 };
 
 const STEP_WORDS: Readonly<Record<SiteRowStep, string>> = {
@@ -411,12 +413,15 @@ const STEP_WORDS: Readonly<Record<SiteRowStep, string>> = {
     starting: 'starting…',
     answering: 'starting…',
     slow: 'still starting…',
+    // Tynn #1103: the setup may be waiting on the computer's administrator prompt.
+    opening: 'opening in your browser…',
 };
 
 function siteStep(s: HostedSite, pending: SitePending | null): SiteRowStep | null {
     if (pending === 'restart') return 'restarting';
     if (pending === 'stop') return 'stopping';
     if (pending === 'start') return 'starting';
+    if (pending === 'open') return 'opening';
     if (s.state === 'starting') return s.step ?? 'answering';
     // The supervisor bringing a crashed process back by itself.
     if (s.state === 'restarting') return 'restarting';
@@ -443,20 +448,20 @@ function siteStep(s: HostedSite, pending: SitePending | null): SiteRowStep | nul
  * starting (slow) past the first window, with Retry. It ends green (running) or red (failed or exited: the reason, and
  * Retry). A refused click says why on the row, with Retry. Icons, not words: each control is an icon named by its label.
  */
-export function SiteRow({ site: s, editing, onAction, pending = null, refusal = null, workspace }: { site: HostedSite; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; pending?: SitePending | null; refusal?: SiteRefusal | null; workspace?: string }) {
+export function SiteRow({ site: s, editing, onAction, pending = null, refusal = null, workspace, reach = null }: { site: HostedSite; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; pending?: SitePending | null; refusal?: SiteRefusal | null; workspace?: string; /** Tynn #1103: the host's real trust + hosts state for this site. */ reach?: SiteReach | null }) {
     const step = siteStep(s, pending);
     const busy = pending !== null;
     const up = s.state === 'running' || s.state === 'restarting' || s.state === 'external';
     // Failed (no answer past the ceiling, or the supervisor gave up) or exited: Retry starts it again on fresh ports.
     const down = (s.state === 'failed' || s.state === 'exited') && s.processIds.length > 0;
-    const rowActions = siteRowActions(s, { editing: editing !== null });
+    const rowActions = siteRowActions(s, { editing: editing !== null, reach });
     const run = (a: RowAction) => { for (const act of a.acts) onAction(act); };
     // A click whose control waits in the menu (Restart) spins the menu's button: progress is never invisible.
     const menuInFlight = busy && !rowActions.primary.some((a) => a.acts.some((x) => x.kind === PENDING_ACTION[pending!])) && rowActions.menu.some((a) => a.acts.some((x) => x.kind === PENDING_ACTION[pending!]));
     const status = step !== null ? 'progress' : up ? 'running' : down ? 'failed' : s.state === 'unservable' ? 'unservable' : 'stopped';
     // Every control is react-fancy's Button (the owner, 2026-11-01): an icon-only circle named by its label. The one whose
     // action is in flight spins (`loading`); every other lifecycle control is disabled until main answers.
-    const control = (action: string, label: string, icon: string, act: FeatureAction, color?: 'red') => (
+    const control = (action: string, label: string, icon: string, act: FeatureAction, color?: 'red', off = false) => (
         <Button
             type="button"
             variant="circle"
@@ -466,7 +471,7 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
             data-site-action={action}
             aria-label={label}
             title={label}
-            disabled={busy}
+            disabled={busy || off}
             loading={busy && PENDING_ACTION[pending!] === act.kind && action !== 'retry-refused'}
             onClick={() => onAction(act)}
         />
@@ -492,6 +497,13 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
             </span>
             <span className="text-sm font-medium">{s.host}</span>
             {workspace ? <Badge variant="soft" size="sm">{workspace}</Badge> : null}
+            {/* Tynn #1103: whether it opens in the person's normal browser, from the host's trust store and hosts file. */}
+            {reach ? (
+                <span data-site-reach={reach.kind} title={reach.why} className={`inline-flex items-center gap-1 text-xs ${reach.kind === 'browser' ? 'text-[var(--success)]' : 'text-[var(--fg-3)]'}`}>
+                    <Icon name={reach.kind === 'browser' ? 'globe' : 'info'} size="xs" />
+                    {reach.words}
+                </span>
+            ) : null}
             {/* The step in words: only while something is happening, and only the words needed. */}
             {step !== null ? <span className={`text-xs ${step === 'slow' ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>{STEP_WORDS[step]}</span> : null}
             {s.port !== null ? <span className="font-mono text-xs text-[var(--fg-4)]">127.0.0.1:{s.port}</span> : null}
@@ -505,7 +517,7 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
             ) : null}
             {rowActions.primary.length + rowActions.menu.length === 0 ? null : (
                 <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                    {rowActions.primary.map((a) => control(a.id, a.label, a.icon, a.acts[0]!))}
+                    {rowActions.primary.map((a) => control(a.id, a.label, a.icon, a.acts[0]!, undefined, a.disabled === true))}
                     <RowMenu items={rowActions.menu} onRun={run} disabled={busy} loading={menuInFlight} />
                 </span>
             )}
@@ -620,7 +632,7 @@ export function HostingSurface({ data, onAction, onNavigate, adding, onCloseForm
                             {hosting.sites.length === 0 ? (
                                 <Empty>No sites yet. Add a site to serve a repo at its own .gen name.</Empty>
                             ) : (
-                                <SiteList sites={hosting.sites} editing={hosting.editing ?? null} onAction={onAction} workspaces={workspaces} />
+                                <SiteList sites={hosting.sites} editing={hosting.editing ?? null} onAction={onAction} workspaces={workspaces} frontDoor={hosting.frontDoor} />
                             )}
                         </Tabs.Panel>
                         <Tabs.Panel value="processes">

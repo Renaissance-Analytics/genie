@@ -7,6 +7,7 @@ import { HUMAN } from '../core/inbox.js';
 import type { AttentionStore } from './attention-store.js';
 import type { HostsSyncResult } from './hosts-file.js';
 import type { InboxStore } from './inbox-store.js';
+import { runReachSetup } from './site-reach-open.js';
 
 /**
  * THE DECK'S ANSWER (Tynn #551, host split P5d.2): a question answered, an approval resolved (its note delivered), a list
@@ -150,10 +151,8 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             // prompt. Then the hosts sync: a write the Trust carried has landed and asks nothing; otherwise it is the one
             // prompt. A decline stops here with its reason and nothing opens.
             if (!ports.trustCertificate || !ports.syncHosts) throw new Error(NEEDS_WINDOW('opening a site in your browser'));
-            const trusted = await ports.trustCertificate();
-            if (!trusted.ok) throw new Error(trusted.reason);
-            const hosts = await ports.syncHosts();
-            if ('error' in hosts) throw new Error(hosts.error);
+            // The one setup a site row's and the browser bar's "Open in your browser" run too (site-reach-open.ts, Tynn #1103).
+            await runReachSetup({ trustCertificate: ports.trustCertificate, syncHosts: ports.syncHosts });
             // The person's own browser, from the window they clicked in. A Genie with no window to open it from has still
             // done the work: the site is reachable, and the row is gone.
             await ports.openExternal?.(command.url);

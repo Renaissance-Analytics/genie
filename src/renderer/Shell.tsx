@@ -248,6 +248,8 @@ export interface ShellProps {
     activity?: GenieBridge['activity'] | undefined;
     /** Live site panels (beta.35 item 36, step 5); absent = not live in this window. */
     sitePanels?: GenieBridge['sitePanels'] | undefined;
+    /** Tynn #1103: a site panel's "Open in your browser" — this machine's host sets it up when due, then this window's normal browser. */
+    onOpenSiteInYourBrowser?: ((host: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>) | undefined;
     /** The commits in a workspace's repos since a moment (an observed agent's Activity tab); absent = no section. */
     readCommits?: ((workspaceId: string, sinceMs: number) => Promise<readonly RepoCommit[]>) | undefined;
     /** A tool row's whole output, asked of the host when a person opens the row (Tynn story #386); absent = previews only. */
@@ -446,6 +448,7 @@ export function Shell({
     terminals = NO_TERMINALS,
     files = NO_FILES,
     sitePanels,
+    onOpenSiteInYourBrowser,
     activity,
     filesPopped = [],
     readCommits,
@@ -1091,6 +1094,7 @@ export function Shell({
                             files={files}
                             {...(onOpenScratchTerminal && !readOnly ? { onOpenScratchTerminal: () => onOpenScratchTerminal(parsed.workspaceId) } : {})}
                             sitePanels={sitePanels}
+                            onOpenSiteInYourBrowser={onOpenSiteInYourBrowser}
                             feeds={activityFeeds}
                             onStartAgent={readOnly ? undefined : onStartAgent}
                             panel={parsed.panel}

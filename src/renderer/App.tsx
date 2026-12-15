@@ -2489,6 +2489,9 @@ function DesktopApp({ bridge }: AppProps) {
             files={resolvedBridge?.files}
             // Live site panels — this machine's only (a remote bridge has none).
             sitePanels={resolvedBridge?.sitePanels}
+            // Tynn #1103: a site panel's "Open in your browser" goes to this window's host, like a site row's.
+            onOpenSiteInYourBrowser={resolvedBridge?.sitePanels ? (host: string) => resolvedBridge.features.act({ kind: 'hosting.openInYourBrowser', host }).then(
+                () => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error: refusalReason(error) })) : undefined}
             activity={resolvedBridge?.activity}
             tynnBoard={tynnBoardHost}
             tynnIssues={tynnIssuesHost}

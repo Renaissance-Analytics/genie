@@ -1,4 +1,5 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
+import { useState } from 'react';
 
 /** What a page can do now, as its <webview> or view reports it. */
 export interface SiteState {
@@ -18,7 +19,14 @@ export interface SingleSiteBarProps {
     readonly onForward: () => void;
     readonly onReload: () => void;
     readonly onPop: () => void;
+    /**
+     * Tynn #1103: the site in the person's normal browser — genie-host's one setup first when it is due (a prompt), then the
+     * system browser. Answers why when it could not. Absent (a window driving another machine): no button.
+     */
+    readonly onOpenInYourBrowser?: (() => Promise<OpenInYourBrowserAnswer>) | undefined;
 }
+
+export type OpenInYourBrowserAnswer = { readonly ok: true } | { readonly ok: false; readonly error: string };
 
 const button = 'flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] disabled:opacity-40 disabled:hover:bg-transparent';
 
@@ -30,6 +38,15 @@ const button = 'flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[var(--fg-
 export function SingleSiteBar(p: SingleSiteBarProps) {
     const inPanel = p.where === 'panel';
     const label = inPanel ? 'Pop out' : 'Back to the panel';
+    const [opening, setOpening] = useState(false);
+    const [refused, setRefused] = useState<string | null>(null);
+    const yours = p.onOpenInYourBrowser;
+    const openYours = (): void => {
+        if (!yours || opening) return;
+        setOpening(true);
+        setRefused(null);
+        void yours().then((a) => { setRefused(a.ok ? null : a.error); }, (e: unknown) => { setRefused(e instanceof Error ? e.message : String(e)); }).finally(() => { setOpening(false); });
+    };
     return (
         <div data-site-bar={p.where} className="flex h-7 shrink-0 items-center gap-1 border-b border-[var(--border-1)] px-2 text-[11px]">
             <Button size="xs" labelClassName="contents" type="button" data-site-action="back" aria-label="Back" title="Back" disabled={!p.state.canGoBack} className={button} onClick={p.onBack}>
@@ -44,6 +61,13 @@ export function SingleSiteBar(p: SingleSiteBarProps) {
             {p.state.loading ? <span data-site-loading="" className="contents"><Icon name="loader" size="xs" className="animate-spin text-[var(--fg-3)]" /></span> : <Icon name="lock" size="xs" className="text-[var(--success)]" />}
             <span className="truncate font-mono text-[var(--fg-2)]">{p.host}</span>
             <span className="ml-auto flex items-center gap-1">
+                {refused ? <span data-site-open-refused="" title={refused} className="max-w-[24rem] truncate text-[var(--danger)]">{refused}</span> : null}
+                {yours && /\.gen$/i.test(p.host) ? (
+                    <Button size="xs" labelClassName="contents" type="button" data-site-action="open-in-your-browser" title={`Open ${p.host} in your normal browser (Genie asks your computer once if it needs to)`} disabled={opening} className={button} onClick={openYours}>
+                        <Icon name={opening ? 'loader' : 'globe'} size="xs" className={opening ? 'animate-spin' : undefined} />
+                        Open in your browser
+                    </Button>
+                ) : null}
                 <Button size="xs" labelClassName="contents" type="button" data-site-action="pop" title={`${label}: the page reloads there`} className={button} onClick={p.onPop}>
                     <Icon name="external-link" size="xs" />
                     {label}

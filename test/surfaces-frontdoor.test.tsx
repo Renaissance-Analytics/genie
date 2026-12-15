@@ -11,7 +11,7 @@ import { EMPTY_FEATURES, type FeatureData, type FrontDoorStatus } from '../src/r
  */
 
 const running: FrontDoorStatus = {
-    running: true, caddyfile: '/h/.genie/runtime/caddy/Caddyfile', hostsPath: '/etc/hosts', hosts: { changed: false, elevated: false },
+    running: true, caddyfile: '/h/.genie/runtime/caddy/Caddyfile', hostsPath: '/etc/hosts', hosts: { changed: false, elevated: false }, resolves: [],
     authority: { source: 'adopted-v1', thumbprint: '0123456789ABCDEF0123456789ABCDEF01234567' }, trusted: true, trustError: null, certificateError: null,
 };
 const render = (frontDoor: FrontDoorStatus) =>
