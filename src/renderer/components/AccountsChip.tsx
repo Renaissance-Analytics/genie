@@ -12,13 +12,14 @@ import type { AccountsAction, AccountsActResult } from '../../core/account-setti
 import { mismatchWords, type ClaudeAccountLive, type ClaudeSignInView } from '../../core/claude-accounts.js';
 import type { DesignAuthView } from '../../core/design-auth.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
+import { UsageFailureNote } from './UsageFailureNote.js';
 
 /**
  * THE PROVIDER'S ACCOUNT CHIP (Tynn #483, Accounts S10). The chip names the account signed in on the host, which every agent
  * of the provider uses (Tynn #751/#753), with its tightest window. Its popover (wide, two panes since Tynn #988: the signed-in
  * account large on the left, the others in a column on the right in the order to switch to them) lists every known account:
  * its name, its plan (a chip only when known), one bar per window with the share left and the local reset time ("unknown" for a window not reported,
- * "Refreshed" past its reset), and, on every account but the signed-in one, one click to switch: the provider's own login, in
+ * "Refreshed" past its reset, "Usage unavailable" when the read since failed, Tynn #789), and, on every account but the signed-in one, one click to switch: the provider's own login, in
  * its one home (S9). Below them, always, "Use another account" (Tynn #850): the same login naming no account, for one Genie
  * does not know yet. A standing switch offer (S8) leads the popover and marks the chip. Every action is a react-fancy Button.
  */
@@ -120,13 +121,18 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                     aria-expanded={open}
                     aria-label={`${name}: signed in as ${active.label}${tight ? `, ${tight.over ? 'over the limit' : `${usedPct(tight)}% used`} ${windowWords(tight.window)}` : ''}${offer ? '. A switch is offered' : ''}`}
                     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}
-                    className={`gap-1 hover:bg-[var(--bg-2)] ${open ? 'bg-[var(--bg-2)]' : ''} ${offer ? 'ring-1 ring-[var(--warning)]' : ''}`}
+                    className={`max-w-[22rem] hover:bg-[var(--bg-2)] ${open ? 'bg-[var(--bg-2)]' : ''} ${offer ? 'ring-1 ring-[var(--warning)]' : ''}`}
                 >
-                    <ProviderLogo provider={provider} size="xs" className="text-[var(--fg-3)]" />
-                    <span data-account-chip-label="" className="max-w-[10rem] truncate text-[var(--fg-2)]">{active.label}</span>
-                    {tight ? <span className={`tabular-nums ${LEVEL_TEXT[level]}`}>{usedWords(tight)}</span> : null}
-                    {tight ? <span className="text-[11px] text-[var(--fg-4)]">{tight.window}</span> : null}
-                    {offer ? <Icon name="arrow-right-left" size="xs" className="text-[var(--warning)]" /> : null}
+                    {/* ONE SPACED ROW (Tynn #789). react-fancy's Button puts its children in one inline label span, so the
+                        Button's own gap never reached them: the pill read "<email>15% used7d", and the email's max width (on an
+                        inline span, where it does not apply) never cut it, so the text ran over the logo. */}
+                    <span data-account-chip-parts="" className="flex min-w-0 items-center gap-1.5">
+                        <ProviderLogo provider={provider} size="xs" className="text-[var(--fg-3)]" />
+                        <span data-account-chip-label="" title={active.email ?? active.label} className="min-w-0 max-w-[10rem] truncate text-[var(--fg-2)]">{active.label}</span>
+                        {tight ? <span data-account-chip-used="" className={`shrink-0 tabular-nums ${LEVEL_TEXT[level]}`}>{usedWords(tight)}</span> : null}
+                        {tight ? <span data-account-chip-window="" className="shrink-0 text-[11px] text-[var(--fg-4)]">{tight.window}</span> : null}
+                        {offer ? <Icon name="arrow-right-left" size="xs" className="shrink-0 text-[var(--warning)]" /> : null}
+                    </span>
                 </Button>
             </Popover.Trigger>
             {/* WIDE, TWO PANES (Tynn #988): the signed-in account large on the left with all its stats; the other accounts in a
@@ -134,7 +140,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
             <Popover.Content role="dialog" aria-label={`${name} accounts`} data-account-popover={provider} data-layout="two-pane"
                 className="w-[40rem] max-w-[calc(100vw-1.5rem)] overflow-hidden border-[var(--border-1)] bg-[var(--surface-raised)] p-0 text-[var(--fg-1)]">
                 <div className="flex max-h-[70vh] text-xs">
-                <div data-accounts-pane="active" className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+                <div data-accounts-pane="active" className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden p-4">
                     <div className="flex items-center gap-2">
                         <ProviderLogo provider={provider} size="md" />
                         <span className="text-[var(--fg-3)]">{name}</span>
@@ -184,7 +190,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                 <div data-accounts-pane="others" className="flex w-60 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--bg-1)]">
                     {/* The list scrolls; Use another account stays below it, always in view (measured in the real app: at a
                         640 px window it had scrolled out of the popover). */}
-                    <div data-accounts-others-list="" className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+                    <div data-accounts-others-list="" className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-3">
                         <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--fg-3)]">{others.length > 0 ? 'Switch to next' : 'Other accounts'}</span>
                         {others.length === 0 ? <span className="text-[var(--fg-3)]">No other {name} account yet.</span> : null}
                         {others.map((a, i) => <OtherAccount key={a.id} account={a} rank={i + 1} now={now} action={choose(a)} onCheck={onAccountsAct ? () => { void onAccountsAct({ kind: 'read-usage', provider, id: a.id, manual: true }); } : undefined} />)}
@@ -231,7 +237,7 @@ function PlanChip({ plan }: { plan: string | null }) {
 /** THE LEFT PANE: the account the chip names, large, with who it is and every window it reported. */
 function ActiveAccount({ account, now, onSignIn, onCheck }: { account: AccountView; now: number; onSignIn?: (() => void) | undefined; onCheck?: (() => void) | undefined }) {
     return (
-        <section data-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex flex-col gap-3">
+        <section data-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex min-w-0 flex-col gap-3">
             <div className="flex items-center gap-3">
                 <Avatar size="lg" fallback={initial(account.label)} />
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -253,9 +259,9 @@ function ActiveAccount({ account, now, onSignIn, onCheck }: { account: AccountVi
                 </div>
             </div>
             {onSignIn ? <Button type="button" size="sm" icon="log-in" data-action="account-sign-in" className="self-start" onClick={onSignIn}>Sign in</Button> : null}
-            <div className="flex flex-col gap-2.5 border-t border-[var(--border-1)] pt-3">
+            <div className="flex min-w-0 flex-col gap-2.5 border-t border-[var(--border-1)] pt-3">
                 <UsageState account={account} onCheck={onCheck} />
-                {account.windows.map((w) => <WindowRow key={w.window} w={w} now={now} />)}
+                {account.windows.map((w) => <WindowRow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} />)}
             </div>
         </section>
     );
@@ -264,7 +270,7 @@ function ActiveAccount({ account, now, onSignIn, onCheck }: { account: AccountVi
 /** THE RIGHT COLUMN: another account, compact: its name, plan, a line per window and its Switch. */
 function OtherAccount({ account, rank, now, action, onCheck }: { account: AccountView; rank: number; now: number; action: { kind: 'switch' | 'sign-in'; run: () => void }; onCheck?: (() => void) | undefined }) {
     return (
-        <section data-account={account.id} data-active="false" data-switch-rank={rank} className="flex flex-col gap-1.5 rounded-md border border-[var(--border-1)] bg-[var(--surface-raised)] p-2">
+        <section data-account={account.id} data-active="false" data-switch-rank={rank} className="flex min-w-0 flex-col gap-1.5 rounded-md border border-[var(--border-1)] bg-[var(--surface-raised)] p-2">
             <div className="flex items-center gap-1.5">
                 <Avatar size="xs" fallback={initial(account.label)} />
                 <span className="min-w-0 flex-1 truncate font-medium" title={account.email ?? account.label}>{account.label}</span>
@@ -272,7 +278,7 @@ function OtherAccount({ account, rank, now, action, onCheck }: { account: Accoun
             </div>
             {account.live ? <div className="flex flex-wrap gap-1"><LiveBadge live={account.live} /><BillingChip live={account.live} /></div> : null}
             <UsageState account={account} onCheck={onCheck} />
-            {account.windows.map((w) => <CompactWindow key={w.window} w={w} now={now} />)}
+            {account.windows.map((w) => <CompactWindow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} />)}
             {action.kind === 'switch'
                 ? <Button type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} className="self-end" onClick={action.run}>Switch</Button>
                 : <Button type="button" size="xs" icon="log-in" data-action="account-sign-in" aria-label={`Sign in to ${account.label}`} className="self-end" onClick={action.run}>Sign in</Button>}
@@ -341,7 +347,7 @@ function UsageState({ account, onCheck }: { account: AccountView; onCheck?: (() 
                 ? <div data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})} className="flex items-center gap-2 text-[11px] text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" /><span>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span></div>
                 : account.read === false ? <UsageUnknown /> : null}
             {!reading && account.usage?.state === 'failed'
-                ? <div data-account-usage-failed="" className="flex items-center gap-2 text-[11px] text-[var(--warning)]"><Icon name="triangle-alert" size="xs" /><span>{`Could not read usage: ${account.usage.reason}`}</span></div>
+                ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} />
                 : null}
             {onCheck ? <Button type="button" size="xs" variant="ghost" icon="refresh-cw" data-action="check-usage" className="self-start" disabled={reading} onClick={onCheck}>Check usage now</Button> : null}
         </>
@@ -358,7 +364,16 @@ function UsageUnknown() {
     );
 }
 
-function CompactWindow({ w, now }: { w: AccountWindowRow; now: number }) {
+/**
+ * A WINDOW WITH NO FIGURE WHILE THE LAST READ FAILED (Tynn #789): its old reading is past its reset (or it was never read), and
+ * the read that would have said where it stands now failed. "Refreshed" claimed a figure nobody had; it is "Usage unavailable".
+ */
+const noFigure = (w: AccountWindowRow, now: number): boolean => 'unknown' in w || w.refreshed || w.resetsAtMs <= now;
+
+function CompactWindow({ w, now, unavailable }: { w: AccountWindowRow; now: number; unavailable: boolean }) {
+    if (unavailable && noFigure(w, now)) {
+        return <div data-account-window={w.window} data-level="unavailable" className="flex gap-2 text-[11px] text-[var(--fg-3)]"><span className="w-10 shrink-0">{w.window}</span><span>Usage unavailable</span></div>;
+    }
     if ('unknown' in w) {
         return <div data-account-window={w.window} data-level="unknown" className="flex gap-2 text-[11px] text-[var(--fg-3)]"><span className="w-10 shrink-0">{w.window}</span><span>unknown</span></div>;
     }
@@ -379,7 +394,16 @@ function CompactWindow({ w, now }: { w: AccountWindowRow; now: number }) {
     );
 }
 
-function WindowRow({ w, now }: { w: AccountWindowRow; now: number }) {
+function WindowRow({ w, now, unavailable }: { w: AccountWindowRow; now: number; unavailable: boolean }) {
+    if (unavailable && noFigure(w, now)) {
+        return (
+            <div data-account-window={w.window} data-level="unavailable" className="flex items-center gap-2 text-[var(--fg-3)]">
+                <span className="w-12 shrink-0 text-[var(--fg-2)]">{w.window}</span>
+                <Icon name="ban" size="xs" />
+                <span>Usage unavailable</span>
+            </div>
+        );
+    }
     if ('unknown' in w) {
         return (
             <div data-account-window={w.window} data-level="unknown" className="flex items-center gap-2 text-[var(--fg-3)]">

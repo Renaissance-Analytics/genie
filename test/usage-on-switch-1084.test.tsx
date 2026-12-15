@@ -71,9 +71,11 @@ describe('the Accounts panel reads usage when it opens, and while it stays open'
         expect(card.textContent).not.toContain('not read yet');
     });
 
-    it('an account that could not be read says why', () => {
-        openChip(viewWith({ usage: { [NEW]: { state: 'failed', reason: 'Claude Code reported no usage for this account', at: NOW } } }));
-        expect(document.querySelector(`[data-account="${NEW}"]`)!.textContent).toContain('Could not read usage: Claude Code reported no usage for this account');
+    it('an account that could not be read says why, in words (Tynn #789), the raw detail behind "details"', () => {
+        openChip(viewWith({ usage: { [NEW]: { state: 'failed', code: 'no-reading', reason: 'Claude Code reported no usage for this account', at: NOW } } }));
+        const note = document.querySelector(`[data-account="${NEW}"] [data-account-usage-failed]`)!;
+        expect(note.querySelector('[data-usage-failure-words]')!.textContent).toBe("Claude Code answered but didn't report this account's usage.");
+        expect(note.querySelector('details[data-usage-failure-details]')!.textContent).toContain('Claude Code reported no usage for this account');
     });
 
     it('every account card has "Check usage now", which asks for THAT account at once', () => {
