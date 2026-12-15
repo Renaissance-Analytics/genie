@@ -1,18 +1,19 @@
 import { inflateSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { edgePixels, pngOf, panelBounds, parsePpm, untilDrawn } from '../scripts/launcher-row-lib.mjs';
+import { edgePixels, pngOf, panelBounds, parsePpm } from '../scripts/launcher-row-lib.mjs';
 
 /*
- * THE TRAY PANEL'S EDGE PIXELS, SAMPLED ONLY ONCE IT IS DRAWN (Tynn #788). The launcher-install row's step 7 read the
- * panel's padding bands from the screen and compared them with its #100c28. On run 1214-074538-765e1f it read 2637 of 3276
- * as not the panel's: the panel was drawn about 95% of its window, centred (Hyprland's pop-in), and the window behind it
- * showed through the strips. These are the pure parts of the fix, on synthetic frames:
- *   - edgePixels: the check itself, unchanged in what it asks (3% of the bands may differ), red for a partly drawn panel
- *     and red for a window drawn over its edge;
- *   - panelBounds / untilDrawn: the panel's drawn bounds read from a frame, and the wait until they match the window's
- *     rectangle on two frames in a row (bounded: a panel that never settles is sampled anyway and fails as before);
- *   - pngOf / parsePpm: the sampled frame kept as a PNG, so a red result shows exactly what was read.
+ * THE TRAY PANEL STAYS WHOLE, AND ITS EDGE CHECK SAYS SO EVERY TIME (Tynn #788). The launcher-install row's step 7 read the
+ * panel's padding bands from the screen and compared them with its #100c28; on run 1214-074538-765e1f it read 2637 of 3276
+ * as not the panel's. Measured on the Linux VM (items 1214-091149-0334d1, 1214-100728-9b920f): Hyprland's animations are
+ * off in the test image, and WebKitGTK drew the panel whole for ~4 s after it opened and then cut it (its page's backdrop
+ * blur on a transparent window), every run; the check, reading at ~3-5 s, saw that only some of the time. Here:
+ *   - edgePixels: the check itself, unchanged in what it asks (3% of the bands may differ), red for a cut panel and red
+ *     for a window drawn over its edge;
+ *   - panelBounds: the panel's drawn bounds read from a frame (the row logs them as they change);
+ *   - pngOf / parsePpm: the frame the check read kept as a PNG, so a red result shows exactly what was read;
+ *   - the panel's page without the blur, and the row reading the panel only 6 s after it was shown.
  */
 const PANEL = [0x10, 0x0c, 0x28];
 const BEHIND = [0x35, 0x35, 0x35];
@@ -27,7 +28,7 @@ function paint(img: Img, x0: number, y0: number, x1: number, y1: number, rgb: nu
 }
 const W = 300;
 const H = 406;
-/** The panel drawn at `scale` of its window, centred (Hyprland's popin), over the grey of the window behind it. */
+/** The panel drawn at `scale` of its window, centred, over the grey of the window behind it. */
 function panelAt(scale: number): Img {
     const img = frame(W, H);
     const dw = Math.round(W * scale);
@@ -46,7 +47,7 @@ describe('the edge-pixel check (#788): what it reads, unchanged', () => {
         expect(px.n).toBe(3276);
         expect(px.off).toBe(0);
     });
-    it('a panel caught at 95% of its pop-in reads red, as run 1214-074538-765e1f did', () => {
+    it('a panel drawn short of its window reads red, as run 1214-074538-765e1f did', () => {
         const px = edgePixels(panelAt(0.95));
         expect(px.off).toBeGreaterThan(px.n * 0.03);
         expect(px.off).toBeGreaterThan(2000);
@@ -66,7 +67,7 @@ describe('the panel\'s drawn bounds (#788)', () => {
         paint(img, 20, 20, 20 + W, 20 + H, PANEL);
         expect(panelBounds(img)).toEqual({ x: 20, y: 20, w: W, h: H });
     });
-    it('smaller, and centred, while it pops in', () => {
+    it('smaller when the panel is drawn short of its window', () => {
         const b = panelBounds(panelAt(0.95))!;
         expect(b.w).toBeLessThan(W - 10);
         expect(b.h).toBeLessThan(H - 10);
@@ -74,32 +75,6 @@ describe('the panel\'s drawn bounds (#788)', () => {
     });
     it('null when nothing of the panel\'s colour is there', () => {
         expect(panelBounds(frame(50, 50))).toBeNull();
-    });
-});
-
-describe('the wait until the panel is drawn (#788)', () => {
-    const rect = { x: 0, y: 0, w: W, h: H };
-    it('returns once the bounds match the rectangle on two frames in a row, with each frame it read', async () => {
-        const seq = [0.87, 0.92, 0.97, 1, 1, 1].map(panelAt);
-        let i = 0;
-        const got = await untilDrawn(() => seq[Math.min(i++, seq.length - 1)], rect, { everyMs: 0, timeoutMs: 10_000 });
-        expect(got.settled).toBe(true);
-        expect(got.frames.length).toBe(5);
-        expect(got.frames.slice(0, 3).every((f) => !f.match)).toBe(true);
-    });
-    it('one matching frame is not enough', async () => {
-        const seq = [1, 0.95, 1, 1].map(panelAt);
-        let i = 0;
-        const got = await untilDrawn(() => seq[Math.min(i++, seq.length - 1)], rect, { everyMs: 0, timeoutMs: 10_000 });
-        expect(got.settled).toBe(true);
-        expect(got.frames.length).toBe(4);
-    });
-    it('a panel that never settles is given up on in its time, unsettled (the check then reads it and fails as before)', async () => {
-        const t0 = Date.now();
-        const got = await untilDrawn(() => panelAt(0.95), rect, { everyMs: 20, timeoutMs: 200 });
-        expect(got.settled).toBe(false);
-        expect(Date.now() - t0).toBeLessThan(2_000);
-        expect(got.frames.length).toBeGreaterThan(1);
     });
 });
 
@@ -127,12 +102,20 @@ describe('the sampled frame, kept (#788)', () => {
     });
 });
 
-describe('the row uses them (#788)', () => {
+describe('the panel stays whole, and the row holds it to that (#788)', () => {
     const check = readFileSync('scripts/launcher-launch-check.mjs', 'utf8');
-    it('step 7 waits for the panel to be drawn before the edge check, and keeps the frame it sampled', () => {
-        expect(check).toMatch(/untilDrawn\(/);
+    const panel = readFileSync('native/launcher/ui/panel.html', 'utf8');
+    it('the panel\'s page takes back the theme\'s backdrop blur on its menu (WebKitGTK cut the panel ~4 s after it opened)', () => {
+        expect(readFileSync('native/launcher/ui/theme-c.css', 'utf8')).toMatch(/\.menu\{backdrop-filter:blur/);
+        const css = panel.slice(0, panel.indexOf('</style>'));
+        expect(css).toMatch(/\.menu\{-webkit-backdrop-filter:none;backdrop-filter:none\}/);
+    });
+    it('the edge check reads the panel only after watching it to at least 6 s past the moment it was shown, and keeps that frame', () => {
+        expect(check).toMatch(/const HOLD_MS = 6_000;/);
+        expect(check).toMatch(/shownAt \+ HOLD_MS/);
+        expect(check).toMatch(/watchPanel\(label, seen\);\s+const px = panelPixels\(/);
+        expect(check).toMatch(/keepSample\(label, px\)/);
         expect(check).toMatch(/panel-sampled-/);
-        expect(check).toMatch(/hyprctl[\s\S]{0,200}layers/);
         // never loosened: still 3% of the bands
         expect(check).toMatch(/px\.off <= px\.n \* 0\.03/);
     });

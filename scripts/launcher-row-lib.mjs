@@ -265,28 +265,6 @@ export function panelBounds(img, rgb = PANEL_RGB, tol = 12, share = 0.3) {
     if (!xs || !ys) return null;
     return { x: xs[0], y: ys[0], w: xs[1] - xs[0] + 1, h: ys[1] - ys[0] + 1 };
 }
-const boundsMatch = (b, rect, slack) => Boolean(b) && Math.abs(b.x - rect.x) <= slack && Math.abs(b.y - rect.y) <= slack && Math.abs(b.w - rect.w) <= slack && Math.abs(b.h - rect.h) <= slack;
-/**
- * UNTIL THE PANEL IS DRAWN (#788): frames from `grab` (each { w, h, px }, or null) until the panel's drawn bounds match
- * `rect` (in the frame's coordinates, within `slack` px) on two frames in a row, or `timeoutMs` passes. It never decides
- * the check: an unsettled panel is still read by the edge check, which fails as it always did. Each frame's bounds and
- * time are returned, for the log.
- */
-export async function untilDrawn(grab, rect, { everyMs = 80, timeoutMs = 5_000, slack = 2 } = {}) {
-    const t0 = Date.now();
-    const frames = [];
-    let run = 0;
-    for (;;) {
-        const img = await grab();
-        const b = img ? panelBounds(img) : null;
-        const match = boundsMatch(b, rect, slack);
-        frames.push({ ms: Date.now() - t0, bounds: b, match });
-        run = match ? run + 1 : 0;
-        if (run >= 2) return { settled: true, frames };
-        if (Date.now() - t0 >= timeoutMs) return { settled: false, frames };
-        if (everyMs > 0) await new Promise((r) => setTimeout(r, everyMs));
-    }
-}
 /** A frame ({ w, h, px } RGB) as a PNG file's bytes (8-bit RGB, no filter), so the frame a check read can be kept. */
 export function pngOf(img) {
     const table = pngOf.crc ??= Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });

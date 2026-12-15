@@ -37,8 +37,8 @@
  */
 import { existsSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { WIN, OS, SYNC_MS, run, step, check, sleep, until, alive, executableOf, commandLine, processesNamed, parents, descends, shot, pressKey, wireCall, testMachineOrRefuse, leftClickLinuxTrayIcon, moveCursor, parsePpm, edgePixels, untilDrawn, pngOf } from './launcher-row-lib.mjs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { WIN, OS, SYNC_MS, run, step, check, sleep, until, alive, executableOf, commandLine, processesNamed, parents, descends, shot, pressKey, wireCall, testMachineOrRefuse, leftClickLinuxTrayIcon, moveCursor, parsePpm, edgePixels, panelBounds, pngOf } from './launcher-row-lib.mjs';
 
 const arg = (name) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : undefined; };
 const code = arg('code');
@@ -310,25 +310,16 @@ async function panelOnScreen(label, page, click = null) {
         const layersMeeting = [];
         for (const m of Object.values(hypr(['layers']) ?? {})) for (const level of ['2', '3']) for (const l of m?.levels?.[level] ?? []) if (meet(l.x, l.y, l.w, l.h)) layersMeeting.push(`${l.namespace} ${l.x},${l.y} ${l.w}x${l.h}`);
         console.log(`  ${label}: layers above the windows whose rectangles meet the panel's: ${layersMeeting.join('; ') || 'none'}`);
-        if (!(RACE && label === 'step 7')) clearNotifications(); // dismissed (or, in the red run, fresh toasts posted) right before the panel is measured
+        clearNotifications(); // dismissed (or, in the red run, fresh toasts posted) right before the panel is measured
         if (OVERLAY && label === 'step 7') overlayWindow(seen);
-        // DRAWN BEFORE IT IS READ (#788): run 1214-074538-765e1f read the panel while Hyprland still drew it at ~95% of its
-        // window (its pop-in), and the window behind showed through the bands. The frames until its drawn bounds match its
-        // window's rectangle twice in a row, logged; bounded, and it decides nothing: an unsettled panel is read anyway and
-        // fails as before. GENIE_ROW_PANEL_RACE=1 reads it at once (the probe that reproduces the race).
-        if (!(RACE && label === 'step 7')) {
-            const m = 16;
-            const gx = Math.max(0, seen.at[0] - m);
-            const gy = Math.max(0, seen.at[1] - m);
-            const rect = { x: seen.at[0] - gx, y: seen.at[1] - gy, w: seen.size[0], h: seen.size[1] };
-            const drawn = await untilDrawn(() => grab(gx, gy, seen.size[0] + 2 * m, seen.size[1] + 2 * m), rect, { everyMs: 80, timeoutMs: 5_000 });
-            const b = (f) => (f.bounds ? `${f.bounds.x + gx},${f.bounds.y + gy} ${f.bounds.w}x${f.bounds.h}` : 'none');
-            console.log(`  ${label}: the panel's drawn bounds, frame by frame (window ${seen.at} ${seen.size}): ${drawn.frames.map((f) => `+${f.ms}ms ${b(f)}${f.match ? ' =' : ''}`).join('; ')}`);
-            console.log(`  ${label}: ${drawn.settled ? 'drawn to its window on two frames in a row' : 'NOT drawn to its window within 5 s (read anyway)'}`);
-        }
+        // STILL WHOLE SECONDS AFTER IT OPENED (#788): on the Linux VM WebKitGTK drew the panel whole for ~4 s and then cut it
+        // (its page's backdrop blur; panel.html), and the edge check, reading at ~3-5 s, went red only some of the time. The
+        // panel is watched from here until at least HOLD_MS after the launcher said it was shown, each change of its drawn
+        // bounds logged with its time since then, and the edge check reads it at the end: a panel that comes apart in
+        // those seconds fails every time, not by luck of timing.
+        watchPanel(label, seen);
         const px = panelPixels(seen.at[0], seen.at[1], seen.size[0], seen.size[1]);
         keepSample(label, px);
-        if (RACE && label === 'step 7') raceAfter(label, seen);
         check(px.ok && px.off <= px.n * 0.03, `${label}: nothing is drawn over the panel (its own edge pixels are its own colour)`, px.ok ? `${px.off} of ${px.n} edge pixels are not the panel's #100c28${px.first ? `, e.g. ${px.first}` : ''}` : px.why);
         check(Math.abs(seen.size[0] - want.w) <= 4 && Math.abs(seen.size[1] - want.h) <= 4, `${label}: the panel's window is its page's size`, `window ${seen.size}, page ${want.w}x${want.h}`);
         const mon = (hypr(['monitors']) ?? []).find((m) => m.focused) ?? {};
@@ -395,39 +386,58 @@ function hyprText(args) {
     const r = spawnSync('hyprctl', ['-i', '0', ...args], { encoding: 'utf8', timeout: SYNC_MS });
     return String(r.stdout || r.stderr || `exit ${r.status}`).trim();
 }
-/**
- * THE PROBES (#788), off unless asked for, in a test VM:
- *   GENIE_ROW_PANEL_RACE=1    the panel read at once (no wait for it to be drawn), then frame by frame for 2 s after, the
- *                             first frames kept: the race reproduced, and the panel seen growing to its window;
- *   GENIE_ROW_PANEL_OVERLAY=1 a terminal window floated over the panel's left edge before step 7 reads it: the check must
- *                             go red.
- */
-const RACE = process.env.GENIE_ROW_PANEL_RACE === '1';
+/** How long after the launcher shows the panel the edge check reads it (#788: the cut came at ~4 s). */
+const HOLD_MS = 6_000;
+/** GENIE_ROW_PANEL_OVERLAY=1 (a probe, in a test VM): a terminal window floated over the panel's left edge before step 7 reads it: the check must go red. */
 const OVERLAY = process.env.GENIE_ROW_PANEL_OVERLAY === '1';
-function raceAfter(label, seen) {
-    const out = [];
+/** When the launcher last said the tray panel was shown (its own ui log, epoch ms); 0 when it did not say. */
+function panelShownAt() {
+    try { const t = readFileSync(join(data, 'logs', 'genie-launcher-ui.log'), 'utf8').split('\n').filter((l) => /tray panel is shown/.test(l)).pop(); return t ? Number(t.split(' ')[0]) || 0 : 0; } catch { return 0; }
+}
+function watchPanel(label, seen) {
+    const shownAt = panelShownAt();
     const t0 = Date.now();
-    for (let i = 0; i < 25 && Date.now() - t0 < 2_000; i++) {
-        const img = grab(seen.at[0], seen.at[1], seen.size[0], seen.size[1]);
-        const e = img ? edgePixels(img) : null;
-        out.push(`+${Date.now() - t0}ms ${e ? `${e.off}/${e.n}` : 'no frame'}`);
-        if (img && i < 6) writeFileSync(join(run.out, `${label.replace(/\s+/g, '-')}-race-${i}-${OS}.png`), pngOf(img));
-        spawnSync('sleep', ['0.05']);
-    }
-    console.log(`  ${label} (race probe): edge pixels off after the read, frame by frame: ${out.join('; ')}`);
+    const until = Math.min(t0 + 12_000, Math.max(t0 + 2_000, shownAt + HOLD_MS));
+    const m = 16;
+    const gx = Math.max(0, seen.at[0] - m);
+    const gy = Math.max(0, seen.at[1] - m);
+    const out = [];
+    let last = '';
+    do {
+        const img = grab(gx, gy, seen.size[0] + 2 * m, seen.size[1] + 2 * m);
+        const b = img ? panelBounds(img) : null;
+        const said = b ? `${b.x + gx},${b.y + gy} ${b.w}x${b.h}` : 'none';
+        if (said !== last) out.push(`${shownAt ? `shown+${Date.now() - shownAt}` : `+${Date.now() - t0}`}ms ${said}`);
+        last = said;
+        spawnSync('sleep', ['0.1']);
+    } while (Date.now() < until);
+    console.log(`  ${label}: the panel's drawn bounds (window ${seen.at} ${seen.size}), each change: ${out.join('; ')}${shownAt ? '' : ' (the launcher\'s log gave no time it was shown)'}`);
 }
 function overlayWindow(seen) {
-    const term = ['alacritty', 'ghostty', 'kitty', 'foot'].find((t) => spawnSync('sh', ['-c', `command -v ${t}`], { timeout: SYNC_MS }).status === 0);
+    const term = ['foot', 'alacritty', 'kitty', 'ghostty'].find((t) => spawnSync('sh', ['-c', `command -v ${t}`], { timeout: SYNC_MS }).status === 0);
     if (!term) { console.log('  overlay probe: no terminal found to float over the panel'); return; }
+    const title = 'genie-788-overlay';
+    spawn(term, term === 'foot' ? ['--title', title] : ['--title', title], { detached: true, stdio: 'ignore' }).unref();
+    let win = null;
+    for (let i = 0; i < 50 && !win; i++) { spawnSync('sleep', ['0.1']); win = (hypr(['clients']) ?? []).find((c) => c.title === title) ?? null; }
+    if (!win) { console.log(`  overlay probe: ${term}'s window never showed`); return; }
+    const sel = `address:${win.address}`;
     const x = seen.at[0] - 80;
     const y = seen.at[1] + 120;
-    const rule = `[float; move ${x} ${y}; size 200 150; pin; nofocus] ${term}`;
-    const r = spawnSync('hyprctl', ['-i', '0', 'dispatch', 'exec', rule], { encoding: 'utf8', timeout: SYNC_MS });
-    console.log(`  overlay probe: hyprctl dispatch exec ${rule}: ${String(r.stdout || r.stderr).trim().slice(0, 120)}`);
-    spawnSync('sleep', ['2']);
+    // Hyprland 0.56 reads `dispatch` as Lua (the launcher's own fit() speaks it so): each form tried, its answer logged.
+    const said = [];
+    const tryLua = (name, forms) => { for (const f of forms) { const r = spawnSync('hyprctl', ['-i', '0', 'dispatch', f], { encoding: 'utf8', timeout: SYNC_MS }); const t = String(r.stdout || r.stderr).trim().replace(/\s+/g, ' ').slice(0, 80); said.push(`${name} ${f.split('(')[0]}: ${t}`); if (t === 'ok' || (t && !/error/i.test(t))) return; } };
+    if (!win.floating) tryLua('float', [`hl.dsp.window.float({ action = "set", window = "${sel}" })`, `hl.dsp.window.float({ window = "${sel}" })`, `hl.dsp.window.toggle_floating({ window = "${sel}" })`, `hl.dsp.window.togglefloating({ window = "${sel}" })`]);
+    tryLua('size', [`hl.dsp.window.resize({ x = 200, y = 150, window = "${sel}" })`]);
+    tryLua('move', [`hl.dsp.window.move({ x = ${x}, y = ${y}, window = "${sel}" })`]);
+    tryLua('top', [`hl.dsp.window.pin({ action = "set", window = "${sel}" })`, `hl.dsp.window.pin({ window = "${sel}" })`, `hl.dsp.window.alter_zorder({ zheight = "top", window = "${sel}" })`]);
+    console.log(`  overlay probe: ${term} "${title}": ${said.join('; ')}`);
+    spawnSync('sleep', ['1']);
     const meet = (c) => c.at[0] < seen.at[0] + seen.size[0] && seen.at[0] < c.at[0] + c.size[0] && c.at[1] < seen.at[1] + seen.size[1] && seen.at[1] < c.at[1] + c.size[1];
-    const over = (hypr(['clients']) ?? []).filter((c) => c.address !== seen.address && meet(c));
-    console.log(`  overlay probe: windows meeting the panel now: ${over.map((c) => `${c.class} "${c.title}" ${c.at} ${c.size} floating ${c.floating}`).join('; ') || 'none'}`);
+    const list = hypr(['clients']) ?? [];
+    const over = list.filter((c) => c.address !== seen.address && meet(c));
+    const panelStill = list.some((c) => c.address === seen.address);
+    console.log(`  overlay probe: windows meeting the panel now: ${over.map((c) => `${c.class} "${c.title}" ${c.at} ${c.size} floating ${c.floating} pinned ${c.pinned}`).join('; ') || 'none'}; the panel is ${panelStill ? 'still listed' : 'GONE (closed)'}; active: ${hypr(['activewindow'])?.title}`);
 }
 /** Mockup sample words that must never be in the panel unless the machine really has them (direction-c-tray.png). */
 const MOCKUP_SAMPLES = ['Studio desktop', 'Build box', 'studio-desktop', 'build-box', 'asleep'];
@@ -674,7 +684,7 @@ if (!WIN && click7) {
     const at = (hypr(['clients']) ?? []).find((c) => c.pid === launcherPid && c.title === 'Genie tray');
     if (at) console.log(`  the pointer rests on the panel's edge: ${moveCursor(at.at[0] + at.size[0] - 3, at.at[1] + 3) ?? 'it could not be moved'}`);
 }
-if (!RACE) await sleep(1_200);
+await sleep(1_200);
 await panelOnScreen('step 7', panel7, click7);
 launcherWindows(launcherPid);
 photograph(`launch-tray-panel-${OS}.png`);

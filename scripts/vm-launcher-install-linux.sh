@@ -30,7 +30,6 @@ fail() { echo "### launcher-install=FAIL $*"; cleanup; exit 1; }
 pids_started=()
 cleanup() {
     local p
-    [ -n "${anim_was:-}" ] && [ "$anim_was" != 0 ] && [ "$(anim_now)" != "$anim_was" ] && { anim_set "$anim_was" || true; }
     [ -n "${HOMES:-}" ] && [ "$HOMES" != / ] || return 0
     for p in "${pids_started[@]}"; do kill -9 "$p" 2>/dev/null || true; done
     pkill -9 -f "$HOMES/" 2>/dev/null || true
@@ -53,31 +52,6 @@ take_session() {
     done
 }
 take_session
-# ANIMATIONS OFF FOR THE ROW'S SESSION (Tynn #788). The row owns this test VM's Hyprland session, and its checks read the
-# screen: run 1214-074538-765e1f read the tray panel's edge pixels while Hyprland still drew it at ~95% of its window (the
-# pop-in), and failed. With animations off a window is drawn at its own rectangle the frame it maps. Turned off here, said
-# and read back (`getoption`), and put back as found when the row ends. This Hyprland's config is Lua (0.56; `dispatch`
-# is evaluated as Lua: item 1126-094349-6c2f68), so the classic keyword is tried first and the Lua forms after it, each
-# read back. The check also waits for the panel to be drawn (launcher-launch-check.mjs), so a session that refuses all of
-# them still reads a finished panel. GENIE_ROW_PANEL_RACE=1 (the race probe) leaves them on.
-anim_was=''
-anim_now() { hyprctl -i 0 -j getoption animations:enabled 2>/dev/null | tr -d ' \n' | grep -o '"int":[0-9]*\|"bool":[a-z]*' | head -1 | sed 's/.*://; s/true/1/; s/false/0/'; }
-anim_set() {
-    local want="$1" lua="$( [ "$1" = 0 ] && echo false || echo true )" how out
-    for how in "keyword animations:enabled $want" "eval hl.config({ animations = { enabled = $lua } })" "eval hl.keyword(\"animations:enabled\", \"$want\")"; do
-        if [ "${how%% *}" = keyword ]; then out="$(hyprctl -i 0 keyword animations:enabled "$want" 2>&1)"; else out="$(hyprctl -i 0 eval "${how#eval }" 2>&1)"; fi
-        if [ "$(anim_now)" = "$want" ]; then echo "--- animations:enabled is $want (hyprctl $how: ${out:0:80})"; return 0; fi
-        echo "--- hyprctl $how did not set animations:enabled to $want: ${out:0:160}"
-    done
-    return 1
-}
-if [ "${GENIE_ROW_PANEL_RACE:-}" = 1 ]; then
-    echo "--- animations left as they are: $(anim_now) (GENIE_ROW_PANEL_RACE=1, the race probe)"
-else
-    anim_was="$(anim_now)"
-    echo "--- animations:enabled was '${anim_was}'"
-    [ "$anim_was" = 0 ] || anim_set 0 || echo "--- animations could not be turned off: the panel check waits for the panel to be drawn instead"
-fi
 [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/$WAYLAND_DISPLAY" ] || fail "no Hyprland session: WAYLAND_DISPLAY='${WAYLAND_DISPLAY:-}'"
 ls "$PKG"/*.manifest.json.sig >/dev/null 2>&1 || fail "no signed packages in $PKG: see the package-tracks row"
 [ -s "$KEY" ] || fail "no throwaway key at $KEY: see the package-tracks row"
