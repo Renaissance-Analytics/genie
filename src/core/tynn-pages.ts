@@ -1,3 +1,4 @@
+import { releaseLookOf, RELEASE_KINDS, type ReleaseKind } from './release-kind.js';
 import { sliceStateLabel, sliceStateOf, type ShownSliceState } from './slice-state.js';
 import type { TynnMismatchKind } from './tynn-api-version.js';
 import { type BoardLiveSignal, BOARD_LIVE, LIVE_QUIET_MS, type BoardOp, type BoardRefusal, type TynnBoardHost } from './tynn-board.js';
@@ -86,21 +87,20 @@ export const RELEASES_TOTALS = ['releases', 'slices'] as const;
 /** The page's calls, by the contract's action id (relative to the project's API base). */
 export const RELEASES_API: Readonly<Record<string, { readonly method: 'GET'; readonly path: string }>> = {
     'releases.overview': RELEASES_DATA_API,
+    // PM GC-3 (Tynn #936): each release's kind and status (narrowed by kind), and a waiting release's decision.
+    'releases.list': { method: 'GET', path: '/releases' },
+    'releases.decision': { method: 'GET', path: '/releases/{releaseId}/decision' },
 };
 /** What the page does not offer yet, and why: never silently missing (test/workspace-ux-contract.test.ts). */
-export const RELEASES_GAPS: Readonly<Record<string, string>> = {
-    'releases.list': 'GC-3 (Tynn #936): the Releases panel is rebuilt with the roadmap and hotfix kinds; until then it reads only the overview',
-    'releases.decision': 'GC-3 (Tynn #936): the Releases panel is rebuilt around the release decision (in, NOT in, evidence); the Repository panel\'s Tag release already reads it (core/release-tag.ts)',
-};
+export const RELEASES_GAPS: Readonly<Record<string, string>> = {};
+/** The status of a release waiting for its go: its card shows the release decision (the contract's `decision` state). */
+export const RELEASE_WAITING_STATUS = 'review';
 /** Live on the board's own channel and rings: each burst is one read of Releases (as tynn.ai reloads its props). */
 export const RELEASES_LIVE = { channel: BOARD_LIVE.channel, events: TYNN_PAGE_EVENTS, refresh: 'read' } as const;
 /** The states the panel draws. */
-export const RELEASES_STATES = ['loading', 'totals', 'release-card', 'more-slices', 'refused', 'empty', 'live', 'reconnecting', 'not-linked', 'signed-out'] as const;
+export const RELEASES_STATES = ['loading', 'kind', 'totals', 'release-card', 'more-slices', 'decision', 'refused', 'empty', 'live', 'reconnecting', 'not-linked', 'signed-out'] as const;
 /** The contract's states the panel does not draw yet, and why. */
-export const RELEASES_STATE_GAPS: Readonly<Record<string, string>> = {
-    kind: 'GC-3 (Tynn #936): roadmap and hotfix releases apart, with the release list',
-    decision: 'GC-3 (Tynn #936): the release decision on its card',
-};
+export const RELEASES_STATE_GAPS: Readonly<Record<string, string>> = {};
 
 export interface ReleaseSlice { readonly id: string; readonly number: string | null; readonly title: string; readonly state: ShownSliceState | null }
 export interface Release {
@@ -116,8 +116,51 @@ export interface Release {
     readonly top: readonly ReleaseSlice[];
     /** How many more Slices than the card lists. */
     readonly more: number;
+    /** Roadmap or hotfix, from the release list (the overview names none); null when Tynn named none Genie knows. */
+    readonly kind: ReleaseKind | null;
 }
-export interface ReleasesView { readonly releases: readonly Release[]; readonly totalSlices: number }
+/** One release in Tynn's list (GET /releases): its kind and where it is (draft, active, review, released...). */
+export interface ReleaseListItem { readonly id: string; readonly number: string | null; readonly title: string; readonly status: string; readonly kind: ReleaseKind | null }
+/** A Slice (or issue) the decision names: in the release, or NOT in it. */
+export interface DecisionItem { readonly kind: string; readonly id: string; readonly number: string | null; readonly title: string; readonly state: string | null }
+/** A piece of evidence the decision rests on (a gate run, a review). */
+export interface DecisionEvidence { readonly kind: string; readonly outcome: string | null; readonly label: string | null; readonly commit: string | null; readonly url: string | null }
+/**
+ * A release decision (release_decision.v1) as the card draws it. Signed, it is the signed one; unsigned, it is Tynn's
+ * draft, what the signer would sign. Signing is Tynn's web app's (the contract has no sign action).
+ */
+export interface ReleaseDecisionView {
+    readonly source: 'signed' | 'draft';
+    readonly required: boolean;
+    readonly signed: boolean;
+    readonly valid: boolean;
+    readonly signedBy: string | null;
+    readonly signedAt: string | null;
+    /** Tynn's word for why it does not hold (unsigned, stale, used); null when it does. */
+    readonly problem: string | null;
+    readonly in: readonly DecisionItem[];
+    readonly notIn: readonly DecisionItem[];
+    readonly hiddenIn: number;
+    readonly hiddenNotIn: number;
+    readonly evidence: readonly DecisionEvidence[];
+}
+/** A release waiting for its go, with its decision (or why Tynn would not give it). */
+export interface WaitingRelease {
+    readonly id: string;
+    readonly number: string | null;
+    readonly title: string;
+    readonly kind: ReleaseKind | null;
+    readonly decision: ReleaseDecisionView | null;
+    readonly decisionRefused: string | null;
+}
+export interface ReleasesView {
+    readonly releases: readonly Release[];
+    readonly totalSlices: number;
+    /** The kind the page is narrowed to; null = every kind. */
+    readonly kind: ReleaseKind | null;
+    /** Releases waiting for their go (status review), each with its decision. */
+    readonly waiting: readonly WaitingRelease[];
+}
 
 /** Tynn's Releases overview (GET /releases/overview) as the tab draws it; null when it is not Releases. */
 export function parseReleases(json: unknown): ReleasesView | null {
@@ -143,9 +186,57 @@ export function parseReleases(json: unknown): ReleasesView | null {
             slicesAccepted: num(r.slices_accepted_count),
             top,
             more: Math.max(0, sliceCount - top.length),
+            kind: releaseLookOf(r)?.kind ?? null,
         }];
     });
-    return { releases, totalSlices: releases.reduce((n, r) => n + r.sliceCount, 0) };
+    return { releases, totalSlices: releases.reduce((n, r) => n + r.sliceCount, 0), kind: null, waiting: [] };
+}
+
+/** Tynn's release list (GET /releases, release.list: its `data`); null when it is not one. */
+export function parseReleaseList(json: unknown): ReleaseListItem[] | null {
+    if (!isRow(json) || !Array.isArray(json.data)) return null;
+    return rows(json.data).flatMap((r): ReleaseListItem[] => {
+        const id = str(r.id);
+        return id === null ? [] : [{ id, number: str(r.number), title: str(r.title) ?? '', status: str(r.status) ?? '', kind: releaseLookOf(r)?.kind ?? null }];
+    });
+}
+
+const decisionItems = (v: unknown): DecisionItem[] => rows(v).flatMap((i): DecisionItem[] => {
+    const id = str(i.id);
+    const n = str(i.number);
+    return id === null ? [] : [{ kind: str(i.kind) ?? 'slice', id, number: n === null ? null : `#${n}`, title: str(i.title) ?? '', state: str(i.state) }];
+});
+const decisionEvidence = (v: unknown): DecisionEvidence[] => rows(v).map((e) => ({
+    kind: str(e.kind) ?? 'evidence',
+    outcome: str(e.outcome),
+    label: str(e.gate) ?? str(e.gate_name) ?? str(e.title) ?? str(e.note),
+    commit: str(e.commit),
+    url: str(e.url),
+}));
+const nameOf = (v: unknown): string | null => (isRow(v) ? str(v.name) : str(v));
+
+/** A release decision (release_decision.v1) as the card draws it; null when it is not one. */
+export function parseReleaseDecision(json: unknown): ReleaseDecisionView | null {
+    if (!isRow(json) || json.schema !== 'release_decision.v1' || !isRow(json.decision)) return null;
+    const d = json.decision;
+    const signed = d.signed === true;
+    const from = signed ? d : isRow(json.draft) ? json.draft : d;
+    const hidden = isRow(from.hidden) ? from.hidden : {};
+    const problem = isRow(d.problem) ? str(d.problem.message) ?? str(d.problem.code) : str(d.problem);
+    return {
+        source: signed ? 'signed' : 'draft',
+        required: json.required !== false && d.required !== false,
+        signed,
+        valid: d.valid === true,
+        signedBy: nameOf(d.signed_by),
+        signedAt: str(d.signed_at),
+        problem,
+        in: decisionItems(from.in),
+        notIn: decisionItems(from.not_in),
+        hiddenIn: num(hidden.in),
+        hiddenNotIn: num(hidden.not_in),
+        evidence: decisionEvidence(from.evidence),
+    };
 }
 
 // ── Home: Dashboard and Details (workspace-ux 0.15.0, surface `home`, parity row H1) ──────────────────────────────────

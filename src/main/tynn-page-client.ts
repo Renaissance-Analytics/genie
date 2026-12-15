@@ -2,6 +2,7 @@ import { featuresActionRequest, featuresBody } from '../core/tynn-features.js';
 import { detailsBody, homeActionRequest, parseTynnPage, tynnPagePath, TYNN_PAGES, type TynnPage, type TynnPageActionAnswer, type TynnPageActionInput, type TynnPageView } from '../core/tynn-pages.js';
 import { bodyOf, NOT_LINKED, refusal, SIGNED_OUT, thrownRefusal, type TynnBoardPorts, type TynnBoardRefusal } from './tynn-board-client.js';
 import { readTynnIssues } from './tynn-issues-client.js';
+import { readTynnReleases } from './tynn-releases-client.js';
 
 /**
  * THE TYNN TAB'S OTHER PAGES TALK TO TYNN AS AN APP, the same way the board does (genie#1295; tynn-board-client.ts):
@@ -21,6 +22,8 @@ export async function readTynnPage(
         const answer = await readTynnIssues(ports, workspaceId, query);
         return answer.ok ? { ok: true, page, view: answer.view } : answer;
     }
+    // Releases reads three of the contract's doors (overview, list, each waiting release's decision): PM GC-3.
+    if (page === 'releases') return readTynnReleases(ports, workspaceId, query);
     const projectId = ports.projectFor(workspaceId);
     if (projectId === null) return NOT_LINKED;
     if (!ports.signedIn()) return SIGNED_OUT;

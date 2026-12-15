@@ -1,6 +1,7 @@
 import { Icon, Sidebar } from '@particle-academy/react-fancy';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type BoardOp, type LiveState } from '../../core/tynn-board.js';
+import type { ReleaseKind } from '../../core/release-kind.js';
 import { PageFollower, readTynnSection, writeTynnSection, TYNN_FIRST_SECTION, TYNN_SECTIONS, type HomeView, type ReleasesView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState, type TynnSectionId, type TynnTabHost } from '../../core/tynn-pages.js';
 import { TynnBoardTab } from './TynnBoardPanel.js';
 import { TynnFeaturesPanel } from './TynnFeaturesPanel.js';
@@ -147,13 +148,15 @@ export function TynnFeaturesTab({ workspaceId, host }: { workspaceId: string; ho
 export function TynnReleasesTab({ workspaceId, host }: { workspaceId: string; host: TynnTabHost }) {
     const [state, setState] = useState<TynnPageState<ReleasesView>>({ state: 'loading' });
     const [live, setLive] = useState<LiveState | undefined>(undefined);
+    // The kind the page is narrowed to (PM GC-3): Tynn is asked for that kind's releases only.
+    const [kind, setKind] = useState<ReleaseKind | null>(null);
     const read = useCallback(async () => {
         if (!host.page) { setState({ state: 'error', reason: 'This Genie cannot read Tynn\'s Releases page.' }); return; }
-        const r = await host.page(workspaceId, 'releases', {});
+        const r = await host.page(workspaceId, 'releases', kind === null ? {} : { kind });
         if (r.ok && r.page === 'releases') setState({ state: 'ready', view: r.view });
         else if (r.ok) setState({ state: 'error', reason: 'Tynn answered with a different workspace page.' });
         else setState(r.state === 'not-linked' ? { state: 'not-linked' } : r.state === 'signed-out' ? { state: 'signed-out', reason: r.reason } : { state: 'error', reason: r.reason });
-    }, [host, workspaceId]);
+    }, [host, workspaceId, kind]);
     useEffect(() => { void read(); }, [read]);
     useEffect(() => {
         const { watch } = host;
@@ -165,7 +168,7 @@ export function TynnReleasesTab({ workspaceId, host }: { workspaceId: string; ho
         });
         return () => { stop(); follower.stop(); setLive(undefined); };
     }, [host, workspaceId, read]);
-    return <TynnReleasesPanel state={state} live={live} />;
+    return <TynnReleasesPanel state={state} live={live} onKind={setKind} />;
 }
 
 /** The tab: the page nav, and the page that is open. */

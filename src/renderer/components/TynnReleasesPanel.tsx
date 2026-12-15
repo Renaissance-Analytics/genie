@@ -1,7 +1,9 @@
-import { Icon } from '@particle-academy/react-fancy';
+import { Badge, Button, Icon } from '@particle-academy/react-fancy';
+import type { ReleaseKind } from '../../core/release-kind.js';
 import { sliceStateLabel } from '../../core/slice-state.js';
 import type { LiveState } from '../../core/tynn-board.js';
-import type { Release, ReleasesView, TynnPageState } from '../../core/tynn-pages.js';
+import type { DecisionItem, Release, ReleaseDecisionView, ReleasesView, TynnPageState, WaitingRelease } from '../../core/tynn-pages.js';
+import { ReleaseKindMark } from './ReleaseKindMark.js';
 import { LiveMark } from './TynnBoardPanel.js';
 
 /**
@@ -13,6 +15,92 @@ import { LiveMark } from './TynnBoardPanel.js';
 export interface TynnReleasesPanelProps {
     readonly state: TynnPageState<ReleasesView>;
     readonly live?: LiveState | undefined;
+    /** Narrow the page to one kind (null = every kind): the contract's `kind` state (PM GC-3). */
+    readonly onKind?: ((kind: ReleaseKind | null) => void) | undefined;
+}
+
+const KIND_FILTERS: ReadonlyArray<{ id: 'all' | ReleaseKind; label: string }> = [{ id: 'all', label: 'All' }, { id: 'roadmap', label: 'Roadmap' }, { id: 'hotfix', label: 'Hotfix' }];
+
+function KindFilter({ kind, onKind }: { kind: ReleaseKind | null; onKind: (kind: ReleaseKind | null) => void }) {
+    return (
+        <span role="group" aria-label="Release kind" className="flex items-center gap-0.5 text-[12px]">
+            {KIND_FILTERS.map((f) => {
+                const on = (f.id === 'all' ? null : f.id) === kind;
+                return (
+                    <Button key={f.id} variant="ghost" size="sm" type="button" data-releases-kind-filter={f.id} aria-pressed={on}
+                        onClick={() => onKind(f.id === 'all' ? null : f.id)}
+                        className={`rounded px-1.5 py-0.5 ${on ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:text-[var(--fg-1)]'}`}>
+                        {f.label}
+                    </Button>
+                );
+            })}
+        </span>
+    );
+}
+
+function ItemRow({ item, attr }: { item: DecisionItem; attr: 'data-decision-in' | 'data-decision-not-in' }) {
+    return (
+        <li {...{ [attr]: item.id }} className="flex items-center gap-2 text-[12px]">
+            <span className="font-mono text-[10px] text-[var(--fg-3)]">{item.number ?? ''}</span>
+            <span className="min-w-0 flex-1 text-[var(--fg-1)]">{item.title}</span>
+            {item.state ? <span className="rounded-full bg-[var(--bg-2)] px-1.5 py-0.5 text-[10px] text-[var(--fg-2)]">{item.state.replace(/_/g, ' ')}</span> : null}
+        </li>
+    );
+}
+
+/** The release decision on a waiting release's card: what is IN, what is NOT in, the evidence, and who signs (or signed). */
+function Decision({ d }: { d: ReleaseDecisionView }) {
+    return (
+        <div data-release-decision={d.source} className="flex flex-col gap-2 border-t border-[var(--border-1)] pt-2">
+            <div className="grid grid-cols-2 gap-3">
+                <section className="flex flex-col gap-1">
+                    <h4 className="text-[10px] font-semibold tracking-wide text-[var(--fg-3)] uppercase">{`In (${d.in.length + d.hiddenIn})`}</h4>
+                    <ul className="flex flex-col gap-1">{d.in.map((i) => <ItemRow key={i.id} item={i} attr="data-decision-in" />)}</ul>
+                    {d.hiddenIn > 0 ? <p data-decision-hidden="in" className="text-[11px] text-[var(--fg-3)]">{`+ ${d.hiddenIn} more`}</p> : null}
+                </section>
+                <section className="flex flex-col gap-1">
+                    <h4 className="text-[10px] font-semibold tracking-wide text-[var(--warning)] uppercase">{`NOT in (${d.notIn.length + d.hiddenNotIn})`}</h4>
+                    <ul className="flex flex-col gap-1">{d.notIn.map((i) => <ItemRow key={i.id} item={i} attr="data-decision-not-in" />)}</ul>
+                    {d.hiddenNotIn > 0 ? <p data-decision-hidden="not_in" className="text-[11px] text-[var(--fg-3)]">{`+ ${d.hiddenNotIn} more`}</p> : null}
+                </section>
+            </div>
+            {d.evidence.length > 0 ? (
+                <ul className="flex flex-col gap-1">
+                    {d.evidence.map((e, i) => (
+                        <li key={`${e.kind}:${i}`} data-decision-evidence={e.kind} className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--fg-2)]">
+                            <span className="font-medium text-[var(--fg-1)]">{e.kind.replace(/_/g, ' ')}</span>
+                            {e.outcome ? <Badge size="sm" color={e.outcome === 'pass' || e.outcome === 'approve' ? 'green' : 'amber'} variant="soft">{e.outcome}</Badge> : null}
+                            {e.label ? <span>{e.label}</span> : null}
+                            {e.commit ? <span className="font-mono text-[var(--fg-3)]">{e.commit.slice(0, 7)}</span> : null}
+                            {e.url ? <Button variant="ghost" size="sm" href={e.url} target="_blank" rel="noreferrer" icon="external-link" className="text-[var(--fg-3)] hover:text-[var(--fg-1)]">Open</Button> : null}
+                        </li>
+                    ))}
+                </ul>
+            ) : null}
+            {d.problem ? <p data-decision-problem="" className="text-[11px] text-[var(--warning)]">{d.problem}</p> : null}
+            <p data-decision-signer="" className="flex items-center gap-1 text-[11px] text-[var(--fg-3)]">
+                <Icon name={d.signed ? 'check-check' : 'pencil'} size="xs" />
+                {d.signed
+                    ? `Signed by ${d.signedBy ?? 'the release signer'}${d.signedAt ? ` · ${d.signedAt.slice(0, 10)}` : ''}`
+                    : 'Not signed yet: the release signer signs it on Tynn\'s Releases page.'}
+            </p>
+        </div>
+    );
+}
+
+function WaitingCard({ w }: { w: WaitingRelease }) {
+    return (
+        <div data-release-waiting={w.id} className="flex flex-col gap-2 rounded-lg border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[var(--bg-1)] p-3">
+            <div className="flex flex-wrap items-center gap-2">
+                {w.number ? <span className="rounded bg-[var(--bg-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-2)]">{w.number}</span> : null}
+                <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-[var(--fg-1)]">{w.title}</span>
+                <ReleaseKindMark release={w.kind === null ? null : { kind: w.kind, colour: null }} />
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-2)] px-2 py-0.5 text-[10px] font-medium text-[var(--fg-2)]"><Icon name="hourglass" size="xs" /> Waiting for its go</span>
+            </div>
+            {w.decision ? <Decision d={w.decision} /> : null}
+            {w.decisionRefused ? <p data-release-decision-refused="" role="alert" className="rounded bg-[var(--warning)]/10 px-2 py-1 text-[12px] text-[var(--warning)]">{w.decisionRefused}</p> : null}
+        </div>
+    );
 }
 
 function Card({ release: r }: { release: Release }) {
@@ -21,6 +109,7 @@ function Card({ release: r }: { release: Release }) {
             <div className="flex flex-wrap items-center gap-2">
                 {r.number ? <span className="rounded bg-[var(--bg-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-2)]">{r.number}</span> : null}
                 <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-[var(--fg-1)]">{r.title}</span>
+                <ReleaseKindMark release={r.kind === null ? null : { kind: r.kind, colour: null }} />
                 <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)]/15 px-2 py-0.5 text-[10px] font-medium text-[var(--accent)]"><Icon name="rocket" size="xs" /> Released</span>
                 {r.pr ? <span data-release-pr="" className="inline-flex items-center gap-0.5 text-[11px] text-[var(--fg-3)]"><Icon name="git-pull-request" size="xs" />{`#${r.pr}`}</span> : null}
                 {r.date ? <span className="text-right text-[11px] text-[var(--fg-3)]"><span className="block text-[9px] tracking-wide uppercase">Released</span>{r.date}</span> : null}
@@ -43,7 +132,7 @@ function Card({ release: r }: { release: Release }) {
     );
 }
 
-export function TynnReleasesPanel({ state, live }: TynnReleasesPanelProps) {
+export function TynnReleasesPanel({ state, live, onKind }: TynnReleasesPanelProps) {
     if (state.state !== 'ready') {
         const line = state.state === 'loading' ? <><Icon name="loader" size="xs" className="animate-spin" /> Reading Tynn…</> : state.state === 'not-linked' ? 'This workspace has no Tynn project.' : state.reason;
         return <p data-tynn-page-state={state.state} className="flex items-center gap-1.5 p-4 text-[12px] text-[var(--fg-3)]">{line}</p>;
@@ -60,6 +149,8 @@ export function TynnReleasesPanel({ state, live }: TynnReleasesPanelProps) {
                 <div className="text-center"><div data-releases-total="slices" className="text-[18px] font-semibold text-[var(--fg-1)]">{view.totalSlices}</div><div className="text-[10px] text-[var(--fg-3)]">Slices delivered</div></div>
                 <LiveMark live={live} />
             </div>
+            {onKind ? <KindFilter kind={view.kind} onKind={onKind} /> : null}
+            {view.waiting.map((w) => <WaitingCard key={w.id} w={w} />)}
             {view.releases.length === 0 ? (
                 <div data-releases-state="empty" className="rounded-lg border border-[var(--border-1)] px-6 py-12 text-center">
                     <Icon name="rocket" size="lg" />

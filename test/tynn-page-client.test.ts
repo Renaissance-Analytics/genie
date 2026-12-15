@@ -8,14 +8,17 @@ import type { TynnBoardPorts } from '../src/main/tynn-board-client.js';
  * "sign in to Tynn again", never as an empty page.
  */
 type Call = { path: string; method: string };
-function ports(answer: { status: number; body: unknown }, opts: { signedIn?: boolean; project?: string | null } = {}) {
+type Answer = { status: number; body: unknown };
+/** One answer for every path, unless `paths` names an exact path's own answer. */
+function ports(answer: Answer, opts: { signedIn?: boolean; project?: string | null; paths?: Record<string, Answer> } = {}) {
     const calls: Call[] = [];
     const p: TynnBoardPorts = {
         signedIn: () => opts.signedIn ?? true,
         projectFor: () => (opts.project === undefined ? 'p1' : opts.project),
         request: async (path, init) => {
             calls.push({ path, method: init.method });
-            return { ok: answer.status >= 200 && answer.status < 300, status: answer.status, json: async () => answer.body };
+            const a = opts.paths?.[path] ?? answer;
+            return { ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => a.body };
         },
     };
     return { p, calls };
@@ -27,11 +30,15 @@ const RELEASES = {
 };
 
 describe('reading a page of the tab', () => {
-    it('reads Releases for the workspace\'s own project, at the overview, with the product asked for', async () => {
-        const { p, calls } = ports({ status: 200, body: RELEASES });
+    it('reads Releases for the workspace\'s own project, at the overview with the product asked for, then the release list (PM GC-3)', async () => {
+        const LIST = { ok: true, type: 'release.list', version: 1, meta: { count: 1 }, data: [{ id: 'r1', number: '2.0.0', title: 'Cutover', status: 'released', release_kind: 'roadmap', updated_at: '2026-12-01T10:00:00Z' }] };
+        const { p, calls } = ports({ status: 404, body: {} }, { paths: { '/api/v1/projects/p1/releases/overview?product=prod1': { status: 200, body: RELEASES }, '/api/v1/projects/p1/releases': { status: 200, body: LIST } } });
         const r = await readTynnPage(p, 'w1', 'releases', { product: 'prod1' });
-        expect(r).toMatchObject({ ok: true, page: 'releases', view: { totalSlices: 2, releases: [{ id: 'r1', sliceCount: 2, slicesAccepted: 2, top: [{ number: '#1099', state: 'accepted' }] }] } });
-        expect(calls).toEqual([{ path: '/api/v1/projects/p1/releases/overview?product=prod1', method: 'GET' }]);
+        expect(r).toMatchObject({ ok: true, page: 'releases', view: { totalSlices: 2, kind: null, waiting: [], releases: [{ id: 'r1', kind: 'roadmap', sliceCount: 2, slicesAccepted: 2, top: [{ number: '#1099', state: 'accepted' }] }] } });
+        expect(calls).toEqual([
+            { path: '/api/v1/projects/p1/releases/overview?product=prod1', method: 'GET' },
+            { path: '/api/v1/projects/p1/releases', method: 'GET' },
+        ]);
     });
 
     it('says why there is nothing — not linked, not signed in — and asks Tynn nothing', async () => {
