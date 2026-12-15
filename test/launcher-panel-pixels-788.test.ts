@@ -1,19 +1,23 @@
 import { inflateSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { edgePixels, pngOf, panelBounds, parsePpm } from '../scripts/launcher-row-lib.mjs';
 
 /*
  * THE TRAY PANEL STAYS WHOLE, AND ITS EDGE CHECK SAYS SO EVERY TIME (Tynn #788). The launcher-install row's step 7 read the
  * panel's padding bands from the screen and compared them with its #100c28; on run 1214-074538-765e1f it read 2637 of 3276
- * as not the panel's. Measured on the Linux VM (items 1214-091149-0334d1, 1214-100728-9b920f): Hyprland's animations are
- * off in the test image, and WebKitGTK drew the panel whole for ~4 s after it opened and then cut it (its page's backdrop
- * blur on a transparent window), every run; the check, reading at ~3-5 s, saw that only some of the time. Here:
+ * as not the panel's. Measured on the Linux VM: Hyprland's animations are off in the test image (so not its pop-in), and
+ * the panel's backdrop blur is not it either (item 1215-081740-cd05e9). The launcher's 2 s ticker calls the page's render()
+ * with the same model; render() emptied and rebuilt the items, and WebKitGTK then drew the panel cut (its top 16 px, its
+ * right and bottom edges and a strip of its left side showing the window behind), ~4 s after it opened, every run. With
+ * render() leaving an unchanged model alone, or the ticker slowed to 60 s, the panel stayed whole (item 1215-091513-ec4dba).
+ * The check, reading at ~3-5 s, had seen the cut only some of the time. Here:
  *   - edgePixels: the check itself, unchanged in what it asks (3% of the bands may differ), red for a cut panel and red
  *     for a window drawn over its edge;
  *   - panelBounds: the panel's drawn bounds read from a frame (the row logs them as they change);
  *   - pngOf / parsePpm: the frame the check read kept as a PNG, so a red result shows exactly what was read;
- *   - the panel's page without the blur, and the row reading the panel only 6 s after it was shown.
+ *   - render() leaving an unchanged model alone, and the row reading the panel only 6 s after it was shown.
  */
 const PANEL = [0x10, 0x0c, 0x28];
 const BEHIND = [0x35, 0x35, 0x35];
@@ -102,14 +106,82 @@ describe('the sampled frame, kept (#788)', () => {
     });
 });
 
-describe('the panel stays whole, and the row holds it to that (#788)', () => {
-    const check = readFileSync('scripts/launcher-launch-check.mjs', 'utf8');
-    const panel = readFileSync('native/launcher/ui/panel.html', 'utf8');
-    it('the panel\'s page takes back the theme\'s backdrop blur on its menu (WebKitGTK cut the panel ~4 s after it opened)', () => {
-        expect(readFileSync('native/launcher/ui/theme-c.css', 'utf8')).toMatch(/\.menu\{backdrop-filter:blur/);
-        const css = panel.slice(0, panel.indexOf('</style>'));
-        expect(css).toMatch(/\.menu\{-webkit-backdrop-filter:none;backdrop-filter:none\}/);
+/*
+ * The page's script, run against a small stand-in for the DOM: what render() does to the panel's items. Measured on the
+ * Linux VM (item 1215-091513-ec4dba): the launcher's 2 s ticker calls render() with the same model, render() emptied and
+ * rebuilt the items, and WebKitGTK then drew the panel cut (~4 s after it opened); with render() leaving an unchanged model
+ * alone the panel stayed whole, as it did with the ticker slowed to 60 s.
+ */
+type Node = { tag: string; children: Node[]; attrs: Record<string, string>; className: string; textContent: string; appendChild(c: Node): Node; setAttribute(k: string, v: string): void; getAttribute(k: string): string | null; [k: string]: unknown };
+function fakeDom() {
+    const made: Node[] = [];
+    const node = (tag: string): Node => {
+        const n: Node = {
+            tag, children: [], attrs: {}, className: '', title: '',
+            get textContent() { return ''; },
+            set textContent(_v: string) { n.children = []; n.cleared = ((n.cleared as number) ?? 0) + 1; },
+            appendChild(c: Node) { n.children.push(c); return c; },
+            setAttribute(k: string, v: string) { n.attrs[k] = v; },
+            getAttribute(k: string) { return k in n.attrs ? n.attrs[k] : null; },
+            classList: { contains: () => false },
+            getBoundingClientRect: () => ({ width: 300, height: 406 }),
+            innerText: '',
+        } as unknown as Node;
+        made.push(n);
+        return n;
+    };
+    const byId: Record<string, Node> = {};
+    for (const id of ['menu', 'head', 'head-title', 'head-line', 'head-pill', 'items']) byId[id] = node('div');
+    const document = {
+        getElementById: (id: string) => byId[id],
+        createElement: (t: string) => node(t),
+        createElementNS: (_ns: string, t: string) => node(t),
+        createTextNode: (t: string) => ({ tag: '#text', text: t }),
+        querySelectorAll: () => [],
+        addEventListener: () => {},
+    };
+    const said: unknown[] = [];
+    const window: Record<string, unknown> = { ipc: { postMessage: (m: string) => said.push(JSON.parse(m)) } };
+    return { byId, document, window, said };
+}
+function loadPanel() {
+    const html = readFileSync('native/launcher/ui/panel.html', 'utf8');
+    const script = html.slice(html.lastIndexOf('<script>') + 8, html.lastIndexOf('</script>'));
+    const dom = fakeDom();
+    runInNewContext(script, { window: dom.window, document: dom.document, setTimeout: () => 0, JSON });
+    return { ...dom, render: dom.window.render as (m: unknown) => void };
+}
+const MODEL = { head: { title: 'Genie', line: "This computer's host · running · 0 agents", state: 'running' }, items: [{ kind: 'item', id: 'openGenie', label: 'Open Genie', icon: 'i-window', strong: true }, { kind: 'sep' }, { kind: 'host', id: 'host:local', label: 'This computer', dot: 'ok', right: '0 agents' }] };
+
+describe('the panel\'s page redraws only what changed (#788)', () => {
+    it('draws its items from the model', () => {
+        const p = loadPanel();
+        p.render(MODEL);
+        expect(p.byId.items.children).toHaveLength(3);
     });
+    it('the ticker\'s same model again leaves the items as they are drawn (no emptying, no rebuilding)', () => {
+        const p = loadPanel();
+        p.render(MODEL);
+        const before = [...p.byId.items.children];
+        const cleared = p.byId.items.cleared;
+        p.render(JSON.parse(JSON.stringify(MODEL)));
+        expect(p.byId.items.cleared).toBe(cleared);
+        expect(p.byId.items.children).toEqual(before);
+        expect(p.byId.items.children[0]).toBe(before[0]);
+    });
+    it('a changed model is drawn', () => {
+        const p = loadPanel();
+        p.render(MODEL);
+        const first = p.byId.items.children[0];
+        const next = { ...MODEL, items: MODEL.items.map((i) => (i.kind === 'host' ? { ...i, right: '1 agent' } : i)) };
+        p.render(next);
+        expect(p.byId.items.children[0]).not.toBe(first);
+        expect(p.byId.items.children).toHaveLength(3);
+    });
+});
+
+describe('the row reads the panel seconds after it opened (#788)', () => {
+    const check = readFileSync('scripts/launcher-launch-check.mjs', 'utf8');
     it('the edge check reads the panel only after watching it to at least 6 s past the moment it was shown, and keeps that frame', () => {
         expect(check).toMatch(/const HOLD_MS = 6_000;/);
         expect(check).toMatch(/shownAt \+ HOLD_MS/);

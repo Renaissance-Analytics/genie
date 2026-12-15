@@ -311,9 +311,9 @@ async function panelOnScreen(label, page, click = null) {
         for (const m of Object.values(hypr(['layers']) ?? {})) for (const level of ['2', '3']) for (const l of m?.levels?.[level] ?? []) if (meet(l.x, l.y, l.w, l.h)) layersMeeting.push(`${l.namespace} ${l.x},${l.y} ${l.w}x${l.h}`);
         console.log(`  ${label}: layers above the windows whose rectangles meet the panel's: ${layersMeeting.join('; ') || 'none'}`);
         clearNotifications(); // dismissed (or, in the red run, fresh toasts posted) right before the panel is measured
-        if (OVERLAY && label === 'step 7') overlayWindow(seen);
+        if (OVERLAY && label === 'step 7') overlayRaise(seen);
         // STILL WHOLE SECONDS AFTER IT OPENED (#788): on the Linux VM WebKitGTK drew the panel whole for ~4 s and then cut it
-        // (its page's backdrop blur; panel.html), and the edge check, reading at ~3-5 s, went red only some of the time. The
+        // (its items emptied and rebuilt by the 2 s redraw; panel.html), and the edge check, reading at ~3-5 s, went red only some of the time. The
         // panel is watched from here until at least HOLD_MS after the launcher said it was shown, each change of its drawn
         // bounds logged with its time since then, and the edge check reads it at the end: a panel that comes apart in
         // those seconds fails every time, not by luck of timing.
@@ -388,7 +388,7 @@ function hyprText(args) {
 }
 /** How long after the launcher shows the panel the edge check reads it (#788: the cut came at ~4 s). */
 const HOLD_MS = 6_000;
-/** GENIE_ROW_PANEL_OVERLAY=1 (a probe, in a test VM): a terminal window floated over the panel's left edge before step 7 reads it: the check must go red. */
+/** GENIE_ROW_PANEL_OVERLAY=1: the overlay probe (overlayMake, overlayRaise). */
 const OVERLAY = process.env.GENIE_ROW_PANEL_OVERLAY === '1';
 /** When the launcher last said the tray panel was shown (its own ui log, epoch ms); 0 when it did not say. */
 function panelShownAt() {
@@ -413,31 +413,48 @@ function watchPanel(label, seen) {
     } while (Date.now() < until);
     console.log(`  ${label}: the panel's drawn bounds (window ${seen.at} ${seen.size}), each change: ${out.join('; ')}${shownAt ? '' : ' (the launcher\'s log gave no time it was shown)'}`);
 }
-function overlayWindow(seen) {
+/**
+ * THE OVERLAY PROBE (GENIE_ROW_PANEL_OVERLAY=1, in a test VM): a terminal window floated where step 7's panel opens, made
+ * BEFORE the panel (a window made after it takes the focus, and the panel closes when it loses the focus: item
+ * 1215-081740-cd05e9), then raised over the panel without the focus (`alterzorder`) just before the edge check reads it.
+ * The check must go red. Hyprland 0.56 reads `dispatch` as Lua (the launcher's own fit() speaks it so): each form is tried
+ * and its answer logged.
+ */
+let overlay = null;
+function hyprLua(name, forms, said) {
+    for (const f of forms) {
+        const r = spawnSync('hyprctl', ['-i', '0', 'dispatch', f], { encoding: 'utf8', timeout: SYNC_MS });
+        const t = String(r.stdout || r.stderr).trim().replace(/\s+/g, ' ').slice(0, 80);
+        said.push(`${name} ${f.split('(')[0]}: ${t}`);
+        if (t === 'ok' || (t && !/error/i.test(t))) return true;
+    }
+    return false;
+}
+function overlayMake(x, y, w, h) {
     const term = ['foot', 'alacritty', 'kitty', 'ghostty'].find((t) => spawnSync('sh', ['-c', `command -v ${t}`], { timeout: SYNC_MS }).status === 0);
-    if (!term) { console.log('  overlay probe: no terminal found to float over the panel'); return; }
+    if (!term) { console.log('  overlay probe: no terminal found'); return; }
     const title = 'genie-788-overlay';
-    spawn(term, term === 'foot' ? ['--title', title] : ['--title', title], { detached: true, stdio: 'ignore' }).unref();
+    spawn(term, ['--title', title], { detached: true, stdio: 'ignore' }).unref();
     let win = null;
-    for (let i = 0; i < 50 && !win; i++) { spawnSync('sleep', ['0.1']); win = (hypr(['clients']) ?? []).find((c) => c.title === title) ?? null; }
+    for (let i = 0; i < 50 && !win; i++) { spawnSync('sleep', ['0.1']); win = (hypr(['clients']) ?? []).find((c) => c.title === title || c.initialTitle === title) ?? null; }
     if (!win) { console.log(`  overlay probe: ${term}'s window never showed`); return; }
     const sel = `address:${win.address}`;
-    const x = seen.at[0] - 80;
-    const y = seen.at[1] + 120;
-    // Hyprland 0.56 reads `dispatch` as Lua (the launcher's own fit() speaks it so): each form tried, its answer logged.
     const said = [];
-    const tryLua = (name, forms) => { for (const f of forms) { const r = spawnSync('hyprctl', ['-i', '0', 'dispatch', f], { encoding: 'utf8', timeout: SYNC_MS }); const t = String(r.stdout || r.stderr).trim().replace(/\s+/g, ' ').slice(0, 80); said.push(`${name} ${f.split('(')[0]}: ${t}`); if (t === 'ok' || (t && !/error/i.test(t))) return; } };
-    if (!win.floating) tryLua('float', [`hl.dsp.window.float({ action = "set", window = "${sel}" })`, `hl.dsp.window.float({ window = "${sel}" })`, `hl.dsp.window.toggle_floating({ window = "${sel}" })`, `hl.dsp.window.togglefloating({ window = "${sel}" })`]);
-    tryLua('size', [`hl.dsp.window.resize({ x = 200, y = 150, window = "${sel}" })`]);
-    tryLua('move', [`hl.dsp.window.move({ x = ${x}, y = ${y}, window = "${sel}" })`]);
-    tryLua('top', [`hl.dsp.window.pin({ action = "set", window = "${sel}" })`, `hl.dsp.window.pin({ window = "${sel}" })`, `hl.dsp.window.alter_zorder({ zheight = "top", window = "${sel}" })`]);
-    console.log(`  overlay probe: ${term} "${title}": ${said.join('; ')}`);
-    spawnSync('sleep', ['1']);
+    if (!win.floating) hyprLua('float', [`hl.dsp.window.float({ action = "set", window = "${sel}" })`, `hl.dsp.window.float({ window = "${sel}" })`], said);
+    hyprLua('size', [`hl.dsp.window.resize({ x = ${w}, y = ${h}, window = "${sel}" })`], said);
+    hyprLua('move', [`hl.dsp.window.move({ x = ${x}, y = ${y}, window = "${sel}" })`], said);
+    overlay = { sel, address: win.address, term };
+    console.log(`  overlay probe: ${term} made at ${x},${y} ${w}x${h} before the panel: ${said.join('; ')}`);
+}
+function overlayRaise(seen) {
+    if (!overlay) return;
+    const said = [];
+    hyprLua('raise', [`hl.dsp.window.alter_zorder({ zheight = "top", window = "${overlay.sel}" })`, `hl.dsp.window.alterzorder({ zheight = "top", window = "${overlay.sel}" })`, `hl.dsp.window.zorder({ position = "top", window = "${overlay.sel}" })`, `hl.dsp.window.pin({ action = "set", window = "${overlay.sel}" })`], said);
+    spawnSync('sleep', ['0.5']);
     const meet = (c) => c.at[0] < seen.at[0] + seen.size[0] && seen.at[0] < c.at[0] + c.size[0] && c.at[1] < seen.at[1] + seen.size[1] && seen.at[1] < c.at[1] + c.size[1];
     const list = hypr(['clients']) ?? [];
-    const over = list.filter((c) => c.address !== seen.address && meet(c));
-    const panelStill = list.some((c) => c.address === seen.address);
-    console.log(`  overlay probe: windows meeting the panel now: ${over.map((c) => `${c.class} "${c.title}" ${c.at} ${c.size} floating ${c.floating} pinned ${c.pinned}`).join('; ') || 'none'}; the panel is ${panelStill ? 'still listed' : 'GONE (closed)'}; active: ${hypr(['activewindow'])?.title}`);
+    const over = list.filter((c) => c.address !== seen.address && c.floating && meet(c));
+    console.log(`  overlay probe: ${said.join('; ')}; floating windows meeting the panel: ${over.map((c) => `"${c.title}" ${c.at} ${c.size} pinned ${c.pinned}`).join('; ') || 'none'}; the panel is ${list.some((c) => c.address === seen.address) ? 'still listed' : 'GONE (closed)'}; active: ${hypr(['activewindow'])?.title}`);
 }
 /** Mockup sample words that must never be in the panel unless the machine really has them (direction-c-tray.png). */
 const MOCKUP_SAMPLES = ['Studio desktop', 'Build box', 'studio-desktop', 'build-box', 'asleep'];
@@ -666,6 +683,7 @@ await wireCall(runtime, 'launcher.uiProbe', [{ surface: 'pad', close: true }]);
 // On Linux as a person opens it: a left click on Genie's icon in Omarchy's Waybar tray (its drawer opened first). The
 // desktop's notifications (which draw over every window) are dismissed first, so the photograph shows the panel whole.
 clearNotifications();
+if (OVERLAY && !WIN) overlayMake(892, 154, 200, 150); // over the left edge of where step 7's panel opens (972,34 300x406)
 let panel7 = null;
 let click7 = null;
 if (!WIN) {
