@@ -703,6 +703,11 @@ try {
     const deletedGone = await waitFor('#47 gone', `!document.querySelector('[data-tynn-detail="s-47"]') && !document.querySelector('[data-tynn-open="s-47"]') && !document.querySelector('[data-tynn-detail-refused]')`, 15_000);
     const deletes = tynn.log.filter((e) => e.method === 'DELETE').map((e) => `${e.path.split('/').pop()}=${e.status}`);
     check(Boolean(freshOpen) && Boolean(asks) && Boolean(deletedGone) && tynn.deleted.includes('s-47'), 'C9-a-fresh-proposed-slice-is-deleted-after-one-confirm-and-leaves-the-board', `DELETEs: ${deletes.join(', ')}`);
+    // The Proposed lane in view (the board scrolls sideways): #47 is no longer in it, #48 still is.
+    if (!(await ev(`Boolean(document.querySelector('[data-tynn-open="s-48"]'))`))) await press('[data-tynn-proposed-toggle]');
+    await ev(`document.querySelector('[data-tynn-proposed]')?.scrollIntoView({ block: 'start', inline: 'start' })`);
+    const lane = await ev(`[...document.querySelectorAll('[data-tynn-proposed] [data-tynn-open]')].map((e) => e.getAttribute('data-tynn-open')).join(',')`);
+    check(lane === 's-48', 'C10-the-proposed-lane-has-48-and-not-47-after-the-delete', `proposed: ${lane}`);
     await shot('12c-deleted');
 
     const v1 = tynn.log.filter((e) => e.path.startsWith('/api/v1/'));
