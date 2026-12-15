@@ -205,7 +205,8 @@ describe('deleting a proposed Slice (delete-proposed)', () => {
 
     it('when Tynn refuses, the confirm closes and its refusal shows in its place; Delete is not offered again, the rest stays', () => {
         const proposed = { state: 'proposed', state_label: 'Proposed', acceptance: { open: false, checklist: [], can_review: false, review_problem: null, urls: null } };
-        const onAction = panel(proposed);
+        const onAction = vi.fn<(i: BoardActionInput) => void>();
+        panel(proposed, { onAction });
         click($('[data-tynn-slice-delete]'));
         click($('[data-tynn-delete-confirm] [data-tynn-delete-yes]'));
         expect(onAction).toHaveBeenCalledWith({ action: 'slice.delete', ids: { sliceId: 's1' } });
