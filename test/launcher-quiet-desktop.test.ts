@@ -17,16 +17,16 @@ import { badFramesCause, firstRunPending, notifierState, omarchyShellEnv } from 
 describe('omarchyShellEnv: the environment omarchy-shell needs from a row', () => {
     it('names the Omarchy tree when the row has none and the shell is installed', () => {
         const env = omarchyShellEnv({ PATH: '/usr/bin' }, (p: string) => p === '/usr/share/omarchy/shell/shell.qml', 1000);
-        expect(env.OMARCHY_PATH).toBe('/usr/share/omarchy');
-        expect(env.LANG).toBe('C.UTF-8');
-        expect(env.LC_ALL).toBe('C.UTF-8');
-        expect(env.XDG_RUNTIME_DIR).toBe('/run/user/1000');
-        expect(env.PATH).toBe('/usr/bin');
+        expect(env?.OMARCHY_PATH).toBe('/usr/share/omarchy');
+        expect(env?.LANG).toBe('C.UTF-8');
+        expect(env?.LC_ALL).toBe('C.UTF-8');
+        expect(env?.XDG_RUNTIME_DIR).toBe('/run/user/1000');
+        expect(env?.PATH).toBe('/usr/bin');
     });
     it('keeps a tree and a runtime dir the session already gave', () => {
         const env = omarchyShellEnv({ OMARCHY_PATH: '/home/g/omarchy', XDG_RUNTIME_DIR: '/run/user/7' }, () => true, 1000);
-        expect(env.OMARCHY_PATH).toBe('/home/g/omarchy');
-        expect(env.XDG_RUNTIME_DIR).toBe('/run/user/7');
+        expect(env?.OMARCHY_PATH).toBe('/home/g/omarchy');
+        expect(env?.XDG_RUNTIME_DIR).toBe('/run/user/7');
     });
     it('is null where there is no Omarchy shell (another desktop: its own daemon is asked instead)', () => {
         expect(omarchyShellEnv({}, () => false, 1000)).toBeNull();
