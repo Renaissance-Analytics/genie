@@ -1,6 +1,5 @@
 import { inflateSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { edgePixels, pngOf, panelBounds, parsePpm } from '../scripts/launcher-row-lib.mjs';
 
@@ -17,7 +16,7 @@ import { edgePixels, pngOf, panelBounds, parsePpm } from '../scripts/launcher-ro
  *     for a window drawn over its edge;
  *   - panelBounds: the panel's drawn bounds read from a frame (the row logs them as they change);
  *   - pngOf / parsePpm: the frame the check read kept as a PNG, so a red result shows exactly what was read;
- *   - render() leaving an unchanged model alone, and the row reading the panel only 6 s after it was shown.
+ *   - the row watching the panel until 6 s after it was shown (the pages' in-place updates: launcher-ui-patch-788.test.ts).
  */
 const PANEL = [0x10, 0x0c, 0x28];
 const BEHIND = [0x35, 0x35, 0x35];
@@ -103,80 +102,6 @@ describe('the sampled frame, kept (#788)', () => {
         expect([...raw.subarray(1, 4)]).toEqual(BEHIND);
         const mid = (H / 2) * (W * 3 + 1) + 1 + (W / 2) * 3;
         expect([...raw.subarray(mid, mid + 3)]).toEqual(PANEL);
-    });
-});
-
-/*
- * The page's script, run against a small stand-in for the DOM: what render() does to the panel's items. Measured on the
- * Linux VM (item 1215-091513-ec4dba): the launcher's 2 s ticker calls render() with the same model, render() emptied and
- * rebuilt the items, and WebKitGTK then drew the panel cut (~4 s after it opened); with render() leaving an unchanged model
- * alone the panel stayed whole, as it did with the ticker slowed to 60 s.
- */
-type Node = { tag: string; children: Node[]; attrs: Record<string, string>; className: string; textContent: string; appendChild(c: Node): Node; setAttribute(k: string, v: string): void; getAttribute(k: string): string | null; [k: string]: unknown };
-function fakeDom() {
-    const made: Node[] = [];
-    const node = (tag: string): Node => {
-        const n: Node = {
-            tag, children: [], attrs: {}, className: '', title: '',
-            get textContent() { return ''; },
-            set textContent(_v: string) { n.children = []; n.cleared = ((n.cleared as number) ?? 0) + 1; },
-            appendChild(c: Node) { n.children.push(c); return c; },
-            setAttribute(k: string, v: string) { n.attrs[k] = v; },
-            getAttribute(k: string) { return k in n.attrs ? n.attrs[k] : null; },
-            classList: { contains: () => false },
-            getBoundingClientRect: () => ({ width: 300, height: 406 }),
-            innerText: '',
-        } as unknown as Node;
-        made.push(n);
-        return n;
-    };
-    const byId: Record<string, Node> = {};
-    for (const id of ['menu', 'head', 'head-title', 'head-line', 'head-pill', 'items']) byId[id] = node('div');
-    const document = {
-        getElementById: (id: string) => byId[id],
-        createElement: (t: string) => node(t),
-        createElementNS: (_ns: string, t: string) => node(t),
-        createTextNode: (t: string) => ({ tag: '#text', text: t }),
-        querySelectorAll: () => [],
-        addEventListener: () => {},
-    };
-    const said: unknown[] = [];
-    const window: Record<string, unknown> = { ipc: { postMessage: (m: string) => said.push(JSON.parse(m)) } };
-    return { byId, document, window, said };
-}
-function loadPanel() {
-    const html = readFileSync('native/launcher/ui/panel.html', 'utf8');
-    const script = html.slice(html.lastIndexOf('<script>') + 8, html.lastIndexOf('</script>'));
-    const dom = fakeDom();
-    runInNewContext(script, { window: dom.window, document: dom.document, setTimeout: () => 0, JSON });
-    return { items: dom.byId.items as Node, render: dom.window.render as (m: unknown) => void };
-}
-const MODEL = { head: { title: 'Genie', line: "This computer's host · running · 0 agents", state: 'running' }, items: [{ kind: 'item', id: 'openGenie', label: 'Open Genie', icon: 'i-window', strong: true }, { kind: 'sep' }, { kind: 'host', id: 'host:local', label: 'This computer', dot: 'ok', right: '0 agents' }] };
-
-describe('the panel\'s page redraws only what changed (#788)', () => {
-    it('draws its items from the model', () => {
-        const p = loadPanel();
-        p.render(MODEL);
-        expect(p.items.children).toHaveLength(3);
-    });
-    it('the ticker\'s same model again leaves the items as they are drawn (no emptying, no rebuilding)', () => {
-        const p = loadPanel();
-        p.render(MODEL);
-        const before = [...p.items.children];
-        const cleared = p.items.cleared;
-        p.render(JSON.parse(JSON.stringify(MODEL)));
-        expect(p.items.cleared).toBe(cleared);
-        expect(p.items.children).toEqual(before);
-        expect(p.items.children[0]).toBe(before[0]);
-    });
-    it('a changed model is drawn', () => {
-        const p = loadPanel();
-        p.render(MODEL);
-        const first = p.items.children[0];
-        const next = { ...MODEL, items: MODEL.items.map((i) => (i.kind === 'host' ? { ...i, right: '1 agent' } : i)) };
-        p.render(next);
-        expect(p.items.children[0]).not.toBe(first);
-        expect(p.items.children).toHaveLength(3);
     });
 });
 
