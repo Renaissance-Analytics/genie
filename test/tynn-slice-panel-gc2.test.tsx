@@ -2,9 +2,9 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { parseBoard, parseDetail, performBoardAction, refusalRule, taskSteps, type BoardActionInput, type BoardOp } from '../src/core/tynn-board.js';
+import { parseBoard, parseDetail, performBoardAction, refusalRule, taskSteps, type BoardActionInput, type BoardOp, type BoardScope, type TynnBoardHost } from '../src/core/tynn-board.js';
 import { runTynnBoardAction, type TynnBoardPorts } from '../src/main/tynn-board-client.js';
-import { TynnBoardPanel } from '../src/renderer/components/TynnBoardPanel.js';
+import { TynnBoardPanel, TynnBoardTab } from '../src/renderer/components/TynnBoardPanel.js';
 import { TynnSlicePanel, type ReleaseOption } from '../src/renderer/components/TynnSlicePanel.js';
 import { boardJson, card, sliceJson } from './tynn-board-fixture.js';
 
@@ -155,6 +155,58 @@ describe('edit and move the Slice', () => {
         type($('[data-tynn-move-form] select'), 'r2');
         submit($('[data-tynn-move-form]'));
         expect(onAction).toHaveBeenCalledWith({ action: 'slice.move', ids: { sliceId: 's1' }, body: { release_id: 'r2' } });
+    });
+});
+
+describe('deleting a proposed Slice (delete-proposed)', () => {
+    it('a proposed Slice offers Delete, apart and danger-toned; it asks once, then deletes', () => {
+        const onAction = panel({ state: 'proposed', state_label: 'Proposed', acceptance: { open: false, checklist: [], can_review: false, review_problem: null, urls: null } });
+        const del = $('[data-tynn-slice-delete]')!;
+        expect(del.getAttribute('aria-label')).toBe('Delete this proposed Slice');
+        click(del);
+        expect(onAction).not.toHaveBeenCalled();
+        expect($('[data-tynn-delete-confirm]')?.textContent).toMatch(/cannot be undone/i);
+        click($('[data-tynn-delete-confirm] [data-tynn-delete-yes]'));
+        expect(onAction).toHaveBeenCalledWith({ action: 'slice.delete', ids: { sliceId: 's1' } });
+    });
+
+    it('a Slice past proposed offers no Delete (cancel or abandon is its way out)', () => {
+        panel();
+        expect($('[data-tynn-slice-delete]')).toBeNull();
+    });
+
+    it('a deleted Slice closes its panel: the board is read again without it, never as "Tynn did not show this Slice"', async () => {
+        const view = parseBoard(boardJson([card('p1', 'ready')]))!;
+        const reads: BoardScope[] = [];
+        const acts: string[] = [];
+        const tab: TynnBoardHost = {
+            read: async (_ws, scope) => {
+                reads.push(scope);
+                return scope.focus === 'slice:p1' && !acts.includes('slice.delete')
+                    ? { ok: true, view, detail: parseDetail(sliceJson('p1', { state: 'proposed', state_label: 'Proposed' }))! }
+                    : { ok: true, view };
+            },
+            act: async (_ws, input) => { acts.push(input.action); return { ok: true }; },
+        };
+        const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
+        act(() => root.render(<TynnBoardTab workspaceId="ws1" host={tab} />));
+        await flush();
+        click($('[data-tynn-open="p1"]'));
+        await flush();
+        expect($('[data-tynn-detail="p1"]')).not.toBeNull();
+        click($('[data-tynn-slice-delete]'));
+        click($('[data-tynn-delete-confirm] [data-tynn-delete-yes]'));
+        await flush();
+        expect(acts).toEqual(['slice.delete']);
+        expect(reads.at(-1)?.focus).toBeUndefined();
+        expect($('[data-tynn-detail]')).toBeNull();
+        expect($('[data-tynn-detail-refused]')).toBeNull();
+    });
+
+    it('Tynn\'s refusal shows like the others', () => {
+        panel({ state: 'proposed', state_label: 'Proposed' }, { op: { action: 'slice.delete', phase: 'failed', reason: 'Only a proposed Slice with no history is deleted; cancel it instead.', refusal: { code: 'state', rule: { scope: 'workflow', key: 'slice.delete' }, missing: [], fix: { who: 'anyone' } } } });
+        expect($('[data-tynn-refusal]')?.textContent).toContain('cancel it instead');
+        expect($('[data-tynn-refusal-rule]')?.textContent).toContain('slice.delete');
     });
 });
 

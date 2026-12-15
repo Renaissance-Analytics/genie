@@ -124,7 +124,7 @@ describe('acting', () => {
 
     it('an action the board does not offer — an old story/version one, a contract gap, a drop — is refused here and never sent', async () => {
         const { p, calls } = ports();
-        for (const action of ['story.start', 'version.release', 'slice.delete', 'board.pull']) {
+        for (const action of ['story.start', 'version.release', 'release.detail', 'board.pull']) {
             expect(await runTynnBoardAction(p, 'ws1', { action, ids: { sliceId: 's1' }, body: { status: 'done', order: 0 } }), action).toMatchObject({ ok: false, state: 'error' });
         }
         expect(await runTynnBoardAction(p, 'ws1', { action: 'slice.detail', ids: { sliceId: 's1' } })).toMatchObject({ ok: false });

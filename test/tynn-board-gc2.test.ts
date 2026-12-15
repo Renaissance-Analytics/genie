@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BOARD_API, BOARD_GAPS, parseBoard, parseDetail, SLICE_VERBS } from '../src/core/tynn-board.js';
+import { BOARD_API, BOARD_GAPS, BOARD_STATE_GAPS, BOARD_STATES, parseBoard, parseDetail, SLICE_VERBS } from '../src/core/tynn-board.js';
 import { runTynnBoardAction, type TynnBoardPorts } from '../src/main/tynn-board-client.js';
 import { boardJson, card, sliceJson } from './tynn-board-fixture.js';
 
@@ -140,6 +140,20 @@ describe('releases and tasks are written from the board', () => {
     });
 });
 
+describe('deleting a proposed Slice', () => {
+    it('sends DELETE /slices/{id} with no body', async () => {
+        const { p, calls } = ports([{ status: 204, body: null }]);
+        expect(await run(p, 'slice.delete', { sliceId: 's1' }, { reason: 'x' })).toEqual({ ok: true });
+        expect(calls).toEqual([{ path: `${P}/slices/s1`, method: 'DELETE', body: null }]);
+    });
+
+    it('a Slice with history is refused in Tynn\'s words, naming cancel or abandon', async () => {
+        const body = { refused: true, code: 'state', message: 'Only a proposed Slice with no history is deleted; cancel it instead.', rule: { scope: 'workflow', key: 'slice.delete' }, missing: [], fix: { who: 'anyone' } };
+        const { p } = ports([{ status: 422, body }]);
+        expect(await run(p, 'slice.delete', { sliceId: 's1' })).toMatchObject({ ok: false, state: 'transition-refused', reason: 'Only a proposed Slice with no history is deleted; cancel it instead.', rule: { scope: 'workflow', key: 'slice.delete' } });
+    });
+});
+
 describe('a refusal keeps everything Tynn said (slice.refusal: code, rule, missing, fix)', () => {
     it('the panel can name the rule, list what is missing and say who can fix it', async () => {
         const body = { refused: true, code: 'evidence_missing', message: 'Accepting needs a gate pass at the merged commit.', rule: { scope: 'repo', key: 'accept.gate' }, missing: ['gate_run', 'review'], fix: { who: 'maintainer' } };
@@ -157,12 +171,17 @@ describe('a refusal keeps everything Tynn said (slice.refusal: code, rule, missi
 });
 
 describe('the core: what the board now offers', () => {
-    it('accept, reject, edit, move and the release and task writes are offered, not gaps; delete waits for the contract', () => {
-        for (const id of ['slice.accept', 'slice.reject', 'slice.edit', 'slice.move', 'release.create', 'release.edit', 'task.create', 'task.edit', 'task.move']) {
+    it('accept, reject, edit, move, delete and the release and task writes are offered, not gaps', () => {
+        for (const id of ['slice.accept', 'slice.reject', 'slice.edit', 'slice.move', 'slice.delete', 'release.create', 'release.edit', 'task.create', 'task.edit', 'task.move']) {
             expect(BOARD_API[id], id).toBeDefined();
             expect(BOARD_GAPS[id], id).toBeUndefined();
         }
-        expect(BOARD_GAPS['slice.delete']).toBeDefined();
+    });
+
+    it('delete: DELETE /slices/{id} (workspace-ux 0.15.0 as corrected in tynn.ai #533), and delete-proposed is drawn', () => {
+        expect(BOARD_API['slice.delete']).toEqual({ method: 'DELETE', path: '/slices/{sliceId}' });
+        expect(BOARD_STATES as readonly string[]).toContain('delete-proposed');
+        expect(BOARD_STATE_GAPS['delete-proposed']).toBeUndefined();
     });
 
     it('awaiting review takes accept and reject; rejected and failed take repropose and cancel (SliceWorkflow::VERBS)', () => {
