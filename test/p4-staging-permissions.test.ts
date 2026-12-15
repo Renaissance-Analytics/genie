@@ -95,11 +95,17 @@ async function acl(...paths: string[]) {
     aclReads.spawns += 1;
     const delay = Number(process.env['GENIE_TEST_ACL_READ_DELAY_MS'] ?? 0);
     if (delay > 0) await new Promise((r) => setTimeout(r, delay));
-    const encoded = Buffer.from(JSON.stringify(paths), 'utf16le').toString('base64');
-    const body = `$ErrorActionPreference='Stop';$PSModuleAutoLoadingPreference='None';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$out=@(foreach($p in ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encoded}'))|ConvertFrom-Json)){$a=Get-Acl -LiteralPath $p;@{path=$p;sid=$sid;owner=$a.GetOwner([Security.Principal.SecurityIdentifier]).Value;protected=$a.AreAccessRulesProtected;rules=@($a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|%{@{sid=$_.IdentityReference.Value;inherited=$_.IsInherited;allow=($_.AccessControlType -eq 'Allow');full=($_.FileSystemRights -eq 'FullControl')}})}});ConvertTo-Json -InputObject $out -Depth 5 -Compress`;
+    // In: the paths, one per line (a Windows path holds no newline). Out: a tab-separated line per file (F) and per rule (R).
+    const encoded = Buffer.from(paths.join('\n'), 'utf16le').toString('base64');
+    const body = `$ErrorActionPreference='Stop';$PSModuleAutoLoadingPreference='None';$t=[string][char]9;$id=[Security.Principal.SecurityIdentifier];$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;foreach($p in [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encoded}')).Split([char]10)){$a=[IO.File]::GetAccessControl($p);('F',$p,$sid,$a.GetOwner($id).Value,$a.AreAccessRulesProtected) -join $t;foreach($r in $a.GetAccessRules($true,$true,$id)){('R',$r.IdentityReference.Value,$r.IsInherited,($r.AccessControlType -eq 'Allow'),($r.FileSystemRights -eq 'FullControl')) -join $t}}`;
     const env = { ...process.env }; for (const key of Object.keys(env)) if (key.toUpperCase() === 'PSMODULEPATH') delete env[key];
     const { stdout } = await promisify(execFile)(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', Buffer.from(body, 'utf16le').toString('base64')], { env, windowsHide: true, timeout: 15_000 });
-    const values = JSON.parse(stdout) as Array<{ path: string; sid: string; owner: string; protected: boolean; rules: unknown[] }>;
+    const values: Array<{ path: string; sid: string; owner: string; protected: boolean; rules: Array<{ sid: string; inherited: boolean; allow: boolean; full: boolean }> }> = [];
+    for (const line of stdout.split(/\r?\n/)) {
+        const [kind, a = '', b = '', c = '', d = ''] = line.split('\t');
+        if (kind === 'F') values.push({ path: a, sid: b, owner: c, protected: d === 'True', rules: [] });
+        else if (kind === 'R') values.at(-1)?.rules.push({ sid: a, inherited: b === 'True', allow: c === 'True', full: d === 'True' });
+    }
     expect(values.map((v) => v.path)).toEqual(paths);
     for (const value of values) {
         expect(value.owner, value.path).toBe(value.sid); expect(value.protected, value.path).toBe(true);
