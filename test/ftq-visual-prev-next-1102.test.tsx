@@ -58,6 +58,9 @@ describe('full screen steps through the gallery', () => {
         expect(next()?.disabled).toBe(false);
         click(prev());
         expect(shownId()).toBe('a');
+        // A fresh mount on the last (initialFull is only the first state).
+        act(() => root.unmount());
+        root = createRoot(host);
         open(POSTS, 'c');
         click(next());
         expect(shownId()).toBe('c');
