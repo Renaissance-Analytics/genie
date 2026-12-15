@@ -1460,8 +1460,8 @@ function SystemUpdateNotice({ tool, title, offer, alternative = null, attrs, cla
                     {offer.kernel.length > 0 ? <p data-system-update-restart="" className="mt-1 text-[var(--warning)]">{`The kernel (${offer.kernel.join(', ')}) updates too: restart the computer afterwards to load it.`}</p> : null}
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         <Button size="xs" type="button" color="blue" data-action="toolchain-system-update-confirm" disabled={busy} onClick={go}>{install ? 'Update and install' : 'Update everything'}</Button>
-                        <Button size="xs" type="button" data-action="toolchain-system-update-cancel" onClick={() => setConfirming(false)}>Cancel</Button>
                         <AsksPassword data-system-update-note={tool} />
+                        <Button size="xs" type="button" data-action="toolchain-system-update-cancel" onClick={() => setConfirming(false)}>Cancel</Button>
                     </div>
                     <details data-system-update-list="" className="mt-2 text-[var(--fg-3)]">
                         <summary className="cursor-pointer select-none text-[11px] font-medium hover:text-[var(--fg-1)]">{`The ${packages}`}</summary>
