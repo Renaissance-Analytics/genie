@@ -104,21 +104,58 @@ body.framed{background:#100c28!important}
     say({ kind: 'shown', w: Math.ceil(m.width), h: Math.ceil(m.height), text: text, items: items, clipped: clipped });
   }
 
-  // The model the panel shows now. The launcher sends its model every 2 s (src/ui.rs keep_current); one that is the same
-  // as the drawn one changes nothing. Emptying and rebuilding the items for it made WebKitGTK draw the panel cut on
-  // Hyprland (Tynn #788: from ~4 s after it opened, its top, right and bottom edges showed the window behind).
+  // IN PLACE, NEVER REBUILT (Tynn #788). The launcher sends the model every 2 s (src/ui.rs keep_current). Emptying the items
+  // and building them again on each one made WebKitGTK draw the panel cut on Hyprland, from ~4 s after it opened (its top,
+  // right and bottom edges showing the window behind). So: the same model changes nothing; a changed one changes only what
+  // changed. Each row is keyed (its id; a separator or a label by its place among its kind), a fresh row is built off the
+  // page and the drawn one made to match it (text, attributes, its click), a row that went is removed, a new one is put
+  // in its place, and the container itself is never emptied.
+  function setText(e, t) { t = t == null ? '' : String(t); if (e.textContent !== t) e.textContent = t; }
+  function setAttr(e, k, v) { if (e.getAttribute(k) !== v) e.setAttribute(k, v); }
+  function sameKind(a, b) { return a.nodeType === b.nodeType && a.nodeName === b.nodeName; }
+  function morph(a, b) {
+    if (a.nodeType === 3) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
+    var i, at;
+    for (i = a.attributes.length - 1; i >= 0; i--) { at = a.attributes[i].name; if (!b.hasAttribute(at)) a.removeAttribute(at); }
+    for (i = 0; i < b.attributes.length; i++) setAttr(a, b.attributes[i].name, b.attributes[i].value);
+    a.onclick = b.onclick || null;
+    var want = Array.prototype.slice.call(b.childNodes);
+    for (i = 0; i < want.length; i++) {
+      var x = a.childNodes[i];
+      if (x && sameKind(x, want[i])) morph(x, want[i]);
+      else if (x) a.replaceChild(want[i], x);
+      else a.appendChild(want[i]);
+    }
+    while (a.childNodes.length > want.length) a.removeChild(a.lastChild);
+  }
   var drawn = null;
+  var rows = {};
   window.render = function (p) {
     if (!p) return;
     var key = JSON.stringify(p);
     if (key === drawn) return;
     drawn = key;
-    $('head-title').textContent = p.head.title;
-    $('head-line').textContent = p.head.line;
-    $('head-pill').className = 'pill ' + (p.head.state === 'running' ? 'ok' : 'off');
-    $('head-pill').title = p.head.state === 'running' ? 'Running' : p.head.state === 'stopped' ? 'Stopped' : 'No host here';
-    var box = $('items'); box.textContent = '';
-    (p.items || []).forEach(function (it) { box.appendChild(row(it)); });
+    setText($('head-title'), p.head.title);
+    setText($('head-line'), p.head.line);
+    setAttr($('head-pill'), 'class', 'pill ' + (p.head.state === 'running' ? 'ok' : 'off'));
+    setAttr($('head-pill'), 'title', p.head.state === 'running' ? 'Running' : p.head.state === 'stopped' ? 'Stopped' : 'No host here');
+    var box = $('items');
+    var items = p.items || [];
+    var seen = {};
+    var keys = items.map(function (it) { return it.id ? 'id:' + it.id : it.kind + ':' + (seen[it.kind] = (seen[it.kind] || 0) + 1); });
+    var next = {};
+    keys.forEach(function (k) { next[k] = true; });
+    Object.keys(rows).forEach(function (k) { if (!next[k] && rows[k].parentNode === box) box.removeChild(rows[k]); });
+    var now = {};
+    items.forEach(function (it, i) {
+      var fresh = row(it);
+      var node = rows[keys[i]];
+      if (node && sameKind(node, fresh)) morph(node, fresh); else node = fresh;
+      now[keys[i]] = node;
+      if (box.childNodes[i] !== node) box.insertBefore(node, box.childNodes[i] || null);
+    });
+    while (box.childNodes.length > items.length) box.removeChild(box.lastChild);
+    rows = now;
     setTimeout(report, 0);
   };
   // A VM row's click (launcher.uiProbe {click}): the element's own handler, as the person's click runs it.

@@ -38,7 +38,7 @@
 import { existsSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { WIN, OS, SYNC_MS, run, step, check, sleep, until, alive, executableOf, commandLine, processesNamed, parents, descends, shot, pressKey, wireCall, testMachineOrRefuse, leftClickLinuxTrayIcon, moveCursor, parsePpm, edgePixels, panelBounds, pngOf } from './launcher-row-lib.mjs';
+import { WIN, OS, SYNC_MS, run, step, check, sleep, until, alive, executableOf, commandLine, processesNamed, parents, descends, shot, pressKey, wireCall, testMachineOrRefuse, leftClickLinuxTrayIcon, moveCursor, parsePpm, edgePixels, padEdgePixels, pngOf } from './launcher-row-lib.mjs';
 
 const arg = (name) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : undefined; };
 const code = arg('code');
@@ -317,7 +317,7 @@ async function panelOnScreen(label, page, click = null) {
         // panel is watched from here until at least HOLD_MS after the launcher said it was shown, each change of its drawn
         // bounds logged with its time since then, and the edge check reads it at the end: a panel that comes apart in
         // those seconds fails every time, not by luck of timing.
-        watchPanel(label, seen);
+        watchWindow(label, 'the tray panel', seen, edgePixels);
         const px = panelPixels(seen.at[0], seen.at[1], seen.size[0], seen.size[1]);
         keepSample(label, px);
         check(px.ok && px.off <= px.n * 0.03, `${label}: nothing is drawn over the panel (its own edge pixels are its own colour)`, px.ok ? `${px.off} of ${px.n} edge pixels are not the panel's #100c28${px.first ? `, e.g. ${px.first}` : ''}` : px.why);
@@ -386,32 +386,62 @@ function hyprText(args) {
     const r = spawnSync('hyprctl', ['-i', '0', ...args], { encoding: 'utf8', timeout: SYNC_MS });
     return String(r.stdout || r.stderr || `exit ${r.status}`).trim();
 }
-/** How long after the launcher shows the panel the edge check reads it (#788: the cut came at ~4 s). */
+/** How long after the launcher shows a window the row reads it (#788: the cut came at ~4 s). */
 const HOLD_MS = 6_000;
+/** GENIE_ROW_WATCH_MS=n (a probe): each window is watched for at least n ms (with GENIE_LAUNCHER_TICK_PROBE=1, through
+ * several redraws of a changed model). */
+const WATCH_MS = Number(process.env.GENIE_ROW_WATCH_MS || 0);
 /** GENIE_ROW_PANEL_OVERLAY=1: the overlay probe (overlayMake, overlayRaise). */
 const OVERLAY = process.env.GENIE_ROW_PANEL_OVERLAY === '1';
-/** When the launcher last said the tray panel was shown (its own ui log, epoch ms); 0 when it did not say. */
-function panelShownAt() {
-    try { const t = readFileSync(join(data, 'logs', 'genie-launcher-ui.log'), 'utf8').split('\n').filter((l) => /tray panel is shown/.test(l)).pop(); return t ? Number(t.split(' ')[0]) || 0 : 0; } catch { return 0; }
+/** When the launcher last said this window (`the tray panel`, `the launch pad`) was shown: its own ui log, epoch ms; 0 when it did not say. */
+function shownAt(name) {
+    try { const t = readFileSync(join(data, 'logs', 'genie-launcher-ui.log'), 'utf8').split('\n').filter((l) => l.includes(`${name} is shown`)).pop(); return t ? Number(t.split(' ')[0]) || 0 : 0; } catch { return 0; }
 }
-function watchPanel(label, seen) {
-    const shownAt = panelShownAt();
+/**
+ * WHOLE ON EVERY FRAME (#788): the window's rectangle grabbed every ~100 ms from here until at least HOLD_MS after the
+ * launcher showed it (or GENIE_ROW_WATCH_MS), each frame judged by `judge` (edgePixels for the panel, padEdgePixels for
+ * the pad) with the edge check's own 3%; each change of what it reads logged with its time since the window was shown.
+ * Every frame must pass, not only the last; the worst one is kept as <label>-<window>-worst-linux.png.
+ */
+function watchWindow(label, name, seen, judge) {
+    const shown = shownAt(name);
     const t0 = Date.now();
-    const until = Math.min(t0 + 12_000, Math.max(t0 + 2_000, shownAt + HOLD_MS));
-    const m = 16;
-    const gx = Math.max(0, seen.at[0] - m);
-    const gy = Math.max(0, seen.at[1] - m);
+    const until = Math.min(t0 + 30_000, Math.max(t0 + 2_000, shown + HOLD_MS, t0 + WATCH_MS));
+    const since = () => (shown ? `shown+${Date.now() - shown}ms` : `+${Date.now() - t0}ms`);
     const out = [];
     let last = '';
+    let frames = 0;
+    let bad = 0;
+    let worst = null;
     do {
-        const img = grab(gx, gy, seen.size[0] + 2 * m, seen.size[1] + 2 * m);
-        const b = img ? panelBounds(img) : null;
-        const said = b ? `${b.x + gx},${b.y + gy} ${b.w}x${b.h}` : 'none';
-        if (said !== last) out.push(`${shownAt ? `shown+${Date.now() - shownAt}` : `+${Date.now() - t0}`}ms ${said}`);
+        const img = grab(seen.at[0], seen.at[1], seen.size[0], seen.size[1]);
+        const e = img ? judge(img) : null;
+        frames++;
+        const said = e ? `${e.off}/${e.n} off` : 'no frame';
+        if (!e || e.off > e.n * 0.03) bad++;
+        if (img && e && (!worst || e.off > worst.e.off)) worst = { img, e, at: since() };
+        if (said !== last) out.push(`${since()} ${said}`);
         last = said;
         spawnSync('sleep', ['0.1']);
     } while (Date.now() < until);
-    console.log(`  ${label}: the panel's drawn bounds (window ${seen.at} ${seen.size}), each change: ${out.join('; ')}${shownAt ? '' : ' (the launcher\'s log gave no time it was shown)'}`);
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    console.log(`  ${label}: ${name} watched ${secs} s, ${frames} frames (window ${seen.at} ${seen.size}), each change: ${out.join('; ')}${shown ? '' : ' (the launcher\'s log gave no time it was shown)'}`);
+    const tag = `${label.replace(/\s+/g, '-')}-${name.replace(/^the /, '').replace(/\s+/g, '-')}`;
+    if (worst && worst.e.off > 0) { try { writeFileSync(join(run.out, `${tag}-worst-${OS}.png`), pngOf(worst.img)); } catch { /* the check still says it */ } }
+    check(frames > 1 && bad === 0, `${label}: ${name} stayed whole on every frame (${frames} frames over ${secs} s)`, bad ? `${bad} frame(s) over 3%; the worst ${worst?.e.off} of ${worst?.e.n} at ${worst?.at}, e.g. ${worst?.e.first} (${tag}-worst-${OS}.png)` : `the worst ${worst?.e.off ?? 0} of ${worst?.e.n ?? 0}`);
+}
+/** The launch pad's pixels (Linux), as the panel's: watched and judged on every frame, its last frame kept. */
+function padOnScreen(label) {
+    if (WIN) return;
+    const seen = (hypr(['clients']) ?? []).find((c) => c.pid === launcherPidNow && c.title === 'Genie' && c.mapped !== false && c.hidden !== true);
+    check(Boolean(seen), `${label}: the launch pad's window is on screen (Hyprland lists it)`);
+    if (!seen) return;
+    clearNotifications();
+    watchWindow(label, 'the launch pad', seen, padEdgePixels);
+    const img = grab(seen.at[0], seen.at[1], seen.size[0], seen.size[1]);
+    const e = img ? padEdgePixels(img) : null;
+    try { if (img) writeFileSync(join(run.out, `${label.replace(/\s+/g, '-')}-pad-sampled-${OS}.png`), pngOf(img)); } catch { /* the check still says it */ }
+    check(Boolean(e) && e.off <= e.n * 0.03, `${label}: nothing is drawn over the launch pad, and it is drawn whole (its own edge pixels are its own colour)`, e ? `${e.off} of ${e.n} edge pixels are not the pad's #0a0820${e.first ? `, e.g. ${e.first}` : ''}` : 'no frame');
 }
 /**
  * THE OVERLAY PROBE (GENIE_ROW_PANEL_OVERLAY=1, in a test VM): a terminal window floated where step 7's panel opens, made
@@ -657,6 +687,7 @@ check(/Updates?( ready)?/.test(padText), 'the launch pad offers its updates');
 check(Array.isArray(pad?.shown?.clipped) && pad.shown.clipped.length === 0, 'no label of the launch pad is cut short', JSON.stringify(pad?.shown?.clipped));
 for (const id of ['openGenie', 'openBrowser', 'stopHost', 'updates', 'openSettings']) check(Boolean((pad?.shown?.items ?? []).find((i) => i.id === id && i.enabled !== false)), `the launch pad offers ${id}`);
 launcherWindows(launcherPid);
+padOnScreen('step 7');
 await sleep(1_500);
 photograph(`launch-pad-${OS}.png`);
 // The pad's Genie "Open": a client window, attached, on screen.

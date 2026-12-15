@@ -122,27 +122,40 @@ html,body{height:100%;overflow:hidden;user-select:none}
     say({ kind: 'shown', text: text, items: items, hour: new Date().getHours(), clipped: clipped });
   }
 
+  // IN PLACE, AND ONLY WHAT CHANGED (Tynn #788). The launcher sends the model every 2 s (src/ui.rs keep_current); the tray
+  // panel, rebuilt on each one, was drawn cut by WebKitGTK on Hyprland. Here every element is the page's own and only its
+  // text, attributes and state are set, each only when it differs; the same model (in the same hour) changes nothing.
+  function setText(e, t) { t = t == null ? '' : String(t); if (e.textContent !== t) e.textContent = t; }
+  function setAttr(e, k, v) { if (v == null) { if (e.hasAttribute(k)) e.removeAttribute(k); } else if (e.getAttribute(k) !== v) e.setAttribute(k, v); }
+  function setHidden(e, v) { if (e.hidden !== v) e.hidden = v; }
+  var drawn = null;
   window.render = function (d) {
     if (!d) return;
-    $('greeting').textContent = greeting(new Date().getHours());
-    $('sub').textContent = d.sub;
+    var hour = new Date().getHours();
+    var key = hour + ' ' + JSON.stringify(d);
+    if (key === drawn) return;
+    drawn = key;
+    setText($('greeting'), greeting(hour));
+    setText($('sub'), d.sub);
     var h = d.host || {};
-    $('host-title').textContent = h.title || '';
-    $('host-pill').hidden = !h.pill;
-    $('host-pill').className = 'pill ' + (h.ok ? 'ok' : 'off');
-    $('host-pill-text').textContent = h.pill || '';
-    $('host-ico').className = 'ico' + (h.ok ? ' ok' : '');
-    $('host-detail').textContent = h.detail || '';
+    setText($('host-title'), h.title || '');
+    setHidden($('host-pill'), !h.pill);
+    setAttr($('host-pill'), 'class', 'pill ' + (h.ok ? 'ok' : 'off'));
+    setText($('host-pill-text'), h.pill || '');
+    setAttr($('host-ico'), 'class', 'ico' + (h.ok ? ' ok' : ''));
+    setText($('host-detail'), h.detail || '');
     var b = $('host-btn');
-    if (h.button) { b.hidden = false; b.textContent = h.button.label; b.setAttribute('data-id', h.button.id); }
-    else { b.hidden = true; b.removeAttribute('data-id'); }
+    setHidden(b, !h.button);
+    if (h.button) setText(b, h.button.label);
+    setAttr(b, 'data-id', h.button ? h.button.id : null);
     var br = $('browser-btn');
-    br.disabled = !(d.browser && d.browser.enabled);
-    br.textContent = br.disabled ? 'Not installed' : 'Open';
+    var off = !(d.browser && d.browser.enabled);
+    if (br.disabled !== off) br.disabled = off;
+    setText(br, off ? 'Not installed' : 'Open');
     var u = d.updates || { count: 0, label: 'Updates' };
-    $('updates-count').hidden = !(u.count > 0);
-    $('updates-count').textContent = String(u.count || 0);
-    $('updates-label').textContent = u.label;
+    setHidden($('updates-count'), !(u.count > 0));
+    setText($('updates-count'), String(u.count || 0));
+    setText($('updates-label'), u.label);
     setTimeout(report, 0);
   };
 

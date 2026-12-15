@@ -1227,15 +1227,44 @@ pub fn close_surface(surface: Surface) -> bool {
 
 /// Once every 2 s while the window is open: its model, from the launcher's own state, off the window's thread.
 fn keep_current(surface: Surface, ctx: std::sync::Arc<crate::control::Context>, proxy: EventLoopProxy<Resident>) {
+    let probe = std::env::var("GENIE_LAUNCHER_TICK_PROBE").as_deref() == Ok("1");
     std::thread::spawn(move || {
+        let mut tick = 0u64;
         while surface.open_flag().load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_secs(2));
             if !surface.open_flag().load(std::sync::atomic::Ordering::SeqCst) {
                 break;
             }
-            let _ = proxy.send_event(Resident::View(surface, surface.model(&ctx)));
+            let mut model = surface.model(&ctx);
+            if probe {
+                tick += 1;
+                tick_probe(surface, &mut model, tick);
+            }
+            let _ = proxy.send_event(Resident::View(surface, model));
         }
     });
+}
+
+/// GENIE_LAUNCHER_TICK_PROBE=1, a VM row's probe only (Tynn #788): each tick's model changes as a real one does, its
+/// agents count (2 to 9, the same length of words), so the row watches the windows draw a changed model every 2 s. A
+/// person's launcher never has it.
+fn tick_probe(surface: Surface, model: &mut Value, tick: u64) {
+    let agents = tick % 8 + 2;
+    match surface {
+        Surface::Panel => {
+            if let Some(items) = model["items"].as_array_mut() {
+                for it in items.iter_mut().filter(|i| i["id"] == "host:local") {
+                    it["right"] = json!(format!("{agents} agents"));
+                }
+            }
+        }
+        Surface::Pad => {
+            let rest = model["host"]["detail"].as_str().and_then(|d| d.strip_prefix("No agents working")).map(str::to_string);
+            if let Some(rest) = rest {
+                model["host"]["detail"] = json!(format!("{agents} agents working{rest}"));
+            }
+        }
+    }
 }
 
 /// A click on one of the windows' items or buttons, acted on off the window's thread.

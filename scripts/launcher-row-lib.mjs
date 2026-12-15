@@ -250,6 +250,28 @@ export function edgePixels(img, rgb = PANEL_RGB, tol = 12) {
     for (let u = 18; u < img.w - 18; u++) for (const v of [2, 3, img.h - 4, img.h - 3]) look(u, v);
     return { n, off, first };
 }
+/** The launch pad's window below its aurora: the theme's .win::after, #0a0820. */
+export const PAD_RGB = [0x0a, 0x08, 0x20];
+/**
+ * THE LAUNCH PAD'S EDGE PIXELS (#788), as edgePixels is the panel's: in a frame of exactly its window (520x640), its side
+ * bands (columns 2-4 in from each edge) from 45% of its height down, where the theme's aurora has faded into #0a0820, and
+ * its bottom band, clear of its 34 px padding's words. Tolerance 12 a channel. A cut pad, or a window over its edge,
+ * changes them.
+ */
+export function padEdgePixels(img, rgb = PAD_RGB, tol = 12) {
+    let n = 0;
+    let off = 0;
+    let first = null;
+    const look = (u, v) => {
+        if (u < 0 || v < 0 || u >= img.w || v >= img.h) return;
+        n++;
+        const k = (v * img.w + u) * 3;
+        if (!near(img, k, rgb, tol)) { off++; if (!first) first = `(${u},${v}) rgb(${img.px[k]},${img.px[k + 1]},${img.px[k + 2]})`; }
+    };
+    for (let v = Math.floor(img.h * 0.45); v < img.h - 18; v++) for (const u of [2, 3, 4, img.w - 5, img.w - 4, img.w - 3]) look(u, v);
+    for (let u = 18; u < img.w - 18; u++) for (const v of [img.h - 6, img.h - 5, img.h - 4, img.h - 3]) look(u, v);
+    return { n, off, first };
+}
 /**
  * WHERE THE PANEL IS DRAWN, as the frame shows it: the first and last column, and row, at least `share` of whose pixels
  * are the panel's colour (its words and icons sit inside; what is behind it is not its colour). { x, y, w, h } in the
