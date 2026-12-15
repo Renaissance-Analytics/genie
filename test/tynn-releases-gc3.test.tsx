@@ -104,9 +104,9 @@ describe('the contract: Releases now reads the list and the decision', () => {
 });
 
 describe('the core reads Tynn\'s list and decision', () => {
-    it('parseReleaseList reads each release\'s kind and status; an unknown kind is roadmap\'s, as Tynn\'s default', () => {
+    it('parseReleaseList reads each release\'s kind and status; a kind Genie does not know is none, never guessed (release-kind.ts)', () => {
         expect(parseReleaseList(LIST)?.map((r) => [r.id, r.kind, r.status])).toEqual([['v3', 'roadmap', 'review'], ['v2', 'hotfix', 'released'], ['v1', 'roadmap', 'released'], ['v4', 'roadmap', 'draft']]);
-        expect(parseReleaseList({ data: [{ id: 'x', number: '1', title: 'X', status: 'draft', release_kind: 'odd' }] })?.[0]?.kind).toBe('roadmap');
+        expect(parseReleaseList({ data: [{ id: 'x', number: '1', title: 'X', status: 'draft', release_kind: 'odd' }] })?.[0]?.kind).toBeNull();
         expect(parseReleaseList({ nope: true })).toBeNull();
     });
 
@@ -205,7 +205,9 @@ describe('the Releases panel around the release decision', () => {
         expect($('[data-release="v2"] [data-release-kind]')?.getAttribute('data-release-kind')).toBe('hotfix');
         expect($('[data-release="v2"] [data-release-kind]')?.textContent).toMatch(/hotfix/i);
         expect($('[data-release="v1"] [data-release-kind]')?.getAttribute('data-release-kind')).toBe('roadmap');
-        expect($('[data-release="v2"] [data-release-kind]')?.className).toMatch(/var\(--/);
+        // Tynn's colour token (the list sends none, so the kind's own: red for a hotfix, slate for roadmap; release-kind.ts).
+        expect($('[data-release="v2"] [data-release-kind]')?.getAttribute('data-release-colour')).toBe('red');
+        expect($('[data-release="v1"] [data-release-kind]')?.getAttribute('data-release-colour')).toBe('slate');
         const filters = $$('[data-releases-kind-filter]').map((b) => b.getAttribute('data-releases-kind-filter'));
         expect(filters).toEqual(['all', 'roadmap', 'hotfix']);
         expect($('[data-releases-kind-filter="all"]')?.getAttribute('aria-pressed')).toBe('true');
