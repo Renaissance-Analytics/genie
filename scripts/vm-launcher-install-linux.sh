@@ -166,6 +166,11 @@ fi
 
 # --- 2b. all three from the launcher: the host, a client window attached to it, and the Genie Browser from the tray ------
 echo "--- 2b. the launcher's host, its client window and the Genie Browser from the tray, side by side"
+# Tynn #788: the launcher's model changes on every 2 s tick (a host's agent count, the pad's detail), as a busy machine's
+# does, and the tray panel and the launch pad are each watched 12 s, every frame judged: a window that comes apart when
+# it is redrawn is caught here, not only one that came apart before its photograph.
+export GENIE_LAUNCHER_TICK_PROBE=1
+export GENIE_ROW_WATCH_MS="${GENIE_ROW_WATCH_MS:-12000}"
 node "$ROOT/scripts/launcher-launch-check.mjs" --code "$CODE" --data "$H/.genie" --build "$BUILD" --launcher "$CODE/launcher/$BUILD/genie" --out "$OUT" 2>&1 | tee "$OUT/launch-check.log"
 grep -q '^### launcher-launch=PASS' "$OUT/launch-check.log" || fail "the launcher did not launch all three: $(grep -m1 '^### launcher-launch=' "$OUT/launch-check.log" || echo 'the check said nothing')"
 

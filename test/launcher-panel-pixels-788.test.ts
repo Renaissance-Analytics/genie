@@ -153,3 +153,33 @@ describe('the row reads the panel seconds after it opened (#788)', () => {
         expect(check).toMatch(/px\.off <= px\.n \* 0\.03/);
     });
 });
+
+describe('the row watches the windows while their model changes every tick (#788)', () => {
+    it('the Linux row runs the launcher with the ticking model and watches each window 12 s', () => {
+        const row = readFileSync('scripts/vm-launcher-install-linux.sh', 'utf8');
+        const at = row.indexOf('scripts/launcher-launch-check.mjs" --code');
+        expect(at).toBeGreaterThan(0);
+        const before = row.slice(0, at);
+        expect(before).toMatch(/export GENIE_LAUNCHER_TICK_PROBE=1\b/);
+        expect(before).toMatch(/export GENIE_ROW_WATCH_MS="\$\{GENIE_ROW_WATCH_MS:-12000\}"/);
+    });
+});
+
+describe('the tray panel is an opaque window on every OS (#788)', () => {
+    // A transparent WebKitGTK window under Hyprland, repainted after ~4 s, is shown with only its damaged region drawn
+    // and the rest see-through (Azure 1215-105928-682e82, 1215-120356-c69116 framed-1/2); opaque, it stayed whole
+    // on every frame for 12 s with the model changing every tick (1215-120356-c69116 opaque-1/2).
+    const ui = readFileSync('native/launcher/src/ui.rs', 'utf8');
+    it('neither its window nor its webview is transparent', () => {
+        const panel = ui.split('\n').find((l) => l.includes('Surface::Panel => builder.with_title("Genie tray")'));
+        expect(panel).toBeDefined();
+        expect(panel).not.toMatch(/with_transparent/);
+        expect(ui).not.toMatch(/wb\.with_transparent\(true\)/);
+        expect(ui).toMatch(/if surface == Surface::Panel \{ wb\.with_background_color\(PANEL_BACKDROP\) \}/);
+    });
+    it('its page is framed (opaque, square) on every OS', () => {
+        const html = readFileSync('native/launcher/ui/panel.html', 'utf8');
+        expect(html).toMatch(/<body class="only framed">/);
+        expect(ui).not.toMatch(/<body class=\\"only framed\\">/);
+    });
+});
