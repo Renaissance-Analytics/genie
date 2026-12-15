@@ -270,7 +270,8 @@ describe('installing with pacman', () => {
         // transaction check passes; pacman installs php, and php cannot start: "libssl.so.4: cannot open shared object file".
         const si = 'Repository      : extra\nName            : php\nVersion         : 8.5.13-1\n\nRepository      : extra\nName            : php-cgi\nVersion         : 8.5.13-1\n';
         const m = arch({ tool: 'php', pkg: 'php', banner: 'PHP 8.5.13 (cli)', si, sp: 'php 8.5.13-1\nphp-cgi 8.5.13-1\n', q: 'openssl 3.6.5-1\ncurl 8.23.0-1\nsqlite 3.54.0-1\nglibc 2.44-1\n', qu: 'openssl 3.6.5-1 -> 4.1.1-1\ncurl 8.23.0-1 -> 8.24.0-1\nsqlite 3.54.0-1 -> 3.54.1-1\nglibc 2.44-1 -> 2.44-2\n' });
-        expect(await installTool('php', true, m.ports)).toEqual({ kind: 'refused', reason: "this system is behind Arch's repositories (openssl 3.6.5-1 → 4.1.1-1, curl 8.23.0-1 → 8.24.0-1, sqlite 3.54.0-1 → 3.54.1-1 and 1 more), so installing php from them now would be a partial upgrade Arch does not support; update the whole system first (omarchy-update, or pacman -Syu), then install php" });
+        // Refused, with the offer: Genie updates the system first (test/toolchain-system-update-785.test.tsx), never "run it yourself".
+        expect(await installTool('php', true, m.ports)).toEqual({ kind: 'refused', reason: "this system is behind Arch's repositories (4 packages), so installing php from them alone would be a partial upgrade Arch does not support; Genie can update the whole system first, then install php", systemUpdate: { packages: ['openssl 3.6.5-1 → 4.1.1-1', 'curl 8.23.0-1 → 8.24.0-1', 'sqlite 3.54.0-1 → 3.54.1-1', 'glibc 2.44-1 → 2.44-2'], kernel: [] } });
         expect(m.batches).toEqual([]);
         // Read from Genie's own fresh copy, without root.
         expect(m.calls.find((c) => c.args[0] === '-Qu')!.args).toEqual(['-Qu', '--dbpath', '/home/genie/.genie/genie2-toolchain/pacman-sync']);
