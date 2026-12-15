@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Genie tray</title>
 <!-- THE TRAY PANEL (Tynn #1058, #1514), the owner's direction C, "Wish Orb": the mockup's tray screen (screen 4,
-     sandbox/launcher-design/src/screens.html s-tray), its .menu and nothing around it: the window is the panel, transparent
-     around its rounded corners. base.css and theme-c.css are put in place of the CSS marker by src/ui.rs, with the model
+     sandbox/launcher-design/src/screens.html s-tray), its .menu and nothing around it: the window is the panel, opaque on
+     every OS, its corners rounded by the desktop (DWM, Hyprland), never a transparent window (Tynn #788).
+     base.css and theme-c.css are put in place of the CSS marker by src/ui.rs, with the model
      (src/panel.rs `panel`) in place of the model marker; render(model) redraws it every 2 s. A click answers through
      window.ipc.postMessage (wry): pick {id}, close. After each draw the page says its size and its own words (shown {w, h,
      text, items}): the window takes that size, and a VM row reads the words. Nothing is fetched; no text is read as HTML. -->
@@ -26,12 +27,12 @@ body{display:block}
 .m-head .pill.off{color:var(--muted)}
 .m-head .pill.off i{box-shadow:none;opacity:.6}
 .tick:empty{display:inline-block}
-/* Windows: the window is the panel, opaque, its corners rounded by Windows itself (DWM); no transparent margin. */
+/* Every OS: the window is the panel, opaque, its corners rounded by the desktop (DWM, Hyprland); no transparent margin (#788). */
 body.framed{background:#100c28!important}
 .framed .menu{border:0;border-radius:0;box-shadow:none;background:#100c28}
 </style>
 </head>
-<body class="only">
+<body class="only framed">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
     <linearGradient id="lampfill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--lamp-a)"/><stop offset="1" stop-color="var(--lamp-b)"/></linearGradient>
@@ -104,14 +105,58 @@ body.framed{background:#100c28!important}
     say({ kind: 'shown', w: Math.ceil(m.width), h: Math.ceil(m.height), text: text, items: items, clipped: clipped });
   }
 
+  // IN PLACE, NEVER REBUILT (Tynn #788). The launcher sends the model every 2 s (src/ui.rs keep_current). Emptying the items
+  // and building them again on each one made WebKitGTK draw the panel cut on Hyprland, from ~4 s after it opened (its top,
+  // right and bottom edges showing the window behind). So: the same model changes nothing; a changed one changes only what
+  // changed. Each row is keyed (its id; a separator or a label by its place among its kind), a fresh row is built off the
+  // page and the drawn one made to match it (text, attributes, its click), a row that went is removed, a new one is put
+  // in its place, and the container itself is never emptied.
+  function setText(e, t) { t = t == null ? '' : String(t); if (e.textContent !== t) e.textContent = t; }
+  function setAttr(e, k, v) { if (e.getAttribute(k) !== v) e.setAttribute(k, v); }
+  function sameKind(a, b) { return a.nodeType === b.nodeType && a.nodeName === b.nodeName; }
+  function morph(a, b) {
+    if (a.nodeType === 3) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
+    var i, at;
+    for (i = a.attributes.length - 1; i >= 0; i--) { at = a.attributes[i].name; if (!b.hasAttribute(at)) a.removeAttribute(at); }
+    for (i = 0; i < b.attributes.length; i++) setAttr(a, b.attributes[i].name, b.attributes[i].value);
+    a.onclick = b.onclick || null;
+    var want = Array.prototype.slice.call(b.childNodes);
+    for (i = 0; i < want.length; i++) {
+      var x = a.childNodes[i];
+      if (x && sameKind(x, want[i])) morph(x, want[i]);
+      else if (x) a.replaceChild(want[i], x);
+      else a.appendChild(want[i]);
+    }
+    while (a.childNodes.length > want.length) a.removeChild(a.lastChild);
+  }
+  var drawn = null;
+  var rows = {};
   window.render = function (p) {
     if (!p) return;
-    $('head-title').textContent = p.head.title;
-    $('head-line').textContent = p.head.line;
-    $('head-pill').className = 'pill ' + (p.head.state === 'running' ? 'ok' : 'off');
-    $('head-pill').title = p.head.state === 'running' ? 'Running' : p.head.state === 'stopped' ? 'Stopped' : 'No host here';
-    var box = $('items'); box.textContent = '';
-    (p.items || []).forEach(function (it) { box.appendChild(row(it)); });
+    var key = JSON.stringify(p);
+    if (key === drawn) return;
+    drawn = key;
+    setText($('head-title'), p.head.title);
+    setText($('head-line'), p.head.line);
+    setAttr($('head-pill'), 'class', 'pill ' + (p.head.state === 'running' ? 'ok' : 'off'));
+    setAttr($('head-pill'), 'title', p.head.state === 'running' ? 'Running' : p.head.state === 'stopped' ? 'Stopped' : 'No host here');
+    var box = $('items');
+    var items = p.items || [];
+    var seen = {};
+    var keys = items.map(function (it) { return it.id ? 'id:' + it.id : it.kind + ':' + (seen[it.kind] = (seen[it.kind] || 0) + 1); });
+    var next = {};
+    keys.forEach(function (k) { next[k] = true; });
+    Object.keys(rows).forEach(function (k) { if (!next[k] && rows[k].parentNode === box) box.removeChild(rows[k]); });
+    var now = {};
+    items.forEach(function (it, i) {
+      var fresh = row(it);
+      var node = rows[keys[i]];
+      if (node && sameKind(node, fresh)) morph(node, fresh); else node = fresh;
+      now[keys[i]] = node;
+      if (box.childNodes[i] !== node) box.insertBefore(node, box.childNodes[i] || null);
+    });
+    while (box.childNodes.length > items.length) box.removeChild(box.lastChild);
+    rows = now;
     setTimeout(report, 0);
   };
   // A VM row's click (launcher.uiProbe {click}): the element's own handler, as the person's click runs it.
