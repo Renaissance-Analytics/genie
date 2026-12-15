@@ -84,6 +84,11 @@ async function nativeFixture() {
  * THE INDEPENDENT WINDOWS READ (Tynn #792): every path given, read by ONE powershell, and each must be owned by and open
  * only to the current user. Each spawn is a powershell cold start, which a loaded Windows unit row can stretch past the
  * read's own 15 s limit; `spawns` counts them. GENIE_TEST_ACL_READ_DELAY_MS slows each spawn, to show that cost.
+ *
+ * NO MODULE IS LOADED (Tynn #792): the read runs with module autoloading off, so a command that lives in a module fails
+ * at once instead of starting module discovery. Measured on a loaded Windows VM (queue item 1215-182818-774910), the
+ * Get-Acl reads had the slow tail (up to 1135 ms; the gate's read never answered in 15 s, its stderr a progress stream),
+ * and the plain .NET read stayed under 14 ms.
  */
 const aclReads = { spawns: 0 };
 async function acl(...paths: string[]) {
@@ -91,7 +96,7 @@ async function acl(...paths: string[]) {
     const delay = Number(process.env['GENIE_TEST_ACL_READ_DELAY_MS'] ?? 0);
     if (delay > 0) await new Promise((r) => setTimeout(r, delay));
     const encoded = Buffer.from(JSON.stringify(paths), 'utf16le').toString('base64');
-    const body = `$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$out=@(foreach($p in ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encoded}'))|ConvertFrom-Json)){$a=Get-Acl -LiteralPath $p;@{path=$p;sid=$sid;owner=$a.GetOwner([Security.Principal.SecurityIdentifier]).Value;protected=$a.AreAccessRulesProtected;rules=@($a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|%{@{sid=$_.IdentityReference.Value;inherited=$_.IsInherited;allow=($_.AccessControlType -eq 'Allow');full=($_.FileSystemRights -eq 'FullControl')}})}});ConvertTo-Json -InputObject $out -Depth 5 -Compress`;
+    const body = `$ErrorActionPreference='Stop';$PSModuleAutoLoadingPreference='None';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$out=@(foreach($p in ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encoded}'))|ConvertFrom-Json)){$a=Get-Acl -LiteralPath $p;@{path=$p;sid=$sid;owner=$a.GetOwner([Security.Principal.SecurityIdentifier]).Value;protected=$a.AreAccessRulesProtected;rules=@($a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|%{@{sid=$_.IdentityReference.Value;inherited=$_.IsInherited;allow=($_.AccessControlType -eq 'Allow');full=($_.FileSystemRights -eq 'FullControl')}})}});ConvertTo-Json -InputObject $out -Depth 5 -Compress`;
     const env = { ...process.env }; for (const key of Object.keys(env)) if (key.toUpperCase() === 'PSMODULEPATH') delete env[key];
     const { stdout } = await promisify(execFile)(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', Buffer.from(body, 'utf16le').toString('base64')], { env, windowsHide: true, timeout: 15_000 });
     const values = JSON.parse(stdout) as Array<{ path: string; sid: string; owner: string; protected: boolean; rules: unknown[] }>;
