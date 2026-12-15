@@ -432,7 +432,9 @@ try {
                 await cdp.evaluate(`document.querySelector('[data-system-update-confirm="php"] details')?.setAttribute('open', ''); true`);
                 await shot('785-2-confirm');
                 return click('[data-action="toolchain-system-update-confirm"]');
-            }, async () => { if (!pkgVersion('php')) return null; const c = await card('php'); return c && shows(c) ? c : null; }, 'php', 1_800_000);
+            // Done when the card shows the version pacman installed: a card mid-progress shows its elapsed time ("0:06"),
+            // which is digits too (the 2026-12-15 run read it as done while Genie was still checking that php answers).
+            }, async () => { const have = pkgVersion('php'); if (!have) return null; const c = await card('php'); return c?.version && have.startsWith(c.version.split(/[-+]/)[0]) ? c : null; }, 'php', 1_800_000);
             const confirmed = /Genie updates \d+ packages? on this computer, then installs PHP/.test(confirmText);
             track('system-update-confirm', confirmed ? 'PASS' : 'RED', 'pacman', confirmed ? `the confirm: "${confirmText.slice(0, 200)}"` : `no confirm, or not in its words: "${confirmText.slice(0, 200)}"`);
             elevationVerdict('php-elevation', u, 'php');

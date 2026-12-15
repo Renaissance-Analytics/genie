@@ -42,7 +42,7 @@ describe('the plan: the whole-system upgrade, then the install, under ONE prompt
         const pending = ['linux 6.18-1', 'linux-lts 6.12-1', 'linux-omarchy 6.18-1', 'linux-omarchy-headers 6.18-1', 'linux-firmware 2026-1', 'linux-api-headers 6.18-1', 'linux-docs 6.18-1', 'openssl 4.1.1-1']
             .map((l) => ({ name: l.split(' ')[0]!, from: '0', to: l.split(' ')[1]! }));
         expect(kernelPackages(pending)).toEqual(['linux', 'linux-lts', 'linux-omarchy']);
-        expect(kernelPackages([{ name: 'openssl', from: '3', to: '4' }])).toEqual([]);
+        expect(kernelPackages([{ name: 'openssl' }])).toEqual([]);
     });
 });
 
