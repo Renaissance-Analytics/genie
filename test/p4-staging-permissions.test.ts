@@ -109,7 +109,9 @@ describe.skipIf(process.platform !== 'win32')('actual off-thread staging ACL hel
         await client.directories([root]);
         await expect(client.file(root), 'a native directory is never accepted as a verified file').rejects.toThrow();
         const spawns = aclReads.spawns;
-        for (let n = 0; n < 3; n++) { const path = join(root, `stage-${n}`), file = await open(path, 'wx+', 0o600); await file.close(); await client.file(path); await acl(path); }
+        const staged: string[] = [];
+        for (let n = 0; n < 3; n++) { const path = join(root, `stage-${n}`), file = await open(path, 'wx+', 0o600); await file.close(); await client.file(path); staged.push(path); }
+        await acl(...staged);
         // One independent read for the three files (Tynn #792): a powershell cold start per file is what a loaded row outlasts.
         expect(aclReads.spawns - spawns, 'the three files are read by one powershell').toBe(1);
         expect(client.diagnostics()).toMatchObject({ workerStarts: 1, helperStarts: 1, pending: 0 });
