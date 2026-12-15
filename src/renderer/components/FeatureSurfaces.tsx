@@ -17,7 +17,7 @@ import { mobilePageUrl } from '../../core/mobile.js';
 import { PairGuide } from './PairGuide.js';
 import { toneLabel, type ToolStatus } from '../../core/toolchain.js';
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
-import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, formatElapsed, installNote, langView, plainRefusal, unpinnedSitesLine, nextFix, nextInFlight, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
+import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
 import { ToolLogo } from './ToolLogo.js';
 import { NAV_GROUPS, NEW_PROJECT_DEFAULTS, sectionOf, type SectionId } from '../../core/settings-nav.js';
 import { SETTINGS, searchSettings, type SettingDef } from '../../core/settings.js';
@@ -1139,7 +1139,9 @@ export function ToolUpdateActions({ t, busy, updating, updated, refusal, onActio
                     {secondary}
                 </Button>
             ) : null}
-            {refusal ? (
+            {refusal?.systemUpdate ? (
+                <SystemUpdateNotice tool={t.tool} title={toolTitle(t.tool)} offer={refusal.systemUpdate} attrs={{ 'data-tool-refusal': t.tool }} className="basis-full" busy={off} onAction={onAction} />
+            ) : refusal ? (
                 <span data-tool-refusal={t.tool} className="flex basis-full items-center gap-2 text-xs text-[var(--danger)]">
                     <span>{refusal.reason}</span>
                     {refusal.retry !== undefined ? (
@@ -1429,7 +1431,53 @@ export function ProblemsStrip({ problems, busy, onAction, onOpen }: { problems: 
  * A REFUSAL, SAID IN PLAIN WORDS (Tynn #1062): a short line (toolchain-view plainRefusal), the version to install instead
  * as a button when there is one, and the engine's own sentence only under "Details".
  */
-function RefusalLine({ reason, attrs, className = '', busy = false, onInstall, onVcRuntime }: { reason: string; attrs: Record<string, string>; className?: string; busy?: boolean; onInstall?: ((version: string) => void) | undefined; onVcRuntime?: (() => void) | undefined }) {
+/**
+ * "UPDATE SYSTEM, THEN INSTALL / UPDATE" (Tynn #785; the owner's rule: Genie manages every install and upgrade). Being
+ * behind Arch is a normal state, not an error: a NOTICE in amber, in plain words, with the other way on the card named
+ * (Genie's own build needs no system update), and the offer, never "run it yourself". The confirm says what happens
+ * before anything runs: how many packages update, that a new kernel needs a restart, its buttons, then the list behind
+ * a disclosure (a long list never hides the buttons). Confirm sends the action with the go-ahead; the one password
+ * prompt is Genie's own, as every elevated step.
+ */
+function SystemUpdateNotice({ tool, title, offer, alternative = null, attrs, className = '', busy, onAction }: { tool: string; title: string; offer: NonNullable<ToolchainRefusal['systemUpdate']>; alternative?: string | null; attrs: Record<string, string>; className?: string; busy: boolean; onAction: SurfaceProps['onAction'] }) {
+    const [confirming, setConfirming] = useState(false);
+    const n = offer.packages.length;
+    const packages = `${n} package${n === 1 ? '' : 's'}`;
+    const install = offer.verb === 'install';
+    const go = () => {
+        setConfirming(false);
+        void onAction(install ? { kind: 'toolchain.install', tool, consent: true, systemUpdate: true } : { kind: 'toolchain.update', tool, systemUpdate: true });
+    };
+    return (
+        <div {...attrs} data-tone="notice" className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--warning)] ${className}`}>
+            <p data-system-update-why={tool} className="w-full">{`Your system is ${packages} behind Arch. ${install ? 'Installing' : 'Updating'} ${title} on its own could leave it unable to start.`}</p>
+            {alternative ? <p data-system-update-alternative={tool} className="w-full text-[var(--fg-2)]">{alternative}</p> : null}
+            {!confirming ? (
+                <Button size="xs" type="button" color="blue" data-action="toolchain-system-update" disabled={busy} onClick={() => setConfirming(true)}>{`Update system, then ${install ? 'install' : 'update'} ${title}`}</Button>
+            ) : (
+                <div data-system-update-confirm={tool} className="w-full rounded-md border border-[var(--border-1)] bg-[var(--bg-2)] p-2 text-[var(--fg-1)]">
+                    <p>{`Genie updates ${packages} on this computer, then ${install ? 'installs' : 'updates'} ${title}. It asks for your password once.`}</p>
+                    {offer.kernel.length > 0 ? <p data-system-update-restart="" className="mt-1 text-[var(--warning)]">{`The kernel (${offer.kernel.join(', ')}) updates too: restart the computer afterwards to load it.`}</p> : null}
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <Button size="xs" type="button" color="blue" data-action="toolchain-system-update-confirm" disabled={busy} onClick={go}>{install ? 'Update and install' : 'Update everything'}</Button>
+                        <AsksPassword data-system-update-note={tool} />
+                        <Button size="xs" type="button" data-action="toolchain-system-update-cancel" onClick={() => setConfirming(false)}>Cancel</Button>
+                    </div>
+                    <details data-system-update-list="" className="mt-2 text-[var(--fg-3)]">
+                        <summary className="cursor-pointer select-none text-[11px] font-medium hover:text-[var(--fg-1)]">{`The ${packages}`}</summary>
+                        <ul className="mt-1 max-h-40 overflow-y-auto font-mono text-[11px]">
+                            {offer.packages.map((p) => <li key={p}>{p}</li>)}
+                        </ul>
+                    </details>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function RefusalLine({ reason, attrs, className = '', busy = false, onInstall, onVcRuntime, systemUpdate }: { reason: string; attrs: Record<string, string>; className?: string; busy?: boolean; onInstall?: ((version: string) => void) | undefined; onVcRuntime?: (() => void) | undefined; systemUpdate?: { tool: string; title: string; offer: NonNullable<ToolchainRefusal['systemUpdate']>; alternative?: string | null; onAction: SurfaceProps['onAction'] } | undefined }) {
+    // Tynn #785: behind Arch is a notice with an offer, not a refusal in red.
+    if (systemUpdate) return <SystemUpdateNotice {...systemUpdate} attrs={attrs} className={className} busy={busy} />;
     const r = plainRefusal(reason);
     return (
         <div {...attrs} className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--danger)] ${className}`}>
@@ -1522,6 +1570,8 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
 }) {
     const t = card.tool;
     const missing = card.state === 'missing';
+    // Tynn #785: the other way on this card when the system is behind Arch: Genie's own build needs no system update.
+    const genieOwn = card.primary?.kind === 'install' && card.lang !== null ? `Genie's own ${card.title} ${card.primary.version} needs no system update.` : null;
     // A real button (Tynn #1062: a ghost "Versions" read as plain text).
     const versionsButton = card.lang !== null || card.key === 'playwright'
         ? <Button type="button" size="sm" labelClassName="contents" className="gap-1.5" data-open-panel={card.key} onClick={onSelect}><Icon name="layers" size="xs" />{card.key === 'playwright' ? 'Browsers' : 'Versions'}</Button>
@@ -1638,8 +1688,8 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
             ) : (
                 <div data-card-actions="" className="ml-auto flex flex-wrap items-center gap-1.5 @min-[440px]:ml-0 @min-[440px]:mt-auto [&_.ml-auto]:ml-0">{actions}</div>
             )}
-            {refusal && t && (t.installed === null || t.tone === 'broken' || t.daemon !== undefined) ? <RefusalLine reason={refusal.reason} attrs={{ 'data-tool-refusal': t.tool }} className="w-full" /> : null}
-            {refusal && !t && card.systemTool ? <RefusalLine reason={refusal.reason} attrs={{ 'data-tool-refusal': card.systemTool }} className="w-full" /> : null}
+            {refusal && t && (t.installed === null || t.tone === 'broken' || t.daemon !== undefined) ? <RefusalLine reason={refusal.reason} attrs={{ 'data-tool-refusal': t.tool }} className="w-full" busy={busy} systemUpdate={refusal.systemUpdate ? { tool: t.tool, title: card.title, offer: refusal.systemUpdate, alternative: genieOwn, onAction } : undefined} /> : null}
+            {refusal && !t && card.systemTool ? <RefusalLine reason={refusal.reason} attrs={{ 'data-tool-refusal': card.systemTool }} className="w-full" busy={busy} systemUpdate={refusal.systemUpdate ? { tool: card.systemTool, title: card.title, offer: refusal.systemUpdate, alternative: genieOwn, onAction } : undefined} /> : null}
         </li>
     );
 }
