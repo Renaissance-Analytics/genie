@@ -218,6 +218,10 @@ describe('deleting a proposed Slice (delete-proposed)', () => {
         expect($('[data-tynn-slice-delete]')).toBeNull();
         expect($('[data-tynn-slice-edit]')).not.toBeNull();
         expect($('[data-tynn-slice-move]')).not.toBeNull();
+        // Another action replaces the refusal: Delete is still not offered on this Slice, nor does the confirm come back.
+        panel(proposed, { op: { action: 'slice.edit', phase: 'done' }, onAction });
+        expect($('[data-tynn-slice-delete]')).toBeNull();
+        expect($('[data-tynn-delete-confirm]')).toBeNull();
     });
 
     it('Tynn\'s refusal shows like the others', () => {

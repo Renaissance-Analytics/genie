@@ -1,5 +1,5 @@
 import { Badge, Button, Icon } from '@particle-academy/react-fancy';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { stepLook, taskSteps, type BoardActionInput, type BoardDetail, type BoardOp, type ReleaseOption } from '../../core/tynn-board.js';
 import { inputClass, opFor, ReleaseSelect, SendButton, WordButton, WriteLine } from './TynnBoardForms.js';
 
@@ -338,6 +338,16 @@ export function TynnSlicePanel({ detail, op = null, releases, onLoadReleases, on
     const [form, setForm] = useState<'edit' | 'move' | 'delete' | null>(null);
     const current = op ?? null;
     const refused = current && current.phase === 'failed' && current.refusal !== undefined ? current : null;
+    // Tynn refused the delete (the Slice has history): the confirm closes and its refusal stands in its place. Delete is
+    // not offered again on this Slice, since it would only be refused again; its other actions (and the card's Cancel) stay.
+    // It holds while this Slice's panel is open (the panel is keyed by the Slice), not only while the refusal is the last op.
+    const [deleteRefusedOnce, setDeleteRefusedOnce] = useState(false);
+    const deleteRefused = deleteRefusedOnce || refused?.action === 'slice.delete';
+    useEffect(() => {
+        if (refused?.action !== 'slice.delete') return;
+        setDeleteRefusedOnce(true);
+        setForm((f) => (f === 'delete' ? null : f));
+    }, [refused?.action]);
     return (
         <aside data-tynn-detail={detail.id} aria-label="Slice detail" className="flex w-[360px] shrink-0 flex-col gap-3 overflow-y-auto border-l border-[var(--border-1)] bg-[var(--bg-1)] p-3">
             <div className="flex items-start gap-1.5">
@@ -349,14 +359,14 @@ export function TynnSlicePanel({ detail, op = null, releases, onLoadReleases, on
                 <span data-tynn-detail-state={detail.state} className="rounded bg-[var(--bg-2)] px-1.5 py-0.5">{detail.stateLabel}</span>
                 <WordButton icon="pencil" label="Edit this Slice" word="Edit" onClick={() => setForm(form === 'edit' ? null : 'edit')} data={{ 'data-tynn-slice-edit': '' }} />
                 <WordButton icon="arrow-right-left" label="Move to another release" word="Move" onClick={() => { setForm(form === 'move' ? null : 'move'); onLoadReleases?.(); }} data={{ 'data-tynn-slice-move': '' }} />
-                {detail.state === 'proposed' ? (
+                {detail.state === 'proposed' && !deleteRefused ? (
                     <span className="ml-auto">
                         <WordButton icon="trash-2" label="Delete this proposed Slice" word="Delete" tone="danger" onClick={() => setForm(form === 'delete' ? null : 'delete')} data={{ 'data-tynn-slice-delete': '' }} />
                     </span>
                 ) : null}
             </div>
             {form === 'edit' ? <EditForm detail={detail} op={current} onAction={onAction} onClose={() => setForm(null)} /> : null}
-            {form === 'delete' ? <DeleteConfirm detail={detail} op={current} onAction={onAction} onClose={() => setForm(null)} /> : null}
+            {form === 'delete' && !deleteRefused ? <DeleteConfirm detail={detail} op={current} onAction={onAction} onClose={() => setForm(null)} /> : null}
             {form === 'move' ? <MoveForm detail={detail} op={current} releases={releases} onAction={onAction} onClose={() => setForm(null)} /> : null}
             {refused ? <Refusal op={refused} /> : null}
             {detail.acceptance.open ? <Review detail={detail} op={current} onAction={onAction} /> : null}
