@@ -28,7 +28,7 @@ function vendor(newestAtInstall: string, from = '2.1.340') {
             if (args[0] === 'install' && args[1]) installed = args[1];
             else if (args[0] === 'update') installed = newestAtInstall;
             else {
-                const pinned = /(?:bash "\$f"|\$installer\)\)\)) (\S+)$/.exec(args.at(-1) ?? '')?.[1];
+                const pinned = /(?:bash "\$f"|\$installer\)\)) (\S+)$/.exec(args.at(-1) ?? '')?.[1];
                 installed = pinned ?? newestAtInstall;
             }
             return { exitCode: 0, stdout: '' };
@@ -82,7 +82,7 @@ describe('an update asked for a version installs that version', () => {
         const linux = planCliUpdate({ provider: 'claude', platform: 'linux', health: health({ program: npm }), version: '2.1.347' });
         expect(Array.isArray(linux) && linux[0]!.args.at(-1)).toMatch(/bash "\$f" 2\.1\.347$/);
         const win = planCliUpdate({ provider: 'claude', platform: 'win32', health: health({ program: 'C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe' }), version: '2.1.347' });
-        expect(Array.isArray(win) && win[0]!.args.at(-1)).toMatch(/\$installer\)\)\) 2\.1\.347$/);
+        expect(Array.isArray(win) && win[0]!.args.at(-1)).toMatch(/\$installer\)\) 2\.1\.347$/);
         // CONTROL: no version, the installer as before (its newest).
         const plain = planCliUpdate({ provider: 'claude', platform: 'linux', health: health({ program: npm }) });
         expect(Array.isArray(plain) && plain[0]!.args.at(-1)).toMatch(/bash "\$f"$/);
