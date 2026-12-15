@@ -154,6 +154,30 @@ export const BOARD_STATES = [
 /** The contract's states the tab does not draw yet, and why. */
 export const BOARD_STATE_GAPS: Readonly<Record<string, string>> = {};
 
+/** A lane's least width, and the gap between lanes (the board's `gap-2`). */
+export const LANE_MIN = 200;
+export const LANE_GAP = 8;
+
+/**
+ * The lanes the board's row shows at `width`: as many whole lanes as fit at LANE_MIN (never more than there are, never
+ * fewer than one), each widened so they fill the row exactly, so a stop of the row's scroll is always at a lane's edge
+ * and no lane is cut (the coordinator's GC-2 review). An unmeasured row (0) is null: the board's own layout until it is.
+ */
+export function laneFit(width: number, lanes: number): { shown: number; lane: number } | null {
+    if (!(width > 0) || lanes < 1) return null;
+    const shown = Math.min(lanes, Math.max(1, Math.floor((width + LANE_GAP) / (LANE_MIN + LANE_GAP))));
+    return { shown, lane: Math.floor((width - (shown - 1) * LANE_GAP) / shown) };
+}
+
+/**
+ * The first lane in view after bringing lane `index` into it, from `first`, with `shown` lanes in view of `lanes`: moved as
+ * little as it can (a lane already in view moves nothing), never past the last full view.
+ */
+export function laneFirstFor(index: number, first: number, shown: number, lanes: number): number {
+    const next = index < first ? index : index >= first + shown ? index - shown + 1 : first;
+    return Math.max(0, Math.min(next, Math.max(0, lanes - shown)));
+}
+
 /** The release kinds and colour tokens a card's release chip draws (release-kind.ts holds the contract's lists). */
 export const BOARD_RELEASE_KINDS = RELEASE_KINDS;
 export const BOARD_RELEASE_COLOURS = RELEASE_COLOURS;
@@ -225,6 +249,8 @@ export type TynnBoardState =
         readonly refused?: string | null;
         /** The rule that refused it, when Tynn named one (a WIP limit's `repo · wip.limit`; PM GC-2). */
         readonly refusedRule?: string | null;
+        /** The card the refused step was pressed on: the refusal is drawn there, where it was pressed (PM GC-2). */
+        readonly refusedOn?: string | null;
         /** The open card's Slice (the scope's focus), or null with why when Tynn would not show it. */
         readonly detail?: BoardDetail | null;
         readonly detailRefused?: string | null;

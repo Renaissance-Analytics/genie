@@ -1,6 +1,6 @@
 import { Badge, Button, Icon } from '@particle-academy/react-fancy';
 import { RELEASE_COLOURS, type ReleaseColour } from '../../core/release-kind.js';
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Flash } from './Flash.js';
 import { ProposeForm, ReleaseForm, WordButton } from './TynnBoardForms.js';
 import { TynnSlicePanel } from './TynnSlicePanel.js';
@@ -10,6 +10,9 @@ import {
     BoardFollower,
     idsOf,
     initialsOf,
+    LANE_GAP,
+    laneFirstFor,
+    laneFit,
     performBoardAction,
     performClaimThenStart,
     refusalRule,
@@ -330,7 +333,9 @@ function AssignControl({ card, claimants, onLoadClaimants, onAction }: { card: B
 }
 
 interface ClaimProps { readonly claims: BoardView['claims']; readonly claimants: TynnBoardPanelProps['claimants']; readonly onLoadClaimants?: (() => void) | undefined }
-type CardProps = { card: BoardCard; scope: BoardScope; readOnly: boolean; onScope: TynnBoardPanelProps['onScope']; onAction: TynnBoardPanelProps['onAction']; claim: ClaimProps };
+/** A step Tynn refused on this card: its words and the rule, drawn on the card where it was pressed (PM GC-2). */
+interface CardRefusal { readonly words: string; readonly rule: string | null }
+type CardProps = { card: BoardCard; scope: BoardScope; readOnly: boolean; onScope: TynnBoardPanelProps['onScope']; onAction: TynnBoardPanelProps['onAction']; claim: ClaimProps; refusal?: CardRefusal | null | undefined };
 
 /**
  * A card redraws when ITS card changed (a live update keeps every other card's object), or the scope or the claim settings
@@ -338,9 +343,9 @@ type CardProps = { card: BoardCard; scope: BoardScope; readOnly: boolean; onScop
  */
 const Card = memo(CardView, (a: CardProps, b: CardProps) => a.card === b.card && a.readOnly === b.readOnly && a.scope.focus === b.scope.focus
     && a.scope.release === b.scope.release && a.scope.lens === b.scope.lens && a.scope.repo === b.scope.repo
-    && a.claim.claims === b.claim.claims && a.claim.claimants === b.claim.claimants);
+    && a.claim.claims === b.claim.claims && a.claim.claimants === b.claim.claimants && a.refusal === b.refusal);
 
-function CardView({ card, scope, readOnly, onScope, onAction, claim }: CardProps) {
+function CardView({ card, scope, readOnly, onScope, onAction, claim, refusal = null }: CardProps) {
     const [asking, setAsking] = useState<BoardStep | null>(null);
     const act = (step: BoardStep) => (step.needsReason ? setAsking(step) : onAction({ action: step.actionId, ids: idsOf(card) }));
     const showEvidence = card.state === 'awaiting_review' || card.state === 'accepted';
@@ -369,6 +374,12 @@ function CardView({ card, scope, readOnly, onScope, onAction, claim }: CardProps
                     {claim.claims?.canAssign === true && card.state !== 'accepted' ? <AssignControl card={card} claimants={claim.claimants} onLoadClaimants={claim.onLoadClaimants} onAction={onAction} /> : null}
                 </div>
             ) : null}
+            {refusal ? (
+                <p data-tynn-card-refused="" role="alert" className="flex flex-col gap-0.5 rounded bg-[var(--warning)]/10 px-1.5 py-1 text-[11px] text-[var(--warning)]">
+                    <span>{refusal.words}</span>
+                    {refusal.rule ? <span data-tynn-card-refused-rule="" className="text-[var(--fg-3)]">Rule: <code>{refusal.rule}</code></span> : null}
+                </p>
+            ) : null}
         </div>
     );
 }
@@ -396,9 +407,15 @@ function WipMeter({ view }: { view: BoardView }) {
     return <span data-tynn-wip-meter={level} title={title} className={`text-[11px] font-medium tabular-nums ${WIP_LOOK[level]}`}>{`WIP ${view.wip.count}/${view.wip.limit}`}</span>;
 }
 
-function Column({ column, view, scope, onScope, onAction, claim }: { column: BoardColumnView; view: BoardView; scope: BoardScope; onScope: TynnBoardPanelProps['onScope']; onAction: TynnBoardPanelProps['onAction']; claim: ClaimProps }) {
+function Column({ column, view, scope, onScope, onAction, claim, lane, refusal }: {
+    column: BoardColumnView; view: BoardView; scope: BoardScope; onScope: TynnBoardPanelProps['onScope']; onAction: TynnBoardPanelProps['onAction']; claim: ClaimProps;
+    /** The lane's width when the row is measured (laneFit): every lane the same, whole lanes only. */
+    lane: number | null; refusal: { readonly on: string; readonly shown: CardRefusal } | null;
+}) {
     return (
-        <section data-tynn-column={column.key} {...(column.counted ? { 'data-tynn-counted': '' } : {})} className="flex min-h-0 min-w-[200px] flex-1 basis-0 flex-col gap-2 rounded-md bg-[var(--bg-2)] p-2">
+        <section data-tynn-column={column.key} {...(column.counted ? { 'data-tynn-counted': '' } : {})}
+            style={lane !== null ? { flex: `0 0 ${lane}px`, minWidth: 0 } : undefined}
+            className="flex min-h-0 min-w-[200px] flex-1 basis-0 snap-start flex-col gap-2 rounded-md bg-[var(--bg-2)] p-2">
             <h3 className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--fg-2)]">
                 {column.label}
                 <span data-tynn-column-count={String(column.count)} className="text-[var(--fg-3)]">{column.count}</span>
@@ -406,7 +423,7 @@ function Column({ column, view, scope, onScope, onAction, claim }: { column: Boa
             </h3>
             {column.cards.length === 0
                 ? <p data-tynn-empty={column.key} className="py-2 text-center text-[11px] text-[var(--fg-4)]">No Slices</p>
-                : column.cards.map((c) => <Card key={c.id} card={c} scope={scope} readOnly={view.readOnly} onScope={onScope} onAction={onAction} claim={claim} />)}
+                : column.cards.map((c) => <Card key={c.id} card={c} scope={scope} readOnly={view.readOnly} onScope={onScope} onAction={onAction} claim={claim} refusal={refusal?.on === c.id ? refusal.shown : null} />)}
         </section>
     );
 }
@@ -433,7 +450,47 @@ function without(scope: BoardScope, ...keys: Array<keyof BoardScope>): BoardScop
 }
 
 function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants, onLoadClaimants, live, releases, onLoadReleases }: Omit<TynnBoardPanelProps, 'state' | 'scope'> & { state: Extract<TynnBoardState, { state: 'ready' }>; scope: BoardScope }) {
-    const { view, refused = null, refusedRule = null, detail = null, detailRefused = null, op = null } = state;
+    const { view, refused = null, refusedRule = null, refusedOn = null, detail = null, detailRefused = null, op = null } = state;
+    // A refused step is drawn on the card it was pressed on, if the board shows that card; else on the board's line.
+    const shownIds = useMemo(() => new Set([...view.columns.flatMap((c) => c.cards), ...view.proposed.cards].map((c) => c.id)), [view]);
+    const cardRefusal = useMemo(
+        () => (refused !== null && refusedOn !== null && shownIds.has(refusedOn) ? { on: refusedOn, shown: { words: refused, rule: refusedRule } } : null),
+        [refused, refusedRule, refusedOn, shownIds],
+    );
+    // WHOLE LANES (the coordinator's GC-2 review): only the lanes row scrolls; it is measured, shows a whole number of lanes
+    // at that width (laneFit) and snaps at each lane's start, so the board is never cut mid-lane beside the Slice panel.
+    const lanesRef = useRef<HTMLDivElement | null>(null);
+    const [lanesWidth, setLanesWidth] = useState(0);
+    useLayoutEffect(() => {
+        const el = lanesRef.current;
+        if (!el) return undefined;
+        const measure = () => setLanesWidth(el.clientWidth);
+        measure();
+        if (typeof ResizeObserver === 'undefined') return undefined;
+        const ro = new ResizeObserver(measure);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
+    const fit = laneFit(lanesWidth, view.columns.length);
+    // A card's lane is brought into view whole, moving as little as it can: the open card's when it opens (or the lanes are
+    // refitted), and the card a step was refused on, so its refusal is read. A re-read or a live update moves nothing.
+    const columnsRef = useRef(view.columns);
+    columnsRef.current = view.columns;
+    const bringIntoView = useCallback((cardId: string | null) => {
+        const el = lanesRef.current;
+        const f = laneFit(el?.clientWidth ?? 0, columnsRef.current.length);
+        if (!el || !f || cardId === null) return;
+        const index = columnsRef.current.findIndex((c) => c.cards.some((k) => k.id === cardId));
+        if (index < 0) return;
+        const step = f.lane + LANE_GAP;
+        const left = laneFirstFor(index, Math.round(el.scrollLeft / step), f.shown, columnsRef.current.length) * step;
+        if (typeof el.scrollTo === 'function') el.scrollTo({ left });
+        else el.scrollLeft = left;
+    }, []);
+    const focusId = detail?.id ?? null;
+    useEffect(() => { bringIntoView(focusId); }, [bringIntoView, focusId, fit?.lane, fit?.shown]);
+    const refusedCard = cardRefusal?.on ?? null;
+    useEffect(() => { bringIntoView(refusedCard); }, [bringIntoView, refusedCard]);
     // Held across renders, so a live update does not hand every card a new claim object (and redraw them all).
     const claimRef = useRef<ClaimProps | null>(null);
     if (claimRef.current === null || claimRef.current.claims !== view.claims || claimRef.current.claimants !== claimants) claimRef.current = { claims: view.claims, claimants, onLoadClaimants };
@@ -469,7 +526,7 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
         onAction(plan === 'claim-then-start' ? { action: 'slice.claim-start', ids: idsOf(next) } : { action: 'slice.run', ids: idsOf(next) });
     };
     return (
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <div data-tynn-board="pull" className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-3">
                 <div className="flex flex-wrap items-center gap-2 text-[12px]">
                     {view.repository !== null ? (
@@ -510,7 +567,7 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
                     </span>
                 </div>
                 {claimOp ? <OpLine op={claimOp} onRetry={onRetry} /> : null}
-                {refused ? (
+                {refused && cardRefusal === null ? (
                     <p data-tynn-board-refused="" role="alert" className="flex flex-wrap items-center gap-x-2 rounded bg-[var(--warning)]/10 px-2 py-1 text-[12px] text-[var(--warning)]">
                         <span>{refused}</span>
                         {refusedRule ? <span data-tynn-board-refused-rule="" className="text-[11px] text-[var(--fg-3)]">Rule: <code>{refusedRule}</code></span> : null}
@@ -527,12 +584,12 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
                         <div className="flex flex-wrap gap-2">
                             {view.proposed.cards.length === 0
                                 ? <p data-tynn-empty="proposed" className="text-[11px] text-[var(--fg-4)]">No Slices</p>
-                                : view.proposed.cards.map((c) => <div key={c.id} className="w-[220px]"><Card card={c} scope={scope} readOnly={view.readOnly} onScope={onScope} onAction={onAction} claim={claim} /></div>)}
+                                : view.proposed.cards.map((c) => <div key={c.id} className="w-[220px]"><Card card={c} scope={scope} readOnly={view.readOnly} onScope={onScope} onAction={onAction} claim={claim} refusal={cardRefusal?.on === c.id ? cardRefusal.shown : null} /></div>)}
                         </div>
                     ) : null}
                 </section>
-                <div className="flex min-h-0 flex-1 items-start gap-2 overflow-x-auto">
-                    {view.columns.map((col) => <Column key={col.key} column={col} view={view} scope={scope} onScope={onScope} onAction={onAction} claim={claim} />)}
+                <div ref={lanesRef} data-tynn-lanes="" className="flex min-h-0 flex-1 snap-x snap-mandatory items-start gap-2 overflow-x-auto">
+                    {view.columns.map((col) => <Column key={col.key} column={col} view={view} scope={scope} onScope={onScope} onAction={onAction} claim={claim} lane={fit?.lane ?? null} refusal={cardRefusal} />)}
                 </div>
             </div>
             {detail ? <TynnSlicePanel key={detail.id} detail={detail} op={op} releases={releases} onLoadReleases={onLoadReleases} onAction={onAction} onClose={() => onScope(without(scope, 'focus'))} /> : null}
@@ -585,10 +642,10 @@ export function TynnBoardTab({ workspaceId, host }: { workspaceId: string; host:
     const stateRef = useRef(state);
     stateRef.current = state;
     const [live, setLive] = useState<LiveState | undefined>(undefined);
-    const read = useCallback(async (at: BoardScope, refused: string | null = null, refusedRule: string | null = null) => {
+    const read = useCallback(async (at: BoardScope, refused: string | null = null, refusedRule: string | null = null, refusedOn: string | null = null) => {
         const r = await host.read(workspaceId, at);
         if (r.ok) cursorRef.current = r.view.cursor;
-        if (r.ok) setState({ state: 'ready', view: r.view, refused, refusedRule, detail: r.detail ?? null, detailRefused: r.detailRefused ?? null });
+        if (r.ok) setState({ state: 'ready', view: r.view, refused, refusedRule, refusedOn, detail: r.detail ?? null, detailRefused: r.detailRefused ?? null });
         else setState(r.state === 'not-linked' ? { state: 'not-linked' } : r.state === 'signed-out' ? { state: 'signed-out', reason: r.reason } : { state: 'error', reason: r.reason });
     }, [host, workspaceId]);
     useEffect(() => { void read(scope); }, [read, scope]);
@@ -654,7 +711,8 @@ export function TynnBoardTab({ workspaceId, host }: { workspaceId: string; host:
             return;
         }
         // A tracked action's failure is said by its own line (with Retry); a verb's keeps the board's refused line.
-        await read(scopeRef.current, r.ok || tracked ? null : r.reason, r.ok || tracked ? null : refusalRule(r));
+        // ...drawn on the card it was pressed on (its Slice), where the person is looking.
+        await read(scopeRef.current, r.ok || tracked ? null : r.reason, r.ok || tracked ? null : refusalRule(r), r.ok || tracked ? null : (input.ids.sliceId ?? null));
     };
     const shown: TynnBoardState = state.state === 'ready' ? { ...state, op } : state;
     return (
