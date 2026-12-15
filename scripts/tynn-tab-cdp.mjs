@@ -49,6 +49,8 @@ const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'tynn-tab'));
 const PORT = Number(process.env.TYNN_TAB_CDP_PORT ?? 9377);
 const WIDTH = 1440;
 const HEIGHT = 1100;
+/** The owner's Tynn board row (board + Slice panel), chat dock open at its default width (coordinator, GC-2 review). */
+const OWNER_BOARD = 1130;
 const API_DATE = '2026-12-01';
 const NEWER_DATE = '2027-03-01';
 const PAIRING = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FAV.${'ab'.repeat(32)}`;
@@ -612,6 +614,39 @@ try {
     // ── C. THE BOARD WRITES (PM GC-2, Tynn #1064): pull a card → run → submit → accept from the evidence panel; a WIP
     //    refusal shows its rule; a release is made; a task is added. Every step is clicked in the real app. ──
     const press = (sel) => ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el || el.disabled) return false; el.click(); return true; })()`);
+    // The owner's board: about 1130 px wide, the chat dock open at its default width. The window is widened until the board's
+    // row (board + Slice panel) measures that, then measured once more: the shots below are at the width he works at.
+    const boardRowWidth = () => ev(`Math.round(document.querySelector('[data-tynn-board="pull"]')?.parentElement?.getBoundingClientRect().width ?? 0)`);
+    let windowWidth = WIDTH;
+    for (let i = 0; i < 3; i++) {
+        const at = await boardRowWidth();
+        if (at <= 0 || Math.abs(at - OWNER_BOARD) <= 10) break;
+        windowWidth += OWNER_BOARD - at;
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: windowWidth, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+        await sleep(400);
+    }
+    const boardAt = await boardRowWidth();
+    const dockAt = await ev(`Math.round(document.querySelector('[data-chat-dock], [data-dock="chat"], aside[aria-label*="hat"]')?.getBoundingClientRect().width ?? -1)`);
+    check(Math.abs(boardAt - OWNER_BOARD) <= 20, 'C0-the-board-is-at-the-owners-width-about-1130', `board row ${boardAt} px in a ${windowWidth} px window; chat dock ${dockAt} px`);
+    // No lane cut while the Slice panel is open: every lane is wholly in the lanes' view or wholly out of it, and the panel
+    // sits beside the lanes, never over them. A control first: the same gauge must see at least two lanes in view.
+    const wholeLanes = (tag) => ev(`(() => {
+        const lanes = document.querySelector('[data-tynn-lanes]');
+        const panel = document.querySelector('[data-tynn-detail]');
+        if (!lanes) return { tag: ${JSON.stringify(tag)}, ok: false, why: 'no lanes row' };
+        const L = lanes.getBoundingClientRect();
+        const cols = [...lanes.querySelectorAll(':scope > [data-tynn-column]')].map((c) => {
+            const r = c.getBoundingClientRect();
+            const seen = Math.min(r.right, L.right) - Math.max(r.left, L.left);
+            return { key: c.getAttribute('data-tynn-column'), seen: Math.round(seen), width: Math.round(r.width) };
+        });
+        const cut = cols.filter((c) => c.seen > 1 && c.seen < c.width - 1);
+        const inView = cols.filter((c) => c.seen >= c.width - 1).length;
+        const P = panel ? panel.getBoundingClientRect() : null;
+        const over = P ? Math.round(L.right - P.left) : null;
+        return { tag: ${JSON.stringify(tag)}, ok: cut.length === 0 && inView >= 2 && Boolean(P) && over <= 1, lanes: Math.round(L.width), inView, cut, panelOverlap: over };
+    })()`);
+    const laneChecks = [];
     const fill = (sel, value) => ev(`(() => {
         const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false;
         const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
@@ -645,6 +680,7 @@ try {
     check(Boolean(waiting) && review.acceptEnabled && review.reject && review.evidence === 2 && review.checks.every((c) => c.endsWith('=true')) && !review.cardHasAccept,
         'C3-awaiting-review-the-panel-shows-the-checklist-evidence-and-accept-reject-the-card-does-not', JSON.stringify(review));
     await ev(`document.querySelector('[data-tynn-detail="s-45"] [data-tynn-review]')?.scrollIntoView({ block: 'start' })`);
+    laneChecks.push(await wholeLanes('8-evidence-panel'));
     await shot('8-evidence-panel');
     await press('[data-tynn-detail="s-45"] [data-tynn-accept]');
     const accepted = await waitFor('#45 accepted', `document.querySelector('[data-tynn-card="s-45"]')?.getAttribute('data-tynn-card-state') === 'accepted'`, 15_000);
@@ -654,10 +690,21 @@ try {
     await shot('8b-accepted');
 
     const ranWip = await runCard('s-46');
-    const wip = await waitFor('the WIP refusal', `Boolean(document.querySelector('[data-tynn-board-refused]'))`, 15_000);
-    const wipText = await ev(`document.querySelector('[data-tynn-board-refused]')?.innerText ?? ''`);
-    const wipRule = await ev(`document.querySelector('[data-tynn-board-refused] [data-tynn-board-refused-rule]')?.innerText ?? ''`);
-    check(Boolean(wip) && wipText.includes('WIP limit') && wipRule.includes('repo · wip.limit'), 'C5-a-wip-refusal-shows-its-rule', `run control: ${ranWip}; ${String(wipText).replace(/\s+/g, ' ')}`);
+    // Read where it was pressed: on card #46, Tynn's words and the rule, and VISIBLY so: its text is on screen (in the lanes'
+    // view, and the topmost thing at its own middle), not merely in the DOM.
+    const wip = await waitFor('the WIP refusal on #46', `Boolean(document.querySelector('[data-tynn-card="s-46"] [data-tynn-card-refused]'))`, 15_000);
+    const wipSeen = await ev(`(() => {
+        const el = document.querySelector('[data-tynn-card="s-46"] [data-tynn-card-refused]');
+        const lanes = document.querySelector('[data-tynn-lanes]');
+        if (!el || !lanes) return { text: '', rule: '', visible: false };
+        const r = el.getBoundingClientRect(); const L = lanes.getBoundingClientRect();
+        const inside = r.width > 0 && r.height > 0 && r.left >= L.left - 1 && r.right <= L.right + 1 && r.top >= 0 && r.bottom <= window.innerHeight;
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return { text: el.innerText, rule: el.querySelector('[data-tynn-card-refused-rule]')?.innerText ?? '', visible: inside && Boolean(hit && el.contains(hit)), rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] };
+    })()`);
+    check(Boolean(wip) && wipSeen.visible && /WIP limit \(1 of 1\)/.test(wipSeen.text) && wipSeen.rule.includes('repo · wip.limit'),
+        'C5-a-wip-refusal-is-read-on-the-card-pressed-words-and-rule-on-screen', `run control: ${ranWip}; ${JSON.stringify({ ...wipSeen, text: String(wipSeen.text).replace(/\s+/g, ' ') })}`);
+    laneChecks.push(await wholeLanes('9-wip-refusal'));
     await shot('9-wip-refusal');
 
     await press('[data-tynn-new-release]');
@@ -697,7 +744,9 @@ try {
     check(Boolean(refusedOpen) && Boolean(delRefused) && /cancel it instead/.test(delRefusal) && delRefusal.includes('slice.delete') && !tynn.deleted.includes('s-48')
         && !afterRefusal.confirm && !afterRefusal.del && afterRefusal.edit && afterRefusal.move,
         'C8-deleting-a-slice-with-history-is-refused-naming-cancel-the-confirm-closes', `${String(delRefusal).replace(/\s+/g, ' ')} ${JSON.stringify(afterRefusal)}`);
+    laneChecks.push(await wholeLanes('12-delete-refused'));
     await shot('12-delete-refused');
+    check(laneChecks.length === 3 && laneChecks.every((c) => c.ok), 'C11-no-lane-is-cut-beside-the-open-slice-panel', JSON.stringify(laneChecks));
     const freshOpen = await openProposed('s-47');
     await press('[data-tynn-detail="s-47"] [data-tynn-slice-delete]');
     const asks = await waitFor('the delete confirm', `/cannot be undone/i.test(document.querySelector('[data-tynn-detail="s-47"] [data-tynn-delete-confirm]')?.innerText ?? '')`, 10_000);
