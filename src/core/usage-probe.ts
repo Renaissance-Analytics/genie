@@ -1,13 +1,17 @@
 import type { AccountRecord } from './accounts.js';
 import type { Headroom } from './headroom.js';
+import { usageFailureCode, type UsageFailure } from './usage-failure.js';
 
 /** A reading of an account younger than this needs no probe; and no account is probed twice in it (Tynn #1084). */
 export const PROBE_STALE_MS = 15 * 60_000;
 /** While the Accounts panel stays open, it asks again this often (under the same rules). */
 export const PANEL_RECHECK_MS = 5 * 60_000;
 
-/** An account's probe as the panel shows it: being read now, or why the last read failed. `null`: nothing to say. */
-export type UsageProbeState = { readonly state: 'reading' } | { readonly state: 'failed'; readonly reason: string; readonly at: number };
+/**
+ * An account's probe as the panel shows it: being read now, or why the last read failed. `null`: nothing to say. A failure's
+ * `code` is what the panel says in words (core/usage-failure.ts, Tynn #789); `reason` is the raw detail, behind "details".
+ */
+export type UsageProbeState = { readonly state: 'reading' } | { readonly state: 'failed'; readonly code: string; readonly reason: string; readonly at: number };
 
 export interface UsageProbePorts {
     /**
@@ -19,7 +23,7 @@ export interface UsageProbePorts {
      * Why this account cannot be read here now (the default home is signed in to another), or `null` when it can. It may ask
      * Claude Code afresh (a live state not read yet must not refuse the account the person is signed in to).
      */
-    readonly canRead: (account: AccountRecord) => string | null | Promise<string | null>;
+    readonly canRead: (account: AccountRecord) => UsageFailure | null | Promise<UsageFailure | null>;
     /** When the account's last reading was shown (a real run's or a probe's), or `null` when it has none. */
     readonly lastReadingAt: (accountId: string) => number | null;
     /** The reading, offered under THAT account (never another's, #1070). */
@@ -44,7 +48,7 @@ export class UsageProbes {
     readonly #p: UsageProbePorts;
     readonly #running = new Map<string, Promise<UsageProbeOutcome>>();
     readonly #askedAt = new Map<string, number>();
-    readonly #failed = new Map<string, { reason: string; at: number }>();
+    readonly #failed = new Map<string, { code: string; reason: string; at: number }>();
 
     constructor(ports: UsageProbePorts) { this.#p = ports; }
 
@@ -69,13 +73,13 @@ export class UsageProbes {
     async #read(account: AccountRecord): Promise<UsageProbeOutcome> {
         try {
             const refused = await this.#p.canRead(account);
-            if (refused !== null) { this.#failed.set(account.id, { reason: refused, at: this.#p.now() }); return 'failed'; }
+            if (refused !== null) { this.#failed.set(account.id, { code: refused.code, reason: refused.detail, at: this.#p.now() }); return 'failed'; }
             const room = await this.#p.read(account);
             this.#failed.delete(account.id);
             this.#p.offer(account, room);
             return 'read';
         } catch (error) {
-            this.#failed.set(account.id, { reason: error instanceof Error ? error.message : String(error), at: this.#p.now() });
+            this.#failed.set(account.id, { code: usageFailureCode(error), reason: error instanceof Error ? error.message : String(error), at: this.#p.now() });
             return 'failed';
         }
     }
@@ -83,7 +87,7 @@ export class UsageProbes {
     state(accountId: string): UsageProbeState | null {
         if (this.#running.has(accountId)) return { state: 'reading' };
         const failed = this.#failed.get(accountId);
-        return failed ? { state: 'failed', reason: failed.reason, at: failed.at } : null;
+        return failed ? { state: 'failed', code: failed.code, reason: failed.reason, at: failed.at } : null;
     }
 
     /** Every account with something to show, for the panel. */

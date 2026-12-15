@@ -19,7 +19,7 @@ const account = (id: string, over: Partial<AccountRecord> = {}): AccountRecord =
 const room = (left: number): Headroom => ({ plan: 'max', window: '7d', leftPct: left, resetsAtMs: T0 + 90 * 60 * MIN, over: false,
     windows: [{ window: '7d', usedPct: 100 - left, leftPct: left, resetsAtMs: T0 + 90 * 60 * MIN, over: false }] });
 
-function rig(options: { last?: Record<string, number>; read?: (a: AccountRecord) => Promise<Headroom>; canRead?: (a: AccountRecord) => string | null } = {}) {
+function rig(options: { last?: Record<string, number>; read?: (a: AccountRecord) => Promise<Headroom>; canRead?: (a: AccountRecord) => { code: string; detail: string } | null } = {}) {
     let now = T0;
     const asked: string[] = [];
     const offered: Array<{ id: string; room: Headroom }> = [];
@@ -99,11 +99,11 @@ describe('UsageProbes: an account with no reading is read at once, keyed to it',
     });
 
     it('an account that cannot be read here (the default home is signed in to someone else) is never read, and says why', async () => {
-        const r = rig({ canRead: () => 'the default Claude home is signed in to another account' });
+        const r = rig({ canRead: () => ({ code: 'home-other-account', detail: 'the default Claude home is signed in to another account' }) });
         const { configDir: _own, ...home } = account('home');
         expect(await r.probes.request(home as AccountRecord, { manual: true })).toBe('failed');
         expect(r.asked).toEqual([]);
-        expect(r.probes.state('home')).toMatchObject({ state: 'failed', reason: 'the default Claude home is signed in to another account' });
+        expect(r.probes.state('home')).toMatchObject({ state: 'failed', code: 'home-other-account', reason: 'the default Claude home is signed in to another account' });
     });
 
     it('only Claude accounts are probed', async () => {
