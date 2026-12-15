@@ -63,6 +63,9 @@ class Cdp {
     }
     async shot(file, selector = null) {
         let clip;
+        // The element on screen first: a row under the fold is scrolled to, as a person would.
+        if (selector) await this.evaluate(`(() => { document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: 'center' }); return true; })()`);
+        if (selector) await sleep(300);
         if (selector) {
             const r = await this.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, width: b.width, height: b.height }; })()`);
             if (r && r.width > 0) clip = { x: Math.max(0, r.x - 8), y: Math.max(0, r.y - 8), width: r.width + 16, height: r.height + 16, scale: 2 };
@@ -179,8 +182,8 @@ try {
         check(first.reach === 'off', 'no front door here: the row says Genie’s browser only, and why in its tooltip', `${first.reach}: ${words}; ${first.door?.reason}`);
     }
     check(await cdp.evaluate(`document.querySelectorAll('[role="dialog"]').length`) === 0, 'nothing covers the row for its shot', await cdp.evaluate(`[...document.querySelectorAll('[role="dialog"]')].map((d) => (d.textContent ?? '').slice(0, 80)).join(' | ')`));
-    await cdp.shot('1-hosting-row-setup.png');
     await cdp.shot('1-hosting-row-setup-zoom.png', '[data-site]');
+    await cdp.shot('1-hosting-row-setup.png');
 
     // The site panel's bar: through the product, a workspace tab with the site in it.
     const tabs = { tabs: [{ id: 'sitetab', name: 'Storefront', layout: 'single', cells: [{ kind: 'site', ref: HOST }] }] };
@@ -226,8 +229,8 @@ try {
             check(hostsNow.includes(HOST), 'Genie wrote the site into the hosts file', hostsNow.split('\n').filter((l) => l.includes('.gen')).join(' | '));
             const words2 = await second.cdp.evaluate(`document.querySelector('[data-site] [data-site-reach]')?.textContent ?? ''`);
             check(second.reach === 'browser' && /In your browser/.test(words2), 'trusted + in the hosts file: the row says In your browser', `${second.reach}: ${words2}`);
-            await second.cdp.shot('4-hosting-row-in-your-browser.png');
             await second.cdp.shot('4-hosting-row-in-your-browser-zoom.png', '[data-site]');
+            await second.cdp.shot('4-hosting-row-in-your-browser.png');
             second.cdp.close();
         }
         // Left as found for any row after this one: the hosts file's mode, and the certificate out of the system store.

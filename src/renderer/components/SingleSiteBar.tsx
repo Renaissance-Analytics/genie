@@ -28,7 +28,7 @@ export interface SingleSiteBarProps {
 
 export type OpenInYourBrowserAnswer = { readonly ok: true } | { readonly ok: false; readonly error: string };
 
-const button = 'flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] disabled:opacity-40 disabled:hover:bg-transparent';
+const button = 'flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] disabled:opacity-40 disabled:hover:bg-transparent';
 
 /**
  * THE GENIE BROWSER'S UX FOR ONE SITE (the host split, P2b; the owner, 2026-11-03). One bar, in a workspace tab's panel and
