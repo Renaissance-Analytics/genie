@@ -3,9 +3,10 @@ import { findBatchFile, findProgram, PROGRAM_LOOKUP_FRESH_MS, ProgramLookupCache
 
 /**
  * THE PATH WALK IS NOT PAID PER CALL (Tynn #790). genie-host resolved `git` with a synchronous statSync walk of PATH on
- * every git call, on its own thread; in the Windows ui-lag row that walk was 71 ms of a 224 ms stall. An answer is kept,
- * keyed on the PATH it was found on, and re-checked with ONE stat of the file it names. The walk's rules (absolute
- * entries only, never the working folder, .com/.exe only) are the same walk, so the security property is untouched.
+ * every git call, on its own thread; in the Windows ui-lag row that walk was 71 ms of a 224 ms stall. A found answer is
+ * kept for a short while, keyed on the PATH it was found on, and a call inside that while does no disk I/O at all. The
+ * walk's rules (absolute entries only, never the working folder, .com/.exe only) are the same walk, so the security
+ * property is untouched.
  */
 describe('program lookup, cached per PATH', () => {
     const machine = (files: string[], path: string, cache: ProgramLookupCache) => {
@@ -20,13 +21,13 @@ describe('program lookup, cached per PATH', () => {
     };
     const longPath = Array.from({ length: 40 }, (_, i) => `C:\\tools\\t${i}`).concat('C:\\Git\\cmd').join(';');
 
-    it('the second call does not walk PATH again: one stat, of the file it found', () => {
+    it('the second call does not touch the disk: PATH is not walked again', () => {
         const m = machine(['c:\\git\\cmd\\git.exe'], longPath, new ProgramLookupCache());
         expect(resolveProgram('git', m.ports)).toBe('C:\\Git\\cmd\\git.exe');
         expect(m.stats()).toBe(82); // 41 entries x (git.com, git.exe)
         m.reset();
-        expect(resolveProgram('git', m.ports)).toBe('C:\\Git\\cmd\\git.exe');
-        expect(m.stats()).toBe(1);
+        for (let i = 0; i < 50; i += 1) expect(resolveProgram('git', m.ports)).toBe('C:\\Git\\cmd\\git.exe');
+        expect(m.stats()).toBe(0);
     });
 
     it('a new PATH is a new walk: the program first on the new PATH wins', () => {
@@ -44,11 +45,13 @@ describe('program lookup, cached per PATH', () => {
         expect(resolveProgram('git', { ...m.ports, env })).toBe('C:\\b\\git.exe');
     });
 
-    it('a found file that has gone is walked for again', () => {
+    it(`a found file that has gone is walked for again once the answer is ${PROGRAM_LOOKUP_FRESH_MS} ms old`, () => {
+        let now = 1_000;
         const files = ['c:\\a\\git.exe', 'c:\\b\\git.exe'];
-        const m = machine(files, 'C:\\a;C:\\b', new ProgramLookupCache());
+        const m = machine(files, 'C:\\a;C:\\b', new ProgramLookupCache(() => now));
         expect(resolveProgram('git', m.ports)).toBe('C:\\a\\git.exe');
         files.splice(0, 1);
+        now += PROGRAM_LOOKUP_FRESH_MS;
         expect(resolveProgram('git', m.ports)).toBe('C:\\b\\git.exe');
     });
 
