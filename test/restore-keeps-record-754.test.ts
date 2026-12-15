@@ -26,8 +26,6 @@ let dir: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-restore-754-')); });
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
-const settle = async (n = 20) => { for (let i = 0; i < n; i += 1) await new Promise((r) => setTimeout(r, 0)); };
-
 /** A session in the fake host: `inTurn` is the resume prompt's turn, still in flight. */
 type Sessions = Map<string, { inTurn: boolean }>;
 
@@ -53,7 +51,7 @@ async function saved(running: readonly ('a' | 'b' | 'c' | 'd')[], interrupted: r
 /** The window's boot restore over that registry: the timers are held so each test fires only the ones it means. */
 // `slowMs`: each start's leaving the saved lists takes this long first (Tynn #793: the file write a loaded machine slows).
 function restore(e: Awaited<ReturnType<typeof saved>>, options: { safe?: boolean; refuse?: ReadonlySet<string>; slowMs?: number } = {}) {
-    const timers: Array<() => void> = [];
+    const timers: Array<() => Promise<void>> = [];
     const log: string[] = [];
     const done = restoreAfterRelaunch({
         safeMode: () => options.safe ?? false,
@@ -101,8 +99,7 @@ describe('Tynn #754: a shutdown inside the restore keeps the agents still waitin
         const r = restore(e);
         expect(await r.done).toBe('restored');
         expect(r.timers).toHaveLength(4);
-        r.timers[0]!();
-        await settle();
+        await r.timers[0]!();
         expect([...e.sessions.keys()].map(e.nameOf)).toEqual(['a']);
 
         // The updater's second attempt: genie-host's drain over the same Store, then every session ends.
@@ -123,8 +120,7 @@ describe('Tynn #754: a shutdown inside the restore keeps the agents still waitin
         const e = await saved(['a', 'b', 'c', 'd']);
         const r = restore(e);
         await r.done;
-        r.timers[0]!();
-        await settle();
+        await r.timers[0]!();
         await recordShutdown(windowRecord(e));
         expect(await onDisk(e)).toEqual({ running: ['a', 'b', 'c', 'd'], interrupted: [] });
     });
@@ -142,8 +138,7 @@ describe('Tynn #754: a shutdown inside the restore keeps the agents still waitin
         const e = await saved(['a', 'b', 'c'], ['a']);
         const r = restore(e);
         await r.done;
-        r.timers[0]!();
-        await settle();
+        await r.timers[0]!();
         expect(e.sessions.get(e.ids.a)).toEqual({ inTurn: true });
         await recordShutdown(windowRecord(e));
         expect(await onDisk(e)).toEqual({ running: ['a', 'b', 'c'], interrupted: ['a'] });
@@ -153,13 +148,11 @@ describe('Tynn #754: a shutdown inside the restore keeps the agents still waitin
         const e = await saved(['a', 'b']);
         const r = restore(e, { refuse: new Set([e.ids.a]) });
         await r.done;
-        r.timers[0]!();
-        await settle();
+        await r.timers[0]!();
         expect(await onDisk(e)).toEqual({ running: ['a', 'b'], interrupted: [] });
         // The shutdown is recorded with b still waiting; b's start then lands before the process ends.
         await recordShutdown(windowRecord(e));
-        r.timers[1]!();
-        await settle();
+        await r.timers[1]!();
         expect(e.sessions.has(e.ids.b)).toBe(true);
         expect(await onDisk(e)).toEqual({ running: ['a', 'b'], interrupted: [] });
     });
@@ -168,8 +161,7 @@ describe('Tynn #754: a shutdown inside the restore keeps the agents still waitin
         const e = await saved(['a', 'b', 'c'], ['a']);
         const r = restore(e, { refuse: new Set([e.ids.c]) });
         await r.done;
-        for (const t of r.timers) t();
-        await settle();
+        await Promise.all(r.timers.map((t) => t()));
         expect(r.log[0]).toBe('restore: 3 agents (1 mid-turn): a, b, c');
         expect(r.log).toContain('restore: a started (resumed)');
         expect(r.log).toContain('restore: b started');
@@ -190,8 +182,7 @@ describe('Tynn #754: a shutdown inside the restore keeps the agents still waitin
         // On a loaded machine (the Windows unit row, 2026-12-15) the list writes outlast any count of ticks.
         const r = restore(e, { slowMs: 50 });
         await r.done;
-        for (const t of r.timers) t();
-        await settle();
+        await Promise.all(r.timers.map((t) => t()));
         expect([...e.sessions.keys()].map(e.nameOf).sort()).toEqual(['a', 'b', 'c']);
         expect(await onDisk(e)).toEqual({ running: [], interrupted: [] });
         expect(await nextBoot(e)).toEqual([]);
@@ -201,8 +192,7 @@ describe('Tynn #754: a shutdown inside the restore keeps the agents still waitin
         const e = await saved(['a', 'b']);
         const r = restore(e);
         await r.done;
-        for (const t of r.timers) t();
-        await settle();
+        await Promise.all(r.timers.map((t) => t()));
         e.sessions.delete(e.ids.a);
         await recordShutdown(windowRecord(e));
         expect(await onDisk(e)).toEqual({ running: ['b'], interrupted: [] });
