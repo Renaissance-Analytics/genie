@@ -6,7 +6,8 @@ import { kernelPackages } from '../src/core/pacman.js';
 import { pacmanSystemUpdateSteps } from '../src/core/toolchain.js';
 import type { ElevatedBatch, ElevatedResult } from '../src/core/elevation.js';
 import { installTool, type ToolchainOpsPorts } from '../src/main/toolchain-ops.js';
-import type { CommandRunner } from '../src/main/toolchain-prober.js';
+import { runUpdate, type CommandRunner } from '../src/main/toolchain-prober.js';
+import { pacmanSync } from '../src/main/pacman.js';
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
 
@@ -89,11 +90,13 @@ describe('installing on a system behind its repositories', () => {
             systemUpdate: {
                 packages: ['openssl 3.6.5-1 → 4.1.1-1', 'curl 8.23.0-1 → 8.24.0-1', 'linux-omarchy 6.17.1-1 → 6.18.2-1', 'linux-omarchy-headers 6.17.1-1 → 6.18.2-1'],
                 kernel: ['linux-omarchy'],
+                verb: 'install',
             },
         });
         // Never "run it yourself": Genie offers to do it.
         expect((r as { reason: string }).reason).not.toMatch(/pacman -Syu|omarchy-update/);
-        expect((r as { reason: string }).reason).toMatch(/this system is behind Arch's repositories \(4 packages\)/);
+        // Plain words, sentence case: being behind is a normal state, said as such.
+        expect((r as { reason: string }).reason).toBe('Your system is 4 packages behind Arch; installing php on its own could leave it unable to start');
         expect(m.batches).toEqual([]);
     });
 
@@ -138,6 +141,57 @@ describe('installing on a system behind its repositories', () => {
     });
 });
 
+describe('updating on a system behind its repositories: the same offer (no dead end)', () => {
+    function archGit(qu: string, fail = false) {
+        let version = '2.55.0';
+        const run: CommandRunner = async (binary, args) => {
+            if (binary === 'checkupdates') return { stdout: '', exitCode: 0 };
+            if (binary === 'pacman' && args[0] === '-Si') return { stdout: 'Repository      : extra\nName            : git\nVersion         : 2.56.1-1\n', exitCode: 0 };
+            if (binary === 'pacman' && args[0] === '-Sp') return { stdout: 'git 2.56.1-1\n', exitCode: 0 };
+            if (binary === 'pacman' && args[0] === '-Qu') return { stdout: qu, exitCode: qu ? 0 : 1 };
+            if (binary === 'pacman' && args[0] === '-Q') return { stdout: 'git 2.55.0-1\nopenssl 3.6.5-1\n', exitCode: 0 };
+            if (binary === 'git') return { stdout: `git version ${version}`, exitCode: 0 };
+            throw new Error(`spawn ${binary} ENOENT`);
+        };
+        const batches: ElevatedBatch[] = [];
+        const elevate = async (b: ElevatedBatch): Promise<ElevatedResult> => {
+            batches.push(b);
+            if (fail) return { kind: 'ran', exitCode: 1, output: 'error: failed to commit transaction (conflicting files)', failedStep: 0 };
+            version = '2.56.1';
+            return { kind: 'ran', exitCode: 0, output: '', failedStep: null };
+        };
+        const where = { platform: 'linux' as const, packageManager: 'pacman' as const, pacman: pacmanSync({ run, dbPath: '/db', now: () => 0 }) };
+        return { run, batches, elevate, where };
+    }
+    const QU = 'git 2.55.0-1 -> 2.56.1-1\nopenssl 3.6.5-1 -> 4.1.1-1\nlinux 6.17.1-1 -> 6.18.2-1\n';
+
+    it('without the go-ahead: refused in plain words, WITH the offer (git itself is not counted)', async () => {
+        const m = archGit(QU);
+        const r = await runUpdate('git', m.where, m.run, null, undefined, m.elevate);
+        expect(r).toEqual({ kind: 'refused', reason: 'Your system is 2 packages behind Arch; updating git on its own could leave it unable to start', systemUpdate: { packages: ['openssl 3.6.5-1 → 4.1.1-1', 'linux 6.17.1-1 → 6.18.2-1'], kernel: ['linux'], verb: 'update' } });
+        expect(m.batches).toEqual([]);
+    });
+
+    it('with it: ONE prompt, the whole-system upgrade then the update; judged by what git answers after', async () => {
+        const m = archGit(QU);
+        const r = await runUpdate('git', m.where, m.run, null, undefined, m.elevate, { systemUpdate: true });
+        expect(m.batches).toEqual([{
+            title: 'Update the system, then update git',
+            items: ['update 2 system packages, the kernel among them', 'git'],
+            steps: [
+                { command: 'env', args: ['OMARCHY_ALLOW_DIRECT_PACMAN=1', 'pacman', '-Syu', '--noconfirm'] },
+                { command: 'pacman', args: ['-S', '--needed', '--noconfirm', 'git'] },
+            ],
+        }]);
+        expect(r).toMatchObject({ kind: 'repaired', from: '2.55.0', to: '2.56.1', note: 'the kernel was updated (linux): restart the computer to load it' });
+    });
+
+    it('the upgrade fails: pacman\'s words, and git is not updated', async () => {
+        const m = archGit(QU, true);
+        expect(await runUpdate('git', m.where, m.run, null, undefined, m.elevate, { systemUpdate: true })).toEqual({ kind: 'refused', reason: 'the system update (pacman -Syu) exited 1 (“error: failed to commit transaction (conflicting files)”), so git was not updated' });
+    });
+});
+
 // --- the card -----------------------------------------------------------------------------------------------------------
 
 const t = (tool: string, installed: string | null, tone: 'up-to-date' | 'not-installed') => ({ tool, installed, latest: null, tone, source: null });
@@ -150,8 +204,8 @@ const refusedPhp = (kernel: string[]) => ({
     defaults,
     refusals: [{
         tool: 'php',
-        reason: "this system is behind Arch's repositories (3 packages), so installing php from them alone would be a partial upgrade Arch does not support; Genie can update the whole system first, then install php",
-        systemUpdate: { packages: ['openssl 3.6.5-1 → 4.1.1-1', 'curl 8.23.0-1 → 8.24.0-1', ...kernel.map((k) => `${k} 6.17.1-1 → 6.18.2-1`)], kernel },
+        reason: 'Your system is 2 packages behind Arch; installing php on its own could leave it unable to start',
+        systemUpdate: { packages: ['openssl 3.6.5-1 → 4.1.1-1', 'curl 8.23.0-1 → 8.24.0-1', ...kernel.map((k) => `${k} 6.17.1-1 → 6.18.2-1`)], kernel, verb: 'install' },
     }],
 }) as unknown as FeatureData['toolchain'];
 
@@ -163,6 +217,24 @@ describe('the card: the button, the confirm, the go-ahead', () => {
     afterEach(() => { act(() => root.unmount()); host.remove(); });
     const show = (toolchain: FeatureData['toolchain']) => act(() => root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain }} onAction={async (a) => { sent.push(a); }} onNavigate={() => {}} />));
     const q = (sel: string) => host.querySelector<HTMLElement>(sel);
+
+    it('being behind is a NOTICE, not an error: amber, sentence case, plain words, and Genie\'s own PHP named as the other way', () => {
+        show(refusedPhp([]));
+        const notice = q('[data-tool-card="php"] [data-tool-refusal="php"]')!;
+        expect(notice.getAttribute('data-tone')).toBe('notice');
+        expect(notice.className).toContain('text-[var(--warning)]');
+        expect(notice.className).not.toContain('--danger');
+        expect(q('[data-system-update-why="php"]')!.textContent).toBe('Your system is 2 packages behind Arch. Installing PHP on its own could leave it unable to start.');
+        expect(q('[data-system-update-alternative="php"]')!.textContent).toBe('Genie\'s own PHP 8.5.13 needs no system update.');
+    });
+
+    it('the confirm\'s buttons come BEFORE the package list, so a long list never hides them', () => {
+        show(refusedPhp([]));
+        act(() => q('[data-action="toolchain-system-update"]')!.click());
+        const confirm = q('[data-system-update-confirm="php"]')!;
+        const order = [...confirm.querySelectorAll('[data-action="toolchain-system-update-confirm"], details[data-system-update-list]')].map((e) => e.tagName.toLowerCase());
+        expect(order).toEqual(['button', 'details']);
+    });
 
     it('the refused card offers "Update system, then install PHP"; nothing is sent until the confirm', () => {
         show(refusedPhp([]));
@@ -195,6 +267,25 @@ describe('the card: the button, the confirm, the go-ahead', () => {
         act(() => q('[data-action="toolchain-system-update"]')!.click());
         act(() => q('[data-action="toolchain-system-update-confirm"]')!.click());
         expect(sent).toEqual([{ kind: 'toolchain.install', tool: 'php', consent: true, systemUpdate: true }]);
+    });
+
+    it('an Update refused the same way offers "Update system, then update Git"; confirming sends the update with the go-ahead', () => {
+        const git = {
+            tools: [{ tool: 'git', installed: '2.55.0', latest: '2.56.1', tone: 'update-available', source: 'pacman (extra)' }],
+            checkedAt: 1,
+            defaults,
+            refusals: [{ tool: 'git', reason: 'Your system is 1 package behind Arch; updating git on its own could leave it unable to start', systemUpdate: { packages: ['openssl 3.6.5-1 → 4.1.1-1'], kernel: [], verb: 'update' } }],
+        } as unknown as FeatureData['toolchain'];
+        show(git);
+        const notice = q('[data-tool-refusal="git"]')!;
+        expect(notice.getAttribute('data-tone')).toBe('notice');
+        expect(q('[data-system-update-why="git"]')!.textContent).toBe('Your system is 1 package behind Arch. Updating Git on its own could leave it unable to start.');
+        const button = q('[data-action="toolchain-system-update"]')!;
+        expect(button.textContent).toBe('Update system, then update Git');
+        act(() => button.click());
+        expect(q('[data-system-update-confirm="git"]')!.textContent).toContain('Genie updates 1 package on this computer, then updates Git. It asks for your password once.');
+        act(() => q('[data-action="toolchain-system-update-confirm"]')!.click());
+        expect(sent).toEqual([{ kind: 'toolchain.update', tool: 'git', systemUpdate: true }]);
     });
 
     it('CONTROL: a refusal with no offer has no such button', () => {

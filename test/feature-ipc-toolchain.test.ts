@@ -233,12 +233,24 @@ describe('a refused or failed toolchain action is SAID on its row (the person sa
     });
 
     it('Tynn #785: a refusal with the offer to update the system first reaches the row WITH the offer', async () => {
-        const offer = { packages: ['openssl 3.6.5-1 → 4.1.1-1'], kernel: [] as string[] };
+        const offer = { packages: ['openssl 3.6.5-1 → 4.1.1-1'], kernel: [] as string[], verb: 'install' as const };
         const base = ports();
         const snap = await handleFeatureAction(services, { kind: 'toolchain.install', tool: 'php', consent: true }, scanned(), {
             toolchain: { ...base.toolchain!, install: async (): Promise<InstallOutcome> => ({ kind: 'refused', reason: "this system is behind Arch's repositories (1 package)", systemUpdate: offer }) },
         });
         expect(snap.toolchain!.refusals).toEqual([{ tool: 'php', reason: "this system is behind Arch's repositories (1 package)", systemUpdate: offer }]);
+    });
+
+    it('Tynn #785: an Update refused because the system is behind reaches the row WITH the offer; "Update system, then update" sends the go-ahead', async () => {
+        const offer = { packages: ['openssl 3.6.5-1 → 4.1.1-1'], kernel: [] as string[], verb: 'update' as const };
+        const calls: unknown[][] = [];
+        const base = ports();
+        const p: FeaturePorts = { toolchain: { ...base.toolchain!, update: async (...args: unknown[]) => { calls.push(args); return calls.length === 1 ? { kind: 'refused' as const, reason: 'Your system is 1 package behind Arch; updating docker on its own could leave it unable to start', systemUpdate: offer } : { kind: 'repaired' as const, from: '27.3.1', to: '28.0.0' }; } } };
+        const refused = await handleFeatureAction(services, { kind: 'toolchain.update', tool: 'docker' }, scanned(), p);
+        expect(refused.toolchain!.refusals).toEqual([{ tool: 'docker', reason: 'Your system is 1 package behind Arch; updating docker on its own could leave it unable to start', systemUpdate: offer }]);
+        await handleFeatureAction(services, { kind: 'toolchain.update', tool: 'docker', systemUpdate: true }, scanned(), p);
+        expect(calls[0]!.length).toBe(3);
+        expect(calls[1]![4]).toEqual({ systemUpdate: true });
     });
 
     it('Tynn #785: "Update system, then install" sends the install WITH the go-ahead; a plain Install sends none', async () => {
