@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { putOnPath } from './cli-repair.js';
 import { join } from 'node:path';
 import { NODE_LTS_DEFAULT } from '../core/node-versions.js';
-import { HOST_TOOLS, PREREQUISITES, pacmanInstalls, parseVersionOutput, planInstall, vcRuntimeFiles, type PackageManager, type Platform } from '../core/toolchain.js';
+import { HOST_TOOLS, PREREQUISITES, pacmanInstalls, pacmanSystemUpdateSteps, parseVersionOutput, planInstall, vcRuntimeFiles, type PackageManager, type Platform } from '../core/toolchain.js';
 import {
     PRECEDENCE_TOOLS,
     caExportArgv,
@@ -28,7 +28,8 @@ import { PLAYWRIGHT_BROWSERS_ENV, playwrightDirs, playwrightEnv, readyVersions }
 import { readBrowserManifest } from './playwright-browsers.js';
 import { probeInstalled, type CommandRunner } from './toolchain-prober.js';
 import type { Elevate } from '../core/elevation.js';
-import { pacmanDbPath, pacmanPreflight, pacmanSync, type PacmanSync } from './pacman.js';
+import { pacmanCheck, pacmanDbPath, pacmanSync, type PacmanPending, type PacmanSync } from './pacman.js';
+import { kernelPackages, type SystemUpdateOffer } from '../core/pacman.js';
 import type { DockerAccount } from '../core/docker-engine.js';
 
 /**
@@ -93,7 +94,8 @@ export interface ToolchainOpsPorts {
 }
 
 export type InstallOutcome =
-    | { readonly kind: 'refused'; readonly reason: string }
+    /** `systemUpdate` (Tynn #785): refused only because the system is behind; Genie can update it first, then install. */
+    | { readonly kind: 'refused'; readonly reason: string; readonly systemUpdate?: SystemUpdateOffer }
     | { readonly kind: 'already-installed'; readonly version: string | null }
     | { readonly kind: 'installed'; readonly version: string | null; readonly note?: string }
     | { readonly kind: 'not-installed'; readonly reason: string };
@@ -151,8 +153,13 @@ const tail = (text: string): string => {
     return line ? ` (“${line.slice(0, 200)}”)` : '';
 };
 
+/** What the person allowed beyond the install itself. `systemUpdate`: update the whole system first (pacman, Tynn #785). */
+export interface InstallOptions {
+    readonly systemUpdate?: boolean;
+}
+
 /** T1: install ONE missing tool through this platform's package manager — only with the person's consent. */
-export async function installTool(tool: string, consent: boolean, ports: ToolchainOpsPorts): Promise<InstallOutcome> {
+export async function installTool(tool: string, consent: boolean, ports: ToolchainOpsPorts, options: InstallOptions = {}): Promise<InstallOutcome> {
     if (consent !== true) return { kind: 'refused', reason: `Genie installs nothing without your go-ahead; ${tool} was not installed` };
     const def = HOST_TOOLS.find((t) => t.name === tool);
     const prereq = PREREQUISITES.find((p) => p.name === tool);
@@ -167,21 +174,40 @@ export async function installTool(tool: string, consent: boolean, ports: Toolcha
     if ('refused' in plan) return { kind: 'refused', reason: plan.refused };
     if (plan.elevated && !ports.elevate) return { kind: 'refused', reason: `installing ${tool} needs the administrator password, and no Genie window is connected to ask for it; nothing was installed` };
     // pacman (Tynn #968): the sync rule's check, against Genie's fresh copy of the repositories, before anyone is asked.
+    // Tynn #785: a system behind its repositories is refused with the offer to update it first; with the person's go-ahead
+    // (`systemUpdate`) what is behind is updated, then the install runs, under one prompt.
+    let behind: readonly PacmanPending[] = [];
+    let pkgs: string[] = [];
     if (plan.elevated && plan.manager === 'pacman') {
         ports.progress?.(`Checking what installing ${tool} would change`);
-        const refused = await pacmanPreflight(ports.pacman ?? pacmanSync({ run: ports.run, dbPath: pacmanDbPath(ports.dataDir) }), tool, pacmanInstalls(plan.steps), 'install');
-        if (refused !== null) { ports.progress?.(null); return { kind: 'refused', reason: refused }; }
+        pkgs = pacmanInstalls(plan.steps);
+        const checked = await pacmanCheck(ports.pacman ?? pacmanSync({ run: ports.run, dbPath: pacmanDbPath(ports.dataDir) }), tool, pkgs, 'install', options.systemUpdate === true);
+        if ('refused' in checked) { ports.progress?.(null); return { kind: 'refused', reason: checked.refused, ...(checked.offer ? { systemUpdate: checked.offer } : {}) }; }
+        behind = checked.behind;
     }
+    const whole = behind.length > 0 ? pacmanSystemUpdateSteps(pkgs) : null;
+    if (whole && 'refused' in whole) { ports.progress?.(null); return { kind: 'refused', reason: whole.refused }; }
+    const kernel = kernelPackages(behind);
     try {
-        ports.progress?.(`Installing ${tool}: ${plan.label}${plan.elevated ? ' — Genie will ask for your password' : ''}`);
+        if (whole) {
+            ports.progress?.(`Updating the system (${behind.length} package${behind.length === 1 ? '' : 's'}), then installing ${tool}: pacman -Syu, then pacman -S --needed --noconfirm ${pkgs.join(' ')} (as administrator) — Genie will ask for your password`);
+        } else {
+            ports.progress?.(`Installing ${tool}: ${plan.label}${plan.elevated ? ' — Genie will ask for your password' : ''}`);
+        }
         let exitCode: number;
         let output = '';
         if (plan.elevated) {
             // ONE prompt in the client that clicked, naming the package; the host runs the steps with it (Tynn #973).
-            const r = await ports.elevate!({ title: `Install ${tool}`, items: plan.items, steps: plan.steps });
+            const batch = whole
+                // The plan's own steps, its bare sync replaced by the whole-system upgrade: Docker keeps its service and group steps.
+                ? { title: `Update the system, then install ${tool}`, items: [`update ${behind.length} system package${behind.length === 1 ? '' : 's'}${kernel.length > 0 ? ', the kernel among them' : ''}`, ...plan.items], steps: [whole.steps[0]!, ...plan.steps.filter((st) => !(st.command === 'pacman' && st.args.length === 1 && st.args[0] === '-Sy'))] }
+                : { title: `Install ${tool}`, items: plan.items, steps: plan.steps };
+            const r = await ports.elevate!(batch);
             if (r.kind === 'refused') return { kind: 'refused', reason: r.reason };
             exitCode = r.exitCode;
             output = r.output;
+            // The upgrade failed: the runner stopped there, so the install never ran. pacman's own words.
+            if (whole && r.failedStep === 0) return { kind: 'not-installed', reason: `the system update (pacman -Syu) exited ${exitCode}${tail(output)}, so ${tool} was not installed` };
         } else {
             try {
                 const r = await ports.run(plan.argv[0]!, plan.argv.slice(1));
@@ -199,7 +225,9 @@ export async function installTool(tool: string, consent: boolean, ports: Toolcha
         const after = await measure();
         if (after === null) return { kind: 'not-installed', reason: `${plan.label} exited ${exitCode}${tail(output)}, and ${tool} still does not answer; nothing Genie can find was installed` };
         const version = def ? after : null;
-        return exitCode === 0 ? { kind: 'installed', version } : { kind: 'installed', version, note: `the command exited ${exitCode}, but ${tool} now answers` };
+        const restart = kernel.length > 0 ? `the kernel was updated (${kernel.join(', ')}): restart the computer to load it` : null;
+        if (exitCode !== 0) return { kind: 'installed', version, note: `the command exited ${exitCode}, but ${tool} now answers${restart ? `; ${restart}` : ''}` };
+        return restart ? { kind: 'installed', version, note: restart } : { kind: 'installed', version };
     } finally {
         ports.progress?.(null);
     }

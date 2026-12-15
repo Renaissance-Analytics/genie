@@ -1429,11 +1429,44 @@ export function ProblemsStrip({ problems, busy, onAction, onOpen }: { problems: 
  * A REFUSAL, SAID IN PLAIN WORDS (Tynn #1062): a short line (toolchain-view plainRefusal), the version to install instead
  * as a button when there is one, and the engine's own sentence only under "Details".
  */
-function RefusalLine({ reason, attrs, className = '', busy = false, onInstall, onVcRuntime }: { reason: string; attrs: Record<string, string>; className?: string; busy?: boolean; onInstall?: ((version: string) => void) | undefined; onVcRuntime?: (() => void) | undefined }) {
+/**
+ * "UPDATE SYSTEM, THEN INSTALL" (Tynn #785; the owner's rule: Genie manages every install and upgrade). An install
+ * refused only because the system is behind its repositories offers it, never "run it yourself". The confirm says what
+ * happens before anything runs: how many packages update (the list behind a disclosure), and that a new kernel needs a
+ * restart. Confirm sends the install with the go-ahead; the one password prompt is Genie's own, as every elevated step.
+ */
+function SystemUpdateOffer({ tool, title, offer, busy, onAction }: { tool: string; title: string; offer: NonNullable<ToolchainRefusal['systemUpdate']>; busy: boolean; onAction: SurfaceProps['onAction'] }) {
+    const [confirming, setConfirming] = useState(false);
+    const n = offer.packages.length;
+    const packages = `${n} package${n === 1 ? '' : 's'}`;
+    if (!confirming) {
+        return <Button size="xs" type="button" color="blue" data-action="toolchain-system-update" disabled={busy} onClick={() => setConfirming(true)}>{`Update system, then install ${title}`}</Button>;
+    }
+    return (
+        <div data-system-update-confirm={tool} className="w-full rounded-md border border-[var(--border-1)] bg-[var(--bg-2)] p-2 text-[var(--fg-1)]">
+            <p>{`Genie updates ${packages} on this computer, then installs ${title}. It asks for your password once.`}</p>
+            {offer.kernel.length > 0 ? <p data-system-update-restart="" className="mt-1 text-[var(--warning)]">{`The kernel (${offer.kernel.join(', ')}) updates too: restart the computer afterwards to load it.`}</p> : null}
+            <details data-system-update-list="" className="mt-1 text-[var(--fg-3)]">
+                <summary className="cursor-pointer select-none text-[11px] font-medium hover:text-[var(--fg-1)]">{`The ${packages}`}</summary>
+                <ul className="mt-1 max-h-40 overflow-y-auto font-mono text-[11px]">
+                    {offer.packages.map((p) => <li key={p}>{p}</li>)}
+                </ul>
+            </details>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <Button size="xs" type="button" color="blue" data-action="toolchain-system-update-confirm" disabled={busy} onClick={() => { setConfirming(false); void onAction({ kind: 'toolchain.install', tool, consent: true, systemUpdate: true }); }}>Update and install</Button>
+                <Button size="xs" type="button" data-action="toolchain-system-update-cancel" onClick={() => setConfirming(false)}>Cancel</Button>
+                <AsksPassword data-system-update-note={tool} />
+            </div>
+        </div>
+    );
+}
+
+function RefusalLine({ reason, attrs, className = '', busy = false, onInstall, onVcRuntime, systemUpdate }: { reason: string; attrs: Record<string, string>; className?: string; busy?: boolean; onInstall?: ((version: string) => void) | undefined; onVcRuntime?: (() => void) | undefined; systemUpdate?: { tool: string; title: string; offer: NonNullable<ToolchainRefusal['systemUpdate']>; onAction: SurfaceProps['onAction'] } | undefined }) {
     const r = plainRefusal(reason);
     return (
         <div {...attrs} className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--danger)] ${className}`}>
             {r.text}
+            {systemUpdate ? <SystemUpdateOffer {...systemUpdate} busy={busy} /> : null}
             {r.install && onInstall ? (
                 <Button size="xs" type="button" color="blue" data-refusal-install={r.install} disabled={busy} onClick={() => onInstall(r.install!)}>{`Install ${r.install}`}</Button>
             ) : null}
@@ -1638,8 +1671,8 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
             ) : (
                 <div data-card-actions="" className="ml-auto flex flex-wrap items-center gap-1.5 @min-[440px]:ml-0 @min-[440px]:mt-auto [&_.ml-auto]:ml-0">{actions}</div>
             )}
-            {refusal && t && (t.installed === null || t.tone === 'broken' || t.daemon !== undefined) ? <RefusalLine reason={refusal.reason} attrs={{ 'data-tool-refusal': t.tool }} className="w-full" /> : null}
-            {refusal && !t && card.systemTool ? <RefusalLine reason={refusal.reason} attrs={{ 'data-tool-refusal': card.systemTool }} className="w-full" /> : null}
+            {refusal && t && (t.installed === null || t.tone === 'broken' || t.daemon !== undefined) ? <RefusalLine reason={refusal.reason} attrs={{ 'data-tool-refusal': t.tool }} className="w-full" busy={busy} systemUpdate={refusal.systemUpdate ? { tool: t.tool, title: card.title, offer: refusal.systemUpdate, onAction } : undefined} /> : null}
+            {refusal && !t && card.systemTool ? <RefusalLine reason={refusal.reason} attrs={{ 'data-tool-refusal': card.systemTool }} className="w-full" busy={busy} systemUpdate={refusal.systemUpdate ? { tool: card.systemTool, title: card.title, offer: refusal.systemUpdate, onAction } : undefined} /> : null}
         </li>
     );
 }

@@ -70,6 +70,24 @@ export function behindRepositories(pending: ReadonlyArray<{ readonly name: strin
     return pending.filter((p) => !own.includes(p.name)).map((p) => `${p.name} ${p.from} → ${p.to}`);
 }
 
+/** What "Update system, then install" would update (Tynn #785): `name old → new` each, and the kernels among them. */
+export interface SystemUpdateOffer {
+    readonly packages: readonly string[];
+    readonly kernel: readonly string[];
+}
+
+/**
+ * The kernels among what updates: a kernel package (`linux`, `linux-lts`, Omarchy's `linux-omarchy`), never its headers,
+ * docs, firmware or the API headers. A new kernel is loaded only by a restart.
+ */
+export function kernelPackages(pending: ReadonlyArray<{ readonly name: string }>): string[] {
+    return pending.map((p) => p.name).filter((n) => /^linux(-[a-z0-9]+)?$/.test(n) && !/^linux-(firmware|api|docs|headers|tools)$/.test(n));
+}
+
+export function systemUpdateOffer(pending: ReadonlyArray<{ readonly name: string; readonly from: string; readonly to: string }>): SystemUpdateOffer {
+    return { packages: pending.map((p) => `${p.name} ${p.from} → ${p.to}`), kernel: kernelPackages(pending) };
+}
+
 /**
  * THE PARTIAL-UPGRADE RULE. The installed packages a transaction would upgrade, other than the ones asked for (`own`:
  * an update moves its own package), as `name old → new`. Empty = the transaction only adds packages, so refreshing

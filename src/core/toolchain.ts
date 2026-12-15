@@ -283,6 +283,20 @@ export function pacmanSteps(pkgs: readonly string[]): { readonly steps: readonly
 }
 
 /**
+ * THE WHOLE-SYSTEM UPDATE, THEN THE INSTALL (Tynn #785): what "Update system, then install" runs under ONE prompt, in
+ * order; the elevated runner stops at a failed step, so a failed upgrade leaves the install undone. The upgrade is
+ * `pacman -Syu` through Omarchy's documented guard bypass: /usr/bin/omarchy-update-pacman-guard refuses a direct system
+ * upgrade unless OMARCHY_ALLOW_DIRECT_PACMAN=1, and `omarchy-update` cannot be a step here (a user-level script that asks
+ * sudo itself and updates mise, themes and firmware for whoever runs it, where a step runs as root with an empty stdin).
+ * On plain Arch the variable means nothing.
+ */
+export function pacmanSystemUpdateSteps(pkgs: readonly string[]): { readonly steps: readonly ElevatedStep[] } | { readonly refused: string } {
+    const install = pacmanSteps(pkgs);
+    if ('refused' in install) return install;
+    return { steps: [{ command: 'env', args: ['OMARCHY_ALLOW_DIRECT_PACMAN=1', 'pacman', '-Syu', '--noconfirm'] }, install.steps[1]!] };
+}
+
+/**
  * What pacman installs for a tool: its package, and what Arch splits out that Genie needs with it. PHP: `php-cgi`, what
  * Genie runs a site with and how it finds the system PHP (main/php-versions.ts asks `php-cgi -v`); the toolchain row
  * 1125-195556-df6ca9 installed `php` alone and the card still read "not here".

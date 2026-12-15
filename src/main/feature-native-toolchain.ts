@@ -259,7 +259,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             activity: () => deps.activity(),
             ...(deps.cliDrain ? { cliDrain: deps.cliDrain } : {}),
             // Tynn #973: `elevate` is the host's, bound to the client that clicked (genie-host's effectsFor).
-            install: (tool, consent, elevate) => installTool(tool, consent, { ...toolchainOps(), ...(elevate ? { elevate } : {}) }),
+            install: (tool, consent, elevate, options) => installTool(tool, consent, { ...toolchainOps(), ...(elevate ? { elevate } : {}) }, options),
             // Tynn #970: Docker's Start, one elevated batch for the client that clicked, judged by `docker info` after.
             startDocker: (elevate) => startDocker({ platform: process.platform as Platform, run: execFileRunner, user: linuxUser(), elevate }),
             preview: async (tool) => {

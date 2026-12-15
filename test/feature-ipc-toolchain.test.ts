@@ -232,6 +232,24 @@ describe('a refused or failed toolchain action is SAID on its row (the person sa
         expect(second.toolchain!.refusals!.map((r) => r.tool)).toEqual(['claude-code', 'codex']);
     });
 
+    it('Tynn #785: a refusal with the offer to update the system first reaches the row WITH the offer', async () => {
+        const offer = { packages: ['openssl 3.6.5-1 → 4.1.1-1'], kernel: [] as string[] };
+        const base = ports();
+        const snap = await handleFeatureAction(services, { kind: 'toolchain.install', tool: 'php', consent: true }, scanned(), {
+            toolchain: { ...base.toolchain!, install: async (): Promise<InstallOutcome> => ({ kind: 'refused', reason: "this system is behind Arch's repositories (1 package)", systemUpdate: offer }) },
+        });
+        expect(snap.toolchain!.refusals).toEqual([{ tool: 'php', reason: "this system is behind Arch's repositories (1 package)", systemUpdate: offer }]);
+    });
+
+    it('Tynn #785: "Update system, then install" sends the install WITH the go-ahead; a plain Install sends none', async () => {
+        const calls: unknown[][] = [];
+        const base = ports();
+        const p: FeaturePorts = { toolchain: { ...base.toolchain!, install: async (...args: unknown[]): Promise<InstallOutcome> => { calls.push(args); return { kind: 'installed', version: '8.5.13' }; } } };
+        await handleFeatureAction(services, { kind: 'toolchain.install', tool: 'php', consent: true, systemUpdate: true }, scanned(), p);
+        await handleFeatureAction(services, { kind: 'toolchain.install', tool: 'php', consent: true }, scanned(), p);
+        expect(calls).toEqual([['php', true, undefined, { systemUpdate: true }], ['php', true]]);
+    });
+
     it('an install that ran and FAILED (not-installed) is said on the row too, verbatim; the result line still says it', async () => {
         const failing = ports();
         const snap = await handleFeatureAction(services, { kind: 'toolchain.install', tool: 'php', consent: true }, scanned(), {

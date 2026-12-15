@@ -1,4 +1,5 @@
 import type { WorkstationRole } from '../core/workstation-role.js';
+import type { SystemUpdateOffer } from '../core/pacman.js';
 import type { TailscaleStatus } from '../main/tailscale-cli.js';
 import type { KeyringView } from '../main/linux-keyring.js';
 import type { IssueWatchPanelView } from '../core/issue-watch.js';
@@ -294,6 +295,8 @@ export interface ToolchainRefusal {
     readonly reason: string;
     /** A failed update (genie#1306): the version its Retry tries again (`''`: the tool's own update, no version). */
     readonly retry?: string;
+    /** Tynn #785: refused only because the system is behind; the card offers "Update system, then install". */
+    readonly systemUpdate?: SystemUpdateOffer;
 }
 
 /** One row's state in a "Check for updates" run (Tynn #714). `failed` carries its reason. */
@@ -554,7 +557,8 @@ export type FeatureAction =
      */
     | { kind: 'toolchain.update'; tool: string; version?: string; confirmed?: boolean; restart?: boolean }
     /** Install a missing tool (or the Windows VC++ runtime). `consent` is the person's click on the command shown. */
-    | { kind: 'toolchain.install'; tool: string; consent: boolean }
+    /** `systemUpdate` (Tynn #785): the person confirmed updating the whole system first. */
+    | { kind: 'toolchain.install'; tool: string; consent: boolean; systemUpdate?: boolean }
     /** An agent CLI's row says Not signed in (Tynn #698): open the provider's own login, the same one the Agent view's Log in opens. */
     | { kind: 'toolchain.login'; tool: string }
     /** Docker on Linux reads Not running or No access (Tynn #970): enable and start it, and add the account to the docker group, under one password prompt. */

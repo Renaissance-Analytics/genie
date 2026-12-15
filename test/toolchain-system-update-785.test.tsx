@@ -7,8 +7,6 @@ import { pacmanSystemUpdateSteps } from '../src/core/toolchain.js';
 import type { ElevatedBatch, ElevatedResult } from '../src/core/elevation.js';
 import { installTool, type ToolchainOpsPorts } from '../src/main/toolchain-ops.js';
 import type { CommandRunner } from '../src/main/toolchain-prober.js';
-import { handleFeatureAction, type FeaturePorts, type FeatureState } from '../src/main/feature-ipc.js';
-import type { InstallOutcome } from '../src/main/toolchain-ops.js';
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
 
@@ -137,31 +135,6 @@ describe('installing on a system behind its repositories', () => {
         await installTool('php', true, m.ports, { systemUpdate: true });
         expect(m.batches.map((b) => b.title)).toEqual(['Install php']);
         expect(m.batches[0]!.steps[0]).toEqual({ command: 'pacman', args: ['-Sy'] });
-    });
-});
-
-// --- the action and its state -------------------------------------------------------------------------------------------
-
-describe('the action', () => {
-    const offer = { packages: ['openssl 3.6.5-1 → 4.1.1-1'], kernel: [] as string[] };
-    const state = (): FeatureState => ({}) as FeatureState;
-    const portsWith = (install: NonNullable<NonNullable<FeaturePorts['toolchain']>['install']>): FeaturePorts => ({
-        toolchain: { probe: async () => [], now: () => 1, install } as unknown as FeaturePorts['toolchain'],
-    });
-
-    it('a refusal with an offer reaches the row with the offer', async () => {
-        const services = {} as Parameters<typeof handleFeatureAction>[0];
-        const snap = await handleFeatureAction(services, { kind: 'toolchain.install', tool: 'php', consent: true }, state(), portsWith(async () => ({ kind: 'refused', reason: 'this system is behind', systemUpdate: offer }) as InstallOutcome));
-        expect(snap.toolchain!.refusals).toEqual([{ tool: 'php', reason: 'this system is behind', systemUpdate: offer }]);
-    });
-
-    it('"Update system, then install" sends the install WITH the go-ahead; a plain Install sends none', async () => {
-        const services = {} as Parameters<typeof handleFeatureAction>[0];
-        const calls: unknown[][] = [];
-        const install = async (...a: unknown[]) => { calls.push(a); return { kind: 'installed', version: '8.5.13' } as InstallOutcome; };
-        await handleFeatureAction(services, { kind: 'toolchain.install', tool: 'php', consent: true, systemUpdate: true }, state(), portsWith(install));
-        await handleFeatureAction(services, { kind: 'toolchain.install', tool: 'php', consent: true }, state(), portsWith(install));
-        expect(calls).toEqual([['php', true, undefined, { systemUpdate: true }], ['php', true]]);
     });
 });
 
