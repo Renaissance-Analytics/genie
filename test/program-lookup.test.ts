@@ -287,6 +287,19 @@ describe.skipIf(process.platform !== 'win32')('on Windows, through the real func
     it('gitShowHead', async () => { await quiet(gitShowHead(folder, 'a.txt')); expect(ran()).toBe(false); });
     it('gitLogSince', async () => { await quiet(gitLogSince(folder, 0)); expect(ran()).toBe(false); });
     it('repoStatus', async () => { await quiet(repoStatus(folder, '.')); expect(ran()).toBe(false); });
+    // Tynn #790: the found git is kept per PATH. A warm cache is the same walk's answer, so the folder's git still never runs.
+    it('gitTreeStatus with the lookup already warm, from inside the folder', async () => {
+        const warm = resolveProgram('git');
+        expect(warm).toMatch(/^[A-Za-z]:\\/);
+        expect(warm.toLowerCase().startsWith(folder.toLowerCase())).toBe(false);
+        const was = process.cwd();
+        process.chdir(folder);
+        try {
+            expect(resolveProgram('git')).toBe(warm);
+            await quiet(gitTreeStatus(folder));
+        } finally { process.chdir(was); }
+        expect(ran()).toBe(false);
+    });
 
     /** Each in a node of its own, whose own environment and folder are the question. */
     const inChild = (script: string, env: NodeJS.ProcessEnv, cwd: string) => {
