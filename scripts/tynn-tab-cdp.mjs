@@ -296,7 +296,7 @@ const DECISIONS = {
             version: { id: 'rel-26', number: '2.4.1' },
             in: [decisionItem('slice', 51, 'Sync resumes after sleep', 'accepted'), decisionItem('slice', 52, 'Conflict banner names the file', 'accepted')],
             not_in: [decisionItem('slice', 46, 'Offline queue', 'running'), decisionItem('slice', 38, 'Bulk export to CSV', 'ready')],
-            evidence: [{ kind: 'gate_run', outcome: 'pass', label: 'scripts/ci/gate.sh', commit: 'c0ffee1', url: null }],
+            evidence: [{ kind: 'gate_run', outcome: 'pass', gate: 'scripts/ci/gate.sh', commit: 'c0ffee1', url: null }],
             release_commit: 'c0ffee1', version_digest: 'sha256:abc', hidden: { in: 0, not_in: 3 },
         },
     },
@@ -305,7 +305,7 @@ const DECISIONS = {
         decision: {
             required: true, signed: true, valid: true, consumed: false, problem: null, record_id: 'rd-1', signed_by: { id: 'u-2', name: 'Release Signer' }, signed_at: isoIn(-0.05),
             in: [decisionItem('slice', 60, 'Login keeps the session', 'accepted')], not_in: [decisionItem('slice', 61, 'Remember the last workspace', 'ready')], hidden: { in: 0, not_in: 0 },
-            evidence: [{ kind: 'gate_run', outcome: 'pass', label: 'scripts/ci/gate.sh', commit: 'beef123', url: null }],
+            evidence: [{ kind: 'gate_run', outcome: 'pass', gate: 'scripts/ci/gate.sh', commit: 'beef123', url: null }],
         },
     },
 };
