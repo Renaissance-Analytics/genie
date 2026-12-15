@@ -256,6 +256,10 @@ const shows = (c) => Boolean(c?.version && /\d/.test(c.version));
 
 async function elevated(name, start, done, names, waitMs = 600_000) {
     const r = { prompted: false, promptText: '', reasked: null, refused: null, done: false };
+    // A refusal already on the card is the LAST action's (Tynn #785: php's, before the system was brought current). The
+    // card keeps it until this action ends, so it is never read as this action's answer.
+    const before = await card(name);
+    const stale = before?.refusal ?? before?.installRefused ?? null;
     if (!(await start())) { r.refused = 'its button was not there to press'; return r; }
     const end = Date.now() + waitMs;
     const firstPromptBy = Date.now() + 120_000;
@@ -283,7 +287,7 @@ async function elevated(name, start, done, names, waitMs = 600_000) {
         if (d) { r.done = true; return r; }
         const c = await card(name);
         const words = c?.refusal ?? c?.installRefused ?? null;
-        if (words && !c?.updating) { r.refused = words; return r; }
+        if (words && words !== stale && !c?.updating) { r.refused = words; return r; }
         if (!r.prompted && Date.now() > firstPromptBy) { r.refused = null; return r; }
         await sleep(700);
     }
@@ -391,39 +395,38 @@ try {
     // repos' php 8.5.13 linked libssl.so.4 while the image had openssl 3.6.5, and php declares no openssl dependency,
     // so Genie's transaction check passed, pacman installed php, and php could not start (job 1214-083311-fdb1ea).
     // Genie now refuses any install while anything installed is behind, before asking for a password. Then the harness
-    // brings the machine current, as the refusal tells a person to, and the installs below run on it.
+    // brings the machine current, as the refusal tells a person to, and the installs below run on it. An image that is
+    // not behind has nothing to measure here: it is said, not tracked.
     {
-        // What is behind, read as Genie reads it: checkupdates, as the user, into a copy of its own.
-        const cu = run('checkupdates', ['--nocolor'], { env: { ...process.env, CHECKUPDATES_DB: join(mkdtempSync(join(tmpdir(), 'tc785-')), 'db') } });
-        const behind = (cu.stdout ?? '').split('\n').filter((l) => /\S+ \S+ -> \S+/.test(l));
+        // What is behind, read as Genie reads it: checkupdates, as the user, into a copy of its own. `[ignored]` is a hold.
+        const behindNow = () => (run('checkupdates', ['--nocolor'], { env: { ...process.env, CHECKUPDATES_DB: join(mkdtempSync(join(tmpdir(), 'tc785-')), 'db') } }).stdout ?? '')
+            .split('\n').filter((l) => /\S+ \S+ -> \S+/.test(l) && !/\[ignored\]/.test(l));
+        const behind = behindNow();
         say(`packages behind the repositories: ${behind.length}${behind.length ? ` (${behind.slice(0, 5).join('; ')}${behind.length > 5 ? '; ...' : ''})` : ''}`);
-        if (behind.length === 0) {
-            track('install-refused-when-behind', 'BLOCKED', 'control', 'this image is not behind its repositories, so the refusal cannot be measured');
-        } else {
+        if (behind.length > 0) {
             const r = await elevated('php', () => press('php', '^Install( system \\S+)?$'), async () => null, 'php', 90_000);
             const refusedRight = !r.prompted && /behind Arch's repositories/.test(r.refused ?? '') && !pkgVersion('php');
             track('install-refused-when-behind', refusedRight ? 'PASS' : 'RED', 'pacman',
                 `${behind.length} packages behind; ${r.prompted ? 'a password was asked for' : 'no password asked'}; pacman -Q php ${pkgVersion('php') || 'not installed'}; the card said "${(r.refused ?? '').slice(0, 260)}"`);
-        }
-        // The whole-system update, the control. Omarchy's own pre-transaction guard refuses a direct `pacman -Syu`
-        // unless OMARCHY_ALLOW_DIRECT_PACMAN=1 (omarchy-update would also run firmware, theme and mise steps, which this
-        // row does not measure). The running kernel's package is held (IgnorePkg, a person's own hold, which Genie does
-        // not count as behind): a new kernel removes the running one's modules, and docker's start below loads some.
-        if (behind.length > 0) {
+
+            // The whole-system update, the control. Omarchy's own pre-transaction guard refuses a direct `pacman -Syu`
+            // unless OMARCHY_ALLOW_DIRECT_PACMAN=1 (omarchy-update also runs firmware, theme and mise steps, which this
+            // row does not measure). The running kernel's package is held: a new kernel removes the running one's
+            // modules, and docker's start below loads some. It is held the way a person holds one (IgnorePkg), which Genie
+            // reads as theirs. A whole system's worth of packages takes longer than run()'s 10 minutes.
             const kpkg = out('pacman', '-Qqo', `/usr/lib/modules/${out('uname', '-r')}`) || 'linux';
-            // A whole system's worth of packages: longer than run()'s 10 minutes. Password on stdin, then forgotten, as sudoP.
-            const syu = run('sudo', ['-S', '-p', '', 'env', 'OMARCHY_ALLOW_DIRECT_PACMAN=1', 'pacman', '-Syu', '--noconfirm', '--ignore', kpkg], { input: `${PW}\n`, timeout: 1_800_000 });
+            sudoP('sed', '-i', `/^\\[options\\]/a IgnorePkg = ${kpkg}`, '/etc/pacman.conf');
+            const syu = run('sudo', ['-S', '-p', '', 'env', 'OMARCHY_ALLOW_DIRECT_PACMAN=1', 'pacman', '-Syu', '--noconfirm'], { input: `${PW}\n`, timeout: 1_800_000 });
             run('sudo', ['-k']);
-            if (syu.status === 0) sudoP('sed', '-i', `s/^#\\?IgnorePkg *=.*/IgnorePkg = ${kpkg}/`, '/etc/pacman.conf');
-            const held = new RegExp(`^IgnorePkg = ${kpkg}$`, 'm').test(readFileSync('/etc/pacman.conf', 'utf8'));
-            const left = run('checkupdates', ['--nocolor'], { env: { ...process.env, CHECKUPDATES_DB: join(mkdtempSync(join(tmpdir(), 'tc785-')), 'db') } });
-            const leftLines = (left.stdout ?? '').split('\n').filter((l) => /\S+ \S+ -> \S+/.test(l) && !/\[ignored\]/.test(l) && !l.startsWith(`${kpkg} `));
+            // An upgraded package may depend on git, and pacman brings it back: the git install below needs it absent.
+            if (pkgVersion('git')) sudoP('pacman', '-Rdd', '--noconfirm', 'git');
+            const left = behindNow();
             const tailOf = (t) => (t ?? '').trim().split('\n').slice(-3).join(' / ').replaceAll(PW, '<password>');
-            if (syu.status === 0 && held && leftLines.length === 0) track('control-system-current', 'PASS', 'none', `pacman -Syu (kernel ${kpkg} held): ${tailOf(syu.stdout)}`);
-            else track('control-system-current', 'BLOCKED', 'control', `pacman -Syu exit ${syu.status}, IgnorePkg set ${held}, still behind ${leftLines.length}: ${tailOf(syu.stderr) || tailOf(syu.stdout)}`);
-            // The refusal on the card is from before the update: the next Install is judged on its own.
+            const current = syu.status === 0 && left.length === 0 && !pkgVersion('git');
+            track('control-system-current', current ? 'PASS' : 'FAIL', 'none', current
+                ? `pacman -Syu (${kpkg} held): ${tailOf(syu.stdout)}; git absent again`
+                : `pacman -Syu exit ${syu.status}, still behind ${left.length} (${left.slice(0, 3).join('; ')}), git ${pkgVersion('git') || 'absent'}: ${tailOf(syu.stderr) || tailOf(syu.stdout)}`);
             await recheck();
-            await until(60_000, async () => { const c = await card('php'); return c && !c.refusal && !c.installRefused ? c : null; });
         }
     }
 
