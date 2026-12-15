@@ -236,6 +236,17 @@ describe('the card: the button, the confirm, the go-ahead', () => {
         expect(order).toEqual(['button', 'details']);
     });
 
+    it('the password lock sits on the action that asks for it ("Update and install"), not beside Cancel', () => {
+        show(refusedPhp([]));
+        act(() => q('[data-action="toolchain-system-update"]')!.click());
+        const lock = q('[data-system-update-note="php"]')!;
+        expect(lock.getAttribute('aria-label')).toBe('Asks for your password');
+        expect(lock.previousElementSibling?.getAttribute('data-action')).toBe('toolchain-system-update-confirm');
+        expect(lock.nextElementSibling?.getAttribute('data-action')).toBe('toolchain-system-update-cancel');
+        // Control: Cancel is the last thing in the row; nothing (no lock) after it.
+        expect(q('[data-action="toolchain-system-update-cancel"]')!.nextElementSibling).toBeNull();
+    });
+
     it('the refused card offers "Update system, then install PHP"; nothing is sent until the confirm', () => {
         show(refusedPhp([]));
         const button = q('[data-tool-card="php"] [data-action="toolchain-system-update"]');
