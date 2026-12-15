@@ -336,23 +336,124 @@ check(
 // Seeded manual agents are Stopped: hidden by default, reachable through the persistent count button.
 check(await cdp.evaluate(`document.querySelector('[data-dashboard-filter="stopped"]')?.getAttribute('aria-pressed') === 'false' && document.querySelectorAll('[data-surface="dashboard"] [data-agent][data-state="stopped"]').length === 0`), '16a. Stopped agents are hidden by default');
 await cdp.evaluate(`document.querySelector('[data-dashboard-filter="stopped"]').click(); true`);
-await waitFor(cdp, `Boolean(document.querySelector('[data-surface="dashboard"] [data-agent]:has([data-workspace="tynn"])'))`, 'the seeded stopped agents after revealing them');
+/*
+ * THE SEEDED AGENT'S ROW, by the row's own id (scripts/smoke-seed.mjs: atlas, in workspace `tynn`). Not by its Workspace
+ * cell: the table draws only the columns that fit the board (Tynn #769, core/dashboard-view.ts `fitColumns`), and beside
+ * genie's chat dock in a 1024 px window (the Windows VM's screen) the board is ~300 px, so Workspace is dropped from the
+ * header and every row. Found through that cell, the row was "absent" on Windows while it was on screen (Tynn #786).
+ */
+const SEEDED_AGENT_ROW = `[data-surface="dashboard"] [data-agent="agent_${'a1b2c3d4'.repeat(4)}"]`;
+await waitFor(cdp, `Boolean(document.querySelector('${SEEDED_AGENT_ROW}'))`, 'the seeded stopped agents after revealing them');
 const agentRow = await cdp.evaluate(`
     (() => {
-        const row = document.querySelector('[data-surface="dashboard"] [data-agent]:has([data-workspace="tynn"])');
+        const row = document.querySelector('${SEEDED_AGENT_ROW}');
         return row ? JSON.stringify({ id: row.getAttribute('data-agent'), text: row.textContent }) : null;
     })()
 `);
-check(typeof agentRow === 'string', '16. the seeded agent appears on the Dashboard', String(agentRow));
-const flatRows = await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('[data-surface="dashboard"] [data-dashboard-list] [data-agent]')].map((r) => ({ name: r.querySelector('span.font-medium')?.textContent?.trim() ?? '', workspace: Boolean(r.querySelector('[data-column="workspace"]')) })))`);
-const flat = JSON.parse(flatRows || '[]');
-check(flat.length === 3 && flat.every((r) => r.workspace) && flat.map((r) => r.name).join('|') === ['atlas', 'genie', 'wren'].join('|') && await cdp.evaluate(`!document.querySelector('[data-genie-group], [data-group-toggle]')`), '60. one alphabetical table includes genie and every agent with a Workspace cell', flatRows);
+check(typeof agentRow === 'string' && /atlas/.test(JSON.parse(agentRow).text), '16. the seeded agent appears on the Dashboard', String(agentRow));
+/*
+ * 60. ONE ALPHABETICAL TABLE, genie included, and the Workspace cell (Tynn #769's contract, at two widths):
+ *   - at the width the board has, every row draws EXACTLY the header's columns, in its order (a column dropped for width
+ *     is dropped from every row: 49ebbfe71 fixed a workspace cell left behind);
+ *   - with genie's chat dock narrowed to its minimum by its own separator, the board has room on both OSes, and the header
+ *     and every row draw Workspace, the seeded agents' cells naming `tynn`. The dock is put back after.
+ */
+const tableShape = `JSON.stringify({
+    board: Math.round(document.querySelector('[data-surface="dashboard"] [data-dashboard-table]')?.getBoundingClientRect().width ?? 0),
+    header: [...document.querySelectorAll('[data-surface="dashboard"] [data-dashboard-columns] > [data-column-header]')].map((h) => h.getAttribute('data-column-header')),
+    rows: [...document.querySelectorAll('[data-surface="dashboard"] [data-dashboard-list] [data-agent]')].map((r) => ({
+        name: r.querySelector('span.font-medium')?.textContent?.trim() ?? '',
+        columns: [...r.querySelectorAll(':scope > [data-column]')].map((c) => c.getAttribute('data-column')),
+        workspace: r.querySelector(':scope > [data-column="workspace"]')?.getAttribute('data-workspace') ?? null,
+    })),
+    groups: Boolean(document.querySelector('[data-genie-group], [data-group-toggle]')),
+})`;
+const tableHolds = (shape) => shape.rows.length === 3
+    && shape.rows.map((r) => r.name).join('|') === ['atlas', 'genie', 'wren'].join('|')
+    && !shape.groups
+    && shape.header.length >= 2 && shape.header[0] === 'agent' && shape.header.includes('status')
+    && shape.rows.every((r) => r.columns.join('|') === shape.header.join('|'));
+const atDefault = JSON.parse(await cdp.evaluate(tableShape));
+const dockNow = async () => Number(await cdp.evaluate(`document.querySelector('[data-chat-resize]')?.getAttribute('aria-valuenow') ?? 'NaN'`));
+const savedDock = () => cdp.evaluate(`(() => { try { return localStorage.getItem('genie.chat.dockWidth'); } catch { return 'unreadable'; } })()`);
+/**
+ * The page sized to `width` CSS px (null: the window's own size back). Emulation, not the OS window: the Windows VM's screen
+ * is 1024 px, and a window there cannot be made wider than the screen (the #769 proof measured it). The page still gets a
+ * real `resize`, which is what the dock follows.
+ */
+async function sizePage(width) {
+    if (width === null) await cdp.send('Emulation.clearDeviceMetricsOverride');
+    else await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: await cdp.evaluate('window.innerHeight'), deviceScaleFactor: 0, mobile: false });
+    if (width !== null) await waitFor(cdp, `window.innerWidth === ${width}`, `the page at ${width} px`);
+    await new Promise((r) => setTimeout(r, 800));
+}
+const dockShape = async () => JSON.parse(await cdp.evaluate(`JSON.stringify({
+    window: window.innerWidth,
+    dock: Number(document.querySelector('[data-dock-frame="chat"]')?.getBoundingClientRect().width.toFixed(0) ?? 'NaN'),
+    separator: Number(document.querySelector('[data-chat-resize]')?.getAttribute('aria-valuenow') ?? 'NaN'),
+    dashboard: Math.round(document.querySelector('[data-surface="dashboard"]')?.getBoundingClientRect().width ?? 0),
+})`));
+/** Tynn #787's rule, as the person sees it: the saved (or default) width, less whatever the view's 560 px needs, never under the dock's 380 px minimum. */
+const DOCK_DEFAULT = 520, DOCK_MIN = 380, VIEW_KEEP = 560;
+const dockFor = (saved, windowWidth) => Math.max(DOCK_MIN, Math.min(saved, windowWidth - VIEW_KEEP));
+const { writeFileSync: writeDockShot } = await import('node:fs');
+// Tynn #787's before/after pictures: beside the row's other output where the row names one (Linux: ci-out), else the cwd (Windows: az-out).
+const dockShotPath = (name) => `${process.env.SMOKE_SHOT_DIR ?? process.cwd()}/${name}`;
+const savedFrom = await savedDock();
+const savedWidth = savedFrom === null ? DOCK_DEFAULT : Number(savedFrom);
+const atOpen = await dockShape();
+const shotOpen = await cdp.send('Page.captureScreenshot', { format: 'png' });
+if (shotOpen.result?.data) writeDockShot(dockShotPath('smoke-dock-open.png'), Buffer.from(shotOpen.result.data, 'base64'));
+const dockFrom = await dockNow();
+// The room for 60's Workspace check comes from a wider page, not a narrower dock: arrowing the dock would change the person's
+// saved width, and the dock would not come back to it (#786's side effect: 464 where 520 was).
+await sizePage(1024);
+const at1024 = await dockShape();
+await new Promise((r) => setTimeout(r, 200));
+const shot1024 = await cdp.send('Page.captureScreenshot', { format: 'png' });
+if (shot1024.result?.data) writeDockShot(dockShotPath('smoke-dock-1024.png'), Buffer.from(shot1024.result.data, 'base64'));
+const savedAt1024 = await savedDock();
+await sizePage(1440);
+await waitFor(cdp, `Boolean(document.querySelector('[data-surface="dashboard"] [data-dashboard-columns] > [data-column-header="workspace"]'))`, 'the Workspace column once the board has room');
+const at1440 = await dockShape();
+const shot1440 = await cdp.send('Page.captureScreenshot', { format: 'png' });
+if (shot1440.result?.data) writeDockShot(dockShotPath('smoke-dock-1440.png'), Buffer.from(shot1440.result.data, 'base64'));
+const atRoom = JSON.parse(await cdp.evaluate(tableShape));
+atRoom.dock = await dockNow();
+const savedAt1440 = await savedDock();
+await sizePage(null);
+const atBack = await dockShape();
+const dockBack = await dockNow();
+const savedBack = await savedDock();
+check(
+    tableHolds(atDefault)
+        && tableHolds(atRoom) && atRoom.header.includes('workspace') && atRoom.board > atDefault.board
+        && atRoom.rows.every((r) => r.workspace !== null && r.workspace !== '')
+        && atRoom.rows.filter((r) => r.name !== 'genie').every((r) => r.workspace === 'tynn'),
+    '60. one alphabetical table includes genie; every row draws exactly the header\'s columns at any width, and with room every agent has a Workspace cell',
+    JSON.stringify({ atDefault, atRoom }),
+);
+/*
+ * 66. THE DOCK NEVER SQUEEZES THE VIEW (Tynn #787). Its drawn width is min(saved or default, window - 560), never under its
+ * 380 px minimum: on first paint (the Windows VM opens at 1024 px), on every resize, and back to the saved width when the
+ * window grows. The clamp is only how it is drawn: the saved width is never overwritten, and after the checks it is the
+ * width the dock started at (the #786 smoke left 464 where 520 was).
+ */
+check(
+    atOpen.dock === dockFor(savedWidth, atOpen.window) && atOpen.separator === atOpen.dock
+        && at1024.window === 1024 && at1024.dock === 1024 - VIEW_KEEP && at1024.window - at1024.dock >= VIEW_KEEP
+        && at1440.window === 1440 && at1440.dock === savedWidth && at1440.separator === savedWidth
+        && atBack.dock === atOpen.dock && dockBack === dockFrom
+        && savedAt1024 === savedFrom && savedAt1440 === savedFrom && savedBack === savedFrom,
+    '66. the chat dock is drawn at min(saved, window - 560) on open, at 1024 px and at 1440 px, and comes back to its saved width, which is never overwritten',
+    JSON.stringify({ saved: savedFrom, atOpen, at1024, at1440, atBack, savedAt1024, savedAt1440, savedBack }),
+);
 
 if (typeof agentRow === 'string') {
     // 17. A ROW CLICK OPENS THAT AGENT'S CHAT BESIDE THE DASHBOARD, WHICH STAYS (genie#1209; the owner, 2026-10-26: "on the
     // dashboard page I should be able to click on agent to bring up their chat and stay on the dashboard").
     const rowId = JSON.parse(agentRow).id;
-    await cdp.evaluate(`document.querySelector('[data-surface="dashboard"] [data-agent]:has([data-workspace="tynn"])').click(); true`);
+    await cdp.evaluate(`document.querySelector('${SEEDED_AGENT_ROW}').click(); true`);
     const chatted = await waitFor(
         cdp,
         `Boolean(document.querySelector('[data-chat="pinned"][data-chat-subject="${rowId}"]')) && Boolean(document.querySelector('[data-surface="dashboard"]'))`,
@@ -1227,7 +1328,7 @@ if (!approvalEnabled) {
     await cdp.evaluate(`document.querySelector('[data-nav="genie://dashboard"]').click(); true`);
     await waitFor(cdp, `Boolean(document.querySelector('[data-surface="dashboard"]'))`, 'the Dashboard');
     // The agent's PAGE, by its route (a row click opens its chat beside the board, genie#1209).
-    await cdp.evaluate(`(() => { const id = document.querySelector('[data-surface="dashboard"] [data-agent]:has([data-workspace="tynn"])')?.getAttribute('data-agent'); if (id) window.location.hash = '#genie://agent/' + id + '?tab=stream'; return true; })()`);
+    await cdp.evaluate(`(() => { const id = document.querySelector('${SEEDED_AGENT_ROW}')?.getAttribute('data-agent'); if (id) window.location.hash = '#genie://agent/' + id + '?tab=stream'; return true; })()`);
     const onAgent = await waitFor(cdp, `Boolean(document.querySelector('[data-action="take-over"]'))`, 'the Agent view with its Take over control');
     if (onAgent) {
         await cdp.evaluate(`document.querySelector('[data-action="take-over"]').click(); true`);

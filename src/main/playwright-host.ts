@@ -1,5 +1,5 @@
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { PLAYWRIGHT_STABLE, PLAYWRIGHT_VERSIONS_ENV, PLAYWRIGHT_VERSION_ENV, countEstablished, playwrightChildEnv, resolveBrowserSet, serverVersionMatch, type ServerEndpoint } from '../core/playwright-managed.js';
+import { PLAYWRIGHT_STABLE, PLAYWRIGHT_VERSIONS_ENV, PLAYWRIGHT_VERSION_ENV, countEstablished, playwrightChildEnv, playwrightEnv, resolveBrowserSet, serverVersionMatch, type ServerEndpoint } from '../core/playwright-managed.js';
 import { installedVersions, linkWorktreeModules, projectPlaywrightVersion, type WorktreeLinkPorts } from './playwright-browsers.js';
 import { PlaywrightServer, type PlaywrightServerPorts } from './playwright-server.js';
 import type { PhpVersionsFs } from './php-versions.js';
@@ -53,8 +53,10 @@ export class PlaywrightHost {
         this.#linkIfWorktree(path);
         const client = projectPlaywrightVersion(path, this.#deps.fs);
         const installed = installedVersions({ toolchainDir: this.#deps.toolchainDir, fs: this.#deps.fs }).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-        // What Genie has, for every workspace (Tynn #846): every version, and the one to use.
-        const base: Record<string, string> = installed.length > 0 ? { [PLAYWRIGHT_VERSIONS_ENV]: installed.join(',') } : {};
+        // What Genie has, for every workspace (Tynn #846): every version, the one to use, and the folder they are in. The folder
+        // comes from THIS read, the one that names the version (and that the playwright tool's status reports), at each start:
+        // never only from process.env, which a host the launcher started never had (beta.67 regression).
+        const base: Record<string, string> = installed.length > 0 ? { [PLAYWRIGHT_VERSIONS_ENV]: installed.join(','), ...playwrightEnv(this.#deps.toolchainDir) } : {};
         if (client === null) return installed.length > 0 ? { ...base, [PLAYWRIGHT_VERSION_ENV]: installed.includes(PLAYWRIGHT_STABLE) ? PLAYWRIGHT_STABLE : installed[0]! } : base;
         const set = resolveBrowserSet(client, installed);
         if (set.kind === 'missing') {
@@ -80,6 +82,15 @@ export class PlaywrightHost {
         else endpoint = running;
         const { env, note } = playwrightChildEnv({ toolchainDir: this.#deps.toolchainDir, optIn: true, clientVersion: client, server: endpoint });
         return { ...base, ...env, ...(note ? { [PLAYWRIGHT_NOTE_ENV]: note } : {}) };
+    }
+
+    /**
+     * Only the browsers folder, for what Genie starts that is not an agent or a terminal (a kept process, a flow step): read
+     * from disk at each start by the same ready rule as `envFor` and the status, so a set that became ready since counts.
+     * Starts no server and installs nothing.
+     */
+    browsersEnv(): Record<string, string> {
+        return installedVersions({ toolchainDir: this.#deps.toolchainDir, fs: this.#deps.fs }).length > 0 ? playwrightEnv(this.#deps.toolchainDir) : {};
     }
 
     #linkIfWorktree(path: string): void {
