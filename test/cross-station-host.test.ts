@@ -40,9 +40,12 @@ let offsetMs = 0;
 const sides: Record<'A' | 'B', Side> = {} as never;
 let mode: CrossStationMode = 'queue';
 const timers: Array<() => void> = [];
-// Real files under the inbox: a settle is time, not ticks.
+// Real files under the inbox: a settle is time, not ticks. Only for a check that nothing happens (no dial, no link).
 const settle = () => new Promise<void>((r) => setTimeout(r, 300));
-const runTimers = async () => { for (const t of timers.splice(0)) t(); await settle(); };
+/** Both hosts with no delivery pass running: what a pass does is awaited, never guessed at with a fixed wait. */
+const quiet = async () => { await Promise.all([sides.A.host.idle(), sides.B.host.idle()]); };
+// The timers due now, then every pass they started (and each pass that one asked for) to its end.
+const runTimers = async () => { for (const t of timers.splice(0)) t(); await quiet(); };
 
 async function side(id: string, other: () => Side): Promise<Side> {
     const dir = await mkdtemp(join(tmpdir(), `genie-xstation-${id.slice(-4)}-`));
