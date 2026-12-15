@@ -17,7 +17,8 @@ import { toPromptCmds, type ProviderCommand } from '../../core/provider-commands
 import { chatLinkTarget, type ChatRefs } from '../../core/chat-markup.js';
 import { ChatProse } from './ChatProse.js';
 import { PERSON_MESSAGE, PERSON_TEXT } from '../prose-contain.js';
-import { atThreadEnd, clampChatDockWidth, readChatDockWidth, writeChatDockWidth } from '../../core/chat-width.js';
+import { atThreadEnd, chatDockDrawnWidth, clampChatDockWidth, readChatDockWidth, writeChatDockWidth } from '../../core/chat-width.js';
+import { useViewportWidth } from '../use-viewport-width.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import type { Fidelity } from '../../core/dashboard-view.js';
 import { CHAT_LIVE_LINES, chatWindowStart } from '../../core/chat-window.js';
@@ -441,7 +442,9 @@ function ChatFlyoutBody({
     const keeper = drafts === 'loading' ? undefined : drafts;
     const storage = widthStorage === undefined ? browserStorage() : widthStorage;
     const [ownDockWidth, setOwnDockWidth] = useState(() => readChatDockWidth(storage));
-    const width = dockWidth ?? ownDockWidth;
+    // Drawn at the width derived from the saved one and the window (Tynn #787); the Shell hands its own derived width down.
+    const viewportWidth = useViewportWidth();
+    const width = dockWidth ?? chatDockDrawnWidth(ownDockWidth, viewportWidth);
     // What a pill may open (core/chat-markup.ts): only the destinations this chat has an opener for.
     const canFile = Boolean(onOpenFile);
     const canAgent = Boolean(onOpenAgent);
@@ -472,11 +475,12 @@ function ChatFlyoutBody({
         const startX = e.clientX;
         const from = width;
         let last = from;
-        const onMove = (ev: PointerEvent) => { last = clampChatDockWidth(from + (startX - ev.clientX), window.innerWidth); setWidth(last); };
+        const onMove = (ev: PointerEvent) => { const next = clampChatDockWidth(from + (startX - ev.clientX), window.innerWidth); if (next === last) return; last = next; setWidth(last); };
         const onUp = () => {
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
-            writeChatDockWidth(storage, last);
+            // A drag that never moved the edge (it was already at the window's limit) leaves the saved width alone (Tynn #787).
+            if (last !== from) writeChatDockWidth(storage, last);
         };
         window.addEventListener('pointermove', onMove);
         window.addEventListener('pointerup', onUp);
@@ -487,6 +491,8 @@ function ChatFlyoutBody({
         if (step === 0) return;
         e.preventDefault();
         const next = clampChatDockWidth(width + step, window.innerWidth);
+        // A press that cannot move the clamped edge is not a new width: the saved one stays (Tynn #787).
+        if (next === width) return;
         setWidth(next);
         writeChatDockWidth(storage, next);
     };

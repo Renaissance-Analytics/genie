@@ -11,7 +11,8 @@ import type { AccountsAction, AccountsActResult } from '../core/account-settings
 import { deviceExpiryAlert } from '../core/device-expiry.js';
 import { PairPrompt } from './components/PairPrompt.js';
 import type { MailSignal } from '../core/mail-signals.js';
-import { readChatDockWidth } from '../core/chat-width.js';
+import { chatDockDrawnWidth, readChatDockWidth } from '../core/chat-width.js';
+import { useViewportWidth } from './use-viewport-width.js';
 import { formatLanes, parseLanes } from '../core/lanes.js';
 import { formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
 import { WorkspaceColorsContext, workspaceColorMap } from './workspace-colors.js';
@@ -641,7 +642,11 @@ export function Shell({
         if (chatThread?.agentId !== agentId && !(parsed.surface === 'agent' && parsed.agentId === agentId)) onNavigate(`genie://agent/${encodeURIComponent(agentId)}`);
     };
     const onInserted = useCallback((seq: number) => setChatInsert((now) => (now?.seq === seq ? null : now)), []);
+    // The SAVED width (the person's), and the width it is DRAWN at: derived from it and the window on every paint and resize,
+    // never written back (Tynn #787: the dock opened at 520 in a 1024 px window and squeezed the view under its 560 px).
     const [chatDockWidth, setChatDockWidth] = useState(() => readChatDockWidth(typeof window === 'undefined' ? null : (() => { try { return window.localStorage; } catch { return null; } })()));
+    const viewportWidth = useViewportWidth();
+    const chatDockDrawn = chatDockDrawnWidth(chatDockWidth, viewportWidth);
 
     /**
      * The approval the FLYOUT may answer — only when this chat is the composer for the agent
@@ -1234,7 +1239,7 @@ export function Shell({
                 ) : null}
 
                 {/* THE CHAT, always: a column of this row, after the page — never over it, never closed. */}
-                <div data-dock-frame="chat" className="flex min-h-0 shrink-0" style={{ width: chatDockWidth }}>
+                <div data-dock-frame="chat" className="flex min-h-0 shrink-0" style={{ width: chatDockDrawn }}>
                     <ErrorBoundary surface="Chat" resetKeys={[chatThread?.agentId ?? null]}>
                     <ChatFlyout
                         // Mid-turn: a message typed now waits out the undo window first (Tynn #745).
@@ -1247,7 +1252,7 @@ export function Shell({
                         insert={chatInsert}
                         onInserted={onInserted}
                         onWindowLines={onChatWindowLines}
-                        dockWidth={chatDockWidth}
+                        dockWidth={chatDockDrawn}
                         onDockWidth={setChatDockWidth}
                         contextUsage={chatThread ? composerMeter(chatSession) : null}
                         approval={readOnly ? null : chatApproval}

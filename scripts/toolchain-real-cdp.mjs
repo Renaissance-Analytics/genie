@@ -256,6 +256,10 @@ const shows = (c) => Boolean(c?.version && /\d/.test(c.version));
 
 async function elevated(name, start, done, names, waitMs = 600_000) {
     const r = { prompted: false, promptText: '', reasked: null, refused: null, done: false };
+    // A refusal already on the card is the LAST action's (Tynn #785: php's, before the system was brought current). The
+    // card keeps it until this action ends, so it is never read as this action's answer.
+    const before = await card(name);
+    const stale = before?.refusal ?? before?.installRefused ?? null;
     if (!(await start())) { r.refused = 'its button was not there to press'; return r; }
     const end = Date.now() + waitMs;
     const firstPromptBy = Date.now() + 120_000;
@@ -283,7 +287,7 @@ async function elevated(name, start, done, names, waitMs = 600_000) {
         if (d) { r.done = true; return r; }
         const c = await card(name);
         const words = c?.refusal ?? c?.installRefused ?? null;
-        if (words && !c?.updating) { r.refused = words; return r; }
+        if (words && words !== stale && !c?.updating) { r.refused = words; return r; }
         if (!r.prompted && Date.now() > firstPromptBy) { r.refused = null; return r; }
         await sleep(700);
     }
@@ -387,9 +391,79 @@ try {
             offers.length === 0 || known ? `docker ${c?.version ?? '?'} (${c?.tone}) offers ${offers.map((b) => b.text).join(', ') || 'no Update'}` : `docker ${c?.version ?? '?'} offers "${offers.map((b) => b.text).join(', ')}" with nothing newer known (tone ${c?.tone})`);
     }
 
-    // 6. PACMAN INSTALLS, each through the in-client prompt: php, composer, git.
     const installedByGenie = [];
-    for (const [tool, pkg] of [['php', 'php'], ['composer', 'composer'], ['git', 'git']]) {
+    // 5b. A SYSTEM BEHIND ITS REPOSITORIES (Tynn #785). The image is older than Arch's repositories: on 2026-12-14 the
+    // repos' php 8.5.13 linked libssl.so.4 while the image had openssl 3.6.5, and php declares no openssl dependency,
+    // so Genie's transaction check passed, pacman installed php, and php could not start (job 1214-083311-fdb1ea).
+    // Genie now refuses an install alone while anything installed is behind, before asking for a password, and offers
+    // "Update system, then install PHP" (the owner's rule: Genie manages every install and upgrade). The row presses it:
+    // the confirm, ONE password prompt, the whole-system upgrade, then the install. An image that is not behind has
+    // nothing to measure here: it is said, not tracked, and PHP installs in step 6 like the others.
+    let phpDone = false;
+    {
+        // What is behind, read as Genie reads it: checkupdates, as the user, into a copy of its own. `[ignored]` is a hold.
+        const behindNow = () => (run('checkupdates', ['--nocolor'], { env: { ...process.env, CHECKUPDATES_DB: join(mkdtempSync(join(tmpdir(), 'tc785-')), 'db') } }).stdout ?? '')
+            .split('\n').filter((l) => /\S+ \S+ -> \S+/.test(l) && !/\[ignored\]/.test(l));
+        // The running kernel's packages are held first, as a person holds one (IgnorePkg, which Genie reads as theirs): a
+        // new kernel removes the running one's modules, and docker's start below loads some. A control of the row's.
+        const kpkg = out('pacman', '-Qqo', `/usr/lib/modules/${out('uname', '-r')}`).split(/\s+/).filter(Boolean).join(' ') || 'linux';
+        sudoP('sed', '-i', `/^\\[options\\]/a IgnorePkg = ${kpkg}`, '/etc/pacman.conf');
+        const behind = behindNow();
+        say(`packages behind the repositories: ${behind.length}${behind.length ? ` (${behind.slice(0, 5).join('; ')}${behind.length > 5 ? '; ...' : ''})` : ''}; held: ${kpkg}`);
+        const click = (sel) => cdp.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b || b.disabled) return false; b.scrollIntoView({ block: 'center' }); b.click(); return true; })()`);
+        const shot = async (name) => {
+            await sleep(800);
+            // The reply is the CDP frame: the image is its result's data.
+            const s = (await cdp.send('Page.captureScreenshot', { format: 'png' }))?.result;
+            if (s?.data) { mkdirSync(OUT, { recursive: true }); writeFileSync(join(OUT, `${name}.png`), Buffer.from(s.data, 'base64')); say(`SHOT ci-out/${name}.png`); }
+        };
+        if (behind.length > 0) {
+            const r = await elevated('php', () => press('php', '^Install( system \\S+)?$'), async () => null, 'php', 90_000);
+            const refusedRight = !r.prompted && /behind Arch/.test(r.refused ?? '') && !pkgVersion('php');
+            track('install-refused-when-behind', refusedRight ? 'PASS' : 'RED', 'pacman',
+                `${behind.length} packages behind; ${r.prompted ? 'a password was asked for' : 'no password asked'}; pacman -Q php ${pkgVersion('php') || 'not installed'}; the card said "${(r.refused ?? '').slice(0, 200)}"`);
+            await cdp.evaluate(`document.querySelector('[data-tool-card="php"]')?.scrollIntoView({ block: 'center' }); true`);
+            await shot('785-1-refused-card');
+
+            // "Update system, then install PHP": the confirm first, then its go-ahead, then Genie's own password prompt.
+            let confirmText = '';
+            const u = await elevated('php', async () => {
+                if (!(await click('[data-tool-card="php"] [data-action="toolchain-system-update"]'))) return false;
+                confirmText = (await until(10_000, () => cdp.evaluate(`document.querySelector('[data-system-update-confirm="php"]')?.textContent ?? null`))) ?? '';
+                // The confirm as it opens (its list collapsed, its buttons in view), then with the list open.
+                await cdp.evaluate(`document.querySelector('[data-system-update-confirm="php"]')?.scrollIntoView({ block: 'center' }); true`);
+                await shot('785-2-confirm');
+                await cdp.evaluate(`document.querySelector('[data-system-update-confirm="php"] details')?.setAttribute('open', ''); true`);
+                await shot('785-2b-confirm-list');
+                await cdp.evaluate(`document.querySelector('[data-system-update-confirm="php"] details')?.removeAttribute('open'); document.querySelector('[data-action="toolchain-system-update-confirm"]')?.scrollIntoView({ block: 'center' }); true`);
+                return click('[data-action="toolchain-system-update-confirm"]');
+            // Done when the card shows the version pacman installed: a card mid-progress shows its elapsed time ("0:06"),
+            // which is digits too (the 2026-12-15 run read it as done while Genie was still checking that php answers).
+            }, async () => { const have = pkgVersion('php'); if (!have) return null; const c = await card('php'); return c?.version && have.startsWith(c.version.split(/[-+]/)[0]) ? c : null; }, 'php', 1_800_000);
+            const confirmed = /Genie updates \d+ packages? on this computer, then installs PHP/.test(confirmText);
+            track('system-update-confirm', confirmed ? 'PASS' : 'RED', 'pacman', confirmed ? `the confirm: "${confirmText.slice(0, 200)}"` : `no confirm, or not in its words: "${confirmText.slice(0, 200)}"`);
+            elevationVerdict('php-elevation', u, 'php');
+            const left = behindNow();
+            // An upgraded package may depend on git, and pacman brings it back: the git install below needs it absent.
+            if (pkgVersion('git')) sudoP('pacman', '-Rdd', '--noconfirm', 'git');
+            const after = await card('php');
+            const have = pkgVersion('php');
+            const runs = answersInSession('php', '--version').status === 0;
+            const steps = await stepsOf('php');
+            await cdp.evaluate(`document.querySelector('[data-tool-card="php"]')?.scrollIntoView({ block: 'center' }); true`);
+            await shot('785-3-installed');
+            const ok = u.done && have && after?.version && have.startsWith(after.version.split(/[-+]/)[0]) && runs && left.length === 0;
+            track('system-update', left.length === 0 && u.done ? 'PASS' : 'RED', 'pacman', `${behind.length} behind before, ${left.length} after${left.length ? ` (${left.slice(0, 3).join('; ')})` : ''}${u.refused ? `; the card said "${u.refused.slice(0, 200)}"` : ''}`);
+            track('php-install', ok ? 'PASS' : u.prompted || u.done ? 'RED' : 'BLOCKED', 'pacman', `the card shows ${after?.version ?? 'no version'} (${after?.tone}); pacman -Q php ${have || 'not installed'}; \`php --version\` ${runs ? 'answers' : 'does not answer'}`);
+            track('php-install-progress', steps.some((s) => /^Updating the system/.test(s)) ? 'PASS' : 'RED', 'pacman', `steps: ${steps.join(' → ') || 'none'}`);
+            if (ok) { installedByGenie.push('php'); phpDone = true; }
+            if (u.prompted || u.done) phpDone = true;
+            await recheck();
+        }
+    }
+
+    // 6. PACMAN INSTALLS, each through the in-client prompt: php (unless 5b installed it), composer, git.
+    for (const [tool, pkg] of [['php', 'php'], ['composer', 'composer'], ['git', 'git']].filter(([tool]) => !(tool === 'php' && phpDone))) {
         const before = await card(tool);
         if (!before) {
             // No card and no install command anywhere: a language whose section offers only Genie's own builds. A person
