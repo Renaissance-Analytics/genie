@@ -80,13 +80,26 @@ it('staging permission requests have a finite queue and excess work is refused b
 async function nativeFixture() {
     const root = await mkdtemp(join(tmpdir(), 'genie-staging-worker-')); cleanups.push(() => rm(root, { recursive: true, force: true })); return root;
 }
-async function acl(path: string) {
-    const encoded = Buffer.from(path, 'utf16le').toString('base64');
-    const body = `$ErrorActionPreference='Stop';$a=Get-Acl -LiteralPath ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encoded}')));@{sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;owner=$a.GetOwner([Security.Principal.SecurityIdentifier]).Value;protected=$a.AreAccessRulesProtected;rules=@($a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|%{@{sid=$_.IdentityReference.Value;inherited=$_.IsInherited;allow=($_.AccessControlType -eq 'Allow');full=($_.FileSystemRights -eq 'FullControl')}})}|ConvertTo-Json -Depth 5 -Compress`;
+/**
+ * THE INDEPENDENT WINDOWS READ (Tynn #792): every path given, read by ONE powershell, and each must be owned by and open
+ * only to the current user. Each spawn is a powershell cold start, which a loaded Windows unit row can stretch past the
+ * read's own 15 s limit; `spawns` counts them. GENIE_TEST_ACL_READ_DELAY_MS slows each spawn, to show that cost.
+ */
+const aclReads = { spawns: 0 };
+async function acl(...paths: string[]) {
+    aclReads.spawns += 1;
+    const delay = Number(process.env['GENIE_TEST_ACL_READ_DELAY_MS'] ?? 0);
+    if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+    const encoded = Buffer.from(JSON.stringify(paths), 'utf16le').toString('base64');
+    const body = `$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$out=@(foreach($p in ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encoded}'))|ConvertFrom-Json)){$a=Get-Acl -LiteralPath $p;@{path=$p;sid=$sid;owner=$a.GetOwner([Security.Principal.SecurityIdentifier]).Value;protected=$a.AreAccessRulesProtected;rules=@($a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|%{@{sid=$_.IdentityReference.Value;inherited=$_.IsInherited;allow=($_.AccessControlType -eq 'Allow');full=($_.FileSystemRights -eq 'FullControl')}})}});ConvertTo-Json -InputObject $out -Depth 5 -Compress`;
     const env = { ...process.env }; for (const key of Object.keys(env)) if (key.toUpperCase() === 'PSMODULEPATH') delete env[key];
     const { stdout } = await promisify(execFile)(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', Buffer.from(body, 'utf16le').toString('base64')], { env, windowsHide: true, timeout: 15_000 });
-    const value = JSON.parse(stdout); expect(value.owner).toBe(value.sid); expect(value.protected).toBe(true);
-    expect(value.rules).toEqual([{ sid: value.sid, inherited: false, allow: true, full: true }]);
+    const values = JSON.parse(stdout) as Array<{ path: string; sid: string; owner: string; protected: boolean; rules: unknown[] }>;
+    expect(values.map((v) => v.path)).toEqual(paths);
+    for (const value of values) {
+        expect(value.owner, value.path).toBe(value.sid); expect(value.protected, value.path).toBe(true);
+        expect(value.rules, value.path).toEqual([{ sid: value.sid, inherited: false, allow: true, full: true }]);
+    }
 }
 
 describe.skipIf(process.platform !== 'win32')('actual off-thread staging ACL helper', () => {
@@ -95,7 +108,10 @@ describe.skipIf(process.platform !== 'win32')('actual off-thread staging ACL hel
         cleanups.unshift(() => client.stop());
         await client.directories([root]);
         await expect(client.file(root), 'a native directory is never accepted as a verified file').rejects.toThrow();
+        const spawns = aclReads.spawns;
         for (let n = 0; n < 3; n++) { const path = join(root, `stage-${n}`), file = await open(path, 'wx+', 0o600); await file.close(); await client.file(path); await acl(path); }
+        // One independent read for the three files (Tynn #792): a powershell cold start per file is what a loaded row outlasts.
+        expect(aclReads.spawns - spawns, 'the three files are read by one powershell').toBe(1);
         expect(client.diagnostics()).toMatchObject({ workerStarts: 1, helperStarts: 1, pending: 0 });
         expect(client.diagnostics().threadId).toBeGreaterThan(0);
         expect(client.diagnostics().helperPid).toBeGreaterThan(0);
