@@ -124,13 +124,15 @@ describe('an agent held on a spent account, switched to another', () => {
         expect(w.drivers[0]!.prompts).toEqual([]);
 
         w.switchTo(B);
+        // The move is over: the old run stopped, the new one started, and what it owed handed over (Tynn #794).
+        await w.host.moved();
 
-        await vi.waitFor(() => expect(w.drivers).toHaveLength(2));
+        expect(w.drivers).toHaveLength(2);
         expect(w.drivers[1]!.account?.id).toBe(B.id);
         expect(w.drivers[0]!.killed).toBe(true);
         // The spent account's process was never sent the message: that is the turn that re-held the agent.
         expect(w.drivers[0]!.prompts).toEqual([]);
-        await vi.waitFor(() => expect(w.drivers[1]!.prompts.map(String).join('\n')).toContain('are you there?'));
+        expect(w.drivers[1]!.prompts.map(String).join('\n')).toContain('are you there?');
     });
 
     it('a reading from a run still in the old account\'s own directory is stamped as that account\'s, and pinned to it', async () => {
