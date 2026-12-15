@@ -394,6 +394,15 @@ const WATCH_MS = Number(process.env.GENIE_ROW_WATCH_MS || 0);
 /** GENIE_ROW_PANEL_OVERLAY=1: the overlay probe (overlayMake, overlayRaise). */
 const OVERLAY = process.env.GENIE_ROW_PANEL_OVERLAY === '1';
 /** When the launcher last said this window (`the tray panel`, `the launch pad`) was shown: its own ui log, epoch ms; 0 when it did not say. */
+/** The launcher's tick-probe lines for `name` logged from `from` to `to` (ms): the model changes the watch saw drawn. */
+function ticksBetween(name, from, to) {
+    try {
+        return readFileSync(join(data, 'logs', 'genie-launcher-ui.log'), 'utf8').split('\n')
+            .map((l) => /^(\d{13}) genie: (.+?): tick probe \d+: (.*)$/.exec(l))
+            .filter((m) => m && m[2] === name && Number(m[1]) >= from && Number(m[1]) <= to)
+            .map((m) => m[3]);
+    } catch { return []; }
+}
 function shownAt(name) {
     try { const t = readFileSync(join(data, 'logs', 'genie-launcher-ui.log'), 'utf8').split('\n').filter((l) => l.includes(`${name} is shown`)).pop(); const ms = /^(\d{13})/.exec(t ?? ''); return ms ? Number(ms[1]) : 0; } catch { return 0; }
 }
@@ -428,6 +437,12 @@ function watchWindow(label, name, seen, judge) {
     console.log(`  ${label}: ${name} watched ${secs} s, ${frames} frames (window ${seen.at} ${seen.size}), each change: ${out.join('; ')}${shown ? '' : ' (the launcher\'s log gave no time it was shown)'}`);
     const tag = `${label.replace(/\s+/g, '-')}-${name.replace(/^the /, '').replace(/\s+/g, '-')}`;
     if (worst && worst.e.off > 0) { try { writeFileSync(join(run.out, `${tag}-worst-${OS}.png`), pngOf(worst.img)); } catch { /* the check still says it */ } }
+    // The positive control (GENIE_ROW_WATCH_MS: the row, its launcher given GENIE_LAUNCHER_TICK_PROBE): the model changed,
+    // and was drawn, at least 3 times while it was watched; else "whole on every frame" proves nothing.
+    if (WATCH_MS > 0) {
+        const ticks = ticksBetween(name, t0, Date.now());
+        check(ticks.length >= 3, `${label}: ${name}'s model changed while it was watched (${ticks.length} ticks)`, ticks.length ? ticks.join(', ') : 'no tick-probe line in the launcher\'s log: was it started with GENIE_LAUNCHER_TICK_PROBE=1?');
+    }
     check(frames > 1 && bad === 0, `${label}: ${name} stayed whole on every frame (${frames} frames over ${secs} s)`, bad ? `${bad} frame(s) over 3%; the worst ${worst?.e.off} of ${worst?.e.n} at ${worst?.at}, e.g. ${worst?.e.first} (${tag}-worst-${OS}.png)` : `the worst ${worst?.e.off ?? 0} of ${worst?.e.n ?? 0}`);
 }
 /** The launch pad's pixels (Linux), as the panel's: watched and judged on every frame, its last frame kept. */

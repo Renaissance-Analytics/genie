@@ -1241,7 +1241,8 @@ fn keep_current(surface: Surface, ctx: std::sync::Arc<crate::control::Context>, 
             let mut model = surface.model(&ctx);
             if probe {
                 tick += 1;
-                tick_probe(surface, &mut model, tick);
+                let said = tick_probe(surface, &mut model, tick);
+                ui_say!("genie: {}: tick probe {tick}: {}", surface.name(), said);
             }
             let _ = proxy.send_event(Resident::View(surface, model));
         }
@@ -1250,8 +1251,9 @@ fn keep_current(surface: Surface, ctx: std::sync::Arc<crate::control::Context>, 
 
 /// GENIE_LAUNCHER_TICK_PROBE=1, a VM row's probe only (Tynn #788): each tick's model changes as a real one does, its
 /// agents count (2 to 9, the same length of words), so the row watches the windows draw a changed model every 2 s. A
-/// person's launcher never has it.
-fn tick_probe(surface: Surface, model: &mut Value, tick: u64) {
+/// person's launcher never has it. Each tick is logged ("<window>: tick probe <n>: <its words>"), so the row can count the
+/// changes it watched (its positive control: a watch whose window never redrew proves nothing).
+fn tick_probe(surface: Surface, model: &mut Value, tick: u64) -> String {
     let agents = tick % 8 + 2;
     match surface {
         Surface::Panel => {
@@ -1268,6 +1270,7 @@ fn tick_probe(surface: Surface, model: &mut Value, tick: u64) {
             }
         }
     }
+    format!("{agents} agents")
 }
 
 /// A click on one of the windows' items or buttons, acted on off the window's thread.
