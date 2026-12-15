@@ -116,12 +116,15 @@ describe('acting', () => {
 
     it('a refused verb (422 slice.refusal) comes back in Tynn\'s words', async () => {
         const { p } = ports([{ status: 422, body: REFUSAL }]);
-        expect(await runTynnBoardAction(p, 'ws1', { action: 'slice.run', ids: { sliceId: 's1' } })).toEqual({ ok: false, state: 'transition-refused', reason: 'genie is at its WIP limit (3 of 3).' });
+        expect(await runTynnBoardAction(p, 'ws1', { action: 'slice.run', ids: { sliceId: 's1' } })).toEqual({
+            ok: false, state: 'transition-refused', reason: 'genie is at its WIP limit (3 of 3).',
+            code: 'wip_limit', rule: { scope: 'repo', key: 'wip.limit' }, missing: [], fix: { who: 'maintainer' },
+        });
     });
 
-    it('an action the board does not offer — an old story/version one, a GC-2 gap, a drop — is refused here and never sent', async () => {
+    it('an action the board does not offer — an old story/version one, a contract gap, a drop — is refused here and never sent', async () => {
         const { p, calls } = ports();
-        for (const action of ['story.start', 'version.release', 'slice.accept', 'slice.reject', 'slice.move', 'board.pull']) {
+        for (const action of ['story.start', 'version.release', 'slice.delete', 'board.pull']) {
             expect(await runTynnBoardAction(p, 'ws1', { action, ids: { sliceId: 's1' }, body: { status: 'done', order: 0 } }), action).toMatchObject({ ok: false, state: 'error' });
         }
         expect(await runTynnBoardAction(p, 'ws1', { action: 'slice.detail', ids: { sliceId: 's1' } })).toMatchObject({ ok: false });

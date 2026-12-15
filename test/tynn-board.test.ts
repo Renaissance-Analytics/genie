@@ -178,9 +178,11 @@ describe('the requests', () => {
 });
 
 describe('the bodies', () => {
-    it('propose: a title, a description and the release the board is narrowed to; nothing else, never a state', () => {
+    it('propose: a title, a description and a release (the one named, else the board\'s); nothing else, never a state', () => {
         expect(proposeBody({ title: '  Pull  ', description: ' d ', state: 'running' }, { release: 'r1' })).toEqual({ title: 'Pull', description: 'd', release_id: 'r1' });
-        expect(proposeBody({ title: 'Pull' }, {})).toEqual({ title: 'Pull' });
+        // PM GC-2: SliceDoor::propose requires all three, so a propose missing one is never sent (it was a 422).
+        expect(proposeBody({ title: 'Pull' }, {})).toBeNull();
+        expect(proposeBody({ title: 'Pull', description: 'd' }, {})).toBeNull();
         expect(proposeBody({ title: '  ' }, {})).toBeNull();
         expect(proposeBody(null, {})).toBeNull();
     });
