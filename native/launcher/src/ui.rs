@@ -443,7 +443,7 @@ const PANEL_TOGGLE: std::time::Duration = std::time::Duration::from_millis(400);
 fn surface_window(target: &tao::event_loop::EventLoopWindowTarget<Resident>, context: &mut WebContext, proxy: &EventLoopProxy<Resident>, surface: Surface, html: String) -> Result<(tao::window::Window, wry::WebView), String> {
     // Hidden until its page has loaded on Windows (WebView2 paints white first). On Linux made visible: a GTK window made
     // hidden comes up at its webview's natural size, not its own (630 wide whatever was asked: run 1128-091020-80a227),
-    // as the Updates window, made visible, never did; the panel is transparent until its page draws, and is placed at once.
+    // as the Updates window, made visible, never did; the panel is its own colour until its page draws, and is placed at once.
     let start_visible = cfg!(unix);
     // On Linux resizable with its minimum and maximum its own size: GTK sizes a non-resizable window to its webview's
     // natural size (630 wide whatever was asked, runs 1128-091020-80a227 and 1128-093247-055d6a), while a fixed minimum and
@@ -455,9 +455,13 @@ fn surface_window(target: &tao::event_loop::EventLoopWindowTarget<Resident>, con
         builder = builder.with_min_inner_size(size).with_max_inner_size(size);
     }
     builder = match surface {
-        // The panel: frameless, over everything, out of the taskbar, its corners the page's own (transparent around them).
-        // On Windows opaque, its corners rounded by DWM (a transparent WebView2 window never came up: run 1128-092400-b8b47e).
-        Surface::Panel => builder.with_title("Genie tray").with_inner_size(LogicalSize::new(300.0, 470.0)).with_always_on_top(true).with_transparent(cfg!(unix)),
+        // The panel: frameless, over everything, out of the taskbar, and OPAQUE on every OS, its corners rounded by the
+        // desktop (DWM on Windows, Hyprland's rounding on Linux: `fit`). Never transparent: a transparent WebView2 window
+        // never came up (run 1128-092400-b8b47e), and a transparent WebKitGTK window under Hyprland, redrawn once it had
+        // been up ~4 s, was shown with only the region it redrew and everything else see-through (Tynn #788: Azure
+        // 1215-105928-682e82; 1215-120356-c69116 with only its page made opaque: still cut; with the window opaque: whole on
+        // every frame for 12 s while its model changed every tick).
+        Surface::Panel => builder.with_title("Genie tray").with_inner_size(LogicalSize::new(300.0, 470.0)).with_always_on_top(true),
         Surface::Pad => builder.with_title("Genie").with_inner_size(LogicalSize::new(520.0, 640.0)),
     };
     if surface == Surface::Panel {
@@ -493,7 +497,7 @@ fn surface_window(target: &tao::event_loop::EventLoopWindowTarget<Resident>, con
     let mut wb = WebViewBuilder::new_with_web_context(context).with_html(html).with_ipc_handler(move |req: wry::http::Request<String>| {
         let _ = ipc.send_event(Resident::Ipc(id, req.body().clone()));
     });
-    wb = if surface == Surface::Panel && cfg!(unix) { wb.with_transparent(true) } else if surface == Surface::Panel { wb.with_background_color(PANEL_BACKDROP) } else { wb.with_background_color(CARD_BACKDROP) };
+    wb = if surface == Surface::Panel { wb.with_background_color(PANEL_BACKDROP) } else { wb.with_background_color(CARD_BACKDROP) };
     #[cfg(windows)]
     let webview = wb.build(&window).map_err(|e| format!("{}'s webview (WebView2) could not start: {e}", surface.name()))?;
     #[cfg(unix)]
@@ -1118,14 +1122,13 @@ fn page_with_model(html: &str, model: &Value) -> String {
     html.replace("/*GENIE_CSS*/", &css).replace("/*GENIE_MODEL*/null", &model.to_string().replace('<', "\\u003c"))
 }
 
-/// The tray panel's page (`panel::panel`'s model), the mockup's tray screen. On Windows the window is the panel itself
-/// (`framed`: opaque, its corners Windows' own).
+/// The tray panel's page (`panel::panel`'s model), the mockup's tray screen. On every OS the window is the panel itself
+/// (its page `framed`: opaque, its corners the desktop's own; Tynn #788).
 pub fn panel_html(model: &Value) -> String {
-    let page = page_with_model(include_str!("../ui/panel.html"), model);
-    if cfg!(windows) { page.replacen("<body class=\"only\">", "<body class=\"only framed\">", 1) } else { page }
+    page_with_model(include_str!("../ui/panel.html"), model)
 }
 
-/// The panel's own colour (theme-c's --menu over its night), behind its page on Windows.
+/// The panel's own colour (theme-c's --menu over its night), behind its page on every OS (Tynn #788).
 const PANEL_BACKDROP: (u8, u8, u8, u8) = (0x10, 0x0c, 0x28, 0xff);
 
 /// The launch pad's page (`panel::pad`'s model), the mockup's screen 0.
@@ -1485,7 +1488,8 @@ mod hypr {
         }
         said.push(if held { "held".to_string() } else { "did not hold".to_string() });
         if bare {
-            for (legacy, prop, value) in [("bordersize", "border_size", "0"), ("noshadow", "no_shadow", "1")] {
+            // Rounded as the mockup's panel (base.css .menu, 14px): the window is opaque (Tynn #788), its corners Hyprland's.
+            for (legacy, prop, value) in [("bordersize", "border_size", "0"), ("noshadow", "no_shadow", "1"), ("rounding", "rounding", "14")] {
                 said.push(format!("{prop} {}", dispatch(&format!("setprop {sel} {legacy} {value}"), &format!("hl.dsp.window.set_prop({{ prop = \"{prop}\", value = \"{value}\", window = \"{sel}\" }})"))));
             }
         }
