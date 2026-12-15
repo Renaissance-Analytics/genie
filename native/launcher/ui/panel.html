@@ -104,8 +104,15 @@ body.framed{background:#100c28!important}
     say({ kind: 'shown', w: Math.ceil(m.width), h: Math.ceil(m.height), text: text, items: items, clipped: clipped });
   }
 
+  // The model the panel shows now. The launcher sends its model every 2 s (src/ui.rs keep_current); one that is the same
+  // as the drawn one changes nothing. Emptying and rebuilding the items for it made WebKitGTK draw the panel cut on
+  // Hyprland (Tynn #788: from ~4 s after it opened, its top, right and bottom edges showed the window behind).
+  var drawn = null;
   window.render = function (p) {
     if (!p) return;
+    var key = JSON.stringify(p);
+    if (key === drawn) return;
+    drawn = key;
     $('head-title').textContent = p.head.title;
     $('head-line').textContent = p.head.line;
     $('head-pill').className = 'pill ' + (p.head.state === 'running' ? 'ok' : 'off');
