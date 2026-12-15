@@ -9,6 +9,7 @@ import type { SitePin } from './php-versions.js';
 import { vcRuntimeOutcomeText } from '../core/php-versions.js';
 import { shouldCheckUpdates } from './toolchain-prober.js';
 import type { InstallOutcome } from './toolchain-ops.js';
+import type { SystemUpdateOffer } from '../core/pacman.js';
 
 /** Existing owners used to restart affected work, without constructing a second supervisor. */
 export type ToolchainFeatureServices = Pick<HostingFeatureServices, 'sites' | 'supervisor'>;
@@ -124,9 +125,9 @@ export function clearRefusal(next: FeatureState, tool: string, version?: string)
  * Say a refused or failed toolchain action ON ITS ROW, verbatim. It used to be thrown, which the renderer could put
  * nowhere but its console: the person clicked Update and nothing happened, with no word of who was busy.
  */
-export function refuse(next: FeatureState, tool: string, reason: string, version?: string, retry?: string): void {
+export function refuse(next: FeatureState, tool: string, reason: string, version?: string, retry?: string, systemUpdate?: SystemUpdateOffer): void {
     clearRefusal(next, tool, version);
-    next.toolchainRefusals = [...(next.toolchainRefusals ?? []), { tool, reason, ...(version !== undefined ? { version } : {}), ...(retry !== undefined ? { retry } : {}) }];
+    next.toolchainRefusals = [...(next.toolchainRefusals ?? []), { tool, reason, ...(version !== undefined ? { version } : {}), ...(retry !== undefined ? { retry } : {}), ...(systemUpdate !== undefined ? { systemUpdate } : {}) }];
 }
 
 const LABELS: Readonly<Record<string, string>> = { php: 'PHP', node: 'Node', python: 'Python', go: 'Go', 'claude-code': 'Claude Code', codex: 'Codex' };
@@ -336,7 +337,10 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             let drained: { restarted: readonly string[]; notRestarted: readonly { name: string; reason: string }[] } | null = null;
             try {
                 row('Starting');
-                const runUpdate = () => tc.update(action.tool, action.version, (step) => { if (step) row(step); });
+                // Tynn #785: "Update system, then update" carries the person's go-ahead to update the whole system first.
+                const runUpdate = () => (action.systemUpdate === true
+                    ? tc.update(action.tool, action.version, (step) => { if (step) row(step); }, undefined, { systemUpdate: true })
+                    : tc.update(action.tool, action.version, (step) => { if (step) row(step); }));
                 if (drain) {
                     const result = await drain(CLI_PROVIDER[action.tool] ?? action.tool, LABELS[action.tool] ?? action.tool, row, runUpdate);
                     if (result.kind === 'refused') {
@@ -355,7 +359,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 tc.updating?.(null);
             }
             if (outcome.kind === 'refused') {
-                refuse(next, action.tool, outcome.reason);
+                refuse(next, action.tool, outcome.reason, undefined, undefined, 'systemUpdate' in outcome ? outcome.systemUpdate : undefined);
                 break;
             }
             next.toolchainResult = describeUpdate(action.tool, outcome);
@@ -417,9 +421,10 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 refuse(next, action.tool, 'no installer is wired into this Genie; nothing was installed');
                 break;
             }
-            const outcome = await tc.install(action.tool, true);
+            // Tynn #785: "Update system, then install" carries the person's go-ahead to update the whole system first.
+            const outcome = action.systemUpdate === true ? await tc.install(action.tool, true, undefined, { systemUpdate: true }) : await tc.install(action.tool, true);
             if (outcome.kind === 'refused') {
-                refuse(next, action.tool, outcome.reason);
+                refuse(next, action.tool, outcome.reason, undefined, undefined, outcome.systemUpdate);
                 break;
             }
             next.toolchainResult = describeInstall(action.tool, outcome);

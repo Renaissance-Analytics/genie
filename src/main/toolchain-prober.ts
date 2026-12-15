@@ -1,5 +1,6 @@
-import { pacmanPreflight, type PacmanSync } from './pacman.js';
-import { HOST_TOOLS, pacmanInstalls, parseVersionOutput, planUpdate, platformArgv, repairOutcome, toolStatus, type PackageManager, type Platform, type RepairOutcome, type ToolStatus } from '../core/toolchain.js';
+import { pacmanCheck, type PacmanPending, type PacmanSync } from './pacman.js';
+import { kernelRestartNote, systemUpdateItem, type SystemUpdateOffer } from '../core/pacman.js';
+import { HOST_TOOLS, pacmanInstalls, pacmanSystemUpdateSteps, parseVersionOutput, planUpdate, platformArgv, repairOutcome, toolStatus, type PackageManager, type Platform, type RepairOutcome, type ToolStatus } from '../core/toolchain.js';
 import { LANGUAGE_LABEL, genieUpdates, installableVersions, updateChoices, type LanguageTool } from '../core/toolchain-update.js';
 import { latestFromBrewOutdated, latestFromNodeIndex, latestFromNpmOutdated, latestFromWingetUpgrade, phpLatestFromReleases } from '../core/toolchain-indexes.js';
 import type { Elevate } from '../core/elevation.js';
@@ -139,24 +140,44 @@ export async function runUpdate(
     languages?: LanguageUpdatePorts,
     /** Tynn #973: the host's elevation, bound to the client that clicked; absent = an elevated plan is refused with why. */
     elevate?: Elevate,
-): Promise<RepairOutcome | { kind: 'refused'; reason: string }> {
+    /**
+     * Tynn #785: `systemUpdate`, the person's go-ahead to update the whole system first (pacman, a system behind its
+     * repositories); `progress`, the row's step while it runs.
+     */
+    options: { readonly systemUpdate?: boolean; readonly progress?: ((step: string | null) => void) | undefined } = {},
+): Promise<RepairOutcome | { kind: 'refused'; reason: string; systemUpdate?: SystemUpdateOffer }> {
     if (languages && genieUpdates(tool, where.platform)) return updateLanguage(tool, where.platform, run, wanted, languages);
     const plan = planUpdate({ tool, platform: where.platform, packageManager: where.packageManager });
     if ('refused' in plan) return { kind: 'refused', reason: plan.refused };
     if ('elevated' in plan && !elevate) return { kind: 'refused', reason: `updating ${tool} needs the administrator password, and no Genie window is connected to ask for it; nothing was updated` };
     const def = HOST_TOOLS.find((t) => t.name === tool)!;
     // pacman (Tynn #968): the sync rule's check, against Genie's fresh copy of the repositories, before anyone is asked.
+    // Tynn #785: a system behind its repositories is refused WITH the offer to update it first (no dead end); with the
+    // person's go-ahead the whole-system upgrade runs first, then this update, under one prompt.
+    let behind: readonly PacmanPending[] = [];
     if ('elevated' in plan && plan.manager === 'pacman') {
         if (!where.pacman) return { kind: 'refused', reason: `Genie has no copy of Arch's package databases to check updating ${tool} against; nothing was updated` };
-        const refused = await pacmanPreflight(where.pacman, tool, pacmanInstalls(plan.steps), 'update');
-        if (refused !== null) return { kind: 'refused', reason: refused };
+        const checked = await pacmanCheck(where.pacman, tool, pacmanInstalls(plan.steps), 'update', options.systemUpdate === true);
+        if ('refused' in checked) return { kind: 'refused', reason: checked.refused, ...(checked.offer ? { systemUpdate: checked.offer } : {}) };
+        behind = checked.behind;
     }
     const before = await probeInstalled(def, run, where.platform);
     if ('elevated' in plan) {
-        const r = await elevate!({ title: `Update ${tool}`, items: plan.items, steps: plan.steps });
+        const whole = behind.length > 0 ? pacmanSystemUpdateSteps(pacmanInstalls(plan.steps)) : null;
+        if (whole && 'refused' in whole) return { kind: 'refused', reason: whole.refused };
+        if (whole) options.progress?.(`Updating the system (${behind.length} package${behind.length === 1 ? '' : 's'}), then updating ${tool} — Genie will ask for your password`);
+        // The plan's own steps, its bare sync replaced by the whole-system upgrade.
+        const batch = whole
+            ? { title: `Update the system, then update ${tool}`, items: [systemUpdateItem(behind), ...plan.items], steps: [whole.steps[0]!, ...plan.steps.filter((st) => !(st.command === 'pacman' && st.args.length === 1 && st.args[0] === '-Sy'))] }
+            : { title: `Update ${tool}`, items: plan.items, steps: plan.steps };
+        const r = await elevate!(batch);
         if (r.kind === 'refused') return { kind: 'refused', reason: r.reason };
+        // The upgrade failed: the runner stopped there, so the update never ran. pacman's own words.
+        if (whole && r.failedStep === 0) return { kind: 'refused', reason: `the system update (pacman -Syu) exited ${r.exitCode}${lastLine(r.output)}, so ${tool} was not updated` };
         const after = await probeInstalled(def, run, where.platform);
-        return repairOutcome({ tool, wanted, before, after, exitCode: r.exitCode });
+        const outcome = repairOutcome({ tool, wanted, before, after, exitCode: r.exitCode });
+        const restart = kernelRestartNote(behind);
+        return restart && outcome.kind === 'repaired' ? { ...outcome, note: 'note' in outcome && outcome.note ? `${outcome.note}; ${restart}` : restart } : outcome;
     }
     // A vendor installer is one argv of constants (its pipe is its shell's); every other plan is a plain command line.
     const [binary, args] = plan.argv ? [plan.argv[0]!, [...plan.argv.slice(1)]] : argv(plan.command, where.platform);
@@ -172,6 +193,12 @@ export async function runUpdate(
 }
 
 const sentence = (text: string): string => text.replace(/[. ]+$/, '');
+
+/** A command's last line of output, quoted, for a reason; nothing when it printed nothing. */
+const lastLine = (text: string): string => {
+    const line = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop();
+    return line ? ` (“${line.slice(0, 200)}”)` : '';
+};
 
 async function updateLanguage(tool: LanguageTool, platform: Platform, run: CommandRunner, wanted: string | null, ports: LanguageUpdatePorts): Promise<RepairOutcome | { kind: 'refused'; reason: string }> {
     const label = LANGUAGE_LABEL[tool];
