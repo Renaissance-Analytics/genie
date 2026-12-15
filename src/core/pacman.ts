@@ -70,10 +70,14 @@ export function behindRepositories(pending: ReadonlyArray<{ readonly name: strin
     return pending.filter((p) => !own.includes(p.name)).map((p) => `${p.name} ${p.from} → ${p.to}`);
 }
 
-/** What "Update system, then install" would update (Tynn #785): `name old → new` each, and the kernels among them. */
+/**
+ * What "Update system, then install/update" would update (Tynn #785): `name old → new` each, the kernels among them,
+ * and what follows the system update (the install, or the update, the person asked for).
+ */
 export interface SystemUpdateOffer {
     readonly packages: readonly string[];
     readonly kernel: readonly string[];
+    readonly verb: 'install' | 'update';
 }
 
 /**
@@ -84,8 +88,28 @@ export function kernelPackages(pending: ReadonlyArray<{ readonly name: string }>
     return pending.map((p) => p.name).filter((n) => /^linux(-[a-z0-9]+)?$/.test(n) && !/^linux-(firmware|api|docs|headers|tools)$/.test(n));
 }
 
-export function systemUpdateOffer(pending: ReadonlyArray<{ readonly name: string; readonly from: string; readonly to: string }>): SystemUpdateOffer {
-    return { packages: pending.map((p) => `${p.name} ${p.from} → ${p.to}`), kernel: kernelPackages(pending) };
+export function systemUpdateOffer(pending: ReadonlyArray<{ readonly name: string; readonly from: string; readonly to: string }>, verb: 'install' | 'update'): SystemUpdateOffer {
+    return { packages: pending.map((p) => `${p.name} ${p.from} → ${p.to}`), kernel: kernelPackages(pending), verb };
+}
+
+/** The prompt's first item for a whole-system update: how many packages, and whether the kernel is among them. */
+export function systemUpdateItem(pending: ReadonlyArray<{ readonly name: string }>): string {
+    const n = pending.length;
+    return `update ${n} system package${n === 1 ? '' : 's'}${kernelPackages(pending).length > 0 ? ', the kernel among them' : ''}`;
+}
+
+/** What the result says when a kernel was updated: only a restart loads it. `null` when none was. */
+export function kernelRestartNote(pending: ReadonlyArray<{ readonly name: string }>): string | null {
+    const k = kernelPackages(pending);
+    return k.length > 0 ? `the kernel was updated (${k.join(', ')}): restart the computer to load it` : null;
+}
+
+/**
+ * Why an install or update alone is not run on a system behind its repositories, in plain words (Tynn #785: a normal
+ * state, said as a notice, not an error). The card says it in its own words from the offer; this is what an agent reads.
+ */
+export function behindWords(count: number, verb: 'install' | 'update', tool: string): string {
+    return `Your system is ${count} package${count === 1 ? '' : 's'} behind Arch; ${verb === 'install' ? 'installing' : 'updating'} ${tool} on its own could leave it unable to start`;
 }
 
 /**

@@ -337,7 +337,10 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             let drained: { restarted: readonly string[]; notRestarted: readonly { name: string; reason: string }[] } | null = null;
             try {
                 row('Starting');
-                const runUpdate = () => tc.update(action.tool, action.version, (step) => { if (step) row(step); });
+                // Tynn #785: "Update system, then update" carries the person's go-ahead to update the whole system first.
+                const runUpdate = () => (action.systemUpdate === true
+                    ? tc.update(action.tool, action.version, (step) => { if (step) row(step); }, undefined, { systemUpdate: true })
+                    : tc.update(action.tool, action.version, (step) => { if (step) row(step); }));
                 if (drain) {
                     const result = await drain(CLI_PROVIDER[action.tool] ?? action.tool, LABELS[action.tool] ?? action.tool, row, runUpdate);
                     if (result.kind === 'refused') {
@@ -356,7 +359,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 tc.updating?.(null);
             }
             if (outcome.kind === 'refused') {
-                refuse(next, action.tool, outcome.reason);
+                refuse(next, action.tool, outcome.reason, undefined, undefined, 'systemUpdate' in outcome ? outcome.systemUpdate : undefined);
                 break;
             }
             next.toolchainResult = describeUpdate(action.tool, outcome);

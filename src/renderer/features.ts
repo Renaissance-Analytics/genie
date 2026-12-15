@@ -555,7 +555,8 @@ export type FeatureAction =
      * REFUSAL is never confirmable. `version` (genie#1306): the version the button names — a language's patch or another
      * line; absent = the tool's own update. `restart`: restart what ran on the old version afterwards (the default), or not.
      */
-    | { kind: 'toolchain.update'; tool: string; version?: string; confirmed?: boolean; restart?: boolean }
+    /** `systemUpdate` (Tynn #785): the person confirmed updating the whole system first. */
+    | { kind: 'toolchain.update'; tool: string; version?: string; confirmed?: boolean; restart?: boolean; systemUpdate?: boolean }
     /** Install a missing tool (or the Windows VC++ runtime). `consent` is the person's click on the command shown. */
     /** `systemUpdate` (Tynn #785): the person confirmed updating the whole system first. */
     | { kind: 'toolchain.install'; tool: string; consent: boolean; systemUpdate?: boolean }

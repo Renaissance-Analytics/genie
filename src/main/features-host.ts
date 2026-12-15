@@ -256,7 +256,7 @@ export class HostFeatures {
             ...(keyring ? { keyring: { ...keyring, fix: () => keyring.fix(elevate), ...(keyring.press ? { press: () => keyring.press!(elevate) } : {}) } } : {}),
             ...(tc ? { toolchain: { ...tc,
             ...(tc.install ? { install: (tool: string, consent: boolean, _elevate?: unknown, options?: InstallOptions) => (options ? tc.install!(tool, consent, elevate, options) : tc.install!(tool, consent, elevate)) } : {}),
-            update: (tool: string, version?: string, progress?: (step: string | null) => void) => tc.update(tool, version, progress, elevate),
+            update: (tool: string, version?: string, progress?: (step: string | null) => void, _elevate?: unknown, options?: { readonly systemUpdate?: boolean }) => (options ? tc.update(tool, version, progress, elevate, options) : tc.update(tool, version, progress, elevate)),
             // Tynn #970: Docker's Start asks THIS connection too.
             ...(tc.startDocker ? { startDocker: () => tc.startDocker!(elevate) } : {}),
             login: async provider => {

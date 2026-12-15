@@ -29,7 +29,7 @@ import { readBrowserManifest } from './playwright-browsers.js';
 import { probeInstalled, type CommandRunner } from './toolchain-prober.js';
 import type { Elevate } from '../core/elevation.js';
 import { pacmanCheck, pacmanDbPath, pacmanSync, type PacmanPending, type PacmanSync } from './pacman.js';
-import { kernelPackages, type SystemUpdateOffer } from '../core/pacman.js';
+import { kernelRestartNote, systemUpdateItem, type SystemUpdateOffer } from '../core/pacman.js';
 import type { DockerAccount } from '../core/docker-engine.js';
 
 /**
@@ -187,7 +187,6 @@ export async function installTool(tool: string, consent: boolean, ports: Toolcha
     }
     const whole = behind.length > 0 ? pacmanSystemUpdateSteps(pkgs) : null;
     if (whole && 'refused' in whole) { ports.progress?.(null); return { kind: 'refused', reason: whole.refused }; }
-    const kernel = kernelPackages(behind);
     try {
         if (whole) {
             ports.progress?.(`Updating the system (${behind.length} package${behind.length === 1 ? '' : 's'}), then installing ${tool}: pacman -Syu, then pacman -S --needed --noconfirm ${pkgs.join(' ')} (as administrator) — Genie will ask for your password`);
@@ -200,7 +199,7 @@ export async function installTool(tool: string, consent: boolean, ports: Toolcha
             // ONE prompt in the client that clicked, naming the package; the host runs the steps with it (Tynn #973).
             const batch = whole
                 // The plan's own steps, its bare sync replaced by the whole-system upgrade: Docker keeps its service and group steps.
-                ? { title: `Update the system, then install ${tool}`, items: [`update ${behind.length} system package${behind.length === 1 ? '' : 's'}${kernel.length > 0 ? ', the kernel among them' : ''}`, ...plan.items], steps: [whole.steps[0]!, ...plan.steps.filter((st) => !(st.command === 'pacman' && st.args.length === 1 && st.args[0] === '-Sy'))] }
+                ? { title: `Update the system, then install ${tool}`, items: [systemUpdateItem(behind), ...plan.items], steps: [whole.steps[0]!, ...plan.steps.filter((st) => !(st.command === 'pacman' && st.args.length === 1 && st.args[0] === '-Sy'))] }
                 : { title: `Install ${tool}`, items: plan.items, steps: plan.steps };
             const r = await ports.elevate!(batch);
             if (r.kind === 'refused') return { kind: 'refused', reason: r.reason };
@@ -225,7 +224,7 @@ export async function installTool(tool: string, consent: boolean, ports: Toolcha
         const after = await measure();
         if (after === null) return { kind: 'not-installed', reason: `${plan.label} exited ${exitCode}${tail(output)}, and ${tool} still does not answer; nothing Genie can find was installed` };
         const version = def ? after : null;
-        const restart = kernel.length > 0 ? `the kernel was updated (${kernel.join(', ')}): restart the computer to load it` : null;
+        const restart = kernelRestartNote(behind);
         if (exitCode !== 0) return { kind: 'installed', version, note: `the command exited ${exitCode}, but ${tool} now answers${restart ? `; ${restart}` : ''}` };
         return restart ? { kind: 'installed', version, note: restart } : { kind: 'installed', version };
     } finally {

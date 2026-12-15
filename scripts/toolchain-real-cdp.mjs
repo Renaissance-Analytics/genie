@@ -419,7 +419,7 @@ try {
         };
         if (behind.length > 0) {
             const r = await elevated('php', () => press('php', '^Install( system \\S+)?$'), async () => null, 'php', 90_000);
-            const refusedRight = !r.prompted && /behind Arch's repositories/.test(r.refused ?? '') && !pkgVersion('php');
+            const refusedRight = !r.prompted && /behind Arch/.test(r.refused ?? '') && !pkgVersion('php');
             track('install-refused-when-behind', refusedRight ? 'PASS' : 'RED', 'pacman',
                 `${behind.length} packages behind; ${r.prompted ? 'a password was asked for' : 'no password asked'}; pacman -Q php ${pkgVersion('php') || 'not installed'}; the card said "${(r.refused ?? '').slice(0, 200)}"`);
             await cdp.evaluate(`document.querySelector('[data-tool-card="php"]')?.scrollIntoView({ block: 'center' }); true`);
@@ -430,8 +430,12 @@ try {
             const u = await elevated('php', async () => {
                 if (!(await click('[data-tool-card="php"] [data-action="toolchain-system-update"]'))) return false;
                 confirmText = (await until(10_000, () => cdp.evaluate(`document.querySelector('[data-system-update-confirm="php"]')?.textContent ?? null`))) ?? '';
-                await cdp.evaluate(`document.querySelector('[data-system-update-confirm="php"] details')?.setAttribute('open', ''); true`);
+                // The confirm as it opens (its list collapsed, its buttons in view), then with the list open.
+                await cdp.evaluate(`document.querySelector('[data-system-update-confirm="php"]')?.scrollIntoView({ block: 'center' }); true`);
                 await shot('785-2-confirm');
+                await cdp.evaluate(`document.querySelector('[data-system-update-confirm="php"] details')?.setAttribute('open', ''); true`);
+                await shot('785-2b-confirm-list');
+                await cdp.evaluate(`document.querySelector('[data-system-update-confirm="php"] details')?.removeAttribute('open'); document.querySelector('[data-action="toolchain-system-update-confirm"]')?.scrollIntoView({ block: 'center' }); true`);
                 return click('[data-action="toolchain-system-update-confirm"]');
             // Done when the card shows the version pacman installed: a card mid-progress shows its elapsed time ("0:06"),
             // which is digits too (the 2026-12-15 run read it as done while Genie was still checking that php answers).

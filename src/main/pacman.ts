@@ -1,5 +1,5 @@
 import { HOST_TOOLS, type PackageManager } from '../core/toolchain.js';
-import { OFFICIAL_REPOSITORIES, behindRepositories, pacmanVersion, parsePacmanQ, parsePacmanQu, parsePacmanSi, parsePacmanTargets, systemUpdateOffer, upgradedByInstall, type SystemUpdateOffer } from '../core/pacman.js';
+import { OFFICIAL_REPOSITORIES, pacmanVersion, parsePacmanQ, parsePacmanQu, parsePacmanSi, parsePacmanTargets, behindWords, systemUpdateOffer, upgradedByInstall, type SystemUpdateOffer } from '../core/pacman.js';
 import type { CommandRunner, LatestIndex } from './toolchain-prober.js';
 
 /**
@@ -96,8 +96,6 @@ export type PacmanPending = { readonly name: string; readonly from: string; read
  */
 export type PacmanCheck = { readonly refused: string; readonly offer?: SystemUpdateOffer } | { readonly behind: readonly PacmanPending[] };
 
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
-
 /**
  * THE CHECK BEFORE ANY PACMAN INSTALL OR UPDATE (the sync rule): the package is in an official repository; no installed
  * package is behind the repositories but `pkg` itself (Tynn #785, the whole-system rule: what a transaction lists is
@@ -121,18 +119,9 @@ export async function pacmanCheck(sync: PacmanSync, tool: string, pkgs: readonly
     if (pending === null) return { refused: `Genie could not read which installed packages Arch's repositories have newer, so it cannot check that ${ing} ${tool} is not a partial upgrade; ${nothing}` };
     const own = verb === 'update' ? pkgs : [];
     const behindNow = pending.filter((p) => !own.includes(p.name));
-    if (wholeSystem && verb === 'install') return { behind: behindNow };
-    if (behindNow.length > 0) {
-        if (verb === 'install') {
-            return {
-                refused: `this system is behind Arch's repositories (${plural(behindNow.length, 'package')}), so installing ${tool} from them alone would be a partial upgrade Arch does not support; Genie can update the whole system first, then install ${tool}`,
-                offer: systemUpdateOffer(behindNow),
-            };
-        }
-        const behind = behindRepositories(pending, own);
-        const named = behind.length > 3 ? `${behind.slice(0, 3).join(', ')} and ${behind.length - 3} more` : behind.join(', ');
-        return { refused: `this system is behind Arch's repositories (${named}), so updating ${tool} from them now would be a partial upgrade Arch does not support; update the whole system first (omarchy-update, or pacman -Syu), then update ${tool}` };
-    }
+    if (wholeSystem) return { behind: behindNow };
+    // Behind: refused WITH the offer, for an install and an update alike (no dead end: Genie does the system update).
+    if (behindNow.length > 0) return { refused: behindWords(behindNow.length, verb, tool), offer: systemUpdateOffer(behindNow, verb) };
     const targets = await sync.targets(pkgs);
     if (targets === null) return { refused: `Genie could not work out what ${ing} ${tool} with pacman would change; ${nothing}` };
     const moved = upgradedByInstall(targets, await sync.installed(), own);

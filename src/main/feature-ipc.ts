@@ -19,6 +19,7 @@ import type { RepairReport } from '../core/toolchain-repair.js';
 import type { ToolchainActivity } from '../core/toolchain-risk.js';
 import type { CliDrainResult } from '../core/cli-update-drain.js';
 import type { InstallOptions, InstallOutcome } from './toolchain-ops.js';
+import type { SystemUpdateOffer } from '../core/pacman.js';
 import type { DockerStartOutcome } from './docker-engine.js';
 import type { Elevate } from '../core/elevation.js';
 import type { GoInstallOutcome, GoRemoveOutcome, GoVersionsView } from './go-versions.js';
@@ -141,7 +142,8 @@ export interface FeaturePorts {
         checking?(run: NonNullable<ToolchainSection['checkRun']> | null): void;
         /** `version`: the version the button named (genie#1306); `progress`: the row's step while it runs. */
         /** `elevate` (Tynn #973): the host's elevation for the client that clicked; absent = an elevated plan is refused. */
-        update(tool: string, version?: string, progress?: (step: string | null) => void, elevate?: Elevate): Promise<RepairOutcome | { kind: 'refused'; reason: string }>;
+        /** `options.systemUpdate` (Tynn #785): the person's go-ahead to update the whole system first. */
+        update(tool: string, version?: string, progress?: (step: string | null) => void, elevate?: Elevate, options?: { readonly systemUpdate?: boolean }): Promise<RepairOutcome | { kind: 'refused'; reason: string; systemUpdate?: SystemUpdateOffer }>;
         /**
          * Tynn #1067: a provider CLI's update with agents on it, DRAINED (core/cli-update-drain.ts): its running agents asked to
          * finish their turn and stopped, `update` run, each started again. Absent = such an update is refused, as before.
