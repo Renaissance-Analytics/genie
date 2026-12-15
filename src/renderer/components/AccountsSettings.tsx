@@ -8,6 +8,7 @@ import { usedWords } from '../../core/headroom.js';
 import { parseSwitchOfferWindows } from '../../core/switch-offer.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { DesignAuthRow } from './DesignAuthRow.js';
+import { UsageFailureNote } from './UsageFailureNote.js';
 
 /**
  * SETTINGS → PROVIDERS → ACCOUNTS (Tynn #484, Accounts S11). Every known account of each provider with its usage, the one
@@ -110,7 +111,7 @@ function AccountRow({ account, now, onSwitch, onAct }: { account: AccountView; n
         act({ kind: 'forget', id: account.id });
     };
     return (
-        <li data-settings-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex flex-col gap-1 py-2 text-sm">
+        <li data-settings-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex min-w-0 flex-col gap-1 py-2 text-sm">
             <div className="flex flex-wrap items-center gap-2">
                 <Avatar size="xs" fallback={(account.label.trim()[0] ?? '?').toUpperCase()} />
                 {renaming === null ? (
@@ -144,7 +145,7 @@ function AccountRow({ account, now, onSwitch, onAct }: { account: AccountView; n
                 {account.usage?.state === 'reading'
                     ? <span data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})}>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span>
                     : account.read === false ? <span data-account-usage-unknown="">Usage unknown: not read yet</span> : null}
-                {account.usage?.state === 'failed' ? <span data-account-usage-failed="" className="text-[var(--warning)]">{`Could not read usage: ${account.usage.reason}`}</span> : null}
+                {account.usage?.state === 'failed' ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} /> : null}
                 {account.windows.map((w) => <span key={w.window} data-account-usage={w.window}><span className="text-[var(--fg-2)]">{w.window}</span> {usageWords(w, now)}</span>)}
             </div>
             {said ? <p role="alert" data-account-refused="" className="pl-7 text-xs text-[var(--warning)]">{said}</p> : null}
