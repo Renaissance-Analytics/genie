@@ -131,10 +131,14 @@ describe('a card\'s verbs: the edges its state has (Tynn\'s SliceWorkflow::VERBS
             proposed: ['ready', 'cancel'],
             ready: ['run', 'unready', 'block', 'cancel'],
             running: ['submit', 'abandon', 'fail', 'block', 'cancel'],
-            awaiting_review: ['block', 'cancel'],
+            // Accept and reject are the Slice evidence panel's (PANEL_VERBS, GC-2): the card below draws neither.
+            awaiting_review: ['accept', 'reject', 'block', 'cancel'],
             blocked: ['unblock', 'cancel'],
+            rejected: ['repropose', 'cancel'],
+            failed: ['repropose', 'cancel'],
             accepted: [],
         });
+        expect(cardOf('awaiting_review').verbs.map((s) => s.verb)).toEqual(['block', 'cancel']);
         expect(cardOf('proposed').verbs.map((s) => s.actionId)).toEqual(['slice.ready', 'slice.cancel']);
         expect(cardOf('running').verbs.map((s) => s.verb)).toEqual(['submit', 'abandon', 'fail', 'block', 'cancel']);
         expect(cardOf('accepted').verbs).toEqual([]);
@@ -165,7 +169,9 @@ describe('the requests', () => {
         expect(boardActionRequest('p1', 'release.delete', { releaseId: 'r1' })).toEqual({ method: 'DELETE', path: '/api/v1/projects/p1/releases/r1' });
         expect(boardActionRequest('p1', 'task.submit', { taskId: 't1' })).toEqual({ method: 'POST', path: '/api/v1/projects/p1/tasks/t1/submit' });
         expect(boardActionRequest('p1', 'board.claimants', {})).toEqual({ method: 'GET', path: '/api/v1/projects/p1/claimants' });
-        expect(boardActionRequest('p1', 'slice.accept', { sliceId: 's1' })).toBeNull();
+        // GC-2 offers accept (the panel's); board.pull is still a gap, so it has no request.
+        expect(boardActionRequest('p1', 'slice.accept', { sliceId: 's1' })).toEqual({ method: 'POST', path: '/api/v1/projects/p1/slices/s1/accept' });
+        expect(boardActionRequest('p1', 'board.pull', {})).toBeNull();
         expect(boardActionRequest('p1', 'story.start', { sliceId: 's1' })).toBeNull();
         expect(boardActionRequest('p1', 'slice.run', {})).toBeNull();
     });

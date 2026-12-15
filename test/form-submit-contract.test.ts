@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Button } from '@particle-academy/react-fancy';
 import { createElement } from 'react';
@@ -14,8 +14,8 @@ import { describe, expect, it } from 'vitest';
  * click and on Enter (the HTML spec's implicit submission) through its DEFAULT BUTTON — its first submit control — or,
  * with no submit control, only when it has exactly one text field. So every <form onSubmit> in the renderer must have:
  *   - a submit control: a react-fancy Button or raw <button> with type="submit", a raw <button> with no type (native
- *     default: submit), an <input type="submit">, or a same-file component whose JSX has one of those (TynnBoardPanel's
- *     SubmitButton); or
+ *     default: submit), an <input type="submit">, or a component whose JSX has one of those: same-file (TynnBoardPanel's
+ *     SubmitButton) or imported by name from a sibling module (TynnSlicePanel's SendButton, from TynnBoardForms); or
  *   - exactly one single-line text field and no submit control (implicit submission still applies).
  * And no react-fancy Button inside a form may be untyped: under 6.0.0 it silently stopped submitting; say which it is.
  *
@@ -39,36 +39,62 @@ const attrs = (o: N): Map<string, string | null> => {
     return m;
 };
 
-export function formsIn(source: string, file: string): FormFinding[] {
+const isSubmit = (name: string, a: Map<string, string | null>) =>
+    ((name === 'Button' || name === 'button') && a.get('type') === 'submit') || (name === 'button' && !a.has('type')) || (name === 'input' && a.get('type') === 'submit');
+
+/** A module's function components by name, and what it imports by name from a relative module (local name -> where, what). */
+function moduleOf(source: string, file: string) {
     const ast = parseAst(source, { lang: 'tsx' }, file) as unknown as N;
-    const lineOf = (o: number) => source.slice(0, o).split('\n').length;
-    // Same-file function components, by name: a form may render its submit through one (SubmitButton).
     const comps = new Map<string, N>();
+    const imports = new Map<string, { from: string; name: string }>();
     const collect = (n: N) => {
         if (n.type === 'FunctionDeclaration' && isN(n.id)) comps.set(String(n.id.name), n);
         if (n.type === 'VariableDeclarator' && isN(n.id) && isN(n.init) && /Function/.test(n.init.type)) comps.set(String(n.id.name), n.init);
+        if (n.type === 'ImportDeclaration' && isN(n.source) && String(n.source.value).startsWith('.')) {
+            for (const sp of (n.specifiers as N[]) ?? []) if (sp.type === 'ImportSpecifier' && isN(sp.imported) && isN(sp.local)) imports.set(String(sp.local.name), { from: String((n.source as N).value), name: String(sp.imported.name) });
+        }
         for (const [k, v] of Object.entries(n)) if (k !== 'type' && k !== 'start' && k !== 'end') for (const x of Array.isArray(v) ? v : [v]) if (isN(x)) collect(x);
     };
     collect(ast);
-    const isSubmit = (name: string, a: Map<string, string | null>) =>
-        ((name === 'Button' || name === 'button') && a.get('type') === 'submit') || (name === 'button' && !a.has('type')) || (name === 'input' && a.get('type') === 'submit');
-    const componentSubmits = (name: string, seen = new Set<string>()): boolean => {
-        const body = comps.get(name);
-        if (!body || seen.has(name)) return false;
-        seen.add(name);
-        let found = false;
-        const walk = (n: N) => {
-            if (found) return;
-            if (n.type === 'JSXElement') {
-                const o = n.openingElement as N;
-                const nm = String((o.name as N).name ?? '');
-                if (isSubmit(nm, attrs(o)) || (/^[A-Z]/.test(nm) && nm !== 'Button' && componentSubmits(nm, seen))) { found = true; return; }
-            }
-            for (const [k, v] of Object.entries(n)) if (k !== 'type' && k !== 'start' && k !== 'end') for (const x of Array.isArray(v) ? v : [v]) if (isN(x)) walk(x);
-        };
-        walk(body);
-        return found;
+    return { ast, comps, imports };
+}
+
+/**
+ * Reads a sibling module's source by its import path ('./TynnBoardForms.js'), or null. Without one, only same-file
+ * components count (the reader's own controls pass none).
+ */
+export type ReadModule = (from: string) => { source: string; file: string } | null;
+
+/** Whether component `name` of this module renders a submit control: directly, through its own components, or through one it imports. */
+function submitsThrough(mod: ReturnType<typeof moduleOf>, name: string, read: ReadModule | undefined, seen: Set<string>, key: string): boolean {
+    const body = mod.comps.get(name);
+    if (!body) {
+        const imp = mod.imports.get(name);
+        const other = imp && read ? read(imp.from) : null;
+        if (!imp || !other) return false;
+        return submitsThrough(moduleOf(other.source, other.file), imp.name, undefined, seen, `${other.file}#${imp.name}`);
+    }
+    if (seen.has(key)) return false;
+    seen.add(key);
+    let found = false;
+    const walk = (n: N) => {
+        if (found) return;
+        if (n.type === 'JSXElement') {
+            const o = n.openingElement as N;
+            const nm = String((o.name as N).name ?? '');
+            if (isSubmit(nm, attrs(o)) || (/^[A-Z]/.test(nm) && nm !== 'Button' && submitsThrough(mod, nm, read, seen, `${key}>${nm}`))) { found = true; return; }
+        }
+        for (const [k, v] of Object.entries(n)) if (k !== 'type' && k !== 'start' && k !== 'end') for (const x of Array.isArray(v) ? v : [v]) if (isN(x)) walk(x);
     };
+    walk(body);
+    return found;
+}
+
+export function formsIn(source: string, file: string, read?: ReadModule): FormFinding[] {
+    const mod = moduleOf(source, file);
+    const { ast } = mod;
+    const lineOf = (o: number) => source.slice(0, o).split('\n').length;
+    const componentSubmits = (name: string): boolean => submitsThrough(mod, name, read, new Set(), `${file}#${name}`);
     const out: FormFinding[] = [];
     const walk = (n: N, form: FormFinding | null) => {
         let f = form;
@@ -128,6 +154,23 @@ describe('the contract reader (positive and negative controls)', () => {
         expect(fs).toHaveLength(4);
         expect(problems(fs)).toEqual([]);
     });
+    it('follows a component imported from a sibling module: one that submits counts, one that does not is still flagged', () => {
+        const sibling = [
+            "export function Send() { return <Button type=\"submit\">Send</Button>; }",
+            "export function Close() { return <Button type=\"button\">Close</Button>; }",
+        ].join('\n');
+        const read: ReadModule = (from) => (from === './Parts.js' ? { source: sibling, file: 'Parts.tsx' } : null);
+        const src = [
+            "import { Send, Close as Shut } from './Parts.js';",
+            'const A = () => <>',
+            '  <form onSubmit={s}><textarea /><Send /></form>',
+            '  <form onSubmit={s}><textarea /><Shut /></form>',
+            '</>;',
+        ].join('\n');
+        expect(problems(formsIn(src, 'x.tsx', read))).toEqual(['x.tsx:4 has no submit control and 0 text fields: neither a click nor Enter submits it']);
+        // Without the sibling's source, an imported Send is unknown, so both forms are flagged (as before).
+        expect(problems(formsIn(src, 'x.tsx'))).toHaveLength(2);
+    });
 });
 
 describe('every form in the renderer submits on a click and on Enter', () => {
@@ -135,7 +178,12 @@ describe('every form in the renderer submits on a click and on Enter', () => {
     const files: string[] = [];
     const walkDir = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) walkDir(join(d, e.name)); else if (e.name.endsWith('.tsx')) files.push(join(d, e.name)); } };
     walkDir(root);
-    const forms = files.flatMap((f) => formsIn(readFileSync(f, 'utf8'), f.slice(root.length + 1).split('\\').join('/')));
+    // A sibling module, by its import path ('./TynnBoardForms.js' is TynnBoardForms.tsx beside the file).
+    const readNear = (file: string): ReadModule => (from) => {
+        const path = join(dirname(file), from.replace(/\.js$/, '.tsx'));
+        return existsSync(path) ? { source: readFileSync(path, 'utf8'), file: path } : null;
+    };
+    const forms = files.flatMap((f) => formsIn(readFileSync(f, 'utf8'), f.slice(root.length + 1).split('\\').join('/'), readNear(f)));
 
     it('reads the forms at all (COUNTED: the renderer has at least 20 forms with onSubmit)', () => {
         expect(forms.length).toBeGreaterThanOrEqual(20);

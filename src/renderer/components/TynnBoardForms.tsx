@@ -104,7 +104,12 @@ export function ReleaseSelect({ releases, value, onChange, except, data, label =
     );
 }
 
-function FormFrame({ data, onSubmit, children }: { data: Record<string, string>; onSubmit: () => void; children: ReactNode }) {
+/** A board form: its fields, then its write's line, Cancel and its one submit (a click or Enter sends it). */
+function FormFrame({ data, onSubmit, op, onClose, send, children }: {
+    data: Record<string, string>; onSubmit: () => void; op: BoardOp | null; onClose: () => void;
+    send: { icon: string; label: string; busyLabel: string; disabled: boolean }; children: ReactNode;
+}) {
+    const busy = op?.phase === 'running';
     return (
         <form
             {...data}
@@ -112,6 +117,11 @@ function FormFrame({ data, onSubmit, children }: { data: Record<string, string>;
             className="flex flex-col gap-1.5 rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] p-2"
         >
             {children}
+            {op ? <WriteLine op={op} /> : null}
+            <div className="flex items-center justify-end gap-1">
+                <WordButton icon="x" label="Cancel" word="Cancel" onClick={onClose} disabled={busy} data={{ 'data-tynn-cancel': '' }} />
+                <SendButton icon={send.icon} label={send.label} busyLabel={send.busyLabel} busy={busy} disabled={send.disabled} />
+            </div>
         </form>
     );
 }
@@ -130,15 +140,11 @@ export function ProposeForm({ release, releases, op, onAction, onClose }: {
     const busy = mine?.phase === 'running';
     const ready = title.trim() !== '' && description.trim() !== '' && releaseId !== '';
     return (
-        <FormFrame data={{ 'data-tynn-new-form': 'slice' }} onSubmit={() => { if (!busy && ready) onAction({ action: 'slice.propose', ids: {}, body: { title: title.trim(), description: description.trim(), release_id: releaseId } }); }}>
+        <FormFrame data={{ 'data-tynn-new-form': 'slice' }} op={mine} onClose={onClose} send={{ icon: 'plus', label: 'Propose', busyLabel: 'Proposing…', disabled: !ready }}
+            onSubmit={() => { if (!busy && ready) onAction({ action: 'slice.propose', ids: {}, body: { title: title.trim(), description: description.trim(), release_id: releaseId } }); }}>
             <input aria-label="Title" placeholder="Title" value={title} disabled={busy} onChange={(e) => setTitle(e.target.value)} className={inputClass} autoFocus />
             <textarea aria-label="Description" placeholder="What it does, for whom" rows={3} value={description} disabled={busy} onChange={(e) => setDescription(e.target.value)} className={inputClass} />
             <ReleaseSelect releases={releases} value={releaseId} onChange={setReleaseId} data={{ 'data-tynn-propose-release': '' }} />
-            {mine ? <WriteLine op={mine} /> : null}
-            <div className="flex items-center justify-end gap-1">
-                <WordButton icon="x" label="Cancel" word="Cancel" onClick={onClose} disabled={busy} data={{ 'data-tynn-cancel': '' }} />
-                <SendButton icon="plus" label="Propose" busyLabel="Proposing…" busy={busy} disabled={!ready} />
-            </div>
         </FormFrame>
     );
 }
@@ -167,7 +173,8 @@ export function ReleaseForm({ editing, op, onAction, onClose }: {
         }
     };
     return (
-        <FormFrame data={{ 'data-tynn-release-form': editing ? editing.id : 'new' }} onSubmit={send}>
+        <FormFrame data={{ 'data-tynn-release-form': editing ? editing.id : 'new' }} onSubmit={send} op={mine} onClose={onClose}
+            send={{ icon: editing ? 'check' : 'plus', label: editing ? 'Save release' : 'Create release', busyLabel: editing ? 'Saving…' : 'Creating…', disabled: !ready }}>
             <input aria-label="Title" placeholder={editing ? editing.title : 'Title, e.g. 0.6.0'} value={title} disabled={busy} onChange={(e) => setTitle(e.target.value)} className={inputClass} autoFocus />
             <textarea aria-label="Why" placeholder={editing ? 'Why it ships (leave empty to keep it)' : 'Why it ships'} rows={2} value={why} disabled={busy} onChange={(e) => setWhy(e.target.value)} className={inputClass} />
             {editing ? null : (
@@ -176,11 +183,6 @@ export function ReleaseForm({ editing, op, onAction, onClose }: {
                     <option value="hotfix">Hotfix</option>
                 </select>
             )}
-            {mine ? <WriteLine op={mine} /> : null}
-            <div className="flex items-center justify-end gap-1">
-                <WordButton icon="x" label="Cancel" word="Cancel" onClick={onClose} disabled={busy} data={{ 'data-tynn-cancel': '' }} />
-                <SendButton icon={editing ? 'check' : 'plus'} label={editing ? 'Save release' : 'Create release'} busyLabel={editing ? 'Saving…' : 'Creating…'} busy={busy} disabled={!ready} />
-            </div>
         </FormFrame>
     );
 }

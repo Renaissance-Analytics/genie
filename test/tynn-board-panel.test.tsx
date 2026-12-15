@@ -241,7 +241,10 @@ describe('the board\'s controls', () => {
     });
 
     it('a refused verb shows Tynn\'s words', () => {
-        expect(render(ready(VIEW, { refused: 'genie is at its WIP limit (3 of 3).' }))).toMatch(/data-tynn-board-refused=""[^>]*>genie is at its WIP limit \(3 of 3\)\.</);
+        // Tynn's words in their own span, so its rule (GC-2) can sit beside them; with no rule given, none is drawn.
+        const html = render(ready(VIEW, { refused: 'genie is at its WIP limit (3 of 3).' }));
+        expect(html).toMatch(/data-tynn-board-refused=""[^>]*><span>genie is at its WIP limit \(3 of 3\)\.<\/span><\/p>/);
+        expect(html).not.toMatch(/data-tynn-board-refused-rule/);
     });
 
     it('nothing to show says why: loading, not linked, signed out, an error', () => {

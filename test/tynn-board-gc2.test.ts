@@ -192,7 +192,7 @@ describe('the core: what the board now offers', () => {
 
     it('a card awaiting review offers no accept or reject button: those are the evidence panel\'s, as the person', () => {
         const view = parseBoard(boardJson([card('w', 'awaiting_review')]))!;
-        const steps = view.columns.find((c) => c.key === 'awaiting_review')!.cards[0]!.steps.map((s) => s.verb);
+        const steps = view.columns.find((c) => c.key === 'awaiting_review')!.cards[0]!.verbs.map((s) => s.verb);
         expect(steps).not.toContain('accept');
         expect(steps).not.toContain('reject');
     });
