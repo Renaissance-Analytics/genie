@@ -7,6 +7,7 @@ import type { Headroom, ReadingStamp } from '../src/core/headroom.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import { ReadingAttribution } from '../src/core/reading-attribution.js';
+import { openDurableStore } from '../src/core/thread-store.js';
 import type { DriverEvents, SessionDriver } from '../src/core/session.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 
@@ -52,7 +53,25 @@ describe('an agent held on a spent account, switched to another', () => {
         await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
-    function world() {
+    /**
+     * The thread store, each of its reads and writes `ms` slower (Tynn #794: on a loaded Windows VM the move's hand-over —
+     * settle the old run's writes, read what it owes, write it to the new run — outlasted the 1 s a waitFor polls for).
+     */
+    const slowStore = (ms: number) => {
+        const store = openDurableStore(join(dir, 'sessions'));
+        return new Proxy(store, {
+            get(target, key) {
+                const value: unknown = Reflect.get(target, key, target);
+                if (typeof value !== 'function') return value;
+                return (...args: unknown[]) => {
+                    const out: unknown = (value as (...a: unknown[]) => unknown).apply(target, args);
+                    return out instanceof Promise ? out.then(async (v) => { await new Promise((r) => setTimeout(r, ms)); return v; }) : out;
+                };
+            },
+        });
+    };
+
+    function world(options: { storeMs?: number } = {}) {
         let active: AccountRecord = A;
         const drivers: Driver[] = [];
         const stamps: Array<{ leftPct: number; stamp: ReadingStamp | undefined }> = [];
@@ -78,6 +97,7 @@ describe('an agent held on a spent account, switched to another', () => {
         };
         const host = new SessionHost({
             userData: dir, driverFor, processTree: tree, stopGraceMs: 0,
+            ...(options.storeMs ? { store: (() => { const s = slowStore(options.storeMs!); return () => s; })() } : {}),
             activeAccount: () => active,
             threadInAccount: () => 'present',
             onHeadroom: (_provider: string, room: Headroom, stamp?: ReadingStamp) => { stamps.push({ leftPct: room.leftPct, stamp }); },
@@ -92,7 +112,8 @@ describe('an agent held on a spent account, switched to another', () => {
     const flush = async () => { for (let i = 0; i < 5; i += 1) await new Promise((r) => setTimeout(r, 0)); };
 
     it('moves to the new account at once, and its queued message goes to the NEW process, never the spent one', async () => {
-        const w = world();
+        // A loaded machine's disk (the Windows unit row, Tynn #794): the hand-over is still correct, only slower.
+        const w = world({ storeMs: 300 });
         expect(w.host.start(w.record, dir)).toEqual({ ok: true });
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
         w.drivers[0]!.events.onUpdate?.(rejected(Date.now()));
