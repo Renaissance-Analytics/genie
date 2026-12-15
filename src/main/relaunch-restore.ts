@@ -20,7 +20,9 @@ export interface RelaunchRestorePorts {
     readonly name?: (agentId: string) => string;
     /** Before any start: a provider a previous Genie left on an agent's session is ended (Tynn #796). */
     readonly beforeStart?: () => Promise<void>;
-    readonly schedule: (fn: () => void, ms: number) => void;
+    /** Runs `fn` after `ms`. `fn` returns that agent's whole start (its outcome logged, and the lists written), so a
+     *  caller that fires the timers itself can await what they did rather than guess how long it takes (Tynn #793). */
+    readonly schedule: (fn: () => Promise<void>, ms: number) => void;
     /** The start, and for a mid-turn agent (`resume`) the prompt to continue. Throws when the agent did not start. */
     readonly start: (agentId: string, resume: boolean) => Promise<void>;
     readonly log?: (line: string) => void;
@@ -40,7 +42,7 @@ export async function restoreAfterRelaunch(p: RelaunchRestorePorts): Promise<'he
     const name = (id: string) => p.name?.(id) ?? id;
     if (plan.length > 0) p.log?.(`restore: ${plan.length} agent${plan.length === 1 ? '' : 's'} (${plan.filter((s) => s.resume).length} mid-turn): ${plan.map((s) => name(s.agentId)).join(', ')}`);
     for (const { agentId, at, resume } of plan) {
-        p.schedule(() => { void restoreOne(p, name(agentId), agentId, resume); }, at);
+        p.schedule(() => restoreOne(p, name(agentId), agentId, resume), at);
     }
     return 'restored';
 }
