@@ -692,8 +692,11 @@ try {
     await press('[data-tynn-delete-confirm] [data-tynn-delete-yes]');
     const delRefused = await waitFor('the delete refusal', `Boolean(document.querySelector('[data-tynn-detail="s-48"] [data-tynn-refusal]'))`, 15_000);
     const delRefusal = await ev(`document.querySelector('[data-tynn-detail="s-48"] [data-tynn-refusal]')?.innerText ?? ''`);
-    check(Boolean(refusedOpen) && Boolean(delRefused) && /cancel it instead/.test(delRefusal) && delRefusal.includes('slice.delete') && !tynn.deleted.includes('s-48'),
-        'C8-deleting-a-slice-with-history-is-refused-naming-cancel', String(delRefusal).replace(/\s+/g, ' '));
+    // The coordinator's ruling: the confirm closes on a refusal and Delete is not offered again; Edit and Move stay.
+    const afterRefusal = await ev(`(() => { const p = document.querySelector('[data-tynn-detail="s-48"]'); return { confirm: Boolean(p?.querySelector('[data-tynn-delete-confirm]')), del: Boolean(p?.querySelector('[data-tynn-slice-delete]')), edit: Boolean(p?.querySelector('[data-tynn-slice-edit]')), move: Boolean(p?.querySelector('[data-tynn-slice-move]')) }; })()`);
+    check(Boolean(refusedOpen) && Boolean(delRefused) && /cancel it instead/.test(delRefusal) && delRefusal.includes('slice.delete') && !tynn.deleted.includes('s-48')
+        && !afterRefusal.confirm && !afterRefusal.del && afterRefusal.edit && afterRefusal.move,
+        'C8-deleting-a-slice-with-history-is-refused-naming-cancel-the-confirm-closes', `${String(delRefusal).replace(/\s+/g, ' ')} ${JSON.stringify(afterRefusal)}`);
     await shot('12-delete-refused');
     const freshOpen = await openProposed('s-47');
     await press('[data-tynn-detail="s-47"] [data-tynn-slice-delete]');

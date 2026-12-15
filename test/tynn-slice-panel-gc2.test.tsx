@@ -203,6 +203,23 @@ describe('deleting a proposed Slice (delete-proposed)', () => {
         expect($('[data-tynn-detail-refused]')).toBeNull();
     });
 
+    it('when Tynn refuses, the confirm closes and its refusal shows in its place; Delete is not offered again, the rest stays', () => {
+        const proposed = { state: 'proposed', state_label: 'Proposed', acceptance: { open: false, checklist: [], can_review: false, review_problem: null, urls: null } };
+        const onAction = panel(proposed);
+        click($('[data-tynn-slice-delete]'));
+        click($('[data-tynn-delete-confirm] [data-tynn-delete-yes]'));
+        expect(onAction).toHaveBeenCalledWith({ action: 'slice.delete', ids: { sliceId: 's1' } });
+        panel(proposed, { op: { action: 'slice.delete', phase: 'running' }, onAction });
+        expect($('[data-tynn-delete-confirm]')).not.toBeNull();
+        panel(proposed, { op: { action: 'slice.delete', phase: 'failed', reason: 'Slice #1 has history, so it is not deleted: cancel it instead.', refusal: { code: 'has_history', rule: { scope: 'workflow', key: 'slice.delete' }, missing: [], fix: { who: 'anyone' } } }, onAction });
+        expect($('[data-tynn-delete-confirm]')).toBeNull();
+        expect($('[data-tynn-refusal]')?.textContent).toContain('cancel it instead');
+        expect($('[data-tynn-refusal-rule]')?.textContent).toContain('slice.delete');
+        expect($('[data-tynn-slice-delete]')).toBeNull();
+        expect($('[data-tynn-slice-edit]')).not.toBeNull();
+        expect($('[data-tynn-slice-move]')).not.toBeNull();
+    });
+
     it('Tynn\'s refusal shows like the others', () => {
         panel({ state: 'proposed', state_label: 'Proposed' }, { op: { action: 'slice.delete', phase: 'failed', reason: 'Only a proposed Slice with no history is deleted; cancel it instead.', refusal: { code: 'state', rule: { scope: 'workflow', key: 'slice.delete' }, missing: [], fix: { who: 'anyone' } } } });
         expect($('[data-tynn-refusal]')?.textContent).toContain('cancel it instead');
