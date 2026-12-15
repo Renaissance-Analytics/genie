@@ -18,10 +18,10 @@ import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { spawn } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
-import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 process.env.GENIE_PAGE_PROBE ??= '1';
 
 let PORT = Number(process.env.ACCOUNTS_POPOVER_CDP_PORT ?? 9351);
@@ -397,6 +397,126 @@ async function phase1070(active, tag) {
 try { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch { /* the runner cleans up */ }
 await phase1070(MAIN, 'main-active');
 await phase1070(WEEKLY, 'weekly-active');
+
+/*
+ * A USAGE READ THAT FAILS, AND THE PILL (Tynn #789; the owner's screenshot, beta.67). Org's read ends as Claude Code ends a
+ * turn its organization does not allow (oauth_org_not_allowed, from the stand-in CLI), and its last 7d reading is past its
+ * reset. Before: the raw text and JSON ran off Org's card and gave the popover a sideways scrollbar, its 7d row said
+ * "Refreshed" with no bar, and the pill read "<email>15% used7d" with the logo over the text. Measured here in the real
+ * window: no pane scrolls sideways, nothing of Org's card reaches past its edge (details closed and open), the words are
+ * plain, the 7d row says "Usage unavailable", and the pill's parts stand apart with the long email cut short.
+ */
+const LONG = 'a-rather-long-fixture-address-for-the-pill@example.invalid';
+const ORG = hex('7');
+async function phase789() {
+    const tag = '#789';
+    console.log(`\n${tag} — a failed usage read, and the pill\n`);
+    ({ root, home, log, env } = freshHome());
+    PORT += 1;
+    const orgDir = join(home, '.genie', 'accounts', 'claude', ORG);
+    mkdirSync(orgDir, { recursive: true });
+    mkdirSync(join(home, '.genie', 'runtime'), { recursive: true });
+    // The stand-in Claude Code (scripts/usage-on-switch-stub-claude.mjs): the default home is signed in to Work, which reads
+    // fine; Org's folder is signed in, and its probe turn ends with oauth_org_not_allowed.
+    const stubDir = join(root, 'stub');
+    mkdirSync(stubDir);
+    const stub = join(stubDir, 'claude.mjs');
+    copyFileSync(resolve('scripts/usage-on-switch-stub-claude.mjs'), stub);
+    chmodSync(stub, 0o755);
+    writeFileSync(join(stubDir, 'status.json'), JSON.stringify({
+        '': { loggedIn: true, authMethod: 'claude.ai', email: LONG, subscriptionType: 'max', limit: { seven_day: 0.15 }, delayMs: 0 },
+        [orgDir]: { loggedIn: true, authMethod: 'claude.ai', email: 'org@example.invalid', subscriptionType: 'max', configDirectory: orgDir, fail: 'oauth_org_not_allowed', delayMs: 0 },
+    }));
+    env.GENIE2_CLAUDE_BINARY = stub;
+    writeFileSync(join(home, '.genie', 'runtime', 'accounts.json'), JSON.stringify({ version: 1, active: { claude: MAIN }, accounts: [
+        account(MAIN, LONG, LONG, 'max', true),
+        account('account_legacy_codex', 'Account 1', null, null, true, 'codex'),
+        { ...account(ORG, 'org@example.invalid', 'org@example.invalid', 'max'), configDir: orgDir, method: 'subscription' },
+    ] }, null, 2));
+    writeFileSync(join(home, '.genie', 'headroom-board.json'), JSON.stringify({ format: 2, readings: [
+        reading(MAIN, [win('7d', 85, 40 * HOUR)]),
+        // Past its reset: before #789 this row said "Refreshed", with no bar, under the failure.
+        reading(ORG, [win('7d', 60, -HOUR)]),
+    ] }));
+    const app3 = launch();
+    let c = null;
+    try {
+        c = await Cdp.connect();
+        check(await waitFor(c, `Boolean(document.querySelector(${JSON.stringify(CHIP)}))`, 60_000), `${tag} 1. the app is up, with the Claude chip`);
+        await waitFor(c, `/\\d+% used/.test(document.querySelector(${JSON.stringify(CHIP)})?.textContent ?? '')`, 15_000);
+        // THE PILL: the logo, the email and what follows it, each a box of its own, left to right, apart.
+        const pill = JSON.parse(await c.evaluate(`JSON.stringify((() => {
+            const chip = document.querySelector(${JSON.stringify(CHIP)});
+            const label = chip.querySelector('[data-account-chip-label]');
+            const logo = chip.querySelector('[data-provider-logo]');
+            const after = []; for (let n = label?.nextElementSibling; n; n = n.nextElementSibling) after.push(n);
+            const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, text: (el.textContent || '').slice(0, 80) }; };
+            return { parts: [logo, label, ...after].filter(Boolean).map(box), chip: box(chip), title: label?.getAttribute('title') ?? null, cut: label ? label.scrollWidth > label.clientWidth : false, text: chip.textContent };
+        })())`));
+        console.log(`  pill: ${JSON.stringify(pill)}`);
+        const gaps = pill.parts.slice(1).map((p, i) => Math.round((p.left - pill.parts[i].right) * 10) / 10);
+        check(pill.parts.length >= 4 && gaps.every((g) => g >= 3), `${tag} 2. the pill's parts (logo, email, share used, window) stand apart: no overlap, a gap of 3 px or more`, `gaps ${JSON.stringify(gaps)} for ${JSON.stringify(pill.parts.map((p) => p.text))}`);
+        check(pill.parts.every((p) => p.left >= pill.chip.left - 1 && p.right <= pill.chip.right + 1), `${tag} 3. every part is inside the pill`, JSON.stringify(pill.chip));
+        check(pill.cut && pill.title === LONG, `${tag} 4. the long email is cut short, and says itself in full as a tooltip`, `cut ${pill.cut}, title ${pill.title}`);
+        try {
+            const r = pill.chip;
+            const shot = await c.send('Page.captureScreenshot', { format: 'png', clip: { x: Math.max(0, r.left - 12), y: Math.max(0, r.top - 6), width: r.right - r.left + 24, height: r.bottom - r.top + 12, scale: 3 } });
+            if (shot.result?.data) { mkdirSync('ci-out', { recursive: true }); writeFileSync(join('ci-out', 'accounts-789-pill.png'), Buffer.from(shot.result.data, 'base64')); console.log('  screenshot: ci-out/accounts-789-pill.png'); }
+        } catch (error) { console.log(`  screenshot accounts-789-pill.png: none (${String(error)})`); }
+
+        // THE POPOVER, with Org's read failed.
+        const reach = `(() => { const el = document.querySelector(${JSON.stringify(CHIP)}); if (!el) return false; const r = el.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return Boolean(at && at.closest('[data-account-chip]')); })()`;
+        for (let i = 0; i < 3 && !(await c.evaluate(reach)); i++) { await escape(c); await sleep(500); }
+        await click(c, CHIP);
+        const onScreen = `(() => { const r = document.querySelector(${JSON.stringify(POP)})?.getBoundingClientRect(); return Boolean(r && r.left >= 0 && r.top >= 0); })()`;
+        let shown = await waitFor(c, onScreen, 4_000);
+        for (let i = 0; i < 2 && !shown; i++) { await click(c, CHIP); shown = await waitFor(c, onScreen, 4_000); }
+        check(shown, `${tag} 5. the chip opens the popover, on screen`);
+        const ORG_CARD = `${POP} [data-account="${ORG}"]`;
+        // Opening the panel asks for readings (Tynn #1084); if Org's read has not run, Check usage now runs it.
+        let failedRead = await waitFor(c, `Boolean(document.querySelector(${JSON.stringify(`${ORG_CARD} [data-account-usage-failed]`)}))`, 20_000);
+        if (!failedRead) {
+            await c.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(`${ORG_CARD} [data-action="check-usage"]`)}); if (b) b.click(); return true; })()`);
+            failedRead = await waitFor(c, `Boolean(document.querySelector(${JSON.stringify(`${ORG_CARD} [data-account-usage-failed]`)}))`, 30_000);
+        }
+        check(failedRead, `${tag} 6. Org's usage read failed (the stand-in's oauth_org_not_allowed), and its card says so`);
+        await sleep(300);
+        const measure = `JSON.stringify((() => {
+            const pop = document.querySelector(${JSON.stringify(POP)});
+            const card = document.querySelector(${JSON.stringify(ORG_CARD)});
+            const note = card?.querySelector('[data-account-usage-failed]');
+            const sideways = [pop, pop?.querySelector('[data-accounts-others-list]'), pop?.querySelector('[data-accounts-pane="active"]'), pop?.querySelector('[data-accounts-pane="others"]')]
+                .filter(Boolean).map((el) => ({ name: el.getAttribute('data-accounts-pane') ?? (el.hasAttribute('data-accounts-others-list') ? 'others-list' : 'popover'), scroll: el.scrollWidth, client: el.clientWidth }));
+            const cr = card?.getBoundingClientRect();
+            const past = cr ? [...card.querySelectorAll('*')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > cr.right + 1; }).map((el) => el.tagName + ':' + (el.textContent || '').slice(0, 40)).slice(0, 5) : ['no card'];
+            const row = card?.querySelector('[data-account-window="7d"]');
+            return { sideways, past, seen: note ? note.innerText : null, row: row ? { level: row.getAttribute('data-level'), text: row.textContent } : null, details: Boolean(note?.querySelector('details')) };
+        })())`;
+        const closed = JSON.parse(await c.evaluate(measure));
+        console.log(`  details closed: ${JSON.stringify(closed)}`);
+        check(closed.sideways.every((s) => s.scroll <= s.client + 1), `${tag} 7. no part of the popover scrolls sideways`, JSON.stringify(closed.sideways));
+        check(closed.past.length === 0, `${tag} 8. nothing in Org's card reaches past its right edge`, JSON.stringify(closed.past));
+        check(typeof closed.seen === 'string' && /organization/i.test(closed.seen) && !/oauth_org_not_allowed|\{|"reason"/.test(closed.seen), `${tag} 9. the failure reads as plain words, with no code or JSON in sight`, closed.seen);
+        check(closed.row?.level === 'unavailable' && /Usage unavailable/.test(closed.row.text), `${tag} 10. Org's 7d row says "Usage unavailable", not "Refreshed"`, JSON.stringify(closed.row));
+        await shoot(c, 'accounts-789-popover.png');
+        // The raw detail, opened: it wraps inside the card too.
+        const opened = await c.evaluate(`(() => { const s = document.querySelector(${JSON.stringify(`${ORG_CARD} [data-account-usage-failed] details summary`)}); if (!s) return false; s.scrollIntoView({ block: 'nearest' }); s.click(); return true; })()`);
+        check(opened, `${tag} 11. the raw detail is behind a "details" disclosure`);
+        await sleep(300);
+        const open = JSON.parse(await c.evaluate(measure));
+        console.log(`  details open: ${JSON.stringify(open)}`);
+        check(opened && open.sideways.every((s) => s.scroll <= s.client + 1) && open.past.length === 0 && /oauth_org_not_allowed/.test(open.seen ?? ''), `${tag} 12. opened, the raw detail is there and wraps inside the card: still nothing sideways`, JSON.stringify({ sideways: open.sideways, past: open.past }));
+        await shoot(c, 'accounts-789-details.png');
+    } catch (error) {
+        check(false, `${tag}: the phase did not finish`, error instanceof Error ? error.message : String(error));
+        if (existsSync(log)) console.log(readFileSync(log, 'utf8').slice(-2000));
+    } finally {
+        if (c) c.close();
+        await stop(app3);
+        try { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch { /* the runner cleans up */ }
+    }
+}
+await phase789();
 
 if (failures.length > 0) {
     console.log(`\nACCOUNTS POPOVER FAILED — ${failures.length} check(s):`);
