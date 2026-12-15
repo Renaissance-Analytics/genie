@@ -51,13 +51,14 @@ async function saved(running: readonly ('a' | 'b' | 'c' | 'd')[], interrupted: r
 }
 
 /** The window's boot restore over that registry: the timers are held so each test fires only the ones it means. */
-function restore(e: Awaited<ReturnType<typeof saved>>, options: { safe?: boolean; refuse?: ReadonlySet<string> } = {}) {
+// `slowMs`: each start's leaving the saved lists takes this long first (Tynn #793: the file write a loaded machine slows).
+function restore(e: Awaited<ReturnType<typeof saved>>, options: { safe?: boolean; refuse?: ReadonlySet<string>; slowMs?: number } = {}) {
     const timers: Array<() => void> = [];
     const log: string[] = [];
     const done = restoreAfterRelaunch({
         safeMode: () => options.safe ?? false,
         pending: () => e.registry.beginRestore(),
-        started: (id) => e.registry.restoreStarted(id as AgentId),
+        started: async (id) => { if (options.slowMs) await new Promise((r) => setTimeout(r, options.slowMs)); await e.registry.restoreStarted(id as AgentId); },
         name: e.nameOf,
         schedule: (fn) => { timers.push(fn); },
         start: async (id, resume) => {
@@ -186,7 +187,8 @@ describe('Tynn #754: a shutdown inside the restore keeps the agents still waitin
 
     it('CONTROL: once every start went through the saved lists are empty, so the next launch starts nobody twice', async () => {
         const e = await saved(['a', 'b', 'c'], ['a']);
-        const r = restore(e);
+        // On a loaded machine (the Windows unit row, 2026-12-15) the list writes outlast any count of ticks.
+        const r = restore(e, { slowMs: 50 });
         await r.done;
         for (const t of r.timers) t();
         await settle();
