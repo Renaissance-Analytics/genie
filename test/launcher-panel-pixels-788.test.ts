@@ -1,7 +1,7 @@
 import { inflateSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { edgePixels, pngOf, panelBounds, parsePpm } from '../scripts/launcher-row-lib.mjs';
+import { edgePixels, padEdgePixels, pngOf, panelBounds, parsePpm } from '../scripts/launcher-row-lib.mjs';
 
 /*
  * THE TRAY PANEL STAYS WHOLE, AND ITS EDGE CHECK SAYS SO EVERY TIME (Tynn #788). The launcher-install row's step 7 read the
@@ -64,6 +64,36 @@ describe('the edge-pixel check (#788): what it reads, unchanged', () => {
     });
 });
 
+describe('the launch pad\'s edge pixels (#788)', () => {
+    // The pad (520x640): its top is the theme's aurora, which moves; from 45% of its height down its window is #0a0820
+    // (the theme's .win::after), and its words sit inside its 34 px padding. Those bands are read.
+    const PADC = [0x0a, 0x08, 0x20];
+    function pad(): Img {
+        const img = frame(520, 640, PADC);
+        paint(img, 0, 0, 520, 200, [120, 60, 160]);
+        paint(img, 60, 400, 460, 600, [200, 200, 220]);
+        return img;
+    }
+    it('a pad drawn whole reads clean, whatever its aurora does above', () => {
+        const px = padEdgePixels(pad());
+        expect(px.n).toBeGreaterThan(2000);
+        expect(px.off).toBe(0);
+    });
+    it('a pad cut at its right and bottom edges reads red', () => {
+        const img = pad();
+        paint(img, 512, 0, 520, 640, BEHIND);
+        paint(img, 0, 630, 520, 640, BEHIND);
+        const px = padEdgePixels(img);
+        expect(px.off).toBeGreaterThan(px.n * 0.03);
+    });
+    it('a window over its left edge reads red', () => {
+        const img = pad();
+        paint(img, 0, 320, 120, 480, [0xee, 0xee, 0xee]);
+        const px = padEdgePixels(img);
+        expect(px.off).toBeGreaterThan(px.n * 0.03);
+    });
+});
+
 describe('the panel\'s drawn bounds (#788)', () => {
     it('read from a frame with a margin around the window: the window\'s own rectangle when drawn whole', () => {
         const img = frame(W + 40, H + 40, [0, 0, 0]);
@@ -107,10 +137,16 @@ describe('the sampled frame, kept (#788)', () => {
 
 describe('the row reads the panel seconds after it opened (#788)', () => {
     const check = readFileSync('scripts/launcher-launch-check.mjs', 'utf8');
+    it('every frame watched is judged, not only the last, and the launch pad is watched and judged the same way', () => {
+        expect(check).toMatch(/stayed whole on every frame/);
+        expect(check).toMatch(/padEdgePixels/);
+        expect(check).toMatch(/watchWindow\('the launch pad'/);
+        expect(check).toMatch(/GENIE_ROW_WATCH_MS/);
+    });
     it('the edge check reads the panel only after watching it to at least 6 s past the moment it was shown, and keeps that frame', () => {
         expect(check).toMatch(/const HOLD_MS = 6_000;/);
         expect(check).toMatch(/shownAt \+ HOLD_MS/);
-        expect(check).toMatch(/watchPanel\(label, seen\);\s+const px = panelPixels\(/);
+        expect(check).toMatch(/watchWindow\(label, 'the tray panel'[^;]*;\s+const px = panelPixels\(/);
         expect(check).toMatch(/keepSample\(label, px\)/);
         expect(check).toMatch(/panel-sampled-/);
         // never loosened: still 3% of the bands
