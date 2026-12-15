@@ -375,31 +375,78 @@ const tableHolds = (shape) => shape.rows.length === 3
     && shape.rows.every((r) => r.columns.join('|') === shape.header.join('|'));
 const atDefault = JSON.parse(await cdp.evaluate(tableShape));
 const dockNow = async () => Number(await cdp.evaluate(`document.querySelector('[data-chat-resize]')?.getAttribute('aria-valuenow') ?? 'NaN'`));
-/** Arrow genie's chat dock with its own separator, one press at a time (a burst reads the same width), until it reaches `stop` or stops moving. */
-async function arrowDock(key, stop) {
-    for (let i = 0; i < 40; i++) {
-        const was = await dockNow();
-        if (!Number.isFinite(was) || stop(was)) return;
-        await cdp.evaluate(`(() => { const sep = document.querySelector('[data-chat-resize]'); sep?.focus(); sep?.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true, cancelable: true })); return true; })()`);
-        await new Promise((r) => setTimeout(r, 150));
-        if (await dockNow() === was) return;
-    }
+const savedDock = () => cdp.evaluate(`(() => { try { return localStorage.getItem('genie.chat.dockWidth'); } catch { return 'unreadable'; } })()`);
+/**
+ * The page sized to `width` CSS px (null: the window's own size back). Emulation, not the OS window: the Windows VM's screen
+ * is 1024 px, and a window there cannot be made wider than the screen (the #769 proof measured it). The page still gets a
+ * real `resize`, which is what the dock follows.
+ */
+async function sizePage(width) {
+    if (width === null) await cdp.send('Emulation.clearDeviceMetricsOverride');
+    else await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: await cdp.evaluate('window.innerHeight'), deviceScaleFactor: 0, mobile: false });
+    if (width !== null) await waitFor(cdp, `window.innerWidth === ${width}`, `the page at ${width} px`);
+    await new Promise((r) => setTimeout(r, 800));
 }
+const dockShape = async () => JSON.parse(await cdp.evaluate(`JSON.stringify({
+    window: window.innerWidth,
+    dock: Number(document.querySelector('[data-dock-frame="chat"]')?.getBoundingClientRect().width.toFixed(0) ?? 'NaN'),
+    separator: Number(document.querySelector('[data-chat-resize]')?.getAttribute('aria-valuenow') ?? 'NaN'),
+    dashboard: Math.round(document.querySelector('[data-surface="dashboard"]')?.getBoundingClientRect().width ?? 0),
+})`));
+/** Tynn #787's rule, as the person sees it: the saved (or default) width, less whatever the view's 560 px needs, never under the dock's 380 px minimum. */
+const DOCK_DEFAULT = 520, DOCK_MIN = 380, VIEW_KEEP = 560;
+const dockFor = (saved, windowWidth) => Math.max(DOCK_MIN, Math.min(saved, windowWidth - VIEW_KEEP));
+const { writeFileSync: writeDockShot } = await import('node:fs');
+// Tynn #787's before/after pictures: beside the row's other output where the row names one (Linux: ci-out), else the cwd (Windows: az-out).
+const dockShotPath = (name) => `${process.env.SMOKE_SHOT_DIR ?? process.cwd()}/${name}`;
+const savedFrom = await savedDock();
+const savedWidth = savedFrom === null ? DOCK_DEFAULT : Number(savedFrom);
+const atOpen = await dockShape();
+const shotOpen = await cdp.send('Page.captureScreenshot', { format: 'png' });
+if (shotOpen.result?.data) writeDockShot(dockShotPath('smoke-dock-open.png'), Buffer.from(shotOpen.result.data, 'base64'));
 const dockFrom = await dockNow();
-await arrowDock('ArrowRight', () => false);
+// The room for 60's Workspace check comes from a wider page, not a narrower dock: arrowing the dock would change the person's
+// saved width, and the dock would not come back to it (#786's side effect: 464 where 520 was).
+await sizePage(1024);
+const at1024 = await dockShape();
+await new Promise((r) => setTimeout(r, 200));
+const shot1024 = await cdp.send('Page.captureScreenshot', { format: 'png' });
+if (shot1024.result?.data) writeDockShot(dockShotPath('smoke-dock-1024.png'), Buffer.from(shot1024.result.data, 'base64'));
+const savedAt1024 = await savedDock();
+await sizePage(1440);
 await waitFor(cdp, `Boolean(document.querySelector('[data-surface="dashboard"] [data-dashboard-columns] > [data-column-header="workspace"]'))`, 'the Workspace column once the board has room');
+const at1440 = await dockShape();
+const shot1440 = await cdp.send('Page.captureScreenshot', { format: 'png' });
+if (shot1440.result?.data) writeDockShot(dockShotPath('smoke-dock-1440.png'), Buffer.from(shot1440.result.data, 'base64'));
 const atRoom = JSON.parse(await cdp.evaluate(tableShape));
 atRoom.dock = await dockNow();
-// Put the dock back for the checks after (as far as its clamp allows: it never takes more than the window less 560 px).
-await arrowDock('ArrowLeft', (width) => width >= dockFrom);
+const savedAt1440 = await savedDock();
+await sizePage(null);
+const atBack = await dockShape();
 const dockBack = await dockNow();
+const savedBack = await savedDock();
 check(
     tableHolds(atDefault)
         && tableHolds(atRoom) && atRoom.header.includes('workspace') && atRoom.board > atDefault.board
         && atRoom.rows.every((r) => r.workspace !== null && r.workspace !== '')
         && atRoom.rows.filter((r) => r.name !== 'genie').every((r) => r.workspace === 'tynn'),
     '60. one alphabetical table includes genie; every row draws exactly the header\'s columns at any width, and with room every agent has a Workspace cell',
-    JSON.stringify({ dockFrom, dockBack, atDefault, atRoom }),
+    JSON.stringify({ atDefault, atRoom }),
+);
+/*
+ * 66. THE DOCK NEVER SQUEEZES THE VIEW (Tynn #787). Its drawn width is min(saved or default, window - 560), never under its
+ * 380 px minimum: on first paint (the Windows VM opens at 1024 px), on every resize, and back to the saved width when the
+ * window grows. The clamp is only how it is drawn: the saved width is never overwritten, and after the checks it is the
+ * width the dock started at (the #786 smoke left 464 where 520 was).
+ */
+check(
+    atOpen.dock === dockFor(savedWidth, atOpen.window) && atOpen.separator === atOpen.dock
+        && at1024.window === 1024 && at1024.dock === 1024 - VIEW_KEEP && at1024.window - at1024.dock >= VIEW_KEEP
+        && at1440.window === 1440 && at1440.dock === savedWidth && at1440.separator === savedWidth
+        && atBack.dock === atOpen.dock && dockBack === dockFrom
+        && savedAt1024 === savedFrom && savedAt1440 === savedFrom && savedBack === savedFrom,
+    '66. the chat dock is drawn at min(saved, window - 560) on open, at 1024 px and at 1440 px, and comes back to its saved width, which is never overwritten',
+    JSON.stringify({ saved: savedFrom, atOpen, at1024, at1440, atBack, savedAt1024, savedAt1440, savedBack }),
 );
 
 if (typeof agentRow === 'string') {

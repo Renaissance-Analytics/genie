@@ -30,6 +30,22 @@ export function clampChatDockWidth(width: number, viewportWidth: number): number
     return Math.min(max, Math.max(CHAT_DOCK_MIN, Math.round(width)));
 }
 
+/**
+ * THE WIDTH THE DOCK IS DRAWN AT (Tynn #787): derived, never stored. min(the saved or default width, the window less the
+ * view's CHAT_DOCK_KEEP), and never under the dock's own minimum: when the window is too narrow for both, the dock gives
+ * way first, down to its minimum, and only then does the view go under its 560 px (a chat narrower than the old dock is
+ * not a chat). Computed on first paint, on every resize and on restore, from the SAVED width, so the dock goes back to it
+ * when the window grows: the clamp is only how it is drawn, and is never written. `viewportWidth: null` (a server render,
+ * nothing measured) draws the saved width.
+ *
+ * Before this, only a drag or an arrow key clamped: the dock opened at 520 in a 1024 px window, the view beside it got
+ * 504 px, and the Dashboard dropped its Workspace column (Tynn #786).
+ */
+export function chatDockDrawnWidth(preferred: number, viewportWidth: number | null): number {
+    if (viewportWidth === null) return Math.max(CHAT_DOCK_MIN, Math.round(preferred));
+    return clampChatDockWidth(preferred, viewportWidth);
+}
+
 export function readChatDockWidth(storage: WidthStorage | null | undefined): number {
     let raw: string | null = null;
     try { raw = storage?.getItem(CHAT_DOCK_WIDTH_KEY) ?? null; } catch { /* storage unavailable: the default */ }

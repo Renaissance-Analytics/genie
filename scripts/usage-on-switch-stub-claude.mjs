@@ -7,6 +7,8 @@
  *  - `auth status --json`: who is signed in where, from `status.json` beside this file (the default home: no variable);
  *  - `--print --input-format stream-json` with `--no-session-persistence`: Genie's usage probe. It waits PROBE_DELAY_MS (so the
  *    window's "Reading usage…" can be seen), reports that folder's limits as a `rate_limit_event`, and ends the turn;
+ *    A folder whose entry names `fail` (a Claude Code assistant `error`, e.g. "oauth_org_not_allowed", Tynn #789) reports no
+ *    limit: its probe turn ends with that error, as the real CLI's does when the account may not be used;
  *  - the same without it: an agent. Its first turn reports the folder's limit; a prompt that asks for "a long piece of work"
  *    then stays open for HOLD_MS (the agent is busy, so it cannot move at a clean idle); any other turn ends at once.
  * Every launch is written to `calls.jsonl` beside this file (its arguments and folder), which is how the row proves the probe
@@ -60,6 +62,13 @@ async function answer(n, long) {
     // switching to it.
     const delay = status()[dir ?? '']?.delayMs;
     if (probe) await sleep(typeof delay === 'number' ? delay : dir === null ? 3 * PROBE_DELAY_MS + 3_000 : PROBE_DELAY_MS);
+    const fail = status()[dir ?? '']?.fail;
+    if (probe && typeof fail === 'string') {
+        // As Claude Code ends a turn it may not run (Tynn #789): an assistant message carrying the error, then an error result.
+        send({ type: 'assistant', session_id: SESSION, parent_tool_use_id: null, error: fail, message: { id, model: '<synthetic>', content: [{ type: 'text', text: `API Error: ${fail}` }], usage: { input_tokens: 0, output_tokens: 0 } } });
+        send({ type: 'result', subtype: 'success', is_error: true, stop_reason: 'stop_sequence', session_id: SESSION, num_turns: 1, result: `API Error: ${fail}`, usage: { input_tokens: 0, output_tokens: 0 } });
+        return;
+    }
     const reported = probe || n === 1 ? limit() : null;
     if (reported) send({ type: 'rate_limit_event', rate_limit_info: reported, session_id: SESSION });
     event({ type: 'message_start', message: { id, usage: { input_tokens: 5, output_tokens: 1 } } });

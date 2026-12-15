@@ -249,9 +249,9 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 if (status === null) throw new Error('Genie does not manage this tool');
                 return (await withDocker(withProviderHealth([status], await providerHealth.refreshAll())))[0]!;
             },
-            update: async (tool, version, progress, elevate) => AGENT_CLI_PROVIDER[tool] !== undefined
+            update: async (tool, version, progress, elevate, options) => AGENT_CLI_PROVIDER[tool] !== undefined
                 ? runCliUpdate(AGENT_CLI_PROVIDER[tool]!, cliPorts((step) => { busyLine(step); if (step) progress?.(step); }))
-                : runUpdate(tool, { platform: process.platform as Platform, packageManager: await packageManager(), pacman }, longRunner, version ?? null, languageUpdates(progress), elevate),
+                : runUpdate(tool, { platform: process.platform as Platform, packageManager: await packageManager(), pacman }, longRunner, version ?? null, languageUpdates(progress), elevate, { ...(options?.systemUpdate === true ? { systemUpdate: true } : {}), progress }),
             // The row's in-progress state, pushed: which update, and its step (genie#1306).
             now: Date.now,
             // THE UPDATE GUARD's input, read at the moment of the click: running sessions with their provider, Genie-run
@@ -259,7 +259,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             activity: () => deps.activity(),
             ...(deps.cliDrain ? { cliDrain: deps.cliDrain } : {}),
             // Tynn #973: `elevate` is the host's, bound to the client that clicked (genie-host's effectsFor).
-            install: (tool, consent, elevate) => installTool(tool, consent, { ...toolchainOps(), ...(elevate ? { elevate } : {}) }),
+            install: (tool, consent, elevate, options) => installTool(tool, consent, { ...toolchainOps(), ...(elevate ? { elevate } : {}) }, options),
             // Tynn #970: Docker's Start, one elevated batch for the client that clicked, judged by `docker info` after.
             startDocker: (elevate) => startDocker({ platform: process.platform as Platform, run: execFileRunner, user: linuxUser(), elevate }),
             preview: async (tool) => {

@@ -505,7 +505,7 @@ row_sounds() { need_build && node scripts/sound-assets-check.mjs dist/renderer s
 
 row_seed() { need_app; }
 row_no-pty() { need_app && GENIE2_CODEX_BINARY="$PWD/scripts/stub-codex.mjs" GENIE_PAGE_PROBE=1 timeout 300 node scripts/agents-hold-no-pty-cdp.mjs; }
-row_smoke() { need_app && GENIE2_CODEX_BINARY="$PWD/scripts/stub-codex.mjs" GENIE_PAGE_PROBE=1 timeout 300 node scripts/smoke-cdp.mjs; }
+row_smoke() { need_app && GENIE2_CODEX_BINARY="$PWD/scripts/stub-codex.mjs" GENIE_PAGE_PROBE=1 SMOKE_SHOT_DIR="$OUT" timeout 300 node scripts/smoke-cdp.mjs; }
 row_layout() { need_app && GENIE2_CODEX_BINARY="$PWD/scripts/stub-codex.mjs" GENIE_PAGE_PROBE=1 timeout 300 node scripts/layout-sweep.mjs; }
 
 # THE ADMISSION BREAK CONTROL: the door's own check, broken on purpose, must FAIL row 1 with the refusal's words.

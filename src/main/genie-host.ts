@@ -62,6 +62,7 @@ import { HostRegistryStore } from './agent-stores-replica.js';
 import { ProviderModelCache } from '../core/provider-models.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
 import { UsageProbes } from '../core/usage-probe.js';
+import { USAGE_FAILURE } from '../core/usage-failure.js';
 import { readClaudeUsage } from './claude-usage-read.js';
 import type { Headroom, ReadingStamp } from '../core/headroom.js';
 import { ReadingAttribution } from '../core/reading-attribution.js';
@@ -1544,8 +1545,10 @@ async function main(): Promise<void> {
         canRead: async (account) => {
             const signedIn = await claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => realDescribeClaude(dir), defaultDir: () => claudeLaunchConfigDir({}) });
             if (signedIn === true) return null;
-            if (signedIn === null) return 'Claude Code could not be asked who is signed in';
-            return account.configDir === undefined ? "Claude Code's default home is signed in to another account now" : 'Claude Code says this account is not signed in';
+            if (signedIn === null) return { code: USAGE_FAILURE.whoUnknown, detail: 'Claude Code could not be asked who is signed in' };
+            return account.configDir === undefined
+                ? { code: USAGE_FAILURE.homeOtherAccount, detail: "Claude Code's default home is signed in to another account now" }
+                : { code: USAGE_FAILURE.signedOut, detail: 'Claude Code says this account is not signed in' };
         },
         lastReadingAt: (id) => headroomFeedNow?.readingAt('claude', id) ?? null,
         offer: (account, room) => { offerReadingNow?.(account.provider, room, { accountId: account.id, runId: 'usage-probe', fresh: true }); },

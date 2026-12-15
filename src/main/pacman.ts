@@ -1,5 +1,5 @@
 import { HOST_TOOLS, type PackageManager } from '../core/toolchain.js';
-import { OFFICIAL_REPOSITORIES, pacmanVersion, parsePacmanQ, parsePacmanSi, parsePacmanTargets, upgradedByInstall } from '../core/pacman.js';
+import { OFFICIAL_REPOSITORIES, pacmanVersion, parsePacmanQ, parsePacmanQu, parsePacmanSi, parsePacmanTargets, behindWords, systemUpdateOffer, upgradedByInstall, type SystemUpdateOffer } from '../core/pacman.js';
 import type { CommandRunner, LatestIndex } from './toolchain-prober.js';
 
 /**
@@ -21,6 +21,8 @@ export interface PacmanSync {
     targets(pkgs: readonly string[]): Promise<Array<{ name: string; version: string }> | null>;
     /** What is installed (`pacman -Q`). */
     installed(): Promise<Map<string, string>>;
+    /** The installed packages the same databases have newer (`pacman -Qu`); `null` when they cannot be read. */
+    pending(): Promise<Array<{ name: string; from: string; to: string }> | null>;
 }
 
 export function pacmanSync(ports: { run: CommandRunner; dbPath: string; now?: () => number }): PacmanSync {
@@ -54,6 +56,12 @@ export function pacmanSync(ports: { run: CommandRunner; dbPath: string; now?: ()
             return out === null ? null : parsePacmanTargets(out);
         },
         installed: async () => parsePacmanQ((await read(['-Q'])) ?? ''),
+        // `-Qu` exits 1 when nothing is out of date; its output (none) says so, not its status.
+        pending: async () => {
+            if (!(await refresh())) return null;
+            const out = await read(['-Qu', '--dbpath', ports.dbPath]);
+            return out === null ? null : parsePacmanQu(out);
+        },
     };
 }
 
@@ -79,22 +87,50 @@ export function withPacmanLatest(base: LatestIndex, ports: { packageManager: () 
     };
 }
 
+/** One installed package the repositories have newer. */
+export type PacmanPending = { readonly name: string; readonly from: string; readonly to: string };
+
 /**
- * THE CHECK BEFORE ANY PACMAN INSTALL OR UPDATE (the sync rule): the package is in an official repository, and the
- * transaction upgrades no installed package but `pkg` itself (an update) — nothing, for an install. `null` = go ahead;
- * otherwise the refusal, in words the card shows.
+ * What the check came to: refused (with, for an install on a system behind, the offer to update the system first), or go
+ * ahead (`behind`: what a whole-system update will move; empty unless it was asked for).
  */
-export async function pacmanPreflight(sync: PacmanSync, tool: string, pkgs: readonly string[], verb: 'install' | 'update'): Promise<string | null> {
+export type PacmanCheck = { readonly refused: string; readonly offer?: SystemUpdateOffer } | { readonly behind: readonly PacmanPending[] };
+
+/**
+ * THE CHECK BEFORE ANY PACMAN INSTALL OR UPDATE (the sync rule): the package is in an official repository; no installed
+ * package is behind the repositories but `pkg` itself (Tynn #785, the whole-system rule: what a transaction lists is
+ * not all it needs, since a library a binary loads may come from no dependency it declares); and the transaction
+ * upgrades no installed package but `pkg` itself (an update) — nothing, for an install.
+ *
+ * An install on a system behind is refused WITH AN OFFER: Genie updates the whole system, then installs (the owner's
+ * rule: Genie manages every install and upgrade). Asked with `wholeSystem` (the person confirmed that), what is behind
+ * is the plan's, not a refusal.
+ */
+export async function pacmanCheck(sync: PacmanSync, tool: string, pkgs: readonly string[], verb: 'install' | 'update', wholeSystem = false): Promise<PacmanCheck> {
     const ing = verb === 'install' ? 'installing' : 'updating';
+    const nothing = `nothing was ${verb === 'install' ? 'installed' : 'changed'}`;
     const info = await sync.info(pkgs);
-    if (info === null) return `Genie could not read Arch's package databases (checkupdates failed), so it cannot check that ${ing} ${tool} upgrades nothing else; nothing was ${verb === 'install' ? 'installed' : 'changed'}`;
+    if (info === null) return { refused: `Genie could not read Arch's package databases (checkupdates failed), so it cannot check that ${ing} ${tool} upgrades nothing else; ${nothing}` };
     const missing = pkgs.find((p) => { const hit = info.get(p); return !hit || !OFFICIAL_REPOSITORIES.includes(hit.repository); });
     if (missing !== undefined) {
-        return `${missing} is not in Arch's official repositories here (${OFFICIAL_REPOSITORIES.join(', ')}); Genie does not install from the AUR, so yay is not used`;
+        return { refused: `${missing} is not in Arch's official repositories here (${OFFICIAL_REPOSITORIES.join(', ')}); Genie does not install from the AUR, so yay is not used` };
     }
+    const pending = await sync.pending();
+    if (pending === null) return { refused: `Genie could not read which installed packages Arch's repositories have newer, so it cannot check that ${ing} ${tool} is not a partial upgrade; ${nothing}` };
+    const own = verb === 'update' ? pkgs : [];
+    const behindNow = pending.filter((p) => !own.includes(p.name));
+    if (wholeSystem) return { behind: behindNow };
+    // Behind: refused WITH the offer, for an install and an update alike (no dead end: Genie does the system update).
+    if (behindNow.length > 0) return { refused: behindWords(behindNow.length, verb, tool), offer: systemUpdateOffer(behindNow, verb) };
     const targets = await sync.targets(pkgs);
-    if (targets === null) return `Genie could not work out what ${ing} ${tool} with pacman would change; nothing was ${verb === 'install' ? 'installed' : 'changed'}`;
-    const moved = upgradedByInstall(targets, await sync.installed(), verb === 'update' ? pkgs : []);
-    if (moved.length > 0) return `${ing} ${tool} with pacman would also upgrade ${moved.join(', ')}, a partial upgrade Arch does not support; update the whole system first (omarchy-update, or pacman -Syu), then ${verb} ${tool}`;
-    return null;
+    if (targets === null) return { refused: `Genie could not work out what ${ing} ${tool} with pacman would change; ${nothing}` };
+    const moved = upgradedByInstall(targets, await sync.installed(), own);
+    if (moved.length > 0) return { refused: `${ing} ${tool} with pacman would also upgrade ${moved.join(', ')}, a partial upgrade Arch does not support; update the whole system first (omarchy-update, or pacman -Syu), then ${verb} ${tool}` };
+    return { behind: [] };
+}
+
+/** The check as a refusal or `null` (go ahead), for an update. */
+export async function pacmanPreflight(sync: PacmanSync, tool: string, pkgs: readonly string[], verb: 'install' | 'update'): Promise<string | null> {
+    const r = await pacmanCheck(sync, tool, pkgs, verb);
+    return 'refused' in r ? r.refused : null;
 }

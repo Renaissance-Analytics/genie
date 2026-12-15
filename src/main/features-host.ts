@@ -12,6 +12,7 @@ import type { KnowledgeStore } from './knowledge-store.js';
 import type { SettingsStore } from './settings-store.js';
 import { applyPersonalFeatureAction, customSoundData, personalFeatureSnapshot, type PersonalFeatureServices } from './feature-personal.js';
 import type { FeaturePorts, FeatureState } from './feature-ipc.js';
+import type { InstallOptions } from './toolchain-ops.js';
 import type { DeckItem } from '../core/deck.js';
 import { deckRefusalLine } from '../core/deck-refusal.js';
 import type { DeckAnswerPorts } from './deck-answer.js';
@@ -254,8 +255,8 @@ export class HostFeatures {
             // The keyring's Install asks THIS connection for the password too (Tynn #973).
             ...(keyring ? { keyring: { ...keyring, fix: () => keyring.fix(elevate), ...(keyring.press ? { press: () => keyring.press!(elevate) } : {}) } } : {}),
             ...(tc ? { toolchain: { ...tc,
-            ...(tc.install ? { install: (tool: string, consent: boolean) => tc.install!(tool, consent, elevate) } : {}),
-            update: (tool: string, version?: string, progress?: (step: string | null) => void) => tc.update(tool, version, progress, elevate),
+            ...(tc.install ? { install: (tool: string, consent: boolean, _elevate?: unknown, options?: InstallOptions) => (options ? tc.install!(tool, consent, elevate, options) : tc.install!(tool, consent, elevate)) } : {}),
+            update: (tool: string, version?: string, progress?: (step: string | null) => void, _elevate?: unknown, options?: { readonly systemUpdate?: boolean }) => (options ? tc.update(tool, version, progress, elevate, options) : tc.update(tool, version, progress, elevate)),
             // Tynn #970: Docker's Start asks THIS connection too.
             ...(tc.startDocker ? { startDocker: () => tc.startDocker!(elevate) } : {}),
             login: async provider => {

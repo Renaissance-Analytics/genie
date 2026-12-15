@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { ClaudeDriver } from '@particle-academy/prism-acp';
 import { RATE_LIMIT_META, headroomFromMeta, type Headroom } from '../core/headroom.js';
+import { USAGE_FAILURE, UsageReadError } from '../core/usage-failure.js';
 
 /** What it asks: one word back, so the turn costs as little as a turn can. */
 export const USAGE_PROBE_PROMPT = 'Reply with the single word OK.';
@@ -29,7 +30,9 @@ export interface ClaudeUsageReadOptions {
  *  - it is not an agent: no record, no ledger, no row anywhere.
  * Genie reads no credential: Claude Code signs the request with the account's own login, as it does for any agent. It
  * resolves with the first reading the turn reports, and rejects, saying why, when the turn reports none, the CLI ends, or it
- * does not answer in time. The process is always stopped.
+ * does not answer in time. The process is always stopped. A rejection is a UsageReadError (Tynn #789): its code is the
+ * provider's own reason when the turn failed with one (e.g. `oauth_org_not_allowed`), else Genie's own; its message is the raw
+ * detail.
  *
  * prism-acp's `nativeTools: 'none'` is not used: it is measured against one exact CLI version (2.1.311) and refuses any other.
  */
@@ -40,14 +43,14 @@ export function readClaudeUsage(options: ClaudeUsageReadOptions): Promise<Headro
         let driver: ClaudeDriver | null = null;
         // What the turn did say, for a failure's words: a notice's text, or why a frame was not mapped.
         const said: string[] = [];
-        const finish = (outcome: { room: Headroom } | { error: string }) => {
+        const finish = (outcome: { room: Headroom } | { code: string; error: string }) => {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
             try { driver?.kill(); } catch { /* already gone */ }
-            if ('room' in outcome) resolve(outcome.room); else reject(new Error(outcome.error));
+            if ('room' in outcome) resolve(outcome.room); else reject(new UsageReadError(outcome.code, outcome.error));
         };
-        const timer = setTimeout(() => finish({ error: 'Claude Code did not answer in time' }), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+        const timer = setTimeout(() => finish({ code: USAGE_FAILURE.timeout, error: 'Claude Code did not answer in time' }), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
         try {
             driver = new ClaudeDriver({
                 cwd: options.cwd,
@@ -73,15 +76,18 @@ export function readClaudeUsage(options: ClaudeUsageReadOptions): Promise<Headro
                 // The reading comes before the turn's result; a turn that ends without one reported none.
                 onTurnEnd: (outcome) => {
                     const why = outcome.isError ? ` (the turn failed${outcome.failure ? `: ${JSON.stringify(outcome.failure).slice(0, 200)}` : ''})` : said.length > 0 ? ` (it said: ${said.join(' | ')})` : '';
-                    setTimeout(() => finish({ error: `Claude Code reported no usage for this account${why}` }), 0);
+                    // The provider's own reason is the code when the turn failed with one; a failure naming none, or a clean turn
+                    // with no report, is Genie's own.
+                    const code = outcome.isError ? (outcome.failure?.reason || USAGE_FAILURE.unknown) : USAGE_FAILURE.noReading;
+                    setTimeout(() => finish({ code, error: `Claude Code reported no usage for this account${why}` }), 0);
                 },
-                onExit: () => { setTimeout(() => finish({ error: 'Claude Code ended before it reported this account\'s usage' }), 0); },
-                onProtocolError: (problem) => finish({ error: `Claude Code could not be asked: ${problem}` }),
+                onExit: () => { setTimeout(() => finish({ code: USAGE_FAILURE.ended, error: 'Claude Code ended before it reported this account\'s usage' }), 0); },
+                onProtocolError: (problem) => finish({ code: USAGE_FAILURE.cannotAsk, error: `Claude Code could not be asked: ${problem}` }),
             });
             driver.start();
             driver.prompt(USAGE_PROBE_PROMPT);
         } catch (error) {
-            finish({ error: `Claude Code could not be asked: ${error instanceof Error ? error.message : String(error)}` });
+            finish({ code: USAGE_FAILURE.cannotAsk, error: `Claude Code could not be asked: ${error instanceof Error ? error.message : String(error)}` });
         }
     });
 }
