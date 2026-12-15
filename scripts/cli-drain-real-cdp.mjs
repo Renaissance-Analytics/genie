@@ -132,7 +132,7 @@ async function partStart() {
     const after = spawnSync(claude, ['--version'], { env: h.env, encoding: 'utf8', timeout: 60_000, windowsHide: true }).stdout.trim();
     // Tynn #795: what was announced is what is installed. A newest read here, apart from Genie's own read, is moved by a
     // release that lands mid-run (1215-194050-22dea1: announced 2.1.347, `claude update` installed 2.1.348).
-    const announced = /Updating Claude Code \S+ → (\d+\.\d+\.\d+\S*)/.exec(waitText)?.[1] ?? null;
+    const announced = /Updating Claude Code \S+ → (\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)/.exec(waitText)?.[1] ?? null;
     check(announced !== null && after.startsWith(`${announced} `), `2b. Claude Code in that home is now the version announced (${announced ?? 'none announced'})`, `${after}; newest read before the launch ${latest}`);
 
     const agentStarted = await until(() => at(readOr(h.lifecycle), /spawn kind=agent|agent start owner=/) >= 0, 120_000);
