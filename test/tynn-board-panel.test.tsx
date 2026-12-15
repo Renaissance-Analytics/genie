@@ -252,7 +252,7 @@ describe('the board\'s controls', () => {
     });
 });
 
-describe('a card\'s detail: its Slice, minimal until the Slice panel (GC-2)', () => {
+describe('a card\'s detail: its Slice, in the Slice evidence panel (GC-2; its review, evidence and forms: tynn-slice-panel-gc2)', () => {
     it('its number, title as text, state, description, criteria and tasks, and a Close', () => {
         const detail = parseDetail(sliceJson('s1', { acceptance_criteria: ['It pulls'] }))!;
         const html = render(ready(VIEW, { detail }));
@@ -261,7 +261,7 @@ describe('a card\'s detail: its Slice, minimal until the Slice panel (GC-2)', ()
         expect(aside).toMatch(/data-tynn-detail-state="running"[^>]*>Running</);
         expect(aside).toContain('The board, pulled.');
         expect(aside).toContain('It pulls');
-        expect(aside).toMatch(/#1 Columns/);
+        expect(aside).toMatch(/data-tynn-task="t1"[^>]*>.*#1.*Columns/s);
         expect(aside).toMatch(/data-tynn-detail-close=""/);
     });
 

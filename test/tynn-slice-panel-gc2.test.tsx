@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { parseBoard, parseDetail, performBoardAction, taskSteps, type BoardActionInput, type BoardOp } from '../src/core/tynn-board.js';
+import { parseBoard, parseDetail, performBoardAction, refusalRule, taskSteps, type BoardActionInput, type BoardOp } from '../src/core/tynn-board.js';
 import { runTynnBoardAction, type TynnBoardPorts } from '../src/main/tynn-board-client.js';
 import { TynnBoardPanel } from '../src/renderer/components/TynnBoardPanel.js';
 import { TynnSlicePanel, type ReleaseOption } from '../src/renderer/components/TynnSlicePanel.js';
@@ -232,6 +232,21 @@ describe('proposing and releases from the board', () => {
         type($('[data-tynn-release-form] input[aria-label="Title"]'), 'Board, live');
         submit($('[data-tynn-release-form]'));
         expect(onAction).toHaveBeenCalledWith({ action: 'release.edit', ids: { releaseId: 'r1' }, body: { title: 'Board, live' } });
+    });
+});
+
+describe('a card step refused by a rule (a WIP limit) shows the rule on the board, not only the words', () => {
+    it('refusalRule names it; a refusal with no rule has none', () => {
+        expect(refusalRule({ ok: false, state: 'transition-refused', reason: 'At its limit.', rule: { scope: 'repo', key: 'wip.limit' } })).toBe('repo · wip.limit');
+        expect(refusalRule({ ok: false, state: 'transition-refused', reason: 'No.' })).toBeNull();
+        expect(refusalRule({ ok: false, state: 'mismatch', kind: 'update-genie', reason: 'Update.' })).toBeNull();
+    });
+
+    it('the board\'s refused line carries the rule beside Tynn\'s words', () => {
+        const view = parseBoard(boardJson([card('a', 'ready')]))!;
+        act(() => root.render(<TynnBoardPanel state={{ state: 'ready', view, refused: 'genie is at its WIP limit (3 of 3).', refusedRule: 'repo · wip.limit' }} onScope={() => undefined} onAction={() => undefined} />));
+        expect($('[data-tynn-board-refused]')?.textContent).toContain('genie is at its WIP limit (3 of 3).');
+        expect($('[data-tynn-board-refused] [data-tynn-board-refused-rule]')?.textContent).toContain('repo · wip.limit');
     });
 });
 
