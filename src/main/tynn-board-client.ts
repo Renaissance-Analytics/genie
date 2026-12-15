@@ -10,8 +10,9 @@ import {
     parseBoardChanges,
     parseClaimants,
     parseDetail,
-    proposeBody,
+    proposeShape,
     verbBody,
+    writeShape,
     type BoardChanges,
     type BoardDetail,
     type BoardIds,
@@ -20,6 +21,8 @@ import {
     type BoardScope,
     type BoardView,
     type Claimant,
+    type ReleaseOption,
+    type SliceRefusalDetail,
 } from '../core/tynn-board.js';
 
 /**
@@ -40,7 +43,7 @@ export interface TynnBoardPorts {
 }
 
 export type TynnBoardRefusal =
-    | { ok: false; state: 'not-linked' | 'signed-out' | 'transition-refused' | 'error'; reason: string }
+    | ({ ok: false; state: 'not-linked' | 'signed-out' | 'transition-refused' | 'error'; reason: string } & SliceRefusalDetail)
     /** This Genie and this Tynn do not match (PM GC-1): who must update, and why. The Tynn tab draws it as a notice. */
     | { ok: false; state: 'mismatch'; kind: TynnMismatchKind; reason: string };
 
@@ -74,7 +77,19 @@ export async function refusal(res: { status: number; json(): Promise<unknown> })
     const body = raw as { message?: unknown; errors?: Record<string, unknown> } | null;
     const firstError = body?.errors ? Object.values(body.errors).flat().find((m): m is string => typeof m === 'string') : undefined;
     const reason = firstError ?? (typeof body?.message === 'string' && body.message !== '' ? body.message : `Tynn answered ${res.status}`);
-    return { ok: false, state: res.status === 422 ? 'transition-refused' : 'error', reason };
+    return { ok: false, state: res.status === 422 ? 'transition-refused' : 'error', reason, ...sliceRefusalOf(raw) };
+}
+
+/** What a slice.refusal adds beyond its message; nothing for any other answer (a release's or a task's errors.status). */
+export function sliceRefusalOf(raw: unknown): SliceRefusalDetail {
+    const b = raw as { refused?: unknown; code?: unknown; rule?: { scope?: unknown; key?: unknown }; missing?: unknown; fix?: { who?: unknown } } | null;
+    if (b === null || typeof b !== 'object' || b.refused !== true) return {};
+    return {
+        ...(typeof b.code === 'string' ? { code: b.code } : {}),
+        ...(b.rule && typeof b.rule.scope === 'string' && typeof b.rule.key === 'string' ? { rule: { scope: b.rule.scope, key: b.rule.key } } : {}),
+        ...(Array.isArray(b.missing) ? { missing: b.missing.filter((m): m is string => typeof m === 'string') } : {}),
+        ...(b.fix && typeof b.fix.who === 'string' ? { fix: { who: b.fix.who } } : {}),
+    };
 }
 
 /** The scope as this side takes it: a repository (or `all`), a release, a lens Tynn knows, and a Slice to open. */
@@ -131,15 +146,17 @@ async function readClaimants(ports: TynnBoardPorts, path: string): Promise<{ ok:
 }
 
 /**
- * The body an action sends, or why it is refused here before anything is sent: a propose's title (and description and
- * release), a verb's reason when Tynn wants one, an assign's claimant. Everything else sends no body.
+ * The body an action sends, or why it is refused here before anything is sent: a propose's title, description and release
+ * (and a Spike's group), a write's fields as Tynn's rules take them, a step's reason and what it records, an assign's
+ * claimant. Everything else sends no body.
  */
 function bodyFor(action: string, raw: unknown): { body: unknown } | { refused: string } {
     const [kind, verb = ''] = action.split('.') as [string, string | undefined];
-    if (action === 'slice.propose') {
-        const body = proposeBody(raw, {});
-        return body === null ? { refused: 'A new Slice needs a title.' } : { body };
-    }
+    if (action === 'slice.propose') return proposeShape(raw, {});
+    // A DELETE carries nothing: whatever the caller passed (a reason, a revision) is not Tynn's to read.
+    if (action === 'slice.delete') return { body: null };
+    const write = writeShape(action, raw);
+    if (write !== null) return write;
     if (verb === 'assign') {
         const body = assignBody(raw);
         return body === null ? { refused: 'Pick a person or an agent to assign.' } : { body };
@@ -153,10 +170,33 @@ function bodyFor(action: string, raw: unknown): { body: unknown } | { refused: s
     return { body: reason === '' ? null : { reason } };
 }
 
+/**
+ * The project's releases (GET /releases, the contract's `releases.list`), for the propose form's and the move's release
+ * picker. Read through the board's own door, as the Assign picker's claimants are: no call of its own across the split.
+ */
+async function readReleases(ports: TynnBoardPorts, projectId: string): Promise<{ ok: true; releases: ReleaseOption[] } | TynnBoardRefusal> {
+    if (!ports.signedIn()) return SIGNED_OUT;
+    let res;
+    try { res = await ports.request(`/api/v1/projects/${encodeURIComponent(projectId)}/releases`, { method: 'GET' }); }
+    catch (error) { return thrownRefusal(error); }
+    if (!res.ok) return refusal(res);
+    const body = (await bodyOf(res)) as { data?: unknown } | null;
+    const rows = Array.isArray(body?.data) ? body.data : [];
+    const releases = rows.flatMap((r): ReleaseOption[] => {
+        const row = r as Record<string, unknown>;
+        const id = typeof row.id === 'string' ? row.id : null;
+        if (id === null) return [];
+        const s = (v: unknown) => (typeof v === 'string' ? v : '');
+        return [{ id, number: s(row.number), title: s(row.title), status: s(row.status), kind: row.release_kind === 'hotfix' ? 'hotfix' : 'roadmap' }];
+    });
+    return { ok: true, releases };
+}
+
 /** One action on the board, by the contract's id (`slice.run`, `release.review`, `task.done`…). */
-export async function runTynnBoardAction(ports: TynnBoardPorts, workspaceId: string, input: { action: string; ids: BoardIds; body?: unknown }): Promise<{ ok: true; claimants?: Claimant[] } | TynnBoardRefusal> {
+export async function runTynnBoardAction(ports: TynnBoardPorts, workspaceId: string, input: { action: string; ids: BoardIds; body?: unknown }): Promise<{ ok: true; claimants?: Claimant[]; releases?: ReleaseOption[] } | TynnBoardRefusal> {
     const projectId = ports.projectFor(workspaceId);
     if (projectId === null) return NOT_LINKED;
+    if (input.action === 'releases.list') return readReleases(ports, projectId);
     const request = boardActionRequest(projectId, input.action, input.ids ?? {});
     if (request === null) return { ok: false, state: 'error', reason: `The Tynn tab does not offer ${input.action}.` };
     if (input.action === 'board.claimants') return readClaimants(ports, request.path);

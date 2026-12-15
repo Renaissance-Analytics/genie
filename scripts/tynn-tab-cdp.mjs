@@ -184,18 +184,84 @@ function issuesBody(status) {
 }
 const REL = { id: 'rel-24', number: '2.4.0', kind: 'roadmap', colour: '#6366f1' };
 const card = (n, title, state, label, over = {}) => ({ id: `s-${n}`, number: n, slug: title.toLowerCase().replace(/[^a-z0-9]+/g, '-'), title, state, state_label: label, kind: 'slice', url: `https://tynn.ai/p/sample-project/slices/${n}`, release: REL, hotfix: false, holder: null, age_hours: 6, attempts: 1, evidence: { pr: null, merged: false, gate: false, review: false }, blocked_reason: null, pr_url: null, accepted_at: null, updated_at: isoIn(-0.3), ...over });
+// PM GC-2: Slice #45 walks the pull path for real — run, submit, accept from the evidence panel — so its card sits in the
+// column its state names, and GET /slices/s-45 answers what the panel draws (its checklist turns green on submit).
+const S45_LABEL = { ready: 'Ready', running: 'Running', awaiting_review: 'Awaiting review', accepted: 'Accepted' };
+const s45Card = () => card(45, 'Keyboard shortcuts sheet', tynn.s45.state, S45_LABEL[tynn.s45.state], tynn.s45.state === 'accepted' ? { accepted_at: isoIn(-0.01), evidence: { pr: '140', merged: true, gate: true, review: true } } : {});
+const inColumn = (key) => (tynn.s45.state === key ? [s45Card()] : []);
+function s45Body() {
+    const s = tynn.s45;
+    const open = s.state === 'awaiting_review';
+    return {
+        schema: 'slice.v1',
+        slice: {
+            id: 's-45', number: 45, state: s.state, state_label: S45_LABEL[s.state], kind: 'slice', spike_group: null, revision: s.revision,
+            merged_commit: s.state === 'accepted' ? 'c0ffee1' : null, merged_at: null, accepted_at: s.state === 'accepted' ? isoIn(-0.01) : null,
+            transitions: s.transitions, runs: s.runs, receipts: { handoffs: [], corrections: [], urls: { correction: 'https://tynn.ai/c' } },
+            evidence: s.evidence,
+            acceptance: {
+                open,
+                checklist: open ? [{ key: 'tasks', label: 'All tasks done or archived', met: true }, { key: 'gate', label: 'A gate pass at the merged commit', met: true }, { key: 'review', label: 'An independent review', met: true }] : [],
+                can_review: open, review_problem: null, urls: { accept: 'https://tynn.ai/a', reject: 'https://tynn.ai/r' },
+            },
+            source_issue: null, refusal: null, slug: 'keyboard-shortcuts-sheet', title: 'Keyboard shortcuts sheet', description: 'One sheet listing every shortcut, opened with ?.',
+            negative_case: null, acceptance_criteria: ['? opens the sheet', 'Every shortcut is listed'], release_id: 'rel-24', order: 1, claimed_by: null,
+            tasks: s.tasks, updated_at: isoIn(-0.01),
+        },
+    };
+}
+function stepS45(verb, sent) {
+    const s = tynn.s45;
+    const actor = { type: 'user', id: 'u1', name: 'Test Person' };
+    const to = { run: 'running', submit: 'awaiting_review', accept: 'accepted' }[verb];
+    const from = { run: 'ready', submit: 'running', accept: 'awaiting_review' }[verb];
+    if (to === undefined || s.state !== from) return null;
+    s.transitions.push({ id: `tr-${s.transitions.length + 1}`, from, to, verb, actor, via: 'genie', reason: null, at: isoIn(0) });
+    if (verb === 'run') s.runs.push({ id: 'run-1', attempt_no: 1, actor, outcome: 'open', started_at: isoIn(0), ended_at: null, pr_url: null, head_commit: null, cost_known: false, cost_usd: null, cost_source: null });
+    if (verb === 'submit') {
+        s.runs = s.runs.map((r) => ({ ...r, outcome: 'submitted', ended_at: isoIn(0), pr_url: 'https://github.com/example/sample-app/pull/140', head_commit: 'c0ffee1' }));
+        s.evidence.push({ id: 'ev-1', kind: 'gate_run', outcome: 'pass', gate_name: 'scripts/ci/gate.sh', commit: 'c0ffee1', url: 'https://ci.example.test/runs/140', note: null, source: 'asserted', actor: { type: 'agent', id: 'g1', name: 'builder' }, at: isoIn(0) });
+        s.evidence.push({ id: 'ev-2', kind: 'review', outcome: 'approve', gate_name: null, commit: 'c0ffee1', url: null, note: 'Reads well; every shortcut is there.', source: 'asserted', actor: { type: 'agent', id: 'g2', name: 'reviewer' }, at: isoIn(0) });
+    }
+    s.state = to;
+    s.revision += 1;
+    s.sent[verb] = sent;
+    return s45Body();
+}
+// PM GC-2 delete-proposed: #47 is a fresh proposal (Tynn deletes it: 204); #48 was proposed again after a rejection, so it
+// has history and Tynn refuses the delete, naming cancel (the 422 the contract's slice.delete declares).
+const PROPOSED = [
+    { id: 's-47', number: 47, title: 'Import from spreadsheets', transitions: [] },
+    { id: 's-48', number: 48, title: 'Per-user time zones', transitions: [{ id: 'tr-48-1', from: 'rejected', to: 'proposed', verb: 'repropose', actor: { type: 'user', id: 'u1', name: 'Test Person' }, via: 'web', reason: 'Scope it to the account page first', at: isoIn(-2) }] },
+];
+const DELETE_REFUSAL = { refused: true, code: 'has_history', message: 'Slice #48 has history, so it is not deleted: cancel it instead.', rule: { scope: 'workflow', key: 'slice.delete' }, missing: [], fix: { who: 'anyone' } };
+function proposedBody(p) {
+    return {
+        schema: 'slice.v1',
+        slice: {
+            id: p.id, number: p.number, state: 'proposed', state_label: 'Proposed', kind: 'slice', spike_group: null, revision: 1 + p.transitions.length,
+            merged_commit: null, merged_at: null, accepted_at: null, transitions: p.transitions, runs: [], receipts: { handoffs: [], corrections: [], urls: { correction: 'https://tynn.ai/c' } },
+            evidence: [], acceptance: { open: false, checklist: [], can_review: false, review_problem: null, urls: null },
+            source_issue: null, refusal: null, slug: p.title.toLowerCase().replace(/[^a-z0-9]+/g, '-'), title: p.title, description: '', negative_case: null,
+            acceptance_criteria: [], release_id: 'rel-24', order: p.number, claimed_by: null, tasks: [], updated_at: isoIn(-0.3),
+        },
+    };
+}
+const WIP_REFUSAL = { refused: true, code: 'wip_limit', message: 'builder is at its WIP limit (1 of 1).', rule: { scope: 'repo', key: 'wip.limit' }, missing: [], fix: { who: 'maintainer' } };
+const RELEASE_LIST = () => ({ ok: true, type: 'release.list', version: '1', meta: { count: tynn.releases.length }, data: tynn.releases });
+
 function boardBody(repositoryId) {
     const col = (key, label, counted, items) => ({ key, label, count: items.length, counted, items });
     return {
         schema: 'board.v1', project_id: PROJECT, repository_id: repositoryId, cursor: 'b-1',
         columns: [
-            col('ready', 'Ready', false, [card(45, 'Keyboard shortcuts sheet', 'ready', 'Ready'), card(46, 'Empty states for reports', 'ready', 'Ready')]),
-            col('running', 'Running', true, [card(42, 'Paginate the activity feed', 'running', 'Running', { holder: { type: 'agent', id: 'g1', name: 'builder' }, age_hours: 20 })]),
-            col('awaiting_review', 'Awaiting review', true, [card(41, 'CSV export keeps every row', 'awaiting_review', 'Awaiting review', { holder: { type: 'agent', id: 'g1', name: 'builder' }, evidence: { pr: '131', merged: false, gate: true, review: false }, pr_url: 'https://github.com/example/sample-app/pull/131' })]),
+            col('ready', 'Ready', false, [...inColumn('ready'), card(46, 'Empty states for reports', 'ready', 'Ready')]),
+            col('running', 'Running', true, [...inColumn('running'), card(42, 'Paginate the activity feed', 'running', 'Running', { holder: { type: 'agent', id: 'g1', name: 'builder' }, age_hours: 20 })]),
+            col('awaiting_review', 'Awaiting review', true, [...inColumn('awaiting_review'), card(41, 'CSV export keeps every row', 'awaiting_review', 'Awaiting review', { holder: { type: 'agent', id: 'g1', name: 'builder' }, evidence: { pr: '131', merged: false, gate: true, review: false }, pr_url: 'https://github.com/example/sample-app/pull/131' })]),
             col('blocked', 'Blocked', true, [card(38, 'Sign-in survives a restart', 'blocked', 'Blocked', { blocked_reason: 'Waiting on the keychain decision', attempts: 2 })]),
-            col('accepted', 'Accepted', false, [card(39, 'Release notes page', 'accepted', 'Accepted', { accepted_at: isoIn(-0.2), evidence: { pr: '127', merged: true, gate: true, review: true } })]),
+            col('accepted', 'Accepted', false, [...inColumn('accepted'), card(39, 'Release notes page', 'accepted', 'Accepted', { accepted_at: isoIn(-0.2), evidence: { pr: '127', merged: true, gate: true, review: true } })]),
         ],
-        proposed: { count: 2, items: [card(47, 'Import from spreadsheets', 'proposed', 'Proposed'), card(48, 'Per-user time zones', 'proposed', 'Proposed')] },
+        proposed: (() => { const items = PROPOSED.filter((p) => !tynn.deleted.includes(p.id)).map((p) => card(p.number, p.title, 'proposed', 'Proposed')); return { count: items.length, items }; })(),
         claims: { mode: 'optional', policy: 'any', can_assign: true },
         repository: repositoryId === null ? null : { id: repositoryId, name: 'example/sample-app', rules_url: RULES_URL },
         wip: { count: 4, limit: null, per_agent: null, counts: ['running', 'awaiting_review', 'blocked'] },
@@ -203,7 +269,15 @@ function boardBody(repositoryId) {
     };
 }
 
-const tynn = { mode: 'match', seq: 0, log: [], triaged: false };
+const tynn = {
+    mode: 'match', seq: 0, log: [], triaged: false,
+    deleted: [],
+    s45: { state: 'ready', revision: 1, transitions: [], runs: [], evidence: [], sent: {}, tasks: [{ id: 't-101', task_number: 101, title: 'List every shortcut', status: 'done', order: 1 }] },
+    releases: [
+        { id: 'rel-24', number: '2.4.0', title: 'Winter release', status: 'active', release_kind: 'roadmap', updated_at: isoIn(-1) },
+        { id: 'rel-25', number: '2.5.0', title: 'Spring planning', status: 'accepted', release_kind: 'roadmap', updated_at: isoIn(-1) },
+    ],
+};
 function metaBody() {
     if (tynn.mode === 'newer') return { current: NEWER_DATE, versions: [{ date: NEWER_DATE, sunset: null }], min_genie: '2.0.0-beta.66' };
     return { current: API_DATE, versions: [{ date: API_DATE, sunset: null }], min_genie: '2.0.0-beta.66' };
@@ -236,6 +310,31 @@ function tynnAnswers(req, res) {
         // then on the queue has it under Proposed, as Tynn's does.
         if (req.method === 'POST' && path === `${base}/issues/i1/triage`) { tynn.triaged = true; return reply(200, BECAME); }
         if (req.method === 'GET' && path === `${base}/board`) return reply(200, boardBody(url.searchParams.get('repo') === 'all' ? null : null));
+        // PM GC-2: the board's writes.
+        if (req.method === 'GET' && path === `${base}/slices/s-45`) return reply(200, s45Body());
+        const step = req.method === 'POST' ? new RegExp(`^${base}/slices/s-45/(run|submit|accept)$`).exec(path) : null;
+        if (step) { const b = stepS45(step[1], body); return b ? reply(200, b) : reply(422, { refused: true, code: 'state', message: `Slice #45 cannot ${step[1]} from ${tynn.s45.state}.`, rule: { scope: 'workflow', key: 'state' }, missing: [], fix: { who: 'anyone' } }); }
+        if (req.method === 'POST' && path === `${base}/slices/s-46/run`) return reply(422, WIP_REFUSAL);
+        const proposed = PROPOSED.find((p) => path === `${base}/slices/${p.id}` && !tynn.deleted.includes(p.id));
+        if (proposed && req.method === 'GET') return reply(200, proposedBody(proposed));
+        if (proposed && req.method === 'DELETE') {
+            if (proposed.transitions.length > 0) return reply(422, DELETE_REFUSAL);
+            tynn.deleted.push(proposed.id);
+            entry.status = 204; res.writeHead(204); return res.end();
+        }
+        if (req.method === 'GET' && path === `${base}/releases`) return reply(200, RELEASE_LIST());
+        if (req.method === 'POST' && path === `${base}/releases`) {
+            const made = { id: `rel-${tynn.releases.length + 30}`, number: String(body?.title ?? ''), title: String(body?.title ?? ''), status: 'draft', release_kind: body?.release_kind === 'hotfix' ? 'hotfix' : 'roadmap', updated_at: isoIn(0) };
+            tynn.releases.push(made);
+            tynn.releaseSent = body;
+            return reply(201, { schema: 'release.v1', release: { ...made, why: String(body?.why ?? ''), what: '', how: '', colour: 'teal', repository_id: REPO, order: 3, starts_at: null, ends_at: null }, receipt: { release: { id: made.id, number: made.number }, verb: 'create' } });
+        }
+        if (req.method === 'POST' && path === `${base}/tasks`) {
+            const t = { id: `t-${200 + tynn.s45.tasks.length}`, task_number: 200 + tynn.s45.tasks.length, title: String(body?.title ?? ''), status: 'backlog', order: tynn.s45.tasks.length + 1 };
+            if (body?.slice_id === 's-45') tynn.s45.tasks.push(t);
+            tynn.taskSent = body;
+            return reply(201, { id: t.id, task_number: t.task_number, title: t.title, status: t.status });
+        }
         if (req.method === 'GET' && path === `${base}/repos/${REPO}/board`) return reply(200, boardBody(REPO));
         if (req.method === 'GET' && path === `${base}/agents`) return reply(200, { project_id: PROJECT, agents: [] });
         if (req.method === 'GET' && path === '/api/v1/projects') return reply(200, { data: [{ id: PROJECT, name: 'Sample Project', slug: 'sample-project' }] });
@@ -509,6 +608,102 @@ try {
     const old = ['Backlog', 'In progress', 'QA', 'Done'].filter((w) => new RegExp(`(^|\\n)${w}(\\n|$)`, 'i').test(boardText));
     check(missing.length === 0 && old.length === 0, 'A12-the-board-draws-the-pull-board', `missing: ${missing.join(', ') || 'none'}; old column words: ${old.join(', ') || 'none'}; ${boardText.replace(/\s+/g, ' ').slice(0, 200)}`);
     await shot('5-board');
+
+    // ── C. THE BOARD WRITES (PM GC-2, Tynn #1064): pull a card → run → submit → accept from the evidence panel; a WIP
+    //    refusal shows its rule; a release is made; a task is added. Every step is clicked in the real app. ──
+    const press = (sel) => ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el || el.disabled) return false; el.click(); return true; })()`);
+    const fill = (sel, value) => ev(`(() => {
+        const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false;
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(value)});
+        el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+        return true;
+    })()`);
+    const send = (sel) => ev(`(() => { const f = document.querySelector(${JSON.stringify(sel)}); if (!f) return false; f.requestSubmit(); return true; })()`);
+    const cardState = (id) => ev(`document.querySelector('[data-tynn-card="${id}"]')?.getAttribute('data-tynn-card-state') ?? null`);
+    const runCard = async (id) => {
+        if (await press(`[data-tynn-card="${id}"] [data-tynn-verb="slice.run"]`)) return 'verb';
+        if (await press(`[data-tynn-card="${id}"] [data-tynn-start-choice]`)) { await sleep(300); return (await press(`[data-tynn-plain-start="${id}"]`)) ? 'menu' : 'no-plain-start'; }
+        return 'no-run-control';
+    };
+
+    await press('[data-tynn-open="s-45"]');
+    const panelOpened = await waitFor('the Slice evidence panel', `Boolean(document.querySelector('[data-tynn-detail="s-45"]'))`, 15_000);
+    check(Boolean(panelOpened), 'C1-a-card-opens-its-slice-evidence-panel');
+    const ran = await runCard('s-45');
+    const running = await waitFor('#45 running', `document.querySelector('[data-tynn-card="s-45"]')?.getAttribute('data-tynn-card-state') === 'running'`, 15_000);
+    check(Boolean(running), 'C2-run-moves-the-card-to-running', `run control: ${ran}; state ${await cardState('s-45')}`);
+    await press('[data-tynn-card="s-45"] [data-tynn-verb="slice.submit"]');
+    const waiting = await waitFor('#45 awaiting review', `document.querySelector('[data-tynn-card="s-45"]')?.getAttribute('data-tynn-card-state') === 'awaiting_review' && Boolean(document.querySelector('[data-tynn-detail="s-45"] [data-tynn-review]'))`, 15_000);
+    const review = await ev(`(() => {
+        const p = document.querySelector('[data-tynn-detail="s-45"]');
+        const checks = [...(p?.querySelectorAll('[data-tynn-check]') ?? [])].map((li) => li.getAttribute('data-tynn-check') + '=' + li.getAttribute('data-met'));
+        const accept = p?.querySelector('[data-tynn-accept]');
+        const cardHasAccept = Boolean(document.querySelector('[data-tynn-card="s-45"] [data-tynn-verb="slice.accept"]'));
+        return { checks, acceptEnabled: Boolean(accept) && !accept.disabled, reject: Boolean(p?.querySelector('[data-tynn-reject]')), evidence: p?.querySelectorAll('[data-tynn-evidence]').length ?? 0, cardHasAccept };
+    })()`);
+    check(Boolean(waiting) && review.acceptEnabled && review.reject && review.evidence === 2 && review.checks.every((c) => c.endsWith('=true')) && !review.cardHasAccept,
+        'C3-awaiting-review-the-panel-shows-the-checklist-evidence-and-accept-reject-the-card-does-not', JSON.stringify(review));
+    await ev(`document.querySelector('[data-tynn-detail="s-45"] [data-tynn-review]')?.scrollIntoView({ block: 'start' })`);
+    await shot('8-evidence-panel');
+    await press('[data-tynn-detail="s-45"] [data-tynn-accept]');
+    const accepted = await waitFor('#45 accepted', `document.querySelector('[data-tynn-card="s-45"]')?.getAttribute('data-tynn-card-state') === 'accepted'`, 15_000);
+    const acceptSent = tynn.s45.sent.accept;
+    check(Boolean(accepted) && acceptSent?.expected_revision === 3, 'C4-accept-from-the-evidence-panel-at-the-revision-read', `sent ${JSON.stringify(acceptSent ?? null)}; state ${await cardState('s-45')}`);
+    await waitFor('the done Flash to go', `!(document.body.innerText ?? '').includes('Slice accepted')`, 8_000);
+    await shot('8b-accepted');
+
+    const ranWip = await runCard('s-46');
+    const wip = await waitFor('the WIP refusal', `Boolean(document.querySelector('[data-tynn-board-refused]'))`, 15_000);
+    const wipText = await ev(`document.querySelector('[data-tynn-board-refused]')?.innerText ?? ''`);
+    const wipRule = await ev(`document.querySelector('[data-tynn-board-refused] [data-tynn-board-refused-rule]')?.innerText ?? ''`);
+    check(Boolean(wip) && wipText.includes('WIP limit') && wipRule.includes('repo · wip.limit'), 'C5-a-wip-refusal-shows-its-rule', `run control: ${ranWip}; ${String(wipText).replace(/\s+/g, ' ')}`);
+    await shot('9-wip-refusal');
+
+    await press('[data-tynn-new-release]');
+    await waitFor('the release form', `Boolean(document.querySelector('[data-tynn-release-form="new"]'))`, 10_000);
+    await fill('[data-tynn-release-form="new"] input[aria-label="Title"]', '2.6.0');
+    await fill('[data-tynn-release-form="new"] textarea[aria-label="Why"]', 'Keyboard-first: every action has a shortcut.');
+    await shot('10-release-form');
+    await send('[data-tynn-release-form="new"]');
+    const made = await waitFor('the release made', `!document.querySelector('[data-tynn-release-form]')`, 15_000);
+    check(Boolean(made) && tynn.releaseSent?.title === '2.6.0' && tynn.releaseSent?.why?.startsWith('Keyboard-first') && tynn.releaseSent?.release_kind === 'roadmap', 'C6-new-release-creates-it', `sent ${JSON.stringify(tynn.releaseSent ?? null)}`);
+
+    await press('[data-tynn-detail="s-45"] [data-tynn-task-new]');
+    await waitFor('the task form', `Boolean(document.querySelector('[data-tynn-detail="s-45"] [data-tynn-task-form]'))`, 10_000);
+    await fill('[data-tynn-task-form] input[aria-label="Title"]', 'Print the sheet');
+    await fill('[data-tynn-task-form] textarea[aria-label="Description"]', 'The sheet prints on one page.');
+    await send('[data-tynn-task-form]');
+    const added = await waitFor('the new task', `(document.querySelector('[data-tynn-detail="s-45"]')?.innerText ?? '').includes('Print the sheet')`, 15_000);
+    check(Boolean(added) && tynn.taskSent?.slice_id === 's-45' && tynn.taskSent?.title === 'Print the sheet', 'C7-add-task-creates-it-on-the-slice', `sent ${JSON.stringify(tynn.taskSent ?? null)}`);
+    await ev(`document.querySelector('[data-tynn-detail="s-45"] [data-tynn-task-new]')?.scrollIntoView({ block: 'center' })`);
+    await waitFor('the done Flash to go', `!(document.body.innerText ?? '').includes('Task added')`, 8_000);
+    await shot('11-task-added');
+
+    // delete-proposed: #48 has history, so Tynn refuses and says to cancel; #47 is fresh and goes.
+    const openProposed = async (id) => {
+        if (!(await ev(`Boolean(document.querySelector('[data-tynn-open="${id}"]'))`))) await press('[data-tynn-proposed-toggle]');
+        await waitFor(`the proposed card ${id}`, `Boolean(document.querySelector('[data-tynn-open="${id}"]'))`, 10_000);
+        await press(`[data-tynn-open="${id}"]`);
+        return await waitFor(`the panel of ${id}`, `Boolean(document.querySelector('[data-tynn-detail="${id}"] [data-tynn-slice-delete]'))`, 15_000);
+    };
+    const refusedOpen = await openProposed('s-48');
+    await press('[data-tynn-detail="s-48"] [data-tynn-slice-delete]');
+    await press('[data-tynn-delete-confirm] [data-tynn-delete-yes]');
+    const delRefused = await waitFor('the delete refusal', `Boolean(document.querySelector('[data-tynn-detail="s-48"] [data-tynn-refusal]'))`, 15_000);
+    const delRefusal = await ev(`document.querySelector('[data-tynn-detail="s-48"] [data-tynn-refusal]')?.innerText ?? ''`);
+    check(Boolean(refusedOpen) && Boolean(delRefused) && /cancel it instead/.test(delRefusal) && delRefusal.includes('slice.delete') && !tynn.deleted.includes('s-48'),
+        'C8-deleting-a-slice-with-history-is-refused-naming-cancel', String(delRefusal).replace(/\s+/g, ' '));
+    await shot('12-delete-refused');
+    const freshOpen = await openProposed('s-47');
+    await press('[data-tynn-detail="s-47"] [data-tynn-slice-delete]');
+    const asks = await waitFor('the delete confirm', `/cannot be undone/i.test(document.querySelector('[data-tynn-detail="s-47"] [data-tynn-delete-confirm]')?.innerText ?? '')`, 10_000);
+    await shot('12b-delete-confirm');
+    await press('[data-tynn-detail="s-47"] [data-tynn-delete-confirm] [data-tynn-delete-yes]');
+    const deletedGone = await waitFor('#47 gone', `!document.querySelector('[data-tynn-detail="s-47"]') && !document.querySelector('[data-tynn-open="s-47"]') && !document.querySelector('[data-tynn-detail-refused]')`, 15_000);
+    const deletes = tynn.log.filter((e) => e.method === 'DELETE').map((e) => `${e.path.split('/').pop()}=${e.status}`);
+    check(Boolean(freshOpen) && Boolean(asks) && Boolean(deletedGone) && tynn.deleted.includes('s-47'), 'C9-a-fresh-proposed-slice-is-deleted-after-one-confirm-and-leaves-the-board', `DELETEs: ${deletes.join(', ')}`);
+    await shot('12c-deleted');
 
     const v1 = tynn.log.filter((e) => e.path.startsWith('/api/v1/'));
     const undated = v1.filter((e) => e.version !== API_DATE);
