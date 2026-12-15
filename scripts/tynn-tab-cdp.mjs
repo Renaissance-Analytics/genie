@@ -278,8 +278,38 @@ const tynn = {
     releases: [
         { id: 'rel-24', number: '2.4.0', title: 'Winter release', status: 'active', release_kind: 'roadmap', updated_at: isoIn(-1) },
         { id: 'rel-25', number: '2.5.0', title: 'Spring planning', status: 'accepted', release_kind: 'roadmap', updated_at: isoIn(-1) },
+        // PM GC-3: the overview's two released releases (their kind is only here), and three waiting for their go.
+        { id: 'rel-23', number: '2.3.0', title: 'Autumn polish', status: 'released', release_kind: 'roadmap', updated_at: isoIn(-21) },
+        { id: 'rel-22', number: '2.2.0', title: 'Summer cleanup', status: 'released', release_kind: 'hotfix', updated_at: isoIn(-60) },
+        { id: 'rel-26', number: '2.4.1', title: 'Sync fixes', status: 'review', release_kind: 'roadmap', updated_at: isoIn(-0.2) },
+        { id: 'rel-27', number: '2.3.1', title: 'Login hotfix', status: 'review', release_kind: 'hotfix', updated_at: isoIn(-0.1) },
+        { id: 'rel-28', number: '2.4.2', title: 'No repository yet', status: 'review', release_kind: 'roadmap', updated_at: isoIn(-0.1) },
     ],
 };
+/** GET /releases/{id}/decision (release_decision.v1): rel-26 unsigned (Tynn's draft), rel-27 signed, rel-28 refused. */
+const decisionItem = (kind, n, title, state) => ({ kind, id: `s-${n}`, number: n, title, state });
+const DECISIONS = {
+    'rel-26': {
+        schema: 'release_decision.v1', version: { id: 'rel-26', number: '2.4.1', title: 'Sync fixes' }, required: true,
+        decision: { required: true, signed: false, valid: false, consumed: false, problem: { code: 'unsigned', message: 'The release go is not signed yet.' }, record_id: null, signed_by: null, signed_at: null, in: [], not_in: [], hidden: { in: 0, not_in: 0 }, evidence: [] },
+        draft: {
+            version: { id: 'rel-26', number: '2.4.1' },
+            in: [decisionItem('slice', 51, 'Sync resumes after sleep', 'accepted'), decisionItem('slice', 52, 'Conflict banner names the file', 'accepted')],
+            not_in: [decisionItem('slice', 46, 'Offline queue', 'running'), decisionItem('slice', 38, 'Bulk export to CSV', 'ready')],
+            evidence: [{ kind: 'gate_run', outcome: 'pass', label: 'scripts/ci/gate.sh', commit: 'c0ffee1', url: null }],
+            release_commit: 'c0ffee1', version_digest: 'sha256:abc', hidden: { in: 0, not_in: 3 },
+        },
+    },
+    'rel-27': {
+        schema: 'release_decision.v1', version: { id: 'rel-27', number: '2.3.1', title: 'Login hotfix' }, required: true,
+        decision: {
+            required: true, signed: true, valid: true, consumed: false, problem: null, record_id: 'rd-1', signed_by: { id: 'u-2', name: 'Release Signer' }, signed_at: isoIn(-0.05),
+            in: [decisionItem('slice', 60, 'Login keeps the session', 'accepted')], not_in: [decisionItem('slice', 61, 'Remember the last workspace', 'ready')], hidden: { in: 0, not_in: 0 },
+            evidence: [{ kind: 'gate_run', outcome: 'pass', label: 'scripts/ci/gate.sh', commit: 'beef123', url: null }],
+        },
+    },
+};
+const DECISION_REFUSAL = { refused: true, code: 'no_repository', message: 'Release 2.4.2 has no repository, so it has no release decision.', rule: { scope: 'release', key: 'decision.repository' }, missing: ['repository'], fix: { who: 'maintainer' } };
 function metaBody() {
     if (tynn.mode === 'newer') return { current: NEWER_DATE, versions: [{ date: NEWER_DATE, sunset: null }], min_genie: '2.0.0-beta.66' };
     return { current: API_DATE, versions: [{ date: API_DATE, sunset: null }], min_genie: '2.0.0-beta.66' };
@@ -324,7 +354,13 @@ function tynnAnswers(req, res) {
             tynn.deleted.push(proposed.id);
             entry.status = 204; res.writeHead(204); return res.end();
         }
-        if (req.method === 'GET' && path === `${base}/releases`) return reply(200, RELEASE_LIST());
+        if (req.method === 'GET' && path === `${base}/releases`) {
+            const kind = url.searchParams.get('kind');
+            const list = RELEASE_LIST();
+            return reply(200, kind ? { ...list, meta: { count: list.data.filter((r) => r.release_kind === kind).length }, data: list.data.filter((r) => r.release_kind === kind) } : list);
+        }
+        const decided = req.method === 'GET' ? new RegExp(`^${base}/releases/([^/]+)/decision$`).exec(path) : null;
+        if (decided) return DECISIONS[decided[1]] ? reply(200, DECISIONS[decided[1]]) : reply(422, DECISION_REFUSAL);
         if (req.method === 'POST' && path === `${base}/releases`) {
             const made = { id: `rel-${tynn.releases.length + 30}`, number: String(body?.title ?? ''), title: String(body?.title ?? ''), status: 'draft', release_kind: body?.release_kind === 'hotfix' ? 'hotfix' : 'roadmap', updated_at: isoIn(0) };
             tynn.releases.push(made);
@@ -554,6 +590,50 @@ try {
     check(Boolean(rel) && relText.includes('Autumn polish') && relText.includes('Exports stream instead of buffering'), 'A8-releases-draws-the-overview-and-its-top-slices', relText.slice(0, 200));
     await shot('3-releases');
 
+    // ── D. RELEASES AROUND THE RELEASE DECISION (PM GC-3, Tynn #936): each card's kind in release-kind.ts's colours, the
+    //    releases waiting for their go with their decision (Tynn's draft, or the signed one), a refused decision on its own
+    //    card, and the kind filter asking Tynn with ?kind=. ──
+    const releasesSeen = () => ev(`JSON.stringify({
+        kinds: Object.fromEntries([...document.querySelectorAll('[data-release]')].map((c) => [c.getAttribute('data-release'), c.querySelector('[data-release-kind]')?.getAttribute('data-release-kind') + '/' + c.querySelector('[data-release-colour]')?.getAttribute('data-release-colour')])),
+        waiting: [...document.querySelectorAll('[data-release-waiting]')].map((w) => ({
+            id: w.getAttribute('data-release-waiting'),
+            decision: w.querySelector('[data-release-decision]')?.getAttribute('data-release-decision') ?? null,
+            notIn: [...w.querySelectorAll('[data-decision-not-in]')].map((e) => e.getAttribute('data-decision-not-in')),
+            hidden: (w.querySelector('[data-decision-hidden="not_in"]')?.innerText ?? '').trim(),
+            evidence: [...w.querySelectorAll('[data-decision-evidence]')].map((e) => (e.innerText ?? '').replace(/\\s+/g, ' ').trim()),
+            signer: (w.querySelector('[data-decision-signer]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
+            refused: (w.querySelector('[data-release-decision-refused]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
+            signButton: Boolean(w.querySelector('button[data-decision-sign]')),
+        })),
+        filter: Object.fromEntries([...document.querySelectorAll('[data-releases-kind-filter]')].map((b) => [b.getAttribute('data-releases-kind-filter'), b.getAttribute('aria-pressed')])),
+    })`).then((t) => JSON.parse(t ?? '{}'));
+    await waitFor('the releases waiting for their go', `document.querySelectorAll('[data-release-waiting]').length >= 3`, 30_000);
+    const seenAll = await releasesSeen();
+    check(seenAll.kinds?.['rel-23'] === 'roadmap/slate' && seenAll.kinds?.['rel-22'] === 'hotfix/red', 'D1-each-release-card-shows-its-kind-in-release-kind-colours', JSON.stringify(seenAll.kinds));
+    const w26 = seenAll.waiting?.find((w) => w.id === 'rel-26');
+    check(Boolean(w26) && w26.decision === 'draft' && w26.notIn.join(',') === 's-46,s-38' && /3 more/.test(w26.hidden) && w26.evidence.some((e) => e.includes('scripts/ci/gate.sh')) && /release signer signs it on Tynn's Releases page/i.test(w26.signer) && !w26.signButton,
+        'D2-an-unsigned-release-shows-tynns-draft-what-is-not-in-and-who-signs-it', JSON.stringify(w26 ?? null));
+    const w27 = seenAll.waiting?.find((w) => w.id === 'rel-27');
+    check(Boolean(w27) && w27.decision === 'signed' && w27.signer.includes('Release Signer') && w27.notIn.join(',') === 's-61' && !w27.signButton, 'D3-a-signed-release-shows-the-signed-decision-and-its-signer', JSON.stringify(w27 ?? null));
+    const w28 = seenAll.waiting?.find((w) => w.id === 'rel-28');
+    check(Boolean(w28) && w28.decision === null && w28.refused.includes('has no repository'), 'D4-a-refused-decision-shows-tynns-reason-on-that-card-only', JSON.stringify(w28 ?? null));
+    await ev(`document.querySelector('[data-release-waiting="rel-26"]')?.scrollIntoView({ block: 'start' })`); await sleep(300);
+    await shot('3b-release-waiting-draft');
+    await ev(`document.querySelector('[data-release-waiting="rel-27"]')?.scrollIntoView({ block: 'start' })`); await sleep(300);
+    await shot('3c-release-waiting-signed');
+    const listAsked = tynn.log.length;
+    await ev(`document.querySelector('[data-releases-kind-filter="hotfix"]')?.click()`);
+    await waitFor('the hotfix releases', `!document.querySelector('[data-release="rel-23"]') && Boolean(document.querySelector('[data-release="rel-22"]'))`, 30_000);
+    await settled('Releases (hotfix)');
+    const seenHot = await releasesSeen();
+    const askedHot = tynn.log.slice(listAsked).filter((e) => e.path === `/api/v1/projects/${PROJECT}/releases`).map((e) => e.query);
+    check(askedHot.includes('?kind=hotfix') && Object.keys(seenHot.kinds ?? {}).join(',') === 'rel-22' && (seenHot.waiting ?? []).map((w) => w.id).join(',') === 'rel-27' && seenHot.filter?.hotfix === 'true' && seenHot.filter?.all === 'false',
+        'D5-the-hotfix-filter-asks-tynn-for-hotfixes-and-shows-only-them', JSON.stringify({ askedHot, kinds: seenHot.kinds, waiting: (seenHot.waiting ?? []).map((w) => w.id), filter: seenHot.filter }));
+    await ev(`document.querySelector('[data-tynn-page="releases"]')?.scrollIntoView({ block: 'start' })`); await sleep(300);
+    await shot('3d-releases-hotfix');
+    await ev(`document.querySelector('[data-releases-kind-filter="all"]')?.click()`);
+    await waitFor('all releases again', `Boolean(document.querySelector('[data-release="rel-23"]'))`, 30_000);
+
     await section('issues');
     await waitFor('the Issues queue', `Boolean(document.querySelector('[data-issue-card="i1"]'))`, 30_000);
     await settled('Issues');
@@ -626,8 +706,11 @@ try {
         await sleep(400);
     }
     const boardAt = await boardRowWidth();
-    const dockAt = await ev(`Math.round(document.querySelector('[data-chat-dock], [data-dock="chat"], aside[aria-label*="hat"]')?.getBoundingClientRect().width ?? -1)`);
-    check(Math.abs(boardAt - OWNER_BOARD) <= 20, 'C0-the-board-is-at-the-owners-width-about-1130', `board row ${boardAt} px in a ${windowWidth} px window; chat dock ${dockAt} px`);
+    // The chat dock is measured, never assumed (coordinator, GC-2 review): Shell.tsx's always-drawn [data-dock-frame="chat"]
+    // at its default width — chat-width.ts draws min(520, window − 560 kept for the view), never under the dock's 380.
+    const dockAt = await ev(`Math.round(document.querySelector('[data-dock-frame="chat"]')?.getBoundingClientRect().width ?? -1)`);
+    const dockDefault = Math.min(Math.max(380, windowWidth - 560), Math.max(380, 520));
+    check(Math.abs(boardAt - OWNER_BOARD) <= 20 && Math.abs(dockAt - dockDefault) <= 2, 'C0-the-board-is-at-the-owners-width-about-1130-beside-the-chat-dock-at-its-default', `board row ${boardAt} px in a ${windowWidth} px window; chat dock measured ${dockAt} px (default drawn ${dockDefault} px)`);
     // No lane cut while the Slice panel is open: every lane is wholly in the lanes' view or wholly out of it, and the panel
     // sits beside the lanes, never over them. A control first: the same gauge must see at least two lanes in view.
     const wholeLanes = (tag) => ev(`(() => {
