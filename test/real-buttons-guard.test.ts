@@ -14,7 +14,9 @@ import { REAL_BUTTONS_ALLOWLIST } from './real-buttons-allowlist.js';
  *   - a raw `<button>` or `<a>`;
  *   - `onClick`/`onDoubleClick` on an element that is not a control (div, span, li, td, img…), however it is passed;
  *   - `role="button"`/`role="link"` on a non-control;
- *   - `cursor-pointer` on something with no click handler.
+ *   - `cursor-pointer` on something with no click handler;
+ *   - a menu or tab item made into a Button, and a popup menu built by hand (role="menu", a floating `<details>`): use
+ *     react-fancy's Dropdown, Tabs, Sidebar or MultiSwitch (Tynn #1115: "should not be buttons, it's a menu ... everywhere").
  *
  * The allowlist (test/real-buttons-allowlist.ts) started as the full inventory on 2026-11-01
  * (.ai/plans/genie-2-real-buttons-audit.md in the envelope). Its counts must match EXACTLY: one more is a new violation,
@@ -78,6 +80,27 @@ describe('the scanner (positive and negative controls: it can see each violation
         expect(rules(src)).toEqual(['menu-as-button', 'menu-as-button']);
     });
 
+    it('sees a hand-built menu: role="menu"/"listbox" on an element, and a <details> whose body is a popup (Tynn #1115)', () => {
+        const src = [
+            'const A = () => <>',
+            '  <span role="menu" aria-label="Start"><Button>Start</Button></span>',
+            '  <ul role="listbox" />',
+            '  <details data-action="add"><summary>plugin</summary><ul className="absolute right-0 top-full z-20"><li /></ul></details>',
+            '</>;',
+        ].join('\n');
+        expect(rules(src)).toEqual(['hand-built-menu', 'hand-built-menu', 'hand-built-menu']);
+    });
+
+    it('does NOT count react-fancy Dropdown, or a <details> that opens in place (a disclosure: runs, logs)', () => {
+        const src = [
+            'const A = () => <>',
+            '  <Dropdown><Dropdown.Trigger><Button>More</Button></Dropdown.Trigger><Dropdown.Items><Dropdown.Item onClick={go}>Go</Dropdown.Item></Dropdown.Items></Dropdown>',
+            '  <details data-flow-runs=""><summary>Runs</summary><ol className="mt-1 flex flex-col"><li><Button onClick={go}>Review</Button></li></ol></details>',
+            '</>;',
+        ].join('\n');
+        expect(rules(src)).toEqual([]);
+    });
+
     it('reports the line of the element, so a failure points at it', () => {
         const [f] = scanSource('const A = () => (\n  <div>\n    <button>x</button>\n  </div>\n);', 'x.tsx');
         expect(f).toMatchObject({ rule: 'raw-button', line: 3, owner: 'A' });
@@ -100,6 +123,12 @@ describe('the renderer: real buttons and real links only (ratchet)', () => {
         }
         const keys = REAL_BUTTONS_ALLOWLIST.map((e) => `${e.file}|${e.rule}`);
         expect(new Set(keys).size, 'one entry per file and rule').toBe(keys.length);
+    });
+
+    it('a raw <button> or <a> and a hand-built menu are never debt (Tynn #1115): only a `special:` reason keeps one', () => {
+        const debt = REAL_BUTTONS_ALLOWLIST.filter((e) => ['raw-button', 'raw-anchor', 'hand-built-menu'].includes(e.rule) && !e.reason.startsWith('special:'))
+            .map((e) => `${e.file} ${e.rule}: ${e.count} (${e.reason})`);
+        expect(debt, debt.join('\n')).toEqual([]);
     });
 
     it('no NEW violations: nothing exceeds its allowlisted count (use react-fancy <Button>, or <Button href> for a link)', () => {
