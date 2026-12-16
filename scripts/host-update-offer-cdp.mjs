@@ -74,7 +74,7 @@ function fakeHost(name, isOwner) {
     const { WebSocketServer } = require('ws');
     const server = createServer();
     const wss = new WebSocketServer({ server });
-    const heard = { hellos: 0, pinHellos: 0, tokenHellos: 0, updates: 0, calls: [], build: OLD_BUILD, sockets: new Set(), downUntil: 0 };
+    const heard = { hellos: 0, pinHellos: 0, tokenHellos: 0, refusedHellos: 0, updates: 0, calls: [], build: OLD_BUILD, sockets: new Set(), downUntil: 0 };
     wss.on('connection', (socket) => {
         // Restarting on its update: nothing answers for a while, as a host whose launcher is swapping it.
         if (Date.now() < heard.downUntil) { socket.terminate(); return; }
@@ -88,7 +88,7 @@ function fakeHost(name, isOwner) {
                 heard.hellos++;
                 const pin = frame.auth?.kind === 'pin' && frame.auth.code === PIN;
                 const token = frame.auth?.kind === 'token' && frame.auth.token === MINTED;
-                if (!pin && !token) { socket.send(JSON.stringify({ kind: 'refused', reason: `${name} needs the PIN` })); return; }
+                if (!pin && !token) { heard.refusedHellos++; socket.send(JSON.stringify({ kind: 'refused', reason: `${name} needs the PIN` })); return; }
                 if (pin) heard.pinHellos++; else heard.tokenHellos++;
                 // The same wire schema as this window: the host is behind by its BUILD, and everything else works.
                 offer = { schema: frame.schema, minSchema: frame.minSchema, capabilities: frame.capabilities ?? [] };
@@ -327,6 +327,19 @@ try {
         after.said === `studio is updated: it runs Genie ${VERSION}.` && after.connected && after.shell && !after.connectingScreen && !after.pairingError && !after.pinForm
         && after.behind === 'false' && !after.badge.includes('Update available'), after);
     check('5b-it-came-back-through-the-saved-token-no-pin-typed', studio.heard.pinHellos === 1 && studio.heard.tokenHellos >= 1, { pinHellos: studio.heard.pinHellos, tokenHellos: studio.heard.tokenHellos });
+    // (5c) And it STAYS in the host: a second dialer (the update flow beside the window's own redial) closed the connection
+    // the first had just brought back, a second after the result (run 1216-203126-083de5: 3 hellos, one refused).
+    const hellosAtDone = studio.heard.hellos;
+    await sleep(6_000);
+    const later = JSON.parse(await win.evaluate(`JSON.stringify({
+      connected: Boolean(document.querySelector('[data-remote-badge]')),
+      connectingScreen: Boolean(document.querySelector('[data-remote-window]')),
+      pinForm: Boolean(document.querySelector('input[name="pin"]')),
+      done: Boolean(document.querySelector('[data-host-update="done"]')),
+    })`));
+    proof.seen.doneLater = { ...later, hellosAtDone, hellos: studio.heard.hellos, refused: studio.heard.refusedHellos, open: studio.heard.sockets.size };
+    check('5c-it-stays-in-the-host-one-reconnection-no-extra-dial', later.connected && !later.connectingScreen && !later.pinForm && later.done
+        && studio.heard.hellos === hellosAtDone && studio.heard.refusedHellos === 0 && studio.heard.tokenHellos === 1 && studio.heard.sockets.size === 1, proof.seen.doneLater);
     await shot(win, '5-done');
     check('6-host-update-was-asked-exactly-once', studio.heard.updates === 1, { updates: studio.heard.updates, hellos: studio.heard.hellos, calls: studio.heard.calls.filter((m) => m.startsWith('host.')) });
 
