@@ -46,12 +46,6 @@ describe('the popover', () => {
     });
 });
 
-    it('CONTROL: TynnWorkstationRows with onSetRole still offers it (what Settings renders)', () => {
-        const html = renderToStaticMarkup(<TynnWorkstationRows list={LIST} onOpenWorkstation={() => {}} onSetRole={setRole} />);
-        expect(html).toContain('data-action="change-role"');
-    });
-});
-
 describe('wired: the title bar and ⌘K hand nothing a role switch (Tynn #893)', () => {
     const strip = (text: string): string => text.split(/\r?\n/).map((l) => l.replace(/(^|[^:])\/\/.*$/, '$1')).join('\n');
     const shell = strip(readFileSync(new URL('../src/renderer/Shell.tsx', import.meta.url), 'utf8'));

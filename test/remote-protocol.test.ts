@@ -138,7 +138,8 @@ describe('the capability table', () => {
         // 195 with `elevation.answer` (a write: the client's answer to the host's password prompt, from the asked connection only) (Tynn #973).
         // 196 with `updates.openLauncher` (local: a local window's "Updates (N)" asks the host to open the launcher's Updates
         // window) (Tynn #1058 L6).
-        expect(REMOTE_METHODS.length).toBe(196);
+        // 195 again without `tynnNetwork.setRole`: Genie no longer changes a workstation's role (Tynn #893).
+        expect(REMOTE_METHODS.length).toBe(195);
         expect(capabilityOf('updates.openLauncher')).toBe('local');
         expect(capabilityOf('elevation.answer')).toBe('write');
         expect(capabilityOf('agents.setAppWakeCap')).toBe('write');

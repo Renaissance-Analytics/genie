@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse } from '@babel/parser';
+import { parseAst } from 'vite';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
  *
  * A guard over src/: neither word, nor its plural, in code, strings, JSX text or identifiers, matched as a whole
  * camel-case word (`DroneSkew`, `onPilot`, `'drone'`, `Make pilot`), types included. Comments do not count: what is
- * scanned is the file's TOKENS (Babel's TypeScript parser), and a comment is not a token. (esbuild, which the PM cutover
+ * scanned is the file's SYNTAX TREE (vite's parseAst, oxc), and a comment is not in it. (esbuild, which the PM cutover
  * guard uses, erases types, and a `'pilot' | 'host'` union or a `DroneSkew` interface passed it: the red run showed it.)
  *
  * THE ONE EXCEPTION (coordinator ruling 2026-12-16): Tynn's API still says a workstation's role with these two words, and
@@ -28,13 +28,25 @@ function sourceFiles(dir: string): string[] {
     });
 }
 
-/** A file's tokens as written, one per line: code, types, strings, JSX text and names; never a comment. */
+/** Every name, string, template part and JSX text in a file's syntax tree, types included; never a comment. */
 function codeOf(file: string, text: string): string {
-    const plugins: Array<'typescript' | 'jsx'> = file.endsWith('.tsx') ? ['typescript', 'jsx'] : /\.m?ts$/.test(file) ? ['typescript'] : ['jsx'];
-    const ast = parse(text, { sourceType: 'module', plugins, tokens: true, errorRecovery: true, sourceFilename: file });
-    const tokens = (ast.tokens ?? []) as Array<{ start: number; end: number }>;
-    expect(tokens.length, `${file} has tokens`).toBeGreaterThan(0);
-    return tokens.map((t) => text.slice(t.start, t.end)).join('\n');
+    const lang = file.endsWith('.tsx') ? 'tsx' : /\.m?ts$/.test(file) ? 'ts' : 'js';
+    const out: string[] = [];
+    const walk = (node: unknown): void => {
+        if (Array.isArray(node)) { for (const n of node) walk(n); return; }
+        if (node === null || typeof node !== 'object') return;
+        const n = node as Record<string, unknown>;
+        if (typeof n.type === 'string') {
+            if ((n.type === 'Identifier' || n.type === 'JSXIdentifier' || n.type === 'PrivateIdentifier') && typeof n.name === 'string') out.push(n.name);
+            else if (n.type === 'Literal' && typeof n.value === 'string') out.push(typeof n.raw === 'string' ? n.raw : `'${n.value}'`);
+            else if (n.type === 'TemplateElement') out.push((n.value as { raw?: string } | undefined)?.raw ?? '');
+            else if (n.type === 'JSXText' && typeof n.value === 'string') out.push(n.value);
+        }
+        for (const [key, value] of Object.entries(n)) if (key !== 'comments' && key !== 'hashbang') walk(value);
+    };
+    walk(parseAst(text, { lang }, file));
+    expect(out.length, `${file} has code`).toBeGreaterThan(0);
+    return out.join('\n');
 }
 
 /** Every banned whole camel-case word in `code`, with a little of what is around it. */
