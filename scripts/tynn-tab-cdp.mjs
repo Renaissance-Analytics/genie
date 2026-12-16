@@ -276,6 +276,17 @@ const tynn = {
     deleted: [],
     s45: { state: 'ready', revision: 1, transitions: [], runs: [], evidence: [], sent: {}, tasks: [{ id: 't-101', task_number: 101, title: 'List every shortcut', status: 'done', order: 1 }] },
     spike7: { decided: null, sent: null },
+    // PM GC-4: the project's rules as Tynn holds them; `staleOnce` makes the first repository save meet a ruleset that
+    // moved on (someone else saved revision 5 in between), as a real compare-and-swap would.
+    rules: {
+        repo: { revision: 4, rules: { 'wip.limit': 3, 'claim.mode': 'optional', 'wip.per_agent': 1 } },
+        agent: { revision: 2, rules: { tier: 'bounded', 'permissions.start': 'allow' } },
+        overridesRevision: 7,
+        overrides: [{ id: 'ov-1', agent_id: 'ag-1', repository_id: 'rp-1', key: 'wip.limit', reason: 'Pairing week', source: 'agent', selected_by: 'Test Person', revoked_at: null, revoked_by: null }],
+        proposals: ['rq-1', 'rq-2'],
+        staleOnce: true,
+        sent: [],
+    },
     releases: [
         { id: 'rel-24', number: '2.4.0', title: 'Winter release', status: 'active', release_kind: 'roadmap', updated_at: isoIn(-1) },
         { id: 'rel-25', number: '2.5.0', title: 'Spring planning', status: 'accepted', release_kind: 'roadmap', updated_at: isoIn(-1) },
@@ -338,6 +349,54 @@ function metaBody() {
     if (tynn.mode === 'newer') return { current: NEWER_DATE, versions: [{ date: NEWER_DATE, sunset: null }], min_genie: '2.0.0-beta.66' };
     return { current: API_DATE, versions: [{ date: API_DATE, sunset: null }], min_genie: '2.0.0-beta.66' };
 }
+const RULES_CATALOGUE = {
+    schema: 'pm-rules/1',
+    keys: [
+        { key: 'tier', label: 'Autonomy tier', scopes: ['agent'], type: 'enum', values: ['advisory', 'bounded', 'delegated', 'manager', 'portfolio'], fallback: 'advisory', overridable: false, enforced: true },
+        { key: 'tier.ceiling', label: 'Tier ceiling', scopes: ['repository'], type: 'enum', values: ['advisory', 'bounded', 'delegated', 'manager', 'portfolio'], fallback: null, overridable: true, enforced: true, note: 'Unset: no cap.' },
+        { key: 'wip.limit', label: 'WIP limit', scopes: ['repository', 'agent'], type: 'limit', fallback: null, overridable: true, enforced: true, note: 'Unset: no limit.' },
+        { key: 'wip.per_agent', label: 'WIP per agent', scopes: ['repository'], type: 'limit', fallback: null, overridable: true, enforced: true },
+        { key: 'wip.counts', label: 'What counts as work in progress', scopes: ['repository'], type: 'states', values: ['running', 'blocked', 'awaiting_review'], fallback: ['running', 'blocked', 'awaiting_review'], overridable: false, enforced: true },
+        { key: 'claim.mode', label: 'Claiming', scopes: ['repository'], type: 'enum', values: ['off', 'optional', 'required'], fallback: 'off', overridable: false, enforced: true },
+        { key: 'review.owner_may_self_review', label: 'The owner may review their own work', scopes: ['repository'], type: 'bool', fallback: true, overridable: false, enforced: true },
+        { key: 'release.signoff', label: 'Release sign-off', scopes: ['repository'], type: 'signers', values: ['owner'], fallback: 'owner', overridable: false, enforced: true },
+    ],
+    tiers: ['advisory', 'bounded', 'delegated', 'manager', 'portfolio'],
+    wip_states: ['running', 'blocked', 'awaiting_review'],
+    permissions: [{ key: 'permissions.start', action: 'start', label: 'Start work' }, { key: 'permissions.finish', action: 'finish', label: 'Finish work' }],
+    approval_surfaces: [{ surface: 'work.slice', label: 'Slices' }],
+    approval_actions: ['start', 'accept'],
+    approval_levels: [{ value: 'none', label: 'No approval' }, { value: 'owner', label: 'The owner approves' }],
+    overridable: ['tier.ceiling', 'wip.limit', 'wip.per_agent', 'permissions.*', 'approvals.*'],
+};
+const PROPOSAL_ROWS = {
+    'rq-1': { proposal: 'rq-1', repo: 'sample-app', agent: 'builder', reason: 'Two of us pair on review this week', changes: [{ key: 'wip.per_agent', from: 1, to: 2 }], widens: ['wip.per_agent'], expected_revision: null, expires_in: '6 days', can_decide: true },
+    'rq-2': { proposal: 'rq-2', repo: 'sample-app', agent: 'builder', reason: 'Let me claim my own Slices', changes: [{ key: 'claim.mode', from: 'optional', to: 'off' }], widens: [], expected_revision: null, expires_in: '6 days', can_decide: true },
+};
+function rulesBody() {
+    const r = tynn.rules;
+    const ev = (key, value, source, scope, revision = null) => ({ key, value, source, scope, revision });
+    const override = r.overrides.find((o) => o.key === 'wip.limit' && o.revoked_at === null);
+    return {
+        schema: 'rules.v1', project_id: PROJECT, can_manage_rules: true, overrides_revision: r.overridesRevision,
+        repositories: [{ id: 'rp-1', name: 'sample-app', url: 'https://git.example.test/sample-app', kind: 'github',
+            ruleset: { id: 'rs-1', revision: r.repo.revision, rules: r.repo.rules, preset_id: 'balanced', updated_at: isoIn(-1), history: [] },
+            wip: { count: 2, limit: r.repo.rules['wip.limit'] ?? null, counts: ['running', 'blocked', 'awaiting_review'] } }],
+        agents: [{ id: 'ag-1', name: 'builder', status: 'active', ruleset: { id: 'as-1', revision: r.agent.revision, rules: r.agent.rules, preset_id: null, updated_at: isoIn(-2), history: [] } }],
+        overrides: r.overrides.map((o) => ({ ...o, created_at: isoIn(-1) })),
+        effective: [{ agent_id: 'ag-1', repository_id: 'rp-1', rules: {
+            tier: ev('tier', r.agent.rules.tier ?? 'advisory', 'agent', 'agent', r.agent.revision),
+            'wip.limit': override ? ev('wip.limit', r.agent.rules['wip.limit'] ?? null, 'override', 'agent', r.agent.revision) : ev('wip.limit', r.repo.rules['wip.limit'] ?? null, 'repository', 'repository', r.repo.revision),
+            'wip.per_agent': ev('wip.per_agent', r.repo.rules['wip.per_agent'] ?? null, 'repository', 'repository', r.repo.revision),
+            'claim.mode': ev('claim.mode', r.repo.rules['claim.mode'] ?? 'off', 'repository', 'repository', r.repo.revision),
+            'permissions.start': ev('permissions.start', r.agent.rules['permissions.start'] ?? 'deny', 'agent', 'agent', r.agent.revision),
+        } }],
+        catalogue: RULES_CATALOGUE, rules_url: RULES_URL,
+    };
+}
+const proposalsBody = () => ({ type: 'rule_proposal.pending', proposals: tynn.rules.proposals.map((id) => ({ ...PROPOSAL_ROWS[id], created_at: isoIn(-1), approve: { method: 'POST', path: `/rules/proposals/${id}/approve` }, reject: { method: 'POST', path: `/rules/proposals/${id}/reject` } })) });
+const staleRefusal = (revision) => ({ refused: true, code: 'stale_revision', message: `The ruleset moved on: it is at revision ${revision}.`, revision, rule: { scope: 'rules', key: 'revision' }, missing: ['expected_revision'], fix: { who: 'anyone' } });
+
 function tynnAnswers(req, res) {
     let sent = '';
     req.setEncoding('utf8');
@@ -382,6 +441,42 @@ function tynnAnswers(req, res) {
             const kind = url.searchParams.get('kind');
             const list = RELEASE_LIST();
             return reply(200, kind ? { ...list, meta: { count: list.data.filter((r) => r.release_kind === kind).length }, data: list.data.filter((r) => r.release_kind === kind) } : list);
+        }
+        // PM GC-4: the Rules page's doors.
+        if (path.startsWith(`${base}/rules`)) {
+            const r = tynn.rules;
+            if (req.method !== 'GET') r.sent.push({ method: req.method, path: path.slice(base.length), body, version });
+            if (req.method === 'GET' && path === `${base}/rules`) return reply(200, rulesBody());
+            if (req.method === 'GET' && path === `${base}/rules/proposals`) return reply(200, proposalsBody());
+            if (req.method === 'PUT' && path === `${base}/rules/repos/rp-1`) {
+                if (r.staleOnce) { r.staleOnce = false; r.repo = { revision: 5, rules: { ...r.repo.rules, 'claim.mode': 'required' } }; return reply(422, staleRefusal(5)); }
+                if (body?.expected_revision !== r.repo.revision) return reply(422, staleRefusal(r.repo.revision));
+                const next = { ...r.repo.rules };
+                for (const [k, v] of Object.entries(body?.rules ?? {})) { if (v === null) delete next[k]; else next[k] = v; }
+                r.repo = { revision: r.repo.revision + 1, rules: next };
+                return reply(200, { type: 'ruleset', scope: 'repository', id: 'rp-1', ruleset: { id: 'rs-1', revision: r.repo.revision, rules: r.repo.rules, preset_id: 'balanced', updated_at: isoIn(0), history: [] } });
+            }
+            if (req.method === 'POST' && path === `${base}/rules/overrides`) {
+                if (body?.expected_revision !== r.overridesRevision) return reply(422, staleRefusal(r.overridesRevision));
+                const made = { id: `ov-${r.overrides.length + 1}`, agent_id: body.agent_id, repository_id: body.repository_id, key: body.key, reason: body.reason, source: 'agent', selected_by: 'Test Person', revoked_at: null, revoked_by: null };
+                r.overrides = [made, ...r.overrides]; r.overridesRevision += 1;
+                return reply(200, { type: 'rule_override', override: { ...made, created_at: isoIn(0) }, overrides_revision: r.overridesRevision });
+            }
+            const cleared = req.method === 'DELETE' ? new RegExp(`^${base}/rules/overrides/(ov-\\d+)$`).exec(path) : null;
+            if (cleared) {
+                if (body?.expected_revision !== r.overridesRevision) return reply(422, staleRefusal(r.overridesRevision));
+                r.overrides = r.overrides.map((o) => (o.id === cleared[1] ? { ...o, revoked_at: isoIn(0), revoked_by: 'Test Person' } : o)); r.overridesRevision += 1;
+                return reply(200, { type: 'rule_override', override: r.overrides.find((o) => o.id === cleared[1]), overrides_revision: r.overridesRevision });
+            }
+            const decided = req.method === 'POST' ? new RegExp(`^${base}/rules/proposals/(rq-\\d)/(approve|reject)$`).exec(path) : null;
+            if (decided && r.proposals.includes(decided[1])) {
+                if (decided[2] === 'reject' && !(typeof body?.reason === 'string' && body.reason.trim())) return reply(422, { refused: true, code: 'state', message: 'A rejection needs a reason.', rule: { scope: 'approvals', key: 'reason' }, missing: ['reason'], fix: { who: 'owner' } });
+                r.proposals = r.proposals.filter((id) => id !== decided[1]);
+                const row = PROPOSAL_ROWS[decided[1]];
+                if (decided[2] === 'approve') { for (const c of row.changes) r.repo.rules = { ...r.repo.rules, [c.key]: c.to }; r.repo = { ...r.repo, revision: r.repo.revision + 1 }; }
+                return reply(200, { type: 'rule_proposal.decision', proposal: decided[1], status: decided[2] === 'approve' ? 'executed' : 'rejected', repo: 'sample-app', set: {}, unset: [], reason: body?.reason ?? null, expected_revision: null, digest: 'd', expires_at: isoIn(6), decided_by: 'Test Person', rules_url: RULES_URL, invalidated_reason: null, result: [] });
+            }
+            return reply(404, { message: 'Not Found' });
         }
         // PM GC-3: the Spike page's doors.
         if (req.method === 'GET' && path === `${base}/spike-groups`) {
@@ -763,6 +858,102 @@ try {
         'E4-after-decide-it-awaits-the-signers-signature-on-tynn-with-a-direct-link', JSON.stringify(sd));
     await ev(`document.querySelector('[data-spike-awaiting-signature]')?.scrollIntoView({ block: 'center' })`); await sleep(200);
     await shot('13d-spikes-awaiting-signature');
+
+    // ── F. RULES (PM GC-4, Tynn #935): tynn.ai's Rules page in the tab, the project owner's — the rules list, an edit that
+    //    meets a stale revision (said plainly, read again, then saved at the new revision), an override selected and one
+    //    cleared, and the agents' pending proposals: one approved, one rejected with a reason. ──
+    const rulesSent = () => tynn.rules.sent.map((x) => ({ method: x.method, path: x.path, body: x.body, version: x.version }));
+    const rulesSeen = () => ev(`JSON.stringify({
+        nav: [...document.querySelectorAll('[data-tynn-section]')].map((x) => x.getAttribute('data-tynn-section')).join(','),
+        wip: (document.querySelector('[data-rules-repo="rp-1"] [data-rules-wip]')?.innerText ?? '').trim(),
+        repoRevision: (document.querySelector('[data-rules-repo="rp-1"] [data-rules-revision]')?.innerText ?? '').trim(),
+        repoValues: Object.fromEntries([...document.querySelectorAll('[data-rules-repo="rp-1"] [data-rule-value]')].map((el) => [el.getAttribute('data-rule-value'), (el.innerText ?? '').replace(/\\s+/g, ' ').trim()])),
+        agentValues: Object.fromEntries([...document.querySelectorAll('[data-rules-agent="ag-1"] [data-rule-value]')].map((el) => [el.getAttribute('data-rule-value'), (el.innerText ?? '').replace(/\\s+/g, ' ').trim()])),
+        overrides: [...document.querySelectorAll('[data-rule-override]')].map((el) => el.getAttribute('data-rule-override')),
+        revoked: [...document.querySelectorAll('[data-rule-override-revoked]')].map((el) => el.getAttribute('data-rule-override-revoked')),
+        effective: Object.fromEntries([...document.querySelectorAll('[data-effective-row]')].map((el) => [el.getAttribute('data-effective-row'), (el.innerText ?? '').replace(/\\s+/g, ' ').trim()])),
+        proposals: [...document.querySelectorAll('[data-rule-proposal]')].map((el) => ({ id: el.getAttribute('data-rule-proposal'), changes: [...el.querySelectorAll('[data-proposal-change]')].map((c) => (c.innerText ?? '').replace(/\\s+/g, ' ').trim()), widens: Boolean(el.querySelector('[data-proposal-widens]')) })),
+        stale: (document.querySelector('[data-rules-stale]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
+        refused: (document.querySelector('[data-rules-refused]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
+        openTynn: document.querySelector('[data-rules-open-tynn]') ? { href: document.querySelector('[data-rules-open-tynn]').getAttribute('href'), target: document.querySelector('[data-rules-open-tynn]').getAttribute('target') } : null,
+        preset: Boolean(document.querySelector('[data-rules-preset]')),
+    })`).then((t) => JSON.parse(t ?? '{}'));
+    await section('rules');
+    await waitFor('the Rules', `Boolean(document.querySelector('[data-rules-repo="rp-1"]'))`, 30_000);
+    await settled('Rules');
+    const f1 = await rulesSeen();
+    check(f1.nav.endsWith(',rules') && f1.wip === 'WIP 2 of 3' && f1.repoRevision === 'revision 4' && /Claiming\s*optional/.test(f1.repoValues['claim.mode'] ?? '') && /Autonomy tier\s*bounded/.test(f1.agentValues.tier ?? '')
+        && f1.overrides.join(',') === 'ov-1' && /WIP limit.*override/.test(f1.effective['wip.limit'] ?? '') && /Claiming.*optional.*repository/.test(f1.effective['claim.mode'] ?? '')
+        && f1.proposals.map((p) => p.id).join(',') === 'rq-1,rq-2' && f1.proposals[0].widens && f1.proposals[0].changes[0]?.includes('1 → 2')
+        && f1.openTynn?.href === RULES_URL && f1.openTynn?.target === '_blank' && !f1.preset,
+        'F1-rules-shows-repositories-agents-overrides-effective-and-pending-proposals-with-open-in-tynn', JSON.stringify(f1));
+    await ev(`document.querySelector('[data-tynn-page="rules"]')?.scrollTo?.(0, 0)`); await sleep(200);
+    await shot('14-rules');
+
+    await spikePress('[data-rules-repo="rp-1"] [data-rules-edit]');
+    await waitFor('the repository form', `Boolean(document.querySelector('[data-rules-form="repository:rp-1"]'))`, 10_000);
+    await spikeFill('[data-rules-form="repository:rp-1"] [data-rule-input="wip.limit"]', '6');
+    await spikeFill('[data-rules-form="repository:rp-1"] [data-rules-reason]', 'Two more hands');
+    await spikePress('[data-rules-form="repository:rp-1"] button[type="submit"]');
+    await waitFor('the stale line', `Boolean(document.querySelector('[data-rules-stale]'))`, 30_000);
+    await waitFor('the rules read again', `(document.querySelector('[data-rules-repo="rp-1"] [data-rules-revision]')?.innerText ?? '').includes('revision 5')`, 30_000);
+    const f2 = await rulesSeen();
+    const firstPut = rulesSent().find((x) => x.method === 'PUT');
+    check(JSON.stringify(firstPut?.body) === JSON.stringify({ rules: { 'wip.limit': 6 }, expected_revision: 4, reason: 'Two more hands' }) && firstPut?.version === API_DATE
+        && /changed since you read it/i.test(f2.stale) && f2.stale.includes('revision 5') && f2.repoRevision === 'revision 5' && /Claiming\s*required/.test(f2.repoValues['claim.mode'] ?? '') && f2.refused === '',
+        'F2-a-stale-edit-is-said-plainly-and-the-rules-are-read-again-at-tynns-revision', JSON.stringify({ sent: firstPut ?? null, ...f2 }));
+    await ev(`document.querySelector('[data-rules-stale]')?.scrollIntoView({ block: 'start' })`); await sleep(200);
+    await shot('14b-rules-stale');
+    await spikePress('[data-rules-repo="rp-1"] [data-rules-edit]');
+    await waitFor('the repository form again', `Boolean(document.querySelector('[data-rules-form="repository:rp-1"]'))`, 10_000);
+    await spikeFill('[data-rules-form="repository:rp-1"] [data-rule-input="wip.limit"]', '6');
+    await spikePress('[data-rules-form="repository:rp-1"] button[type="submit"]');
+    await waitFor('revision 6', `(document.querySelector('[data-rules-repo="rp-1"] [data-rules-revision]')?.innerText ?? '').includes('revision 6')`, 30_000);
+    const f2b = await rulesSeen();
+    const puts = rulesSent().filter((x) => x.method === 'PUT');
+    check(puts.length === 2 && JSON.stringify(puts[1].body) === JSON.stringify({ rules: { 'wip.limit': 6 }, expected_revision: 5 }) && f2b.wip === 'WIP 2 of 6' && f2b.stale === '',
+        'F2b-saved-again-at-the-new-revision-it-lands', JSON.stringify({ puts, wip: f2b.wip, stale: f2b.stale }));
+
+    await spikePress('[data-override-new]');
+    await waitFor('the override form', `Boolean(document.querySelector('[data-override-form]'))`, 10_000);
+    await spikeFill('[data-override-form] [data-override-agent]', 'ag-1');
+    await spikeFill('[data-override-form] [data-override-repo]', 'rp-1');
+    await spikeFill('[data-override-form] [data-override-key]', 'permissions.start');
+    await spikeFill('[data-override-form] [data-override-reason]', 'Lets it start its own Slices here');
+    await sleep(300);
+    await ev(`document.querySelector('[data-override-form]')?.scrollIntoView({ block: 'center' })`); await sleep(200);
+    await shot('14c-rules-override-select');
+    await spikePress('[data-override-form] button[type="submit"]');
+    await waitFor('the new override', `Boolean(document.querySelector('[data-rule-override="ov-2"]'))`, 30_000);
+    await spikePress('[data-rule-override="ov-1"] [data-override-clear]');
+    await waitFor('the cleared override', `Boolean(document.querySelector('[data-rule-override-revoked="ov-1"]'))`, 30_000);
+    const f3 = await rulesSeen();
+    const ovSent = rulesSent().filter((x) => x.path.startsWith('/rules/overrides'));
+    check(ovSent.length === 2 && JSON.stringify(ovSent[0].body) === JSON.stringify({ agent_id: 'ag-1', repository_id: 'rp-1', key: 'permissions.start', reason: 'Lets it start its own Slices here', expected_revision: 7 })
+        && ovSent[1].method === 'DELETE' && ovSent[1].path === '/rules/overrides/ov-1' && JSON.stringify(ovSent[1].body) === JSON.stringify({ expected_revision: 8 })
+        && f3.overrides.join(',') === 'ov-2' && f3.revoked.includes('ov-1') && /WIP limit.*repository/.test(f3.effective['wip.limit'] ?? ''),
+        'F3-an-override-is-selected-and-one-cleared-each-at-overrides-revision', JSON.stringify({ sent: ovSent, overrides: f3.overrides, revoked: f3.revoked, effective: f3.effective['wip.limit'] }));
+    await ev(`document.querySelector('[data-rules-overrides]')?.scrollIntoView({ block: 'start' })`); await sleep(200);
+    await shot('14d-rules-override-cleared');
+
+    await ev(`document.querySelector('[data-tynn-page="rules"]')?.scrollTo?.(0, 0)`); await sleep(200);
+    await spikePress('[data-rule-proposal="rq-1"] [data-proposal-approve]');
+    await waitFor('rq-1 decided', `!document.querySelector('[data-rule-proposal="rq-1"]')`, 30_000);
+    await spikePress('[data-rule-proposal="rq-2"] [data-proposal-reject-open]');
+    await waitFor('the reject form', `Boolean(document.querySelector('[data-rule-proposal="rq-2"] form[data-proposal-reject-form]'))`, 10_000);
+    await spikeFill('[data-rule-proposal="rq-2"] [data-proposal-reject-reason]', 'Claiming stays optional while two agents share the repo');
+    await sleep(300);
+    await shot('14e-rules-proposal-reject');
+    await spikePress('[data-rule-proposal="rq-2"] form[data-proposal-reject-form] button[type="submit"]');
+    await waitFor('rq-2 decided', `!document.querySelector('[data-rule-proposal="rq-2"]')`, 30_000);
+    const f4 = await rulesSeen();
+    const decidedSent = rulesSent().filter((x) => x.path.startsWith('/rules/proposals'));
+    check(decidedSent.length === 2 && decidedSent[0].path === '/rules/proposals/rq-1/approve' && decidedSent[0].body === null
+        && decidedSent[1].path === '/rules/proposals/rq-2/reject' && JSON.stringify(decidedSent[1].body) === JSON.stringify({ reason: 'Claiming stays optional while two agents share the repo' })
+        && f4.proposals.length === 0 && /WIP per agent\s*2/.test(f4.repoValues['wip.per_agent'] ?? '') && /Claiming\s*required/.test(f4.repoValues['claim.mode'] ?? '')
+        && rulesSent().every((x) => x.version === API_DATE),
+        'F4-a-proposal-approved-and-one-rejected-with-its-reason-the-approved-change-lands', JSON.stringify({ sent: decidedSent, proposals: f4.proposals, repo: f4.repoValues }));
+    await shot('14f-rules-proposals-decided');
 
     await section('issues');
     await waitFor('the Issues queue', `Boolean(document.querySelector('[data-issue-card="i1"]'))`, 30_000);
