@@ -6,7 +6,7 @@ import type { AccountRecord } from '../src/core/accounts.js';
 import { cutWork } from '../src/core/cut-work.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
-import type { DriverEvents, SessionDriver } from '../src/core/session.js';
+import { COOLING_MS, type DriverEvents, type SessionDriver, type TurnOutcomeLike } from '../src/core/session.js';
 import { toStreamEvent } from '../src/core/stream-event.js';
 import type { TimedEvent } from '../src/core/stream-view.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
@@ -34,6 +34,7 @@ const acct = (suffix: string, configDir: string): AccountRecord => ({
 const A = acct('1', '/genie/accounts/claude/a');
 const B = acct('2', '/genie/accounts/claude/b');
 const MIN = 60_000;
+const REPLIED: TurnOutcomeLike = { stopReason: 'end_turn', isError: false, raw: 'end_turn' };
 
 /** Claude's task notices as prism-acp carries them (the shapes recorded in the owner's ledgers, 2026-12-16). */
 const task = (payload: Record<string, unknown>) => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'task' }, _meta: { 'particle.academy/task': payload } });
@@ -113,8 +114,12 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
     }
     const flush = async () => { for (let i = 0; i < 8; i += 1) await new Promise((r) => setTimeout(r, 0)); };
 
-    /** On A, a turn that started two background agents and one session-only scheduled job, then ended: idle on the main turn. */
-    async function idleWithBackground() {
+    /**
+     * On A, a turn that started two background agents and one session-only scheduled job, then REPLIED: idle on the main turn.
+     * `fake`: the clock is faked from before the turn ends, so the test can step past Cooling (COOLING_MS), after which an
+     * agent with no background work would move.
+     */
+    async function idleWithBackground(fake = false) {
         const w = world();
         expect(w.host.start(w.record, dir)).toEqual({ ok: true });
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
@@ -123,31 +128,53 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
         for (const u of cronCreated) ev.onUpdate?.(u);
         ev.onUpdate?.(agentStarted(SUB1.id, 'toolu_sub1', SUB1.description));
         ev.onUpdate?.(agentStarted(SUB2.id, 'toolu_sub2', SUB2.description));
-        ev.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: null });
-        await flush();
+        if (fake) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        ev.onTurnEnd?.(REPLIED);
+        if (fake) await vi.advanceTimersByTimeAsync(10); else await flush();
         return w;
     }
+    /** Steps the faked clock until `done`, letting what each timer starts run (the move awaits a stop, then starts). */
+    const stepUntil = async (done: () => boolean, maxMs: number) => { for (let t = 0; t < maxMs && !done(); t += 50) await vi.advanceTimersByTimeAsync(50); };
 
-    it('a switch WAITS while the main turn is over but two background agents still run', async () => {
-        const w = await idleWithBackground();
-        w.switchTo(B);
-        await flush();
-        await new Promise((r) => setTimeout(r, 30));
-        expect(w.drivers).toHaveLength(1);
-        expect(w.drivers[0]!.killed).toBe(false);
+    it('a switch WAITS while the main turn is over but two background agents still run, past Cooling', async () => {
+        try {
+            const w = await idleWithBackground(true);
+            w.switchTo(B);
+            await vi.advanceTimersByTimeAsync(COOLING_MS + 5_000);
+            expect(w.drivers).toHaveLength(1);
+            expect(w.drivers[0]!.killed).toBe(false);
+            expect(w.host.probe(w.record.id)?.account).toMatchObject({ id: A.id, movesTo: { id: B.id } });
+        } finally { vi.useRealTimers(); }
     });
 
     it('once both background agents end it moves, and the new run is told the scheduled job died with the old one', async () => {
-        const w = await idleWithBackground();
-        w.switchTo(B);
-        await flush();
-        w.drivers[0]!.events.onUpdate?.(agentEnded(SUB1.id));
-        w.drivers[0]!.events.onUpdate?.(agentEnded(SUB2.id));
-        await vi.waitFor(() => expect(w.drivers).toHaveLength(2), { timeout: 2_000 });
-        expect(w.drivers[1]!.account?.id).toBe(B.id);
-        await vi.waitFor(() => expect(w.said(1)).toMatch(/CronCreate/));
-        // Exactly the job: the two background agents finished, so they are not in the list.
-        expect(listed(w.said(1))).toEqual([EXPECTED_LIST[2]]);
+        try {
+            const w = await idleWithBackground(true);
+            w.switchTo(B);
+            await vi.advanceTimersByTimeAsync(COOLING_MS + 1_000);
+            expect(w.drivers).toHaveLength(1);
+            w.drivers[0]!.events.onUpdate?.(agentEnded(SUB1.id));
+            w.drivers[0]!.events.onUpdate?.(agentEnded(SUB2.id));
+            await stepUntil(() => w.drivers.length === 2 && /CronCreate/.test(w.said(1)), 5_000);
+            expect(w.drivers).toHaveLength(2);
+            expect(w.drivers[1]!.account?.id).toBe(B.id);
+            // Exactly the job: the two background agents finished, so they are not in the list.
+            expect(listed(w.said(1))).toEqual([EXPECTED_LIST[2]]);
+        } finally { vi.useRealTimers(); }
+    });
+
+    it('CONTROL of the wait: with no background work the same idle agent moves once Cooling is over', async () => {
+        try {
+            const w = world();
+            w.host.start(w.record, dir);
+            await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
+            w.host.prompt(w.record.id, 'work', 'you');
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+            w.drivers[0]!.events.onTurnEnd?.(REPLIED);
+            w.switchTo(B);
+            await stepUntil(() => w.drivers.length === 2, COOLING_MS + 5_000);
+            expect(w.drivers).toHaveLength(2);
+        } finally { vi.useRealTimers(); }
     });
 
     it('"Restart on <new> now" goes ahead anyway, and the new run gets the EXACT list: both background agents and the job', async () => {
