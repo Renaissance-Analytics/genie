@@ -39,6 +39,8 @@ import { Sidebar } from './components/Sidebar.js';
 import { useShared } from './stable-view.js';
 import { TitleBar } from './components/TitleBar.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
+import { HostUpdatePrompt, type HostUpdateControl } from './components/HostUpdatePrompt.js';
+import type { HostUpdateStep } from '../core/host-update-offer.js';
 import { UpdateWindow } from './components/UpdateWindow.js';
 import { Workspace, type WorkspaceOpsProps } from './components/Workspace.js';
 import { PanelHostContext } from './components/PluginPane.js';
@@ -386,6 +388,10 @@ export type ShellRemote = {
     refusal?: string | null; needsBaton?: boolean; onDismissRefusal?: () => void;
     /** The host badge's Disconnect (Tynn #640). */
     onDisconnect?: () => void;
+    /** The host's menu on the badge (Tynn #1108): its OWNER only. */
+    update?: HostUpdateControl;
+    /** The prompt under the title bar when the host is behind (Tynn #1108); absent/`null` = not shown. */
+    updatePrompt?: { hostBuild: string | null; clientBuild: string | null; step: HostUpdateStep | null; onUpdate: () => void; onDismiss: () => void } | null;
 } | null;
 
 /** The dock's panels, as the notice names them (§4.4). */
@@ -733,6 +739,10 @@ export function Shell({
             />
             {remoteShown?.onTakeControl ? (
                 <RemoteRefusalBar refusal={remoteShown.refusal ?? null} needsBaton={remoteShown.needsBaton === true && !remoteShown.driving} driver={remoteShown.driver} onTakeControl={remoteShown.onTakeControl} onDismiss={() => remoteShown.onDismissRefusal?.()} />
+            ) : null}
+            {/* AN OUT-OF-DATE HOST (Tynn #1108): offered to its owner on connection, with its update's progress and result. */}
+            {remoteShown?.updatePrompt ? (
+                <HostUpdatePrompt host={remoteShown.host} hostBuild={remoteShown.updatePrompt.hostBuild} clientBuild={remoteShown.updatePrompt.clientBuild} step={remoteShown.updatePrompt.step} onUpdate={remoteShown.updatePrompt.onUpdate} onDismiss={remoteShown.updatePrompt.onDismiss} />
             ) : null}
             {/* WHAT IS IN THIS UPDATE (Genie 1's upgrade window; the owner, 2026-10-19), opened from the header's update button. */}
             {updateOpen && updateNotice && !scoped ? (

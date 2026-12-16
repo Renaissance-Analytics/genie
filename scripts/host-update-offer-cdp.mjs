@@ -1,0 +1,319 @@
+#!/usr/bin/env node
+/**
+ * A CLIENT OFFERS TO UPDATE AN OUT-OF-DATE HOST (Tynn #1108), in a real window on a TEST MACHINE, never a desktop.
+ *
+ *   node scripts/host-update-offer-cdp.mjs [out-dir]     (an Azure queue job runs it; it refuses anywhere but CI or a test machine)
+ *
+ * The other machines are small fakes over real sockets that answer Genie's hello and its calls (as device-link-cdp.mjs
+ * does): STUDIO welcomes this window as its OWNER on an older build (2.0.0-beta.61, the same wire schema), answers
+ * `host.version` and `host.update`, and after `host.update` drops every link and comes back on this window's own build,
+ * as a host restarting on its update does. GUEST welcomes the same way but NOT as its owner. Both are opened the real way
+ * (window.genie.remoteWindows.open) and paired with a PIN in the window's own form; nothing is written to a keychain.
+ *
+ * Checks: (1) the owner's window shows the prompt, naming both builds, with Update host; (2) the REMOTE badge has the host's
+ * menu, says the host is behind, and the menu offers Update host; (3) Update host asks STUDIO's `host.update` and says the
+ * host's words; (4) while STUDIO restarts the window still says where the update stands; (5) once it is back on the new
+ * build, the result is said; (6) `host.update` was asked exactly once; (7) CONTROL: a guest's window on an older host shows
+ * neither the prompt nor the menu, and never asks `host.update`.
+ * Out: 1-prompt.png, 2-host-menu.png, 3-updating.png, 4-restarting.png, 5-done.png, 6-guest.png, proof.json.
+ * Exit 0 all proven; 1 a check failed; 2 cannot run here.
+ */
+import { mainWindow } from './cdp-main-window.mjs';
+import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { spawn, spawnSync } from 'node:child_process';
+import { endOwnRun } from './end-own-tree.mjs';
+import { mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+process.env.GENIE_PAGE_PROBE ??= '1';
+if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron, and runs only on CI or a test machine'); process.exit(2); }
+const WIN = process.platform === 'win32';
+const RUN_BEGAN = Date.now();
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'host-update-offer'));
+const PORT = Number(process.env.HOST_UPDATE_OFFER_CDP_PORT ?? 9371);
+const WIDTH = 1280;
+const HEIGHT = 720;
+const PIN = '246810';
+const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+const OLD_BUILD = '2.0.0-beta.61+0123abcd4567';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (text) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${text}`);
+mkdirSync(OUT, { recursive: true });
+const require = createRequire(import.meta.url);
+
+const root = mkdtempSync(join(tmpdir(), 'host-update-offer-'));
+const home = join(root, 'home');
+const data = join(root, 'user-data');
+const genieHome = join(home, '.genie');
+const runtime = join(genieHome, 'runtime');
+mkdirSync(runtime, { recursive: true });
+mkdirSync(data, { recursive: true });
+mkdirSync(join(home, 'AppData', 'Roaming'), { recursive: true });
+mkdirSync(join(home, 'AppData', 'Local'), { recursive: true });
+writeFileSync(join(runtime, 'workspaces.json'), '[]');
+writeFileSync(join(runtime, 'agents.json'), '[]');
+writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }, null, 2));
+seedWhatsNewSeen(genieHome);
+
+/**
+ * A FAKE HOST: welcomes a PIN hello (as its owner or not), answers `host.version` and `host.update`, and refuses every other
+ * call in words that are not a version skew. `restart()` drops every link and comes back on `next`.
+ */
+function fakeHost(name, isOwner) {
+    const { WebSocketServer } = require('ws');
+    const server = createServer();
+    const wss = new WebSocketServer({ server });
+    const heard = { hellos: 0, updates: 0, calls: [], build: OLD_BUILD, sockets: new Set() };
+    wss.on('connection', (socket) => {
+        heard.sockets.add(socket);
+        socket.on('close', () => heard.sockets.delete(socket));
+        let offer = null;
+        socket.on('message', (raw) => {
+            let frame;
+            try { frame = JSON.parse(String(raw)); } catch { return; }
+            if (frame.kind === 'hello') {
+                heard.hellos++;
+                if (frame.auth?.kind !== 'pin' || frame.auth.code !== PIN) { socket.send(JSON.stringify({ kind: 'refused', reason: `${name} needs the PIN` })); return; }
+                // The same wire schema as this window: the host is behind by its BUILD, and everything else works.
+                offer = { schema: frame.schema, minSchema: frame.minSchema, capabilities: frame.capabilities ?? [] };
+                socket.send(JSON.stringify({ kind: 'welcome', connectionId: `c${heard.hellos}`, host: name, isOwner, workspaceId: null, protocol: 2, build: heard.build, track: 'host', ...offer }));
+                return;
+            }
+            if (frame.kind !== 'call') return;
+            heard.calls.push(frame.method);
+            const answer = (value) => socket.send(JSON.stringify({ kind: 'result', id: frame.id, ok: true, value }));
+            const refuse = (reason) => socket.send(JSON.stringify({ kind: 'result', id: frame.id, ok: false, reason }));
+            switch (frame.method) {
+                case 'host.version': return answer({ track: 'host', build: heard.build, schema: offer?.schema, minSchema: offer?.minSchema, capabilities: offer?.capabilities ?? [], windowDays: 30 });
+                case 'host.update':
+                    if (!isOwner) return refuse(`only ${name}'s owner may update it`);
+                    heard.updates++;
+                    answer({ started: true, reason: `${name} is updating to ${VERSION}: its agents pause at a safe moment and come back after.` });
+                    // Its install drains, then the launcher swaps it: the link drops, and it comes back on the new build.
+                    setTimeout(() => { heard.build = `${VERSION}+fedcba987654`; for (const s of heard.sockets) s.terminate(); }, 5_000);
+                    return undefined;
+                case 'baton.watch': case 'baton.take': case 'baton.release': return answer(null);
+                default: return refuse(`${name} (a test host) does not answer ${frame.method}`);
+            }
+        });
+    });
+    return { heard, server };
+}
+const listen = async (server) => { await new Promise((r) => server.listen(0, '127.0.0.1', r)); return server.address().port; };
+const studio = fakeHost('studio', true);
+const guest = fakeHost('guestbox', false);
+const STUDIO_URL = `ws://127.0.0.1:${await listen(studio.server)}/genie`;
+const GUEST_URL = `ws://127.0.0.1:${await listen(guest.server)}/genie`;
+
+class Cdp {
+    #socket; #next = 1; #pending = new Map();
+    static async connect(url) {
+        const cdp = new Cdp();
+        cdp.#socket = new WebSocket(url);
+        cdp.#socket.addEventListener('message', (event) => {
+            const frame = JSON.parse(event.data);
+            const done = cdp.#pending.get(frame.id);
+            if (typeof done === 'function') { cdp.#pending.delete(frame.id); done(frame); }
+        });
+        await new Promise((resolveOpen, reject) => { cdp.#socket.addEventListener('open', resolveOpen, { once: true }); cdp.#socket.addEventListener('error', () => reject(new Error('CDP socket error')), { once: true }); });
+        return cdp;
+    }
+    send(method, params = {}, ms = 15_000) {
+        const id = this.#next++;
+        return new Promise((r, reject) => {
+            const timer = setTimeout(() => { this.#pending.delete(id); reject(new Error(`no answer to ${method} within ${ms} ms`)); }, ms);
+            this.#pending.set(id, (frame) => { clearTimeout(timer); r(frame); });
+            this.#socket.send(JSON.stringify({ id, method, params }));
+        });
+    }
+    async evaluate(expression) {
+        const frame = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
+        if (frame.error) throw new Error(`CDP error: ${JSON.stringify(frame.error)}`);
+        if (frame.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
+        return frame.result?.result?.value;
+    }
+    close() { try { this.#socket.close(); } catch { /* gone */ } }
+}
+
+const nodeDir = dirname(process.execPath);
+const env = {
+    ...process.env,
+    HOME: home, USERPROFILE: home, GENIE_HOME: genieHome,
+    APPDATA: join(home, 'AppData', 'Roaming'),
+    LOCALAPPDATA: join(home, 'AppData', 'Local'),
+    XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
+    GENIE_PAGE_PROBE: '1',
+    PATH: `${nodeDir}${delimiter}${process.env.PATH ?? ''}`,
+};
+delete env.ELECTRON_RUN_AS_NODE;
+const electron = require('electron');
+const logFd = openSync(join(OUT, 'electron.log'), 'a');
+const app = spawn(electron, ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=basic']), `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: !WIN, windowsHide: false });
+
+const processes = () => (WIN ? '' : spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout ?? '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(' '); return { pid: Number(l.slice(0, i)), args: l.slice(i + 1) }; });
+async function endEverything() {
+    let left = false;
+    let hostPid = null;
+    try { hostPid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
+    for (const p of processes()) if (p.args.includes(data) || p.args.includes(genieHome) || p.pid === hostPid) { try { process.kill(p.pid, 'SIGKILL'); } catch { /* gone */ } }
+    if (WIN) {
+        const ended = await endOwnRun({ app, hostPid, since: RUN_BEGAN, log: say });
+        if (!ended.ok) { left = true; say(`FAIL LEFT RUNNING by this row's own cleanup: ${ended.words}`); }
+    } else {
+        try { process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ }
+    }
+    for (const f of [studio, guest]) { try { f.server.close(); f.server.closeAllConnections?.(); } catch { /* gone */ } }
+    try { rmSync(root, { recursive: true, force: true }); } catch { /* the VM is deleted anyway */ }
+    return left;
+}
+const proof = { checks: [], notes: [], seen: {} };
+const check = (name, ok, detail) => { proof.checks.push({ name, ok: Boolean(ok), detail }); say(`${ok ? 'PASS' : 'FAIL'} ${name}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); return Boolean(ok); };
+const finish = async (code) => {
+    writeFileSync(join(OUT, 'proof.json'), JSON.stringify(proof, null, 2));
+    const left = await endEverything();
+    process.exit(left ? 1 : code);
+};
+setTimeout(() => { say('FAIL the run\'s own deadline, 7 minutes'); void finish(1); }, 7 * 60_000).unref?.();
+
+const targets = async () => { try { return await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json(); } catch { return []; } };
+async function attach(pick, label, ms = 60_000) {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+        const t = (await targets()).find(pick);
+        if (t?.webSocketDebuggerUrl) {
+            const cdp = await Cdp.connect(t.webSocketDebuggerUrl);
+            await cdp.send('Runtime.enable');
+            await cdp.send('Page.enable');
+            await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+            return cdp;
+        }
+        await sleep(500);
+    }
+    throw new Error(`${label} never appeared on the debugger port`);
+}
+async function waitFor(cdp, label, expression, ms = 30_000) {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+        try { if (await cdp.evaluate(expression)) return true; } catch { /* no document yet */ }
+        await sleep(300);
+    }
+    proof.notes.push(`timed out waiting for ${label}`);
+    say(`NOTE timed out waiting for ${label}`);
+    return false;
+}
+async function shot(cdp, name) {
+    await sleep(700);
+    const r = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    if (!r.result?.data) throw new Error(`${name}: no image came back`);
+    writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, 'base64'));
+    say(`shot ${name}`);
+}
+/** The remote window's own PIN form (FeatureSurfaces ConnectRemote): the PIN typed, and sent as a person does. */
+const PAIR = (url) => `(() => {
+  const form = [...document.querySelectorAll('form')].find((f) => f.querySelector('input[name="pin"]'));
+  if (!form) return false;
+  const set = (name, value) => {
+    const input = form.querySelector('input[name="' + name + '"]');
+    if (!input) return;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  // The address as written (a bare host would be dialled as wss://, and these test hosts speak ws://).
+  set('host', ${JSON.stringify(url)});
+  set('pin', ${JSON.stringify(PIN)});
+  form.requestSubmit();
+  return true;
+})()`;
+/** Pair until `done` holds; the host refuses a dial until it has heard Tynn once (fail closed), so the PIN may be sent twice. */
+async function pairUntil(cdp, url, label, done, ms = 90_000) {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+        if (await cdp.evaluate(done).catch(() => false)) return true;
+        await cdp.evaluate(PAIR(url)).catch(() => false);
+        await sleep(2_500);
+    }
+    proof.notes.push(`timed out pairing: ${label}`);
+    return false;
+}
+const text = (selector) => `(document.querySelector(${JSON.stringify(selector)})?.textContent ?? '').replace(/\\s+/g, ' ').trim()`;
+/** A click as a person makes it, What's new out of the way first (scripts/cdp-whats-new.mjs). */
+async function press(cdp, selector) {
+    await closeWhatsNew((e) => cdp.evaluate(e), { log: say });
+    return cdp.evaluate(click(selector));
+}
+const click = (selector) => `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true; })()`;
+const PROMPT = '[data-host-update-prompt]';
+
+let code = 0;
+try {
+    const main = await attach((t) => mainWindow([t]) !== null, 'the main window', 90_000);
+    await waitFor(main, 'window.genie', 'typeof window.genie === "object"', 60_000);
+    await waitForPageProbe(main);
+
+    say(`opening studio (${STUDIO_URL}) the real way`);
+    await main.evaluate(`window.genie.remoteWindows.open(${JSON.stringify(STUDIO_URL)}, 'studio').then(() => true)`);
+    const studioPort = STUDIO_URL.split(':')[2].split('/')[0];
+    const win = await attach((t) => t.type === 'page' && String(t.url).includes('remote=') && String(t.url).includes(studioPort), 'studio\'s window');
+    const connected = await pairUntil(win, STUDIO_URL, 'studio', `Boolean(document.querySelector('[data-remote-badge]'))`);
+    check('0-CONTROL-the-window-connected-to-studio', connected, { hellos: studio.heard.hellos });
+
+    // (1) The prompt on connection.
+    await waitFor(win, 'the prompt', `Boolean(document.querySelector(${JSON.stringify(PROMPT)}))`, 20_000);
+    const promptText = await win.evaluate(text(PROMPT));
+    proof.seen.prompt = promptText;
+    check('1-the-owner-is-offered-the-update-naming-both-builds', promptText.includes(`studio runs Genie 2.0.0-beta.61, older than this Genie (${VERSION}).`) && promptText.includes('Update host') && !promptText.includes('0123abcd'), promptText);
+    await shot(win, '1-prompt');
+
+    // (2) The host's menu on the REMOTE badge.
+    const behind = await win.evaluate(`document.querySelector('[data-action="host-menu"]')?.getAttribute('data-host-behind') ?? null`);
+    await press(win, '[data-action="host-menu"]');
+    const menuOpen = await waitFor(win, 'the host menu', `Boolean(document.querySelector('[data-host-menu] [data-action="update-host"]'))`, 10_000);
+    proof.seen.menu = await win.evaluate(text('[data-host-menu]'));
+    check('2-the-badge-has-the-hosts-menu-with-update-host', behind === 'true' && menuOpen && proof.seen.menu.includes('older than this Genie'), { behind, menu: proof.seen.menu });
+    await shot(win, '2-host-menu');
+    await press(win, '[data-action="host-menu"]');
+    await sleep(400);
+
+    // (3) Update host, from the prompt.
+    await press(win, `${PROMPT} [data-action="update-host"]`);
+    const updating = await waitFor(win, 'updating', `Boolean(document.querySelector('${PROMPT} [data-host-update="updating"]'))`, 15_000);
+    proof.seen.updating = await win.evaluate(text(PROMPT));
+    check('3-update-host-asks-the-host-and-says-its-words', updating && studio.heard.updates === 1 && proof.seen.updating.includes(`studio is updating to ${VERSION}`), { updates: studio.heard.updates, said: proof.seen.updating });
+    await shot(win, '3-updating');
+
+    // (4) STUDIO restarts: the link drops, and the window still says where the update stands.
+    const restarting = await waitFor(win, 'restarting', `Boolean(document.querySelector('[data-host-update="restarting"]'))`, 30_000);
+    proof.seen.restarting = await win.evaluate(`(document.querySelector('[data-host-update="restarting"]')?.textContent ?? '').trim()`);
+    check('4-while-the-host-restarts-the-window-says-so', restarting && proof.seen.restarting.includes('studio is restarting on its update.'), proof.seen.restarting);
+    await shot(win, '4-restarting');
+
+    // (5) Paired again (this test host mints no token, so the window asks for the PIN), the result on the new build.
+    await pairUntil(win, STUDIO_URL, 'studio again', `Boolean(document.querySelector('[data-host-update="done"]'))`, 90_000);
+    proof.seen.done = await win.evaluate(`(document.querySelector('[data-host-update="done"]')?.textContent ?? '').trim()`);
+    check('5-the-result-is-said-on-the-new-build', proof.seen.done === `studio is updated: it runs Genie ${VERSION}.`, proof.seen.done);
+    await shot(win, '5-done');
+    check('6-host-update-was-asked-exactly-once', studio.heard.updates === 1, { updates: studio.heard.updates, calls: studio.heard.calls.filter((m) => m.startsWith('host.')) });
+
+    // (7) CONTROL: a guest on an older host is offered nothing, and asks nothing.
+    await main.evaluate(`window.genie.remoteWindows.open(${JSON.stringify(GUEST_URL)}, 'guestbox').then(() => true)`);
+    const guestPort = GUEST_URL.split(':')[2].split('/')[0];
+    const gwin = await attach((t) => t.type === 'page' && String(t.url).includes('remote=') && String(t.url).includes(guestPort), 'guestbox\'s window');
+    const gConnected = await pairUntil(gwin, GUEST_URL, 'guestbox', `Boolean(document.querySelector('[data-remote-badge]'))`);
+    await sleep(2_000);
+    const gSeen = await gwin.evaluate(`JSON.stringify({ prompt: Boolean(document.querySelector(${JSON.stringify(PROMPT)})), menu: Boolean(document.querySelector('[data-action="host-menu"]')), badge: (document.querySelector('[data-remote-badge]')?.textContent ?? '').trim() })`);
+    proof.seen.guest = JSON.parse(gSeen);
+    check('7-CONTROL-a-guest-is-offered-nothing-and-asks-nothing', gConnected && !proof.seen.guest.prompt && !proof.seen.guest.menu && guest.heard.updates === 0 && !guest.heard.calls.includes('host.update'), proof.seen.guest);
+    await shot(gwin, '6-guest');
+} catch (error) {
+    check('the-run-threw', false, error instanceof Error ? error.message : String(error));
+}
+code = proof.checks.every((c) => c.ok) ? 0 : 1;
+say(`### host-update-offer=${code === 0 ? 'PASS' : 'FAIL'}`);
+await finish(code);
