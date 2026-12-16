@@ -17,6 +17,7 @@
  * workspace page; 07 the Tynn board; 08 its Start menu open; 09 its Assign menu open. Prints `### shots <check>=PASS|FAIL`
  * per step and `### shots=PASS|FAIL`. Capped at 6 min; every exit ends what it started.
  */
+import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -70,7 +71,7 @@ async function finish() {
     console.log(`### shots=${failures.length === 0 ? 'PASS' : 'FAIL'}${failures.length ? `  failed: ${failures.join(', ')}` : ''}`);
     process.exit(failures.length === 0 ? 0 : 1);
 }
-setTimeout(() => { check(false, 'the-6-min-cap'); void finish(); }, 360_000).unref();
+setTimeout(() => { check(false, 'the-6-min-cap'); void finish(); }, 330_000).unref();
 
 class Cdp {
     #ws; #id = 1; #pending = new Map();
@@ -83,7 +84,11 @@ class Cdp {
     }
     send(method, params = {}) {
         const id = this.#id++;
-        return new Promise((r) => { this.#pending.set(id, r); this.#ws.send(JSON.stringify({ id, method, params })); }).then((f) => {
+        // Every call is bounded: a window that stops answering fails the step by name instead of holding the run to its cap.
+        return Promise.race([
+            new Promise((r) => { this.#pending.set(id, r); this.#ws.send(JSON.stringify({ id, method, params })); }),
+            sleep(20_000).then(() => { throw new Error(`${method} had no answer in 20 s`); }),
+        ]).then((f) => {
             if (f.error) throw new Error(`${method}: ${f.error.message}`);
             return f.result;
         });
@@ -177,12 +182,15 @@ try {
     const env = { ...process.env, GENIE_PAGE_PROBE: '1', HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, SSL_CERT_FILE: caFile, XDG_SESSION_TYPE: 'x11', DISPLAY: process.env.DISPLAY ?? ':0' };
     for (const name of ['https_proxy', 'NO_PROXY', 'no_proxy']) delete env[name];
     window = spawn(require('electron'), ['.', '--no-sandbox', '--ozone-platform=x11', `--remote-debugging-port=${PORT}`], { env, stdio: 'ignore' });
-    const page = await until('a window on the debugger port', 90_000, async () => (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).find((t) => t.type === 'page' && t.webSocketDebuggerUrl && !/devtools/.test(t.url)) ?? null);
-    if (!page) throw new Error('no window on the debugger port');
+    // The main window, never the host-wait page or another of Genie's windows (scripts/cdp-main-window.mjs).
+    const page = await until('the main window on the debugger port', 120_000, async () => mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(5_000) })).json()));
+    if (!page) throw new Error('no main window on the debugger port');
+    say(`main window: ${page.url}`);
     cdp = await Cdp.connect(page.webSocketDebuggerUrl);
     await cdp.send('Page.enable');
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await until('window.genie', 30_000, () => cdp.evaluate('typeof window.genie === "object"'));
+    say('window.genie is up');
     await closeWhatsNew((expression) => cdp.evaluate(expression));
     const signedIn = await until('the Tynn sign-in', 60_000, () => cdp.evaluate('(window.genieTest ?? window.genie).features.snapshot().then((d) => d?.integrations?.tynn?.user?.name ?? null)'));
     check(signedIn === USER.name, 'signed-in-to-the-fake-tynn', String(signedIn));
