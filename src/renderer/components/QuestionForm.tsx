@@ -2,10 +2,12 @@ import { Button, ContentRenderer } from '@particle-academy/react-fancy';
 import { OptionVisual, QuestionGallery } from './QuestionVisuals.js';
 import { genieClipboardWriter } from '../clipboard.js';
 import { CONTAINED_PROSE } from '../prose-contain.js';
-import { useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import type { DeckItem } from '../../core/deck.js';
 import { toggleChoice, unansweredCount } from '../../core/deck-resolve.js';
 import type { QuestionDraft } from '../../core/question-drafts.js';
+import { imageTypeOf } from '../../core/prompt-content.js';
+import { QUESTION_IMAGE_COUNT_REFUSAL, QUESTION_IMAGE_LIMITS, questionImageRefusal, type QuestionImageDraft } from '../../core/question-images.js';
 
 /**
  * ONE AGENT'S QUESTIONS, AS A FORM (§6.3): each question with its options (radio, or checkboxes for multi-select) and ITS
@@ -42,7 +44,8 @@ export interface QuestionFormProps {
     readonly item: DeckItem;
     /** The item being sent: its submit is disabled meanwhile. */
     readonly answering: string | null;
-    readonly onSubmit: (selections: string[][], notes: string[]) => void;
+    /** `images` only when the person added some (Tynn #1105): each pasted or dropped image, its bytes and its question. */
+    readonly onSubmit: (selections: string[][], notes: string[], images?: QuestionImageDraft[]) => void;
     /** "Later" in the question window (the question stays in the Deck). Absent = no such button (the Deck's form is always open). */
     readonly onCancel?: (() => void) | undefined;
     readonly cancelLabel?: string;
@@ -69,7 +72,61 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
     const count = questions?.length ?? 0;
     const [selections, setSelections] = useState<string[][]>(() => Array.from({ length: count }, (_, i) => [...(initial?.selections[i] ?? [])]));
     const [notes, setNotes] = useState<string[]>(() => Array.from({ length: count }, (_, i) => initial?.notes[i] ?? ''));
+    // IMAGES IN THE NOTES (Tynn #1105): pasted (Ctrl/Cmd+V) or dropped onto a question's note, shown as thumbnails until
+    // sent. Checked here by their BYTES (core/question-images.ts) so a refusal is said at once; the host checks again.
+    const [images, setImages] = useState<Array<QuestionImageDraft & { readonly key: number; readonly url: string }>>([]);
+    const [imageRefusal, setImageRefusal] = useState<{ question: number; reason: string } | null>(null);
+    const held = useRef<typeof images>([]);
+    const nextKey = useRef(0);
+    held.current = images;
+    useEffect(() => () => { for (const image of held.current) URL.revokeObjectURL?.(image.url); }, []);
     if (!questions) return null;
+
+    /** Files from a paste or a drop: the clipboard's or the drag's files, or its file items. */
+    const filesOf = (data: DataTransfer | null | undefined): File[] => {
+        const files = Array.from(data?.files ?? []);
+        if (files.length > 0) return files;
+        return Array.from(data?.items ?? []).filter((it) => it.kind === 'file').map((it) => it.getAsFile()).filter((f): f is File => f !== null);
+    };
+    /** Each file in turn: refused in words (the count, its size, not an image by its bytes), or kept with a thumbnail. */
+    const addImages = async (question: number, files: readonly File[]) => {
+        for (const file of files) {
+            const name = file.name || 'The pasted image';
+            if (held.current.length >= QUESTION_IMAGE_LIMITS.count) { setImageRefusal({ question, reason: QUESTION_IMAGE_COUNT_REFUSAL }); return; }
+            // Over the cap is refused before it is read: a large file is never loaded into the window.
+            if (file.size > QUESTION_IMAGE_LIMITS.maxBytes) { setImageRefusal({ question, reason: `${name} is larger than 5 MB; send a smaller image.` }); continue; }
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const refusal = questionImageRefusal(bytes, name);
+            if (refusal) { setImageRefusal({ question, reason: refusal }); continue; }
+            const url = URL.createObjectURL(new Blob([bytes], { type: imageTypeOf(bytes) ?? 'application/octet-stream' }));
+            const image = { key: nextKey.current++, question, name, bytes, url };
+            held.current = [...held.current, image];
+            setImages(held.current);
+            setImageRefusal(null);
+        }
+    };
+    const removeImage = (key: number) => {
+        const gone = held.current.find((x) => x.key === key);
+        if (gone) URL.revokeObjectURL?.(gone.url);
+        held.current = held.current.filter((x) => x.key !== key);
+        setImages(held.current);
+        setImageRefusal(null);
+    };
+    const onPaste = (question: number, e: ClipboardEvent<HTMLTextAreaElement>) => {
+        const files = filesOf(e.clipboardData);
+        if (files.length === 0) return; // Text: the textarea's own paste.
+        e.preventDefault();
+        void addImages(question, files);
+    };
+    const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+        if (Array.from(e.dataTransfer?.types ?? []).includes('Files')) e.preventDefault();
+    };
+    const onDrop = (question: number, e: DragEvent<HTMLDivElement>) => {
+        const files = filesOf(e.dataTransfer);
+        if (files.length === 0) return;
+        e.preventDefault();
+        void addImages(question, files);
+    };
 
     const remaining = unansweredCount(count, selections, notes);
     const sending = answering === item.id;
@@ -100,7 +157,9 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
     const submit = (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         if (remaining > 0 || sending) return;
-        onSubmit(selections.map((s) => [...s]), [...notes]);
+        const sent = images.map(({ question, name, bytes }) => ({ question, name, bytes }));
+        if (sent.length > 0) onSubmit(selections.map((s) => [...s]), [...notes], sent);
+        else onSubmit(selections.map((s) => [...s]), [...notes]);
     };
     return (
         <form data-deck-form={item.id} onSubmit={submit} className={`flex min-w-0 ${wide ? 'max-w-[160ch]' : 'max-w-[72ch]'} flex-col gap-4 font-sans text-[13px]`}>
@@ -161,16 +220,32 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                         })}
                     </div>
                     {/* This question's own note (§6.3; Genie 1's FTQ had one per question). A note alone answers it. */}
-                    <textarea
-                        name={`note${i}`}
-                        data-deck-note={item.id}
-                        data-question-note={i}
-                        rows={2}
-                        value={notes[i] ?? ''}
-                        onChange={(e) => write(i, e.currentTarget.value)}
-                        placeholder="Add a note (optional if you picked an option)"
-                        className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-1 font-sans text-[13px]"
-                    />
+                    {/* Images go in the note too (Tynn #1105): pasted or dropped here, removable until sent; the limits said under it. */}
+                    <div data-question-note-drop={i} onDragOver={onDragOver} onDrop={(e) => onDrop(i, e)} className="flex min-w-0 flex-col gap-1.5">
+                        <textarea
+                            name={`note${i}`}
+                            data-deck-note={item.id}
+                            data-question-note={i}
+                            rows={2}
+                            value={notes[i] ?? ''}
+                            onChange={(e) => write(i, e.currentTarget.value)}
+                            onPaste={(e) => onPaste(i, e)}
+                            placeholder="Add a note (optional if you picked an option)"
+                            className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-1 font-sans text-[13px]"
+                        />
+                        {images.some((x) => x.question === i) ? (
+                            <div data-question-note-images={i} className="flex flex-wrap gap-2">
+                                {images.filter((x) => x.question === i).map((x, k) => (
+                                    <figure key={x.key} data-question-note-image={k} className="relative m-0 size-20 overflow-hidden rounded-md border border-[var(--border-1)] bg-[var(--bg-1)]">
+                                        <img src={x.url} alt={x.name} title={x.name} className="size-full object-cover" />
+                                        <Button size="xs" type="button" data-action="question-note-image-remove" aria-label={`Remove ${x.name}`} title={`Remove ${x.name}`} onClick={() => removeImage(x.key)} className="absolute right-0.5 top-0.5 rounded-full border border-[var(--border-1)] bg-[var(--bg-0)] px-1.5 py-0 text-[11px] leading-5 text-[var(--fg-1)] hover:bg-[var(--bg-2)]">✕</Button>
+                                    </figure>
+                                ))}
+                            </div>
+                        ) : null}
+                        {imageRefusal?.question === i ? <p role="alert" data-question-note-image-refusal={i} className="m-0 text-[11px] text-[var(--danger)]">{imageRefusal.reason}</p> : null}
+                        <p data-question-note-image-limits={i} className="m-0 text-[11px] text-[var(--fg-3)]">{`Paste or drop images into the note: ${QUESTION_IMAGE_LIMITS.text}`}</p>
+                    </div>
                 </fieldset>
             ))}
             <div className="flex flex-wrap items-center gap-2">

@@ -1,4 +1,5 @@
 import type { DeckItem } from '../core/deck.js';
+import type { QuestionImage } from '../core/question-images.js';
 import { dropDraft, pruneDrafts, putDraft, type QuestionDraft, type QuestionDrafts } from '../core/question-drafts.js';
 import { isWindowQuestion, isWindowStale, nextQuestion, waitingBehind, windowQueue } from '../core/question-queue.js';
 
@@ -67,7 +68,7 @@ export interface QuestionWindowDeps {
     /** Opens the window; the controller calls `show` on it right after. `onClosed` fires on ANY close (ours or the person's). */
     readonly open: (onClosed: () => void) => QuestionWindowPort;
     /** Sends an answer the way Pending Questions does (`deck.answerForm`): labels and one note per question. A refusal throws, with the reason. */
-    readonly answer: (item: DeckItem, selections: string[][], notes: string[]) => Promise<void>;
+    readonly answer: (item: DeckItem, selections: string[][], notes: string[], images: readonly QuestionImage[]) => Promise<void>;
     /** Dismisses it the way Pending Questions does (`deck.dismiss`): removed, and its agent mailed with the notes. A refusal throws. */
     readonly dismiss: (item: DeckItem, notes: string[]) => Promise<void>;
     /** Do Not Disturb (Settings → General, `do_not_disturb`), read at every change. Absent = off. */
@@ -169,8 +170,8 @@ export class QuestionWindow {
     }
 
     /** The person answered a question — the one named, or the one shown. A refusal comes back as the reason; it stays. */
-    async answer(selections: string[][], notes: string[], id?: string): Promise<Outcome> {
-        return this.#settle(id, (item) => this.#deps.answer(item, selections, notes));
+    async answer(selections: string[][], notes: string[], id?: string, images: readonly QuestionImage[] = []): Promise<Outcome> {
+        return this.#settle(id, (item) => this.#deps.answer(item, selections, notes, images));
     }
 
     /**
