@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ALERT_KINDS, alertSound } from '../src/core/alerts.js';
 import { flowSummary, GENIE_NODE_KINDS, isTriggerKind, SUPPORTED_KINDS } from '../src/core/flow-canvas.js';
 import { FLOW_SCHEMA_URL } from '../src/core/flow-form.js';
+import type { Participant } from '../src/core/inbox.js';
 import { mailSignalsOfSend, readMailSignal } from '../src/core/mail-actions.js';
 import { addExchange, liveExchanges, matchesOutsideMailTrigger, OUTSIDE_EXCHANGE_MS, OUTSIDE_MAIL_KIND, outsideMailOf, type OutsideMailProps } from '../src/core/outside-comms.js';
 import { cueOfAction } from '../src/core/sound-cues.js';
@@ -24,8 +25,8 @@ import { TitleBar } from '../src/renderer/components/TitleBar.js';
  * Names are fixtures (RFC 2606 style), never a person's.
  */
 const NOW = 1_760_000_000_000;
-const OUTSIDE = { id: 'msg_1', from: 'peer:st_beta:kai@shop', to: 'agent_r', text: 'the build is green', sentAt: '2026-10-09T08:00:00.000Z', origin: { station: 'st_beta', stationName: 'BetaBox', id: 'msg_there' } };
-const LOCAL = { id: 'msg_2', from: 'agent_k', to: 'agent_r', text: 'hello', sentAt: '2026-10-09T08:00:00.000Z' };
+const OUTSIDE = { id: 'msg_1', from: 'peer:st_beta:kai@shop' as Participant, to: 'agent_r' as Participant, text: 'the build is green', sentAt: '2026-10-09T08:00:00.000Z', origin: { station: 'st_beta', stationName: 'BetaBox', id: 'msg_there' } };
+const LOCAL = { id: 'msg_2', from: 'agent_k' as Participant, to: 'agent_r' as Participant, text: 'hello', sentAt: '2026-10-09T08:00:00.000Z' };
 const RECIPIENT = { name: 'rhea', workspaceId: 'ws_docs' };
 
 describe('its own alert kind and sound', () => {
