@@ -15,7 +15,7 @@ type TynnRequest = Parameters<typeof readWorkstationRole>[0];
  */
 export interface RelayHostServicePorts {
     /** The Tynn account in use, once it is open. */
-    readonly account: () => { host(): string; status(): { signedIn: boolean }; readonly request: TynnRequest } | null;
+    readonly account: () => { host(): string; status(): { signedIn: boolean; tooOld?: { readonly reason: string } }; readonly request: TynnRequest } | null;
     readonly workstation: Pick<WorkstationPort, 'identity' | 'ensure' | 'legacyDone'>;
     /** The `remote_access` setting. */
     readonly enabled: () => boolean;
@@ -108,8 +108,10 @@ export class RelayHostService {
         const account = this.#ports.account();
         if (!account) return;
         const host = account.host();
-        if (!account.status().signedIn) {
-            this.#workstation = { registered: false, reason: 'sign in to Tynn to register this machine', role: null };
+        const now = account.status();
+        if (!now.signedIn) {
+            // Too old for Tynn (Tynn #1106) is said as that: signing in again would not help.
+            this.#workstation = { registered: false, reason: now.tooOld?.reason ?? 'sign in to Tynn to register this machine', role: null };
         } else {
             // Kept until a registration WITH it succeeds (the security review of #2120): one that fails tries it again.
             const legacy = this.#legacy;

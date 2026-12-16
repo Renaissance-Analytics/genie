@@ -59,6 +59,7 @@ import { isPersonInbox, PERSON_INBOX, personItems, personUnread } from '../core/
 import { UNNAMED_AGENT } from '../core/inbox.js';
 import { EMPTY_FEATURES, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
+import { TynnTooOldContext, useTynnTooOldFocusRecheck, type TynnTooOldView } from './components/TynnTooOldNotice.js';
 import type { ProviderStatus } from './components/FeatureSurfaces.js';
 import { openFileRoute } from '../core/files-panel.js';
 import { bindingsFrom } from '../core/hotkeys.js';
@@ -276,6 +277,8 @@ export interface ShellProps {
     onFilesDirtyChange?: ((dirty: boolean) => void) | undefined;
     /** The updates half of the bridge (§7); the Deck's signal strip shows it and acts on it. */
     updates?: GenieBridge['updates'];
+    /** Ask Tynn again who is signed in (Tynn #1106): how "Genie is too old for Tynn" ends without a restart. */
+    onTynnRecheck?: (() => void) | undefined;
     /** The native window buttons over the title bar (their space and colours); absent in a browser or on a phone. */
     windowChrome?: GenieBridge['windowChrome'];
     onTakeOver?: ((agentId: string) => void) | undefined;
@@ -461,6 +464,7 @@ export function Shell({
     onDismissDockNotice,
     onFilesDirtyChange,
     updates = NO_UPDATES,
+    onTynnRecheck,
     windowChrome,
     onTakeOver,
     crashReport,
@@ -573,6 +577,20 @@ export function Shell({
         if (updateState?.phase === 'idle' || updateState?.phase === 'none') setUpdateOpen(false);
     }, [updateState?.phase]);
     const updateNotice = updateChip(updateState && { ...updateState, userInitiated: updateOpen || updateState.userInitiated === true });
+    // GENIE TOO OLD FOR TYNN (Tynn #1106): what the host's account says, and Genie's own update, for every place Tynn shows.
+    const tynnTooOld: TynnTooOldView = {
+        tooOld: features.integrations?.tynn.tooOld ?? null,
+        recheck: onTynnRecheck ?? null,
+        updates: {
+            state: updateState,
+            check: () => { void updates.check(); },
+            download: () => { void updates.download(); },
+            install: askInstall,
+            openLauncher: () => { void updates.openLauncher?.(); },
+        },
+    };
+    // Coming back to Genie while it is too old for Tynn asks Tynn again (at most once a minute).
+    useTynnTooOldFocusRecheck(tynnTooOld.tooOld !== null, onTynnRecheck ?? null);
     // A workspace row's process / site indicator opened that workspace's config (Genie 1's modals).
     const [runtimeModal, setRuntimeModal] = useState<{ kind: 'processes' | 'sites'; workspaceId: string } | null>(null);
     const runtimeWorkspace = runtimeModal ? (snapshot.workspaces ?? []).find((w) => w.id === runtimeModal.workspaceId) ?? null : null;
@@ -698,6 +716,7 @@ export function Shell({
 
     return (
         <WorkspaceColorsContext.Provider value={colorMap}>
+        <TynnTooOldContext.Provider value={tynnTooOld}>
         <div className="flex h-full flex-col bg-[var(--bg-0)] text-[var(--fg-1)]">
             <TitleBar
                 route={scoped ? route : address ?? route}
@@ -1285,6 +1304,7 @@ export function Shell({
                 </div>
             </div>
         </div>
+        </TynnTooOldContext.Provider>
         </WorkspaceColorsContext.Provider>
     );
 }

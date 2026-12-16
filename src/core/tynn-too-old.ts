@@ -28,9 +28,16 @@ export function tooOldReason(minGenie: string | null): string {
 
 /** Tynn's answer read: the too-old state for a 426 that is Tynn's update_genie (or carries no readable body), else null. */
 export function tynnTooOld(status: number, body: unknown): TynnTooOld | null {
-    void status; void body;
-    return null;
+    if (status !== TYNN_TOO_OLD_STATUS) return null;
+    const said = typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : null;
+    if (said && 'code' in said && said.code !== 'update_genie') return null;
+    const min = said?.min_genie;
+    const minGenie = typeof min === 'string' && min.length <= 64 && VERSION.test(min) ? min : null;
+    return { minGenie, reason: tooOldReason(minGenie) };
 }
+
+/** A Genie version as Tynn names one (`2.0.0-beta.69`); anything else from the wire is not shown. */
+const VERSION = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 /** Tynn's answer as text (the relay reads the body as text): parsed if it is JSON, else no body. */
 export function tynnTooOldFromText(status: number, text: string): TynnTooOld | null {

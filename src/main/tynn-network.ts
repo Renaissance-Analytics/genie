@@ -1,4 +1,5 @@
 import type { ServerTransport } from '../core/remote-protocol.js';
+import { isTynnTooOld, TynnTooOldError, tynnTooOld } from '../core/tynn-too-old.js';
 import { verifyMemberGrant, type GrantCheck, type TynnJwk } from './relay-grant.js';
 import { relayHostLink, type RelayHostLinkDeps } from './relay-host.js';
 import { buildTicketHostHello, type PopJwk, type RelaySocketFactory } from './relay-wire.js';
@@ -50,6 +51,12 @@ async function tynnSays(res: { status: number; json(): Promise<unknown> }, fallb
     return typeof body?.message === 'string' && body.message !== '' ? body.message : `${fallback} (${res.status})`;
 }
 
+/** Genie too old for Tynn (Tynn #1106), thrown by the account or answered as a 426: said as that, never "could not be reached". */
+const unreached = (error: unknown): string => isTynnTooOld(error) ? error.message : `Tynn could not be reached (${error instanceof Error ? error.message : String(error)})`;
+async function tooOldSaid(res: { status: number; json(): Promise<unknown> }): Promise<string | null> {
+    return res.status === 426 ? tynnTooOld(426, await res.json().catch(() => null))?.reason ?? null : null;
+}
+
 /**
  * `GET /api/v1/workstations/connectable`, never this machine itself, each once. `thisMachine` is EVERY Tynn identity this
  * machine holds (this-machine.ts): Tynn does not leave the caller out, and one machine can be two records.
@@ -59,8 +66,10 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
     try {
         res = await request('/api/v1/workstations/connectable', { method: 'GET' });
     } catch (error) {
-        return { ok: false, reason: `Tynn could not be reached (${error instanceof Error ? error.message : String(error)})` };
+        return { ok: false, reason: unreached(error) };
     }
+    const tooOld = await tooOldSaid(res);
+    if (tooOld) return { ok: false, reason: tooOld };
     if (signedOut(res.status)) return { ok: false, reason: 'sign in to Tynn to see your workstations', refusedByTynn: true };
     if (!res.ok) return { ok: false, reason: await tynnSays(res, 'Tynn did not list your workstations') };
     const rows = ((await res.json().catch(() => null)) as { workstations?: unknown } | null)?.workstations;
@@ -109,8 +118,9 @@ export async function setWorkstationRole(
     try {
         res = await request(`/api/v1/workstations/${encodeURIComponent(workstationId)}/role`, { method: 'PUT', body: { role, code } });
     } catch (error) {
-        return { ok: false, reason: `Tynn could not be reached (${error instanceof Error ? error.message : String(error)})` };
+        return { ok: false, reason: unreached(error) };
     }
+    if (res.status === 426) return { ok: false, reason: (await tooOldSaid(res)) ?? `Tynn refused the change (426)` };
     const body = (await res.json().catch(() => null)) as { error?: unknown; message?: unknown; errors?: Record<string, unknown>; workstation?: { role?: unknown } } | null;
     if (res.status === 401 || res.status === 404 || res.status === 419) {
         return { ok: false, reason: 'Tynn refused: only the owner can change a role, from a pilot that is signed in. Check you sign in to Tynn as the owner, then retry.' };
@@ -138,8 +148,10 @@ export async function mintConnectGrant(request: SessionRequest, workstationId: s
     try {
         res = await request(`/api/v1/workstations/${encodeURIComponent(workstationId)}/connect-grant`, { method: 'POST', body: { pop_jwk: popJwk } });
     } catch (error) {
-        return { ok: false, reason: `Tynn could not be reached (${error instanceof Error ? error.message : String(error)})` };
+        return { ok: false, reason: unreached(error) };
     }
+    const tooOld = await tooOldSaid(res);
+    if (tooOld) return { ok: false, reason: tooOld };
     // Since tynn.ai#303 an unauthenticated OR unentitled request is one 404: Tynn no longer says which.
     if (signedOut(res.status)) return { ok: false, reason: 'Tynn did not give this machine a way in: sign in to Tynn, and check the workstation is shared with you', refusedByTynn: true };
     if (!res.ok) return { ok: false, reason: await tynnSays(res, 'Tynn refused a connection') };
@@ -166,6 +178,8 @@ export function relayHostPorts(input: { tynnHost: string; workstationId: string;
                 throw new Error(`Tynn could not be reached (${error instanceof Error ? error.message : String(error)})`);
             }
             const body = (await res.json().catch(() => ({}))) as { ticket?: unknown; relay_endpoint?: unknown; message?: unknown };
+            const tooOld = tynnTooOld(res.status, body);
+            if (tooOld) throw new TynnTooOldError(tooOld);
             if (!res.ok || typeof body.ticket !== 'string' || typeof body.relay_endpoint !== 'string') {
                 throw new Error(typeof body.message === 'string' && body.message !== '' ? body.message : `Tynn refused a relay ticket (${res.status})`);
             }
@@ -256,6 +270,8 @@ export function startRelayHost(input: {
     const firstTicket = (attempt: number): Promise<{ ticket: string; relayEndpoint: string } | null> => input.ports.ticket().catch(async (error: unknown) => {
         if (stopped) return null;
         const reason = error instanceof Error ? error.message : String(error);
+        // Too old for Tynn (Tynn #1106): asking again cannot help until Genie is updated. Said, and not asked again.
+        if (isTynnTooOld(error)) { set({ state: 'unavailable', reason }); input.log?.(`unavailable: ${reason} (not asking Tynn again until Genie is updated)`); return null; }
         const wait = Math.min(retry.maxMs, retry.minMs * 2 ** attempt);
         set({ state: 'unavailable', reason });
         input.log?.(`unavailable: ${reason} (asking Tynn again in ${Math.round(wait / 1000)} s)`);
@@ -278,7 +294,16 @@ export function startRelayHost(input: {
             sign: input.sign,
             // The first dial uses the ticket already fetched; every redial asks Tynn again.
             hello: async () => {
-                const t = pending ?? (await input.ports.ticket());
+                const t = pending ?? (await input.ports.ticket().catch((error: unknown) => {
+                    // A redial refused as too old (Tynn #1106) ends the link: no redial can be served until Genie is updated.
+                    if (isTynnTooOld(error) && !stopped) {
+                        stopped = true;
+                        set({ state: 'unavailable', reason: error.message });
+                        input.log?.(`unavailable: ${error.message} (not asking Tynn again until Genie is updated)`);
+                        queueMicrotask(() => { link?.close(); detach?.(); detach = null; });
+                    }
+                    throw error;
+                }));
                 pending = null;
                 return buildTicketHostHello({ ticket: t.ticket, workstationId: input.workstationId, fingerprint: input.fingerprint, sign: input.sign });
             },

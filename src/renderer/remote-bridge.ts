@@ -706,6 +706,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 },
             },
         } : {}),
+        ...(local ? { tynnRecheck: () => read<void>('tynn.recheck') } : {}),
         updates: {
             state: () => read<UpdateState>('updates.state'),
             subscribe: (onChange) => on(local ? LOCAL_EVENTS.updates : 'updates', (p) => onChange(p as UpdateState)),

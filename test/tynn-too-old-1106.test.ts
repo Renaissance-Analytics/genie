@@ -5,7 +5,9 @@ import type { HostHttpsFetch } from '../src/main/host-https-fetch.js';
 import { relayFetchOver } from '../src/main/host-relay-fetch.js';
 import { tynnIntegration } from '../src/main/feature-machine.js';
 import { RelayHostService, type RelayHostServicePorts } from '../src/main/relay-host-service.js';
-import { TynnAccount, TYNN_RETRY_MS, type TynnAccountPorts } from '../src/main/tynn-account.js';
+import { TynnAccount, TYNN_RETRY_MS, TYNN_TOO_OLD_RECHECK_MS, type TynnAccountPorts } from '../src/main/tynn-account.js';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { connectableWorkstations, mintConnectGrant, relayHostPorts, setWorkstationRole, startRelayHost, type RelayHostStatus } from '../src/main/tynn-network.js';
 import { fakeTynnStorage, PAIRING_SCOPES, PAIRING_TOKEN, plainCredentialStore } from './helpers/tynn-storage.js';
 import { fakeRelay, settle } from './relay-fake.js';
@@ -58,6 +60,7 @@ function cutOffTynn(initial: false | 'update_genie' | 'empty' | 'html' = false) 
     const jar = new Map<string, string>();
     const calls: string[] = [];
     const scheduled: number[] = [];
+    const timers: Array<() => void> = [];
     let session = false;
     let codeValid = true;
     const state = { cutOff: initial as false | 'update_genie' | 'empty' | 'html' };
@@ -88,21 +91,24 @@ function cutOffTynn(initial: false | 'update_genie' | 'empty' | 'html' = false) 
             if (path === '/api/v1/projects') return answer(200, JSON.stringify({ data: [] }));
             return answer(404, '{}');
         },
-        schedule: (ms) => { scheduled.push(ms); return () => {}; },
+        schedule: (ms, fn) => { scheduled.push(ms); timers.push(fn); return () => { const i = timers.indexOf(fn); if (i >= 0) timers.splice(i, 1); }; },
         tooOld: latch,
     };
-    return { ports, calls, scheduled, state, latch };
+    /** Fires the timers set so far (and only those), as the clock would. */
+    const tick = async () => { for (const fn of timers.splice(0)) fn(); for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise((r) => setTimeout(r, 5)); };
+    return { ports, calls, scheduled, state, latch, tick };
 }
 
 describe('the account: a 426 is one state, with no retry', () => {
-    it('/me answering 426 at launch: too old, the credential kept, and NO backoff scheduled', async () => {
+    it('/me answering 426 at launch: too old, the credential kept, NO backoff, only the fixed re-check', async () => {
         const t = cutOffTynn();
         await (await TynnAccount.open(t.ports)).signIn(CODE);
         t.state.cutOff = 'update_genie';
         t.scheduled.length = 0;
-        const account = await TynnAccount.open(t.ports);
+        // A latch of its own: the first account (still open here) would also arm its timer on a shared one.
+        const account = await TynnAccount.open({ ...t.ports, tooOld: new TynnTooOldLatch() });
         expect(account.status()).toEqual({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.69', reason: tooOldReason('2.0.0-beta.69') } });
-        expect(t.scheduled).toEqual([]);
+        expect(t.scheduled).toEqual([TYNN_TOO_OLD_RECHECK_MS]);
         // Kept: once Tynn answers again (after the update), the same sign-in is used, no new pairing.
         expect(account.savedUserId()).toBe('7');
     });
@@ -122,9 +128,9 @@ describe('the account: a 426 is one state, with no retry', () => {
             await (await TynnAccount.open(t.ports)).signIn(CODE);
             t.state.cutOff = cut;
             t.scheduled.length = 0;
-            const account = await TynnAccount.open(t.ports);
+            const account = await TynnAccount.open({ ...t.ports, tooOld: new TynnTooOldLatch() });
             expect(account.status()).toEqual({ signedIn: false, tooOld: { minGenie: null, reason: tooOldReason(null) } });
-            expect(t.scheduled).toEqual([]);
+            expect(t.scheduled).toEqual([TYNN_TOO_OLD_RECHECK_MS]);
         }
     });
 
@@ -142,7 +148,7 @@ describe('the account: a 426 is one state, with no retry', () => {
         expect(second).toBeInstanceOf(TynnTooOldError);
         expect((second as Error).message).toMatch(/Update Genie/);
         expect(t.calls.length).toBe(before);
-        expect(t.scheduled).toEqual([]);
+        expect(t.scheduled).toEqual([TYNN_TOO_OLD_RECHECK_MS]);
     });
 
     it('listeners hear it once', async () => {
@@ -176,6 +182,72 @@ describe('the account: a 426 is one state, with no retry', () => {
         expect(account.status()).toMatchObject({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.69' } });
     });
 
+    it('THE WAY OUT: while too old /me is asked again on a FIXED interval (never a backoff), and the first 200 ends it', async () => {
+        const t = cutOffTynn();
+        const account = await TynnAccount.open(t.ports);
+        await account.signIn(CODE);
+        t.state.cutOff = 'update_genie';
+        t.scheduled.length = 0;
+        await account.recheck();
+        for (let round = 0; round < 3; round++) {
+            const asked = t.calls.filter((c) => c === 'GET /api/v1/me').length;
+            await t.tick();
+            expect(t.calls.filter((c) => c === 'GET /api/v1/me').length).toBe(asked + 1);
+            expect(account.status()).toMatchObject({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.69' } });
+        }
+        // Every wait the same, one at a time: never the account's backoff (30 s, 2 min, …).
+        expect(t.scheduled).toEqual([TYNN_TOO_OLD_RECHECK_MS, TYNN_TOO_OLD_RECHECK_MS, TYNN_TOO_OLD_RECHECK_MS, TYNN_TOO_OLD_RECHECK_MS]);
+        expect(TYNN_TOO_OLD_RECHECK_MS).toBeGreaterThanOrEqual(5 * 60_000);
+        // Tynn rolled back (or never switched): the first 200 clears it, and nothing more is scheduled.
+        t.state.cutOff = false;
+        let heard = 0;
+        account.onChange(() => { heard += 1; });
+        await t.tick();
+        expect(account.status()).toEqual({ signedIn: true, host: HOST, user: { name: USER.name, email: USER.email } });
+        expect(heard).toBeGreaterThanOrEqual(1);
+        expect(t.scheduled).toHaveLength(4);
+        expect(t.latch.current()).toBeNull();
+    });
+
+    it('a check that cannot reach Tynn while too old waits the fixed interval too, not the backoff', async () => {
+        const t = cutOffTynn();
+        const account = await TynnAccount.open(t.ports);
+        await account.signIn(CODE);
+        t.state.cutOff = 'update_genie';
+        await account.recheck();
+        t.scheduled.length = 0;
+        const offline = Object.assign(t.ports, {});
+        const realFetch = offline.fetch;
+        (offline as { fetch: TynnAccountPorts['fetch'] }).fetch = async () => { throw new Error('getaddrinfo ENOTFOUND'); };
+        await t.tick();
+        expect(t.scheduled).toEqual([TYNN_TOO_OLD_RECHECK_MS]);
+        expect(t.scheduled).not.toContain(TYNN_RETRY_MS[0]);
+        (offline as { fetch: TynnAccountPorts['fetch'] }).fetch = realFetch;
+    });
+
+    it('too old NEVER deletes the stored sign-in: the keychain entry, the record on disk, and the ids agents use', async () => {
+        const t = cutOffTynn();
+        const account = await TynnAccount.open(t.ports);
+        await account.signIn(CODE);
+        const credentialId = account.credentialId();
+        t.state.cutOff = 'update_genie';
+        await account.request('/api/v1/projects', { method: 'GET' }).catch(() => {});
+        await account.recheck();
+        await t.tick();
+        await t.tick();
+        expect(account.status()).toMatchObject({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.69' } });
+        expect(t.calls.some((c) => c.startsWith('DELETE'))).toBe(false);
+        expect((t.ports.secrets as unknown as { held: Map<string, string> }).held.get('tynn/pairing')).toBe(PAIRING_TOKEN);
+        expect(JSON.parse(readFileSync(t.ports.file, 'utf8'))).toMatchObject({ state: 'signed-in', userId: '7' });
+        // An agent's own stored Tynn key is usable off grid by these (genie#1234): they stand.
+        expect(account.savedUserId()).toBe('7');
+        expect(account.credentialId()).toBe(credentialId);
+        // A restart while still too old restores the same sign-in, with no new pairing.
+        const again = await TynnAccount.open(t.ports);
+        expect(again.savedUserId()).toBe('7');
+        expect(again.credentialId()).toBe(credentialId);
+    });
+
     it('a recheck that Tynn answers again (Genie updated, or Tynn rolled back) clears it', async () => {
         const t = cutOffTynn();
         const account = await TynnAccount.open(t.ports);
@@ -183,7 +255,7 @@ describe('the account: a 426 is one state, with no retry', () => {
         t.state.cutOff = 'update_genie';
         await account.recheck();
         expect(account.status()).toMatchObject({ tooOld: { minGenie: '2.0.0-beta.69' } });
-        expect(t.scheduled).toEqual([]);
+        expect(t.scheduled).toEqual([TYNN_TOO_OLD_RECHECK_MS]);
         t.state.cutOff = false;
         expect(await account.recheck()).toEqual({ signedIn: true, host: HOST, user: { name: USER.name, email: USER.email } });
     });
@@ -232,6 +304,41 @@ describe('the relay: its own Tynn calls', () => {
         const last = statuses.at(-1)!;
         expect(last).toEqual({ state: 'unavailable', reason: tooOldReason('2.0.0-beta.69') });
         host.stop();
+    });
+});
+
+describe('only Tynn-dependent features stop', () => {
+    /*
+     * The latch pauses nothing local: no agent, terminal, process, flow or site reads it. Only the Tynn modules (the
+     * account, the relay's Tynn calls, the Tynn network) and the surfaces that SHOW Tynn import it. A file outside this
+     * list that starts reading it is a new decision, and this test says so.
+     */
+    const READERS = [
+        'src/core/tynn-too-old.ts',
+        'src/main/host-relay-fetch.ts',
+        'src/main/tynn-account.ts',
+        'src/main/tynn-network.ts',
+        'src/main/tynn-too-old-latch.ts',
+        'src/renderer/Shell.tsx',
+        'src/renderer/components/FeatureSurfaces.tsx',
+        'src/renderer/components/TynnTab.tsx',
+        'src/renderer/components/TynnTooOldNotice.tsx',
+        'src/renderer/features.ts',
+    ];
+    function* walk(dir: string): Generator<string> {
+        for (const name of readdirSync(dir)) {
+            const p = join(dir, name);
+            if (statSync(p).isDirectory()) yield* walk(p);
+            else if (/\.(ts|tsx)$/.test(name)) yield p.replace(/\\/g, '/');
+        }
+    }
+    it('POSITIVE CONTROL: the scan finds the module that defines it', () => {
+        expect([...walk('src')]).toContain('src/core/tynn-too-old.ts');
+    });
+    it('the latch is read only by Tynn modules and the surfaces that show Tynn: no agent, terminal or process code', () => {
+        const readers = [...walk('src')].filter((f) => /tynn-too-old(-latch)?(\.js)?['"]|TynnTooOld/.test(readFileSync(f, 'utf8'))).sort();
+        expect(readers).toEqual([...READERS].sort());
+        expect(readers.filter((f) => /agent|terminal|pty|process|flow|site/i.test(f.replace(/^src\/(main|core|renderer)\//, '')))).toEqual([]);
     });
 });
 

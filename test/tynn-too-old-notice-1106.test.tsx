@@ -6,7 +6,7 @@ import { tooOldReason, type TynnTooOld } from '../src/core/tynn-too-old.js';
 import type { TynnUpdateControls, TynnUpdateSignal } from '../src/core/tynn-update-notice.js';
 import { RemoteAccess, TynnBlock } from '../src/renderer/components/FeatureSurfaces.js';
 import { TynnTab } from '../src/renderer/components/TynnTab.js';
-import { TynnTooOldContext, TynnTooOldNotice } from '../src/renderer/components/TynnTooOldNotice.js';
+import { TYNN_TOO_OLD_FOCUS_GAP_MS, TynnTooOldContext, TynnTooOldNotice, useTynnTooOldFocusRecheck } from '../src/renderer/components/TynnTooOldNotice.js';
 import type { FeatureData, RemoteSection } from '../src/renderer/features.js';
 
 /*
@@ -27,8 +27,8 @@ let root: Root;
 beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 const render = async (el: ReactElement) => { await act(async () => { root.render(el); }); await act(async () => { await Promise.resolve(); }); };
-const within = (el: ReactElement, tooOld: TynnTooOld | null, updates: TynnUpdateControls | null) => (
-    <TynnTooOldContext.Provider value={{ tooOld, updates }}>{el}</TynnTooOldContext.Provider>
+const within = (el: ReactElement, tooOld: TynnTooOld | null, updates: TynnUpdateControls | null, recheck: (() => void) | null = null) => (
+    <TynnTooOldContext.Provider value={{ tooOld, updates, recheck }}>{el}</TynnTooOldContext.Provider>
 );
 
 describe('the notice', () => {
@@ -127,5 +127,49 @@ describe('Remote access', () => {
         await render(within(<RemoteAccess remote={remote as never} workspaces={[]} onAction={() => {}} />, null, controls(null)));
         expect(host.querySelector('[data-tynn-too-old]')).toBeNull();
         expect(host.querySelector('[data-tynn-relay]')?.textContent).toContain('Not reachable through Tynn: Tynn could not be reached (offline)');
+    });
+});
+
+describe('the way out: Genie asks Tynn again', () => {
+    it('the notice\'s "Ask Tynn again" asks (tynn.recheck), apart from the update button', async () => {
+        const recheck = vi.fn();
+        const c = controls(null);
+        await render(within(<TynnTooOldNotice tooOld={TOO_OLD} updates={c} />, TOO_OLD, c, recheck));
+        const ask = host.querySelector('button[data-tynn-recheck]') as HTMLButtonElement;
+        expect(ask.textContent).toBe('Ask Tynn again');
+        await act(async () => { ask.click(); });
+        expect(recheck).toHaveBeenCalledTimes(1);
+        expect(c.calls).toEqual([]);
+    });
+
+    it('no way to ask (a window that cannot): no button', async () => {
+        await render(within(<TynnTooOldNotice tooOld={TOO_OLD} updates={controls(null)} />, TOO_OLD, controls(null), null));
+        expect(host.querySelector('button[data-tynn-recheck]')).toBeNull();
+    });
+
+    function Focus({ tooOld, recheck, now }: { tooOld: boolean; recheck: () => void; now: () => number }) {
+        useTynnTooOldFocusRecheck(tooOld, recheck, now);
+        return null;
+    }
+
+    it('coming back to Genie while too old asks again, at most once a minute', async () => {
+        let clock = 1_000_000;
+        const now = () => clock;
+        const recheck = vi.fn();
+        await render(<Focus tooOld recheck={recheck} now={now} />);
+        await act(async () => { window.dispatchEvent(new Event('focus')); });
+        await act(async () => { window.dispatchEvent(new Event('focus')); });
+        expect(recheck).toHaveBeenCalledTimes(1);
+        clock += TYNN_TOO_OLD_FOCUS_GAP_MS;
+        await act(async () => { window.dispatchEvent(new Event('focus')); });
+        expect(recheck).toHaveBeenCalledTimes(2);
+        expect(TYNN_TOO_OLD_FOCUS_GAP_MS).toBeGreaterThanOrEqual(30_000);
+    });
+
+    it('CONTROL: not too old, focus asks nothing', async () => {
+        const recheck = vi.fn();
+        await render(<Focus tooOld={false} recheck={recheck} now={() => 5} />);
+        await act(async () => { window.dispatchEvent(new Event('focus')); });
+        expect(recheck).not.toHaveBeenCalled();
     });
 });

@@ -5,7 +5,8 @@ import { PluginsPage } from './PluginsPage.js';
 import { MarketplacePane } from './MarketplacePane.js';
 import type { MarketplaceApi } from '../../core/marketplace.js';
 import { SOUND_FILE_EXTENSIONS } from '../../core/custom-sound.js';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 import { McpServerPanel } from './McpServerPanel.js';
 import { Avatar, Badge, Button, Icon, Input, Kbd, Modal, Progress, Select, Sidebar, Skeleton, Switch, Table, Tabs, Textarea, Tooltip, browserPlatformHints, detectPlatform } from '@particle-academy/react-fancy';
 import { BINDING_SETTING, DEFAULT_HOTKEYS, bindingProblem, bindingsFrom, type BindingName, type HotkeyBindings } from '../../core/hotkeys.js';
@@ -2714,12 +2715,17 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
 function TynnSignIn({ tynn, onAction }: { tynn: NonNullable<FeatureData['integrations']>['tynn']; onAction: SurfaceProps['onAction'] }) {
     // Copied through main's clipboard, and it says whether it landed (CopyText).
     const link = useCopyText();
+    const tooOldView = useContext(TynnTooOldContext);
+    const tooOld = tynn.tooOld ?? tooOldView.tooOld;
     return (
         <div data-tynn-sign-in="" className="flex flex-col gap-2 text-sm">
             <div className="flex min-w-0 items-center gap-1.5">
                 <span data-tynn-host={tynn.host} className="flex-1 truncate font-mono text-xs text-[var(--fg-3)]" title={tynn.host}>{tynn.host}</span>
             </div>
-            {tynn.user ? (
+            {tooOld ? (
+                // Too old for Tynn (Tynn #1106): a sign-in cannot work until Genie is updated, so the update is offered instead.
+                <TynnTooOldNotice tooOld={tooOld} updates={tooOldView.updates} compact />
+            ) : tynn.user ? (
                 <div className="flex items-center gap-2">
                     <span className="flex-1">Signed in as <strong>{tynn.user.name}</strong> <span className="text-[var(--fg-3)]">{tynn.user.email}</span></span>
                     <Button type="button" data-action="tynn-sign-out" variant="ghost" size="sm" onClick={() => onAction({ kind: 'integrations.tynnSignOut' })}>Sign out</Button>
@@ -3095,6 +3101,8 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
     // a drone still does not list its tailnet's devices here.
     const role = remote?.tynnWorkstation?.role ?? null;
     const browse = role !== 'drone';
+    // Genie too old for Tynn (Tynn #1106): the Tynn row says update Genie, never "not registered" or "not reachable".
+    const tynnTooOld = useContext(TynnTooOldContext);
     return (
         <section data-remote className="flex flex-col gap-3 border-t border-[var(--border-1)] px-5 py-3">
             <h2 className="text-sm font-semibold">Remote access</h2>
@@ -3130,7 +3138,9 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
                             <span className="font-medium">Tynn</span>
                             {role ? <span data-workstation-role={role} className="rounded-full border border-[var(--border-1)] px-2 py-0.5 text-xs">{role === 'pilot' ? 'Pilot' : 'Drone'}</span> : null}
                             {role === 'drone' ? <span className="basis-full text-xs text-[var(--fg-3)]">{droneRefusal(role)}</span> : null}
-                            {remote.tynnWorkstation.registered ? (
+                            {tynnTooOld.tooOld ? (
+                                <TynnTooOldNotice tooOld={tynnTooOld.tooOld} updates={tynnTooOld.updates} compact />
+                            ) : remote.tynnWorkstation.registered ? (
                                 <>
                                     <span>This machine is registered with <span className="font-mono">{remote.tynnWorkstation.host.replace(/^https?:\/\//, '')}</span> as workstation <span className="font-mono text-xs">{remote.tynnWorkstation.workstationId}</span></span>
                                     {/* Reachable over the Tynn relay (Tynn #838), or why not — Tynn's own words. */}
