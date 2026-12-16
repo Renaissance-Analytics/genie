@@ -168,7 +168,21 @@ describe('it answers as the window’s fetch did', () => {
             });
             const body = '{"expected_revision":8,"note":"é"}';
             await hostHttpsFetch({ machineRoots: trusted })(`${url}/rules/overrides/ov-1`, { ...GET, method, headers: { 'Content-Type': 'application/json' }, body });
+            // The multi-byte é makes the byte length differ from the string length: the length must be the bytes'.
+            expect(Buffer.byteLength(body)).not.toBe(body.length);
             expect(seen).toEqual({ method, length: String(Buffer.byteLength(body)), body });
+        });
+    }
+    for (const method of ['GET', 'HEAD'] as const) {
+        it(`a ${method} with no body sends no Content-Length (and no body)`, async () => {
+            let seen: { method?: string; length?: string | null; body?: string } = {};
+            const url = await tlsServer(GENIE_CA, (req, res) => {
+                let body = '';
+                req.on('data', (chunk) => { body += chunk; });
+                req.on('end', () => { seen = { method: req.method ?? '', length: req.headers['content-length'] ?? null, body }; res.end(); });
+            });
+            await hostHttpsFetch({ machineRoots: trusted })(`${url}/rules`, { ...GET, method, headers: {} });
+            expect(seen).toEqual({ method, length: null, body: '' });
         });
     }
 
