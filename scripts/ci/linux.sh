@@ -545,7 +545,7 @@ row_dashboard-table() { need_build && need_display && on_display timeout 600 nod
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 row_dashboard-notices() { need_build && need_display && on_display timeout 540 node scripts/dashboard-notices-cdp.mjs; }
 # Tynn #1108: a window on an older host offers its owner Update host, says its progress and the result; a guest, nothing.
-row_host-update-offer() { need_build && need_display && on_display timeout 480 node scripts/host-update-offer-cdp.mjs; }
+row_host-update-offer() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/host-update-offer-cdp.mjs; }
 # Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
 row_chat-long-lines() { need_build && need_display && on_display timeout 420 node scripts/chat-long-lines-cdp.mjs; }
 # An open ForceTheQuestion window survives its agent's restart, and says its agent's removal (Tynn #1085); screenshots.

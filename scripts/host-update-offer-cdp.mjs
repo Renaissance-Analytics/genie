@@ -7,13 +7,15 @@
  * The other machines are small fakes over real sockets that answer Genie's hello and its calls (as device-link-cdp.mjs
  * does): STUDIO welcomes this window as its OWNER on an older build (2.0.0-beta.61, the same wire schema), answers
  * `host.version` and `host.update`, and after `host.update` drops every link and comes back on this window's own build,
- * as a host restarting on its update does. GUEST welcomes the same way but NOT as its owner. Both are opened the real way
+ * as a host restarting on its update does (nothing answers for 8 s). A PIN pairing mints a token, which the window's host
+ * keeps in the row's test keyring; after the update the row types NOTHING, so the window can come back only through it. GUEST welcomes the same way but NOT as its owner. Both are opened the real way
  * (window.genie.remoteWindows.open) and paired with a PIN in the window's own form; nothing is written to a keychain.
  *
  * Checks: (1) the owner's window shows the prompt, naming both builds, with Update host; (2) the REMOTE badge has the host's
  * menu, says the host is behind, and the menu offers Update host; (3) Update host asks STUDIO's `host.update` and says the
  * host's words; (4) while STUDIO restarts the window still says where the update stands; (5) once it is back on the new
- * build, the result is said in the connected window, and the badge no longer says behind; (6) `host.update` was asked exactly once; (7) CONTROL: a guest's window on an older host shows
+ * build, the result is said IN the host: connected, the shell drawn, no pairing error, no PIN form, the badge no longer
+ * offering the update; (5b) it came back through the saved token, with no second PIN; (6) `host.update` was asked exactly once; (7) CONTROL: a guest's window on an older host shows
  * neither the prompt nor the menu, and never asks `host.update`.
  * Out: 1-prompt.png, 2-host-menu.png, 3-updating.png, 4-restarting.png, 5-done.png, 6-guest.png, proof.json.
  * Exit 0 all proven; 1 a check failed; 2 cannot run here.
@@ -41,6 +43,8 @@ const PORT = Number(process.env.HOST_UPDATE_OFFER_CDP_PORT ?? 9376);
 const WIDTH = 1280;
 const HEIGHT = 720;
 const PIN = '246810';
+/** What a test host mints on a PIN pairing: the window's host keeps it in the test keyring, and the next dial says it. */
+const MINTED = 'tok_minted_by_a_test_host';
 const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 const OLD_BUILD = '2.0.0-beta.61+0123abcd4567';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -70,8 +74,10 @@ function fakeHost(name, isOwner) {
     const { WebSocketServer } = require('ws');
     const server = createServer();
     const wss = new WebSocketServer({ server });
-    const heard = { hellos: 0, updates: 0, calls: [], build: OLD_BUILD, sockets: new Set() };
+    const heard = { hellos: 0, pinHellos: 0, tokenHellos: 0, updates: 0, calls: [], build: OLD_BUILD, sockets: new Set(), downUntil: 0 };
     wss.on('connection', (socket) => {
+        // Restarting on its update: nothing answers for a while, as a host whose launcher is swapping it.
+        if (Date.now() < heard.downUntil) { socket.terminate(); return; }
         heard.sockets.add(socket);
         socket.on('close', () => heard.sockets.delete(socket));
         let offer = null;
@@ -80,10 +86,13 @@ function fakeHost(name, isOwner) {
             try { frame = JSON.parse(String(raw)); } catch { return; }
             if (frame.kind === 'hello') {
                 heard.hellos++;
-                if (frame.auth?.kind !== 'pin' || frame.auth.code !== PIN) { socket.send(JSON.stringify({ kind: 'refused', reason: `${name} needs the PIN` })); return; }
+                const pin = frame.auth?.kind === 'pin' && frame.auth.code === PIN;
+                const token = frame.auth?.kind === 'token' && frame.auth.token === MINTED;
+                if (!pin && !token) { socket.send(JSON.stringify({ kind: 'refused', reason: `${name} needs the PIN` })); return; }
+                if (pin) heard.pinHellos++; else heard.tokenHellos++;
                 // The same wire schema as this window: the host is behind by its BUILD, and everything else works.
                 offer = { schema: frame.schema, minSchema: frame.minSchema, capabilities: frame.capabilities ?? [] };
-                socket.send(JSON.stringify({ kind: 'welcome', connectionId: `c${heard.hellos}`, host: name, isOwner, workspaceId: null, protocol: 2, build: heard.build, track: 'host', ...offer }));
+                socket.send(JSON.stringify({ kind: 'welcome', connectionId: `c${heard.hellos}`, host: name, isOwner, workspaceId: null, protocol: 2, build: heard.build, track: 'host', ...offer, ...(pin ? { token: MINTED } : {}) }));
                 return;
             }
             if (frame.kind !== 'call') return;
@@ -97,7 +106,7 @@ function fakeHost(name, isOwner) {
                     heard.updates++;
                     answer({ started: true, reason: `${name} is updating to ${VERSION}: its agents pause at a safe moment and come back after.` });
                     // Its install drains, then the launcher swaps it: the link drops, and it comes back on the new build.
-                    setTimeout(() => { heard.build = `${VERSION}+fedcba987654`; for (const s of heard.sockets) s.terminate(); }, 5_000);
+                    setTimeout(() => { heard.build = `${VERSION}+fedcba987654`; heard.downUntil = Date.now() + 8_000; for (const s of heard.sockets) s.terminate(); }, 5_000);
                     return undefined;
                 case 'baton.watch': case 'baton.take': case 'baton.release': return answer(null);
                 default: return refuse(`${name} (a test host) does not answer ${frame.method}`);
@@ -298,14 +307,26 @@ try {
     check('4-while-the-host-restarts-the-window-says-so', restarting && proof.seen.restarting.includes('studio is restarting on its update.'), proof.seen.restarting);
     await shot(win, '4-restarting');
 
-    // (5) Paired again (this test host mints no token, so the window asks for the PIN), the result on the new build.
-    await pairUntil(win, STUDIO_URL, 'studio again', `Boolean(document.querySelector('[data-host-update="done"]'))`, 90_000);
-    // The result, in the connected window (its badge back), not only on the connecting screen.
+    // (5) No PIN is typed again: the window comes back through the token its host kept at the pairing, on the new build,
+    // and the result is said IN the host (connected, the shell drawn), never on the connecting screen or beside a pairing error.
+    await waitFor(win, 'the result', `Boolean(document.querySelector('[data-host-update="done"]'))`, 90_000);
     await waitFor(win, 'the window to be connected again', `Boolean(document.querySelector('[data-remote-badge]'))`, 20_000);
-    proof.seen.done = await win.evaluate(`(document.querySelector('[data-host-update="done"]')?.textContent ?? '').trim()`);
-    proof.seen.doneConnected = await win.evaluate(`Boolean(document.querySelector('[data-remote-badge]'))`);
-    proof.seen.doneBehind = await win.evaluate(`document.querySelector('[data-action="host-menu"]')?.getAttribute('data-host-behind') ?? null`);
-    check('5-the-result-is-said-on-the-new-build-in-the-connected-window', proof.seen.done === `studio is updated: it runs Genie ${VERSION}.` && proof.seen.doneConnected && proof.seen.doneBehind === 'false', { said: proof.seen.done, connected: proof.seen.doneConnected, behind: proof.seen.doneBehind });
+    await sleep(1_500);
+    const after = JSON.parse(await win.evaluate(`JSON.stringify({
+      said: (document.querySelector('[data-host-update="done"]')?.textContent ?? '').trim(),
+      connected: Boolean(document.querySelector('[data-remote-badge]')),
+      shell: Boolean(document.querySelector('[data-remote-badge]')) && !document.querySelector('[data-remote-window]') && Boolean(document.querySelector('nav, [data-surface]')),
+      connectingScreen: Boolean(document.querySelector('[data-remote-window]')),
+      pairingError: /type the PIN|has not paired/i.test(document.body.innerText) || Boolean(document.querySelector('[data-problem="connect"]')),
+      pinForm: Boolean(document.querySelector('input[name="pin"]')),
+      behind: document.querySelector('[data-action="host-menu"]')?.getAttribute('data-host-behind') ?? null,
+      badge: (document.querySelector('[data-remote-badge]')?.textContent ?? '').replace(/\\s+/g, ' ').trim(),
+    })`));
+    proof.seen.done = after;
+    check('5-the-result-is-said-in-the-host-connected-with-no-pairing-error',
+        after.said === `studio is updated: it runs Genie ${VERSION}.` && after.connected && after.shell && !after.connectingScreen && !after.pairingError && !after.pinForm
+        && after.behind === 'false' && !after.badge.includes('Update available'), after);
+    check('5b-it-came-back-through-the-saved-token-no-pin-typed', studio.heard.pinHellos === 1 && studio.heard.tokenHellos >= 1, { pinHellos: studio.heard.pinHellos, tokenHellos: studio.heard.tokenHellos });
     await shot(win, '5-done');
     check('6-host-update-was-asked-exactly-once', studio.heard.updates === 1, { updates: studio.heard.updates, hellos: studio.heard.hellos, calls: studio.heard.calls.filter((m) => m.startsWith('host.')) });
 
