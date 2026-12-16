@@ -36,7 +36,7 @@ export function githubAccountOf(ports: Pick<MachineFeaturePorts, 'githubAccount'
 }
 
 /** Tynn in Settings → Integrations: who is signed in where, the sign-in under way, and the rows Tynn gates. */
-function tynnIntegration(state: FeatureState, account: TynnAccountPort | undefined) {
+export function tynnIntegration(state: FeatureState, account: TynnAccountPort | undefined) {
     const status = account?.status() ?? { signedIn: false as const };
 
     const host = account ? account.host() : TYNN_HOST;

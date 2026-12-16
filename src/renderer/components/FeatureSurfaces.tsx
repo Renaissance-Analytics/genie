@@ -2815,7 +2815,7 @@ function McpServerBlock({ integrations }: { integrations: FeatureData['integrati
  * TYNN — the sign-in card (Genie 1's) and the rows Tynn gates. Tynn is tynn.ai (core/tynn.ts TYNN_HOST): there is no
  * host to change (the owner, 2026-10-21: "tynn is not a changeable host").
  */
-function TynnBlock({ integrations, onAction }: { integrations: FeatureData['integrations']; onAction: SurfaceProps['onAction'] }) {
+export function TynnBlock({ integrations, onAction }: { integrations: FeatureData['integrations']; onAction: SurfaceProps['onAction'] }) {
     if (integrations === null) return <div data-integrations=""><Skeletons rows={2} /></div>;
     return (
         <div data-integrations="" className="flex flex-col gap-2">
