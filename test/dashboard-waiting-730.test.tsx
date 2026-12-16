@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentRow } from '../src/core/dashboard-view.js';
 import { DAY_MS, type DeckItem, type SignalState } from '../src/core/deck.js';
 import { Dashboard, type DashboardWaiting } from '../src/renderer/components/Dashboard.js';
-import { isNoticeToast } from '../src/core/genie-notices.js';
+import { EMPTY_NOTICES, isNoticeToast, noticeReducer, noticeView } from '../src/core/genie-notices.js';
+import { NoticeToastStack } from '../src/renderer/components/NoticeToasts.js';
 import { needsYouRows } from '../src/core/waiting.js';
 
 /**
@@ -98,9 +99,10 @@ describe('the badges on each agent’s row', () => {
 });
 
 describe('opening a row shows its items with their own actions', () => {
-    it('closed by default: no items under any AGENT row; the Genie row alone is open (Tynn issue #770)', () => {
+    it('closed by default: no items under any row, and there is no Genie row to open (Tynn #1068: its items are toasts)', () => {
         const html = ssr();
-        expect([...html.matchAll(/data-waiting-items="([^"]+)"/g)].map((m) => m[1])).toEqual(['genie:']);
+        expect([...html.matchAll(/data-waiting-items="([^"]+)"/g)].map((m) => m[1])).toEqual([]);
+        expect(html).not.toContain('data-waiting-genie');
     });
 
     it('a question: its form in place, with Answer and Dismiss', () => {
@@ -129,11 +131,17 @@ describe('opening a row shows its items with their own actions', () => {
 
     it('stale: kept, said, with Dismiss and "Answer" — on its agent’s row once that row is on screen', () => {
         const html = ssr(waiting({ initiallyOpen: ['a_cobalt'], onDismiss: noop }));
-        // cobalt sleeps and is hidden by default, so its item is on the Genie row (nothing is unreachable).
+        // cobalt sleeps and is hidden by default, so its item is not on the board: it is a notice toast (Tynn #1068), where
+        // it is kept, said stale, with its Dismiss (nothing is unreachable).
         expect(html).not.toContain('data-waiting-items="a_cobalt"');
-        const genie = ssr(waiting({ initiallyOpen: ['genie:'], onDismiss: noop }));
-        expect(genie).toContain('data-deck-item-stale="agent-gone"');
-        expect(genie).toContain('data-deck-dismiss="q_stale"');
+        expect(html).not.toContain('data-deck-item="q_stale"');
+        const onBoard = new Set(['a_meridian', 'a_ember', 'a_quill', 'a_vesper']);
+        expect(isNoticeToast(STALE, onBoard)).toBe(true);
+        const view = noticeView(noticeReducer(EMPTY_NOTICES, { kind: 'items', items: [STALE], onBoard, dnd: false }), [STALE], onBoard);
+        const toast = renderToStaticMarkup(<NoticeToastStack view={view} onExpand={noop} row={{ answering: null, onAnswer: noop, onOpenItem: noop, formRefusal: null, focusId: null, focusRef: { current: null }, onDismiss: noop, now: NOW }} />);
+        expect(toast).toContain('data-notice-toast="q_stale"');
+        expect(toast).toContain('data-deck-item-stale="agent-gone"');
+        expect(toast).toContain('data-deck-dismiss="q_stale"');
     });
 
     it('the item the reader was sent to (`?item=`) opens its agent’s row, marked', () => {

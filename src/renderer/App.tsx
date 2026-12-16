@@ -65,6 +65,7 @@ import type { ToolStatus } from '../core/toolchain.js';
 import { setCustomSoundLoader } from './alert-sound.js';
 import { soundAndCue } from './sound-and-cue.js';
 import { addCue, cueOfAction, cueOfAlert, NO_CUES, seeAgent, seeAll, seeCues, seeRoute, type NewCue, type SoundCue, type SoundCues } from '../core/sound-cues.js';
+import { isAlertUrl } from '../core/security-notices.js';
 import { SoundCuesContext, type SoundCuesView } from './sound-cues-context.js';
 import { alertVolume } from '../core/sound-volume.js';
 import { clientSoundValues } from './client-sound-settings.js';
@@ -1229,6 +1230,8 @@ function DesktopApp({ bridge }: AppProps) {
      * drawn on the sidebar's rows, the Dashboard's activity and each workspace dashboard's.
      */
     const [soundCues, setSoundCues] = useState<SoundCues>(NO_CUES);
+    /** Who handled a security alert, by its notice's id, as this window saw it (Tynn #1118): kept after the notice is put away. */
+    const handledSeen = useRef(new Map<string, string>());
     const keepCue = useCallback((cue: NewCue) => setSoundCues((s) => addCue(s, cue)), []);
     // Going to it sees it: a workspace's page what happened there, an agent's page that agent's (the pulse's rule).
     useEffect(() => { setSoundCues((s) => seeRoute(s, route)); }, [route]);
@@ -2276,6 +2279,7 @@ function DesktopApp({ bridge }: AppProps) {
      * would: an agent's opens its chat beside the page (the Dashboard row's click), a workspace's opens the workspace; either
      * sees it. One of the whole machine has nowhere to go, and is seen where it is.
      */
+    for (const i of snapshot.deckItems ?? []) if (i.handled) handledSeen.current.set(i.id, i.handled);
     const soundCuesView: SoundCuesView = {
         cues: soundCues,
         osAgentId: snapshot.osAgent?.id ?? null,
@@ -2284,11 +2288,17 @@ function DesktopApp({ bridge }: AppProps) {
             agents: Object.fromEntries((snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents).map((a) => [a.id, a.name])),
             workspaces: Object.fromEntries((snapshot.workspaces ?? []).map((w) => [w.id, w.name ?? w.path.split(/[\\/]/).filter(Boolean).pop() ?? w.id])),
         },
-        onOpen: (cue: SoundCue, ids: readonly string[]) => {
-            setSoundCues((s) => seeCues(cue.agentId ? seeAgent(s, cue.agentId) : s, ids));
+        // Opening a chip goes to what it is about and clears NOTHING (Tynn #1118, the owner: a click that cleared the red shield
+        // and showed nothing). Only its × clears it; arriving at a workspace still sees what happened there (seeRoute).
+        onOpen: (cue: SoundCue, _ids: readonly string[]) => {
             if (cue.agentId) setChatPick(cue.agentId);
             else if (cue.workspaceId && snapshot.workspaces?.some((w) => w.id === cue.workspaceId)) navigate(`genie://workspace/${cue.workspaceId}`);
         },
+        // A security alert's GitHub page, in the person's browser (the window opens https links outside, as a terminal's do).
+        onOpenLink: (url: string) => { if (isAlertUrl(url) && typeof window !== 'undefined') window.open(url, '_blank', 'noopener'); },
+        // Who handled it, as its notice says (core/security-notices.ts): an agent's `checkIssues` handled. Remembered by the
+        // window once seen, so the chip still says it after the INFO notice timed out and was put away (Tynn #1068).
+        handledOf: (deckId: string) => (snapshot.deckItems ?? []).find((i) => i.id === deckId)?.handled ?? handledSeen.current.get(deckId) ?? null,
         onSee: (ids: readonly string[]) => setSoundCues((s) => seeCues(s, ids)),
         onSeeAll: () => setSoundCues((s) => seeAll(s)),
     };

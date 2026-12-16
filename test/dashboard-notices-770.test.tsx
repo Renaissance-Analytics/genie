@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
 import type { AgentRow } from '../src/core/dashboard-view.js';
 import type { DeckItem, SignalState } from '../src/core/deck.js';
 import { DECK_ITEM_GONE, isDeckItemGone } from '../src/core/deck-answer-wire.js';
@@ -144,10 +145,13 @@ describe('a rate-limit notice names no account email', () => {
         expect(limitNoticeTitle('95% of the weekly window used')).toBe('95% of the weekly window used');
     });
 
-    it('the Dashboard draws the provider logo on the notice', () => {
-        const html = ssr(waiting({ items: [{ ...NOTICE, provider: 'claude' }] }));
-        const card = html.slice(html.indexOf(`data-deck-item="${NOTICE.id}"`));
-        expect(card).toMatch(/data-deck-provider="claude"/);
+    it('the notice’s toast draws the provider logo (Tynn #1068: a notice is a toast, not a Dashboard row)', () => {
+        const html = drawNoticeToasts([{ ...NOTICE, provider: 'claude' }], NOW);
+        const at = html.indexOf(`data-notice-toast="${NOTICE.id}"`);
+        expect(at).toBeGreaterThan(-1);
+        expect(html.slice(at)).toMatch(/data-deck-provider="claude"/);
+        // CONTROL: the same notice without a provider draws no logo, so the match above is the provider's.
+        expect(drawNoticeToasts([NOTICE], NOW)).not.toMatch(/data-deck-provider=/);
     });
 });
 
@@ -157,8 +161,8 @@ describe('every notice on the Deck reaches the window when it changes', () => {
         const code = readFileSync('src/main/genie-host.ts', 'utf8');
         const list = /notices: \[([^\]]+)\]/.exec(code)?.[1] ?? '';
         const sources = [...list.matchAll(/\.\.\.(\w+)\.items\(/g)].map((m) => m[1]!);
-        // CONTROL: the list is read — the five sources the Deck carries today.
-        expect(sources).toEqual(['attachHost', 'limitNotices', 'playwrightInstaller', 'phpPatchNotices', 'stalledTurns']);
+        // CONTROL: the list is read — the six sources the Deck carries today (security alerts since Tynn #1118).
+        expect(sources).toEqual(['attachHost', 'limitNotices', 'playwrightInstaller', 'phpPatchNotices', 'stalledTurns', 'securityNotices']);
         const pushes = (s: string) => [`${s}.onChange(() => { phoneTouch(); })`, `${s}.onChange(() => phoneRegistry.touch())`].some((wiring) => code.includes(wiring));
         const unpushed = sources.filter((s) => !pushes(s));
         expect(unpushed).toEqual([]);

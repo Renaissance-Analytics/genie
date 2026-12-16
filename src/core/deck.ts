@@ -105,6 +105,10 @@ export interface DeckItem {
      * `source: 'genie'` item declares it (guarded by test/genie-notice-toasts-1068.test.tsx); see `noticeClass`.
      */
     notice?: NoticeClass | undefined;
+    /** The page it is about, opened by its Open option (a security alert's GitHub page, Tynn #1118). Absent = none. */
+    link?: string | undefined;
+    /** Who handled it already, in words ("tynn dismissed: test-only false positive", Tynn #1118). Absent = nobody has. */
+    handled?: string | undefined;
 }
 
 export type NoticeClass = 'info' | 'action';

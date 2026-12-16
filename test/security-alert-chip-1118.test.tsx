@@ -21,6 +21,7 @@ import { InboxStore } from '../src/main/inbox-store.js';
 import { genieTools, type Caller } from '../src/main/mcp-tools.js';
 import { SoundActivity } from '../src/renderer/components/SoundCues.js';
 import { SoundCuesContext, type SoundCuesView } from '../src/renderer/sound-cues-context.js';
+import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
 
 /**
  * A SECURITY ALERT IS NEVER A CHIP THAT VANISHES (Tynn #1118; the owner, 2026-12-16: clicking the red-shield chip on the
@@ -102,6 +103,47 @@ describe('a security alert is ACTION NEEDED until an agent handled it', () => {
         expect(book.items()).toHaveLength(1);
         await answerDeck({ kind: 'deck.answer', item: { id: item.id, revision: 0 }, optionId: 'dismiss', note: '' } as never, ports);
         expect(book.items()).toHaveLength(0);
+    });
+});
+
+describe('kept across a restart (IssueWatch says an alert once)', () => {
+    it('an alert not dealt with, a handled mark and a Dismiss survive genie-host restarting', () => {
+        let disk: unknown = null;
+        const book = new SecurityNoticeBook({ load: () => disk, save: (f) => { disk = JSON.parse(JSON.stringify(f)); } });
+        book.add([securityAlertOf(SEC7, NOW), securityAlertOf(SEC8, NOW)]);
+        book.handled('acme/app#7', { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: NOW });
+        book.dismiss(`${SECURITY_DECK_PREFIX}${SEC8.key}`);
+        const again = new SecurityNoticeBook({ load: () => disk, save: () => {} });
+        expect(again.items().map((i) => [i.id, i.handled ?? null])).toEqual([[`${SECURITY_DECK_PREFIX}${SEC7.key}`, 'tynn dismissed: test-only false positive']]);
+        // The dismissed one is not raised again when IssueWatch says it again.
+        expect(again.add([securityAlertOf(SEC8, NOW + 9)])).toBe(false);
+        // A kept alert whose link is not GitHub's page is dropped, never drawn.
+        const tampered = new SecurityNoticeBook({ load: () => ({ alerts: [{ ...securityAlertOf(SEC7, NOW), url: 'file:///etc/passwd' }], dismissed: [] }) });
+        expect(tampered.items()).toEqual([]);
+    });
+});
+
+describe('the notice, as the person sees it: a toast (Tynn #1068)', () => {
+    it('ACTION: its toast says Needs you, the alert, its severity and repo, with Open on GitHub and Dismiss', () => {
+        const book = new SecurityNoticeBook();
+        book.add([securityAlertOf(SEC7, NOW)]);
+        const html = drawNoticeToasts(book.items(), NOW);
+        const toast = html.slice(html.indexOf(`data-notice-toast="${SECURITY_DECK_PREFIX}${SEC7.key}"`));
+        expect(toast).toMatch(/^data-notice-toast="[^"]+" data-notice-class="action"/);
+        expect(toast).toContain('data-notice-needs');
+        expect(toast).toContain(SEC7.title);
+        expect(toast).toMatch(/data-approval-option="open"/);
+        expect(toast).toMatch(/data-approval-option="dismiss"/);
+    });
+
+    it('HANDLED: its toast is INFO and says who did what', () => {
+        const book = new SecurityNoticeBook();
+        book.add([securityAlertOf(SEC7, NOW)]);
+        book.handled('acme/app#7', { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: NOW });
+        const html = drawNoticeToasts(book.items(), NOW);
+        expect(html).toMatch(/data-notice-class="info"/);
+        expect(html).not.toContain('data-notice-needs');
+        expect(html).toContain('tynn dismissed: test-only false positive');
     });
 });
 

@@ -45,9 +45,15 @@ describe('the Shell on the deck route', () => {
                 onNavigate={() => {}} onOpenAgent={() => {}} onAddAgent={() => {}} onAddWorkspace={() => {}} onOpenPalette={() => {}} onSelectRow={() => {}} onSend={() => {}} onCloseChat={() => {}} answeringApproval={null} onAnswerApproval={() => {}} onAnswerDeckItem={() => {}} />,
         );
 
-    it('passes the named item through: focused on the Deck, the route shown in the title bar', () => {
-        const html = render('genie://deck?item=approval:kai');
-        expect(html).toMatch(/data-deck-item="approval:kai"[^>]*data-deck-focus="true"/);
-        expect(html).toContain('genie://deck?item=approval:kai');
+    it('passes the named item through: focused where it is, the route shown in the title bar', () => {
+        const html = render('genie://deck?item=q_7');
+        // wren has no row on this board, so its question is a notice toast (Tynn #1068), and the door marks it THERE.
+        // (kai's approval is answered on its approval toast, core/approval-toasts.ts.)
+        expect(html).toContain('data-notice-toast="q_7"');
+        const toast = html.slice(html.indexOf('data-notice-toast="q_7"'));
+        expect(toast).toMatch(/data-deck-item="q_7"[^>]*data-deck-focus="true"/);
+        // CONTROL: no door named, nothing is marked.
+        expect(render('genie://dashboard')).not.toContain('data-deck-focus="true"');
+        expect(html).toContain('genie://deck?item=q_7');
     });
 });

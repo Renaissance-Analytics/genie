@@ -12,8 +12,15 @@ export interface SoundCuesView {
     readonly osAgentId: string | null;
     /** The agents' and workspaces' names a chip's subject is read from (Tynn issue #771). */
     readonly names?: CueNames | undefined;
-    /** Open what a chip is about (its newest cue: its agent, else its workspace); opening marks every cue in the chip seen. */
+    /**
+     * Go to what a chip is about (its newest cue: its agent, else its workspace). Opening clears NOTHING (Tynn #1118: only a
+     * chip's × does); a chip with nowhere to go, or one about a security alert, opens its detail in place instead.
+     */
     readonly onOpen?: ((cue: SoundCue, ids: readonly string[]) => void) | undefined;
+    /** Open a link a chip's detail shows (a security alert's GitHub page) in the person's browser. */
+    readonly onOpenLink?: ((url: string) => void) | undefined;
+    /** Who handled the thing a chip is about, by its notice's id ("tynn dismissed: test-only false positive"); `null` = nobody. */
+    readonly handledOf?: ((deckId: string) => string | null) | undefined;
     /** Mark a chip's cues seen, where it is shown (the Deck's rule: cleared without navigating). */
     readonly onSee?: ((ids: readonly string[]) => void) | undefined;
     /** Mark every cue seen. */

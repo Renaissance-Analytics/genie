@@ -1207,7 +1207,9 @@ export function Shell({
                     onExpand={notices.expand}
                     row={{
                         answering: answeringApproval, onAnswer: (item, optionId, note) => onAnswerDeckItem(item, optionId, note), onOpenItem: (item) => { if (item.agentId) onChatAgent(item.agentId); },
-                        onAnswerForm: onAnswerDeckForm, formRefusal: deckRefusal ?? deckFormRefusal ?? null, focusId: null, focusRef: noticeFocus, now: Date.now(), busy: deckBusy,
+                        onAnswerForm: onAnswerDeckForm, formRefusal: deckRefusal ?? deckFormRefusal ?? null,
+                        // The door `genie://deck?item=<id>` marks the item it names wherever it is: a notice is in its toast now.
+                        focusId: parsed.surface === 'dashboard' ? parsed.item ?? null : null, focusRef: noticeFocus, now: Date.now(), busy: deckBusy,
                         onDismiss: (item, notes) => deckAct(item.id, { kind: 'deck.dismiss', item, notes }),
                         onTrustWorkspace: (workspaceId) => trustFromCard(workspaceId)?.() ?? Promise.resolve({ ok: false, reason: 'Genie does not have that workspace here.' }),
                     }}

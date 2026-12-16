@@ -1,5 +1,6 @@
 import { ALERT_KINDS, legacySoundChoice, type AlertKind } from './alerts.js';
 import { parseRoute } from './route.js';
+import type { SecurityAbout } from './security-notices.js';
 
 /**
  * EVERY SOUND HAS A SIGHT (Tynn #1057; the owner, 2026-11-24: "genie event that makes a sound should have a visual
@@ -90,7 +91,12 @@ export interface SoundCue {
     readonly detail: string;
     readonly at: number;
     readonly seen: boolean;
+    /** What it is about, to show when its chip is opened (Tynn #1118): a security alert's title, repo, severity and link. */
+    readonly about?: readonly CueAbout[] | undefined;
 }
+
+/** A thing a cue is about, said and linked (Tynn #1118): today a security alert (core/security-notices.ts). */
+export type CueAbout = SecurityAbout;
 
 export type SoundCues = readonly SoundCue[];
 export type NewCue = Omit<SoundCue, 'seen'>;
@@ -172,6 +178,8 @@ export interface CueAction {
     readonly body?: string | undefined;
     readonly reason?: string | undefined;
     readonly tool?: string | undefined;
+    /** A security sound's alerts (Tynn #1118; read strictly in main, core/issue-watch-signal.ts). */
+    readonly alerts?: readonly CueAbout[] | undefined;
 }
 
 export interface CueAgent { readonly id: string; readonly name: string; readonly workspaceId: string }
@@ -197,8 +205,9 @@ export function cueOfAction(action: CueAction, agents: readonly CueAgent[], at: 
         workspaceId,
         agentId: action.agentId,
         who: agent?.name ?? null,
-        detail: said ? `${cueVerb(action.kind)}: ${said}` : cueVerb(action.kind),
+        detail: said ? `${cueVerb(action.kind)}: ${said}` : action.alerts?.length ? `${cueVerb(action.kind)}: ${action.alerts[0]!.title}${action.alerts.length > 1 ? ` (+${action.alerts.length - 1} more)` : ''}` : cueVerb(action.kind),
         at,
+        ...(action.alerts?.length ? { about: action.alerts } : {}),
     };
 }
 

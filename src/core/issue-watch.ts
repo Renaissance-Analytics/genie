@@ -591,7 +591,11 @@ export function issueWatchSoundKinds(events: readonly IwEvent[]): Array<'ghissue
     return out;
 }
 
-/** Tynn #1118 (stub, red first): the NEW security items of a batch. */
-export function issueWatchSecurityAlerts(_events: readonly IwEvent[]): IwItem[] {
-    return [];
+/** The NEW security alerts of a batch (Tynn #1118), each once, in the order heard: a change of one already open is not new. */
+export function issueWatchSecurityAlerts(events: readonly IwEvent[]): IwItem[] {
+    const out: IwItem[] = [];
+    for (const e of events) {
+        if (e.kind === 'security.new' && e.item && SECURITY.has(e.item.kind) && !out.some((i) => i.key === e.item!.key)) out.push(e.item);
+    }
+    return out;
 }
