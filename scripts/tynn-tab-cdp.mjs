@@ -275,6 +275,7 @@ const tynn = {
     mode: 'match', seq: 0, log: [], triaged: false,
     deleted: [],
     s45: { state: 'ready', revision: 1, transitions: [], runs: [], evidence: [], sent: {}, tasks: [{ id: 't-101', task_number: 101, title: 'List every shortcut', status: 'done', order: 1 }] },
+    spike7: { decided: null, sent: null },
     releases: [
         { id: 'rel-24', number: '2.4.0', title: 'Winter release', status: 'active', release_kind: 'roadmap', updated_at: isoIn(-1) },
         { id: 'rel-25', number: '2.5.0', title: 'Spring planning', status: 'accepted', release_kind: 'roadmap', updated_at: isoIn(-1) },
@@ -312,6 +313,26 @@ const DECISIONS = {
 };
 /** rel-26 once the release signer has signed it on tynn.ai: the same release, its decision now the signed one. */
 const signedNow = (draft, at) => ({ ...draft, decision: { ...draft.decision, signed: true, valid: true, problem: null, record_id: 'rd-2', signed_by: { id: 'u-2', name: 'Release Signer' }, signed_at: at, in: draft.draft.in, not_in: draft.draft.not_in, hidden: draft.draft.hidden, evidence: draft.draft.evidence } });
+/** PM GC-3 Spikes: group 7 can be decided (both Spikes await review); group 5 is held up by a running Spike. */
+const SPIKE_SIGN_URL = 'https://tynn.ai/u/sample-owner/sample-project/spikes?group=7';
+const spikeRow = (n, title, state, label, results, over = {}) => ({ id: `s-${n}`, number: n, slug: title.toLowerCase().replace(/[^a-z0-9]+/g, '-'), title, state, state_label: label, overdue: false, winner: false, results, ...over });
+function spikeGroupBody(number) {
+    if (number === 5) {
+        return { spike_group: { id: 'g-5', number: 5, question: 'Does the new parser cut memory in half?', success_boundary: 'Peak memory under 200 MB on the big fixture', baseline: 'Today: 410 MB', representative_data: null, timebox_ends_at: isoIn(-1), overdue: true, state: 'open', revision: 2, repository: { id: REPO, name: 'sample-app' }, created_at: isoIn(-9),
+            spikes: [spikeRow(63, 'Streaming parser', 'awaiting_review', 'Awaiting review', [{ id: 'e-63', note: 'Peak 180 MB', url: null, at: isoIn(-2) }]), spikeRow(64, 'Arena allocator', 'running', 'Running', [], { overdue: true })],
+            hidden_spikes: 0, winner_slice_id: null, follow_on: null, memo: null, memo_history: [], signoff: { rule: 'owner', label: 'the project owner', owner_may_sign: true, url: 'https://tynn.ai/u/sample-owner/sample-project/spikes?group=5' } } };
+    }
+    const decided = tynn.spike7.decided;
+    return { spike_group: { id: 'g-7', number: 7, question: 'Which sync engine keeps up with 10k files?', success_boundary: 'Under 2 s for a full rescan of 10k files', baseline: 'Today: 9 s', representative_data: null, timebox_ends_at: isoIn(4), overdue: false, state: decided ? 'deciding' : 'open', revision: decided ? 5 : 4, repository: { id: REPO, name: 'sample-app' }, created_at: isoIn(-7),
+        spikes: [
+            spikeRow(61, 'Watcher on inotify', 'awaiting_review', 'Awaiting review', [{ id: 'e-61', note: 'Rescan 1.4 s on 10k files', url: 'https://ci.example.test/runs/61', at: isoIn(-1) }], { winner: Boolean(decided) && decided.winner === '61' }),
+            spikeRow(62, 'Polling with a hash cache', 'awaiting_review', 'Awaiting review', [{ id: 'e-62', note: 'Rescan 3.8 s on 10k files', url: null, at: isoIn(-1) }]),
+        ],
+        hidden_spikes: 0, winner_slice_id: decided ? 's-61' : null, follow_on: null,
+        memo: decided ? { id: 'm-1', status: 'draft', digest: 'd-1', author_type: 'user', created_at: isoIn(0), body: { decision: decided.decision, winner_slice_id: 's-61', measured_results: decided.measured_results, follow_on: decided.follow_on ?? null, no_follow_on_reason: null } } : null,
+        memo_history: decided ? [{ id: 'm-1', status: 'draft', author_type: 'user', created_at: isoIn(0) }] : [],
+        signoff: { rule: 'owner', label: 'the project owner', owner_may_sign: true, url: SPIKE_SIGN_URL } } };
+}
 const DECISION_REFUSAL = { refused: true, code: 'no_repository', message: 'Release 2.4.2 has no repository, so it has no release decision.', rule: { scope: 'release', key: 'decision.repository' }, missing: ['repository'], fix: { who: 'maintainer' } };
 function metaBody() {
     if (tynn.mode === 'newer') return { current: NEWER_DATE, versions: [{ date: NEWER_DATE, sunset: null }], min_genie: '2.0.0-beta.66' };
@@ -361,6 +382,21 @@ function tynnAnswers(req, res) {
             const kind = url.searchParams.get('kind');
             const list = RELEASE_LIST();
             return reply(200, kind ? { ...list, meta: { count: list.data.filter((r) => r.release_kind === kind).length }, data: list.data.filter((r) => r.release_kind === kind) } : list);
+        }
+        // PM GC-3: the Spike page's doors.
+        if (req.method === 'GET' && path === `${base}/spike-groups`) {
+            return reply(200, { data: [
+                { id: 'g-7', number: 7, question: 'Which sync engine keeps up with 10k files?', state: tynn.spike7.decided ? 'deciding' : 'open', timebox_ends_at: isoIn(4), overdue: false, spike_count: 2, hidden_spikes: 0, awaiting_review: 2, updated_at: isoIn(-0.1) },
+                { id: 'g-5', number: 5, question: 'Does the new parser cut memory in half?', state: 'open', timebox_ends_at: isoIn(-1), overdue: true, spike_count: 2, hidden_spikes: 0, awaiting_review: 1, updated_at: isoIn(-1) },
+            ] });
+        }
+        const group = req.method === 'GET' ? new RegExp(`^${base}/spike-groups/(7|5)$`).exec(path) : null;
+        if (group) return reply(200, spikeGroupBody(Number(group[1])));
+        if (req.method === 'POST' && path === `${base}/spike-groups/7/decide`) {
+            tynn.spike7.sent = { body, version };
+            if (body?.expected_revision !== 4) return reply(422, { refused: true, code: 'stale_revision', message: 'Spike group 7 changed since it was read.', rule: { scope: 'spike', key: 'decide.revision' }, missing: ['the group as it is now'], fix: { who: 'anyone' } });
+            tynn.spike7.decided = body;
+            return reply(200, { spike_group: { id: 'g-7', number: 7 }, state: 'deciding', revision: 5, timebox_ends_at: isoIn(4), memo: { id: 'm-1', status: 'draft', digest: 'd-1' }, signoff: { status: 'pending', needed: 'the project owner', url: SPIKE_SIGN_URL } });
         }
         const decided = req.method === 'GET' ? new RegExp(`^${base}/releases/([^/]+)/decision$`).exec(path) : null;
         if (decided) {
@@ -654,6 +690,69 @@ try {
         'D6-the-release-just-signed-shows-its-signer-and-date-and-no-sign-link', JSON.stringify(w26After ?? null));
     await ev(`document.querySelector('[data-release-waiting="rel-26"]')?.scrollIntoView({ block: 'start' })`); await sleep(300);
     await shot('3c-release-just-signed');
+
+    // ── E. SPIKES (PM GC-3, Tynn #936): tynn.ai's Spike page in the tab — the groups, a group's Spikes side by side with
+    //    their measured results, a group held up by a running Spike, and decide: the body Tynn receives, then the draft memo
+    //    waiting for its signer on tynn.ai with a direct link to sign. ──
+    const spikePress = (sel) => ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el || el.disabled) return false; el.click(); return true; })()`);
+    const spikeFill = (sel, value) => ev(`(() => {
+        const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false;
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(value)});
+        el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+        return true;
+    })()`);
+    const navSpikes = await ev(`(() => { const el = document.querySelector('[data-tynn-section="spikes"]'); return el ? { at: [...document.querySelectorAll('[data-tynn-section]')].map((x) => x.getAttribute('data-tynn-section')).join(',') } : null; })()`);
+    await section('spikes');
+    await waitFor('the Spike groups', `Boolean(document.querySelector('[data-spike-group="7"]'))`, 30_000);
+    await settled('Spikes');
+    const spikesSeen = () => ev(`JSON.stringify({
+        rows: [...document.querySelectorAll('[data-spike-group-row]')].map((r) => ({ n: r.getAttribute('data-spike-group-row'), pressed: r.getAttribute('aria-pressed'), overdue: Boolean(r.querySelector('[data-spike-group-overdue]')) })),
+        spikes: [...document.querySelectorAll('[data-spike]')].map((s) => ({ n: s.getAttribute('data-spike'), state: s.getAttribute('data-spike-state'), results: [...s.querySelectorAll('[data-spike-result]')].map((r) => (r.innerText ?? '').replace(/\\s+/g, ' ').trim()), winner: Boolean(s.querySelector('[data-spike-winner]')) })),
+        boundary: (document.querySelector('[data-spike-boundary]')?.innerText ?? '').trim(),
+        blocked: (document.querySelector('[data-spike-decide-blocked]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
+        decideOffered: Boolean(document.querySelector('[data-spike-decide-open]')),
+        awaiting: (document.querySelector('[data-spike-awaiting-signature]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
+        memo: (document.querySelector('[data-spike-memo]')?.innerText ?? '').trim(),
+        link: document.querySelector('[data-spike-sign-link]') ? { href: document.querySelector('[data-spike-sign-link]').getAttribute('href'), text: (document.querySelector('[data-spike-sign-link]').innerText ?? '').trim(), visible: document.querySelector('[data-spike-sign-link]').getBoundingClientRect().width > 0 } : null,
+        signButton: Boolean(document.querySelector('button[data-spike-sign]')),
+    })`).then((t) => JSON.parse(t ?? '{}'));
+    const s7 = await spikesSeen();
+    check(navSpikes?.at?.includes('board,spikes,releases') && s7.rows.map((r) => r.n).join(',') === '7,5' && s7.rows[0].pressed === 'true' && s7.rows[1].overdue === true
+        && s7.spikes.map((x) => `${x.n}:${x.state}`).join(',') === '61:awaiting_review,62:awaiting_review' && s7.spikes[0].results.some((r) => r.includes('Rescan 1.4 s')) && s7.boundary.includes('Under 2 s') && s7.decideOffered,
+        'E1-spikes-shows-the-groups-and-a-group-with-its-spikes-side-by-side-and-their-results', JSON.stringify({ nav: navSpikes, ...s7 }));
+    await shot('13-spikes');
+    await spikePress('[data-spike-group-row="5"]');
+    await waitFor('group 5', `Boolean(document.querySelector('[data-spike-group="5"]'))`, 30_000);
+    const s5 = await spikesSeen();
+    check(s5.blocked.includes('Spike #64 is Running') && !s5.decideOffered, 'E2-a-group-with-a-running-spike-says-which-and-offers-no-decide', JSON.stringify(s5));
+    await shot('13b-spikes-blocked');
+    await spikePress('[data-spike-group-row="7"]');
+    await waitFor('group 7 again', `Boolean(document.querySelector('[data-spike-group="7"] [data-spike-decide-open]'))`, 30_000);
+    await spikePress('[data-spike-decide-open]');
+    await waitFor('the decide form', `Boolean(document.querySelector('form[data-spike-decide-form]'))`, 10_000);
+    await spikeFill('[data-spike-decision]', 'Go with the inotify watcher: it rescans 10k files in 1.4 s.');
+    await spikeFill('[data-spike-winner-select]', '61');
+    await spikeFill('[data-spike-measured="61"] [data-measured-metric]', 'full rescan');
+    await spikeFill('[data-spike-measured="61"] [data-measured-value]', '1.4 s');
+    await spikeFill('[data-spike-measured="61"] [data-measured-conditions]', '10k files, warm cache');
+    await spikeFill('[data-spike-measured="62"] [data-measured-metric]', 'full rescan');
+    await spikeFill('[data-spike-measured="62"] [data-measured-value]', '3.8 s');
+    await spikeFill('[data-spike-follow-title]', 'Ship the inotify watcher');
+    await sleep(300);
+    await ev(`document.querySelector('form[data-spike-decide-form]')?.scrollIntoView({ block: 'center' })`); await sleep(200);
+    await shot('13c-spikes-decide-form');
+    await spikePress('form[data-spike-decide-form] button[type="submit"]');
+    await waitFor('the draft awaiting its signer', `Boolean(document.querySelector('[data-spike-awaiting-signature]'))`, 30_000);
+    const sent = tynn.spike7.sent;
+    const wantBody = { winner: '61', decision: 'Go with the inotify watcher: it rescans 10k files in 1.4 s.', measured_results: [{ slice: '61', metric: 'full rescan', value: '1.4 s', conditions: '10k files, warm cache' }, { slice: '62', metric: 'full rescan', value: '3.8 s', conditions: null }], follow_on: { title: 'Ship the inotify watcher' }, expected_revision: 4 };
+    check(JSON.stringify(sent?.body) === JSON.stringify(wantBody) && sent?.version === API_DATE, 'E3-decide-sends-tynn-exactly-the-contracts-body', `sent ${JSON.stringify(sent ?? null)}`);
+    const sd = await spikesSeen();
+    check(/awaiting the project owner's signature on tynn\.ai/i.test(sd.awaiting) && sd.link?.href === SPIKE_SIGN_URL && sd.link?.text === 'Open in Tynn to sign' && sd.link?.visible === true && !sd.decideOffered && !sd.signButton
+        && sd.memo.includes('Go with the inotify watcher') && sd.spikes.find((x) => x.n === '61')?.winner === true,
+        'E4-after-decide-it-awaits-the-signers-signature-on-tynn-with-a-direct-link', JSON.stringify(sd));
+    await ev(`document.querySelector('[data-spike-awaiting-signature]')?.scrollIntoView({ block: 'center' })`); await sleep(200);
+    await shot('13d-spikes-awaiting-signature');
 
     await section('issues');
     await waitFor('the Issues queue', `Boolean(document.querySelector('[data-issue-card="i1"]'))`, 30_000);

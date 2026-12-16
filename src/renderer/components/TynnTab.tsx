@@ -8,6 +8,8 @@ import { TynnFeaturesPanel } from './TynnFeaturesPanel.js';
 import { TynnHomePanel } from './TynnHomePanel.js';
 import type { FeaturesView } from '../../core/tynn-features.js';
 import { TynnReleasesPanel } from './TynnReleasesPanel.js';
+import { TynnSpikesPanel, type SpikeDecideOp } from './TynnSpikesPanel.js';
+import type { SpikesView } from '../../core/tynn-spikes.js';
 import { TynnIssuesTab } from './TynnIssuesPanel.js';
 import type { TynnIssuesHost } from '../../core/tynn-issues.js';
 import type { TynnUpdateControls } from '../../core/tynn-update-notice.js';
@@ -171,6 +173,34 @@ export function TynnReleasesTab({ workspaceId, host }: { workspaceId: string; ho
     return <TynnReleasesPanel state={state} live={live} onKind={setKind} />;
 }
 
+/**
+ * The Spikes page (PM GC-3, Tynn #936): the groups and one group, read at the contract's doors. Decide goes through the
+ * page's write; a person's decide is a draft memo, so the group is read again and shows it waiting for its signer on
+ * tynn.ai. A refused decide stays on the page in Tynn's words until the next decide.
+ */
+export function TynnSpikesTab({ workspaceId, host }: { workspaceId: string; host: TynnTabHost }) {
+    const [state, setState] = useState<TynnPageState<SpikesView>>({ state: 'loading' });
+    const [group, setGroup] = useState<number | null>(null);
+    const [decide, setDecide] = useState<SpikeDecideOp | null>(null);
+    const read = useCallback(async () => {
+        if (!host.page) { setState({ state: 'error', reason: 'This Genie cannot read Tynn\'s Spike page.' }); return; }
+        const r = await host.page(workspaceId, 'spikes', group === null ? {} : { group: String(group) });
+        if (r.ok && r.page === 'spikes') setState({ state: 'ready', view: r.view });
+        else if (r.ok) setState({ state: 'error', reason: 'Tynn answered with a different workspace page.' });
+        else setState(r.state === 'not-linked' ? { state: 'not-linked' } : r.state === 'signed-out' ? { state: 'signed-out', reason: r.reason } : { state: 'error', reason: r.reason });
+    }, [host, workspaceId, group]);
+    useEffect(() => { void read(); }, [read]);
+    const pick = (n: number) => { setDecide(null); setGroup(n); };
+    const onDecide = async (body: Record<string, unknown>) => {
+        const chosen = state.state === 'ready' ? state.view.chosen : null;
+        if (!host.pageAct || chosen === null) return;
+        setDecide({ phase: 'running' });
+        const r = await host.pageAct(workspaceId, { action: 'spike_group.decide', id: String(chosen), body });
+        if (r.ok) { setDecide(null); await read(); } else setDecide({ phase: 'refused', refusal: r });
+    };
+    return <TynnSpikesPanel state={state} onGroup={pick} onDecide={(b) => { void onDecide(b); }} decide={decide} />;
+}
+
 /** The tab: the page nav, and the page that is open. */
 /** This device's store; `null` where there is none, or it refuses. */
 function deviceStore(): Storage | null {
@@ -202,6 +232,7 @@ export function TynnTab({ workspaceId, host: rawHost, issues: rawIssues, initial
 
 function TynnSectionPage({ section, workspaceId, host, issues }: { section: TynnSectionId; workspaceId: string; host: TynnTabHost; issues: TynnIssuesHost | undefined }) {
     return section === 'issues' && issues ? <TynnIssuesTab workspaceId={workspaceId} host={issues} />
+        : section === 'spikes' && host.page ? <TynnSpikesTab workspaceId={workspaceId} host={host} />
         : section === 'releases' && host.page ? <TynnReleasesTab workspaceId={workspaceId} host={host} />
         : section === 'home' && host.page ? <TynnHomeTab workspaceId={workspaceId} host={host} />
         : section === 'features' && host.page ? <TynnFeaturesTab workspaceId={workspaceId} host={host} />
