@@ -7,6 +7,7 @@ import { BOARD_LIVE } from '../src/core/tynn-board.js';
 import {
     RELEASES_ANSWER,
     RELEASES_API,
+    RELEASE_DECISION_ANSWER,
     RELEASES_DATA_API,
     RELEASES_FIELDS,
     RELEASES_GAPS,
@@ -105,9 +106,9 @@ describe('the contract file', () => {
             repository: 'Renaissance-Analytics/tynn.ai',
             contract: 'workspace-ux',
             version: '0.15.0',
-            commit: 'ea5c888cbd79b6877300175ff601f7dc66c3b461',
+            commit: '5d3aca31b2e5b64a04435eb5d1ef6aad47e9ffc0',
             path: 'contracts/workspace-ux/0.15.0/workspace-ux.json',
-            sha256: '145e19b7191329e4bf53a8809edefcd70785fb18c66236730bf7006176a774d8',
+            sha256: '0282a4a5e3b9e51e5dc0806613f6a459f2be5dd017090c5500ef0c3a59ff1485',
         });
     });
 
@@ -160,7 +161,7 @@ describe('the Tynn tab\'s Releases, against the contract (0.15.0)', () => {
     type Releases = {
         data: {
             api: { method: string; path: string }; query: string[]; answer: string[]; fields: Record<string, string[]>; order: string; topSlices: number; totals: string[];
-            list: { method: string; path: string }; decision: { method: string; path: string }; releaseKinds: string[]; live: Record<string, unknown>;
+            list: { method: string; path: string }; decision: { method: string; path: string; answer: string[] }; releaseKinds: string[]; live: Record<string, unknown>;
         };
         states: Array<{ id: string }>;
         actions: Action[];
@@ -181,6 +182,9 @@ describe('the Tynn tab\'s Releases, against the contract (0.15.0)', () => {
         expect([...releaseKind.RELEASE_KINDS]).toEqual(releases!.data.releaseKinds);
         // Genie keeps Tynn's order: it sorts nothing itself.
         expect(releases!.data.order).toBe('newest first');
+        // The decision's answer, sign_url included: the page its signer signs on (tynn #535), which Genie links to as is.
+        expect(RELEASE_DECISION_ANSWER).toEqual(releases!.data.decision.answer);
+        expect(RELEASE_DECISION_ANSWER).toContain('sign_url');
     });
 
     it('calls exactly the contract\'s API for every action it offers, and names every action it does not', () => {

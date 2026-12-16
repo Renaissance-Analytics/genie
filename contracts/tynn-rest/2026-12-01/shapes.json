@@ -506,7 +506,8 @@
                 "draft.release_commit": "null",
                 "draft.version_digest": "string",
                 "draft.hidden.in": "number",
-                "draft.hidden.not_in": "number"
+                "draft.hidden.not_in": "number",
+                "sign_url": "string"
             }
         },
         "board.v1": {
@@ -655,7 +656,8 @@
                 "spike_group.memo_history": "empty",
                 "spike_group.signoff.rule": "string",
                 "spike_group.signoff.label": "string",
-                "spike_group.signoff.owner_may_sign": "boolean"
+                "spike_group.signoff.owner_may_sign": "boolean",
+                "spike_group.signoff.url": "string"
             }
         },
         "spike_group.decide": {
@@ -671,7 +673,8 @@
                 "memo.status": "string",
                 "memo.digest": "string",
                 "signoff.status": "string",
-                "signoff.needed": "string"
+                "signoff.needed": "string",
+                "signoff.url": "string"
             }
         },
         "removed": {

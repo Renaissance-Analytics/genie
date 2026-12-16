@@ -1178,7 +1178,16 @@
         },
         "decision": {
           "method": "GET",
-          "path": "/releases/{releaseId}/decision"
+          "path": "/releases/{releaseId}/decision",
+          "answer": [
+            "schema",
+            "version",
+            "required",
+            "decision",
+            "draft",
+            "sign_url"
+          ],
+          "signUrl": "sign_url is the absolute tynn.ai URL of the project's Releases page, where this release's decision is signed; null when the caller's person cannot reach that page. Built by Tynn's routes: a client never makes it"
         },
         "releaseKinds": [
           "roadmap",
@@ -1921,10 +1930,12 @@
           "signoff": [
             "rule",
             "label",
-            "owner_may_sign"
+            "owner_may_sign",
+            "url"
           ]
         },
-        "order": "newest group first; a group's Spikes by number"
+        "order": "newest group first; a group's Spikes by number",
+        "signoffUrl": "signoff.url (detail and the decide answer) is the absolute tynn.ai URL of this group's Spike page, where the signer signs; null when the caller's person cannot reach that page. Built by Tynn's routes: a client never makes it"
       },
       "states": [
         {
@@ -2049,7 +2060,7 @@
           "id": "spike_group.sign",
           "web": "POST spikes.sign",
           "api": null,
-          "rule": "only the signer spike.memo_signoff names (the project owner unless spike.owner_may_sign is off), as a person on tynn.ai's Spike page: there is no API"
+          "rule": "only the signer spike.memo_signoff names (the project owner unless spike.owner_may_sign is off), as a person on tynn.ai's Spike page: there is no API; link to signoff.url"
         }
       ]
     }

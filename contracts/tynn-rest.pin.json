@@ -2,7 +2,7 @@
   "repository": "Renaissance-Analytics/tynn.ai",
   "contract": "rest",
   "version": "2026-12-01",
-  "commit": "ea5c888cbd79b6877300175ff601f7dc66c3b461",
+  "commit": "5d3aca31b2e5b64a04435eb5d1ef6aad47e9ffc0",
   "path": "contracts/rest/2026-12-01/shapes.json",
-  "sha256": "11d0e1227c09df9a255135e86afb72e0c5a77650bda4d689d20d871f4b33bd5c"
+  "sha256": "d741c38654d8cbb5e7683b2db2fee455cf55991f004709ecd9ff70fb04199620"
 }
