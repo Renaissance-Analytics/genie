@@ -134,6 +134,7 @@ function tynnAnswers(req, res) {
 
 try {
     mkdirSync(OUT, { recursive: true });
+    say(`out ${OUT}; DBUS_SESSION_BUS_ADDRESS=${process.env.DBUS_SESSION_BUS_ADDRESS}; DISPLAY=${process.env.DISPLAY ?? ''}`);
     const out = join(work, 'x509.mjs');
     require('esbuild').buildSync({ entryPoints: ['src/main/x509.ts'], bundle: true, platform: 'node', format: 'esm', outfile: out, logLevel: 'silent' });
     const { issueCa, issueLeaf } = await import(pathToFileURL(out).href);
@@ -156,10 +157,17 @@ try {
         client.on('error', () => up.destroy());
     });
     await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+    say(`fake tynn.ai on ${fakePort}, its proxy on ${proxy.address().port}`);
 
     // Signed in to Tynn, and the seeded workspace (smoke-seed.mjs: `tynn`, this folder) linked to the fake's project.
     const { AsyncEntry } = require('@napi-rs/keyring');
-    await new AsyncEntry('Genie', 'tynn/pairing', { linux: { store: 'secret-service' } }).setPassword(PAIRING);
+    // A keychain with no default collection asks for one in a GUI prompt and never answers: bounded, and said (exit 3).
+    const wrote = await Promise.race([
+        new AsyncEntry('Genie', 'tynn/pairing', { linux: { store: 'secret-service' } }).setPassword(PAIRING).then(() => 'ok', (e) => `threw: ${e instanceof Error ? e.message : String(e)}`),
+        sleep(20_000).then(() => 'no answer in 20 s'),
+    ]);
+    say(`keychain write: ${wrote}`);
+    if (wrote !== 'ok') { console.log(`### shots keychain=UNAVAILABLE  ${wrote}`); process.exit(3); }
     mkdirSync(join(home, 'credentials'), { recursive: true, mode: 0o700 });
     writeFileSync(join(home, 'credentials', 'tynn.json'), JSON.stringify({ version: 1, state: 'signed-in', host: 'https://tynn.ai', userId: USER.id, scopes: SCOPES }), { mode: 0o600 });
     const manifest = join(process.cwd(), 'project.json');
