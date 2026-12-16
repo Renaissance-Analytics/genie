@@ -173,8 +173,8 @@ describe('it answers as the window’s fetch did', () => {
             expect(seen).toEqual({ method, length: String(Buffer.byteLength(body)), body });
         });
     }
-    for (const method of ['GET', 'HEAD'] as const) {
-        it(`a ${method} with no body sends no Content-Length (and no body)`, async () => {
+    for (const method of ['GET'] as const) {
+        it(`a ${method} with no body sends no Content-Length (and no body; the transport's methods have no HEAD)`, async () => {
             let seen: { method?: string; length?: string | null; body?: string } = {};
             const url = await tlsServer(GENIE_CA, (req, res) => {
                 let body = '';
