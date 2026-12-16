@@ -651,9 +651,9 @@ export function HostingSurface({ data, onAction, onNavigate, adding, onCloseForm
 
 /**
  * THE FRONT DOOR'S LINES — each a fact with its fix beside it, shown ONLY when true (§4.5's signal
- * rule): Genie's CA read as untrusted offers the one-click trust (with the last failure's reason; nothing while the
- * store is still being read); a leaf that could not be issued says so; a declined hosts-file prompt shows the
- * error, the block to paste and where, and a retry; a port another process holds says which and offers Try again; no
+ * rule): Genie's CA read as untrusted (nothing while the store is still being read) and a declined hosts-file prompt
+ * are ONE Set up line with the reasons (Tynn #1103), never a paste; a leaf
+ * that could not be issued says so; a port another process holds says which and offers Try again; no
  * bundled Caddy says so. All quiet → nothing.
  */
 function FrontDoorLines({ frontDoor, onAction }: { frontDoor: FrontDoorStatus; onAction: SurfaceProps['onAction'] }) {
@@ -671,32 +671,36 @@ function FrontDoorLines({ frontDoor, onAction }: { frontDoor: FrontDoorStatus; o
         return <p data-frontdoor-line="off" className="px-5 py-2 text-sm text-[var(--fg-3)]">{frontDoor.reason}</p>;
     }
     const hosts = frontDoor.hosts;
+    // ONE notice for opening sites in the person's own browser (Tynn #1103): Set up (runReachSetup) trusts the certificate
+    // AND lists the sites in the hosts file in one prompt, so a due trust and a refused hosts write are the same notice,
+    // never a "Trust certificate" line beside it. The grey lines say which parts are due, in sentence case.
+    const trustDue = frontDoor.trusted === false;
+    const hostsError = hosts && 'error' in hosts ? hosts.error : null;
+    const due = [
+        ...(trustDue ? [`Genie’s certificate is not trusted yet.${frontDoor.trustError ? ` ${sentence(frontDoor.trustError)}` : ''}`] : []),
+        ...(hostsError !== null ? [`Your sites are not in the hosts file yet. ${sentence(hostsError)}`] : []),
+    ];
     return (
         <>
-            {frontDoor.trusted === false ? (
-                <div data-frontdoor-line="trust" className="flex items-center gap-3 border-b border-[var(--border-1)] px-5 py-2 text-sm">
+            {due.length > 0 ? (
+                <div data-frontdoor-line="set-up" className="flex items-center gap-3 border-b border-[var(--border-1)] px-5 py-2 text-sm">
                     <span>
-                        https://&lt;name&gt;.gen in your browser needs Genie’s certificate trusted; your OS will ask for permission once.
-                        {frontDoor.trustError ? <span data-trust-error className="block text-[var(--fg-3)]">{frontDoor.trustError}</span> : null}
+                        Your sites work in Genie’s browser. Set up lets them open in your own browser too: it trusts Genie’s certificate and lists your sites in the hosts file, and your computer asks for permission once.
+                        {due.map((d) => <span key={d} data-setup-due className="block text-[var(--fg-3)]">{d}</span>)}
                     </span>
-                    <Button size="xs" type="button" className={button} onClick={() => onAction({ kind: 'hosting.trustCertificate' })}>Trust certificate</Button>
+                    <Button size="xs" type="button" icon="globe" className={button} title="Trust Genie’s certificate and add your sites to the hosts file, with one prompt" onClick={() => onAction({ kind: 'hosting.setUpReach' })}>Set up</Button>
                 </div>
             ) : null}
             {frontDoor.certificateError ? (
                 <p data-frontdoor-line="certificate" className="border-b border-[var(--border-1)] px-5 py-2 text-sm">{frontDoor.certificateError}</p>
             ) : null}
-            {hosts && 'error' in hosts ? (
-                // Tynn #1103: Genie does the setup itself (one OS prompt); the person never edits a system file by hand.
-                <div data-frontdoor-line="hosts" className="flex items-center gap-3 border-b border-[var(--border-1)] px-5 py-2 text-sm">
-                    <span>
-                        Your sites work in Genie’s browser. To open them in your own browser, Set up asks your computer once for permission.
-                        <span data-hosts-error className="block text-[var(--fg-3)]">{hosts.error}</span>
-                    </span>
-                    <Button size="xs" type="button" icon="globe" className={button} title="Trust Genie’s certificate and add your sites to the hosts file, with one prompt" onClick={() => onAction({ kind: 'hosting.setUpReach' })}>Set up</Button>
-                </div>
-            ) : null}
         </>
     );
+}
+
+/** A reason as the notice shows it: sentence case (a reason from the OS or a lower layer may start lower case). */
+function sentence(text: string): string {
+    return text.length > 0 ? text[0]!.toUpperCase() + text.slice(1) : text;
 }
 
 /**

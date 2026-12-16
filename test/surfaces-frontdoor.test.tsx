@@ -5,8 +5,8 @@ import { EMPTY_FEATURES, type FeatureData, type FrontDoorStatus } from '../src/r
 
 /**
  * THE FRONT DOOR'S LINES IN HOSTING — each a fact with its fix beside it, shown ONLY when true
- * (§4.5's signal rule): the certificate not yet trusted offers the one-click trust; a declined
- * hosts-file prompt says the sites work in Genie's browser and offers Set up (Genie's own prompt, never a paste); no bundled Caddy
+ * (§4.5's signal rule): a certificate not yet trusted or a declined hosts-file prompt is ONE line, saying the sites work
+ * in Genie's browser and offering Set up (Genie's own one prompt for both, never a paste; Tynn #1103); no bundled Caddy
  * says so. All quiet → no line at all, never "everything fine" furniture.
  */
 
@@ -23,24 +23,23 @@ describe('the front door lines', () => {
         expect(lines(render(running))).toEqual([]);
     });
 
-    it('not trusted: one line with the Trust certificate action', () => {
+    it('not trusted: the one Set up line (Tynn #1103: no separate Trust certificate line)', () => {
         const html = render({ ...running, trusted: false });
-        expect(lines(html)).toEqual(['data-frontdoor-line="trust"']);
-        expect(html).toMatch(/Trust certificate/);
-        expect(html).toMatch(/ask for permission once/);
-        expect(html).not.toContain('data-trust-error');
+        expect(lines(html)).toEqual(['data-frontdoor-line="set-up"']);
+        expect(html).toMatch(/Set up/);
+        expect(html).not.toMatch(/Trust certificate/);
+        expect(html).toMatch(/permission once/);
     });
 
     it('trust not read yet (null): no line — the store has not answered, so there is nothing to claim', () => {
         expect(lines(render({ ...running, trusted: null }))).toEqual([]);
     });
 
-    it('a failed Trust: the line keeps its action and says why it failed', () => {
+    it('a failed Trust: the Set up line keeps its action and says why it failed', () => {
         const html = render({ ...running, trusted: false, trustError: 'Genie could not install its certificate into the trust store: certutil -addstore -f Root C:/g/ca.crt: the elevated run failed (exit 0x80070005)' });
-        expect(lines(html)).toEqual(['data-frontdoor-line="trust"']);
-        expect(html).toContain('data-trust-error');
+        expect(lines(html)).toEqual(['data-frontdoor-line="set-up"']);
         expect(html).toMatch(/exit 0x80070005/);
-        expect(html).toMatch(/Trust certificate/);
+        expect(html).toMatch(/Set up/);
     });
 
     it('a leaf that could not be issued: its own line with the reason', () => {
@@ -51,7 +50,7 @@ describe('the front door lines', () => {
 
     it('a declined hosts-file prompt: the sites work in Genie’s browser, and Set up runs the setup — no block to paste by hand', () => {
         const html = render({ ...running, hosts: { changed: false, elevated: false, error: 'Request dismissed', manualBlock: '# >>> genie .gen sites — managed, do not edit between the markers\n127.0.0.1 docs.gen\n# <<< genie .gen sites' } });
-        expect(lines(html)).toEqual(['data-frontdoor-line="hosts"']);
+        expect(lines(html)).toEqual(['data-frontdoor-line="set-up"']);
         expect(html).toMatch(/Request dismissed/);
         expect(html).toMatch(/in Genie’s browser/);
         expect(html).not.toContain('data-manual-block');
@@ -64,13 +63,13 @@ describe('the front door lines', () => {
         expect(lines(html)).toEqual(['data-frontdoor-line="blocked"']);
         expect(html).toMatch(/another process holds :443 \(nginx\)/);
         expect(html.match(/Try again/g) ?? []).toHaveLength(1);
-        expect(html).not.toMatch(/Trust certificate/);
+        expect(html).not.toMatch(/Trust certificate|Set up/);
     });
 
     it('no bundled Caddy: the reason, and nothing to click', () => {
         const html = render({ running: false, reason: 'this install has no bundled Caddy; https://<name>.gen in external browsers is off, the in-app browser still works' });
         expect(lines(html)).toEqual(['data-frontdoor-line="off"']);
         expect(html).toMatch(/no bundled Caddy/);
-        expect(html).not.toMatch(/Trust certificate|Try again/);
+        expect(html).not.toMatch(/Trust certificate|Set up|Try again/);
     });
 });

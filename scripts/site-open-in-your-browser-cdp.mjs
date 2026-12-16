@@ -274,17 +274,20 @@ try {
     if (first.door?.running) {
         await cdp.evaluate(`window.location.hash = '#genie://hosting'; true`);
         await sleep(1500);
-        let tried = 'not asked: the notice was already there';
-        if (!(await cdp.evaluate(`!!document.querySelector('[data-frontdoor-line="hosts"]')`))) {
+        let tried = 'not asked: the hosts part was already due';
+        // The certificate part is due on a fresh machine; the hosts part shows once the hosts write waits or was refused.
+        if (!(await cdp.evaluate(`[...document.querySelectorAll('[data-frontdoor-line="set-up"] [data-setup-due]')].some((d) => /hosts file/i.test(d.textContent))`))) {
             tried = WIN ? 'not asked on Windows' : await cdp.evaluate(`Promise.race([(window.genieTest ?? window.genie).features.act({ kind: 'hosting.syncHosts' }).then(() => 'ok', (e) => String(e)), new Promise((r) => setTimeout(() => r('still asking'), 15000))])`);
         }
         console.log(`  hosts sync: ${tried}`);
-        const notice = await until('the hosts notice', 15_000, () => cdp.evaluate(`(() => { const l = document.querySelector('[data-frontdoor-line="hosts"]'); return l ? { text: l.textContent, buttons: [...l.querySelectorAll('button')].map((b) => b.textContent.trim()), pre: !!l.querySelector('pre, [data-manual-block]') } : null; })()`));
+        const notice = await until('the Set up notice', 15_000, () => cdp.evaluate(`(() => { const l = document.querySelector('[data-frontdoor-line="set-up"]'); return l ? { text: l.textContent, buttons: [...l.querySelectorAll('button')].map((b) => b.textContent.trim()), pre: !!l.querySelector('pre, [data-manual-block]'), due: [...l.querySelectorAll('[data-setup-due]')].map((d) => d.textContent), lines: [...document.querySelectorAll('[data-frontdoor-line]')].map((x) => x.getAttribute('data-frontdoor-line')) } : null; })()`));
         if (notice) {
             check(/in Genie’s browser/.test(notice.text) && !/paste|yourself|\/etc\/hosts/i.test(notice.text) && !notice.pre, 'the hosts notice: works in Genie’s browser, nothing to paste or do by hand', JSON.stringify(notice));
             check(JSON.stringify(notice.buttons) === '["Set up"]', 'its one button is Set up', JSON.stringify(notice.buttons));
+            check(!notice.lines.includes('trust') && !/Trust certificate/.test(notice.text), 'ONE notice: no separate Trust certificate line beside it', JSON.stringify(notice.lines));
+            check(notice.due.some((d) => /certificate/i.test(d)) && notice.due.some((d) => /hosts file/i.test(d)) && notice.due.every((d) => /^[A-Z]/.test(d)), 'its grey lines say both parts are due (untrusted, hosts write waiting), in sentence case', JSON.stringify(notice.due));
             await cdp.shot('5-hosts-notice.png');
-            await cdp.shot('5-hosts-notice-zoom.png', '[data-frontdoor-line="hosts"]');
+            await cdp.shot('5-hosts-notice-zoom.png', '[data-frontdoor-line="set-up"]');
         } else {
             console.log(`NOTE no hosts notice in this run (the OS did not refuse the hosts write: ${tried}); the notice is held by its unit test`);
         }

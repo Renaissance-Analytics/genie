@@ -257,6 +257,17 @@ describe('Hosting’s hosts-file notice runs the same setup (no paste block, not
         expect(r.externalOpened).toEqual([]);
     });
 
+    it('only the certificate due (the hosts file already lists the site) → the same action, one prompt with only the trust', async () => {
+        const r = rig = await reachRig({ hostsHasShop: true });
+        await r.window();
+        await shopAdded(r);
+        expect((await reachOf(r)).kind).toBe('setup');
+        await (await r.features()).act({ kind: 'hosting.setUpReach' });
+        await settled(r);
+        expect(r.elevationsAsked.map((b) => b.map((s) => s.id))).toEqual([['trust']]);
+        expect((await reachOf(r)).kind).toBe('browser');
+    });
+
     it('a declined prompt is a refusal with the OS’s reason', async () => {
         const r = rig = await reachRig();
         await r.window({ client: { elevate: async (): Promise<ElevationOutcome> => ({ ok: false, failed: null, error: 'The operation was canceled by the user.' }) } as never });
