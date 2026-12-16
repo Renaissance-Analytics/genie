@@ -76,7 +76,7 @@ describe('the manageTerminals tool', () => {
  */
 describe('sites and services are only for things that keep running', () => {
     const NOT_FOR_TESTS = /not for smoke tests, quick checks, previews of unmerged work/;
-    const TESTS_GO = /test runs in the project.s own test setup \(its CI or test VM\)/;
+    const TESTS_GO = /test runs in the project.s own test setup \(its CI or test machines\)/;
 
     it('the services-and-sites skill says it, and where a test runs instead', () => {
         const body = GENIE_SKILLS.find((s) => s.name === 'genie-services')!.body;
