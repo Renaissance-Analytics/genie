@@ -322,10 +322,14 @@ try {
     await waitFor('the notice again', `Boolean(document.querySelector('[data-tynn-tab] [data-tynn-too-old] button[data-tynn-update]'))`, 30_000);
     const before = await ev(`document.querySelector('[data-tynn-tab] button[data-tynn-update]')?.getAttribute('data-update-phase') ?? null`);
     const links = await ev(`document.querySelectorAll('[data-tynn-too-old] a').length`);
+    // The click must make Genie's own updater check NOW: its checkedAt moves past the one before the click (a phase that
+    // was already "none" from a background check proves nothing).
+    const checkedBefore = await ev('(window.genieTest ?? window.genie).updates.state().then((s) => s?.checkedAt ?? 0)');
+    await sleep(1100);
     await ev(`document.querySelector('[data-tynn-tab] button[data-tynn-update]').click(); true`);
-    const moved = await waitFor('Genie\'s update state to leave idle', `(() => { const p = document.querySelector('[data-tynn-tab] button[data-tynn-update]')?.getAttribute('data-update-phase'); return p && p !== 'idle' ? p : null; })()`, 30_000);
-    const updateState = await ev('(window.genieTest ?? window.genie).updates.state().then((s) => JSON.stringify({ phase: s?.phase ?? null, error: s?.error ?? null }))');
-    check(Boolean(moved) && links === 0, '6-the-update-button-runs-genies-updater-no-link', `button phase ${before} -> ${moved}; updater ${updateState}; links in the notice ${links}`);
+    const moved = await waitFor('Genie\'s updater to check again', `(window.genieTest ?? window.genie).updates.state().then((s) => s && (s.checkedAt ?? 0) > ${'CHECKED_BEFORE'} ? JSON.stringify({ phase: s.phase, checkedAt: s.checkedAt, error: s.error ?? null }) : null)`.replace('CHECKED_BEFORE', String(checkedBefore ?? 0)), 30_000);
+    const phaseAfter = await ev(`document.querySelector('[data-tynn-tab] button[data-tynn-update]')?.getAttribute('data-update-phase') ?? null`);
+    check(Boolean(moved) && links === 0, '6-the-update-button-runs-genies-updater-no-link', `button phase ${before} -> ${phaseAfter}; updater checkedAt ${checkedBefore} -> ${moved}; links in the notice ${links}`);
     await shot('4-after-update-click');
 
     // 7. The way out: Tynn rolled back, and "Ask Tynn again".

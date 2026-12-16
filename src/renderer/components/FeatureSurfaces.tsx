@@ -3123,7 +3123,10 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
                         makes this machine reachable through the Tynn relay (main.ts relayAfterSwitch), so it says Tynn first. */}
                     <div data-remote-enabled={remote.enabled ? 'true' : 'false'} className="flex flex-wrap items-center gap-3 text-sm">
                         <Switch checked={remote.enabled} onCheckedChange={(checked) => onAction({ kind: 'settings.set', key: 'remote_access', value: checked })} aria-label="Let your other machines reach this Genie" />
-                        <span>{remote.enabled ? `Your other machines can reach ${remote.host} through Tynn, and devices on your tailnet.` : `Remote access is off: your other machines cannot reach ${remote.host} through Tynn or your tailnet.`}</span>
+                        <span>{remote.enabled
+                            // Too old for Tynn (Tynn #1106): the relay is off until Genie is updated; the tailnet is not Tynn's.
+                            ? tynnTooOld.tooOld ? `Remote access is on, but your other machines cannot reach ${remote.host} through Tynn until Genie is updated. Devices on your tailnet still can.` : `Your other machines can reach ${remote.host} through Tynn, and devices on your tailnet.`
+                            : `Remote access is off: your other machines cannot reach ${remote.host} through Tynn or your tailnet.`}</span>
                         {remote.enabled ? <Button size="xs" type="button" data-action="remote-restart" className={button} onClick={() => onAction({ kind: 'remote.restart' })}>Restart</Button> : null}
                     </div>
                     {/* WINDOWS FIREWALL (Tynn #685): whether Genie's rule is there, as Windows reports it; Remove when it is. */}

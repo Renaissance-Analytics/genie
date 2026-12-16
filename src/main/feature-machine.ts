@@ -47,7 +47,7 @@ export function tynnIntegration(state: FeatureState, account: TynnAccountPort | 
         tynnSignedIn: status.signedIn,
         // Too old for Tynn (Tynn #1106): the notice says it, so no second line repeats it or says "unreachable".
         tynn: { host, user: status.signedIn ? status.user : null, signInUrl: status.signedIn ? null : state.tynnSignInUrl ?? null, message: tooOld ? null : state.tynnMessage ?? (through ? unreachableThroughMessage(through) : null), tooOld },
-        gated: tynnGate([{ id: 'tynn-sync', label: 'Sync work items with Tynn', tynn: true }], { signedIn: status.signedIn }),
+        gated: tynnGate([{ id: 'tynn-sync', label: 'Sync work items with Tynn', tynn: true }], { signedIn: status.signedIn, tooOld: tooOld !== null }),
     };
 }
 
