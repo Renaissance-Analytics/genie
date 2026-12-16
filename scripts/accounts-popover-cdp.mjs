@@ -382,7 +382,7 @@ async function phase1070(active, tag) {
         await escape(c);
         await c.evaluate(`window.location.hash = '#genie://settings'; true`);
         if (await waitFor(c, `Boolean(document.querySelector('[data-settings-nav="providers"]'))`, 15_000)) await click(c, '[data-settings-nav="providers"]');
-        const listed = await waitFor(c, `Boolean(document.querySelector('[data-settings-account="${WEEKLY}"]'))`, 15_000);
+        const listed = await waitFor(c, present(`[data-settings-account="${WEEKLY}"]`), 15_000);
         check(listed, `${tag} 10. Settings → Providers lists the accounts`);
         if (listed) {
             await c.evaluate((id) => { document.querySelector(`[data-settings-account="${id}"]`).scrollIntoView({ block: 'start' }); return true; }, MAIN);

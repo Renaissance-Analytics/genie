@@ -471,7 +471,7 @@ try {
             // No card and no install command anywhere: a language whose section offers only Genie's own builds. A person
             // has no way to get the system's package from here.
             await openPanel(tool);
-            const words = await cdp.evaluate(`[...document.querySelectorAll('[data-${tool}-versions] [data-${tool}-system], [data-${tool}-versions] [data-${tool}-install-refused]')].map((e) => e.textContent.trim()).join(' / ')`);
+            const words = await cdp.evaluate((t) => [...document.querySelectorAll(`[data-${t}-versions] [data-${t}-system], [data-${t}-versions] [data-${t}-install-refused]`)].map((e) => e.textContent.trim()).join(' / '), tool);
             track(`${tool}-install`, 'RED', 'pacman', `no card offers to install ${pkg} with the system's package manager${words ? `; the ${tool} section says: "${words}"` : ''}`);
             track(`${tool}-elevation`, 'BLOCKED', 'elevation', 'not reached: nothing to install with');
             track(`${tool}-install-progress`, 'BLOCKED', 'pacman', 'not reached');

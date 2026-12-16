@@ -14,6 +14,7 @@
  * Out: 01-default.png, 02-small.png, 03-large.png, 04-maximized.png, proof.json. Exit 0 all proven; 1 a check failed; 2
  * cannot run here.
  */
+import { callFunction } from './cdp-call.mjs';
 import { isGeniePage, mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -122,8 +123,10 @@ class Cdp {
             this.#socket.send(JSON.stringify({ id, method, params }));
         });
     }
-    async evaluate(expression) {
-        const frame = await Promise.race([this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }), sleep(30_000).then(() => { throw new Error(`no answer in 30 s: ${expression.slice(0, 80)}`); })]);
+    /** Code text, or a function run in the page with `args` as its arguments (scripts/cdp-call.mjs). */
+    async evaluate(expression, ...args) {
+        const asked = typeof expression === 'function' ? callFunction((m, p) => this.send(m, p), expression, args) : this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+        const frame = await Promise.race([asked, sleep(30_000).then(() => { throw new Error(`no answer in 30 s: ${String(expression).slice(0, 80)}`); })]);
         if (frame.error) throw new Error(`CDP error: ${JSON.stringify(frame.error)}`);
         if (frame.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
         return frame.result?.result?.value;
@@ -184,7 +187,7 @@ let ask;
 async function waitOn(cdp, label, expression, ms = 30_000) {
     const until = Date.now() + ms;
     while (Date.now() < until) {
-        try { if (await cdp.evaluate(expression)) return true; } catch { /* no document yet */ }
+        try { if (await cdp.evaluate(...[].concat(expression))) return true; } catch { /* no document yet */ }
         await sleep(300);
     }
     proof.notes.push(`timed out waiting for ${label}`);
@@ -201,7 +204,7 @@ async function shot(cdp, name) {
     say(`shot ${name}`);
 }
 async function click(cdp, selector) {
-    const at = await cdp.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const hit = document.elementFromPoint(x, y); return { x, y, reaches: Boolean(hit && (hit === el || el.contains(hit))) }; })()`);
+    const at = await cdp.evaluate((sel) => { const el = document.querySelector(sel); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const hit = document.elementFromPoint(x, y); return { x, y, reaches: Boolean(hit && (hit === el || el.contains(hit))) }; }, selector);
     if (!at || !at.reaches) return false;
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
     return true;
@@ -273,9 +276,9 @@ try {
 
     // THE ASK: the agent's turn calls ForceTheQuestion with its own key and its visuals, and ends.
     writeFileSync(ASK_MARKER, JSON.stringify({ owner: process.pid, questions: QUESTIONS }));
-    await main.evaluate(`window.genieTest.agents.restart(${JSON.stringify(AGENT.id)}, 'graceful').then((r) => JSON.stringify(r))`);
-    await waitOn(main, `${AGENT.key}'s session`, `window.genieTest.agentDetail(${JSON.stringify(AGENT.id)}).then((d) => d?.session?.running === true)`, 60_000);
-    await main.evaluate(`window.genieTest.prompt(${JSON.stringify(AGENT.id)}, 'ask me which layout to use').then((r) => JSON.stringify(r))`);
+    await main.evaluate((id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), AGENT.id);
+    await waitOn(main, `${AGENT.key}'s session`, [(id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), AGENT.id], 60_000);
+    await main.evaluate((id) => window.genieTest.prompt(id, 'ask me which layout to use').then((r) => JSON.stringify(r)), AGENT.id);
 
     let qt = null;
     for (const until = Date.now() + 60_000; !qt && Date.now() < until;) { try { qt = await questionTarget(); } catch { /* not up */ } if (!qt) await sleep(500); }

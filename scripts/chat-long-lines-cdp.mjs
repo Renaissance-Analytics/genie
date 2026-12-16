@@ -154,7 +154,7 @@ try {
     const chatClip = async () => page.evaluate((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { x: Math.max(0, r.left - 40), y: Math.max(0, r.top), width: Math.min(innerWidth - Math.max(0, r.left - 40), r.width + 40), height: r.height }; }, CHAT);
 
     // wren, started, with its chat beside it.
-    await page.evaluate(`window.location.hash = '#genie://agent/${wren.id}?tab=stream'; true`);
+    await page.evaluate((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, wren.id);
     await until('wren with its chat and composer', () => page.evaluate((sel) => Boolean(document.querySelector(sel)), FIELD), 60_000);
     await page.evaluate((id) => window.genieTest.agents.restart(id, 'graceful').then(() => true), wren.id).catch(() => null);
     await until("wren's session", () => page.evaluate((id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), wren.id), 90_000);
