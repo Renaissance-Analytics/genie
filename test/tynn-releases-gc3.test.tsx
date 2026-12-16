@@ -70,12 +70,17 @@ const LIST = {
     ],
 };
 const ITEM = (n: number, title: string, state: string) => ({ kind: 'slice', id: `s${n}`, number: n, title, state });
+/** Where that release's decision is signed on tynn.ai (release_decision.v1 `sign_url`; null when this person cannot reach it). */
+const SIGN_URL = 'https://tynn.ai/u/sample-owner/sample-project/releases';
+/** Tynn's own words for an unsigned release (ReleaseDecisions::problem). */
+const UNSIGNED_PROBLEM = 'Cannot release release 2.4.0: it needs a signed release decision (what is in, what is NOT in, and the release commit), signed by the person the repository rule release.signoff names. Sign it on the Releases page.';
 /** Unsigned: Tynn's draft is what the signer would sign. */
 const DRAFT = {
     schema: 'release_decision.v1',
+    sign_url: SIGN_URL,
     version: { id: 'v3', repository_id: 'r1', number: '2.4.0', release_kind: 'roadmap', title: 'Winter release', status: 'review' },
     required: true,
-    decision: { required: true, signed: false, valid: false, consumed: false, problem: { code: 'unsigned', message: 'No release decision is signed yet.' }, record_id: null, signed_by: null, signed_at: null, in: [], not_in: [], hidden: { in: 0, not_in: 0 }, evidence: [] },
+    decision: { required: true, signed: false, valid: false, consumed: false, problem: { code: 'evidence_missing', message: UNSIGNED_PROBLEM }, record_id: null, signed_by: null, signed_at: null, in: [], not_in: [], hidden: { in: 0, not_in: 0 }, evidence: [] },
     draft: {
         version: { id: 'v3', number: '2.4.0', release_kind: 'roadmap', title: 'Winter release', status: 'review' },
         in: [ITEM(45, 'Keyboard shortcuts sheet', 'accepted'), ITEM(39, 'Release notes page', 'accepted')],
@@ -118,8 +123,13 @@ describe('the core reads Tynn\'s list and decision', () => {
         expect(d.notIn.map((i) => i.number)).toEqual(['#46', '#38']);
         expect(d.hiddenNotIn).toBe(3);
         expect(d.evidence).toEqual([{ kind: 'gate_run', outcome: 'pass', label: 'scripts/ci/gate.sh', commit: 'c0ffee1', url: 'https://ci.example.test/runs/140' }]);
-        expect(d.problem).toBe('No release decision is signed yet.');
+        expect(d.problem).toBe(UNSIGNED_PROBLEM);
         expect(d.signedBy).toBeNull();
+        expect(d.signUrl).toBe(SIGN_URL);
+        // Only an absolute https page is a link; anything else (or none) is no link.
+        expect(parseReleaseDecision({ ...DRAFT, sign_url: null })!.signUrl).toBeNull();
+        expect(parseReleaseDecision({ ...DRAFT, sign_url: 'javascript:alert(1)' })!.signUrl).toBeNull();
+        expect(parseReleaseDecision({ ...DRAFT, sign_url: '/u/x/releases' })!.signUrl).toBeNull();
         const s = parseReleaseDecision(SIGNED)!;
         expect(s.signed).toBe(true);
         expect(s.source).toBe('signed');
@@ -208,6 +218,13 @@ describe('the Releases panel around the release decision', () => {
         // Tynn's colour token (the list sends none, so the kind's own: red for a hotfix, slate for roadmap; release-kind.ts).
         expect($('[data-release="v2"] [data-release-kind]')?.getAttribute('data-release-colour')).toBe('red');
         expect($('[data-release="v1"] [data-release-kind]')?.getAttribute('data-release-colour')).toBe('slate');
+        // The roadmap mark is its icon only, so it carries its name where a pointer and a screen reader find it (GC-3 review).
+        for (const [id, name] of [['v1', 'Roadmap release'], ['v2', 'Hotfix release']] as const) {
+            const mark = $(`[data-release="${id}"] [data-release-kind]`)!;
+            expect(mark.getAttribute('role')).toBe('img');
+            expect(mark.getAttribute('aria-label')).toBe(name);
+            expect(mark.getAttribute('title')).toBe(name);
+        }
         const filters = $$('[data-releases-kind-filter]').map((b) => b.getAttribute('data-releases-kind-filter'));
         expect(filters).toEqual(['all', 'roadmap', 'hotfix']);
         expect($('[data-releases-kind-filter="all"]')?.getAttribute('aria-pressed')).toBe('true');
@@ -227,10 +244,28 @@ describe('the Releases panel around the release decision', () => {
         expect([...dec.querySelectorAll('[data-decision-not-in]')].map((e) => e.getAttribute('data-decision-not-in'))).toEqual(['s46', 's38']);
         expect(dec.querySelector('[data-decision-hidden="not_in"]')?.textContent).toMatch(/3 more/);
         expect(dec.querySelector('[data-decision-evidence]')?.textContent).toContain('scripts/ci/gate.sh');
-        expect(dec.querySelector('[data-decision-problem]')?.textContent).toContain('No release decision is signed yet.');
-        // Signing is Tynn's web app's: the card says where, and offers no sign button of its own.
-        expect(dec.querySelector('[data-decision-signer]')?.textContent).toMatch(/release signer signs it on Tynn's Releases page/i);
+        // ONE line says where it stands (coordinator, GC-3 review): Tynn's own words, never a second line repeating them.
+        const lines = [...dec.querySelectorAll('[data-decision-signer], [data-decision-problem]')];
+        expect(lines).toHaveLength(1);
+        expect(lines[0]!.textContent).toContain(UNSIGNED_PROBLEM);
+        expect(dec.textContent?.match(/not signed/gi) ?? []).toHaveLength(0);
+        // Signing is Tynn's web app's: a direct link to that page, opened outside, and no sign button of Genie's own.
+        const link = dec.querySelector('[data-decision-sign-link]')!;
+        expect(link).not.toBeNull();
+        expect(link.getAttribute('href')).toBe(SIGN_URL);
+        expect(link.getAttribute('target')).toBe('_blank');
+        expect(link.textContent).toContain('Open in Tynn to sign');
         expect(dec.querySelector('button[data-decision-sign]')).toBeNull();
+    });
+
+    it('an unsigned decision with no words from Tynn says "Not signed yet" once; with no sign_url there is no link', () => {
+        const bare = parseReleaseDecision({ ...DRAFT, sign_url: null, decision: { ...DRAFT.decision, problem: null } });
+        draw(VIEW({ waiting: [{ id: 'v3', number: '2.4.0', title: 'Winter release', kind: 'roadmap', decision: bare, decisionRefused: null }] }));
+        const dec = $('[data-release-waiting="v3"] [data-release-decision]')!;
+        const lines = [...dec.querySelectorAll('[data-decision-signer], [data-decision-problem]')];
+        expect(lines).toHaveLength(1);
+        expect(lines[0]!.textContent).toMatch(/^\s*Not signed yet\.?\s*$/);
+        expect(dec.querySelector('[data-decision-sign-link]')).toBeNull();
     });
 
     it('a signed decision says who signed it and when', () => {
@@ -238,7 +273,10 @@ describe('the Releases panel around the release decision', () => {
         const dec = $('[data-release-waiting="v3"] [data-release-decision]')!;
         expect(dec.getAttribute('data-release-decision')).toBe('signed');
         expect(dec.querySelector('[data-decision-signer]')?.textContent).toContain('Release Signer');
+        expect(dec.querySelector('[data-decision-signer]')?.textContent).toContain('2026-12-12');
         expect(dec.querySelector('[data-decision-problem]')).toBeNull();
+        // Signed and valid: nothing left to sign, so no link even though Tynn sent the page.
+        expect(dec.querySelector('[data-decision-sign-link]')).toBeNull();
     });
 
     it('a decision Tynn would not give says why on the card', () => {
