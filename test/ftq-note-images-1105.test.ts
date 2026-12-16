@@ -145,7 +145,7 @@ const question = (): DeckItem => ({
     id: 'q_1', source: 'agent-question', agentId: 'atlas', agentName: 'atlas', workspaceId: 'w1', title: 'Which layout?', blocking: true,
     priority: 'high', at: 1, forwardedFrom: null, revision: 2,
     answer: { kind: 'form', questions: [{ header: 'Layout', question: 'Which layout?', options: [{ label: 'Cards' }, { label: 'Table' }] }] },
-} as DeckItem);
+} as unknown as DeckItem);
 
 const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise<void>((r) => setImmediate(r)); };
 const closers: Array<() => void> = [];

@@ -208,7 +208,7 @@ function NeedsYou({ item, host, answering, onAnswer, onAnswerForm, label, worksp
             )}
             {questions ? (
                 <div data-mobile-question={item.id} className={`mt-2 ${QUESTION_TOUCH}`}>
-                    <QuestionForm key={`${item.id}:${item.revision ?? 0}`} item={item} answering={answering} onSubmit={(selections, notes, images) => onAnswerForm?.(item, selections, notes, images)} showHeaders={questions.length > 1} />
+                    <QuestionForm key={`${item.id}:${item.revision ?? 0}`} item={item} answering={answering} onSubmit={(selections, notes, images) => (images ? onAnswerForm?.(item, selections, notes, images) : onAnswerForm?.(item, selections, notes))} showHeaders={questions.length > 1} />
                 </div>
             ) : item.answer.kind === 'form' ? (
                 <p data-mobile-elsewhere={host} className="mt-2 flex items-center gap-1.5 text-xs text-[var(--fg-3)]">

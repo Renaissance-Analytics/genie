@@ -19,7 +19,7 @@ const question = (id: string): DeckItem => ({
     id, source: 'agent-question', agentId: 'atlas', agentName: 'atlas', workspaceId: 'ws_a', title: 'Which layout?', blocking: true,
     priority: 'high', at: 1, forwardedFrom: null, revision: 3,
     answer: { kind: 'form', questions: [{ header: 'Layout', question: 'Which layout?', options: [{ label: 'Cards' }, { label: 'Table' }] }] },
-} as DeckItem);
+} as unknown as DeckItem);
 
 function harness() {
     const acts: unknown[] = [];

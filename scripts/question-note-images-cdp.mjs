@@ -290,7 +290,7 @@ try {
     const key = [AGENT.id, 'human'].sort().join('|');
     let mail = null;
     for (const until = Date.now() + 20_000; !mail && Date.now() < until;) {
-        const data = JSON.parse(await main.evaluate(`window.genieTest.features.act({ kind: 'inbox.thread', key: ${JSON.stringify(key)}, limit: 20 }).then((d) => JSON.stringify(d?.inboxThread ?? null))`));
+        const data = JSON.parse(await main.evaluate(`window.genieTest.features.act({ kind: 'inbox.thread', key: ${JSON.stringify(key)}, limit: 20 }).then((d) => JSON.stringify(d?.inbox?.thread ?? null))`));
         mail = (data?.messages ?? []).find((m) => m.from === 'human' && /Answer to your question/.test(m.text ?? '')) ?? null;
         if (!mail) await sleep(500);
     }
@@ -298,7 +298,7 @@ try {
     check('14. the asking agent got the answer, with the image under the host\'s own name', mail !== null && JSON.stringify((mail.attachments ?? []).map((a) => [a.name, a.size])) === JSON.stringify([['question-1-image-1.png', big.length]]), proof.seen.mail);
     check('15. the mail says the image under its question, and how to fetch it', mail !== null && /Images: question-1-image-1\.png/.test(mail.text) && /saveAttachment/.test(mail.text) && /Table/.test(mail.text) && /filters on the left/.test(mail.text), mail?.text);
     if (mail?.attachments?.[0]) {
-        const served = JSON.parse(await main.evaluate(`window.genieTest.features.act({ kind: 'inbox.attachment', attachmentId: ${JSON.stringify(mail.attachments[0].id)} }).then((d) => JSON.stringify(d?.servedAttachment ?? null))`));
+        const served = JSON.parse(await main.evaluate(`window.genieTest.features.act({ kind: 'inbox.attachment', attachmentId: ${JSON.stringify(mail.attachments[0].id)} }).then((d) => JSON.stringify(d?.inbox?.servedAttachment ?? null))`));
         const got = served?.base64 ? Buffer.from(served.base64, 'base64') : Buffer.alloc(0);
         const sha = (b) => createHash('sha256').update(b).digest('hex');
         check('16. the attachment is the pasted image, byte for byte', got.length === big.length && sha(got) === sha(big), { got: got.length, sent: big.length });

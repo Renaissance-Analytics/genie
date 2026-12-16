@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeckItem } from '../src/core/deck.js';
 import { QuestionForm } from '../src/renderer/components/QuestionForm.js';
@@ -39,7 +40,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerH
 const note = (i: number) => host.querySelector<HTMLTextAreaElement>(`[data-question-note="${i}"]`)!;
 const thumbs = (i: number) => [...host.querySelectorAll(`[data-question-note-images="${i}"] [data-question-note-image]`)];
 const refusal = (i: number) => host.querySelector(`[data-question-note-image-refusal="${i}"]`)?.textContent ?? null;
-const file = (bytes: Uint8Array, name: string, type: string) => new File([bytes], name, { type });
+const file = (bytes: Uint8Array, name: string, type: string) => new File([bytes as Uint8Array<ArrayBuffer>], name, { type });
 const flush = async () => { for (let k = 0; k < 10; k++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
 
 async function paste(i: number, files: File[], text = '') {
@@ -136,5 +137,15 @@ describe('an image in a question\'s note', () => {
         expect(e.defaultPrevented).toBe(false);
         expect(thumbs(0)).toHaveLength(0);
         expect(refusal(0)).toBeNull();
+    });
+});
+
+describe('the question window lets its own thumbnails draw', () => {
+    // The thumbnail is an object URL the page makes from the pasted bytes (blob:). The question page's own policy allowed
+    // only 'self' and data: images, so in the real window every thumbnail was a broken image (Azure CDP, 2026-12-16).
+    it('question.html allows blob: images — its own object URLs — and no other origin', () => {
+        const csp = /http-equiv="Content-Security-Policy"\s+content="([^"]*)"/.exec(readFileSync('question.html', 'utf8'))?.[1] ?? '';
+        const img = (/(?:^|;)\s*img-src ([^;]*)/.exec(csp)?.[1] ?? '').trim().split(/\s+/);
+        expect(img).toEqual(["'self'", 'data:', 'blob:']);
     });
 });

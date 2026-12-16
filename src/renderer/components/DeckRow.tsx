@@ -199,7 +199,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, f
                         item={item}
                         answering={answeringHere}
                         refusal={formRefusal?.itemId === item.id ? formRefusal.reason : null}
-                        onSubmit={(selections, notes, images) => onAnswerForm?.(item, selections, notes, images)}
+                        onSubmit={(selections, notes, images) => (images ? onAnswerForm?.(item, selections, notes, images) : onAnswerForm?.(item, selections, notes))}
                         onDismiss={dismissable ? (notes) => onDismiss?.(item, notes) : undefined}
                         showHeaders={questions.length > 1}
                         wide={max.full}
