@@ -13,7 +13,7 @@ export interface IssueWatchSoundSignal {
     readonly sound: IssueWatchSoundKind;
 }
 
-export function issueWatchSoundSignal(sound: IssueWatchSoundKind): IssueWatchSoundSignal {
+export function issueWatchSoundSignal(sound: IssueWatchSoundKind, _alerts?: readonly unknown[]): IssueWatchSoundSignal {
     return { kind: 'issuewatch', sound };
 }
 
@@ -23,4 +23,9 @@ export function readIssueWatchSound(raw: unknown): IssueWatchSoundKind | null {
     const signal = raw as { kind?: unknown; sound?: unknown };
     if (signal.kind !== 'issuewatch' || typeof signal.sound !== 'string') return null;
     return ISSUE_WATCH_SOUNDS.find((s) => s === signal.sound) ?? null;
+}
+
+/** Tynn #1118 (stub, red first): the sound and the alerts it is for. */
+export function readIssueWatchSignal(_raw: unknown): { sound: IssueWatchSoundKind; alerts: unknown[] } | null {
+    return null;
 }

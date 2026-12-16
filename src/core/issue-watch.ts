@@ -590,3 +590,8 @@ export function issueWatchSoundKinds(events: readonly IwEvent[]): Array<'ghissue
     }
     return out;
 }
+
+/** Tynn #1118 (stub, red first): the NEW security items of a batch. */
+export function issueWatchSecurityAlerts(_events: readonly IwEvent[]): IwItem[] {
+    return [];
+}
