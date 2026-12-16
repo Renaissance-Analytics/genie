@@ -41,7 +41,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
     Cdp, OS, SYNC_MS, WIN, alive, check, targetOn, commandLine, descends, executableOf, openClient, parents, processesNamed, readJson, readOr, refuse, run, shot, since, sleep,
-    step, testMachineOrRefuse, until, wireCall,
+    step, testMachineOrRefuse, until, wireCall, quietDesktop,
 } from './launcher-row-lib.mjs';
 
 const BASE = '2.0.0-beta.66.1';
@@ -408,9 +408,12 @@ async function main() {
     session.app.kill();
 }
 
-/** The desktop's own notifications dismissed before a photograph (mako on the Linux VM; best effort). */
+/** The desktop's own notifications dismissed before a photograph: the shared quietDesktop (launcher-row-lib.mjs), which
+ * asks the notifier the VM really runs (Omarchy 4.5's shell; makoctl, which this called before, is not on that image). */
 function clearNotifications() {
-    if (!WIN) spawnSync('makoctl', ['dismiss', '--all'], { timeout: 5_000 });
+    if (WIN) return;
+    const q = quietDesktop();
+    if (q.toasts !== 0) console.log(`  (notifications: ${q.said})`);
 }
 
 /** A child run to its end without blocking the event loop (bounded at 15 min): `{status}`. */
