@@ -50,8 +50,8 @@ export const CUTOVER_ALLOW: readonly Allow[] = [
     },
     {
         files: ['src/renderer/components/TynnRulesPanel.tsx'],
-        reason: '(b) the Rules card\'s work-in-progress count, the short label tynn.ai\'s Rules page uses (rows take Tynn\'s catalogue labels)',
-        tokens: ['WIP ${r.wip.count} of ${r.wip.limit}', 'WIP ${r.wip.count}, no limit'],
+        reason: '(b) the Rules card\'s work-in-progress chip, in tynn.ai\'s own words (Rules.jsx: WIP n / m, WIP n / no limit) (rows take Tynn\'s catalogue labels)',
+        tokens: ['WIP ${r.wip.count} / ${limit}'],
     },
     {
         files: BOARD,

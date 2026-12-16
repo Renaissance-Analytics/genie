@@ -236,7 +236,11 @@ function RulesetCard({ kind, id, name, sub, keys, view, set, op, onAction }: {
     );
 }
 
-const countLine = (r: RulesRepository) => (r.wip.limit === null ? `WIP ${r.wip.count}, no limit` : `WIP ${r.wip.count} of ${r.wip.limit}`);
+/** The repository's work in progress against its limit, as tynn.ai's Rules page writes it (Rules.jsx). */
+const countLine = (r: RulesRepository) => {
+    const limit = r.wip.limit === null ? 'no limit' : String(r.wip.limit);
+    return `WIP ${r.wip.count} / ${limit}`;
+};
 
 // ── Overrides ────────────────────────────────────────────────────────────────────────────────────────────────────────
 

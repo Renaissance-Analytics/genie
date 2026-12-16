@@ -51,7 +51,6 @@ const TYNN_CALLERS: readonly string[] = [
     'src/main/agi-remote-host.ts',
     'src/main/proof-of-done.ts',
     'src/main/release-tag-gate.ts',
-    'src/main/workspace-ops-host.ts',
 ];
 const inPathScope = (file: string) => TYNN_MODULE.test(file) || TYNN_CALLERS.includes(file);
 /** A file that builds a Tynn API path: Tynn's two API roots, or its dated header. */
