@@ -623,6 +623,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             setManageTabs: (agentId, on) => answer('agents.setManageTabs', agentId, on),
             setDrivePages: (agentId, on) => answer('agents.setDrivePages', agentId, on),
             setMcpServer: (agentId, name, on) => answer('agents.setMcpServer', agentId, name, on),
+            setSkill: (agentId, name, on) => answer('agents.setSkill', agentId, name, on),
             setIssueWatch: (agentId, setting) => answer('agents.setIssueWatch', agentId, setting),
             setPermissions: (agentId, permissions) => answer('agents.setPermissions', agentId, permissions),
             setModel: (agentId, model) => model === undefined

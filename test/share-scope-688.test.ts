@@ -81,6 +81,7 @@ const FAMILIES: Record<string, readonly Row[]> = {
         // The app wake cap (Tynn #1053) is the host owner's to set: a share-link guest is refused, the owner reaches the host.
         row('agents.setAppWakeCap', 'refuse', [A, 12]),
         row('agents.setMcpServer', 'allow', [A, 'genie', false], [[B, 'genie', false]]),
+        row('agents.setSkill', 'allow', [A, 'deploy', false], [[B, 'deploy', false]]),
         row('agents.setIssueWatch', 'allow', [A, {}], [[B, {}]]),
         row('agents.setPermissions', 'allow', [A, 'ask'], [[B, 'ask']]),
         row('agents.setModel', 'allow', [A, null], [[B, null]]),

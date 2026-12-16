@@ -803,6 +803,11 @@ export class Registry {
         return this.#update(agentId, (a) => ({ ...a, mcpOff: [...mcpOff], mcpOn: [...mcpOn] }), ['mcpOff', 'mcpOn']);
     }
 
+    /** The skills switched off for this agent (Tynn #1114); read when its next session starts. */
+    async setSkillsOff(agentId: AgentId, skillsOff: readonly string[]): Promise<AgentRecord | null> {
+        return this.#update(agentId, (a) => ({ ...a, skillsOff: [...skillsOff] }), ['skillsOff']);
+    }
+
     /** What one of its sessions reported, added to what its Settings can list. Writes only when it adds a name. */
     async noteMcpSeen(agentId: AgentId, names: readonly string[]): Promise<AgentRecord | null> {
         const existing = this.#agents.find((a) => a.id === agentId);

@@ -1788,6 +1788,9 @@ function DesktopApp({ bridge }: AppProps) {
               // Its MCP servers (Tynn #628): Genie's own, every one a session reported, and the ones switched off.
               mcp: mcpRows({ mcpOff: detail?.agent.mcpOff, mcpOn: detail?.agent.mcpOn, mcpSeen: detail?.agent.mcpSeen }, detail?.agent.workspaceMcpOff ?? []),
               onSetMcpServer: (name, on) => resolvedBridge.agents.setMcpServer(agentId, name, on).then((r) => (r.ok ? { ok: true as const } : { ok: false as const, reason: r.reason }), (e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : String(e) })),
+              // Its skills (Tynn #1114): the ones switched off, and the switch, as its MCP servers have.
+              skillsOff: detail?.agent.skillsOff ?? [],
+              onSetSkill: (name, on) => resolvedBridge.agents.setSkill(agentId, name, on).then((r) => (r.ok ? { ok: true as const } : { ok: false as const, reason: r.reason }), (e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : String(e) })),
               ...(detail?.agent.issueWatch ? { issueWatch: detail.agent.issueWatch } : {}),
               permissions: detail?.agent.permissions ?? 'all',
               model: detail?.agent.model ?? null,

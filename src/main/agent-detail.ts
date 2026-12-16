@@ -64,6 +64,7 @@ export function agentDetailFor(ports: AgentDetailPorts, agentId: AgentId): Agent
             drivePages: record.drivePages === true,
             // Its MCP servers (Tynn #628): the ones switched off, and every one a session reported.
             ...(record.mcpOff && record.mcpOff.length > 0 ? { mcpOff: record.mcpOff } : {}),
+            ...(record.skillsOff && record.skillsOff.length > 0 ? { skillsOff: record.skillsOff } : {}),
             ...(record.mcpSeen && record.mcpSeen.length > 0 ? { mcpSeen: record.mcpSeen } : {}),
             ...(record.mcpOn && record.mcpOn.length > 0 ? { mcpOn: record.mcpOn } : {}),
             // What its workspace has off by default, which it inherits where it made no choice.
