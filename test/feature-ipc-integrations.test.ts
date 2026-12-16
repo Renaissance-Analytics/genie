@@ -46,7 +46,7 @@ describe('integrations in the snapshot', () => {
         expect(snap.integrations).toEqual({
             tynnSignedIn: false,
             // No account port wired (doctor mode, these tests): signed out, nothing pending, the default host.
-            tynn: { host: 'https://tynn.ai', user: null, signInUrl: null, message: null },
+            tynn: { host: 'https://tynn.ai', user: null, signInUrl: null, message: null, tooOld: null },
             // No GitHub account port: signed out, saying why, and NOT blocking (GitHub is optional; signed out is not a fault).
             github: expect.objectContaining({ status: 'signed-out', user: null, device: null, installations: null, signal: null, message: expect.stringMatching(/cannot sign in to GitHub here/) }),
             gated: [{ id: 'tynn-sync', label: 'Sync work items with Tynn', tynn: true, enabled: false, note: 'Sign in to Tynn to use this', route: 'genie://settings/tynn' }],
@@ -122,7 +122,7 @@ describe('Tynn sign-in through the account', () => {
         const ports: FeaturePorts = { tynnAccount: account };
         let s = state();
         const opened = await handleFeatureAction(services, { kind: 'integrations.tynnSignIn' }, s, ports);
-        expect(opened.integrations!.tynn).toEqual({ host: 'https://tynn.ai', user: null, signInUrl: 'https://tynn.ai/genie/callback?return=genie%3A%2F%2Foauth%2Fcallback', message: null });
+        expect(opened.integrations!.tynn).toEqual({ host: 'https://tynn.ai', user: null, signInUrl: 'https://tynn.ai/genie/callback?return=genie%3A%2F%2Foauth%2Fcallback', message: null, tooOld: null });
         s = { ...s, tynnSignInUrl: opened.integrations!.tynn.signInUrl, tynnMessage: opened.integrations!.tynn.message };
 
         const bad = await handleFeatureAction(services, { kind: 'integrations.tynnCode', code: 'stale' }, s, ports);
@@ -133,7 +133,7 @@ describe('Tynn sign-in through the account', () => {
 
         const good = await handleFeatureAction(services, { kind: 'integrations.tynnCode', code: 'good' }, s, ports);
         expect(good.integrations!.tynnSignedIn).toBe(true);
-        expect(good.integrations!.tynn).toEqual({ host: 'https://tynn.ai', user: { name: 'Ada', email: 'ada@example.com' }, signInUrl: null, message: null });
+        expect(good.integrations!.tynn).toEqual({ host: 'https://tynn.ai', user: { name: 'Ada', email: 'ada@example.com' }, signInUrl: null, message: null, tooOld: null });
         expect(good.integrations!.gated[0]).toMatchObject({ enabled: true, note: null });
         expect(calls).toEqual(['open', 'code:stale', 'code:good']);
     });
