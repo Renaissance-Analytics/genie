@@ -143,6 +143,8 @@ export interface ReleaseDecisionView {
     readonly hiddenIn: number;
     readonly hiddenNotIn: number;
     readonly evidence: readonly DecisionEvidence[];
+    /** Where this decision is signed on tynn.ai (release_decision.v1 `sign_url`): an absolute https page, else null. */
+    readonly signUrl: string | null;
 }
 /** A release waiting for its go, with its decision (or why Tynn would not give it). */
 export interface WaitingRelease {
@@ -214,6 +216,12 @@ const decisionEvidence = (v: unknown): DecisionEvidence[] => rows(v).map((e) => 
     url: str(e.url),
 }));
 const nameOf = (v: unknown): string | null => (isRow(v) ? str(v.name) : str(v));
+/** A tynn.ai page Tynn sends to open outside the app: only an absolute https URL is one; anything else is no link. */
+export function tynnWebUrl(v: unknown): string | null {
+    const s = str(v);
+    if (s === null) return null;
+    try { return new URL(s).protocol === 'https:' ? s : null; } catch { return null; }
+}
 
 /** A release decision (release_decision.v1) as the card draws it; null when it is not one. */
 export function parseReleaseDecision(json: unknown): ReleaseDecisionView | null {
@@ -236,6 +244,7 @@ export function parseReleaseDecision(json: unknown): ReleaseDecisionView | null 
         hiddenIn: num(hidden.in),
         hiddenNotIn: num(hidden.not_in),
         evidence: decisionEvidence(from.evidence),
+        signUrl: tynnWebUrl(json.sign_url),
     };
 }
 

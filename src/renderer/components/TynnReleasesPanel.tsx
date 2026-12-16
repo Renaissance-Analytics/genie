@@ -77,13 +77,18 @@ function Decision({ d }: { d: ReleaseDecisionView }) {
                     ))}
                 </ul>
             ) : null}
-            {d.problem ? <p data-decision-problem="" className="text-[11px] text-[var(--warning)]">{d.problem}</p> : null}
-            <p data-decision-signer="" className="flex items-center gap-1 text-[11px] text-[var(--fg-3)]">
-                <Icon name={d.signed ? 'check-check' : 'pencil'} size="xs" />
-                {d.signed
-                    ? `Signed by ${d.signedBy ?? 'the release signer'}${d.signedAt ? ` · ${d.signedAt.slice(0, 10)}` : ''}`
-                    : 'Not signed yet: the release signer signs it on Tynn\'s Releases page.'}
-            </p>
+            {/* ONE line says where it stands (GC-3 review): Tynn's own words when it names a problem (they already say what to
+                do), else who signed it and when, else "Not signed yet". Signing is tynn.ai's: a direct link to the page. */}
+            <div className="flex flex-wrap items-center gap-2">
+                <p data-decision-signer="" data-decision-status={d.problem ? 'problem' : d.signed ? 'signed' : 'unsigned'} className={`flex min-w-0 flex-1 items-center gap-1 text-[11px] ${d.problem ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>
+                    <Icon name={d.signed && !d.problem ? 'check-check' : 'pencil'} size="xs" />
+                    {d.problem
+                        ?? (d.signed ? `Signed by ${d.signedBy ?? 'the release signer'}${d.signedAt ? ` · ${d.signedAt.slice(0, 10)}` : ''}` : 'Not signed yet.')}
+                </p>
+                {d.signUrl && !(d.signed && d.valid) ? (
+                    <Button data-decision-sign-link="" variant="outline" size="sm" href={d.signUrl} target="_blank" rel="noreferrer" icon="external-link">Open in Tynn to sign</Button>
+                ) : null}
+            </div>
         </div>
     );
 }

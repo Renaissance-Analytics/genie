@@ -288,10 +288,11 @@ const tynn = {
 };
 /** GET /releases/{id}/decision (release_decision.v1): rel-26 unsigned (Tynn's draft), rel-27 signed, rel-28 refused. */
 const decisionItem = (kind, n, title, state) => ({ kind, id: `s-${n}`, number: n, title, state });
+const SIGN_URL = 'https://tynn.ai/u/sample-owner/sample-project/releases';
 const DECISIONS = {
     'rel-26': {
-        schema: 'release_decision.v1', version: { id: 'rel-26', number: '2.4.1', title: 'Sync fixes' }, required: true,
-        decision: { required: true, signed: false, valid: false, consumed: false, problem: { code: 'unsigned', message: 'The release go is not signed yet.' }, record_id: null, signed_by: null, signed_at: null, in: [], not_in: [], hidden: { in: 0, not_in: 0 }, evidence: [] },
+        schema: 'release_decision.v1', sign_url: SIGN_URL, version: { id: 'rel-26', number: '2.4.1', title: 'Sync fixes' }, required: true,
+        decision: { required: true, signed: false, valid: false, consumed: false, problem: { code: 'evidence_missing', message: 'Cannot release release 2.4.1: it needs a signed release decision. Sign it on the Releases page.' }, record_id: null, signed_by: null, signed_at: null, in: [], not_in: [], hidden: { in: 0, not_in: 0 }, evidence: [] },
         draft: {
             version: { id: 'rel-26', number: '2.4.1' },
             in: [decisionItem('slice', 51, 'Sync resumes after sleep', 'accepted'), decisionItem('slice', 52, 'Conflict banner names the file', 'accepted')],
@@ -301,7 +302,7 @@ const DECISIONS = {
         },
     },
     'rel-27': {
-        schema: 'release_decision.v1', version: { id: 'rel-27', number: '2.3.1', title: 'Login hotfix' }, required: true,
+        schema: 'release_decision.v1', sign_url: SIGN_URL, version: { id: 'rel-27', number: '2.3.1', title: 'Login hotfix' }, required: true,
         decision: {
             required: true, signed: true, valid: true, consumed: false, problem: null, record_id: 'rd-1', signed_by: { id: 'u-2', name: 'Release Signer' }, signed_at: isoIn(-0.05),
             in: [decisionItem('slice', 60, 'Login keeps the session', 'accepted')], not_in: [decisionItem('slice', 61, 'Remember the last workspace', 'ready')], hidden: { in: 0, not_in: 0 },
@@ -309,6 +310,8 @@ const DECISIONS = {
         },
     },
 };
+/** rel-26 once the release signer has signed it on tynn.ai: the same release, its decision now the signed one. */
+const signedNow = (draft, at) => ({ ...draft, decision: { ...draft.decision, signed: true, valid: true, problem: null, record_id: 'rd-2', signed_by: { id: 'u-2', name: 'Release Signer' }, signed_at: at, in: draft.draft.in, not_in: draft.draft.not_in, hidden: draft.draft.hidden, evidence: draft.draft.evidence } });
 const DECISION_REFUSAL = { refused: true, code: 'no_repository', message: 'Release 2.4.2 has no repository, so it has no release decision.', rule: { scope: 'release', key: 'decision.repository' }, missing: ['repository'], fix: { who: 'maintainer' } };
 function metaBody() {
     if (tynn.mode === 'newer') return { current: NEWER_DATE, versions: [{ date: NEWER_DATE, sunset: null }], min_genie: '2.0.0-beta.66' };
@@ -360,7 +363,10 @@ function tynnAnswers(req, res) {
             return reply(200, kind ? { ...list, meta: { count: list.data.filter((r) => r.release_kind === kind).length }, data: list.data.filter((r) => r.release_kind === kind) } : list);
         }
         const decided = req.method === 'GET' ? new RegExp(`^${base}/releases/([^/]+)/decision$`).exec(path) : null;
-        if (decided) return DECISIONS[decided[1]] ? reply(200, DECISIONS[decided[1]]) : reply(422, DECISION_REFUSAL);
+        if (decided) {
+            if (decided[1] === 'rel-26' && tynn.rel26SignedAt) return reply(200, signedNow(DECISIONS['rel-26'], tynn.rel26SignedAt));
+            return DECISIONS[decided[1]] ? reply(200, DECISIONS[decided[1]]) : reply(422, DECISION_REFUSAL);
+        }
         if (req.method === 'POST' && path === `${base}/releases`) {
             const made = { id: `rel-${tynn.releases.length + 30}`, number: String(body?.title ?? ''), title: String(body?.title ?? ''), status: 'draft', release_kind: body?.release_kind === 'hotfix' ? 'hotfix' : 'roadmap', updated_at: isoIn(0) };
             tynn.releases.push(made);
@@ -602,25 +608,29 @@ try {
             hidden: (w.querySelector('[data-decision-hidden="not_in"]')?.innerText ?? '').trim(),
             evidence: [...w.querySelectorAll('[data-decision-evidence]')].map((e) => (e.innerText ?? '').replace(/\\s+/g, ' ').trim()),
             signer: (w.querySelector('[data-decision-signer]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
+            lines: w.querySelectorAll('[data-decision-signer], [data-decision-problem]').length,
+            link: w.querySelector('[data-decision-sign-link]') ? { href: w.querySelector('[data-decision-sign-link]').getAttribute('href'), text: (w.querySelector('[data-decision-sign-link]').innerText ?? '').trim(), visible: w.querySelector('[data-decision-sign-link]').getBoundingClientRect().width > 0 } : null,
             refused: (w.querySelector('[data-release-decision-refused]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
             signButton: Boolean(w.querySelector('button[data-decision-sign]')),
         })),
+        marks: [...document.querySelectorAll('[data-release-kind]')].map((m) => ({ kind: m.getAttribute('data-release-kind'), role: m.getAttribute('role'), label: m.getAttribute('aria-label'), title: m.getAttribute('title') })),
         filter: Object.fromEntries([...document.querySelectorAll('[data-releases-kind-filter]')].map((b) => [b.getAttribute('data-releases-kind-filter'), b.getAttribute('aria-pressed')])),
     })`).then((t) => JSON.parse(t ?? '{}'));
     await waitFor('the releases waiting for their go', `document.querySelectorAll('[data-release-waiting]').length >= 3`, 30_000);
     const seenAll = await releasesSeen();
     check(seenAll.kinds?.['rel-23'] === 'roadmap/slate' && seenAll.kinds?.['rel-22'] === 'hotfix/red', 'D1-each-release-card-shows-its-kind-in-release-kind-colours', JSON.stringify(seenAll.kinds));
     const w26 = seenAll.waiting?.find((w) => w.id === 'rel-26');
-    check(Boolean(w26) && w26.decision === 'draft' && w26.notIn.join(',') === 's-46,s-38' && /3 more/.test(w26.hidden) && w26.evidence.some((e) => e.includes('scripts/ci/gate.sh')) && /release signer signs it on Tynn's Releases page/i.test(w26.signer) && !w26.signButton,
-        'D2-an-unsigned-release-shows-tynns-draft-what-is-not-in-and-who-signs-it', JSON.stringify(w26 ?? null));
+    check(Boolean(w26) && w26.decision === 'draft' && w26.notIn.join(',') === 's-46,s-38' && /3 more/.test(w26.hidden) && w26.evidence.some((e) => e.includes('scripts/ci/gate.sh'))
+        && w26.lines === 1 && w26.signer.includes('Sign it on the Releases page') && w26.link?.href === SIGN_URL && w26.link?.text === 'Open in Tynn to sign' && w26.link?.visible === true && !w26.signButton,
+        'D2-an-unsigned-release-shows-tynns-draft-one-status-line-and-a-direct-link-to-sign-it', JSON.stringify(w26 ?? null));
     const w27 = seenAll.waiting?.find((w) => w.id === 'rel-27');
-    check(Boolean(w27) && w27.decision === 'signed' && w27.signer.includes('Release Signer') && w27.notIn.join(',') === 's-61' && !w27.signButton, 'D3-a-signed-release-shows-the-signed-decision-and-its-signer', JSON.stringify(w27 ?? null));
+    check(Boolean(w27) && w27.decision === 'signed' && w27.signer.includes('Release Signer') && w27.notIn.join(',') === 's-61' && w27.link === null && !w27.signButton, 'D3-a-signed-release-shows-the-signed-decision-and-its-signer-and-no-sign-link', JSON.stringify(w27 ?? null));
+    const marks = seenAll.marks ?? [];
+    check(marks.length >= 5 && marks.every((m) => m.role === 'img' && m.label === `${m.kind === 'hotfix' ? 'Hotfix' : 'Roadmap'} release` && m.title === m.label), 'D7-every-kind-mark-is-named-for-pointer-and-screen-reader', JSON.stringify(marks));
     const w28 = seenAll.waiting?.find((w) => w.id === 'rel-28');
     check(Boolean(w28) && w28.decision === null && w28.refused.includes('has no repository'), 'D4-a-refused-decision-shows-tynns-reason-on-that-card-only', JSON.stringify(w28 ?? null));
     await ev(`document.querySelector('[data-release-waiting="rel-26"]')?.scrollIntoView({ block: 'start' })`); await sleep(300);
     await shot('3b-release-waiting-draft');
-    await ev(`document.querySelector('[data-release-waiting="rel-27"]')?.scrollIntoView({ block: 'start' })`); await sleep(300);
-    await shot('3c-release-waiting-signed');
     const listAsked = tynn.log.length;
     await ev(`document.querySelector('[data-releases-kind-filter="hotfix"]')?.click()`);
     await waitFor('the hotfix releases', `!document.querySelector('[data-release="rel-23"]') && Boolean(document.querySelector('[data-release="rel-22"]'))`, 30_000);
@@ -633,6 +643,17 @@ try {
     await shot('3d-releases-hotfix');
     await ev(`document.querySelector('[data-releases-kind-filter="all"]')?.click()`);
     await waitFor('all releases again', `Boolean(document.querySelector('[data-release="rel-23"]'))`, 30_000);
+    // The release signer signs rel-26 on tynn.ai; the page is read again (left and come back) and the SAME card now shows
+    // the signed decision: who signed it and today's date, and no link left to sign (GC-3 review: 3c is the state change).
+    tynn.rel26SignedAt = new Date().toISOString();
+    await section('home'); await settled('Home');
+    await section('releases');
+    await waitFor('rel-26 signed', `document.querySelector('[data-release-waiting="rel-26"] [data-release-decision]')?.getAttribute('data-release-decision') === 'signed'`, 30_000);
+    const w26After = (await releasesSeen()).waiting?.find((w) => w.id === 'rel-26');
+    check(Boolean(w26After) && w26After.decision === 'signed' && w26After.lines === 1 && w26After.signer.includes('Signed by Release Signer') && w26After.signer.includes(tynn.rel26SignedAt.slice(0, 10)) && w26After.link === null,
+        'D6-the-release-just-signed-shows-its-signer-and-date-and-no-sign-link', JSON.stringify(w26After ?? null));
+    await ev(`document.querySelector('[data-release-waiting="rel-26"]')?.scrollIntoView({ block: 'start' })`); await sleep(300);
+    await shot('3c-release-just-signed');
 
     await section('issues');
     await waitFor('the Issues queue', `Boolean(document.querySelector('[data-issue-card="i1"]'))`, 30_000);
