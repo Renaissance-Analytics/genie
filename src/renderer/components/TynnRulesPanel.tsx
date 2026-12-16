@@ -236,7 +236,7 @@ function RulesetCard({ kind, id, name, sub, keys, view, set, op, onAction }: {
     );
 }
 
-const wipLine = (r: RulesRepository) => (r.wip.limit === null ? `WIP ${r.wip.count}, no limit` : `WIP ${r.wip.count} of ${r.wip.limit}`);
+const countLine = (r: RulesRepository) => (r.wip.limit === null ? `WIP ${r.wip.count}, no limit` : `WIP ${r.wip.count} of ${r.wip.limit}`);
 
 // ── Overrides ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -380,7 +380,7 @@ export function TynnRulesPanel({ state, op, onAction }: TynnRulesPanelProps) {
             <div className="flex flex-wrap items-start gap-3">
                 <div className="min-w-0 flex-1">
                     <h1 className="text-[18px] font-semibold text-[var(--fg-1)]">Rules</h1>
-                    <div className="text-[12px] text-[var(--fg-3)]">WIP limits, tiers, sign-offs and approvals, per repository and per agent.</div>
+                    <div className="text-[12px] text-[var(--fg-3)]">Work-in-progress limits, tiers, sign-offs and approvals, per repository and per agent.</div>
                 </div>
                 {view.rulesUrl ? (
                     <span className="flex flex-col items-end gap-0.5">
@@ -399,7 +399,7 @@ export function TynnRulesPanel({ state, op, onAction }: TynnRulesPanelProps) {
             <Section icon="git-branch" title="Repositories" count={view.repositories.length} data={{ 'data-rules-repos': '' }}>
                 {view.repositories.map((r) => (
                     <RulesetCard key={`${r.id}:${r.ruleset.revision}`} kind="repository" id={r.id} name={r.name} keys={repoKeys} view={view} set={r.ruleset} op={op} onAction={onAction}
-                        sub={<span data-rules-wip="" className="rounded-full bg-[var(--bg-2)] px-1.5 py-0.5 text-[11px] text-[var(--fg-2)]">{wipLine(r)}</span>} />
+                        sub={<span data-rules-progress="" className="rounded-full bg-[var(--bg-2)] px-1.5 py-0.5 text-[11px] text-[var(--fg-2)]">{countLine(r)}</span>} />
                 ))}
             </Section>
             <Section icon="bot" title="Agents" count={view.agents.length} data={{ 'data-rules-agents': '' }}>

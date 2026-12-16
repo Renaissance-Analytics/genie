@@ -316,7 +316,7 @@ describe('the page client reads and writes at the contract\'s doors, as the pers
 describe('the panel', () => {
     it('shows each repository\'s rules with its WIP and revision, and each agent\'s', () => {
         draw();
-        expect(text('[data-rules-repo="r1"] [data-rules-wip]')).toBe('WIP 2 of 3');
+        expect(text('[data-rules-repo="r1"] [data-rules-progress]')).toBe('WIP 2 of 3');
         expect(text('[data-rules-repo="r1"] [data-rule-value="wip.limit"]')).toContain('3');
         expect(text('[data-rules-repo="r1"] [data-rule-value="claim.mode"]')).toContain('optional');
         expect(text('[data-rules-repo="r1"] [data-rules-revision]')).toBe('revision 4');

@@ -292,7 +292,7 @@ function Workflow({ d, busy, onSave }: { d: HomeDetails; busy: boolean; onSave: 
             {row('Auto-number releases', 'auto_version_number', <Switch aria-label="Auto-number releases" disabled={off} checked={w.autoVersionNumber} onCheckedChange={(on) => save({ auto_version_number: on })} />)}
             {row('Feature locking', 'feature_locking', <Switch aria-label="Feature locking" disabled={off} checked={w.featureLocking} onCheckedChange={(on) => save({ feature_locking: on })} />)}
             <div data-home-workflow="rules" className="flex items-center justify-between gap-3 border-t border-[var(--border-1)] pt-2 text-[12px] text-[var(--fg-3)]">
-                <span>Claims, approvals, reviews and WIP limits are rules, set on Tynn's Rules page.</span>
+                <span>Claims, approvals, reviews and work-in-progress limits are rules, set on Tynn's Rules page.</span>
                 {w.rulesUrl && w.canOpenRules ? <Button href={w.rulesUrl} target="_blank" rel="noreferrer" size="xs" variant="ghost" icon="external-link" className="w-fit">Rules</Button> : null}
             </div>
         </Panel>

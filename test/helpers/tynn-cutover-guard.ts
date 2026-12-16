@@ -53,10 +53,12 @@ export function pathRules(removed: readonly RemovedPath[]): PathRule[] {
     return rules;
 }
 
-/** A file's code with every comment gone (esbuild, JSX preserved, types erased). */
+/** A file's code with every comment gone (esbuild, JSX preserved, types erased, whitespace folded). */
 export function codeOf(file: string, text: string): string {
     const loader = file.endsWith('.tsx') ? 'tsx' : file.endsWith('.ts') ? 'ts' : 'js';
-    return transformSync(text, { loader, jsx: 'preserve', legalComments: 'none', target: 'esnext', format: 'esm', sourcefile: file }).code;
+    // minifyWhitespace: without it esbuild keeps a comment inside an array or object literal (icons.ts's notes); strings,
+    // JSX text, attributes and names are kept as written.
+    return transformSync(text, { loader, jsx: 'preserve', legalComments: 'none', minifyWhitespace: true, target: 'esnext', format: 'esm', sourcefile: file }).code;
 }
 
 export interface Allow {
@@ -90,8 +92,12 @@ function camelWords(code: string): { word: string; at: number }[] {
     return out;
 }
 
-/** What in one file's code is the old model and not allowed there. */
-export function hitsIn(file: string, code: string, allow: readonly Allow[], paths: readonly PathRule[]): Hit[] {
+/**
+ * What in one file's code is the old model and not allowed there. The path rules are about Tynn's API, so they apply only
+ * where Genie builds a request to Tynn (`checkPaths`; coordinator ruling 2026-12-16): another service's `/versions/`
+ * (the marketplace's packages) is not Tynn's. The word rules apply everywhere.
+ */
+export function hitsIn(file: string, code: string, allow: readonly Allow[], paths: readonly PathRule[], checkPaths = true): Hit[] {
     const covered: [number, number][] = allow.filter((a) => a.files.includes(file)).flatMap((a) => a.tokens.flatMap((t) => spans(code, t)));
     const isCovered = (from: number, to: number) => covered.some(([a, b]) => a <= from && to <= b);
     const near = (at: number) => code.slice(Math.max(0, at - 30), at + 40).replace(/\s+/g, ' ');
@@ -99,7 +105,7 @@ export function hitsIn(file: string, code: string, allow: readonly Allow[], path
     for (const { word, at } of camelWords(code)) {
         if (OLD_WORDS.includes(word.toLowerCase()) && !isCovered(at, at + word.length)) hits.push({ file, what: `word "${word}"`, near: near(at) });
     }
-    for (const rule of paths) {
+    for (const rule of checkPaths ? paths : []) {
         const g = new RegExp(rule.pattern.source, 'g');
         for (const m of code.matchAll(g)) {
             if (!isCovered(m.index!, m.index! + m[0].length)) hits.push({ file, what: `removed path ${rule.id}`, near: near(m.index!) });

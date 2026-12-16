@@ -40,7 +40,23 @@ function sourceFiles(dir: string): string[] {
         return /\.(ts|tsx)$/.test(name) && !name.endsWith('.d.ts') ? [relative(ROOT, p).split('\\').join('/')] : [];
     });
 }
-const hits = (file: string, text: string, allow: readonly Allow[] = CUTOVER_ALLOW) => hitsIn(file, codeOf(file, text), allow, PATHS);
+/**
+ * WHERE GENIE BUILDS A REQUEST TO TYNN, so where the removed paths are checked (coordinator ruling 2026-12-16): the Tynn
+ * modules of src/core and src/main, and the other files that join Tynn's API base. A file that builds a Tynn API path
+ * and is not here fails the "every Tynn caller is in scope" test below, so a new caller cannot slip past.
+ */
+const TYNN_MODULE = /^src\/(core|main)\/tynn(-[a-z0-9-]+)?\.ts$/;
+const TYNN_CALLERS: readonly string[] = [
+    'src/core/release-tag.ts',
+    'src/main/agi-remote-host.ts',
+    'src/main/proof-of-done.ts',
+    'src/main/release-tag-gate.ts',
+    'src/main/workspace-ops-host.ts',
+];
+const inPathScope = (file: string) => TYNN_MODULE.test(file) || TYNN_CALLERS.includes(file);
+/** A file that builds a Tynn API path: Tynn's two API roots, or its dated header. */
+const BUILDS_TYNN_PATHS = /\/api\/v1\/projects?\/|Tynn-Version/;
+const hits = (file: string, text: string, allow: readonly Allow[] = CUTOVER_ALLOW) => hitsIn(file, codeOf(file, text), allow, PATHS, inPathScope(file));
 
 describe('the removed paths come from the pinned contract', () => {
     it('reads the contract\'s removed list and refuses each family of it', () => {
@@ -69,9 +85,13 @@ describe('the old surface fails wherever it is planted', () => {
         ['an issue\'s old convert', 'export const p = (i: string) => `/issues/${i}/convert`;'],
     ];
     for (const [what, code] of PLANTED) {
-        it(`${what}: refused in any file`, () => {
-            expect(hits('src/core/tynn-pages.ts', code).length, code).toBeGreaterThan(0);
-            expect(hits('src/renderer/components/TynnTab.tsx', code).length, code).toBeGreaterThan(0);
+        it(`${what}: refused`, () => {
+            // JSX lives in .tsx files; a path is the Tynn callers' business only, a word is refused in the renderer too.
+            const isPath = /[`'"]\/(stories|versions|vip|tasks|issues)/.test(code);
+            const files = code.includes('<') ? ['src/renderer/components/TynnTab.tsx', 'src/renderer/components/TynnIssuesPanel.tsx']
+                : isPath ? ['src/core/tynn-pages.ts', 'src/main/tynn-page-client.ts']
+                : ['src/core/tynn-pages.ts', 'src/main/tynn-page-client.ts', 'src/renderer/components/TynnTab.tsx'];
+            for (const f of files) expect(hits(f, code).length, `${f}: ${code}`).toBeGreaterThan(0);
         });
     }
 
@@ -80,6 +100,13 @@ describe('the old surface fails wherever it is planted', () => {
         expect(hits('src/renderer/components/TynnRulesPanel.tsx', nav)).not.toEqual([]);
         expect(hits('src/renderer/components/TynnBoardPanel.tsx', nav)).not.toEqual([]);
         expect(hits('src/renderer/components/TynnRulesPanel.tsx', 'export function TynnWipPanel() { return null; }')).not.toEqual([]);
+    });
+
+    it('the path rules are Tynn\'s API only: another service\'s /versions/ is not checked, a Tynn caller\'s is', () => {
+        const pkg = 'export const p = (id: string, v: string) => `/api/v1/marketplace/packages/${id}/versions/${v}`;';
+        expect(hits('src/main/marketplace-host.ts', pkg)).toEqual([]);
+        expect(hits('src/main/tynn-releases-client.ts', pkg).length).toBeGreaterThan(0);
+        expect(hits('src/main/proof-of-done.ts', 'export const p = (v: string) => `/versions/${v}/release-decision`;').length).toBeGreaterThan(0);
     });
 
     it('the new paths and the words around them pass', () => {
@@ -123,6 +150,12 @@ describe('the allowlist', () => {
 });
 
 describe('the tree', () => {
+    it('every file that builds a Tynn API path is in the path scope (and every named caller still does)', () => {
+        const callers = sourceFiles(join(ROOT, 'src')).filter((f) => BUILDS_TYNN_PATHS.test(codeOf(f, readFileSync(join(ROOT, f), 'utf8'))));
+        expect(callers.filter((f) => !inPathScope(f))).toEqual([]);
+        for (const f of TYNN_CALLERS) expect(callers, `${f} no longer builds a Tynn path: drop it`).toContain(f);
+    });
+
     it('src/ carries no removed Tynn path and no retired word outside the allowlist', () => {
         const found = sourceFiles(join(ROOT, 'src')).flatMap((f) => hits(f, readFileSync(join(ROOT, f), 'utf8')));
         expect(found.map((h) => `${h.file}: ${h.what} … ${h.near}`)).toEqual([]);

@@ -45,7 +45,7 @@ export const BOARD_FIELDS = {
 } as const;
 
 /** The WIP keys read (the contract's `hotfix` is a rule about the counts: Tynn already leaves hotfix Slices out). */
-export const BOARD_WIP = ['count', 'limit', 'per_agent', 'counts'] as const;
+export const BOARD_PROGRESS_KEYS = ['count', 'limit', 'per_agent', 'counts'] as const;
 
 /**
  * Claims: the answer's `claims` {mode, policy, can_assign}; a ready card's Run by claim mode (off or already mine: run;

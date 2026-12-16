@@ -897,7 +897,7 @@ try {
     const rulesSent = () => tynn.rules.sent.map((x) => ({ method: x.method, path: x.path, body: x.body, version: x.version }));
     const rulesSeen = () => ev(`JSON.stringify({
         nav: [...document.querySelectorAll('[data-tynn-section]')].map((x) => x.getAttribute('data-tynn-section')).join(','),
-        wip: (document.querySelector('[data-rules-repo="rp-1"] [data-rules-wip]')?.innerText ?? '').trim(),
+        wip: (document.querySelector('[data-rules-repo="rp-1"] [data-rules-progress]')?.innerText ?? '').trim(),
         repoRevision: (document.querySelector('[data-rules-repo="rp-1"] [data-rules-revision]')?.innerText ?? '').trim(),
         repoValues: Object.fromEntries([...document.querySelectorAll('[data-rules-repo="rp-1"] [data-rule-value]')].map((el) => [el.getAttribute('data-rule-value'), (el.innerText ?? '').replace(/\\s+/g, ' ').trim()])),
         agentValues: Object.fromEntries([...document.querySelectorAll('[data-rules-agent="ag-1"] [data-rule-value]')].map((el) => [el.getAttribute('data-rule-value'), (el.innerText ?? '').replace(/\\s+/g, ' ').trim()])),
