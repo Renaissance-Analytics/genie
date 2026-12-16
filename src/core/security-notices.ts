@@ -135,6 +135,11 @@ function readAlert(raw: unknown): SecurityAlert | null {
     return { key, ref, title, repo: str(r.repo, 200), severity: str(r.severity, 40), url: r.url, at: r.at, handled: readMark(r.handled) };
 }
 
+/** Tynn #1118 (stub, red first): GitHub's own record of an alert. */
+export type GithubAlertState = { readonly state: 'open' | 'closed'; readonly reason: string | null };
+export function githubAlertPath(_alert: unknown): string | null { return null; }
+export function readGithubAlertState(_kind: string, _body: unknown): GithubAlertState | null { return null; }
+
 /**
  * genie-host's alerts: one notice per alert however often it is heard; Dismiss puts it away for good. KEPT ON DISK (`load` /
  * `save`): IssueWatch says an alert once, as it arrives, so one the person has not dealt with must survive a restart.
@@ -176,6 +181,11 @@ export class SecurityNoticeBook {
         this.#changed();
         return true;
     }
+
+    /** Tynn #1118 (stub, red first). */
+    githubSays(_id: string, _state: GithubAlertState): boolean { return false; }
+    /** Tynn #1118 (stub, red first). */
+    async recheck(_read: (path: string) => Promise<unknown>): Promise<void> {}
 
     dismiss(id: string): boolean {
         if (!this.#alerts.delete(id)) return false;
