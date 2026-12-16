@@ -35,7 +35,7 @@ export const SPIKES_FIELDS: Readonly<Record<string, readonly string[]>> = {
     detail: ['id', 'number', 'question', 'success_boundary', 'baseline', 'representative_data', 'timebox_ends_at', 'overdue', 'state', 'revision', 'repository', 'created_at', 'spikes', 'hidden_spikes', 'winner_slice_id', 'follow_on', 'memo', 'memo_history', 'signoff'],
     spike: ['id', 'number', 'slug', 'title', 'state', 'state_label', 'overdue', 'winner', 'results'],
     result: ['id', 'note', 'url', 'at'],
-    signoff: ['rule', 'label', 'owner_may_sign'],
+    signoff: ['rule', 'label', 'owner_may_sign', 'url'],
 };
 /** The decide body Genie sends: the contract's required fields and the follow-on, never more. */
 export const SPIKES_DECIDE_BODY: readonly string[] = ['winner', 'decision', 'measured_results', 'follow_on', 'no_follow_on_reason', 'expected_revision'];

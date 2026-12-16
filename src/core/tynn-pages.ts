@@ -97,6 +97,8 @@ export const RELEASES_API: Readonly<Record<string, { readonly method: 'GET'; rea
 /** What the page does not offer yet, and why: never silently missing (test/workspace-ux-contract.test.ts). */
 export const RELEASES_GAPS: Readonly<Record<string, string>> = {};
 /** The status of a release waiting for its go: its card shows the release decision (the contract's `decision` state). */
+/** A release decision's answer (release_decision.v1); sign_url is the tynn.ai page where it is signed (tynn #535). */
+export const RELEASE_DECISION_ANSWER: readonly string[] = ['schema', 'version', 'required', 'decision', 'draft', 'sign_url'];
 export const RELEASE_WAITING_STATUS = 'review';
 /** Live on the board's own channel and rings: each burst is one read of Releases (as tynn.ai reloads its props). */
 export const RELEASES_LIVE = { channel: BOARD_LIVE.channel, events: TYNN_PAGE_EVENTS, refresh: 'read' } as const;
