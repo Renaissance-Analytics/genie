@@ -349,6 +349,11 @@ export function overrideSelectBody(c: RulesCatalogue, o: { agentId: string; repo
 }
 
 /** Reject a proposal (rule_proposal.reject): a reason. */
+/** A proposed change's current value, when the repository's rules read beside the proposal no longer hold its "from". */
+export function proposalNow(_v: RulesOwnerView, _p: RuleProposal, _key: string): { now: RuleValue } | null {
+    return null;
+}
+
 export function proposalRejectBody(reason: string): Built {
     const why = reason.trim();
     return why === '' ? { ok: false, reason: 'Say why you reject it.' } : { ok: true, body: { reason: why } };

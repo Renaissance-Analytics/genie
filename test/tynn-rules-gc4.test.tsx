@@ -12,6 +12,7 @@ import {
     overrideSelectBody,
     parseRuleProposals,
     parseRules,
+    proposalNow,
     proposalRejectBody,
     rulesActionRequest,
     rulesEditBody,
@@ -176,6 +177,21 @@ describe('the core reads Tynn\'s rules', () => {
         expect(q).toMatchObject({ id: 'q1', repo: 'sample-app', agent: 'builder', reason: 'Room for two more', widens: ['wip.limit'], canDecide: true, createdAt: '2026-12-15T09:00:00+00:00' });
         expect(q!.changes).toEqual([{ key: 'wip.limit', from: 3, to: 5 }]);
         expect(parseRuleProposals({ type: 'rules.v1' })).toBeNull();
+    });
+
+    it('proposalNow names a change\'s current value when the repository\'s rules, read beside it, no longer hold its "from"', () => {
+        // /rules and /rules/proposals are read in parallel, so the two can be out of step: the owner decides on what
+        // approving does NOW. Tynn's "from" is the ruleset's value when it read the proposal; the client only adds
+        // the current value when the rules it holds differ, and never guesses which repository a name means.
+        const v = view();
+        const q = (key: string, from: unknown, repo: string | null = 'sample-app') => ({ id: 'q9', repo, agent: 'builder', reason: null, changes: [{ key, from, to: 'off' }], widens: [], expectedRevision: 4, createdAt: null, expiresIn: null, canDecide: true });
+        expect(proposalNow(v, q('claim.mode', 'off'), 'claim.mode')).toEqual({ now: 'optional' });
+        expect(proposalNow(v, q('claim.mode', 'optional'), 'claim.mode')).toBeNull();
+        expect(proposalNow(v, q('approvals.default', null), 'approvals.default')).toBeNull();
+        expect(proposalNow(v, q('claim.mode', 'off', 'not-a-repo'), 'claim.mode')).toBeNull();
+        expect(proposalNow(v, q('claim.mode', 'off', null), 'claim.mode')).toBeNull();
+        const twin = { ...v, repositories: [...v.repositories, { ...v.repositories[0]!, id: 'r2' }] };
+        expect(proposalNow(twin, q('claim.mode', 'off'), 'claim.mode')).toBeNull();
     });
 
     it('editableKeys offers each scope only the catalogue\'s keys for it; an agent also gets the permissions, allow or deny as tynn.ai offers', () => {
@@ -369,6 +385,20 @@ describe('the panel', () => {
         setValue($('[data-rule-proposal="q1"] [data-proposal-reject-reason]'), 'Not this week');
         submit('[data-rule-proposal="q1"] form[data-proposal-reject-form]');
         expect(onAction).toHaveBeenLastCalledWith({ action: 'rule_proposal.reject', id: 'q1', body: { reason: 'Not this week' } });
+    });
+
+    it('a proposal whose "from" the rules no longer hold says what it is now; the widens mark and its lines are Tynn\'s only', () => {
+        const stale = { ...PROPOSALS, proposals: [{ ...PROPOSALS.proposals[0]!, proposal: 'q2', changes: [{ key: 'claim.mode', from: 'required', to: 'off' }], widens: [] }] };
+        const v = parseRules(RULES, stale)!;
+        act(() => root.render(<TynnRulesPanel state={{ state: 'ready', view: v }} op={null} onAction={vi.fn()} />));
+        expect(text('[data-rule-proposal="q2"] [data-proposal-change="claim.mode"]')).toBe('Claiming: required → off · now optional');
+        expect(text('[data-rule-proposal="q2"] [data-proposal-now]')).toBe('now optional');
+        // Tynn sent no widens: the client does not judge required/optional/off itself.
+        expect($('[data-rule-proposal="q2"] [data-proposal-widens]')).toBeNull();
+
+        draw();
+        expect($('[data-rule-proposal="q1"] [data-proposal-now]')).toBeNull();
+        expect($$('[data-rule-proposal="q1"] [data-proposal-widens-line]').map((el) => (el.textContent ?? '').trim())).toEqual(['wip.limit']);
     });
 
     it('a preset is tynn.ai\'s: an "Open in Tynn" link to rules_url, and no preset control', () => {
