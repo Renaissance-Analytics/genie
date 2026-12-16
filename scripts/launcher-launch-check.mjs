@@ -38,7 +38,7 @@
 import { existsSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { WIN, OS, SYNC_MS, run, step, check, sleep, until, alive, executableOf, commandLine, processesNamed, parents, descends, shot, pressKey, wireCall, testMachineOrRefuse, leftClickLinuxTrayIcon, moveCursor, parsePpm, edgePixels, padEdgePixels, pngOf } from './launcher-row-lib.mjs';
+import { WIN, OS, SYNC_MS, run, step, check, sleep, until, alive, executableOf, commandLine, processesNamed, parents, descends, shot, pressKey, wireCall, testMachineOrRefuse, leftClickLinuxTrayIcon, moveCursor, parsePpm, edgePixels, padEdgePixels, pngOf, quietDesktop, notifierNow, badFramesCause } from './launcher-row-lib.mjs';
 
 const arg = (name) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : undefined; };
 const code = arg('code');
@@ -55,79 +55,31 @@ const exe = (track, name) => join(code, track, build, WIN ? `${name}.exe` : name
 const samePath = (a, b) => (WIN ? String(a).toLowerCase() === String(b).toLowerCase() : a === b);
 
 /**
- * THE DESKTOP'S NOTIFICATIONS DISMISSED BEFORE A PHOTOGRAPH. Omarchy's toasts are drawn by quickshell, a layer above every
- * window; run 1128-101943-c231fa photographed the tray panel under four of them. Dismissed through the notification
- * server's own interface: org.freedesktop.Notifications.CloseNotification for each id issued since the session began (the
- * spec's, so any server answers it), then quickshell's own IPC (its running instance named from its command line, in a
- * UTF-8 locale: under "C" it refused, exit 255), then the other daemons' commands. Whether anything is still drawn over
- * the panel is measured, not assumed (`nothingOver`). GENIE_ROW_KEEP_NOTIFICATIONS=1 leaves them up: the red run.
+ * THE DESKTOP'S NOTIFICATIONS DISMISSED BEFORE A PHOTOGRAPH, AND KEPT OFF WHILE A WINDOW IS JUDGED. Omarchy's toasts are
+ * drawn by its shell (quickshell), a layer above every window: run 1128-101943-c231fa photographed the tray panel under
+ * four of them, and beta.68's gate (item 1215-173036-291009) failed step 7 under its four first-run toasts, which the
+ * old D-Bus CloseNotification sweep "closed" without removing. quietDesktop (launcher-row-lib.mjs) waits out Omarchy's
+ * first run, turns Do Not Disturb on and dismisses every toast through the shell's own IPC; the watch reads the toast
+ * count on every frame, so a frame the desktop spoiled says so. Whether anything is still drawn over the panel is
+ * measured, not assumed. GENIE_ROW_KEEP_NOTIFICATIONS=1 posts toasts and leaves them up: the red run.
  */
 const KEEP_NOTIFICATIONS = process.env.GENIE_ROW_KEEP_NOTIFICATIONS === '1';
-const sessionEnv = () => ({ ...process.env, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8', XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.() ?? 1000}` });
 let notifierSaid = false;
 function clearNotifications() {
     if (WIN) return;
     if (KEEP_NOTIFICATIONS) {
-        {
-            for (const n of [1, 2, 3]) {
-                const r = spawnSync('busctl', ['--user', 'call', 'org.freedesktop.Notifications', '/org/freedesktop/Notifications', 'org.freedesktop.Notifications', 'Notify', 'susssasa{sv}i', 'genie-row', '0', '', `A toast left up (${n})`, 'The red run: drawn over the tray panel', '0', '0', '0'], { encoding: 'utf8', timeout: 5_000, env: sessionEnv() });
-                console.log(`  (a toast posted and left up: exit ${r.status} ${String(r.stdout || r.stderr || '').trim().slice(0, 80)})`);
-            }
+        // notify-send -u critical: drawn even under Do Not Disturb (Omarchy's Delivery.js), so the red run stays red.
+        for (const n of [1, 2, 3]) {
+            const r = spawnSync('notify-send', ['-u', 'critical', `A toast left up (${n})`, 'The red run: drawn over the tray panel'], { encoding: 'utf8', timeout: 5_000, env: { ...process.env, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.() ?? 1000}` } });
+            console.log(`  (a toast posted and left up: exit ${r.status ?? r.error?.code})`);
         }
         notifierSaid = true;
         spawnSync('sleep', ['1']);
         return;
     }
-    const said = [];
-    let closed = 0;
-    let last = '';
-    for (let id = 1; id <= 200; id++) {
-        const r = spawnSync('busctl', ['--user', 'call', 'org.freedesktop.Notifications', '/org/freedesktop/Notifications', 'org.freedesktop.Notifications', 'CloseNotification', 'u', String(id)], { encoding: 'utf8', timeout: 3_000, env: sessionEnv() });
-        if (r.status === 0) closed++; else last = String(r.stderr || r.error?.code || `exit ${r.status}`).trim().slice(0, 120);
-    }
-    said.push(`CloseNotification answered for ${closed} of ids 1-200${last ? ` (else: ${last})` : ''}`);
-    for (const call of quickshellDismissers()) {
-        const r = spawnSync(call[0], call.slice(1), { encoding: 'utf8', timeout: 5_000, env: sessionEnv() });
-        said.push(`${call.join(' ')}: exit ${r.status ?? r.error?.code}`);
-    }
-    for (const [cmd, ...args] of [['makoctl', 'dismiss', '--all'], ['swaync-client', '--close-all'], ['dunstctl', 'close-all']]) {
-        const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 5_000, env: sessionEnv() });
-        if (r.status === 0) said.push(`${cmd} ${args.join(' ')}: done`);
-    }
-    if (!notifierSaid) console.log(`  (notifications: ${said.join('; ')})`);
+    const q = quietDesktop();
+    if (!notifierSaid || q.toasts !== 0) console.log(`  (notifications: ${q.said})`);
     notifierSaid = true;
-    spawnSync('sleep', ['0.6']);
-}
-/** quickshell's own IPC calls that dismiss notifications: its running instance named by the config on its command line,
- * `qs ipc show` read for a target named for notifications and a function that dismisses, clears or closes them. */
-let qsCalls = null;
-function quickshellDismissers() {
-    if (qsCalls) return qsCalls;
-    qsCalls = [];
-    const where = [];
-    for (const pid of readdirSync('/proc').filter((n) => /^\d+$/.test(n))) {
-        let argv = [];
-        try { argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean); } catch { continue; }
-        if (!/(^|\/)(qs|quickshell)$/.test(argv[0] ?? '')) continue;
-        console.log(`  (quickshell runs: ${argv.join(' ')})`);
-        for (let i = 1; i < argv.length; i++) if (['-c', '--config', '-p', '--path'].includes(argv[i]) && argv[i + 1]) where.push([argv[i], argv[i + 1]]);
-        where.push(['--pid', pid]);
-        break;
-    }
-    for (const w of [...where, []]) {
-        const r = spawnSync('qs', ['ipc', ...w, 'show'], { encoding: 'utf8', timeout: 5_000, env: sessionEnv() });
-        console.log(`  (qs ipc ${w.join(' ')} show: exit ${r.status ?? r.error?.code} ${String(r.stdout || r.stderr || '').replace(/\s+/g, ' ').slice(0, 500)})`);
-        if (r.status !== 0 || !String(r.stdout).trim()) continue;
-        let target = null;
-        for (const line of String(r.stdout).split('\n')) {
-            const t = /^\s*target\s+(\S+)/.exec(line);
-            if (t) { target = t[1]; continue; }
-            const f = /^\s*function\s+(\w+)\(\s*\)/.exec(line);
-            if (f && target && /notif/i.test(target) && /dismiss|clear|close/i.test(f[1])) qsCalls.push(['qs', 'ipc', ...w, 'call', target, f[1]]);
-        }
-        break;
-    }
-    return qsCalls;
 }
 function photograph(name) {
     clearNotifications();
@@ -320,7 +272,8 @@ async function panelOnScreen(label, page, click = null) {
         watchWindow(label, 'the tray panel', seen, edgePixels);
         const px = panelPixels(seen.at[0], seen.at[1], seen.size[0], seen.size[1]);
         keepSample(label, px);
-        check(px.ok && px.off <= px.n * 0.03, `${label}: nothing is drawn over the panel (its own edge pixels are its own colour)`, px.ok ? `${px.off} of ${px.n} edge pixels are not the panel's #100c28${px.first ? `, e.g. ${px.first}` : ''}` : px.why);
+        const toastsUp = notifierNow()?.toasts;
+        check(px.ok && px.off <= px.n * 0.03, `${label}: nothing is drawn over the panel (its own edge pixels are its own colour)`, px.ok ? `${px.off} of ${px.n} edge pixels are not the panel's #100c28${px.first ? `, e.g. ${px.first}` : ''}${toastsUp ? `; the desktop's notifier draws ${toastsUp} toast(s) (omarchy-notifications)` : ''}` : px.why);
         check(Math.abs(seen.size[0] - want.w) <= 4 && Math.abs(seen.size[1] - want.h) <= 4, `${label}: the panel's window is its page's size`, `window ${seen.size}, page ${want.w}x${want.h}`);
         const mon = (hypr(['monitors']) ?? []).find((m) => m.focused) ?? {};
         const top = Number(mon.y ?? 0) + Number(mon.reserved?.[1] ?? 0);
@@ -413,20 +366,50 @@ function shownAt(name) {
  * Every frame must pass, not only the last; the worst one is kept as <label>-<window>-worst-linux.png.
  */
 function watchWindow(label, name, seen, judge) {
+    const tag = `${label.replace(/\s+/g, '-')}-${name.replace(/^the /, '').replace(/\s+/g, '-')}`;
+    let w = watchOnce(label, name, seen, judge);
+    // A FRAME THE DESKTOP SPOILED IS NAMED, AND THE WINDOW JUDGED AGAIN ON A QUIET DESKTOP (beta.68's gate): when every bad
+    // frame was grabbed while the OS notifier drew toasts (its own count, read on each frame), they are dismissed and the
+    // window is watched again; the second watch is what the check judges. A bad frame with no toast up is Genie's own and
+    // fails at once. The red run (GENIE_ROW_KEEP_NOTIFICATIONS=1) is never watched again.
+    if (w.cause.rewatch && !KEEP_NOTIFICATIONS) {
+        if (w.worst) { try { writeFileSync(join(run.out, `${tag}-under-notifications-${OS}.png`), pngOf(w.worst.img)); } catch { /* the line still says it */ } }
+        console.log(`  ${label}: ${name}: ${w.cause.bad} frame(s) over 3%, every one while the desktop's notifier drew toasts (omarchy-notifications; up to ${w.maxToasts}): dismissed, and watched again (${tag}-under-notifications-${OS}.png)`);
+        clearNotifications();
+        w = watchOnce(label, name, seen, judge);
+    }
+    const { frames, secs, bad, worst, cause } = w;
+    if (worst && worst.e.off > 0) { try { writeFileSync(join(run.out, `${tag}-worst-${OS}.png`), pngOf(worst.img)); } catch { /* the check still says it */ } }
+    // The positive control (GENIE_ROW_WATCH_MS: the row, its launcher given GENIE_LAUNCHER_TICK_PROBE): the model changed,
+    // and was drawn, at least 3 times while it was watched; else "whole on every frame" proves nothing.
+    if (WATCH_MS > 0) {
+        const ticks = ticksBetween(name, w.t0, Date.now());
+        check(ticks.length >= 3, `${label}: ${name}'s model changed while it was watched (${ticks.length} ticks)`, ticks.length ? ticks.join(', ') : 'no tick-probe line in the launcher\'s log: was it started with GENIE_LAUNCHER_TICK_PROBE=1?');
+    }
+    const who = cause.bad ? ` (${cause.underToasts} while the desktop's notifier drew toasts, up to ${w.maxToasts}; ${cause.withoutToasts} with none up or unread)` : '';
+    check(frames > 1 && bad === 0, `${label}: ${name} stayed whole on every frame (${frames} frames over ${secs} s)`, bad ? `${bad} frame(s) over 3%${who}; the worst ${worst?.e.off} of ${worst?.e.n} at ${worst?.at}, e.g. ${worst?.e.first} (${tag}-worst-${OS}.png)` : `the worst ${worst?.e.off ?? 0} of ${worst?.e.n ?? 0}`);
+}
+/** One watch of a window (watchWindow): every frame judged, and the desktop notifier's toast count read with each. */
+function watchOnce(label, name, seen, judge) {
     const shown = shownAt(name);
     const t0 = Date.now();
     const until = Math.min(t0 + 30_000, Math.max(t0 + 2_000, shown + HOLD_MS, t0 + WATCH_MS));
     const since = () => (shown ? `shown+${Date.now() - shown}ms` : `+${Date.now() - t0}ms`);
     const out = [];
+    const judged = [];
     let last = '';
     let frames = 0;
     let bad = 0;
     let worst = null;
+    let maxToasts = 0;
     do {
         const img = grab(seen.at[0], seen.at[1], seen.size[0], seen.size[1]);
         const e = img ? judge(img) : null;
+        const toasts = notifierNow()?.toasts ?? null;
+        if (toasts > maxToasts) maxToasts = toasts;
         frames++;
-        const said = e ? `${e.off}/${e.n} off` : 'no frame';
+        judged.push(e ? { off: e.off, n: e.n, toasts } : null);
+        const said = `${e ? `${e.off}/${e.n} off` : 'no frame'}${toasts ? `, ${toasts} toast(s) up` : ''}`;
         if (!e || e.off > e.n * 0.03) bad++;
         if (img && e && (!worst || e.off > worst.e.off)) worst = { img, e, at: since() };
         if (said !== last) out.push(`${since()} ${said}`);
@@ -435,15 +418,8 @@ function watchWindow(label, name, seen, judge) {
     } while (Date.now() < until);
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
     console.log(`  ${label}: ${name} watched ${secs} s, ${frames} frames (window ${seen.at} ${seen.size}), each change: ${out.join('; ')}${shown ? '' : ' (the launcher\'s log gave no time it was shown)'}`);
-    const tag = `${label.replace(/\s+/g, '-')}-${name.replace(/^the /, '').replace(/\s+/g, '-')}`;
-    if (worst && worst.e.off > 0) { try { writeFileSync(join(run.out, `${tag}-worst-${OS}.png`), pngOf(worst.img)); } catch { /* the check still says it */ } }
-    // The positive control (GENIE_ROW_WATCH_MS: the row, its launcher given GENIE_LAUNCHER_TICK_PROBE): the model changed,
-    // and was drawn, at least 3 times while it was watched; else "whole on every frame" proves nothing.
-    if (WATCH_MS > 0) {
-        const ticks = ticksBetween(name, t0, Date.now());
-        check(ticks.length >= 3, `${label}: ${name}'s model changed while it was watched (${ticks.length} ticks)`, ticks.length ? ticks.join(', ') : 'no tick-probe line in the launcher\'s log: was it started with GENIE_LAUNCHER_TICK_PROBE=1?');
-    }
-    check(frames > 1 && bad === 0, `${label}: ${name} stayed whole on every frame (${frames} frames over ${secs} s)`, bad ? `${bad} frame(s) over 3%; the worst ${worst?.e.off} of ${worst?.e.n} at ${worst?.at}, e.g. ${worst?.e.first} (${tag}-worst-${OS}.png)` : `the worst ${worst?.e.off ?? 0} of ${worst?.e.n ?? 0}`);
+    const n = judged.find(Boolean)?.n ?? 0;
+    return { t0, frames, secs, bad, worst, maxToasts, cause: badFramesCause(judged, n * 0.03) };
 }
 /** The launch pad's pixels (Linux), as the panel's: watched and judged on every frame, its last frame kept. */
 function padOnScreen(label) {
