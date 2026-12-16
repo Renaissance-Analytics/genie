@@ -2,7 +2,7 @@
   "$id": "https://raw.githubusercontent.com/Renaissance-Analytics/tynn.ai/main/contracts/workspace-ux/0.15.0/workspace-ux.json",
   "contract": "workspace-ux",
   "version": "0.15.0",
-  "about": "The workspace UX tynn.ai and Genie both offer, surface by surface: what a person can DO there, what STATES they see, and the API each action uses. tynn.ai, Genie and genie-cloud each declare against it, and each repo's checks fail when its code and this file disagree. Canonical in Renaissance-Analytics/tynn.ai at contracts/workspace-ux/0.15.0/workspace-ux.json, published on main and never rewritten (genie#1295). Genie and genie-cloud carry a byte-identical copy beside a pin that records the version and sha256 of these bytes. Version 0.15.0 is the pull board (the PM cutover's web UI, Tynn #1054): the board is one per repository, by Slice state, with WIP counters and Pull next; a card moves only by a verb, and the action ids are the verbs (slice.run, release.activate, task.submit) on paths named for the model (/slices/…, /releases/…). The old board's page, levels, drag and status transitions are gone, and so are the two old surfaces beside it; issues are triaged with a link back instead of copied; the rule settings left the Details page for the Rules page. 0.14.0 was the rename and nothing else.",
+  "about": "The workspace UX tynn.ai and Genie both offer, surface by surface: what a person can DO there, what STATES they see, and the API each action uses. tynn.ai, Genie and genie-cloud each declare against it, and each repo's checks fail when its code and this file disagree. Canonical in Renaissance-Analytics/tynn.ai at contracts/workspace-ux/0.15.0/workspace-ux.json, published on main and never rewritten (genie#1295). Genie and genie-cloud carry a byte-identical copy beside a pin that records the version and sha256 of these bytes. Version 0.15.0 is the pull board (the PM cutover's web UI, Tynn #1054): the board is one per repository, by Slice state, with WIP counters and Pull next; a card moves only by a verb, and the action ids are the verbs (slice.run, release.activate, task.submit) on paths named for the model (/slices/…, /releases/…). The old board's page, levels, drag and status transitions are gone, and so are the two old surfaces beside it; issues are triaged with a link back instead of copied; the rule settings left the Details page for the Rules page. 0.14.0 was the rename and nothing else. It also names the Spike page (Tynn #936): Spike groups and their measured results, read and decided through the PM routes; a memo is signed on tynn.ai only.",
   "placeholders": {
     "{P}": "the web project prefix: /u/{user}/{project} or /o/{organization}/{project}",
     "{projectId}": "the Tynn project's id (the workspace's project.json tynn.projectId)"
@@ -1826,6 +1826,230 @@
             "method": "DELETE",
             "path": "/repositories/{repositoryId}"
           }
+        }
+      ]
+    },
+    {
+      "id": "spikes",
+      "title": "Spikes",
+      "tynn": {
+        "page": "v2/Project/Spikes",
+        "route": "spikes",
+        "pageAccess": "work"
+      },
+      "data": {
+        "api": {
+          "method": "GET",
+          "path": "/spike-groups"
+        },
+        "about": "tynn.ai's Spike page (Tynn #936): Spike groups, each one question with its success boundary, baseline and time-box, its Spikes side by side with their measured results, and the decision memo. The reads and decide are on the PM routes both token families share; the page gate is work. A person sees only the Spikes their lens shows; hidden_spikes counts the rest.",
+        "list": {
+          "method": "GET",
+          "path": "/spike-groups",
+          "query": [
+            "state"
+          ],
+          "answer": [
+            "data"
+          ]
+        },
+        "detail": {
+          "method": "GET",
+          "path": "/spike-groups/{groupId}",
+          "groupId": "a Spike group's id or its number",
+          "answer": [
+            "spike_group"
+          ]
+        },
+        "groupStates": [
+          "open",
+          "deciding",
+          "decided",
+          "cancelled"
+        ],
+        "fields": {
+          "group": [
+            "id",
+            "number",
+            "question",
+            "state",
+            "timebox_ends_at",
+            "overdue",
+            "spike_count",
+            "hidden_spikes",
+            "awaiting_review",
+            "updated_at"
+          ],
+          "detail": [
+            "id",
+            "number",
+            "question",
+            "success_boundary",
+            "baseline",
+            "representative_data",
+            "timebox_ends_at",
+            "overdue",
+            "state",
+            "revision",
+            "repository",
+            "created_at",
+            "spikes",
+            "hidden_spikes",
+            "winner_slice_id",
+            "follow_on",
+            "memo",
+            "memo_history",
+            "signoff"
+          ],
+          "spike": [
+            "id",
+            "number",
+            "slug",
+            "title",
+            "state",
+            "state_label",
+            "overdue",
+            "winner",
+            "results"
+          ],
+          "result": [
+            "id",
+            "note",
+            "url",
+            "at"
+          ],
+          "signoff": [
+            "rule",
+            "label",
+            "owner_may_sign"
+          ]
+        },
+        "order": "newest group first; a group's Spikes by number"
+      },
+      "states": [
+        {
+          "id": "loading",
+          "what": "Spike groups are being read"
+        },
+        {
+          "id": "groups",
+          "what": "the project's Spike groups, newest first: number, question, state, the time-box, how many Spikes and how many await review"
+        },
+        {
+          "id": "group",
+          "what": "one group: the question, success boundary, baseline and time-box, its Spikes side by side, each with its state and measured results"
+        },
+        {
+          "id": "overdue",
+          "what": "a group or a running Spike whose time-box has passed is marked overdue"
+        },
+        {
+          "id": "hidden-spikes",
+          "what": "a group with Spikes this person cannot see says how many, and cannot be decided by them"
+        },
+        {
+          "id": "decide",
+          "what": "an open group whose Spikes all await review (or were cancelled) offers decide: the decision, the winner or none, the measured results per Spike, and the follow-on Slice or why there is none"
+        },
+        {
+          "id": "decide-blocked",
+          "what": "an open group with a Spike still running or ready says which, and offers no decide"
+        },
+        {
+          "id": "deciding",
+          "what": "a decided memo waits for the signer spike.memo_signoff names (signoff.label); the person signs it on tynn.ai's Spike page"
+        },
+        {
+          "id": "decided",
+          "what": "a decided group shows its winner, its signed memo and its follow-on Slice"
+        },
+        {
+          "id": "refused",
+          "what": "a refused decide shows the reason Tynn gave (code, message, rule, missing), with the fix it names"
+        },
+        {
+          "id": "empty",
+          "what": "no Spike groups yet, and where they come from (an issue spiked in triage, or an agent opening one)"
+        },
+        {
+          "id": "not-linked",
+          "what": "the workspace has no Tynn project"
+        },
+        {
+          "id": "signed-out",
+          "what": "Genie is not paired with Tynn, or the pairing lacks the board scope"
+        }
+      ],
+      "actions": [
+        {
+          "id": "spike_group.list",
+          "web": "GET spikes",
+          "api": {
+            "method": "GET",
+            "path": "/spike-groups"
+          }
+        },
+        {
+          "id": "spike_group.detail",
+          "api": {
+            "method": "GET",
+            "path": "/spike-groups/{groupId}"
+          }
+        },
+        {
+          "id": "spike_group.decide",
+          "web": "POST spikes.decide",
+          "api": {
+            "method": "POST",
+            "path": "/spike-groups/{groupId}/decide"
+          },
+          "body": [
+            "winner",
+            "decision",
+            "measured_results",
+            "follow_on",
+            "no_follow_on_reason",
+            "changed_evidence",
+            "tradeoffs",
+            "affected_tasks",
+            "forecast_change",
+            "owner",
+            "deadline",
+            "authorized_audience",
+            "review_date",
+            "failure_examples",
+            "assumptions",
+            "expected_revision"
+          ],
+          "fields": {
+            "winner": "a Spike's number or id, or \"none\"",
+            "measured_results": [
+              "slice",
+              "metric",
+              "value",
+              "conditions"
+            ],
+            "follow_on": [
+              "title",
+              "description",
+              "release_id"
+            ]
+          },
+          "answer": [
+            "spike_group",
+            "state",
+            "revision",
+            "timebox_ends_at",
+            "memo",
+            "signoff"
+          ],
+          "rule": "a person who may move every Spike in the group and sees them all; every Spike awaiting review or cancelled; the follow-on Slice or why there is none. A person's decide through Genie is a draft memo for the signer spike.memo_signoff names (answer state deciding, signoff.status pending); refused as 422 with code, message, rule, missing and fix"
+        },
+        {
+          "id": "spike_group.sign",
+          "web": "POST spikes.sign",
+          "api": null,
+          "rule": "only the signer spike.memo_signoff names (the project owner unless spike.owner_may_sign is off), as a person on tynn.ai's Spike page: there is no API"
         }
       ]
     }
