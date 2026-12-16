@@ -42,7 +42,7 @@ ROWS=(
     deps electron-binary
     typecheck unit build bundles sounds
     seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices chat-long-lines ftq-survives-restart
-    trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize site-panel site-panel-locked browser-process spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain
+    trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize question-visuals site-panel site-panel-locked browser-process spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain
     flows zip64 host-plain-node mailpit launcher-unit
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
@@ -557,6 +557,8 @@ row_sound-picker() { need_build && need_display && on_display timeout 240 node s
 row_sound-cues() { need_build && need_display && on_display timeout 240 node scripts/sound-cues-cdp.mjs; }
 # The whole question window maximized and restored, screenshots of both (Tynn #1019).
 row_question-maximize() { need_build && need_display && on_display timeout 240 node scripts/question-maximize-cdp.mjs; }
+# A question's visuals are DRAWN: screenshot PNGs over the door's frame, an HTML mockup, option visuals (Tynn #1071).
+row_question-visuals() { need_build && need_display && on_display timeout 420 node scripts/question-visuals-cdp.mjs; }
 # Esc unsends a message still in the send buffer, files and all, in the real chat with a real key press (Tynn #1029).
 row_esc-unsend() { need_build && need_display && on_display timeout 240 node scripts/esc-unsend-cdp.mjs; }
 # Tynn #1084: after a switch the new account's usage is read at once; agents say which account they are really on.
@@ -847,6 +849,7 @@ ceiling() {
         chat-long-lines) echo 480 ;;
         claude-accounts) echo 300 ;;
         sound-picker|sound-cues|question-maximize) echo 300 ;;
+        question-visuals) echo 480 ;;
         esc-unsend) echo 300 ;;
         usage-on-switch) echo 540 ;;
         limit-hold) echo 540 ;;
@@ -1060,7 +1063,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize question-visuals site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"
