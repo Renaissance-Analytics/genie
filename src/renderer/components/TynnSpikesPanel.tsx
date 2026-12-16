@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Badge, Button, Icon } from '@particle-academy/react-fancy';
-import type { BoardRefusal } from '../../core/tynn-board.js';
+import type { BoardRefusal, SliceRefusalDetail } from '../../core/tynn-board.js';
 import type { TynnPageState } from '../../core/tynn-pages.js';
 import { canDecide, decideBlockers, type Spike, type SpikeGroupDetail, type SpikeGroupRow, type SpikesView } from '../../core/tynn-spikes.js';
 import { inputClass, SendButton, WordButton } from './TynnBoardForms.js';
@@ -70,17 +70,17 @@ function SpikeCard({ s }: { s: Spike }) {
 
 /** "Open in Tynn to sign": the signer signs on tynn.ai's Spike page; nothing when Tynn sends no page. */
 function SignLink({ url }: { url: string | null }) {
-    return url ? <Button data-spike-sign-link="" variant="outline" size="sm" href={url} target="_blank" rel="noreferrer" icon="external-link">Open in Tynn to sign</Button> : null;
+    return url ? <Button data-spike-sign-link="" variant="default" size="sm" href={url} target="_blank" rel="noreferrer" icon="external-link">Open in Tynn to sign</Button> : null;
 }
 
 function Refused({ refusal }: { refusal: BoardRefusal }) {
-    const detail = refusal.state === 'mismatch' ? {} : refusal;
+    const detail: SliceRefusalDetail = refusal.state === 'mismatch' ? {} : refusal;
     return (
         <div data-spike-decide-refused="" role="alert" className="flex flex-col gap-1 rounded bg-[var(--warning)]/10 px-2 py-1.5 text-[12px] text-[var(--warning)]">
             <span>{refusal.reason}</span>
-            {'rule' in detail && detail.rule ? <span data-spike-decide-refused-rule="" className="text-[11px]">{`Rule: ${detail.rule.scope} · ${detail.rule.key}`}</span> : null}
-            {'missing' in detail && detail.missing && detail.missing.length > 0 ? <span className="text-[11px]">{`Missing: ${detail.missing.join(', ')}`}</span> : null}
-            {'fix' in detail && detail.fix ? <span className="text-[11px]">{`Who can fix it: ${detail.fix.who}`}</span> : null}
+            {detail.rule ? <span data-spike-decide-refused-rule="" className="text-[11px]">{`Rule: ${detail.rule.scope} · ${detail.rule.key}`}</span> : null}
+            {detail.missing && detail.missing.length > 0 ? <span className="text-[11px]">{`Missing: ${detail.missing.join(', ')}`}</span> : null}
+            {detail.fix ? <span className="text-[11px]">{`Who can fix it: ${detail.fix.who}`}</span> : null}
         </div>
     );
 }

@@ -86,7 +86,7 @@ function Decision({ d }: { d: ReleaseDecisionView }) {
                         ?? (d.signed ? `Signed by ${d.signedBy ?? 'the release signer'}${d.signedAt ? ` · ${d.signedAt.slice(0, 10)}` : ''}` : 'Not signed yet.')}
                 </p>
                 {d.signUrl && !(d.signed && d.valid) ? (
-                    <Button data-decision-sign-link="" variant="outline" size="sm" href={d.signUrl} target="_blank" rel="noreferrer" icon="external-link">Open in Tynn to sign</Button>
+                    <Button data-decision-sign-link="" variant="default" size="sm" href={d.signUrl} target="_blank" rel="noreferrer" icon="external-link">Open in Tynn to sign</Button>
                 ) : null}
             </div>
         </div>
