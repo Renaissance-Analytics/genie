@@ -13,7 +13,7 @@ import { isNoticeToast } from '../src/core/genie-notices.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import { issueWatchSecurityAlerts, parseIssueWatchEntry, type IssueWatchSummary, type IwEvent } from '../src/core/issue-watch.js';
 import { issueWatchSoundSignal, readIssueWatchSignal } from '../src/core/issue-watch-signal.js';
-import { SECURITY_DECK_PREFIX, SecurityNoticeBook, securityAlertOf, handledLine } from '../src/core/security-notices.js';
+import { githubAlertPath, handledLine, readGithubAlertState, SECURITY_DECK_PREFIX, SecurityNoticeBook, securityAlertOf } from '../src/core/security-notices.js';
 import { addCue, cueOfAction, NO_CUES, type SoundCue } from '../src/core/sound-cues.js';
 import { answerDeck } from '../src/main/deck-answer.js';
 import { AttentionStore } from '../src/main/attention-store.js';
@@ -28,7 +28,9 @@ import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
  * Dashboard cleared it and showed nothing — he had no idea what the alert was or how to act). Clicking a chip opens what
  * it is about (title, repo, severity, the link, who handled it if an agent did); only its × clears it. A new security
  * alert is ACTION NEEDED (Tynn #1068's class: a persistent toast with its own buttons, counted where the person looks)
- * unless an agent already handled it, and then it says so: "tynn dismissed: test-only false positive".
+ * until GITHUB says it is closed (fixed or dismissed), read back from GitHub itself. An agent's word is not enough (the
+ * coordinator, 2026-12-16: a real alert is the owner's top priority, and an agent marking it "handled" must never hide
+ * it): while it is open on GitHub it still asks, and says "tynn says: … (still open on GitHub)".
  */
 const raw = (n: number, extra: Record<string, unknown> = {}) => ({ kind: 'code-scanning', key: `acme/app:code-scanning:${n}`, number: n, title: `Uncontrolled data used in path expression ${n}`, url: `https://github.com/acme/app/security/code-scanning/${n}`, updatedAt: 't', owner: 'acme', repo: 'app', severity: 'high', ...extra });
 const ENTRY = parseIssueWatchEntry({ projectId: 'proj_1', items: [raw(7), raw(8, { severity: 'medium' }), { ...raw(9), kind: 'issue', key: 'acme/app:issue:9' }], feedbackItems: [] })!;
@@ -39,11 +41,11 @@ describe('the alerts a batch raised', () => {
     it('are the NEW security items only, with what the person needs to act on them', () => {
         const events: IwEvent[] = [{ kind: 'security.new', item: SEC7 }, { kind: 'issue.new', item: ISSUE9 }, { kind: 'security.updated', item: SEC8 }, { kind: 'security.new', item: SEC8 }];
         expect(issueWatchSecurityAlerts(events).map((i) => i.key)).toEqual([SEC7.key, SEC8.key]);
-        expect(securityAlertOf(SEC7, NOW)).toEqual({ key: SEC7.key, ref: 'acme/app#7', title: SEC7.title, repo: 'acme/app', severity: 'high', url: SEC7.url, at: NOW, handled: null });
+        expect(securityAlertOf(SEC7, NOW)).toEqual({ key: SEC7.key, kind: 'code-scanning', number: 7, ref: 'acme/app#7', title: SEC7.title, repo: 'acme/app', severity: 'high', url: SEC7.url, at: NOW, handled: null, github: null });
     });
 });
 
-describe('a security alert is ACTION NEEDED until an agent handled it', () => {
+describe('a security alert is ACTION NEEDED until GitHub says it is closed', () => {
     it('ACTION: a persistent toast of Genie\'s with Open on GitHub and Dismiss, counted in Needs you', () => {
         const book = new SecurityNoticeBook();
         expect(book.add([securityAlertOf(SEC7, NOW)])).toBe(true);
@@ -67,7 +69,7 @@ describe('a security alert is ACTION NEEDED until an agent handled it', () => {
         expect(book.items()).toHaveLength(1);
     });
 
-    it('HANDLED by an agent: INFO, not counted, and it says who did what — "tynn dismissed: test-only false positive"', () => {
+    it('AN AGENT\'S WORD IS NOT ENOUGH: open on GitHub + a handled mark still ASKS, and says "tynn says: … (still open on GitHub)"', () => {
         const book = new SecurityNoticeBook();
         const changed = vi.fn();
         book.onChange(changed);
@@ -75,12 +77,77 @@ describe('a security alert is ACTION NEEDED until an agent handled it', () => {
         expect(book.handled('acme/app#7', { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: NOW + 5 })).toBe(true);
         expect(book.handled('acme/app#99', { by: 'tynn', verb: 'dismissed', note: 'x', at: NOW })).toBe(false);
         expect(changed).toHaveBeenCalledTimes(2);
+        // GitHub read it back as OPEN: still ACTION, still counted, the agent's word beside it.
+        expect(book.githubSays(`${SECURITY_DECK_PREFIX}${SEC7.key}`, { state: 'open', reason: null })).toBe(true);
         const seven = book.items().find((i) => i.id.endsWith(SEC7.key))!;
-        expect(noticeClass(seven)).toBe('info');
-        expect(seven.handled).toBe('tynn dismissed: test-only false positive');
-        expect(seven.why).toContain('tynn dismissed: test-only false positive');
-        expect(needsYouCount(book.items())).toBe(1);
+        expect(noticeClass(seven)).toBe('action');
+        expect(seven.handled).toBe('tynn says: test-only false positive (still open on GitHub)');
+        expect(seven.closedOnGitHub).toBeUndefined();
+        expect(seven.why).toContain('tynn says: test-only false positive (still open on GitHub)');
+        expect(needsYouCount(book.items())).toBe(2);
+        // Not read back yet: the same — an agent's mark alone never turns it INFO.
+        const fresh = new SecurityNoticeBook();
+        fresh.add([securityAlertOf(SEC7, NOW)]);
+        fresh.handled('acme/app#7', { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: NOW });
+        expect(noticeClass(fresh.items()[0]!)).toBe('action');
+        expect(needsYouCount(fresh.items())).toBe(1);
         expect(handledLine({ by: 'atlas', verb: 'fixed', note: '' })).toBe('atlas fixed it');
+    });
+
+    it('CLOSED ON GITHUB (fixed or dismissed there): INFO, not counted, the agent\'s note beside it', () => {
+        const book = new SecurityNoticeBook();
+        book.add([securityAlertOf(SEC7, NOW), securityAlertOf(SEC8, NOW)]);
+        book.handled('acme/app#7', { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: NOW });
+        expect(book.githubSays(`${SECURITY_DECK_PREFIX}${SEC7.key}`, { state: 'closed', reason: 'dismissed' })).toBe(true);
+        expect(book.githubSays(`${SECURITY_DECK_PREFIX}${SEC8.key}`, { state: 'closed', reason: 'fixed' })).toBe(true);
+        const [seven, eight] = [SEC7, SEC8].map((a) => book.items().find((i) => i.id.endsWith(a.key))!);
+        expect(noticeClass(seven!)).toBe('info');
+        expect(seven!.closedOnGitHub).toBe(true);
+        expect(seven!.handled).toBe('Closed on GitHub (dismissed) · tynn: test-only false positive');
+        expect(eight!.handled).toBe('Closed on GitHub (fixed)');
+        expect(needsYouCount(book.items())).toBe(0);
+        // Reopened on GitHub: it asks again.
+        book.githubSays(`${SECURITY_DECK_PREFIX}${SEC8.key}`, { state: 'open', reason: null });
+        expect(needsYouCount(book.items())).toBe(1);
+    });
+
+    it('GitHub\'s own alert, re-read: the path per kind, its state read strictly, a failed read changes nothing', async () => {
+        const dep = securityAlertOf({ ...SEC7, kind: 'dependabot', key: 'acme/app:dependabot:3', number: 3 }, NOW);
+        const sec = securityAlertOf({ ...SEC7, kind: 'secret-scanning', key: 'acme/app:secret-scanning:4', number: 4 }, NOW);
+        expect(githubAlertPath(securityAlertOf(SEC7, NOW))).toBe('/repos/acme/app/code-scanning/alerts/7');
+        expect(githubAlertPath(dep)).toBe('/repos/acme/app/dependabot/alerts/3');
+        expect(githubAlertPath(sec)).toBe('/repos/acme/app/secret-scanning/alerts/4');
+        expect(githubAlertPath({ ...dep, repo: 'acme/../x' })).toBeNull();
+        expect(githubAlertPath({ ...dep, number: null })).toBeNull();
+        expect(readGithubAlertState('code-scanning', { state: 'dismissed', dismissed_reason: 'false positive' })).toEqual({ state: 'closed', reason: 'dismissed: false positive' });
+        expect(readGithubAlertState('code-scanning', { state: 'fixed' })).toEqual({ state: 'closed', reason: 'fixed' });
+        expect(readGithubAlertState('dependabot', { state: 'auto_dismissed' })).toEqual({ state: 'closed', reason: 'auto-dismissed' });
+        expect(readGithubAlertState('secret-scanning', { state: 'resolved', resolution: 'revoked' })).toEqual({ state: 'closed', reason: 'resolved: revoked' });
+        expect(readGithubAlertState('dependabot', { state: 'open' })).toEqual({ state: 'open', reason: null });
+        expect(readGithubAlertState('dependabot', { nope: 1 })).toBeNull();
+        expect(readGithubAlertState('dependabot', null)).toBeNull();
+
+        const book = new SecurityNoticeBook();
+        book.add([securityAlertOf(SEC7, NOW), dep, sec]);
+        book.handled('acme/app#7', { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: NOW });
+        const asked: string[] = [];
+        const read = async (path: string): Promise<unknown> => {
+            asked.push(path);
+            if (path.includes('code-scanning')) return { state: 'open' };
+            if (path.includes('dependabot')) return { state: 'fixed' };
+            throw new Error('403: Resource not accessible by integration');
+        };
+        await book.recheck(read);
+        expect(asked.sort()).toEqual(['/repos/acme/app/code-scanning/alerts/7', '/repos/acme/app/dependabot/alerts/3', '/repos/acme/app/secret-scanning/alerts/4']);
+        const byKey = (k: string) => book.items().find((i) => i.id === `${SECURITY_DECK_PREFIX}${k}`)!;
+        expect(noticeClass(byKey(SEC7.key))).toBe('action');
+        expect(noticeClass(byKey('acme/app:dependabot:3'))).toBe('info');
+        // GitHub could not be read (no permission, signed out): it keeps asking — never closed on a guess.
+        expect(noticeClass(byKey('acme/app:secret-scanning:4'))).toBe('action');
+        // A closed one is not read again.
+        asked.length = 0;
+        await book.recheck(read);
+        expect(asked).not.toContain('/repos/acme/app/dependabot/alerts/3');
     });
 
     it('Open on GitHub opens the alert\'s own page; Dismiss puts it away', async () => {
@@ -112,9 +179,10 @@ describe('kept across a restart (IssueWatch says an alert once)', () => {
         const book = new SecurityNoticeBook({ load: () => disk, save: (f) => { disk = JSON.parse(JSON.stringify(f)); } });
         book.add([securityAlertOf(SEC7, NOW), securityAlertOf(SEC8, NOW)]);
         book.handled('acme/app#7', { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: NOW });
+        book.githubSays(`${SECURITY_DECK_PREFIX}${SEC7.key}`, { state: 'closed', reason: 'dismissed' });
         book.dismiss(`${SECURITY_DECK_PREFIX}${SEC8.key}`);
         const again = new SecurityNoticeBook({ load: () => disk, save: () => {} });
-        expect(again.items().map((i) => [i.id, i.handled ?? null])).toEqual([[`${SECURITY_DECK_PREFIX}${SEC7.key}`, 'tynn dismissed: test-only false positive']]);
+        expect(again.items().map((i) => [i.id, i.handled ?? null])).toEqual([[`${SECURITY_DECK_PREFIX}${SEC7.key}`, 'Closed on GitHub (dismissed) · tynn: test-only false positive']]);
         // The dismissed one is not raised again when IssueWatch says it again.
         expect(again.add([securityAlertOf(SEC8, NOW + 9)])).toBe(false);
         // A kept alert whose link is not GitHub's page is dropped, never drawn.
@@ -136,14 +204,26 @@ describe('the notice, as the person sees it: a toast (Tynn #1068)', () => {
         expect(toast).toMatch(/data-approval-option="dismiss"/);
     });
 
-    it('HANDLED: its toast is INFO and says who did what', () => {
+    it('OPEN ON GITHUB, an agent says it handled it: the toast STILL asks (Needs you), with the agent\'s word', () => {
         const book = new SecurityNoticeBook();
         book.add([securityAlertOf(SEC7, NOW)]);
         book.handled('acme/app#7', { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: NOW });
+        book.githubSays(`${SECURITY_DECK_PREFIX}${SEC7.key}`, { state: 'open', reason: null });
+        const html = drawNoticeToasts(book.items(), NOW);
+        expect(html).toMatch(/data-notice-class="action"/);
+        expect(html).toContain('data-notice-needs');
+        expect(html).toContain('tynn says: test-only false positive (still open on GitHub)');
+    });
+
+    it('CLOSED ON GITHUB: its toast is INFO and says so, with the agent\'s note', () => {
+        const book = new SecurityNoticeBook();
+        book.add([securityAlertOf(SEC7, NOW)]);
+        book.handled('acme/app#7', { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: NOW });
+        book.githubSays(`${SECURITY_DECK_PREFIX}${SEC7.key}`, { state: 'closed', reason: 'dismissed' });
         const html = drawNoticeToasts(book.items(), NOW);
         expect(html).toMatch(/data-notice-class="info"/);
         expect(html).not.toContain('data-notice-needs');
-        expect(html).toContain('tynn dismissed: test-only false positive');
+        expect(html).toContain('Closed on GitHub (dismissed) · tynn: test-only false positive');
     });
 });
 
@@ -207,10 +287,15 @@ describe('clicking a chip opens what it is about; only its × clears it (the own
     });
 
     it('handled by an agent: the chip says so, and the detail says who and why', () => {
-        draw({ handledOf: (deckId: string) => (deckId === ABOUT.deckId ? 'tynn dismissed: test-only false positive' : null) });
-        expect(host.querySelector('[data-cue-handled-chip]')?.textContent).toContain('tynn dismissed: test-only false positive');
+        // Still open on GitHub: the chip says what the agent said, and that it is still open (marked so, not as done).
+        draw({ handledOf: (deckId: string) => (deckId === ABOUT.deckId ? { line: 'tynn says: test-only false positive (still open on GitHub)', closed: false } : null) });
+        expect(host.querySelector('[data-cue-handled-chip]')?.textContent).toContain('tynn says: test-only false positive (still open on GitHub)');
+        expect(host.querySelector('[data-cue-handled-chip]')?.getAttribute('data-cue-closed')).toBe('false');
         click(host.querySelector('[data-cue-open="cue-sec"]'));
-        expect(host.querySelector('[data-cue-detail="cue-sec"] [data-cue-handled]')?.textContent).toContain('tynn dismissed: test-only false positive');
+        expect(host.querySelector('[data-cue-detail="cue-sec"] [data-cue-handled]')?.textContent).toContain('(still open on GitHub)');
+        // Closed on GitHub: said as closed.
+        draw({ handledOf: () => ({ line: 'Closed on GitHub (dismissed) · tynn: test-only false positive', closed: true }) });
+        expect(host.querySelector('[data-cue-handled-chip]')?.getAttribute('data-cue-closed')).toBe('true');
     });
 
     it('a chip with nowhere to go (no agent, no workspace, no alert) opens its detail too, never a silent clear', () => {
@@ -252,6 +337,9 @@ describe('an agent says it handled an alert (checkIssues action: handled)', () =
         const call = async (args: JsonObject) => JSON.parse((await t.find((x) => x.definition.name === 'checkIssues')!.handler(args, { server: 'genie', tool: 'checkIssues', headers: {} })).text) as Record<string, unknown>;
         const ok = await call({ terminalId: 't-tynn', action: 'handled', ref: 'acme/app#7', outcome: 'dismissed', note: 'test-only false positive' });
         expect(ok.ok).toBe(true);
+        // The agent is told its word does not close it: GitHub does.
+        expect(String(ok.said)).toMatch(/still open on GitHub/);
+        expect(String(ok.note)).toMatch(/until GitHub says the alert is closed/);
         expect(marks).toEqual([{ workspaceId: 'tynn', ref: 'acme/app#7', by: 'tynn', verb: 'dismissed', note: 'test-only false positive' }]);
         const unknown = await call({ terminalId: 't-tynn', action: 'handled', ref: 'acme/app#99', outcome: 'fixed', note: '' });
         expect(unknown.ok).toBe(false);
