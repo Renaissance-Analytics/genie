@@ -1,6 +1,9 @@
 import { createContext, useContext } from 'react';
 import { NO_CUES, type CueNames, type SoundCue, type SoundCues } from '../core/sound-cues.js';
 
+/** A security alert's handled line, and whether GitHub itself says it is closed. */
+export interface CueHandled { readonly line: string; readonly closed: boolean }
+
 /**
  * WHAT SOUNDED, FOR EVERY SURFACE THAT SHOWS IT (Tynn #1057): the sidebar's rows, the Dashboard's activity and each
  * workspace dashboard's read the one list App keeps (core/sound-cues.ts), through this context, so no surface is handed
@@ -20,7 +23,8 @@ export interface SoundCuesView {
     /** Open a link a chip's detail shows (a security alert's GitHub page) in the person's browser. */
     readonly onOpenLink?: ((url: string) => void) | undefined;
     /** Who handled the thing a chip is about, by its notice's id ("tynn dismissed: test-only false positive"); `null` = nobody. */
-    readonly handledOf?: ((deckId: string) => string | null) | undefined;
+    /** What the alert's notice says about it: the agent's word and GitHub's. `closed` only when GitHub says so (Tynn #1118). */
+    readonly handledOf?: ((deckId: string) => CueHandled | null) | undefined;
     /** Mark a chip's cues seen, where it is shown (the Deck's rule: cleared without navigating). */
     readonly onSee?: ((ids: readonly string[]) => void) | undefined;
     /** Mark every cue seen. */

@@ -107,8 +107,13 @@ export interface DeckItem {
     notice?: NoticeClass | undefined;
     /** The page it is about, opened by its Open option (a security alert's GitHub page, Tynn #1118). Absent = none. */
     link?: string | undefined;
-    /** Who handled it already, in words ("tynn dismissed: test-only false positive", Tynn #1118). Absent = nobody has. */
+    /**
+     * What is said of it beside it (Tynn #1118): GitHub's word, then an agent's ("Closed on GitHub (dismissed) · tynn:
+     * test-only false positive", or "tynn says: … (still open on GitHub)"). Absent = nothing said.
+     */
     handled?: string | undefined;
+    /** GitHub said it is closed (fixed or dismissed there): what `handled` says is settled (Tynn #1118). */
+    closedOnGitHub?: boolean | undefined;
 }
 
 export type NoticeClass = 'info' | 'action';

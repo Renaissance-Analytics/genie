@@ -1231,7 +1231,7 @@ function DesktopApp({ bridge }: AppProps) {
      */
     const [soundCues, setSoundCues] = useState<SoundCues>(NO_CUES);
     /** Who handled a security alert, by its notice's id, as this window saw it (Tynn #1118): kept after the notice is put away. */
-    const handledSeen = useRef(new Map<string, string>());
+    const handledSeen = useRef(new Map<string, { line: string; closed: boolean }>());
     const keepCue = useCallback((cue: NewCue) => setSoundCues((s) => addCue(s, cue)), []);
     // Going to it sees it: a workspace's page what happened there, an agent's page that agent's (the pulse's rule).
     useEffect(() => { setSoundCues((s) => seeRoute(s, route)); }, [route]);
@@ -2279,7 +2279,7 @@ function DesktopApp({ bridge }: AppProps) {
      * would: an agent's opens its chat beside the page (the Dashboard row's click), a workspace's opens the workspace; either
      * sees it. One of the whole machine has nowhere to go, and is seen where it is.
      */
-    for (const i of snapshot.deckItems ?? []) if (i.handled) handledSeen.current.set(i.id, i.handled);
+    for (const i of snapshot.deckItems ?? []) if (i.handled) handledSeen.current.set(i.id, { line: i.handled, closed: i.closedOnGitHub === true });
     const soundCuesView: SoundCuesView = {
         cues: soundCues,
         osAgentId: snapshot.osAgent?.id ?? null,
@@ -2298,7 +2298,7 @@ function DesktopApp({ bridge }: AppProps) {
         onOpenLink: (url: string) => { if (isAlertUrl(url) && typeof window !== 'undefined') window.open(url, '_blank', 'noopener'); },
         // Who handled it, as its notice says (core/security-notices.ts): an agent's `checkIssues` handled. Remembered by the
         // window once seen, so the chip still says it after the INFO notice timed out and was put away (Tynn #1068).
-        handledOf: (deckId: string) => (snapshot.deckItems ?? []).find((i) => i.id === deckId)?.handled ?? handledSeen.current.get(deckId) ?? null,
+        handledOf: (deckId: string) => { const item = (snapshot.deckItems ?? []).find((i) => i.id === deckId); return item?.handled ? { line: item.handled, closed: item.closedOnGitHub === true } : handledSeen.current.get(deckId) ?? null; },
         onSee: (ids: readonly string[]) => setSoundCues((s) => seeCues(s, ids)),
         onSeeAll: () => setSoundCues((s) => seeAll(s)),
     };
