@@ -94,6 +94,22 @@ export const GENIE_NODE_KINDS: readonly NodeKindDefinition[] = [
             { type: 'number', key: 'minSizeBytes', label: 'Minimum size (bytes)', min: 0, description: 'Inclusive; empty = any size.' },
         ],
     },
+    // Tynn #1111 — OUTSIDE COMMUNICATIONS: an agent on another of your workstations writes to an agent here (core/outside-comms.ts
+    // OutsideMailProps): {{in.from}} (name@workspace@station), {{in.to}}, {{in.text}}, {{in.station}}, {{in.sentAt}}.
+    {
+        name: 'genie/outside_mail',
+        category: 'trigger',
+        label: 'An agent on another workstation writes',
+        description: 'Starts the flow when an agent on another of your workstations sends mail to an agent in this workspace.',
+        icon: '📡',
+        inputs: [],
+        outputs: [{ id: 'out', label: 'message' }],
+        configSchema: [
+            { type: 'text', key: 'workspace', label: 'Workspace', required: true },
+            { type: 'text', key: 'agent', label: 'To agent', description: 'Its name here; empty = any agent in the workspace.' },
+            { type: 'text', key: 'from', label: 'From', description: 'Part of the sender (name@workspace@workstation); empty = anyone.' },
+        ],
+    },
     {
         name: 'genie/file_move',
         category: 'io',
@@ -219,7 +235,7 @@ export function paletteKindFilter({ kind }: { kind: { name: string } }): boolean
     return OFFERED.has(kind.name);
 }
 
-const TRIGGERS = new Set(['@particle-academy/manual_trigger', '@particle-academy/schedule_trigger', 'genie/file_added']);
+const TRIGGERS = new Set(['@particle-academy/manual_trigger', '@particle-academy/schedule_trigger', 'genie/file_added', 'genie/outside_mail']);
 export function isTriggerKind(kind: string): boolean {
     return TRIGGERS.has(canonicalKind(kind));
 }
@@ -324,7 +340,7 @@ export interface SaveContext {
     readonly agentProblem: (address: string) => string | null;
 }
 
-const WORKSPACE_KINDS = new Set(['genie/terminal_run', 'genie/knowledge_add', 'genie/file_added', 'genie/file_move']);
+const WORKSPACE_KINDS = new Set(['genie/terminal_run', 'genie/knowledge_add', 'genie/file_added', 'genie/outside_mail', 'genie/file_move']);
 
 /**
  * Everything a person's save refuses (the canvas, genie#1204 (d)): the structural problems, plus a flow with nothing to
@@ -412,6 +428,7 @@ export function flowSummary(document: unknown, nowMs: number): { trigger: string
     const words = triggers.map((t) => {
         const kind = canonicalKind(String(t.kind));
         if (kind === 'genie/file_added') return `When ${reach.file ?? 'a file is added'}`;
+        if (kind === 'genie/outside_mail') return 'When an agent on another workstation writes';
         if (kind === '@particle-academy/schedule_trigger') {
             const cron = typeof t.config?.cron === 'string' ? t.config.cron.trim() : '';
             const preset = SCHEDULE_PRESETS.find((p) => p.cron === cron);

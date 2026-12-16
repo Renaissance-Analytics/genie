@@ -34,7 +34,8 @@ describe('the rows', () => {
 
     it('agent-to-agent mail: its own row under Messages, None until chosen; mail for you keeps its sound (CONTROL)', () => {
         expect(row('agentmail')).toMatchObject({ group: 'messages', sound: 'off' });
-        expect(ALERT_KINDS.filter((k) => k.group === 'messages').map((k) => k.kind)).toEqual(['mail', 'agentmail']);
+        // Since Tynn #1111 mail from an agent on another workstation has its own row beside them.
+        expect(ALERT_KINDS.filter((k) => k.group === 'messages').map((k) => k.kind)).toEqual(['mail', 'agentmail', 'outsidemail']);
         expect(alertSound('mail', { notification_sounds: true })).toEqual({ kind: 'wav', file: 'dingdongdoink.wav' });
     });
 });

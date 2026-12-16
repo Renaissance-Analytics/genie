@@ -1,4 +1,5 @@
 import type { FileAddedProps } from '../core/file-trigger.js';
+import type { OutsideMailProps } from '../core/outside-comms.js';
 import { safeToRerun, type NodeOutcome } from '../core/flow-canvas.js';
 import { boundStepDetail, type FlowRunStepDetail } from '../core/flow-run-review.js';
 import type { V1FlowPlan } from '../core/v1-flows.js';
@@ -57,6 +58,12 @@ export interface FileFired {
     readonly file: FileAddedProps;
 }
 
+/** An outside-mail run (Tynn #1111): the `genie/outside_mail` node that fired, and the message (core/outside-comms.ts). */
+export interface MailFired {
+    readonly nodeId: string;
+    readonly mail: OutsideMailProps;
+}
+
 /** `stopped` = Genie quit while it ran (genie#1204): recorded at the next launch, at the step it was on — never lost; or a person or an agent STOPPED it (Tynn #833, `stoppedBy`). */
 export type RunOutcome = 'ran' | 'failed' | 'held' | 'stopped';
 
@@ -73,8 +80,8 @@ export interface FlowRun {
     readonly at: string;
     /** When it ended (ISO). A held-back run ends where it starts. */
     readonly endedAt: string;
-    /** `schedule` = its timer fired; `manual` = the person's Run now. */
-    readonly trigger: 'schedule' | 'manual' | 'file';
+    /** `schedule` = its timer fired; `manual` = the person's Run now; `file` = a file landed; `mail` = an outside agent wrote (Tynn #1111). */
+    readonly trigger: 'schedule' | 'manual' | 'file' | 'mail';
     /** A `file` run: the file that started it, relative to its workspace (genie#1204). */
     readonly file?: string;
     readonly outcome: RunOutcome;
@@ -277,6 +284,15 @@ export class FlowStore {
         if (!flow) return [];
         return flowNodes(flow.document)
             .filter((n) => n.kind === 'genie/file_added')
+            .map((n) => ({ nodeId: String(n.id), config: { ...((n.config ?? {}) as Record<string, unknown>) } }));
+    }
+
+    /** The flow's `genie/outside_mail` triggers (Tynn #1111): each node's id and its config, as the document holds it. */
+    mailTriggers(id: string): { nodeId: string; config: Record<string, unknown> }[] {
+        const flow = this.get(id);
+        if (!flow) return [];
+        return flowNodes(flow.document)
+            .filter((n) => n.kind === 'genie/outside_mail')
             .map((n) => ({ nodeId: String(n.id), config: { ...((n.config ?? {}) as Record<string, unknown>) } }));
     }
 

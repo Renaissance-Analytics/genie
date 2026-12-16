@@ -97,7 +97,7 @@ export function formatDuration(ms: number | null): string {
 export interface ReviewedRun {
     readonly at: string;
     readonly endedAt: string;
-    readonly trigger: 'schedule' | 'manual' | 'file';
+    readonly trigger: 'schedule' | 'manual' | 'file' | 'mail';
     readonly file?: string;
     readonly outcome: string;
     readonly reason?: string;
@@ -127,9 +127,10 @@ const between = (from: string | undefined, to: string | undefined): number | nul
 };
 
 export function runHeader(run: ReviewedRun): RunHeader {
-    const trigger = run.trigger === 'manual' ? 'Run now' : run.trigger === 'file' ? `a file was added: ${run.file ?? NOT_RECORDED}` : 'on schedule';
+    const trigger = run.trigger === 'manual' ? 'Run now' : run.trigger === 'file' ? `a file was added: ${run.file ?? NOT_RECORDED}` : run.trigger === 'mail' ? 'an agent on another workstation wrote' : 'on schedule';
     const startedBy = run.trigger === 'schedule' ? 'Genie (its schedule)'
         : run.trigger === 'file' ? 'Genie (a file was added)'
+        : run.trigger === 'mail' ? 'Genie (outside mail)'
         : run.startedBy === undefined ? NOT_RECORDED
         : run.startedBy.kind === 'user' ? 'you' : run.startedBy.name;
     return { trigger, startedAt: run.at, endedAt: run.endedAt, durationMs: between(run.at, run.endedAt), outcome: run.outcome, startedBy, ...(run.reason !== undefined ? { reason: run.reason } : {}) };
