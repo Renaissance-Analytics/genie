@@ -10,6 +10,8 @@
  * offered comes from Tynn's catalogue — Genie invents none (a permission is allow or deny, as tynn.ai's own Rules page
  * and pm-rules/1's definition have it). A repository preset is applied on tynn.ai (no route): the tab links to it.
  */
+import type { BoardMethod } from './tynn-board.js';
+
 type Row = Record<string, unknown>;
 const isRow = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
@@ -20,7 +22,7 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is
 // ── The contract ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Every rules door the tab calls (paths relative to the project's /api/v1/projects/{id}). */
-export const RULES_API: Readonly<Record<string, { readonly method: string; readonly path: string }>> = {
+export const RULES_API: Readonly<Record<string, { readonly method: BoardMethod; readonly path: string }>> = {
     'rules.read': { method: 'GET', path: '/rules' },
     'rule_proposal.list': { method: 'GET', path: '/rules/proposals' },
     'rules.repo.edit': { method: 'PUT', path: '/rules/repos/{repositoryId}' },
@@ -356,7 +358,7 @@ const ROW_PARAM: Readonly<Record<string, string>> = {
     'rules.repo.edit': '{repositoryId}', 'rules.agent.edit': '{agentId}', 'rules.override.clear': '{overrideId}', 'rule_proposal.approve': '{proposalId}', 'rule_proposal.reject': '{proposalId}',
 };
 /** A rules write's door on the project (null: not a rules write, or its row is missing). */
-export function rulesActionRequest(projectId: string, action: string, id: string | undefined): { method: string; path: string } | null {
+export function rulesActionRequest(projectId: string, action: string, id: string | undefined): { method: BoardMethod; path: string } | null {
     const api = Object.hasOwn(RULES_BODIES, action) ? RULES_API[action] : undefined;
     if (!api) return null;
     const param = ROW_PARAM[action];

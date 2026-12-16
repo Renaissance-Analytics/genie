@@ -65,7 +65,8 @@ export type ClaimMode = (typeof BOARD_CLAIMS.modes)[number];
 export type StartPlan = (typeof BOARD_CLAIMS.start)[keyof typeof BOARD_CLAIMS.start];
 
 /** The actions the board offers, and the call behind each, under `/api/v1/projects/{projectId}`. */
-export type BoardMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+/** A Tynn door's method; PUT is the Rules' ruleset edit (PM GC-4). */
+export type BoardMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 const post = (path: string) => ({ method: 'POST' as const, path });
 export const BOARD_API: Readonly<Record<string, { readonly method: BoardMethod; readonly path: string }>> = {
     'slice.propose': post('/slices'),
