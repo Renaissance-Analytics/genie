@@ -13,7 +13,12 @@
  * window's door, as the owner's were. Every visual must be DRAWN: each image decoded with its pixels, the mockup's frame
  * there, and no "could not be loaded" anywhere in the window.
  *
- * Out: 01-question.png (the question window), 02-full.png (the first image full screen), proof.json.
+ * Then, full screen (Tynn #1102; the owner: "add prev/next buttons to the expanded image previews in FTQ so I don't have
+ * to close and open one just to go to the next"): Next (a real click) and Right (a real key) step through the visuals in
+ * gallery order, the buttons disabled at the ends; Left steps back; Esc restores the gallery and is not Later.
+ *
+ * Out: 01-question.png (the question window), 02-full.png (the first image full screen), 03-next.png (the mockup, after
+ * Next), 04-last.png (the last, Next disabled), proof.json.
  * Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
 import { isGeniePage, mainWindow } from './cdp-main-window.mjs';
@@ -218,6 +223,26 @@ const DRAWN = `JSON.stringify({
 const drawn = async () => JSON.parse(await ask.evaluate(DRAWN));
 const allDrawn = `((d) => d.failed.length === 0 && d.images.filter((i) => i.complete && i.w === 960 && i.h === 600).length >= 3 && d.frames.length >= 1)(${DRAWN.replace(/^JSON\.stringify/, '')})`;
 
+const KEYS = { ArrowRight: 39, ArrowLeft: 37, Escape: 27 };
+async function press(cdp, key) {
+    for (const type of ['rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: KEYS[key], nativeVirtualKeyCode: KEYS[key] });
+    await sleep(300);
+}
+/** The full screen now: its visual's title, the position, each step button (enabled / disabled / none), what it draws. */
+const STEP = `JSON.stringify((() => {
+  const full = document.querySelector('[data-question-visual-full]');
+  const b = (a) => { const el = document.querySelector('[data-action="' + a + '"]'); return el ? (el.disabled ? 'disabled' : 'enabled') : 'none'; };
+  const img = full?.querySelector('img');
+  return {
+    title: full?.getAttribute('aria-label') ?? null,
+    position: document.querySelector('[data-question-visual-position]')?.textContent?.trim() ?? null,
+    prev: b('question-visual-prev'), next: b('question-visual-next'),
+    img: img ? { alt: img.getAttribute('alt'), w: img.naturalWidth } : null,
+    frame: full?.querySelector('iframe')?.getAttribute('title') ?? null,
+    question: Boolean(document.querySelector('[data-question-window]:not([data-question-window="empty"])')),
+  };
+})())`;
+
 let failed = false;
 try {
     const page = await (async () => { const until = Date.now() + 90_000; while (Date.now() < until) { try { const p = mainWindow(await targets()); if (p) return p; } catch { /* not up */ } await sleep(500); } return null; })();
@@ -264,6 +289,35 @@ try {
     const full = await waitOn(ask, 'the full-screen image', `(() => { const i = document.querySelector('[data-question-visual-full] img'); return Boolean(i && i.complete && i.naturalWidth === 960); })()`, 10_000);
     check('7. full screen draws the image too', full);
     await shot(ask, '02-full');
+
+    // PREVIOUS / NEXT (Tynn #1102): full screen steps through the gallery in its order (the question's own, then its
+    // options'), by a click and by Left / Right, disabled at the ends; Esc restores the gallery and is not Later.
+    const ORDER = [IMAGES[0].title, HTML.title, IMAGES[1].title, IMAGES[2].title];
+    const at = async () => JSON.parse(await ask.evaluate(STEP));
+    const first = await at();
+    proof.seen.stepFirst = first;
+    check('8. full screen on the first: "1 of 4", Previous disabled, Next enabled', first.title === ORDER[0] && first.position === '1 of 4' && first.prev === 'disabled' && first.next === 'enabled', first);
+    check('9. Next takes a click', await click(ask, '[data-action="question-visual-next"]'));
+    await sleep(300);
+    const second = await at();
+    proof.seen.stepSecond = second;
+    check('10. it shows the mockup, "2 of 4", in its frame', second.title === ORDER[1] && second.position === '2 of 4' && second.frame === HTML.title && second.prev === 'enabled', second);
+    await shot(ask, '03-next');
+    await press(ask, 'ArrowRight');
+    await press(ask, 'ArrowRight');
+    const last = await at();
+    proof.seen.stepLast = last;
+    check('11. Right twice: the last, "4 of 4", drawn, Next disabled', last.title === ORDER[3] && last.position === '4 of 4' && last.next === 'disabled' && last.prev === 'enabled' && last.img?.w === 960, last);
+    await shot(ask, '04-last');
+    await press(ask, 'ArrowRight');
+    check('12. Right at the end stays on the last', (await at()).title === ORDER[3]);
+    await press(ask, 'ArrowLeft');
+    const back = await at();
+    check('13. Left steps back, "3 of 4"', back.title === ORDER[2] && back.position === '3 of 4', back);
+    await press(ask, 'Escape');
+    const restored = await at();
+    proof.seen.stepRestored = restored;
+    check('14. Esc restores the gallery, and is not Later: the question is still shown', restored.title === null && restored.question, restored);
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);

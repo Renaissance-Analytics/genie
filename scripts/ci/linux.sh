@@ -557,7 +557,8 @@ row_sound-picker() { need_build && need_display && on_display timeout 240 node s
 row_sound-cues() { need_build && need_display && on_display timeout 240 node scripts/sound-cues-cdp.mjs; }
 # The whole question window maximized and restored, screenshots of both (Tynn #1019).
 row_question-maximize() { need_build && need_display && on_display timeout 240 node scripts/question-maximize-cdp.mjs; }
-# A question's visuals are DRAWN: screenshot PNGs over the door's frame, an HTML mockup, option visuals (Tynn #1071).
+# A question's visuals are DRAWN: screenshot PNGs over the door's frame, an HTML mockup, option visuals (Tynn #1071);
+# full screen steps through them, Previous / Next and Left / Right, stopping at the ends (Tynn #1102).
 row_question-visuals() { need_build && need_display && on_display timeout 420 node scripts/question-visuals-cdp.mjs; }
 # Esc unsends a message still in the send buffer, files and all, in the real chat with a real key press (Tynn #1029).
 row_esc-unsend() { need_build && need_display && on_display timeout 240 node scripts/esc-unsend-cdp.mjs; }
