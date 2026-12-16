@@ -13,12 +13,13 @@
  * limit-alert-notices.json): LIVE (its window resets in 6 days), DEAD (reset an hour before the run: never drawn) and SOON
  * (resets ~40 s after launch: drawn, then it must leave on its own, with no reload).
  *
- * Checks: (0) up, three agent rows (the control); (1) the Genie row is above the agent table; (2) it is open without a
- * click, LIVE drawn with its Dismiss; (3) no address in it; (4) DEAD is not drawn; (5) SOON is drawn at first (the control
- * for 6); (6) SOON leaves when its window resets, with no reload; (7) LIVE's Dismiss clears it; (8) no "no longer waiting"
- * line anywhere. On a tree without the fix, the row opens the Genie row and presses SOON's Dismiss after its reset, so its
- * shots show the owner's screen. Out: 1-top.png, 2-after-reset.png, 3-after-dismiss.png, proof.json. Exit 0 all proven;
- * 1 a check failed; 2 cannot run here.
+ * Since Tynn #1068 a notice of Genie's own is a TOAST, never a Dashboard row; a rate-limit notice is INFO (it only tells).
+ * Checks: (0) up, three agent rows (the control); (1) LIVE is an INFO toast in the toast column, with its Dismiss; (2) no
+ * Genie row, nothing on the board; (3) no address, the provider's logo; (4) DEAD is not drawn; (5) SOON is a toast too (the
+ * control); (5b) Needs you counts none; (6) the toast is on Settings too; (7) the INFO toast times out by itself; (8) after
+ * a reload it is not back (put away, not hidden); (9) no "no longer waiting" line. Out: 1-info-toast-1280.png,
+ * 1-info-toast-1050.png, 2-info-toast-settings.png, 3-after-timeout.png, proof.json. Exit 0 all proven; 1 a check failed;
+ * 2 cannot run here.
  */
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
@@ -173,24 +174,11 @@ async function shot(name) {
     writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, 'base64'));
     say(`shot ${name}`);
 }
-const item = (id) => `document.querySelector('[data-surface="dashboard"] [data-deck-item=${JSON.stringify(JSON.stringify(id)).slice(1, -1)}]')`;
-const shown = (id) => `Boolean(${item(id)})`;
-const dismissOf = (id) => `(() => { const row = ${item(id)}; const b = row && [...row.querySelectorAll('button')].find((x) => (x.textContent ?? '').trim() === 'Dismiss'); if (!b) return false; b.click(); return true; })()`;
-
-/** Where the Genie row and the agent table are, from the layout. */
-const PLACE = `(() => {
-  const surface = document.querySelector('[data-surface="dashboard"]');
-  const genie = surface?.querySelector('[data-waiting-genie]');
-  const table = surface?.querySelector('[data-dashboard-table]');
-  const firstRow = surface?.querySelector('[role="row"][data-agent]');
-  const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom) }; };
-  return JSON.stringify({
-    genie: box(genie), table: box(table), firstRow: box(firstRow),
-    rows: surface ? surface.querySelectorAll('[role="row"][data-agent]').length : 0,
-    genieText: (genie?.textContent ?? '').replace(/\\s+/g, ' ').trim().slice(0, 400),
-    open: Boolean(surface?.querySelector('[data-waiting-items="genie:"]')),
-  });
-})()`;
+const sel = (id) => JSON.stringify(JSON.stringify(id)).slice(1, -1);
+/** The notice's toast, in the bottom-left toast column (Tynn #1068). */
+const toast = (id) => `document.querySelector('[data-toast-column] [data-notice-toast=${sel(id)}]')`;
+const toasted = (id) => `Boolean(${toast(id)})`;
+const onBoard = (id) => `Boolean(document.querySelector('[data-surface="dashboard"] [data-deck-item=${sel(id)}]'))`;
 
 let failed = false;
 try {
@@ -213,41 +201,41 @@ try {
         await waitFor(`${a.name}'s session`, `window.genieTest.agentDetail(${JSON.stringify(a.id)}).then((d) => d?.session?.running === true)`, 60_000);
     }
     await waitFor('the three agent rows', `document.querySelectorAll('[data-surface="dashboard"] [role="row"][data-agent]').length >= 3`, 30_000);
-    await waitFor('the Genie row', `Boolean(document.querySelector('[data-surface="dashboard"] [data-waiting-genie]'))`, 30_000);
-    const first = JSON.parse(await ev(PLACE));
-    proof.seen.first = first;
-    check('0c. CONTROL: three agent rows are on the board', first.rows >= AGENTS.length, first.rows);
-    check('1. the Genie row is ABOVE the agent table, before the first agent row', first.genie !== null && first.table !== null && first.genie.bottom <= first.table.top + 1 && first.firstRow !== null && first.genie.bottom <= first.firstRow.top + 1, { genie: first.genie, table: first.table, firstRow: first.firstRow });
-    const openAtOnce = first.open && await ev(shown(LIVE.id));
-    check('2. the Genie row is open without a click: the live notice and its Dismiss are on screen', openAtOnce && await ev(`Boolean(${item(LIVE.id)}?.querySelector('button'))`));
-    // A tree without the fix keeps the row closed: opened here, so the shots show what the owner saw.
-    if (!first.open) { await ev(`(() => { document.querySelector('[data-waiting-genie] [data-waiting-badge]')?.click(); return true; })()`); await sleep(800); }
-    const text = JSON.parse(await ev(PLACE)).genieText;
-    proof.seen.genieText = text;
-    check('3. no address is drawn in the Genie row', !/@/.test(text), text);
-    check('3b. the live notice is drawn with its provider logo', await ev(`Boolean(${item(LIVE.id)}?.querySelector('[data-deck-provider="claude"]'))`));
-    check('4. the notice whose window had already reset is not drawn', !(await ev(shown(DEAD.id))));
-    check('5. CONTROL: the notice about to reset is drawn at first', await ev(shown(SOON.id)));
-    await shot('1-top');
+    check('0c. CONTROL: three agent rows are on the board', await ev(`document.querySelectorAll('[data-surface="dashboard"] [role="row"][data-agent]').length`) >= AGENTS.length);
 
-    // SOON's window resets ~40 s after launch: it must leave the list then, with nothing pressed and no reload.
-    const wait = Math.max(0, SOON.expiresAtMs - Date.now());
-    say(`waiting ${Math.round(wait / 1000)} s for the soon notice's window to reset`);
-    await sleep(wait);
-    const left = await waitFor('the reset notice to leave', `!${shown(SOON.id)}`, 20_000);
-    check('6. the notice leaves the list when its window resets, with no reload', left, { resetAt: new Date(SOON.expiresAtMs).toISOString() });
-    // Without the fix it is still there: its Dismiss is pressed, as the owner did, and its answer is on screen.
-    if (!left) { await ev(dismissOf(SOON.id)); await sleep(2500); }
-    await shot('2-after-reset');
+    // THE INFO NOTICE IS A TOAST (Tynn #1068), not a Dashboard row.
+    const live = await waitFor('the live notice’s toast', toasted(LIVE.id), 30_000);
+    const seenAt = Date.now();
+    check('1. the live rate-limit notice is a toast in the bottom-left toast column, marked INFO', live && await ev(`${toast(LIVE.id)}?.getAttribute('data-notice-class') === 'info'`));
+    check('1b. with its Dismiss on the toast', await ev(`Boolean([...(${toast(LIVE.id)}?.querySelectorAll('button') ?? [])].find((b) => (b.textContent ?? '').trim() === 'Dismiss'))`));
+    check('2. no Genie row on the Dashboard, and the notice is not drawn on the board', !(await ev(`Boolean(document.querySelector('[data-surface="dashboard"] [data-waiting-genie]'))`)) && !(await ev(onBoard(LIVE.id))));
+    const text = await ev(`${toast(LIVE.id)}?.textContent ?? ''`);
+    proof.seen.toastText = text;
+    check('3. no address is drawn in the toast', !/@/.test(text), text);
+    check('3b. the toast carries the provider’s logo', await ev(`Boolean(${toast(LIVE.id)}?.querySelector('[data-deck-provider="claude"]'))`));
+    check('4. the notice whose window had already reset is not drawn', !(await ev(toasted(DEAD.id))));
+    check('5. CONTROL: the other live notice is a toast too', await ev(toasted(SOON.id)));
+    const chip = await ev(`document.querySelector('[data-dashboard-filter="needsYou"]')?.textContent ?? ''`);
+    check('5b. an INFO notice waits on nobody: Needs you counts none of them', /Needs you 0/.test(chip), chip);
+    await shot('1-info-toast-1280');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1050, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await shot('1-info-toast-1050');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await ev(`window.location.hash = '#genie://settings'; true`);
+    check('6. the toast is on any page, not only the Dashboard (Settings)', await waitFor('the toast on Settings', toasted(LIVE.id), 5_000));
+    await shot('2-info-toast-settings');
+    await ev(`window.location.hash = '#genie://dashboard'; true`);
 
-    check('7a. the live notice is still there (CONTROL for 7)', await ev(shown(LIVE.id)));
-    await ev(dismissOf(LIVE.id));
-    check("7. the live notice's Dismiss clears it", await waitFor('the dismissed notice to leave', `!${shown(LIVE.id)}`, 15_000));
-    await sleep(1000);
-    const body = await ev(`document.querySelector('[data-surface="dashboard"]')?.textContent ?? ''`);
-    check('8. no "no longer waiting" line anywhere on the Dashboard', !/no longer waiting/.test(body));
-    check('8b. with nothing left that belongs to no agent, the Genie row is gone', !(await ev(`Boolean(document.querySelector('[data-surface="dashboard"] [data-waiting-genie]'))`)));
-    await shot('3-after-dismiss');
+    // INFO TIMES OUT (12 s on screen), with nothing pressed, and is put away: it does not come back after a reload.
+    const leftAt = await waitFor('the INFO toast to time out', `!${toasted(LIVE.id)}`, 30_000) ? Date.now() : null;
+    check('7. the INFO toast leaves by itself, about 12 s after it was drawn', leftAt !== null && leftAt - seenAt >= 9_000, { onScreenMs: leftAt === null ? null : leftAt - seenAt });
+    await shot('3-after-timeout');
+    await ev(`location.reload(); true`);
+    await waitFor('the Dashboard after a reload', `Boolean(document.querySelector('[data-surface="dashboard"]'))`, 30_000);
+    await sleep(5_000);
+    check('8. put away, not hidden: after a reload it is not drawn again (its Dismiss was answered)', !(await ev(toasted(LIVE.id))) && !(await ev(onBoard(LIVE.id))));
+    const body = await ev(`document.body?.textContent ?? ''`);
+    check('9. no "no longer waiting" line anywhere', !/no longer waiting/.test(body));
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);
