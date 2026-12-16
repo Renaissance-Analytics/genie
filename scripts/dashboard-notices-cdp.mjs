@@ -18,7 +18,10 @@
  * Genie row, nothing on the board; (3) no address, the provider's logo; (4) DEAD is not drawn; (5) SOON is a toast too (the
  * control); (5b) Needs you counts none; (6) the toast is on Settings too; (7) the INFO toast times out by itself; (8) after
  * a reload it is not back (put away, not hidden); (9) no "no longer waiting" line. Out: 1-info-toast-1280.png,
- * 1-info-toast-1050.png, 2-info-toast-settings.png, 3-after-timeout.png, proof.json. Exit 0 all proven; 1 a check failed;
+ * 1-info-toast-1050.png, 2-info-toast-settings.png, 3-after-timeout.png; then the ACTION notice (10-14): a static site added as
+ * the person does makes the real "Open storefront.gen in your browser" ask, which must toast on an agent's terminal tab at 1050
+ * wide with its buttons, raise the rail badge from none, outlast the INFO time, and count in Needs you: 4-before-action-1050.png,
+ * 5-action-toast-terminal-1050.png, 6-action-toast-still-there-1050.png, 7-action-dashboard-1050.png; proof.json. Exit 0 all proven; 1 a check failed;
  * 2 cannot run here.
  */
 import { mainWindow } from './cdp-main-window.mjs';
@@ -67,6 +70,9 @@ for (const w of WORKSPACES) {
     wsPaths[w.id] = path;
     writeFileSync(join(path, 'project.json'), `${JSON.stringify({ name: w.name }, null, 2)}\n`);
 }
+// A built site in storefront, NOT yet a Genie site: step 10 adds it as the person does, while the run watches.
+mkdirSync(join(wsPaths.storefront, 'dist'), { recursive: true });
+writeFileSync(join(wsPaths.storefront, 'dist', 'index.html'), '<!doctype html><title>storefront</title><h1>storefront</h1>\n');
 writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify(WORKSPACES.map((w) => ({ id: w.id, path: wsPaths[w.id] })), null, 2));
 const nowIso = new Date().toISOString();
 writeFileSync(join(runtime, 'agents.json'), JSON.stringify(AGENTS.map((a) => ({
@@ -236,6 +242,42 @@ try {
     check('8. put away, not hidden: after a reload it is not drawn again (its Dismiss was answered)', !(await ev(toasted(LIVE.id))) && !(await ev(onBoard(LIVE.id))));
     const body = await ev(`document.body?.textContent ?? ''`);
     check('9. no "no longer waiting" line anywhere', !/no longer waiting/.test(body));
+
+    // ---- THE ACTION NOTICE (Tynn #1068, the owner's screenshot): "Open <name> in your browser" with the computer's ask.
+    // It must never be buried: a persistent toast with its own buttons, on whatever page the person is on (here an
+    // agent's terminal tab in a workspace, at 1050 wide), and the rail's Dashboard badge rises with it.
+    const SHOP = AGENTS.find((a) => a.ws === 'storefront');
+    const badge = `document.querySelector('[data-nav="genie://dashboard"] [data-deck-badge]')?.getAttribute('data-deck-badge') ?? null`;
+    const reach = `[...document.querySelectorAll('[data-toast-column] [data-notice-toast^="genie:open-in-browser:"]')]`;
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1050, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await ev(`window.location.hash = '#genie://workspace/storefront'; true`);
+    await waitFor('the storefront agent tab', `Boolean(document.querySelector('[data-workspace-tab=${sel(`agent:${SHOP.id}`)}]'))`, 20_000);
+    await ev(`document.querySelector('[data-workspace-tab=${sel(`agent:${SHOP.id}`)}]')?.click(); true`);
+    const onTerminal = await waitFor('the agent’s terminal', `Boolean(document.querySelector('.xterm'))`, 20_000);
+    const before = await ev(badge);
+    proof.seen.badgeBefore = before;
+    check('10. CONTROL: on a workspace’s agent terminal tab, nothing waits yet: no Reach toast, no rail badge', onTerminal && before === null && (await ev(`${reach}.length`)) === 0, { before });
+    await shot('4-before-action-1050');
+    const made = await ev(`(window.genieTest ?? window.genie).features.act({ kind: 'hosting.createSite', workspaceId: 'storefront', repoPath: ${JSON.stringify(wsPaths.storefront)}, form: { name: 'storefront', mode: 'static', devServer: null, hostPort: null, root: 'dist', spa: false } }).then((r) => JSON.stringify(r ?? null), (e) => 'threw: ' + e)`);
+    proof.seen.createSite = made;
+    const shown = await waitFor('the Open-in-your-browser toast', `${reach}.length > 0`, 45_000);
+    if (!shown) proof.seen.deckIds = await ev(`(window.genieTest ?? window.genie).features.snapshot().then((d) => JSON.stringify((d.deckItems ?? d.deck?.items ?? []).map((i) => i.id)))`).catch((e) => String(e));
+    const card = shown ? await ev(`(() => { const t = ${reach}[0]; return { id: t.getAttribute('data-notice-toast'), cls: t.getAttribute('data-notice-class'), needs: Boolean(t.querySelector('[data-notice-needs]')), text: t.textContent, buttons: [...t.querySelectorAll('button')].map((b) => (b.textContent ?? '').trim()).filter(Boolean) }; })()`) : null;
+    proof.seen.actionToast = card;
+    check('11. the site’s "Open … in your browser" ask is a toast on the terminal tab, marked ACTION and "Needs you"', card !== null && card.cls === 'action' && card.needs && /Open .+ in your browser/.test(card.text) && await ev(`Boolean(document.querySelector('.xterm'))`), card);
+    check('11b. with its own buttons on the toast (Open in browser, Not now)', card !== null && card.buttons.includes('Open in browser') && card.buttons.includes('Not now'), card?.buttons);
+    const after = await waitFor('the rail badge', `(${badge}) !== null`, 10_000) ? await ev(badge) : null;
+    proof.seen.badgeAfter = after;
+    check('12. the rail’s Dashboard badge rose with it (none before, a count now)', before === null && after !== null && Number(after) >= 1, { before, after });
+    await shot('5-action-toast-terminal-1050');
+    await sleep(15_000);
+    check('13. an ACTION toast does not time out: still there after the INFO time and more', await ev(`${reach}.length > 0`));
+    await shot('6-action-toast-still-there-1050');
+    await ev(`window.location.hash = '#genie://dashboard'; true`);
+    await waitFor('the Dashboard', `Boolean(document.querySelector('[data-surface="dashboard"]'))`, 10_000);
+    const needs = await ev(`document.querySelector('[data-dashboard-filter="needsYou"]')?.textContent ?? ''`);
+    check('14. reachable afterwards: the Dashboard’s Needs you counts it, and no Genie row was drawn', /Needs you [1-9]/.test(needs) && !(await ev(`Boolean(document.querySelector('[data-surface="dashboard"] [data-waiting-genie]'))`)), needs);
+    await shot('7-action-dashboard-1050');
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);
