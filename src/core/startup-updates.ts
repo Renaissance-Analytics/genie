@@ -1,4 +1,4 @@
-import { compareVersions } from './drone-version.js';
+import { compareVersions } from './host-version.js';
 import type { ProviderHealth } from './provider-health.js';
 import type { RepairOutcome } from './toolchain.js';
 

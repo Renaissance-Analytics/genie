@@ -13,7 +13,7 @@ import { isFeaturesRevision } from '../core/remote-frame.js';
 import { deckActionForWire } from '../core/deck-answer-wire.js';
 import { bytesToBase64 } from '../core/mobile.js';
 import { BATON_REFUSAL } from '../core/remote.js';
-import { refusalSkew, shownBuild, welcomeSkew, type DroneSkew } from '../core/drone-version.js';
+import { refusalSkew, shownBuild, welcomeSkew, type HostSkew } from '../core/host-version.js';
 import { capability, hostUpdate, negotiate, offerOf, remoteOffer, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_ELEVATION_PROMPT, ELEVATION_ANSWER_METHOD, ELEVATION_EVENT, elevationPromptEvent } from '../core/elevation.js';
 import { UPLOAD_CHUNK_BYTES, WindowReceiver, type WindowCursor, type WindowRows } from '../core/mobile-wire.js';
@@ -69,7 +69,7 @@ export interface RemoteState {
     /** The build the host said in its welcome (P10.1e); absent/`null` = it said none. */
     readonly hostBuild?: string | null;
     /** The host runs a Genie older than this client needs (Tynn #651); the link was closed for it. */
-    readonly skew?: DroneSkew | null;
+    readonly skew?: HostSkew | null;
     /**
      * What this client and the host agreed (Tynn #894): the schema both speak and only the capabilities both said. Absent
      * until the welcome; `null` outside the support window. A feature the host lacks is read here (`supports`).
@@ -93,7 +93,7 @@ export interface RemoteClient {
     /** Share links on the host this client is connected to (Tynn #587): that host makes them, for itself. */
     readonly shares: NonNullable<import('./relay-transport.js').TynnNetworkBridge['shares']>;
     readonly bridge: GenieBridge;
-    readonly ready: Promise<{ ok: true } | { ok: false; reason: string; skew?: DroneSkew }>;
+    readonly ready: Promise<{ ok: true } | { ok: false; reason: string; skew?: HostSkew }>;
     state(): RemoteState;
     onState(listener: (state: RemoteState) => void): () => void;
     /** `force`: Take control from whoever drives (Tynn #529); without it, a take never takes control from someone driving. */
@@ -132,7 +132,7 @@ export interface RemoteOptions {
     /** The phone's agent windows, kept ACROSS connections so the next one resumes from a cursor (`AgentWindows`). */
     readonly windows?: AgentWindows;
     /**
-     * A WINDOW THAT DRIVES (Tynn #529): take the baton the moment the host welcomes it, so a Pilot connecting to its drone
+     * A WINDOW THAT DRIVES (Tynn #529): take the baton the moment the host welcomes it, so a client connecting to its host
      * has full control with no extra step. Someone else driving is never taken from silently: the window is told who.
      */
     readonly drive?: boolean;
@@ -142,7 +142,7 @@ export interface RemoteOptions {
      */
     readonly companion?: string;
     /**
-     * THE OLDEST HOST BUILD THIS CLIENT CAN DRIVE (Tynn #651; core/drone-version.ts). A welcome from an older host, or one
+     * THE OLDEST HOST BUILD THIS CLIENT CAN DRIVE (Tynn #651; core/host-version.ts). A welcome from an older host, or one
      * that says no build, is not a connection: `ready` says the skew and the link closes, before anything is asked of a
      * host that cannot answer it. A call it refuses as "not a bridge method" is the same skew. Absent = any host, as before.
      */
@@ -212,10 +212,10 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         return () => { set.delete(listener); };
     };
 
-    let resolveReady: (r: { ok: true } | { ok: false; reason: string; skew?: DroneSkew }) => void = () => {};
-    const ready = new Promise<{ ok: true } | { ok: false; reason: string; skew?: DroneSkew }>((r) => { resolveReady = r; });
+    let resolveReady: (r: { ok: true } | { ok: false; reason: string; skew?: HostSkew }) => void = () => {};
+    const ready = new Promise<{ ok: true } | { ok: false; reason: string; skew?: HostSkew }>((r) => { resolveReady = r; });
     /** The host is older than `minBuild`: said, and the link closed (Tynn #651). Never the host's protocol words. */
-    const skewed = (skew: DroneSkew): void => {
+    const skewed = (skew: HostSkew): void => {
         const reason = skew.build === null ? 'that machine runs an older Genie' : `that machine runs Genie ${skew.build}`;
         if (!state.connected) resolveReady({ ok: false, reason, skew });
         setState({ skew });
@@ -446,7 +446,6 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             onClosed: (listener) => devices.onClosed(listener),
             openBrowser: (channel, address, hosts, view) => devices.openBrowser(channel, address, hosts, view),
             workstations: () => read('tynnNetwork.workstations'),
-            setRole: (id, role, code) => read('tynnNetwork.setRole', ownerText(id), ownerText(role), ownerText(code)),
             shares: {
                 list: (id) => read('tynnNetwork.shares.list', ownerText(id)),
                 mint: (input) => {

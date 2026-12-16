@@ -2061,7 +2061,7 @@ export class SessionHost {
 
     /**
      * WITHDRAW / EDIT ONE OF YOUR QUEUED MESSAGES (Tynn #843): the host operation behind the chat's buttons, from this
-     * window, the engine and a Pilot window alike (`resolvePrompt`). SYNCHRONOUS on purpose: the session takes it out of
+     * window, the engine and a client window alike (`resolvePrompt`). SYNCHRONOUS on purpose: the session takes it out of
      * the very queue the turn's end drains (`AgentSession.withdrawPrompt`), in one step, so delivery and withdraw cannot
      * interleave; whichever comes first wins. `withdraw` keeps it in the thread marked Withdrawn; `edit` drops it (its
      * words went back to the composer). Lost: the person is told, in words, that the agent already has it.

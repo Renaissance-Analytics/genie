@@ -14,7 +14,7 @@ import { hostRemoteApi, RemoteAccessHost } from '../src/main/remote-access-host.
  * genie-host's connections too, served the same way. Names are fixtures.
  */
 
-const OWNER: PreAuth = { label: 'Pilot laptop', isOwner: true, workspaceId: null, readonly: false };
+const OWNER: PreAuth = { label: 'Work laptop', isOwner: true, workspaceId: null, readonly: false };
 const EMPTY = { agents: [], workspaces: [{ id: 'ws_shop', path: '/w/shop', agentsKnown: true }], deckItems: [], signals: {} };
 const FTQ = { id: 'q_1', source: 'agent-question', agentId: 'agent_kai', agentName: 'kai', workspaceId: 'ws_shop', title: 'Which engine?', blocking: true, priority: 'normal', at: 1, forwardedFrom: null, answer: { kind: 'form', fields: 1, questions: [{ question: 'Which engine?', header: 'Engine', options: [{ label: 'postgres' }], multiSelect: false }] } };
 const ASKED = { ...EMPTY, deckItems: [FTQ] };

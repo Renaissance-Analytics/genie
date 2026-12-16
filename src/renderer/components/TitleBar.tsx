@@ -85,7 +85,7 @@ export interface TitleBarProps {
      * CONNECT TO ANOTHER MACHINE, among the header's system icons (genie#1278 C1; Genie 1's `HostsButton`,
      * v0.7.0-beta.342 renderer/pages/master.tsx:4803). It opens a menu of your Tynn workstations, each with Open and its
      * progress, a share-link button and the way to Settings → Remote access. Absent = this window cannot connect (it
-     * shows another machine, or this machine is a drone).
+     * shows another machine, or this machine is a host).
      */
     /**
      * THE GAPP STORE (GApps D5, Tynn #468): the GApps icon opens its flyout here, over the window, rather than routing to

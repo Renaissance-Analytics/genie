@@ -5,7 +5,7 @@ import type { Caller } from './mcp-tools.js';
 import type { TakeOverHost } from './take-over-host.js';
 
 /**
- * TAKE OVER, OWNED BY GENIE-HOST (Tynn #553, host split P5d.5c). Who has a TUI open is decided in one place, so a Pilot's click
+ * TAKE OVER, OWNED BY GENIE-HOST (Tynn #553, host split P5d.5c). Who has a TUI open is decided in one place, so a client's click
  * works with every window closed, a window opened later sees that TUI, and nobody starts a second one on the same agent.
  * This host never opens a window: whoever clicked opens its own, on the terminal it is answered with.
  */

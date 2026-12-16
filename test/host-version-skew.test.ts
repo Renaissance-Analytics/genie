@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { DRONE_MIN_BUILD, compareVersions, refusalSkew, skewSentence, welcomeSkew } from '../src/core/drone-version.js';
+import { HOST_MIN_BUILD, compareVersions, refusalSkew, skewSentence, welcomeSkew } from '../src/core/host-version.js';
 import { relayConnectView } from '../src/core/relay-connect.js';
 import { inMemoryPair, parseMessage, REMOTE_PROTOCOL, type ServerConnection } from '../src/core/remote-protocol.js';
 import { connectRemote } from '../src/renderer/remote-bridge.js';
@@ -39,7 +39,7 @@ function olderDrone(welcome: Record<string, unknown>, unknown: readonly string[]
 
 describe('the drone’s build against what this Pilot needs', () => {
     it('the minimum is the first build with host.home', () => {
-        expect(DRONE_MIN_BUILD).toBe('2.0.0-beta.61');
+        expect(HOST_MIN_BUILD).toBe('2.0.0-beta.61');
     });
 
     it('compares prerelease builds by their numbers, a release above its prereleases', () => {
@@ -83,7 +83,7 @@ describe('the drone’s build against what this Pilot needs', () => {
 
 describe('the connect screen names the skew', () => {
     it('says the drone’s build and the Pilot’s, with the steps, never the protocol error', () => {
-        const view = relayConnectView('aion', { kind: 'failed', step: 'host', reason: '"host.home" is not a bridge method', skew: { drone: '2.0.0-beta.60', pilot: '2.0.0-beta.61.2' } });
+        const view = relayConnectView('aion', { kind: 'failed', step: 'host', reason: '"host.home" is not a bridge method', skew: { host: '2.0.0-beta.60', client: '2.0.0-beta.61.2' } });
         expect(view.problem).toContain('aion runs Genie 2.0.0-beta.60. Update it to 2.0.0-beta.61.2 or later.');
         expect(view.problem).toContain('Check for updates');
         expect(view.problem).not.toContain('bridge method');
@@ -91,11 +91,11 @@ describe('the connect screen names the skew', () => {
     });
 
     it('a drone that said no build is "an older Genie"', () => {
-        expect(skewSentence('aion', { drone: null, pilot: '2.0.0-beta.61.2' })).toContain('aion runs an older Genie. Update it to 2.0.0-beta.61.2 or later.');
+        expect(skewSentence('aion', { host: null, client: '2.0.0-beta.61.2' })).toContain('aion runs an older Genie. Update it to 2.0.0-beta.61.2 or later.');
     });
 
     it('the screen shows it with a real Retry button', () => {
-        const html = renderToStaticMarkup(createElement(RelayConnecting, { name: 'aion', state: { kind: 'failed', step: 'host', reason: '"host.home" is not a bridge method', skew: { drone: '2.0.0-beta.60', pilot: '2.0.0-beta.61.2' } }, onRetry: () => {} }));
+        const html = renderToStaticMarkup(createElement(RelayConnecting, { name: 'aion', state: { kind: 'failed', step: 'host', reason: '"host.home" is not a bridge method', skew: { host: '2.0.0-beta.60', client: '2.0.0-beta.61.2' } }, onRetry: () => {} }));
         expect(html).toContain('aion runs Genie 2.0.0-beta.60');
         expect(html).not.toContain('bridge method');
         expect(html).toMatch(/<button[^>]*data-action="retry-connect"/);
@@ -105,7 +105,7 @@ describe('the connect screen names the skew', () => {
 describe('connectRemote against a fake older drone', () => {
     it('a welcome without a build: not connected, the skew said, the link closed', async () => {
         const drone = olderDrone({});
-        const client = connectRemote(drone.client, { kind: 'relay', label: 'pilot' }, 'pilot', { drive: true, minBuild: DRONE_MIN_BUILD });
+        const client = connectRemote(drone.client, { kind: 'relay', label: 'pilot' }, 'pilot', { drive: true, minBuild: HOST_MIN_BUILD });
         const r = await client.ready;
         expect(r).toMatchObject({ ok: false, skew: { build: null } });
         if (!r.ok) expect(r.reason).not.toContain('bridge method');
@@ -117,13 +117,13 @@ describe('connectRemote against a fake older drone', () => {
 
     it('beta.60’s welcome: its build is the skew', async () => {
         const drone = olderDrone({ protocol: 1, build: '2.0.0-beta.60+0123456789ab' });
-        const client = connectRemote(drone.client, { kind: 'relay', label: 'pilot' }, 'pilot', { minBuild: DRONE_MIN_BUILD });
+        const client = connectRemote(drone.client, { kind: 'relay', label: 'pilot' }, 'pilot', { minBuild: HOST_MIN_BUILD });
         expect(await client.ready).toMatchObject({ ok: false, skew: { build: '2.0.0-beta.60' } });
     });
 
     it('a new enough drone connects as before, and its build is kept', async () => {
         const drone = olderDrone({ protocol: 1, build: '2.0.0-beta.61.2+abc' }, []);
-        const client = connectRemote(drone.client, { kind: 'relay', label: 'pilot' }, 'pilot', { minBuild: DRONE_MIN_BUILD });
+        const client = connectRemote(drone.client, { kind: 'relay', label: 'pilot' }, 'pilot', { minBuild: HOST_MIN_BUILD });
         expect(await client.ready).toEqual({ ok: true });
         expect(client.state()).toMatchObject({ connected: true, hostBuild: '2.0.0-beta.61.2+abc' });
         client.close();
@@ -132,7 +132,7 @@ describe('connectRemote against a fake older drone', () => {
     it('the fallback: a call refused as "not a bridge method" after welcome is the skew, and the link closes', async () => {
         // A build that passed the check and still lacks a method this Pilot calls (the minimum was not raised with it).
         const drone = olderDrone({ protocol: 1, build: '2.0.0-beta.61' }, ['host.home']);
-        const client = connectRemote(drone.client, { kind: 'relay', label: 'pilot' }, 'pilot', { minBuild: DRONE_MIN_BUILD });
+        const client = connectRemote(drone.client, { kind: 'relay', label: 'pilot' }, 'pilot', { minBuild: HOST_MIN_BUILD });
         expect(await client.ready).toEqual({ ok: true });
         // Nothing this path leaves behind rejects with nobody listening (the Deck's raw "unhandled rejection", #636).
         const unhandled: unknown[] = [];
@@ -159,7 +159,7 @@ describe('connectRemote against a fake older drone', () => {
             const m = parseMessage(text);
             if (m.ok && m.message.kind === 'hello') server.send(JSON.stringify({ kind: 'refused', reason: '"host.home" is not a bridge method' }));
         });
-        const client = connectRemote(end, { kind: 'relay', label: 'pilot' }, 'pilot', { minBuild: DRONE_MIN_BUILD });
+        const client = connectRemote(end, { kind: 'relay', label: 'pilot' }, 'pilot', { minBuild: HOST_MIN_BUILD });
         expect(await client.ready).toMatchObject({ ok: false, skew: { build: null, method: 'host.home' } });
     });
 
@@ -174,9 +174,9 @@ describe('connectRemote against a fake older drone', () => {
 describe('the window wires it', () => {
     const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8');
     it('a Tynn workstation’s connection asks for the minimum build', () => {
-        expect(app).toMatch(/minBuild: DRONE_MIN_BUILD/);
+        expect(app).toMatch(/minBuild: HOST_MIN_BUILD/);
     });
     it('a skew is said at the host step with the Pilot’s own build', () => {
-        expect(app).toMatch(/skew: \{ drone: [^}]*pilot: /);
+        expect(app).toMatch(/skew: \{ host: [^}]*client: /);
     });
 });

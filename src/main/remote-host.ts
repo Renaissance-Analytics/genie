@@ -711,7 +711,7 @@ export class RemoteHost {
      */
     #batonChanged(except: string | null, by: string | null): void {
         // Who drives is part of the connections (beta.61): genie-host pushes its status on a change, and a status kept from
-        // hello said nobody drove while the Pilot did.
+        // hello said nobody drove while the client did.
         this.#changed();
         const holder = this.#baton.holder();
         // Every ticket, and every Take Over window, of a window that no longer drives stops here (Tynn #529 part A).
