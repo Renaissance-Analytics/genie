@@ -383,5 +383,8 @@ describe('remote access and sign-in read "update Genie", never "unreachable"', (
         expect(out.tynnSignedIn).toBe(false);
         const fine = tynnIntegration({} as never, { status: () => ({ signedIn: false }), host: () => HOST, unreachableThrough: () => null } as never);
         expect(fine.tynn.tooOld).toBeNull();
+        // The gated rows say what helps: update Genie, not sign in (the shots of 1216-201851).
+        expect(out.gated.every((r) => r.note === 'Update Genie to use this')).toBe(true);
+        expect(fine.gated.every((r) => r.note === 'Sign in to Tynn to use this')).toBe(true);
     });
 });

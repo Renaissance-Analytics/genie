@@ -173,3 +173,19 @@ describe('the way out: Genie asks Tynn again', () => {
         expect(recheck).not.toHaveBeenCalled();
     });
 });
+
+describe('nothing else on those pages says "sign in" or "reachable" while Genie is too old (the shots of 1216-201851)', () => {
+    it('Remote access, on: the switch line does not promise Tynn can reach this machine; the tailnet still can', async () => {
+        const remote: RemoteSection = { host: 'alphar', url: null, unavailable: 'no tailnet', locked: false, pin: null, devices: [], connections: [], enabled: true, firewall: false, tynnWorkstation: { registered: false, reason: TOO_OLD.reason, role: null } };
+        await render(within(<RemoteAccess remote={remote} workspaces={[]} onAction={() => {}} />, TOO_OLD, controls(null)));
+        const line = host.querySelector('[data-remote-enabled]')!.textContent ?? '';
+        expect(line).not.toMatch(/can reach alphar through Tynn/);
+        expect(line).toMatch(/until Genie is updated/);
+        expect(line).toMatch(/tailnet/);
+    });
+    it('CONTROL: not too old, the switch line as before', async () => {
+        const remote: RemoteSection = { host: 'alphar', url: null, unavailable: 'no tailnet', locked: false, pin: null, devices: [], connections: [], enabled: true, firewall: false };
+        await render(within(<RemoteAccess remote={remote} workspaces={[]} onAction={() => {}} />, null, controls(null)));
+        expect(host.querySelector('[data-remote-enabled]')!.textContent).toContain('Your other machines can reach alphar through Tynn, and devices on your tailnet.');
+    });
+});
