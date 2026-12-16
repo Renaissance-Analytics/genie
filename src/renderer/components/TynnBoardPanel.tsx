@@ -194,7 +194,8 @@ function MenuTrigger({ icon, label, disabled = false, onOpen, data }: { icon: st
     return (
         <Dropdown.Trigger>
             <Button variant="ghost" size="xs" icon={icon} type="button" aria-label={label} title={label} disabled={disabled}
-                onClick={(e) => { e.stopPropagation(); onOpen?.(); }} className={iconButtonClass} {...data} />
+                // Our handler runs before the Dropdown toggles, so aria-expanded still says whether this click OPENS it.
+                onClick={(e) => { e.stopPropagation(); if (e.currentTarget.getAttribute('aria-expanded') !== 'true') onOpen?.(); }} className={iconButtonClass} {...data} />
         </Dropdown.Trigger>
     );
 }
@@ -228,7 +229,7 @@ function StartControl({ card, claims, onAction }: { card: BoardCard; claims: Boa
 
 /** The Assign picker: the project's eligible claimants (read when first opened), each with their avatar. */
 function AssignControl({ card, claimants, onLoadClaimants, onAction }: { card: BoardCard; claimants: TynnBoardPanelProps['claimants']; onLoadClaimants?: (() => void) | undefined; onAction: TynnBoardPanelProps['onAction'] }) {
-    // Read the claimants when the picker is first opened (a click while they are already read or loading asks nothing).
+    // Read the claimants when the picker opens and they are not read yet (closing it, or opening it again once read, asks nothing).
     const load = () => { if (claimants === null || claimants === undefined) onLoadClaimants?.(); };
     return (
         <Dropdown placement="bottom-end">
