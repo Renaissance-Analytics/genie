@@ -1,5 +1,5 @@
 import type { AlertKind } from './alerts.js';
-import type { DeckItem } from './deck.js';
+import { noticeClass, type DeckItem } from './deck.js';
 
 /**
  * WHICH ALERTS JUST HAPPENED (§6.3) — derived from two consecutive snapshots, never from a timer. A
@@ -28,6 +28,8 @@ function kindOf(item: DeckItem): AlertKind | null {
     if (item.id.startsWith('q_')) return 'question';
     if (item.id.startsWith('appr_') || item.id.startsWith('approval:')) return 'approval';
     if (item.id.startsWith('msg_')) return 'mail';
+    // A notice of Genie's own that waits on the person sounds as one (Tynn #1068); one that only tells adds no alert here.
+    if (item.source === 'genie' && noticeClass(item) === 'action') return 'genieneeds';
     return null;
 }
 
@@ -39,7 +41,9 @@ export function alertsBetween(prev: AlertSnapshot | null, next: AlertSnapshot): 
         if (seen.has(item.id)) continue;
         const kind = kindOf(item);
         if (!kind) continue;
-        alerts.push({ kind, workspace: item.workspaceId ?? '—', agent: item.agentName ?? item.agentId ?? '—', agentId: item.agentId, detail: item.title });
+        // Genie's own ask with no agent behind it is said as Genie's (its workspace is Genie's own, `__genie__`), never "—@—".
+        const genies = kind === 'genieneeds' && item.agentId === null;
+        alerts.push({ kind, workspace: genies ? '__genie__' : item.workspaceId ?? '—', agent: genies ? 'Genie' : item.agentName ?? item.agentId ?? '—', agentId: item.agentId, detail: item.title });
     }
     const wasBroken = new Set(prev.agents.filter((a) => a.state === 'broken').map((a) => a.id));
     for (const a of next.agents) {

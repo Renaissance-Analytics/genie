@@ -114,7 +114,8 @@ describe('what is a notice toast', () => {
     it('ACTION NEEDED comes first; three drawn, the rest behind +N', () => {
         const many = [LIMIT, HOSTS, ORPHAN, { ...HOSTS, id: 'genie:x', at: NOW + 2 }];
         const v = noticeView(after(many), many, ON_BOARD);
-        expect(v.shown.map((i) => i.id)).toEqual([HOSTS.id, 'genie:x', ORPHAN.id]);
+        // The three ACTION ones in the Deck's rank (all normal priority: the oldest first); the INFO one is the "+1".
+        expect(v.shown.map((i) => i.id)).toEqual([ORPHAN.id, HOSTS.id, 'genie:x']);
         expect(v.more).toBe(1);
         expect(noticeView(noticeReducer(after(many), { kind: 'expand', on: true }), many, ON_BOARD).shown).toHaveLength(4);
     });

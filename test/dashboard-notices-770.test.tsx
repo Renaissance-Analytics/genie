@@ -39,24 +39,13 @@ const NOTICE: DeckItem = {
 const waiting = (over: Partial<DashboardWaiting> = {}): DashboardWaiting => ({ items: [NOTICE], signals: QUIET, answering: null, onAnswer: noop, onOpenItem: noop, now: NOW, ...over });
 const ssr = (w: DashboardWaiting) => renderToStaticMarkup(<Dashboard rows={ROWS} workspaces={WORKSPACES} onOpenAgent={noop} onAddAgent={noop} waiting={w} />);
 
-describe('the Genie row is at the top of the Dashboard', () => {
-    it('it is drawn above the agent table, before the first agent row', () => {
+describe('the notice is not a Dashboard row at all (Tynn #1068 replaced the row at the top)', () => {
+    it('neither at the top nor at the bottom: no Genie row, and the notice is not drawn on the board', () => {
         const html = ssr(waiting());
-        const genie = html.indexOf('data-waiting-genie');
-        expect(genie).toBeGreaterThan(-1);
-        expect(genie).toBeLessThan(html.indexOf('data-dashboard-table'));
-        expect(genie).toBeLessThan(html.indexOf('data-agent="a_meridian"'));
-    });
-
-    it('it is open without a click: the item and its Dismiss are on screen', () => {
-        const html = ssr(waiting());
-        expect(html).toContain('data-waiting-items="genie:"');
-        expect(html).toContain(`data-deck-item="${NOTICE.id}"`);
-        expect(html).toMatch(/>Dismiss</);
-    });
-
-    it('nothing waiting with no agent: no Genie row at the top either', () => {
-        expect(ssr(waiting({ items: [] }))).not.toContain('data-waiting-genie');
+        expect(html).not.toContain('data-waiting-genie');
+        expect(html).not.toContain(`data-deck-item="${NOTICE.id}"`);
+        // CONTROL: the board itself is drawn, with its agents.
+        expect(html).toContain('data-agent="a_meridian"');
     });
 });
 

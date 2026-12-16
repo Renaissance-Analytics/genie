@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentRow } from '../src/core/dashboard-view.js';
 import { DAY_MS, type DeckItem, type SignalState } from '../src/core/deck.js';
 import { Dashboard, type DashboardWaiting } from '../src/renderer/components/Dashboard.js';
+import { isNoticeToast } from '../src/core/genie-notices.js';
+import { needsYouRows } from '../src/core/waiting.js';
 
 /**
  * THE DECK, MERGED INTO THE DASHBOARD (Tynn #730, the owner's option B): no separate Waiting section — each agent's row
@@ -78,7 +80,8 @@ describe('the badges on each agent’s row', () => {
         // CONTROL: vesper has nothing waiting.
         expect(rowHtml(html, 'a_vesper')).not.toContain('data-waiting-badge');
         // COUNTED over the board: three badges on the three shown agents (cobalt sleeps, hidden by default).
-        expect(count(html, /data-waiting-badge="/g)).toBe(3 + 2 /* and the Genie row’s two */);
+        // No Genie row any more (Tynn #1068): what had no row to sit on is a toast, so exactly the three agents' badges.
+        expect(count(html, /data-waiting-badge="/g)).toBe(3);
     });
 
     it('no Deck handed in, no badges, no chip, no Genie row — the board as it was', () => {
@@ -142,25 +145,19 @@ describe('opening a row shows its items with their own actions', () => {
     });
 });
 
-describe('the Genie row', () => {
-    it('items with no agent — and items whose agent has no row on screen — are the Genie row’s, never dropped', () => {
-        const html = ssr();
-        const genie = html.slice(html.indexOf('data-waiting-genie'));
-        expect(genie).toContain('Genie');
-        // The flow signal (no agent) and cobalt's stale question (cobalt is hidden): 2 items, badges for both kinds.
-        expect(genie).toMatch(/data-waiting-badge="genie"/);
-        expect(genie).toMatch(/data-waiting-badge="stale"/);
-    });
-
-    it('opened, it lists them with their actions', () => {
+describe('no Genie row (Tynn #1068): nothing is folded into a row he has to find', () => {
+    it('an item with no agent is not on the board: it is a notice toast (core/genie-notices.ts), never dropped', () => {
         const html = ssr(waiting({ initiallyOpen: ['genie:'] }));
-        expect(html).toContain('data-waiting-items="genie:"');
-        expect(html).toContain('data-deck-item="genie:flow"');
-        expect(html).toContain('data-deck-item="q_stale"');
+        expect(html).not.toContain('data-waiting-genie');
+        expect(html).not.toContain('data-deck-item="genie:flow"');
+        const shownAgents = new Set(['a_meridian', 'a_ember', 'a_quill', 'a_vesper', 'a_cobalt']);
+        expect(isNoticeToast(FLOW, shownAgents)).toBe(true);
     });
 
-    it('no such items, no Genie row', () => {
-        expect(ssr(waiting({ items: [APPROVAL] }))).not.toContain('data-waiting-genie');
+    it('an item whose agent a filter hides is still reachable: Needs you shows that agent’s row, whatever the filters say', () => {
+        expect(needsYouRows(ROWS, ITEMS).map((r) => r.id)).toContain('a_cobalt');
+        // CONTROL: an agent with nothing waiting is not among them.
+        expect(needsYouRows(ROWS, ITEMS).map((r) => r.id)).not.toContain('a_vesper');
     });
 });
 

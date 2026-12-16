@@ -15,7 +15,7 @@ describe('a sound per alert', () => {
     it('each alert row is ONE Button naming its sound (Tynn #711); the popover of groups and play buttons opens from it, so a closed row holds no native select, option or play button; COUNTED: twenty-six rows', () => {
         const html = general({});
         const rows = html.match(/<li[^>]*data-setting="sound_[a-z]+"[\s\S]*?<\/li>/g) ?? [];
-        expect(rows).toHaveLength(26);
+        expect(rows).toHaveLength(27);
         for (const row of rows) {
             expect(row.match(/data-sound-picker=""/g)).toHaveLength(1);
             expect(row).toMatch(/<button[^>]*data-sound-picker=""[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"/);
@@ -38,7 +38,7 @@ describe('a sound per alert', () => {
     it('the sound rows are shown in their groups — Needs you, Its turn, Its work, Messages — each kind once (COUNTED)', () => {
         const html = general({});
         const groups = [...html.matchAll(/data-sound-group="([a-z-]+)"[\s\S]*?(?=data-sound-group=|$)/g)].map((m) => [m[1], (m[0].match(/<li[^>]*data-setting="sound_[a-z]+"/g) ?? []).length]);
-        expect(groups).toEqual([['needs-you', 4], ['turn', 6], ['work', 5], ['messages', 2], ['things', 5], ['github', 4]]);
+        expect(groups).toEqual([['needs-you', 5], ['turn', 6], ['work', 5], ['messages', 2], ['things', 5], ['github', 4]]);
         expect(html).toMatch(/data-sound-group="needs-you"[^>]*>[\s\S]*?Needs you/);
     });
 

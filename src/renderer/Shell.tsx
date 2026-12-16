@@ -25,6 +25,7 @@ import { useControlsInset, useOverlayColors } from './window-chrome.js';
 import { ApprovalToastStack, useApprovalToasts } from './components/ApprovalToasts.js';
 import { AlertToasts, type AlertToast } from './components/AlertToasts.js';
 import { ToastColumn } from './components/ToastColumn.js';
+import { NoticeToastStack, useNoticeToasts } from './components/NoticeToasts.js';
 import { earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
 import type { LiveSession } from '../core/roster.js';
 import { turnStopOffered } from '../core/agent-view.js';
@@ -533,6 +534,18 @@ export function Shell({
     // toast carries: the toast is where those are answered, and they show a marker instead of a second set of buttons.
     const toasts = useApprovalToasts(snapshot.deckItems ?? NO_DECK_ITEMS, features.settings.values?.do_not_disturb === true);
     const toastIds = useMemo(() => new Set(toasts.view.ids), [toasts.view.ids]);
+    /*
+     * GENIE'S NOTICES AS TOASTS (Tynn #1068): Genie's own items, and anything with no agent row on the Dashboard to sit on, in
+     * the same column. The board's agents: the roster's, less the hibernated or sleeping workspaces' (the Dashboard draws none
+     * of those), and Genie's own agent. An INFO notice the window times out is put away with its own Dismiss.
+     */
+    const onBoard = useMemo(() => new Set([...snapshot.agents.filter((a) => !hiddenWorkspaces.has(a.workspaceId)).map((a) => a.id), ...(snapshot.osAgent ? [snapshot.osAgent.id] : [])]),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [snapshot.agents, snapshot.osAgent, snapshot.workspaces, snapshot.hibernatedWorkspaces]);
+    const noticeFocus = useRef<HTMLDivElement | null>(null);
+    const notices = useNoticeToasts(snapshot.deckItems ?? NO_DECK_ITEMS, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
+        if (item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
+    });
     const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     const route = routeInScope(askedRoute, windowScope, snapshot.agents);
     // Read-only (a share) or view only (the host's person chose it, Tynn #732): nothing offers Take control.
@@ -1186,6 +1199,18 @@ export function Shell({
                     workspaces={snapshot.workspaces}
                     agents={snapshot.agents}
                     onTrustWorkspace={(workspaceId) => trustFromCard(workspaceId)?.() ?? Promise.resolve({ ok: false, reason: 'Genie does not have that workspace here.' })}
+                />
+                </ErrorBoundary>}
+                {scoped ? null : <ErrorBoundary surface="Notices">
+                <NoticeToastStack
+                    view={notices.view}
+                    onExpand={notices.expand}
+                    row={{
+                        answering: answeringApproval, onAnswer: (item, optionId, note) => onAnswerDeckItem(item, optionId, note), onOpenItem: (item) => { if (item.agentId) onChatAgent(item.agentId); },
+                        onAnswerForm: onAnswerDeckForm, formRefusal: deckRefusal ?? deckFormRefusal ?? null, focusId: null, focusRef: noticeFocus, now: Date.now(), busy: deckBusy,
+                        onDismiss: (item, notes) => deckAct(item.id, { kind: 'deck.dismiss', item, notes }),
+                        onTrustWorkspace: (workspaceId) => trustFromCard(workspaceId)?.() ?? Promise.resolve({ ok: false, reason: 'Genie does not have that workspace here.' }),
+                    }}
                 />
                 </ErrorBoundary>}
                 {alertToasts && onDismissAlert ? <AlertToasts toasts={alertToasts} onDismiss={onDismissAlert} /> : null}

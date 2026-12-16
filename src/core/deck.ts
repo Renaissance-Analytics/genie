@@ -99,6 +99,22 @@ export interface DeckItem {
     detail?: string | undefined;
     /** The provider it is about (a rate-limit notice: `claude`), drawn as its logo — never an account name or address (Tynn issue #770). */
     provider?: string | undefined;
+    /**
+     * WHAT A NOTICE OF GENIE'S OWN ASKS OF THE PERSON (Tynn #1068): `action` waits on him (a permission, an approval, a
+     * sign-in, a setup step, a failure to fix) and stays until he acts; `info` only tells, and times out. Every producer of a
+     * `source: 'genie'` item declares it (guarded by test/genie-notice-toasts-1068.test.tsx); see `noticeClass`.
+     */
+    notice?: NoticeClass | undefined;
+}
+
+export type NoticeClass = 'info' | 'action';
+
+/**
+ * A notice's class (Tynn #1068). Only Genie's own items say `info`; anything else waiting is the person's to act on. An
+ * item of Genie's with no class read is ACTION NEEDED: a notice is never quietly timed out because its producer forgot.
+ */
+export function noticeClass(item: DeckItem): NoticeClass {
+    return item.source === 'genie' && item.notice === 'info' ? 'info' : 'action';
 }
 
 /**
@@ -304,7 +320,8 @@ export function deckBand(items: readonly DeckItem[]): readonly DeckItem[] {
  * its agent is not waiting, so it is not a number that asks for the person. Stale ones are said beside it, by name.
  */
 export function needsYouCount(items: readonly DeckItem[]): number {
-    return deckBand(items).filter((i) => !isStale(i)).length;
+    // A notice that only tells (Tynn #1068) waits on nobody: it is a toast that times out, never a number on the badge.
+    return deckBand(items).filter((i) => !isStale(i) && noticeClass(i) === 'action').length;
 }
 
 /** The questions whose agent is gone, still unanswered: their own band, in rank order (named for the earlier runs it once held too). */

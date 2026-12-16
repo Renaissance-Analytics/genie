@@ -667,7 +667,7 @@ const nextCueId = (): string => `cue_${Date.now().toString(36)}_${(cueCounter +=
  * the master switch are on) and raises a toast naming the WORKSPACE and the AGENT. The first
  * snapshot after boot alerts nobody.
  */
-function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<string, boolean | string>> | null, show: (toast: { title: string; body: string; color?: string }) => void, cue: (cue: NewCue) => void): void {
+function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<string, boolean | string>> | null, show: (toast: { title: string; body: string; color?: string; osOnly?: boolean }) => void, cue: (cue: NewCue) => void): void {
     const prev = useRef<AlertSnapshot | null>(null);
     // The last handoff time seen per agent (Tynn #658): a finish alerts once, however its row comes and goes.
     const handoffsSeen = useRef<ReadonlyMap<string, number | null>>(new Map());
@@ -678,7 +678,8 @@ function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<string, bo
         soundAndCue({ sound: alertSound(alert.kind, settings ?? {}), volume: alertVolume(alert.kind, clientSoundValues()), cue: cueOfAlert(alert, Date.now(), nextCueId()), settings: settings ?? {}, add: cue });
         // The agent's workspace colour beside its address (genie#1300).
         const color = snapshot.workspaces?.find((w) => w.id === alert.workspace)?.color;
-        show({ ...toastFor(alert, slugsFor(snapshot.workspaces ?? [])), ...(color ? { color } : {}) });
+        // A notice of Genie's own that needs the person is its own toast already (Tynn #1068): in front, only its sound.
+        show({ ...toastFor(alert, slugsFor(snapshot.workspaces ?? [])), ...(color ? { color } : {}), ...(alert.kind === 'genieneeds' ? { osOnly: true } : {}) });
     };
     useEffect(() => {
         const next: AlertSnapshot = { deckItems: snapshot.deckItems, agents: snapshot.agents.map((a) => ({ id: a.id, name: a.name, workspaceId: a.workspaceId, state: a.state, reason: a.reason, handoff: a.handoff ?? null })) };
@@ -1210,11 +1211,15 @@ function DesktopApp({ bridge }: AppProps) {
     // An alert's toast (genie#1211): Genie in front → its own, bottom-left, clear of the chat; behind → the OS notification.
     const [alertToasts, setAlertToasts] = useState<readonly AlertToast[]>([]);
     const dismissAlert = useCallback((id: string) => setAlertToasts((prev) => prev.filter((t) => t.id !== id)), []);
-    const showAlert = useCallback((toast: { title: string; body: string; color?: string; action?: AlertToast['action'] }) => {
-        if (alertDelivery(typeof document !== 'undefined' && document.hasFocus()) === 'in-app') {
+    const showAlert = useCallback((toast: { title: string; body: string; color?: string; action?: AlertToast['action']; osOnly?: boolean }) => {
+        // `osOnly` (Tynn #1068): what the alert is about already has its own toast here (a notice), so only the OS notification.
+        const { osOnly, ...shown } = toast;
+        const delivery = alertDelivery(typeof document !== 'undefined' && document.hasFocus(), { osOnly: osOnly === true });
+        if (delivery === 'none') return;
+        if (delivery === 'in-app') {
             const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            setAlertToasts((prev) => [...prev.slice(-7), { id, ...toast }]);
-            setTimeout(() => dismissAlert(id), toast.action ? ALERT_ACTION_TOAST_MS : ALERT_TOAST_MS);
+            setAlertToasts((prev) => [...prev.slice(-7), { id, ...shown }]);
+            setTimeout(() => dismissAlert(id), shown.action ? ALERT_ACTION_TOAST_MS : ALERT_TOAST_MS);
         } else if (typeof Notification !== 'undefined' && Notification.permission !== 'denied') {
             try { new Notification(toast.title, { body: toast.body }); } catch { /* no notification surface here */ }
         }
@@ -1284,7 +1289,8 @@ function DesktopApp({ bridge }: AppProps) {
             // A RATE-LIMIT ALERT the person set (Tynn #748): its own sound, held by Do not disturb, and a notice naming the account.
             if (action.kind === 'limit-alert' && action.title && action.body) {
                 soundAndCue({ sound: limitAlertSound(action.sound ?? 'synth', soundSettings.current ?? {}), volume: alertVolume(null, clientSoundValues()), cue: cueOfAction(action, cueAgents.current, Date.now(), nextCueId()), settings: soundSettings.current ?? {}, add: keepCue });
-                showAlert({ title: action.title, body: action.body });
+                // Its notice is a toast of its own (Tynn #1068): with Genie in front, no second, passing one.
+                showAlert({ title: action.title, body: action.body, osOnly: true });
                 return;
             }
             // HOW A CLAUDE SIGN-IN OR SIGN-OUT CAME OUT (Tynn #1011).
