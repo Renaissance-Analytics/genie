@@ -13,7 +13,7 @@
  * Checks: (1) the owner's window shows the prompt, naming both builds, with Update host; (2) the REMOTE badge has the host's
  * menu, says the host is behind, and the menu offers Update host; (3) Update host asks STUDIO's `host.update` and says the
  * host's words; (4) while STUDIO restarts the window still says where the update stands; (5) once it is back on the new
- * build, the result is said; (6) `host.update` was asked exactly once; (7) CONTROL: a guest's window on an older host shows
+ * build, the result is said in the connected window, and the badge no longer says behind; (6) `host.update` was asked exactly once; (7) CONTROL: a guest's window on an older host shows
  * neither the prompt nor the menu, and never asks `host.update`.
  * Out: 1-prompt.png, 2-host-menu.png, 3-updating.png, 4-restarting.png, 5-done.png, 6-guest.png, proof.json.
  * Exit 0 all proven; 1 a check failed; 2 cannot run here.
@@ -37,7 +37,7 @@ const RUN_BEGAN = Date.now();
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'host-update-offer'));
-const PORT = Number(process.env.HOST_UPDATE_OFFER_CDP_PORT ?? 9371);
+const PORT = Number(process.env.HOST_UPDATE_OFFER_CDP_PORT ?? 9376);
 const WIDTH = 1280;
 const HEIGHT = 720;
 const PIN = '246810';
@@ -236,8 +236,12 @@ async function pairUntil(cdp, url, label, done, ms = 90_000) {
     const until = Date.now() + ms;
     while (Date.now() < until) {
         if (await cdp.evaluate(done).catch(() => false)) return true;
-        await cdp.evaluate(PAIR(url)).catch(() => false);
-        await sleep(2_500);
+        // One attempt at a time: a second PIN sent while the first still dials closes the first connection.
+        if (await cdp.evaluate(PAIR(url)).catch(() => false)) {
+            const settled = Date.now() + 10_000;
+            while (Date.now() < settled && !(await cdp.evaluate(`Boolean(document.querySelector('[data-remote-badge]'))`).catch(() => false))) await sleep(300);
+        }
+        await sleep(1_000);
     }
     proof.notes.push(`timed out pairing: ${label}`);
     return false;
@@ -296,10 +300,14 @@ try {
 
     // (5) Paired again (this test host mints no token, so the window asks for the PIN), the result on the new build.
     await pairUntil(win, STUDIO_URL, 'studio again', `Boolean(document.querySelector('[data-host-update="done"]'))`, 90_000);
+    // The result, in the connected window (its badge back), not only on the connecting screen.
+    await waitFor(win, 'the window to be connected again', `Boolean(document.querySelector('[data-remote-badge]'))`, 20_000);
     proof.seen.done = await win.evaluate(`(document.querySelector('[data-host-update="done"]')?.textContent ?? '').trim()`);
-    check('5-the-result-is-said-on-the-new-build', proof.seen.done === `studio is updated: it runs Genie ${VERSION}.`, proof.seen.done);
+    proof.seen.doneConnected = await win.evaluate(`Boolean(document.querySelector('[data-remote-badge]'))`);
+    proof.seen.doneBehind = await win.evaluate(`document.querySelector('[data-action="host-menu"]')?.getAttribute('data-host-behind') ?? null`);
+    check('5-the-result-is-said-on-the-new-build-in-the-connected-window', proof.seen.done === `studio is updated: it runs Genie ${VERSION}.` && proof.seen.doneConnected && proof.seen.doneBehind === 'false', { said: proof.seen.done, connected: proof.seen.doneConnected, behind: proof.seen.doneBehind });
     await shot(win, '5-done');
-    check('6-host-update-was-asked-exactly-once', studio.heard.updates === 1, { updates: studio.heard.updates, calls: studio.heard.calls.filter((m) => m.startsWith('host.')) });
+    check('6-host-update-was-asked-exactly-once', studio.heard.updates === 1, { updates: studio.heard.updates, hellos: studio.heard.hellos, calls: studio.heard.calls.filter((m) => m.startsWith('host.')) });
 
     // (7) CONTROL: a guest on an older host is offered nothing, and asks nothing.
     await main.evaluate(`window.genie.remoteWindows.open(${JSON.stringify(GUEST_URL)}, 'guestbox').then(() => true)`);
