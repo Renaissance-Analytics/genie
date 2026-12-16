@@ -350,6 +350,24 @@ try {
         const cleared = JSON.parse(await cdp.evaluate(ROWS));
         check(await cdp.evaluate(`[...document.querySelectorAll('[data-activity-row]')].length > 0 && [...document.querySelectorAll('[data-activity-row]')].every((r) => r.getAttribute('data-cue-seen') === 'true')`) && Object.values(cleared.slots).every((s) => s === ''), '18. seen: every Activity row is seen (kept, dimmed) and every slot is empty again', JSON.stringify(cleared.slots));
         await shot(cdp, 'all-seen');
+
+        // OUTSIDE COMMUNICATIONS (Tynn #1111): mail from an agent on another workstation, raised through main's `genie:action`
+        // path (the probe's door) as genie-host says it — on its recipient, naming the sender and the station.
+        const titleOutside = `JSON.stringify((() => { const bar = document.querySelector('[data-title-bar]'); const chip = bar?.querySelector('[data-title-outside]'); if (!chip) return null; const all = [...bar.querySelectorAll('*')]; return { n: chip.getAttribute('data-title-outside'), from: chip.querySelector('[data-title-outside-from]')?.textContent ?? '', to: chip.querySelector('[data-title-outside-to]')?.textContent ?? '', more: chip.querySelector('[data-title-outside-more]')?.textContent ?? '', afterSpacer: all.indexOf(chip) > all.indexOf(bar.querySelector('[data-title-spacer]')), beforeMachine: !bar.querySelector('[data-workstation-health]') || all.indexOf(chip) < all.indexOf(bar.querySelector('[data-workstation-health]')) }; })())`;
+        check(JSON.parse(await cdp.evaluate(titleOutside)) === null, '19. CONTROL: nothing from outside yet, nothing in the title bar');
+        await action(cdp, { agentId: ATLAS.id, kind: 'outsidemail', id: 'msg_outside_1', from: 'kai@shop@BetaBox', station: 'BetaBox' });
+        await sleep(1200);
+        const one = JSON.parse(await cdp.evaluate(titleOutside));
+        check(one !== null && one.from === 'kai@shop@BetaBox' && one.to === ATLAS.name && one.more === '' && one.afterSpacer && one.beforeMachine, '20. the title bar’s right side, before the machine name, says who wrote from where, to whom', JSON.stringify(one));
+        const outsideCue = JSON.parse(await cdp.evaluate(ROWS)).slots.tynn;
+        check(outsideCue === 'outsidemail', '21. its own event: the recipient’s workspace row shows the outside-mail cue', String(outsideCue));
+        await shot(cdp, 'outside-1111');
+        await shot(cdp, 'outside-1111-title', '[data-title-bar]', 2);
+        await action(cdp, { agentId: WREN.id, kind: 'outsidemail', id: 'msg_outside_2', from: 'lux@blog@GammaBox', station: 'GammaBox' });
+        await sleep(1200);
+        const two = JSON.parse(await cdp.evaluate(titleOutside));
+        check(two !== null && two.from === 'lux@blog@GammaBox' && two.to === WREN.name && two.more === '+1', '22. a second exchange: the newest, and +1', JSON.stringify(two));
+        await shot(cdp, 'outside-1111-two-title', '[data-title-bar]', 2);
     }
 } catch (error) {
     check(false, 'the run did not finish', error instanceof Error ? error.message : String(error));
