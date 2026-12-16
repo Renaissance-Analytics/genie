@@ -6,7 +6,7 @@ import { EMPTY_FEATURES, type FeatureData, type FrontDoorStatus } from '../src/r
 /**
  * THE FRONT DOOR'S LINES IN HOSTING — each a fact with its fix beside it, shown ONLY when true
  * (§4.5's signal rule): the certificate not yet trusted offers the one-click trust; a declined
- * hosts-file prompt shows the error, the block to paste and where, and a retry; no bundled Caddy
+ * hosts-file prompt says the sites work in Genie's browser and offers Set up (Genie's own prompt, never a paste); no bundled Caddy
  * says so. All quiet → no line at all, never "everything fine" furniture.
  */
 
@@ -49,14 +49,14 @@ describe('the front door lines', () => {
         expect(html).toMatch(/could not issue the certificate for docs\.gen: EACCES/);
     });
 
-    it('a declined hosts-file prompt: the error, the block to paste, where it goes, and Try again', () => {
+    it('a declined hosts-file prompt: the sites work in Genie’s browser, and Set up runs the setup — no block to paste by hand', () => {
         const html = render({ ...running, hosts: { changed: false, elevated: false, error: 'Request dismissed', manualBlock: '# >>> genie .gen sites — managed, do not edit between the markers\n127.0.0.1 docs.gen\n# <<< genie .gen sites' } });
         expect(lines(html)).toEqual(['data-frontdoor-line="hosts"']);
         expect(html).toMatch(/Request dismissed/);
-        expect(html).toContain('data-manual-block');
-        expect(html).toMatch(/127\.0\.0\.1 docs\.gen/);
-        expect(html).toMatch(/\/etc\/hosts/);
-        expect(html).toMatch(/Try again/);
+        expect(html).toMatch(/in Genie’s browser/);
+        expect(html).not.toContain('data-manual-block');
+        expect(html).not.toMatch(/127\.0\.0\.1 docs\.gen|\/etc\/hosts|[Pp]aste/);
+        expect(html).toMatch(/Set up/);
     });
 
     it(':443 held by another process: the reason naming the holder, and Try again — not the "off" line with nothing to click', () => {

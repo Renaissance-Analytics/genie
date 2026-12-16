@@ -498,6 +498,8 @@ export type FeatureAction =
     | { kind: 'hosting.trustCertificate' }
     /** Try the hosts block again after a declined prompt. */
     | { kind: 'hosting.syncHosts' }
+    /** Tynn #1103: the one setup "Open in your browser" runs (certificate trust + hosts file, one prompt), from Hosting's notice. */
+    | { kind: 'hosting.setUpReach' }
     | { kind: 'hosting.retryFrontDoor' }
     | { kind: 'hosting.startSite'; siteId: string }
     | { kind: 'hosting.stopSite'; siteId: string }

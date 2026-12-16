@@ -11,11 +11,18 @@
  *      Genie's own sync writes its block (what the one prompt does). Relaunched: the row says "In your browser". Shot.
  * The OS prompt itself cannot be answered in a VM: the setup path is held by test/site-open-in-your-browser-1103.test.tsx.
  *
+ * The window is the owner's size (1858 px wide, as the other rows use), and the row's Open in your browser button is checked
+ * to be inside the window as it opens, before any scroll. On Linux the hosts-file notice is shot too, when the OS refuses the
+ * hosts write (no polkit agent answers in the VM): it says the site works in Genie's browser and offers Set up, nothing to
+ * paste. On Windows (In-Session, the standard user `genie`) the first launch runs as on Linux; the second needs an
+ * administrator (the machine's Root store, the hosts file), which this user is not, so it is skipped and says so.
+ *
  * It launches Electron and uses sudo, so it refuses to run anywhere but CI or a test machine. Exit 0 all passed; 1 a check
  * failed; 2 cannot run here. Every wait has a deadline, and the whole run has one.
  */
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { endOwnRun } from './end-own-tree.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -25,6 +32,11 @@ import { dirname, join } from 'node:path';
 
 if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron and uses sudo, and runs only on CI or a test machine'); process.exit(2); }
 
+const WIN = process.platform === 'win32';
+const RUN_BEGAN = Date.now();
+/** The owner's window (the other rows' size): wide enough that the row's actions are where a person sees them. */
+const WIDTH = 1858;
+const HEIGHT = 1000;
 const PORT = Number(process.env.CDP_PORT ?? 9431);
 const BROWSER_PORT = PORT + 1;
 const OUT = process.env.OPEN_YOURS_OUT ?? join(process.cwd(), 'ci-out', 'site-open-in-your-browser');
@@ -79,6 +91,28 @@ class Cdp {
 }
 const targets = async (port) => (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
 
+/** The owner's window size, as dashboard-table-cdp sizes it: the OS window, then (if the frame differs) the page itself. */
+async function sizeWindow(cdp, page) {
+    const browser = await Cdp.connect((await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json()).webSocketDebuggerUrl);
+    const w = await browser.send('Browser.getWindowForTarget', { targetId: page.id });
+    if (w.result?.windowId) await browser.send('Browser.setWindowBounds', { windowId: w.result.windowId, bounds: { windowState: 'normal', left: 0, top: 0, width: WIDTH, height: HEIGHT } });
+    browser.close();
+    const hypr = (...args) => (WIN ? { status: 1, stdout: '' } : spawnSync('hyprctl', args, { encoding: 'utf8', env: process.env }));
+    const active = hypr('activewindow', '-j');
+    if (active.status === 0) {
+        try { if (JSON.parse(active.stdout).floating === false) hypr('dispatch', 'togglefloating'); } catch { /* not json */ }
+        hypr('dispatch', 'resizeactive', 'exact', String(WIDTH), String(HEIGHT));
+        hypr('dispatch', 'moveactive', 'exact', '0', '0');
+    }
+    await sleep(1500);
+    const inner = await cdp.evaluate('({ w: window.innerWidth, h: window.innerHeight })').catch(() => null);
+    if (!inner || inner.w !== WIDTH) await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await sleep(300);
+    console.log(`  window: ${JSON.stringify(await cdp.evaluate('({ w: window.innerWidth, h: window.innerHeight })').catch(() => null))} (was ${JSON.stringify(inner)})`);
+}
+/** Where an element is against the window, as it is now (no scroll): inside means the person sees it without scrolling. */
+const inView = (cdp, selector) => cdp.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; const b = e.getBoundingClientRect(); return { left: Math.round(b.left), top: Math.round(b.top), right: Math.round(b.right), bottom: Math.round(b.bottom), w: window.innerWidth, h: window.innerHeight, inside: b.width > 0 && b.left >= 0 && b.top >= 0 && b.right <= window.innerWidth && b.bottom <= window.innerHeight }; })()`);
+
 const user = mkdtempSync(join(tmpdir(), 'open-yours-user-'));
 const home = join(user, '.genie');
 const data = mkdtempSync(join(tmpdir(), 'open-yours-data-'));
@@ -95,9 +129,9 @@ seedWhatsNewSeen(home);
 
 const logFile = join(OUT, 'electron.log');
 const log = openSync(logFile, 'a');
-const inSession = process.platform === 'linux' && process.env.CI_DISPLAY !== 'xvfb' && process.env.XDG_SESSION_TYPE === 'wayland' && !!process.env.WAYLAND_DISPLAY;
+const inSession = WIN || process.platform === 'linux' && process.env.CI_DISPLAY !== 'xvfb' && process.env.XDG_SESSION_TYPE === 'wayland' && !!process.env.WAYLAND_DISPLAY;
 const DISPLAY = ':78';
-const xvfb = inSession ? null : spawn('Xvfb', [DISPLAY, '-screen', '0', '1440x900x24'], { stdio: 'ignore', detached: true });
+const xvfb = inSession ? null : spawn('Xvfb', [DISPLAY, '-screen', '0', '1920x1080x24'], { stdio: 'ignore', detached: true });
 xvfb?.unref();
 if (xvfb) await sleep(1000);
 const env = { ...process.env, ...(inSession ? {} : { DISPLAY }), HOME: user, USERPROFILE: user, GENIE_HOME: home, GENIE_PAGE_PROBE: '1' };
@@ -110,22 +144,38 @@ if (process.env.OPEN_YOURS_CADDY) {
     const electronBin = createRequire(join(process.cwd(), 'package.json'))('electron');
     const runtime = join(dirname(electronBin), 'resources', 'runtime');
     mkdirSync(runtime, { recursive: true });
-    placedCaddy = join(runtime, 'caddy');
+    placedCaddy = join(runtime, WIN ? 'caddy.exe' : 'caddy');
     copyFileSync(process.env.OPEN_YOURS_CADDY, placedCaddy);
-    chmodSync(placedCaddy, 0o755);
-    const sysctl = spawnSync('sudo', ['-n', 'sysctl', '-w', 'net.ipv4.ip_unprivileged_port_start=0'], { encoding: 'utf8' });
+    if (!WIN) chmodSync(placedCaddy, 0o755);
+    const sysctl = WIN ? { stdout: 'Windows: no privileged ports' } : spawnSync('sudo', ['-n', 'sysctl', '-w', 'net.ipv4.ip_unprivileged_port_start=0'], { encoding: 'utf8' });
     console.log(`  caddy placed at ${placedCaddy}; ${(sysctl.stdout || sysctl.stderr).trim()}`);
 }
 
 let app = null;
+const electron = createRequire(join(process.cwd(), 'package.json'))('electron');
 const launch = () => {
-    app = spawn('npx', ['electron', '.', '--no-sandbox', '--password-store=gnome-libsecret', `--remote-debugging-port=${PORT}`, `--genie-browser-debug-port=${BROWSER_PORT}`, `--user-data-dir=${data}`], { env, stdio: ['ignore', log, log], detached: true });
+    const args = ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=gnome-libsecret']), `--remote-debugging-port=${PORT}`, `--genie-browser-debug-port=${BROWSER_PORT}`, `--user-data-dir=${data}`];
+    app = spawn(electron, args, { env, stdio: ['ignore', log, log], detached: !WIN, windowsHide: false });
 };
+const hostPid = () => { try { return JSON.parse(readFileSync(join(home, 'runtime', 'host.json'), 'utf8')).pid ?? null; } catch { return null; } };
 /** Everything of this run's Genie: the window, genie-host, the Genie browser, Caddy. */
 const stopAll = async () => {
+    if (WIN) {
+        // Tynn #1031: the app's tree and this run's genie-host, ended, waited for and said by the one Windows helper.
+        if (app) {
+            const ended = await endOwnRun({ app, hostPid: hostPid(), since: RUN_BEGAN });
+            check(ended.ok, 'nothing of this run is left running by its own cleanup', ended.ok ? '' : ended.words);
+        }
+        app = null;
+        await sleep(2500);
+        return;
+    }
+    // A hosts write the OS is still asking about (a polkit agent that did answer) goes with the run.
+    spawnSync('sudo', ['-n', 'pkill', '-f', `pkexec.*${home}`]);
     for (const p of processes()) if (p.args.includes(data) || p.args.includes(home) || p.args.includes('--genie-browser')) { try { process.kill(p.pid, 'SIGKILL'); } catch { /* gone */ } }
     try { const hostPid = JSON.parse(readFileSync(join(home, 'runtime', 'host.json'), 'utf8')).pid; process.kill(hostPid, 'SIGKILL'); } catch { /* none */ }
-    try { process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ }
+    try { if (app) process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ }
+    app = null;
     await sleep(2500);
 };
 const end = async (code) => {
@@ -144,6 +194,7 @@ async function openHosting(label) {
     const page = await until('the window', 60_000, async () => mainWindow(await targets(PORT)));
     if (!page) { check(false, `${label}: the main window came up`); return null; }
     const cdp = await Cdp.connect(page.webSocketDebuggerUrl);
+    await sizeWindow(cdp, page);
     check(await until('window.genie', 60_000, () => cdp.evaluate('typeof window.genie === "object" && document.readyState === "complete"')) === true, `${label}: the main window came up, with its preload`);
     // What's new is closed with the shared helper (the homes are seeded as seen; this is the belt to that).
     await closeWhatsNew((expression) => cdp.evaluate(expression));
@@ -182,8 +233,13 @@ try {
         check(first.reach === 'off', 'no front door here: the row says Genie’s browser only, and why in its tooltip', `${first.reach}: ${words}; ${first.door?.reason}`);
     }
     check(await cdp.evaluate(`document.querySelectorAll('[role="dialog"]').length`) === 0, 'nothing covers the row for its shot', await cdp.evaluate(`[...document.querySelectorAll('[role="dialog"]')].map((d) => (d.textContent ?? '').slice(0, 80)).join(' | ')`));
-    await cdp.shot('1-hosting-row-setup-zoom.png', '[data-site]');
+    await sleep(800);
+    const where = await inView(cdp, '[data-site] [data-site-action="open-in-your-browser"]');
+    check(where?.inside === true, `the row's Open in your browser button is inside the ${WIDTH} px window as Hosting opens, no scroll`, JSON.stringify(where));
+    const reachWhere = await inView(cdp, '[data-site] [data-site-reach]');
+    check(reachWhere?.inside === true, 'and so is the row\'s reach word', JSON.stringify(reachWhere));
     await cdp.shot('1-hosting-row-setup.png');
+    await cdp.shot('1-hosting-row-setup-zoom.png', '[data-site]');
 
     // The site panel's bar: through the product, a workspace tab with the site in it.
     const tabs = { tabs: [{ id: 'sitetab', name: 'Storefront', layout: 'single', cells: [{ kind: 'site', ref: HOST }] }] };
@@ -210,11 +266,36 @@ try {
         await b.shot('3-genie-browser-toolbar-zoom.png', '[data-browser-toolbar]');
         b.close();
     }
+
+    // The hosts-file notice. A fresh machine often shows it already (the hosts write waiting on the person); when it does
+    // not, Linux asks the OS once (pkexec, no polkit agent answers in the VM) and the refusal leaves it. Windows is never
+    // asked here: its UAC prompt sits on the secure desktop with nobody to answer. The notice's contract on every OS is
+    // test/hosts-notice-sets-up-1103.test.tsx.
+    if (first.door?.running) {
+        await cdp.evaluate(`window.location.hash = '#genie://hosting'; true`);
+        await sleep(1500);
+        let tried = 'not asked: the notice was already there';
+        if (!(await cdp.evaluate(`!!document.querySelector('[data-frontdoor-line="hosts"]')`))) {
+            tried = WIN ? 'not asked on Windows' : await cdp.evaluate(`Promise.race([(window.genieTest ?? window.genie).features.act({ kind: 'hosting.syncHosts' }).then(() => 'ok', (e) => String(e)), new Promise((r) => setTimeout(() => r('still asking'), 15000))])`);
+        }
+        console.log(`  hosts sync: ${tried}`);
+        const notice = await until('the hosts notice', 15_000, () => cdp.evaluate(`(() => { const l = document.querySelector('[data-frontdoor-line="hosts"]'); return l ? { text: l.textContent, buttons: [...l.querySelectorAll('button')].map((b) => b.textContent.trim()), pre: !!l.querySelector('pre, [data-manual-block]') } : null; })()`));
+        if (notice) {
+            check(/in Genie’s browser/.test(notice.text) && !/paste|yourself|\/etc\/hosts/i.test(notice.text) && !notice.pre, 'the hosts notice: works in Genie’s browser, nothing to paste or do by hand', JSON.stringify(notice));
+            check(JSON.stringify(notice.buttons) === '["Set up"]', 'its one button is Set up', JSON.stringify(notice.buttons));
+            await cdp.shot('5-hosts-notice.png');
+            await cdp.shot('5-hosts-notice-zoom.png', '[data-frontdoor-line="hosts"]');
+        } else {
+            console.log(`NOTE no hosts notice in this run (the OS did not refuse the hosts write: ${tried}); the notice is held by its unit test`);
+        }
+    }
     cdp.close();
     await stopAll();
 
     // ---- 2. What the one prompt does, done by Genie's own install script and Genie's own hosts sync ----
-    if (first.door?.running) {
+    if (WIN) {
+        console.log('NOTE Windows: phase 2 needs an administrator (the machine Root store and the hosts file); this VM runs as the standard user genie, as a person does, so it is skipped. The setup path is held by the unit tests.');
+    } else if (first.door?.running) {
         const ca = walk(home).find((f) => /gen-ca[\\/]ca\.crt$/.test(f));
         check(!!ca, 'Genie made its certificate authority', ca ?? 'none under the home');
         const install = 'if command -v update-ca-certificates >/dev/null 2>&1; then cp -f "$1" /usr/local/share/ca-certificates/genie-local-development-ca.crt && update-ca-certificates; else trust anchor --store "$1"; fi';

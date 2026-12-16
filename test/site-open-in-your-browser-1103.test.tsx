@@ -243,3 +243,24 @@ describe('the Genie browser window asks genie-host for the same setup', () => {
         expect(asked).toEqual([]);
     });
 });
+
+describe('Hosting’s hosts-file notice runs the same setup (no paste block, nothing by hand)', () => {
+    it('`hosting.setUpReach` → the ONE #743 prompt (certificate + hosts file); the site is then reachable; nothing is opened', async () => {
+        const r = rig = await reachRig();
+        await r.window();
+        await shopAdded(r);
+        expect((await reachOf(r)).kind).toBe('setup');
+        await (await r.features()).act({ kind: 'hosting.setUpReach' });
+        await settled(r);
+        expect(r.elevationsAsked.map((b) => b.map((s) => s.id))).toEqual([['trust', HOSTS_STEP_ID]]);
+        expect((await reachOf(r)).kind).toBe('browser');
+        expect(r.externalOpened).toEqual([]);
+    });
+
+    it('a declined prompt is a refusal with the OS’s reason', async () => {
+        const r = rig = await reachRig();
+        await r.window({ client: { elevate: async (): Promise<ElevationOutcome> => ({ ok: false, failed: null, error: 'The operation was canceled by the user.' }) } as never });
+        await shopAdded(r);
+        await expect((await r.features()).act({ kind: 'hosting.setUpReach' })).rejects.toThrow(/canceled by the user/);
+    });
+});

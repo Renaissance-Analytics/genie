@@ -6,7 +6,7 @@ import type { HostingApi } from './hosting-host.js';
 import type { HostedProcess } from './process-book.js';
 import { ROW_LOG_LINES } from '../core/output-tail.js';
 import type { SitePin } from './php-versions.js';
-import { readySiteForYourBrowser } from './site-reach-open.js';
+import { readySiteForYourBrowser, runReachSetup } from './site-reach-open.js';
 import {
     createService, createSite, detachService, openSite, removeService, removeSite, restartSite, serviceLogs,
     setActiveService, siteDefaultsIn, siteEditTarget, siteLogs, startService, startSite, stopService, stopSite,
@@ -186,6 +186,10 @@ export async function applyHostingFeatureAction(services: HostingFeatureServices
         }
         case 'hosting.syncHosts':
             await services.syncHosts();
+            break;
+        case 'hosting.setUpReach':
+            // Hosting's notice (Tynn #1103): the same one prompt as Open in your browser; a decline is a refusal with why.
+            await runReachSetup({ trustCertificate: () => services.trustCertificate(), syncHosts: () => services.syncHosts() });
             break;
         case 'hosting.retryFrontDoor':
             // The person's Try again on a front door whose port another process held: asked again; started when free.

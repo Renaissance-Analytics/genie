@@ -686,14 +686,13 @@ function FrontDoorLines({ frontDoor, onAction }: { frontDoor: FrontDoorStatus; o
                 <p data-frontdoor-line="certificate" className="border-b border-[var(--border-1)] px-5 py-2 text-sm">{frontDoor.certificateError}</p>
             ) : null}
             {hosts && 'error' in hosts ? (
-                <div data-frontdoor-line="hosts" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-5 py-2 text-sm">
-                    <div className="flex items-center gap-3">
-                        <span>
-                            Genie could not update the hosts file ({hosts.error}). Paste this block into <span className="font-mono">{frontDoor.hostsPath}</span> yourself, or try again.
-                        </span>
-                        <Button size="xs" type="button" className={button} onClick={() => onAction({ kind: 'hosting.syncHosts' })}>Try again</Button>
-                    </div>
-                    <pre data-manual-block className="overflow-auto rounded-md bg-[var(--bg-1)] p-2 font-mono text-xs">{hosts.manualBlock}</pre>
+                // Tynn #1103: Genie does the setup itself (one OS prompt); the person never edits a system file by hand.
+                <div data-frontdoor-line="hosts" className="flex items-center gap-3 border-b border-[var(--border-1)] px-5 py-2 text-sm">
+                    <span>
+                        Your sites work in Genie’s browser. To open them in your own browser, Set up asks your computer once for permission.
+                        <span data-hosts-error className="block text-[var(--fg-3)]">{hosts.error}</span>
+                    </span>
+                    <Button size="xs" type="button" icon="globe" className={button} title="Trust Genie’s certificate and add your sites to the hosts file, with one prompt" onClick={() => onAction({ kind: 'hosting.setUpReach' })}>Set up</Button>
                 </div>
             ) : null}
         </>

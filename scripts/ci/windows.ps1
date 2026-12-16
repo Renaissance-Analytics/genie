@@ -57,7 +57,7 @@ $Rows = @(
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
     'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-notices', 'chat-long-lines', 'ftq-survives-restart',
-    'trust-step', 'accounts-popover', 'claude-accounts', 'usage-on-switch', 'limit-hold', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain',
+    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'usage-on-switch', 'limit-hold', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
@@ -427,6 +427,17 @@ function Row-php-live-shots { Need-Build; Need-TestMachine; Run 'php-live-shots-
 function Row-php-card-shots { Need-Build; Need-TestMachine; Run 'php-card-shots-cdp' { node scripts/php-live-shots-cdp.mjs --card } }
 function Row-ftq-survives-restart { Need-Build; Need-TestMachine; Run 'ftq-survives-restart-cdp' { node scripts/ftq-survives-restart-cdp.mjs } }
 function Row-trust-step { Need-Build; Need-TestMachine; Run 'trust-step-cdp' { node scripts/trust-step-cdp.mjs } }
+# OPEN IN YOUR BROWSER (Tynn #1103): a real front door (the pinned Caddy beside this tree's Electron), the site row, the
+# panel bar and the Genie browser's toolbar, at the owner's window size. The standard user cannot do what the prompt's
+# administrator does, so the script's second launch says it is skipped here (see the script).
+function Row-site-open-in-your-browser {
+    Need-Build; Need-TestMachine
+    Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }
+    $own = @{ OPEN_YOURS_CADDY = (Join-Path $Repo 'build\runtime\caddy.exe'); OPEN_YOURS_OUT = (Join-Path $Out 'site-open-in-your-browser') }
+    $before = @{}
+    foreach ($k in $own.Keys) { $before[$k] = [Environment]::GetEnvironmentVariable($k, 'Process'); [Environment]::SetEnvironmentVariable($k, $own[$k], 'Process') }
+    try { Run 'site-open-in-your-browser-cdp' { node scripts/site-open-in-your-browser-cdp.mjs } } finally { foreach ($k in $own.Keys) { [Environment]::SetEnvironmentVariable($k, $before[$k], 'Process') } }
+}
 function Row-accounts-popover { Need-Build; Need-TestMachine; Run 'accounts-popover-cdp' { node scripts/accounts-popover-cdp.mjs } }
 function Row-claude-accounts { Need-Build; Need-TestMachine; Run 'claude-accounts-cdp' { node scripts/claude-accounts-cdp.mjs } }
 function Row-sound-picker { Need-Build; Need-TestMachine; Run 'sound-picker-cdp' { node scripts/sound-picker-cdp.mjs } }
@@ -718,7 +729,7 @@ function Ceiling([string]$name) {
         { $_ -in 'spawn-host', 'app-stopped' } { return 120 }
         { $_ -in 'no-pty', 'smoke', 'layout', 'local-door-break', 'local-door', 'gapp-open', 'trust-step' } { return 360 }
         'accounts-popover' { return 540 }
-        { $_ -in 'plan-popover', 'ftq-survives-restart' } { return 480 }
+        { $_ -in 'plan-popover', 'ftq-survives-restart', 'site-open-in-your-browser' } { return 480 }
         'dashboard-table' { return 720 }
         'dashboard-notices' { return 600 }
         'chat-long-lines' { return 480 }
