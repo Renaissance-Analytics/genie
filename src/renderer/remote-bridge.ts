@@ -921,6 +921,15 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
             },
         });
+        // A QUESTION'S VISUALS (Tynn #1071): screenshots together are over the door's frame, so one blob when large (RemoteHost).
+        if (bridge.questions) {
+            Object.assign(bridge.questions, {
+                visuals: async (id: string): Promise<{ ok: true; posts: DisplayPost[] } | { ok: false; reason: string }> => {
+                    try { return await decodeJson<{ ok: true; posts: DisplayPost[] } | { ok: false; reason: string }>(() => read('questions.visuals', id)); }
+                    catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
+                },
+            });
+        }
         terminalClient = localTerminalClient({ read: blobRead, release: ref => blobRead('content.release', ref), blobs: blobs!, on, limit });
         bridge.terminals = terminalClient.terminals;
         bridge.artboard = localArtboardClient({ read: blobRead, release: ref => blobRead('content.release', ref), blobs: blobs!, uploads: uploads!, pages: pages!, limit });
