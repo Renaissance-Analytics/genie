@@ -38,7 +38,7 @@ describe('a sound per alert', () => {
     it('the sound rows are shown in their groups — Needs you, Its turn, Its work, Messages — each kind once (COUNTED)', () => {
         const html = general({});
         const groups = [...html.matchAll(/data-sound-group="([a-z-]+)"[\s\S]*?(?=data-sound-group=|$)/g)].map((m) => [m[1], (m[0].match(/<li[^>]*data-setting="sound_[a-z]+"/g) ?? []).length]);
-        expect(groups).toEqual([['needs-you', 5], ['turn', 6], ['work', 5], ['messages', 2], ['things', 5], ['github', 4]]);
+        expect(groups).toEqual([['needs-you', 5], ['turn', 6], ['work', 5], ['messages', 3], ['things', 5], ['github', 4]]);
         expect(html).toMatch(/data-sound-group="needs-you"[^>]*>[\s\S]*?Needs you/);
     });
 

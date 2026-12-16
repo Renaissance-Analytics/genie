@@ -15,6 +15,7 @@ import type { DndHeaderView } from '../../core/dnd-header.js';
 import { FlowPills, type FlowPillsProps } from './FlowPills.js';
 import { RateLimitPills, type RateLimitPillsProps } from './Dashboard.js';
 import { HostUpdateMenu, type HostUpdateControl } from './HostUpdatePrompt.js';
+import type { OutsideExchange } from '../../core/outside-comms.js';
 
 /**
  * THE TITLE BAR — 36px, and the only chrome that is on every surface.
@@ -82,6 +83,12 @@ export interface TitleBarProps {
      * yet (no count, never a 0). Absent = this window has no AgentInbox to open.
      */
     inbox?: { unread: number | null; open: boolean; onToggle: () => void } | undefined;
+    /**
+     * OUTSIDE COMMUNICATIONS GOING ON (Tynn #1111): agents on other workstations writing to agents here, newest last — the
+     * exchanges still live (core/outside-comms.ts `liveExchanges`). Drawn on the right, the host's side, beside the machine
+     * name; `onOpen` opens the inbox where the messages are. Absent or empty = nothing drawn.
+     */
+    outside?: { exchanges: readonly OutsideExchange[]; onOpen?: (() => void) | undefined } | undefined;
     /**
      * The workspace on screen (genie#1300): its name with its colour, and the bar's lower edge in that colour, so which
      * workspace you are in is never in doubt. Absent = not in a workspace; `color: null` = none known yet (named, no swatch).
@@ -488,6 +495,28 @@ export function TitleBar(props: TitleBarProps) {
                     <RateLimitPills {...accountPills} />
                 </div>
             ) : null}
+            {/*
+              * INCOMING FROM OUTSIDE (Tynn #1111; the owner, 2026-11-25: "a visual display in the genie header during the exchange
+              * on the right side … host related data like machine name, and incoming activity"): while an exchange goes on, who
+              * wrote from which workstation, to whom here, and how many more. A click opens the inbox. no-drag: a click is ours.
+              */}
+            {props.outside && props.outside.exchanges.length > 0 && !scopedHome ? (() => {
+                const list = props.outside.exchanges;
+                const newest = list[list.length - 1]!;
+                const more = list.length - 1;
+                const title = list.map((e) => `${e.from} → ${e.to}`).join('\n');
+                return (
+                    <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-title-outside={list.length}
+                        onClick={() => props.outside?.onOpen?.()} title={title} aria-label={`Messages from other workstations: ${list.length}`}
+                        className="[-webkit-app-region:no-drag] flex min-w-0 shrink items-center gap-1.5 rounded-md bg-[var(--accent)]/15 px-2 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/25">
+                        <Icon name="radio-tower" size="xs" className="shrink-0 animate-pulse" />
+                        <span data-title-outside-from="" className="min-w-0 truncate font-mono">{newest.from}</span>
+                        <Icon name="arrow-right" size="xs" className="shrink-0" />
+                        <span data-title-outside-to="" className="shrink-0 font-medium">{newest.to}</span>
+                        {more > 0 ? <span data-title-outside-more={more} className="shrink-0 rounded-full bg-[var(--accent)]/20 px-1.5">{`+${more}`}</span> : null}
+                    </Button>
+                );
+            })() : null}
             {workstation && !scopedHome ? (
                 <div
                     data-workstation-health={workstation.healthy ? 'healthy' : 'unhealthy'}

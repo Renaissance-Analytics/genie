@@ -26,6 +26,7 @@ const noLocalSubscription = () => () => {};
 import { ROW_EMOJI, ROW_EMOJI_MS, type RowSignalKind } from '../core/agent-signals.js';
 import type { Headroom } from '../core/headroom.js';
 import { mailSignals, type MailSignal } from '../core/mail-signals.js';
+import { addExchange, liveExchanges, nextExchangeEnd, type OutsideExchange } from '../core/outside-comms.js';
 import { arrive, NO_PULSES, pulse, pulsingIds, type Pulses } from '../core/view-requests.js';
 import { CHAT_LIVE_LINES } from '../core/chat-window.js';
 import { DEFAULT_ROUTE, canonicalAgentRoute, carryChat, formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
@@ -1395,6 +1396,27 @@ function DesktopApp({ bridge }: AppProps) {
     }, [resolvedBridge, showAlert, keepCue]);
     // MAIL BETWEEN AGENTS ON THE BOARD (genie#1209): a send starts a signal, a read marks it, a tick lets it go.
     const [mailSignalList, setMailSignalList] = useState<readonly MailSignal[]>([]);
+    /*
+     * OUTSIDE COMMUNICATIONS GOING ON (Tynn #1111): mail from agents on other workstations, for the title bar's right side while
+     * each exchange goes on. Its sound is the generic path's (`outsidemail` is an alert kind); this keeps what the header
+     * shows, and one timer redraws it when the oldest exchange ends.
+     */
+    const [outsideList, setOutsideList] = useState<readonly OutsideExchange[]>([]);
+    const outsideRoster = useRef(snapshot.agents);
+    outsideRoster.current = snapshot.agents;
+    useEffect(() => resolvedBridge?.onAction?.((action) => {
+        if (action.kind !== 'outsidemail' || !action.agentId || !action.id || !action.from) return;
+        const to = outsideRoster.current.find((a) => a.id === action.agentId)?.name ?? action.agentId;
+        const now = Date.now();
+        setOutsideList((list) => addExchange(list, { id: action.id!, from: action.from!, to, station: action.station ?? '', at: now }, now));
+    }), [resolvedBridge]);
+    const [outsideTick, setOutsideTick] = useState(0);
+    useEffect(() => {
+        const end = nextExchangeEnd(outsideList, Date.now());
+        if (end === null) return;
+        const t = setTimeout(() => { setOutsideList((list) => liveExchanges(list, Date.now())); setOutsideTick((n) => n + 1); }, Math.max(0, end - Date.now()) + 50);
+        return () => clearTimeout(t);
+    }, [outsideList, outsideTick]);
     useEffect(() => resolvedBridge?.onAction?.((action) => {
         if (action.kind === 'mail-sent' && action.agentId && action.to && action.id) setMailSignalList((s) => mailSignals(s, { kind: 'sent', id: action.id!, from: action.agentId!, to: action.to!, at: Date.now() }));
         else if (action.kind === 'mail-read' && action.ids) setMailSignalList((s) => mailSignals(s, { kind: 'read', ids: action.ids!, at: Date.now() }));
@@ -2388,6 +2410,7 @@ function DesktopApp({ bridge }: AppProps) {
         <SoundCuesContext.Provider value={soundCuesView}>
         <Shell
             alertToasts={alertToasts}
+            outsideExchanges={outsideList}
             onDismissAlert={dismissAlert}
             pulsingWorkspaces={pulsingIds(pulses)}
             rowEmoji={rowEmoji}

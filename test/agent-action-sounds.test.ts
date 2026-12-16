@@ -64,10 +64,10 @@ describe('the registry has a row for each', () => {
         expect(by('needs-you')).toEqual(['question', 'approval', 'broken', 'limited', 'genieneeds']);
         expect(by('turn')).toEqual(['started', 'replied', 'finished', 'thumbsup', 'stopped', 'resumed']);
         expect(by('work')).toEqual(['edits', 'runs', 'reads', 'fetches', 'plans']);
-        expect(by('messages')).toEqual(['mail', 'agentmail']);
+        expect(by('messages')).toEqual(['mail', 'agentmail', 'outsidemail']);
         expect(by('things')).toEqual(['exits', 'siteup', 'sitedown', 'serviceup', 'flowdone']);
         expect(by('github')).toEqual(['ghissue', 'ghpr', 'ghsecurity', 'ghci']);
-        expect(ALERT_KINDS).toHaveLength(27);
+        expect(ALERT_KINDS).toHaveLength(28);
     });
 });
 
