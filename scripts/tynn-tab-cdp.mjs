@@ -665,7 +665,8 @@ try {
     check(marks.length >= 5 && marks.every((m) => m.role === 'img' && m.label === `${m.kind === 'hotfix' ? 'Hotfix' : 'Roadmap'} release` && m.title === m.label), 'D7-every-kind-mark-is-named-for-pointer-and-screen-reader', JSON.stringify(marks));
     const w28 = seenAll.waiting?.find((w) => w.id === 'rel-28');
     check(Boolean(w28) && w28.decision === null && w28.refused.includes('has no repository'), 'D4-a-refused-decision-shows-tynns-reason-on-that-card-only', JSON.stringify(w28 ?? null));
-    await ev(`document.querySelector('[data-release-waiting="rel-26"]')?.scrollIntoView({ block: 'start' })`); await sleep(300);
+    // From the top, so the page's heading is in the picture (GC-3 review): rel-26 is the first waiting card.
+    await ev(`(() => { const p = document.querySelector('[data-tynn-page="releases"]'); if (p) p.scrollTop = 0; })()`); await sleep(300);
     await shot('3b-release-waiting-draft');
     const listAsked = tynn.log.length;
     await ev(`document.querySelector('[data-releases-kind-filter="hotfix"]')?.click()`);
@@ -741,6 +742,9 @@ try {
     await spikeFill('[data-spike-follow-title]', 'Ship the inotify watcher');
     await sleep(300);
     await ev(`document.querySelector('form[data-spike-decide-form]')?.scrollIntoView({ block: 'center' })`); await sleep(200);
+    // The filled form's Decide is ENABLED when photographed (GC-3 review asked: its look is SendButton's own, not disabled).
+    const decideButton = await ev(`(() => { const b = document.querySelector('form[data-spike-decide-form] button[type="submit"]'); return b ? { disabled: b.disabled, text: (b.innerText ?? '').trim() } : null; })()`);
+    check(decideButton?.disabled === false && decideButton?.text === 'Decide', 'E3a-the-filled-decide-form-is-ready-to-send-when-photographed', JSON.stringify(decideButton));
     await shot('13c-spikes-decide-form');
     await spikePress('form[data-spike-decide-form] button[type="submit"]');
     await waitFor('the draft awaiting its signer', `Boolean(document.querySelector('[data-spike-awaiting-signature]'))`, 30_000);
