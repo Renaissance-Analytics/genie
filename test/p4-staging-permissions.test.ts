@@ -80,13 +80,37 @@ it('staging permission requests have a finite queue and excess work is refused b
 async function nativeFixture() {
     const root = await mkdtemp(join(tmpdir(), 'genie-staging-worker-')); cleanups.push(() => rm(root, { recursive: true, force: true })); return root;
 }
-async function acl(path: string) {
-    const encoded = Buffer.from(path, 'utf16le').toString('base64');
-    const body = `$ErrorActionPreference='Stop';$a=Get-Acl -LiteralPath ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encoded}')));@{sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;owner=$a.GetOwner([Security.Principal.SecurityIdentifier]).Value;protected=$a.AreAccessRulesProtected;rules=@($a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|%{@{sid=$_.IdentityReference.Value;inherited=$_.IsInherited;allow=($_.AccessControlType -eq 'Allow');full=($_.FileSystemRights -eq 'FullControl')}})}|ConvertTo-Json -Depth 5 -Compress`;
+/**
+ * THE INDEPENDENT WINDOWS READ (Tynn #792): every path given, read by ONE powershell, and each must be owned by and open
+ * only to the current user. Each spawn is a powershell cold start, which a loaded Windows unit row can stretch past the
+ * read's own 15 s limit; `spawns` counts them. GENIE_TEST_ACL_READ_DELAY_MS slows each spawn, to show that cost.
+ *
+ * NO MODULE IS LOADED (Tynn #792): the read runs with module autoloading off, so a command that lives in a module fails
+ * at once instead of starting module discovery. Measured on a loaded Windows VM (queue item 1215-182818-774910), the
+ * Get-Acl reads had the slow tail (up to 1135 ms; the gate's read never answered in 15 s, its stderr a progress stream),
+ * and the plain .NET read stayed under 14 ms.
+ */
+const aclReads = { spawns: 0 };
+async function acl(...paths: string[]) {
+    aclReads.spawns += 1;
+    const delay = Number(process.env['GENIE_TEST_ACL_READ_DELAY_MS'] ?? 0);
+    if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+    // In: the paths, one per line (a Windows path holds no newline). Out: a tab-separated line per file (F) and per rule (R).
+    const encoded = Buffer.from(paths.join('\n'), 'utf16le').toString('base64');
+    const body = `$ErrorActionPreference='Stop';$PSModuleAutoLoadingPreference='None';$t=[string][char]9;$id=[Security.Principal.SecurityIdentifier];$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;foreach($p in [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encoded}')).Split([char]10)){$a=[IO.File]::GetAccessControl($p);('F',$p,$sid,$a.GetOwner($id).Value,$a.AreAccessRulesProtected) -join $t;foreach($r in $a.GetAccessRules($true,$true,$id)){('R',$r.IdentityReference.Value,$r.IsInherited,($r.AccessControlType -eq 'Allow'),($r.FileSystemRights -eq 'FullControl')) -join $t}}`;
     const env = { ...process.env }; for (const key of Object.keys(env)) if (key.toUpperCase() === 'PSMODULEPATH') delete env[key];
     const { stdout } = await promisify(execFile)(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', Buffer.from(body, 'utf16le').toString('base64')], { env, windowsHide: true, timeout: 15_000 });
-    const value = JSON.parse(stdout); expect(value.owner).toBe(value.sid); expect(value.protected).toBe(true);
-    expect(value.rules).toEqual([{ sid: value.sid, inherited: false, allow: true, full: true }]);
+    const values: Array<{ path: string; sid: string; owner: string; protected: boolean; rules: Array<{ sid: string; inherited: boolean; allow: boolean; full: boolean }> }> = [];
+    for (const line of stdout.split(/\r?\n/)) {
+        const [kind, a = '', b = '', c = '', d = ''] = line.split('\t');
+        if (kind === 'F') values.push({ path: a, sid: b, owner: c, protected: d === 'True', rules: [] });
+        else if (kind === 'R') values.at(-1)?.rules.push({ sid: a, inherited: b === 'True', allow: c === 'True', full: d === 'True' });
+    }
+    expect(values.map((v) => v.path)).toEqual(paths);
+    for (const value of values) {
+        expect(value.owner, value.path).toBe(value.sid); expect(value.protected, value.path).toBe(true);
+        expect(value.rules, value.path).toEqual([{ sid: value.sid, inherited: false, allow: true, full: true }]);
+    }
 }
 
 describe.skipIf(process.platform !== 'win32')('actual off-thread staging ACL helper', () => {
@@ -95,7 +119,12 @@ describe.skipIf(process.platform !== 'win32')('actual off-thread staging ACL hel
         cleanups.unshift(() => client.stop());
         await client.directories([root]);
         await expect(client.file(root), 'a native directory is never accepted as a verified file').rejects.toThrow();
-        for (let n = 0; n < 3; n++) { const path = join(root, `stage-${n}`), file = await open(path, 'wx+', 0o600); await file.close(); await client.file(path); await acl(path); }
+        const spawns = aclReads.spawns;
+        const staged: string[] = [];
+        for (let n = 0; n < 3; n++) { const path = join(root, `stage-${n}`), file = await open(path, 'wx+', 0o600); await file.close(); await client.file(path); staged.push(path); }
+        await acl(...staged);
+        // One independent read for the three files (Tynn #792): a powershell cold start per file is what a loaded row outlasts.
+        expect(aclReads.spawns - spawns, 'the three files are read by one powershell').toBe(1);
         expect(client.diagnostics()).toMatchObject({ workerStarts: 1, helperStarts: 1, pending: 0 });
         expect(client.diagnostics().threadId).toBeGreaterThan(0);
         expect(client.diagnostics().helperPid).toBeGreaterThan(0);
