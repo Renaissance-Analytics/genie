@@ -111,6 +111,28 @@ describe('runHostUpdate: the update, step by step', () => {
     });
 });
 
+describe('runHostUpdate: a read that never settles', () => {
+    it('is given up on after its own bound, so the flow still reaches "lost" in words (a dial that hangs never stalls it)', async () => {
+        const steps: HostUpdateStep[] = [];
+        let clock = 0;
+        let reads = 0;
+        const end = await runHostUpdate({
+            request: async () => ({ ok: true, value: { started: true, reason: 'updating' } }),
+            // The window's re-dial never answers, and never fails.
+            read: () => { reads++; return new Promise<never>(() => {}); },
+            sleep: async (ms) => { clock += ms; },
+            now: () => clock,
+            onStep: (s) => steps.push(s),
+            retryMs: 2_000,
+            giveUpMs: 10_000,
+            readTimeoutMs: 5,
+        }, '2.0.0-beta.67');
+        expect(end).toEqual({ kind: 'lost' });
+        expect(steps.map((s) => s.kind)).toEqual(['asking', 'updating', 'restarting', 'lost']);
+        expect(reads).toBeGreaterThanOrEqual(2);
+    }, 2_000);
+});
+
 describe('hostUpdateWords: each step, said for the host', () => {
     it('says every step in words that name the host', () => {
         expect(hostUpdateWords({ kind: 'asking' }, 'studio')).toBe('Asking studio to update…');
