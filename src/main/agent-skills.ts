@@ -173,6 +173,7 @@ Genie sets up, starts and stops the workspace's service engines and sites. Never
 - A workspace's own engine is the one its variables come from, before any shared one. Postgres with pgvector is \`add\` with \`variant: "pgvector"\`; a custom image that is a Postgres (or MySQL, MariaDB, Redis, Mongo) is \`add\` with \`kind\`, and the workspace then gets DB_* from it. On a shared Postgres the workspace uses, \`services\` with action createDatabase (id, name) asks the person, then Genie creates another database owned by the workspace's role (a test database, say); connect to it by name with the workspace's own user. \`use\` (an engine's id) makes one engine the workspace's for its kind, and \`detach\` stops a shared one giving the workspace its variables while keeping its data; both ask the person.
 - \`sites\` with action \`add\` serves a folder at https://<name>.gen with the defaults the Hosting tab would use (the name is \`<folder>.<workspace>\` unless you give one); \`detect\` says what Genie would serve for a folder without doing anything; \`list\`, \`status\`, \`start\`, \`stop\`, \`restart\` and \`logs\` act at once; \`open\` shows the site to the person in Genie's browser; \`update\` and \`remove\` ask the person.
 - Sites are never served from sandbox/: it holds throwaway work. Build a site in repos/<name> and serve it from there.
+- Sites and services are for things that keep running: a site or service the workspace actually uses. They are not for smoke tests, quick checks, previews of unmerged work, or anything you start to look at once and then tear down. A test runs in the project's own test setup (its CI or test VM), not as a Genie site.
 - Terminals and site processes already have the service variables.
 `,
     },
@@ -261,7 +262,7 @@ Work that runs without the person is built from a few parts. Use the smallest on
 | Run a command at set times | A scheduled task: \`processes\` with a \`schedule\` |
 | Have an agent do something at set times | A scheduled task with \`scheduleKind: agent-nudge\` |
 | Keep something running: a worker, a watcher, a server | \`processes\` |
-| Serve a web app or an endpoint | \`sites\` |
+| Serve a web app or an endpoint that keeps running (not a smoke test or a quick check) | \`sites\` |
 | Let an app or a script tell an agent something | The app inbox, below |
 | Several steps, a branch, a file landing, work for several agents | \`flows\` |
 | Agents handing work to each other | \`agentinbox\` |
