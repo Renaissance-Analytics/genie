@@ -81,15 +81,29 @@ export interface HostUpdatePorts {
     onStep(step: HostUpdateStep): void;
     readonly retryMs?: number;
     readonly giveUpMs?: number;
+    /** How long one `read` may take (real time) before it counts as "not answering"; a dial that hangs never stalls the flow. */
+    readonly readTimeoutMs?: number;
+}
+
+/** `read`, bounded: no answer within `ms` is "not linked", and the flow goes on (the late answer is dropped). */
+function boundedRead(read: HostUpdatePorts['read'], ms: number): Promise<{ connected: boolean; build: string | null }> {
+    const missing = { connected: false, build: null };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+        read().catch(() => missing),
+        new Promise<typeof missing>((resolve) => { timer = setTimeout(() => resolve(missing), ms); }),
+    ]).finally(() => clearTimeout(timer));
 }
 
 /**
  * Ask the host once, then wait for it to come back on another build. Its install drains its agents first, so the link may
- * stay up for a while before it drops; a read that finds the old build keeps waiting. Every failure ends in words.
+ * stay up for a while before it drops; a read that finds the old build keeps waiting. Each read is bounded
+ * (`readTimeoutMs`), so a dial that never settles cannot stall the flow short of `giveUpMs`. Every failure ends in words.
  */
 export async function runHostUpdate(ports: HostUpdatePorts, buildBefore: string | null): Promise<HostUpdateStep> {
     const retryMs = ports.retryMs ?? 3_000;
     const giveUpMs = ports.giveUpMs ?? 600_000;
+    const readTimeoutMs = ports.readTimeoutMs ?? 15_000;
     const say = (step: HostUpdateStep): HostUpdateStep => { ports.onStep(step); return step; };
 
     say({ kind: 'asking' });
@@ -107,7 +121,7 @@ export async function runHostUpdate(ports: HostUpdatePorts, buildBefore: string 
     let dropped = false;
     while (ports.now() - started < giveUpMs) {
         await ports.sleep(retryMs);
-        const now = await ports.read().catch(() => ({ connected: false, build: null }));
+        const now = await boundedRead(() => ports.read(), readTimeoutMs);
         if (!now.connected) {
             if (!dropped) { dropped = true; say({ kind: 'restarting' }); }
             continue;

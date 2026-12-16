@@ -563,6 +563,9 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         if (!c || hostUpdateRunning(hostStepNow.current)) return;
         const step = (next: HostUpdateStep): void => { hostStepNow.current = next; setHostStep(next); };
         const target = last.current ?? (bound ? { url: bound, label: '' } : null);
+        // The flow's own re-dial, one at a time: a read the flow gave up on (runHostUpdate bounds each) may leave its dial
+        // still going, and the next read waits for it rather than starting a second.
+        let dialing: Promise<unknown> | null = null;
         void runHostUpdate({
             request: () => c.requestHostUpdate(),
             read: async () => {
@@ -572,7 +575,10 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                     if (read && (now.state().connected || now.state().compatible === false)) return read;
                 }
                 // Not answering: a Tynn workstation's window is already redialling; a tailnet host's is dialled again.
-                if (target && relayWorkstationOf(target.url) === null) await connectTo(target.url, target.label).catch(() => false);
+                if (target && relayWorkstationOf(target.url) === null) {
+                    dialing ??= connectTo(target.url, target.label).catch(() => false).finally(() => { dialing = null; });
+                    await dialing;
+                }
                 return { connected: false, build: null };
             },
             sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
