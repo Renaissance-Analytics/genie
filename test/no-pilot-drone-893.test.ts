@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { transformSync } from 'esbuild';
+import { parse } from '@babel/parser';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -9,8 +9,9 @@ import { describe, expect, it } from 'vitest';
  * effectively a drone and every client a pilot, so the Pilot/Drone roles go away).
  *
  * A guard over src/: neither word, nor its plural, in code, strings, JSX text or identifiers, matched as a whole
- * camel-case word (`DroneSkew`, `onPilot`, `'drone'`, `Make pilot`). Comments do not count: esbuild drops them, as the PM
- * cutover guard does (Tynn #1101).
+ * camel-case word (`DroneSkew`, `onPilot`, `'drone'`, `Make pilot`), types included. Comments do not count: what is
+ * scanned is the file's TOKENS (Babel's TypeScript parser), and a comment is not a token. (esbuild, which the PM cutover
+ * guard uses, erases types, and a `'pilot' | 'host'` union or a `DroneSkew` interface passed it: the red run showed it.)
  *
  * THE ONE EXCEPTION (coordinator ruling 2026-12-16): Tynn's API still says a workstation's role with these two words, and
  * who a host admits still branches on it, unchanged. The two values are data constants in ONE file, each a whole string
@@ -27,10 +28,13 @@ function sourceFiles(dir: string): string[] {
     });
 }
 
-/** A file's code with every comment gone (JSX preserved, types erased, whitespace folded). */
+/** A file's tokens as written, one per line: code, types, strings, JSX text and names; never a comment. */
 function codeOf(file: string, text: string): string {
-    const loader = file.endsWith('.tsx') ? 'tsx' : file.endsWith('.ts') || file.endsWith('.mts') ? 'ts' : 'js';
-    return transformSync(text, { loader, jsx: 'preserve', legalComments: 'none', minifyWhitespace: true, target: 'esnext', format: 'esm', sourcefile: file }).code;
+    const plugins: Array<'typescript' | 'jsx'> = file.endsWith('.tsx') ? ['typescript', 'jsx'] : /\.m?ts$/.test(file) ? ['typescript'] : ['jsx'];
+    const ast = parse(text, { sourceType: 'module', plugins, tokens: true, errorRecovery: true, sourceFilename: file });
+    const tokens = (ast.tokens ?? []) as Array<{ start: number; end: number }>;
+    expect(tokens.length, `${file} has tokens`).toBeGreaterThan(0);
+    return tokens.map((t) => text.slice(t.start, t.end)).join('\n');
 }
 
 /** Every banned whole camel-case word in `code`, with a little of what is around it. */
