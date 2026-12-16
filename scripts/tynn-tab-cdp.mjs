@@ -745,6 +745,12 @@ try {
     // The filled form's Decide is ENABLED when photographed (GC-3 review asked: its look is SendButton's own, not disabled).
     const decideButton = await ev(`(() => { const b = document.querySelector('form[data-spike-decide-form] button[type="submit"]'); return b ? { disabled: b.disabled, text: (b.innerText ?? '').trim() } : null; })()`);
     check(decideButton?.disabled === false && decideButton?.text === 'Decide', 'E3a-the-filled-decide-form-is-ready-to-send-when-photographed', JSON.stringify(decideButton));
+    // GC-3 review (13c): an enabled Decide LOOKS enabled: fully opaque, painted like the chat's Send (Fancy's violet primary)
+    // in the same window, its text the same colour. Background colour is unaffected by the chat Send's own disabled fade.
+    const decideLook = await ev(`JSON.stringify((() => { const b = document.querySelector('form[data-spike-decide-form] button[type="submit"]'); const ref = document.querySelector('[data-react-fancy-prompt-input-send]'); const look = (el) => { if (!el) return null; const cs = getComputedStyle(el); return { opacity: cs.opacity, bg: cs.backgroundColor, color: cs.color }; }; return { decide: look(b), chatSend: look(ref) }; })())`);
+    const dl = JSON.parse(decideLook ?? 'null');
+    check(dl?.decide?.opacity === '1' && dl?.chatSend != null && dl.decide.bg === dl.chatSend.bg && dl.decide.color === dl.chatSend.color && !/rgba\(0, 0, 0, 0\)|transparent/.test(dl.decide.bg),
+        'E3b-the-enabled-decide-is-opaque-and-painted-like-the-chat-send', decideLook);
     await shot('13c-spikes-decide-form');
     await spikePress('form[data-spike-decide-form] button[type="submit"]');
     await waitFor('the draft awaiting its signer', `Boolean(document.querySelector('[data-spike-awaiting-signature]'))`, 30_000);
