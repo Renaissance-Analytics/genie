@@ -269,6 +269,8 @@ export interface SliceRefusalDetail {
     readonly rule?: { readonly scope: string; readonly key: string };
     readonly missing?: readonly string[];
     readonly fix?: { readonly who: string };
+    /** A compare-and-swap refusal's (`stale_revision`) current revision, when Tynn names it (PM GC-4). */
+    readonly revision?: number;
 }
 export type BoardRefusal =
     | ({ ok: false; state: 'not-linked' | 'signed-out' | 'transition-refused' | 'error'; reason: string } & SliceRefusalDetail)
