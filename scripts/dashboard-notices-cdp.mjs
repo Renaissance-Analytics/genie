@@ -20,6 +20,7 @@
  * shots show the owner's screen. Out: 1-top.png, 2-after-reset.png, 3-after-dismiss.png, proof.json. Exit 0 all proven;
  * 1 a check failed; 2 cannot run here.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -110,8 +111,9 @@ class Cdp {
             this.#socket.send(JSON.stringify({ id, method, params }));
         });
     }
-    async evaluate(expression) {
-        const frame = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
+    /** Code text, or a function run in the page with `args` as its arguments (scripts/cdp-call.mjs). */
+    async evaluate(expression, ...args) {
+        const frame = typeof expression === 'function' ? await callFunction((m, p) => this.send(m, p, 30_000), expression, args) : await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
         if (frame.error) throw new Error(`CDP error: ${JSON.stringify(frame.error)}`);
         if (frame.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
         return frame.result?.result?.value;
@@ -155,7 +157,8 @@ const proof = { checks: [], notes: [], seen: {} };
 const check = (name, ok, detail) => { proof.checks.push({ name, ok: Boolean(ok), detail }); say(`${ok ? 'PASS' : 'FAIL'} ${name}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); return Boolean(ok); };
 
 let cdp;
-const ev = (expression) => cdp.evaluate(expression);
+// Code text, or [fn, ...args]: a function run in the page with its arguments.
+const ev = (expression) => cdp.evaluate(...[].concat(expression));
 async function waitFor(label, expression, ms = 30_000) {
     const until = Date.now() + ms;
     while (Date.now() < until) {
@@ -173,9 +176,11 @@ async function shot(name) {
     writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, 'base64'));
     say(`shot ${name}`);
 }
-const item = (id) => `document.querySelector('[data-surface="dashboard"] [data-deck-item=${JSON.stringify(JSON.stringify(id)).slice(1, -1)}]')`;
-const shown = (id) => `Boolean(${item(id)})`;
-const dismissOf = (id) => `(() => { const row = ${item(id)}; const b = row && [...row.querySelectorAll('button')].find((x) => (x.textContent ?? '').trim() === 'Dismiss'); if (!b) return false; b.click(); return true; })()`;
+// A notice's row on the Dashboard, found in the page by its id; [fn, ...args] for ev and waitFor.
+const shown = (id) => [(i) => Boolean(document.querySelector(`[data-surface="dashboard"] [data-deck-item="${CSS.escape(i)}"]`)), id];
+const gone = (id) => [(i) => !document.querySelector(`[data-surface="dashboard"] [data-deck-item="${CSS.escape(i)}"]`), id];
+const holds = (id, inner) => [(i, sel) => Boolean(document.querySelector(`[data-surface="dashboard"] [data-deck-item="${CSS.escape(i)}"]`)?.querySelector(sel)), id, inner];
+const dismissOf = (id) => [(i) => { const row = document.querySelector(`[data-surface="dashboard"] [data-deck-item="${CSS.escape(i)}"]`); const b = row && [...row.querySelectorAll('button')].find((x) => (x.textContent ?? '').trim() === 'Dismiss'); if (!b) return false; b.click(); return true; }, id];
 
 /** Where the Genie row and the agent table are, from the layout. */
 const PLACE = `(() => {
@@ -209,8 +214,8 @@ try {
     await ev(`window.location.hash = '#genie://dashboard'; true`);
     // The agents running, so their rows are on the board under the default filters.
     for (const a of AGENTS) {
-        await ev(`window.genieTest.agents.restart(${JSON.stringify(a.id)}, 'graceful').then((r) => JSON.stringify(r))`);
-        await waitFor(`${a.name}'s session`, `window.genieTest.agentDetail(${JSON.stringify(a.id)}).then((d) => d?.session?.running === true)`, 60_000);
+        await ev([(id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), a.id]);
+        await waitFor(`${a.name}'s session`, [(id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), a.id], 60_000);
     }
     await waitFor('the three agent rows', `document.querySelectorAll('[data-surface="dashboard"] [role="row"][data-agent]').length >= 3`, 30_000);
     await waitFor('the Genie row', `Boolean(document.querySelector('[data-surface="dashboard"] [data-waiting-genie]'))`, 30_000);
@@ -219,13 +224,13 @@ try {
     check('0c. CONTROL: three agent rows are on the board', first.rows >= AGENTS.length, first.rows);
     check('1. the Genie row is ABOVE the agent table, before the first agent row', first.genie !== null && first.table !== null && first.genie.bottom <= first.table.top + 1 && first.firstRow !== null && first.genie.bottom <= first.firstRow.top + 1, { genie: first.genie, table: first.table, firstRow: first.firstRow });
     const openAtOnce = first.open && await ev(shown(LIVE.id));
-    check('2. the Genie row is open without a click: the live notice and its Dismiss are on screen', openAtOnce && await ev(`Boolean(${item(LIVE.id)}?.querySelector('button'))`));
+    check('2. the Genie row is open without a click: the live notice and its Dismiss are on screen', openAtOnce && await ev(holds(LIVE.id, 'button')));
     // A tree without the fix keeps the row closed: opened here, so the shots show what the owner saw.
     if (!first.open) { await ev(`(() => { document.querySelector('[data-waiting-genie] [data-waiting-badge]')?.click(); return true; })()`); await sleep(800); }
     const text = JSON.parse(await ev(PLACE)).genieText;
     proof.seen.genieText = text;
     check('3. no address is drawn in the Genie row', !/@/.test(text), text);
-    check('3b. the live notice is drawn with its provider logo', await ev(`Boolean(${item(LIVE.id)}?.querySelector('[data-deck-provider="claude"]'))`));
+    check('3b. the live notice is drawn with its provider logo', await ev(holds(LIVE.id, '[data-deck-provider="claude"]')));
     check('4. the notice whose window had already reset is not drawn', !(await ev(shown(DEAD.id))));
     check('5. CONTROL: the notice about to reset is drawn at first', await ev(shown(SOON.id)));
     await shot('1-top');
@@ -234,7 +239,7 @@ try {
     const wait = Math.max(0, SOON.expiresAtMs - Date.now());
     say(`waiting ${Math.round(wait / 1000)} s for the soon notice's window to reset`);
     await sleep(wait);
-    const left = await waitFor('the reset notice to leave', `!${shown(SOON.id)}`, 20_000);
+    const left = await waitFor('the reset notice to leave', gone(SOON.id), 20_000);
     check('6. the notice leaves the list when its window resets, with no reload', left, { resetAt: new Date(SOON.expiresAtMs).toISOString() });
     // Without the fix it is still there: its Dismiss is pressed, as the owner did, and its answer is on screen.
     if (!left) { await ev(dismissOf(SOON.id)); await sleep(2500); }
@@ -242,7 +247,7 @@ try {
 
     check('7a. the live notice is still there (CONTROL for 7)', await ev(shown(LIVE.id)));
     await ev(dismissOf(LIVE.id));
-    check("7. the live notice's Dismiss clears it", await waitFor('the dismissed notice to leave', `!${shown(LIVE.id)}`, 15_000));
+    check("7. the live notice's Dismiss clears it", await waitFor('the dismissed notice to leave', gone(LIVE.id), 15_000));
     await sleep(1000);
     const body = await ev(`document.querySelector('[data-surface="dashboard"]')?.textContent ?? ''`);
     check('8. no "no longer waiting" line anywhere on the Dashboard', !/no longer waiting/.test(body));

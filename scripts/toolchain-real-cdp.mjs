@@ -36,6 +36,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { holdBackCheck, holdBackLog, holdGitBack, repoVersion, resolveHeldGit } from './toolchain-hold-back.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
@@ -131,8 +132,9 @@ class Cdp {
         const id = this.#id++;
         return new Promise((r) => { this.#pending.set(id, r); this.#ws.send(JSON.stringify({ id, method, params })); });
     }
-    async evaluate(expression) {
-        const f = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    /** Code text, or a function run in the page with `args` as its arguments (scripts/cdp-call.mjs). */
+    async evaluate(expression, ...args) {
+        const f = typeof expression === 'function' ? await callFunction((m, p) => this.send(m, p), expression, args) : await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
         if (f.result?.exceptionDetails) throw new Error(`page threw: ${f.result.exceptionDetails.exception?.description ?? '?'}`);
         return f.result?.result?.value;
     }
@@ -179,17 +181,17 @@ process.on('SIGTERM', () => { void finish(); });
 
 // --- the page ---------------------------------------------------------------------------------------------------------
 /** A card as a person sees it: its badge, version, words and buttons. */
-const card = (tool) => cdp.evaluate(`(() => {
+const card = (tool) => cdp.evaluate((tool) => {
     // Its card, or, for a language that has a section of its own instead (php, node, go ...), the row in it that carries
     // its install command: the 2026-11-20 run found no php card at all.
-    const li = document.querySelector('li[data-tool=${JSON.stringify(tool)}]')
-        ?? document.querySelector('[data-install-command=${JSON.stringify(tool)}]')?.closest('li, section, div');
+    const li = document.querySelector(`li[data-tool="${CSS.escape(tool)}"]`)
+        ?? document.querySelector(`[data-install-command="${CSS.escape(tool)}"]`)?.closest('li, section, div');
     if (!li) return null;
     const buttons = [...li.querySelectorAll('button')].map((b) => ({ text: b.textContent.trim(), action: b.getAttribute('data-action'), version: b.getAttribute('data-version'), disabled: b.disabled }));
     return {
         tone: li.getAttribute('data-tone'),
         version: li.querySelector('span.font-mono:not([data-install-command])')?.textContent.trim() ?? null,
-        text: li.innerText.replace(/\\s+/g, ' ').trim(),
+        text: li.innerText.replace(/\s+/g, ' ').trim(),
         installCommand: li.querySelector('[data-install-command]')?.textContent.trim() ?? null,
         installRefused: li.querySelector('[data-install-refused]')?.textContent.trim() ?? null,
         refusal: li.querySelector('[data-tool-refusal]')?.textContent.trim() ?? null,
@@ -197,30 +199,30 @@ const card = (tool) => cdp.evaluate(`(() => {
         updated: li.querySelector('[data-tool-updated]')?.textContent.trim() ?? null,
         buttons,
     };
-})()`);
+}, tool);
 /** Click a card's button by its words (what a person reads), or by its data-action. */
-const press = (tool, match) => cdp.evaluate(`(() => {
-    const li = document.querySelector('li[data-tool=${JSON.stringify(tool)}]');
-    const re = new RegExp(${JSON.stringify(match)}, 'i');
+const press = (tool, match) => cdp.evaluate((tool, match) => {
+    const li = document.querySelector(`li[data-tool="${CSS.escape(tool)}"]`);
+    const re = new RegExp(match, 'i');
     const b = li && [...li.querySelectorAll('button')].find((x) => !x.disabled && (re.test(x.textContent.trim()) || re.test(x.getAttribute('data-action') ?? '')));
     if (!b) return false;
     b.click();
     return true;
-})()`);
+}, tool, match);
 /**
  * A tool's SIDE PANEL, opened as a person opens it: by choosing its card (#962's Toolchain: a language's versions, its
  * default radio and "Install another version" live there, and are on the page only while it is open).
  */
 const openPanel = async (key) => {
-    const isOpen = () => cdp.evaluate(`Boolean(document.querySelector('[data-toolchain-panel=${JSON.stringify(key)}]'))`);
+    const isOpen = () => cdp.evaluate((key) => Boolean(document.querySelector(`[data-toolchain-panel="${CSS.escape(key)}"]`)), key);
     if (await isOpen()) return true;
-    const chose = await until(30_000, () => cdp.evaluate(`(() => { const b = document.querySelector('[data-select-tool=${JSON.stringify(key)}]'); if (!b) return false; b.click(); return true; })()`));
+    const chose = await until(30_000, () => cdp.evaluate((key) => { const b = document.querySelector(`[data-select-tool="${CSS.escape(key)}"]`); if (!b) return false; b.click(); return true; }, key));
     return Boolean(chose && (await until(15_000, isOpen)));
 };
-const act = (action) => cdp.evaluate(`(window.genieTest ?? window.genie).features.act(${JSON.stringify(action)}).then(() => true)`);
-const snapshot = (path) => cdp.evaluate(`(window.genieTest ?? window.genie).features.snapshot().then((d) => { let v = d; for (const k of ${JSON.stringify(path)}) v = v?.[k]; return v ?? null; })`);
+const act = (action) => cdp.evaluate((action) => (window.genieTest ?? window.genie).features.act(action).then(() => true), action);
+const snapshot = (path) => cdp.evaluate((path) => (window.genieTest ?? window.genie).features.snapshot().then((d) => { let v = d; for (const k of path) v = v?.[k]; return v ?? null; }), path);
 const recheck = async () => { await act({ kind: 'toolchain.check', force: true }); await sleep(1000); };
-const stepsOf = (tool) => cdp.evaluate(`(window.__tc967?.steps?.[${JSON.stringify(tool)}] ?? [])`);
+const stepsOf = (tool) => cdp.evaluate((tool) => window.__tc967?.steps?.[tool] ?? [], tool);
 /** A password field the person can see, anywhere in the client: Genie's own elevation prompt. */
 const promptShown = () => cdp.evaluate(`(() => {
     const input = [...document.querySelectorAll('input[type="password"]')].find((i) => i.offsetParent !== null);
@@ -410,7 +412,7 @@ try {
         sudoP('sed', '-i', `/^\\[options\\]/a IgnorePkg = ${kpkg}`, '/etc/pacman.conf');
         const behind = behindNow();
         say(`packages behind the repositories: ${behind.length}${behind.length ? ` (${behind.slice(0, 5).join('; ')}${behind.length > 5 ? '; ...' : ''})` : ''}; held: ${kpkg}`);
-        const click = (sel) => cdp.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b || b.disabled) return false; b.scrollIntoView({ block: 'center' }); b.click(); return true; })()`);
+        const click = (sel) => cdp.evaluate((sel) => { const b = document.querySelector(sel); if (!b || b.disabled) return false; b.scrollIntoView({ block: 'center' }); b.click(); return true; }, sel);
         const shot = async (name) => {
             await sleep(800);
             // The reply is the CDP frame: the image is its result's data.
@@ -630,21 +632,21 @@ try {
         // that "Install another version" offers (the version its picker shows, the newest by default); then that
         // version's default radio. Each is a button the person presses. One that is not there is a FAIL saying so, never
         // an action the row takes in their place (that fallback is what read the 2026-11-21 break as "did not install").
-        const sel = (s) => JSON.stringify(s);
-        const clickThe = (s) => cdp.evaluate(`(() => { const b = document.querySelector(${sel(s)}); if (!b || b.disabled) return false; b.click(); return true; })()`);
+        const there = (s) => cdp.evaluate((sel) => Boolean(document.querySelector(sel)), s);
+        const clickThe = (s) => cdp.evaluate((sel) => { const b = document.querySelector(sel); if (!b || b.disabled) return false; b.click(); return true; }, s);
         const opened = await openPanel('node');
         const pick = opened ? await cdp.evaluate(`document.querySelector('[data-install-another="node"] [data-node-install]')?.getAttribute('data-node-install') ?? null`) : null;
         if (!opened) track('node-install', 'FAIL', 'none', 'choosing the Node card did not open its panel');
         else if (!pick) track('node-install', 'FAIL', 'none', `the Node panel offers no "Install another version": "${(await cdp.evaluate(`document.querySelector('[data-toolchain-panel="node"]')?.innerText ?? ''`)).replace(/\s+/g, ' ').slice(0, 200)}"`);
         else {
             const pressed = await clickThe(`[data-install-another="node"] [data-node-install="${pick}"]`);
-            const row = pressed && (await until(600_000, async () => { await openPanel('node'); return cdp.evaluate(`Boolean(document.querySelector(${sel(`[data-toolchain-panel="node"] li[data-node-version="${pick}"]`)}))`); }, 1000));
-            const onCard = await cdp.evaluate(`Boolean(document.querySelector(${sel(`[data-version-chip="node:${pick}"]`)}))`);
+            const row = pressed && (await until(600_000, async () => { await openPanel('node'); return there(`[data-toolchain-panel="node"] li[data-node-version="${pick}"]`); }, 1000));
+            const onCard = await there(`[data-version-chip="node:${pick}"]`);
             track('node-install', row ? 'PASS' : 'FAIL', 'none', !pressed ? `the Install for Node ${pick} could not be pressed (disabled)` : row ? `Node ${pick} has its row in the Node panel${onCard ? ', and a chip on the Node card' : ''}` : `Node ${pick} did not install: ${JSON.stringify(await snapshot(['toolchain', 'refusals']))?.slice(0, 200)}`);
             if (row) {
                 await openPanel('node');
                 const made = await until(30_000, () => clickThe(`[data-toolchain-panel="node"] [data-make-default="node:${pick}"]`));
-                const isDefault = made && (await until(120_000, async () => { await openPanel('node'); return cdp.evaluate(`Boolean(document.querySelector(${sel(`li[data-node-version="${pick}"][data-default="true"] [data-is-default="node:${pick}"]`)}))`); }, 1000));
+                const isDefault = made && (await until(120_000, async () => { await openPanel('node'); return there(`li[data-node-version="${pick}"][data-default="true"] [data-is-default="node:${pick}"]`); }, 1000));
                 const nodeNow = answersInSession('bash', '-lc', 'node --version').stdout?.trim() ?? '';
                 track('node-default', isDefault ? 'PASS' : 'FAIL', 'none', !made ? `Node ${pick}'s default radio could not be pressed` : isDefault ? `Node ${pick}'s radio reads the default in its row; a login shell's node: ${nodeNow || 'none'}` : `Node ${pick}'s row does not read the default; ${JSON.stringify(await snapshot(['toolchain', 'defaults']))?.slice(0, 160)}`);
             }
