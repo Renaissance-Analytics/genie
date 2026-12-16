@@ -215,11 +215,24 @@ const GEOM = `JSON.stringify((() => {
   const mainRight = main.getBoundingClientRect().right;
   const over = [...document.querySelectorAll('[data-deck-form] *')].filter((e) => e.getBoundingClientRect().right > mainRight + 1).map((e) => e.tagName.toLowerCase() + (e.getAttribute('data-question-option') ? '[' + e.getAttribute('data-question-option') + ']' : ''));
   return { vw: innerWidth, vh: innerHeight, inner: Math.round(inner), form: w('[data-deck-form]'), text: w('[data-question-text="0"]'), options: w('[data-deck-form] [role="group"]'), gallery: w('[data-question-visuals="0"]'), note: w('[data-question-note="0"]'),
+    opt: (() => {
+      // An option's preview as PAINTED (Tynn #1104 review): object-contain draws the picture at its own ratio inside the img box,
+      // so the box's width says nothing; the picture's size, and its frame's, do.
+      const frame = document.querySelector('[data-option-visual]'); const img = frame?.querySelector('img');
+      if (!frame || !img || !img.naturalWidth) return null;
+      const f = frame.getBoundingClientRect(), r = img.getBoundingClientRect();
+      const k = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+      return { w: Math.round(img.naturalWidth * k), h: Math.round(img.naturalHeight * k), frameW: Math.round(f.width), frameH: Math.round(f.height) };
+    })(),
     mainScrollX: main.scrollWidth - main.clientWidth, docScrollX: document.documentElement.scrollWidth - innerWidth, over: over.slice(0, 5),
     max: document.querySelector('[data-question-window]')?.getAttribute('data-question-maximized') ?? null };
 })())`;
 const geom = async () => JSON.parse(await ask.evaluate(GEOM));
 /** Every part as wide as the content box (within 4 px), and nothing past its right edge or scrolling sideways. */
+/** An option's preview: the whole picture shows (not cut by its frame), and the frame is capped so the options stay on screen. */
+function previewWhole(label, g) {
+    check(`${label}: an option's preview shows its whole picture, within a frame of at most 45% of the window's height`, g.opt !== null && g.opt.h <= g.opt.frameH + 1 && g.opt.frameH <= Math.ceil(0.45 * g.vh) + 1, { opt: g.opt, vh: g.vh });
+}
 function fills(label, g) {
     const parts = ['form', 'text', 'options', 'gallery', 'note'];
     const short = parts.filter((p) => g[p] === null || g[p] < g.inner - 4);
@@ -281,6 +294,7 @@ try {
     const def = await geom();
     proof.seen.default = def;
     fills('3. default size', def);
+    previewWhole('3b. default size', def);
     await shot(ask, '01-default');
 
     // SMALL: everything still fits across; nothing scrolls sideways.
@@ -296,6 +310,9 @@ try {
     proof.seen.large = large;
     check('5. CONTROL: the large window is wider than the default one, and not maximized by Genie', large.inner > def.inner + 300 && large.max === 'off', { def: def.inner, large: large.inner, max: large.max });
     fills('6. large, resized (1500 x 950)', large);
+    previewWhole('6b. large', large);
+    // GROWS (Tynn #1104 review): an option's preview scales with its frame — wider than at the default size, or at its height cap.
+    check('6c. an option\'s preview grows with the window: wider than at the default size, or as tall as its cap', def.opt !== null && large.opt !== null && (large.opt.w > def.opt.w + 150 || large.opt.frameH >= Math.floor(0.45 * large.vh) - 1), { def: def.opt, large: large.opt, vh: large.vh });
     await shot(ask, '03-large');
 
     // MAXIMIZED by its own button.
@@ -309,6 +326,7 @@ try {
     proof.seen.maximized = max;
     check('8. maximized: the window is on, and wider than its default', max.max === 'on' && max.inner > def.inner, { def: def.inner, max: max.inner });
     fills('9. maximized', max);
+    previewWhole('9b. maximized', max);
     await shot(ask, '04-maximized');
     proof.notes.push(`resize mode: ${resizeMode}`);
 } catch (error) {

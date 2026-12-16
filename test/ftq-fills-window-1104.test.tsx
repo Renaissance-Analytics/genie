@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { DeckItem } from '../src/core/deck.js';
 import { QuestionApp } from '../src/renderer/components/QuestionApp.js';
 import { QuestionForm } from '../src/renderer/components/QuestionForm.js';
+import { OptionVisual, QuestionVisualsContext } from '../src/renderer/components/QuestionVisuals.js';
+import type { DisplayPost } from '../src/core/artboard.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 
 /**
@@ -48,5 +50,27 @@ describe('in the question window the form is as wide as the window (Tynn #1104)'
         const deck = (wide: boolean) => classes(formTag(renderToStaticMarkup(<QuestionForm item={item} answering={null} onSubmit={() => {}} wide={wide} />)));
         expect(deck(false)).toContain('max-w-[72ch]');
         expect(deck(true)).toContain('max-w-[160ch]');
+    });
+});
+
+describe('an option\'s preview grows with its frame (Tynn #1104 review: the Table and Timeline shots stayed ~410 px in a 1400 px card)', () => {
+    const post: DisplayPost = { id: 'p1', title: 'Builds as a table', kind: 'image', createdAt: 'x', askVerdict: false, src: 'data:image/png;base64,iVBORw0KGgo=' };
+    const html = renderToStaticMarkup(
+        <QuestionVisualsContext.Provider value={new Map([['p1', post]])}>
+            <OptionVisual visual={{ postId: 'p1', title: 'Builds as a table', kind: 'image' } as never} />
+        </QuestionVisualsContext.Provider>,
+    );
+    const frame = classes(/<span[^>]*data-option-visual="p1"[^>]*>/.exec(html)?.[0] ?? '');
+    const img = classes(/<img[^>]*>/.exec(html)?.[0] ?? '');
+
+    it('the frame is the card\'s width at a picture\'s ratio, not a fixed strip; capped at 45% of the window\'s height', () => {
+        expect(frame).toContain('w-full');
+        expect(frame.filter((c) => /^h-\d/.test(c))).toEqual([]);
+        expect(frame.some((c) => c.startsWith('aspect-'))).toBe(true);
+        expect(frame).toContain('max-h-[45vh]');
+    });
+
+    it('the picture fills its frame at its own ratio: whole, never cut', () => {
+        expect(img).toEqual(expect.arrayContaining(['h-full', 'w-full', 'object-contain']));
     });
 });
