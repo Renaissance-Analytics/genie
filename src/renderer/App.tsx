@@ -562,9 +562,13 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         const c = client;
         if (!c || hostUpdateRunning(hostStepNow.current)) return;
         const step = (next: HostUpdateStep): void => { hostStepNow.current = next; setHostStep(next); };
-        const target = last.current ?? (bound ? { url: bound, label: '' } : null);
-        // The flow's own re-dial, one at a time: a read the flow gave up on (runHostUpdate bounds each) may leave its dial
-        // still going, and the next read waits for it rather than starting a second.
+        /*
+         * WHO DIALS WHILE THE HOST RESTARTS. A link that was up redials by itself when it drops (a tailnet host's window:
+         * remote-redial.ts; a Tynn workstation's: its own reconnect), so the flow only reads: a second dialer would close the
+         * connection the first one had just brought back. Only a link that was UPDATE-ONLY (outside the support window) was
+         * never up, so nothing else redials it: there the flow dials, the window's own Reconnect, one dial at a time.
+         */
+        const updateOnly = c.state().compatible === false;
         let dialing: Promise<unknown> | null = null;
         void runHostUpdate({
             request: () => c.requestHostUpdate(),
@@ -574,9 +578,8 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                     const read = await Promise.race([now.checkHost().then((v) => ({ connected: true, build: v.hostBuild })), new Promise<null>((r) => setTimeout(() => r(null), 5_000))]).catch(() => null);
                     if (read && (now.state().connected || now.state().compatible === false)) return read;
                 }
-                // Not answering: a Tynn workstation's window is already redialling; a tailnet host's is dialled again.
-                if (target && relayWorkstationOf(target.url) === null) {
-                    dialing ??= connectTo(target.url, target.label).catch(() => false).finally(() => { dialing = null; });
+                if (updateOnly) {
+                    dialing ??= reconnectHost().catch(() => false).finally(() => { dialing = null; });
                     await dialing;
                 }
                 return { connected: false, build: null };
@@ -587,6 +590,12 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         }, c.state().hostBuild ?? null);
     };
     const hostShown = state?.host ?? boundName;
+    // The window's Reconnect (and the update flow's, on an update-only link): a Tynn workstation's starts its reconnect over.
+    const reconnectHost = (): Promise<unknown> => {
+        if (bound !== null && relayWorkstationOf(bound) !== null) { reconnectDrone.retryNow(); return Promise.resolve(true); }
+        const l = last.current ?? (bound ? { url: bound, label: '' } : null);
+        return l ? connectTo(l.url, l.label) : Promise.resolve(false);
+    };
     const hostUpdateView: RemoteHostUpdate = {
         step: hostStep,
         ownBuild,
@@ -685,10 +694,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         bound,
         // The link dropped (Genie 1's remote.reconnect): the same host again, with the token this device holds.
         // A Tynn workstation's Retry starts its reconnect over (Tynn #651): a skew found then keeps dialling until it is updated.
-        reconnect: () => {
-            if (bound !== null && relayWorkstationOf(bound) !== null) { reconnectDrone.retryNow(); return; }
-            const l = last.current ?? (bound ? { url: bound, label: '' } : null); if (l) void connectTo(l.url, l.label);
-        },
+        reconnect: () => { void reconnectHost(); },
         upgrade,
         upgradeHost: startUpgrade,
         hostUpdate: hostUpdateView,
