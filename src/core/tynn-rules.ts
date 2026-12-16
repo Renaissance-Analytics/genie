@@ -349,9 +349,19 @@ export function overrideSelectBody(c: RulesCatalogue, o: { agentId: string; repo
 }
 
 /** Reject a proposal (rule_proposal.reject): a reason. */
-/** A proposed change's current value, when the repository's rules read beside the proposal no longer hold its "from". */
-export function proposalNow(_v: RulesOwnerView, _p: RuleProposal, _key: string): { now: RuleValue } | null {
-    return null;
+/**
+ * A proposed change's current value, when the repository's rules read beside the proposal no longer hold its "from".
+ * Tynn computes "from" (and what widens) against the ruleset when it reads the proposal; /rules and /rules/proposals
+ * are read in parallel, so the two can be out of step, and the owner decides on what approving does now. Null when they
+ * agree, or when the proposal's repository is not exactly one of the repositories read (no guessing which one it means).
+ */
+export function proposalNow(v: RulesOwnerView, p: RuleProposal, key: string): { now: RuleValue } | null {
+    const change = p.changes.find((c) => c.key === key);
+    const repos = p.repo === null ? [] : v.repositories.filter((r) => r.name === p.repo);
+    if (!change || repos.length !== 1) return null;
+    const rules = repos[0]!.ruleset.rules;
+    const now = Object.prototype.hasOwnProperty.call(rules, key) ? rules[key]! : null;
+    return same(now, change.from) ? null : { now };
 }
 
 export function proposalRejectBody(reason: string): Built {

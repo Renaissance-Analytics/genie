@@ -369,10 +369,35 @@ const RULES_CATALOGUE = {
     approval_levels: [{ value: 'none', label: 'No approval' }, { value: 'owner', label: 'The owner approves' }],
     overridable: ['tier.ceiling', 'wip.limit', 'wip.per_agent', 'permissions.*', 'approvals.*'],
 };
-const PROPOSAL_ROWS = {
-    'rq-1': { proposal: 'rq-1', repo: 'sample-app', agent: 'builder', reason: 'Two of us pair on review this week', changes: [{ key: 'wip.per_agent', from: 1, to: 2 }], widens: ['wip.per_agent'], expected_revision: null, expires_in: '6 days', can_decide: true },
-    'rq-2': { proposal: 'rq-2', repo: 'sample-app', agent: 'builder', reason: 'Let me claim my own Slices', changes: [{ key: 'claim.mode', from: 'optional', to: 'off' }], widens: [], expected_revision: null, expires_in: '6 days', can_decide: true },
+// What each agent asked for; "from" and what widens are computed at every read, against the rules as they are then,
+// as tynn's RuleProposalView::present() does (from = the ruleset's stored value; widens = RuleProposals::widening).
+const PROPOSAL_ASKS = {
+    'rq-1': { reason: 'Two of us pair on review this week', set: { 'wip.per_agent': 2 } },
+    'rq-2': { reason: 'Let me claim my own Slices', set: { 'claim.mode': 'off' } },
 };
+const CLAIM_RANK = { off: 0, optional: 1, required: 2 };
+/** tynn's RuleProposals::widening, for the keys these proposals touch: one line per key that widens what agents can do. */
+function widening(rules, set) {
+    const fallback = (key) => RULES_CATALOGUE.keys.find((k) => k.key === key)?.fallback ?? null;
+    const lines = [];
+    for (const [key, to] of Object.entries(set)) {
+        const from = rules[key] ?? fallback(key);
+        const after = to ?? fallback(key);
+        const why = key === 'claim.mode' ? ((CLAIM_RANK[after] ?? 2) < (CLAIM_RANK[from] ?? 2) ? 'looser claiming' : null)
+            : (key === 'wip.limit' || key === 'wip.per_agent') ? (from !== null && (after === null || Number(after) > Number(from)) ? 'more work in progress' : null)
+            : null;
+        if (why) lines.push(`${key}: ${from ?? 'none'} → ${to ?? 'unset'} (${why})`);
+    }
+    return lines.sort();
+}
+function proposalRow(id, rules) {
+    const ask = PROPOSAL_ASKS[id];
+    return {
+        proposal: id, repo: 'sample-app', agent: 'builder', reason: ask.reason,
+        changes: Object.entries(ask.set).map(([key, to]) => ({ key, from: rules[key] ?? null, to })),
+        widens: widening(rules, ask.set), expected_revision: tynn.rules.repo.revision, expires_in: '6 days', can_decide: true,
+    };
+}
 function rulesBody() {
     const r = tynn.rules;
     const ev = (key, value, source, scope, revision = null) => ({ key, value, source, scope, revision });
@@ -394,7 +419,14 @@ function rulesBody() {
         catalogue: RULES_CATALOGUE, rules_url: RULES_URL,
     };
 }
-const proposalsBody = () => ({ type: 'rule_proposal.pending', proposals: tynn.rules.proposals.map((id) => ({ ...PROPOSAL_ROWS[id], created_at: isoIn(-1), approve: { method: 'POST', path: `/rules/proposals/${id}/approve` }, reject: { method: 'POST', path: `/rules/proposals/${id}/reject` } })) });
+// `proposalsLagOnce`: the one read of the proposals that Tynn answered before the ruleset moved, while the rules read
+// beside it (in parallel) already has the move: the client must say what the key is now.
+function proposalsBody() {
+    const r = tynn.rules;
+    const rules = r.proposalsLagOnce ?? r.repo.rules;
+    r.proposalsLagOnce = null;
+    return { type: 'rule_proposal.pending', proposals: r.proposals.map((id) => ({ ...proposalRow(id, rules), created_at: isoIn(-1), approve: { method: 'POST', path: `/rules/proposals/${id}/approve` }, reject: { method: 'POST', path: `/rules/proposals/${id}/reject` } })) };
+}
 const staleRefusal = (revision) => ({ refused: true, code: 'stale_revision', message: `The ruleset moved on: it is at revision ${revision}.`, revision, rule: { scope: 'rules', key: 'revision' }, missing: ['expected_revision'], fix: { who: 'anyone' } });
 
 function tynnAnswers(req, res) {
@@ -449,7 +481,7 @@ function tynnAnswers(req, res) {
             if (req.method === 'GET' && path === `${base}/rules`) return reply(200, rulesBody());
             if (req.method === 'GET' && path === `${base}/rules/proposals`) return reply(200, proposalsBody());
             if (req.method === 'PUT' && path === `${base}/rules/repos/rp-1`) {
-                if (r.staleOnce) { r.staleOnce = false; r.repo = { revision: 5, rules: { ...r.repo.rules, 'claim.mode': 'required' } }; return reply(422, staleRefusal(5)); }
+                if (r.staleOnce) { r.staleOnce = false; r.proposalsLagOnce = r.repo.rules; r.repo = { revision: 5, rules: { ...r.repo.rules, 'claim.mode': 'required' } }; return reply(422, staleRefusal(5)); }
                 if (body?.expected_revision !== r.repo.revision) return reply(422, staleRefusal(r.repo.revision));
                 const next = { ...r.repo.rules };
                 for (const [k, v] of Object.entries(body?.rules ?? {})) { if (v === null) delete next[k]; else next[k] = v; }
@@ -472,8 +504,8 @@ function tynnAnswers(req, res) {
             if (decided && r.proposals.includes(decided[1])) {
                 if (decided[2] === 'reject' && !(typeof body?.reason === 'string' && body.reason.trim())) return reply(422, { refused: true, code: 'state', message: 'A rejection needs a reason.', rule: { scope: 'approvals', key: 'reason' }, missing: ['reason'], fix: { who: 'owner' } });
                 r.proposals = r.proposals.filter((id) => id !== decided[1]);
-                const row = PROPOSAL_ROWS[decided[1]];
-                if (decided[2] === 'approve') { for (const c of row.changes) r.repo.rules = { ...r.repo.rules, [c.key]: c.to }; r.repo = { ...r.repo, revision: r.repo.revision + 1 }; }
+                const ask = PROPOSAL_ASKS[decided[1]];
+                if (decided[2] === 'approve') { for (const [key, to] of Object.entries(ask.set)) r.repo.rules = { ...r.repo.rules, [key]: to }; r.repo = { ...r.repo, revision: r.repo.revision + 1 }; }
                 return reply(200, { type: 'rule_proposal.decision', proposal: decided[1], status: decided[2] === 'approve' ? 'executed' : 'rejected', repo: 'sample-app', set: {}, unset: [], reason: body?.reason ?? null, expected_revision: null, digest: 'd', expires_at: isoIn(6), decided_by: 'Test Person', rules_url: RULES_URL, invalidated_reason: null, result: [] });
             }
             return reply(404, { message: 'Not Found' });
@@ -872,7 +904,7 @@ try {
         overrides: [...document.querySelectorAll('[data-rule-override]')].map((el) => el.getAttribute('data-rule-override')),
         revoked: [...document.querySelectorAll('[data-rule-override-revoked]')].map((el) => el.getAttribute('data-rule-override-revoked')),
         effective: Object.fromEntries([...document.querySelectorAll('[data-effective-row]')].map((el) => [el.getAttribute('data-effective-row'), (el.innerText ?? '').replace(/\\s+/g, ' ').trim()])),
-        proposals: [...document.querySelectorAll('[data-rule-proposal]')].map((el) => ({ id: el.getAttribute('data-rule-proposal'), changes: [...el.querySelectorAll('[data-proposal-change]')].map((c) => (c.innerText ?? '').replace(/\\s+/g, ' ').trim()), widens: Boolean(el.querySelector('[data-proposal-widens]')) })),
+        proposals: [...document.querySelectorAll('[data-rule-proposal]')].map((el) => ({ id: el.getAttribute('data-rule-proposal'), changes: [...el.querySelectorAll('[data-proposal-change]')].map((c) => (c.innerText ?? '').replace(/\\s+/g, ' ').trim()), widens: Boolean(el.querySelector('[data-proposal-widens]')), widensLines: [...el.querySelectorAll('[data-proposal-widens-line]')].map((w) => (w.innerText ?? '').trim()), now: [...el.querySelectorAll('[data-proposal-now]')].map((n) => (n.innerText ?? '').trim()) })),
         stale: (document.querySelector('[data-rules-stale]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
         refused: (document.querySelector('[data-rules-refused]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
         openTynn: document.querySelector('[data-rules-open-tynn]') ? { href: document.querySelector('[data-rules-open-tynn]').getAttribute('href'), target: document.querySelector('[data-rules-open-tynn]').getAttribute('target') } : null,
@@ -885,6 +917,7 @@ try {
     check(f1.nav.endsWith(',rules') && f1.wip === 'WIP 2 of 3' && f1.repoRevision === 'revision 4' && /Claiming\s*optional/.test(f1.repoValues['claim.mode'] ?? '') && /Autonomy tier\s*bounded/.test(f1.agentValues.tier ?? '')
         && f1.overrides.join(',') === 'ov-1' && /WIP limit.*override/.test(f1.effective['wip.limit'] ?? '') && /Claiming.*optional.*repository/.test(f1.effective['claim.mode'] ?? '')
         && f1.proposals.map((p) => p.id).join(',') === 'rq-1,rq-2' && f1.proposals[0].widens && f1.proposals[0].changes[0]?.includes('1 → 2')
+        && f1.proposals[1].changes[0] === 'Claiming: optional → off' && f1.proposals[1].now.length === 0 && f1.proposals[1].widens && f1.proposals[1].widensLines.join('|') === 'claim.mode: optional → off (looser claiming)'
         && f1.openTynn?.href === RULES_URL && f1.openTynn?.target === '_blank' && !f1.preset,
         'F1-rules-shows-repositories-agents-overrides-effective-and-pending-proposals-with-open-in-tynn', JSON.stringify(f1));
     await ev(`document.querySelector('[data-tynn-page="rules"]')?.scrollTo?.(0, 0)`); await sleep(200);
@@ -902,6 +935,11 @@ try {
     check(JSON.stringify(firstPut?.body) === JSON.stringify({ rules: { 'wip.limit': 6 }, expected_revision: 4, reason: 'Two more hands' }) && firstPut?.version === API_DATE
         && /changed since you read it/i.test(f2.stale) && f2.stale.includes('revision 5') && f2.repoRevision === 'revision 5' && /Claiming\s*required/.test(f2.repoValues['claim.mode'] ?? '') && f2.refused === '',
         'F2-a-stale-edit-is-said-plainly-and-the-rules-are-read-again-at-tynns-revision', JSON.stringify({ sent: firstPut ?? null, ...f2 }));
+    // The proposals were answered before the ruleset moved (proposalsLagOnce): rq-2 still says optional → off, and the
+    // client says what Claiming is now, beside Tynn's own widens line.
+    const rq2Stale = f2.proposals.find((p) => p.id === 'rq-2');
+    check(rq2Stale?.changes[0] === 'Claiming: optional → off · now required' && rq2Stale?.now.join('|') === 'now required' && rq2Stale?.widens,
+        'F2c-a-proposal-whose-from-the-rules-no-longer-hold-says-what-it-is-now', JSON.stringify(rq2Stale ?? null));
     await ev(`document.querySelector('[data-rules-stale]')?.scrollIntoView({ block: 'start' })`); await sleep(200);
     await shot('14b-rules-stale');
     await spikePress('[data-rules-repo="rp-1"] [data-rules-edit]');
@@ -937,6 +975,10 @@ try {
     await shot('14d-rules-override-cleared');
 
     await ev(`document.querySelector('[data-tynn-page="rules"]')?.scrollTo?.(0, 0)`); await sleep(200);
+    // Read again since the move, Tynn's own diff is from now: required → off, and it says why that widens.
+    const rq2Now = (await rulesSeen()).proposals.find((p) => p.id === 'rq-2');
+    check(rq2Now?.changes[0] === 'Claiming: required → off' && rq2Now?.now.length === 0 && rq2Now?.widensLines.join('|') === 'claim.mode: required → off (looser claiming)',
+        'F4a-read-again-the-proposal-diff-is-from-now-with-tynns-widens-line', JSON.stringify(rq2Now ?? null));
     await spikePress('[data-rule-proposal="rq-1"] [data-proposal-approve]');
     await waitFor('rq-1 decided', `!document.querySelector('[data-rule-proposal="rq-1"]')`, 30_000);
     await spikePress('[data-rule-proposal="rq-2"] [data-proposal-reject-open]');

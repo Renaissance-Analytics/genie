@@ -8,6 +8,7 @@ import {
     formatRuleValue,
     overridableKeys,
     overrideSelectBody,
+    proposalNow,
     proposalRejectBody,
     ruleLabel,
     rulesEditBody,
@@ -87,6 +88,10 @@ function Proposal({ p, view, busy, onAction }: { p: RuleProposal; view: RulesOwn
         setError(null);
         onAction({ action: 'rule_proposal.reject', id: p.id, body: built.body });
     };
+    const nowOf = (key: string) => {
+        const n = proposalNow(view, p, key);
+        return n ? <>{' · '}<span data-proposal-now="" className="font-medium text-[var(--warning)]">{`now ${formatRuleValue(n.now)}`}</span></> : null;
+    };
     return (
         <div data-rule-proposal={p.id} className="flex flex-col gap-1.5 rounded-lg border border-[var(--border-1)] p-2.5">
             <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
@@ -99,9 +104,15 @@ function Proposal({ p, view, busy, onAction }: { p: RuleProposal; view: RulesOwn
                 {p.changes.map((c) => (
                     <li key={c.key} data-proposal-change={c.key} className="text-[12px] text-[var(--fg-2)]">
                         <span className="text-[var(--fg-1)]">{ruleLabel(view.catalogue, c.key)}</span>{`: ${formatRuleValue(c.from)} → ${formatRuleValue(c.to)}`}
+                        {nowOf(c.key)}
                     </li>
                 ))}
             </ul>
+            {p.widens.length > 0 ? (
+                <ul data-proposal-widens-lines="" className="flex flex-col gap-0.5">
+                    {p.widens.map((line) => <li key={line} data-proposal-widens-line="" className="text-[11px] text-[var(--warning)]">{line}</li>)}
+                </ul>
+            ) : null}
             {p.reason ? <p className="text-[12px] text-[var(--fg-2)]">{`“${p.reason}”`}</p> : null}
             {!p.canDecide ? <p className="text-[11px] text-[var(--fg-3)]">Only the project owner decides it.</p> : rejecting ? (
                 <form data-proposal-reject-form="" onSubmit={reject} className="flex flex-col gap-1.5">
