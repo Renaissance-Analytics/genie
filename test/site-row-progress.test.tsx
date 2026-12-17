@@ -126,7 +126,7 @@ describe('icons over words', () => {
         const html = render(running);
         // The rest (Restart, Edit, Remove) is in the menu, and its confirm says what Remove does before it is pressed.
         const cs = controls(html).filter((c) => c.action !== 'remove');
-        expect(cs.map((c) => c.label)).toEqual(['Open', 'Stop']);
+        expect(cs.map((c) => c.label)).toEqual(['Open', 'Open in your browser', 'Stop']);
         for (const m of html.matchAll(/<button[^>]*data-site-action="(?!remove")[^"]+"[^>]*>([\s\S]*?)<\/button>/g)) {
             // No text between any two tags: an icon, nothing to read.
             expect(m[1]).not.toMatch(/(^|>)\s*[^<\s][^<]*(<|$)/);

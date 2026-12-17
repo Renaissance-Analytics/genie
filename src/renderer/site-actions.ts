@@ -11,7 +11,8 @@ import type { ActOutcome, FeatureAction } from './features.js';
  * (site-manager `restart({ join })`), so neither a double click nor a person and an agent at once starts two. A refusal
  * is kept on the site with the action that met it, so the row says why and offers Retry; never only in the console.
  */
-export type SitePending = 'start' | 'stop' | 'restart';
+/** `open`: "Open in your browser" (Tynn #1103), whose setup may be waiting on the computer's administrator prompt. */
+export type SitePending = 'start' | 'stop' | 'restart' | 'open';
 
 export interface SiteRefusal {
     readonly action: FeatureAction;
@@ -22,6 +23,7 @@ const PENDING_OF: Partial<Record<FeatureAction['kind'], SitePending>> = {
     'hosting.startSite': 'start',
     'hosting.stopSite': 'stop',
     'hosting.restartSite': 'restart',
+    'hosting.openInYourBrowser': 'open',
 };
 
 /** Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>". */

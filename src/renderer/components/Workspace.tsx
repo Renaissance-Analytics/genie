@@ -182,6 +182,8 @@ export interface WorkspaceProps {
     files?: GenieBridge['files'] | undefined;
     /** Live site panels (beta.35 item 36, step 5): main places each site panel's page over its box. Absent = not live here. */
     sitePanels?: GenieBridge['sitePanels'] | undefined;
+    /** Tynn #1103: a site panel's "Open in your browser" — this machine's host sets it up when due, then this window's normal browser. */
+    onOpenSiteInYourBrowser?: ((host: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>) | undefined;
     /** Each agent's activity feed, pushed by the host (beta.33 item 10): the lanes' heartbeat, plan and feed. Absent = none yet. */
     feeds?: Readonly<Record<string, ActivityFeed>> | undefined;
     /** Start a stopped agent from its lane. Absent = no Start is offered. */
@@ -269,7 +271,7 @@ function formatHeld(bytes: number): string {
     return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB` : `${bytes} B`;
 }
 
-export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, initialState, files, sitePanels, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
+export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
     const [state, setState] = useState<WorkspaceState>(() => initialState ?? emptyWorkspace());
     const [terminalError, setTerminalError] = useState<string | null>(null);
     // Its colour (genie#1300): the tab strip's edge and the underline of the tab on screen.
@@ -1028,6 +1030,7 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                                 onRefused: (key: string, listener: (why: { readonly error: string; readonly locked?: boolean } | null) => void) => siteWebviewLayerFor(sitePanels).onRefused(key, listener),
                                 onRestart: () => { void sitePanels.restart(); },
                                 onPopped: (key: string, listener: (out: boolean) => void) => siteWebviewLayerFor(sitePanels).onPopped(key, listener),
+                                ...(onOpenSiteInYourBrowser ? { onOpenInYourBrowser: onOpenSiteInYourBrowser } : {}),
                             } : undefined;
                             return <SitePanel host={p.ref} live={live} onPick={(host) => { if (at >= 0) saveTabs(placePanel(designed, tab.id, at, { kind: 'site', ref: host })); }} />;
                         }}

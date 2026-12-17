@@ -52,6 +52,19 @@ export interface HostsSyncDeps {
     readonly now?: () => number;
 }
 
+/**
+ * The `.gen` names a hosts file maps (Tynn #1103), as the OS would read them: comments stripped, the address dropped, the
+ * names after it. What a site row says about the normal browser is read from this, never from what Genie meant to write.
+ */
+export function carriedGenNames(content: string): string[] {
+    const names = new Set<string>();
+    for (const line of content.split(/\r?\n/)) {
+        const [, ...hosts] = line.split('#')[0]!.trim().split(/\s+/);
+        for (const h of hosts) if (h.toLowerCase().endsWith('.gen')) names.add(h.toLowerCase());
+    }
+    return [...names].sort();
+}
+
 type Attempt =
     | { kind: 'done'; result: HostsSyncResult }
     | { kind: 'elevate'; current: string; next: string; manualBlock: string };
@@ -86,6 +99,8 @@ export class HostsSync {
     #ask: Ask | null = null;
     /** The names (joined) the person said Not now to: that ask stays away until the names change. */
     #deferred: string | null = null;
+    /** The `.gen` names the file carried when Genie last read or wrote it (Tynn #1103); null = not read yet. */
+    #carried: readonly string[] | null = null;
 
     constructor(deps: HostsSyncDeps) {
         this.#deps = deps;
@@ -93,6 +108,11 @@ export class HostsSync {
 
     get result(): HostsSyncResult | null {
         return this.#result;
+    }
+
+    /** The `.gen` names the hosts file carried at Genie's last read or write; null until it has been read (Tynn #1103). */
+    get carried(): readonly string[] | null {
+        return this.#carried;
     }
 
     /** Boot has loaded the sites: from here on the hosts file follows them, starting with one sync. */
@@ -130,7 +150,7 @@ export class HostsSync {
             const step = await this.#stage(attempt);
             if ('result' in step) return this.#settle(step.result);
             const outcome = await this.#deps.elevator.run([step.step]);
-            return this.#settle(this.#fromOutcome(outcome, [step.step], attempt.manualBlock));
+            return this.#settle(this.#fromOutcome(outcome, [step.step], attempt));
         });
     }
 
@@ -149,7 +169,7 @@ export class HostsSync {
             if (staged && 'result' in staged) this.#settle(staged.result);
             const step = staged && 'step' in staged ? staged.step : null;
             const { outcome, steps } = await elevate(step ? [step] : []);
-            if (step && attempt?.kind === 'elevate') this.#settle(this.#fromOutcome(outcome, steps, attempt.manualBlock));
+            if (step && attempt?.kind === 'elevate') this.#settle(this.#fromOutcome(outcome, steps, attempt));
             return outcome;
         });
     }
@@ -238,10 +258,12 @@ export class HostsSync {
         }
         try {
             const current = await this.#deps.io.read();
+            this.#carried = carriedGenNames(current);
             const next = mergeHostsFile(current, names);
             if (next === current) return { kind: 'done', result: { changed: false, elevated: false } };
             try {
                 await this.#deps.io.write(next);
+                this.#carried = carriedGenNames(next);
                 return { kind: 'done', result: { changed: true, elevated: false } };
             } catch (error) {
                 const code = (error as NodeJS.ErrnoException).code;
@@ -262,9 +284,12 @@ export class HostsSync {
         }
     }
 
-    #fromOutcome(outcome: ElevationOutcome, steps: readonly PrivilegedStep[], manualBlock: string): HostsSyncResult {
+    #fromOutcome(outcome: ElevationOutcome, steps: readonly PrivilegedStep[], attempt: Extract<Attempt, { kind: 'elevate' }>): HostsSyncResult {
         const mine = stepOutcome(outcome, steps, HOSTS_STEP_ID);
-        return mine.ok ? { changed: true, elevated: true } : { changed: false, elevated: false, error: mine.error, manualBlock };
+        if (!mine.ok) return { changed: false, elevated: false, error: mine.error, manualBlock: attempt.manualBlock };
+        // The elevated copy wrote exactly the staged content (elevate.ts checks its hash).
+        this.#carried = carriedGenNames(attempt.next);
+        return { changed: true, elevated: true };
     }
 
     /** A sync the person's action (or a plain write) settled: whatever it came to, nothing waits in the Deck any more. */

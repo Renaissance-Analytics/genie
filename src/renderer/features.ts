@@ -499,6 +499,8 @@ export type FeatureAction =
     | { kind: 'hosting.trustCertificate' }
     /** Try the hosts block again after a declined prompt. */
     | { kind: 'hosting.syncHosts' }
+    /** Tynn #1103: the one setup "Open in your browser" runs (certificate trust + hosts file, one prompt), from Hosting's notice. */
+    | { kind: 'hosting.setUpReach' }
     | { kind: 'hosting.retryFrontDoor' }
     | { kind: 'hosting.startSite'; siteId: string }
     | { kind: 'hosting.stopSite'; siteId: string }
@@ -507,6 +509,13 @@ export type FeatureAction =
     | { kind: 'hosting.restartSite'; siteId: string }
     /** Open it in Genie's browser (the browser surface shows it). */
     | { kind: 'hosting.openSite'; siteId: string }
+    /**
+     * The site in the person's NORMAL browser (Tynn #1103): the #743 setup first when the certificate or the hosts entry is
+     * still due (one prompt), then https://<name>.gen in this window's system browser. By id from a site row; by name from
+     * a site panel's bar.
+     */
+    | { kind: 'hosting.openInYourBrowser'; siteId: string }
+    | { kind: 'hosting.openInYourBrowser'; host: string }
     /** Open the Edit form for a site, prefilled with how it is declared now. `hosting.cancelForm` closes it. */
     | { kind: 'hosting.editSite'; siteId: string }
     /** The Edit form, submitted: the Add form's validation, then written back to the workspace's project.json. */
