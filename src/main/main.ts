@@ -1966,7 +1966,7 @@ async function boot(): Promise<void> {
             openInFiles: (workspaceId, path) => { revealMainWindow('question: Open in Files'); showToPerson({ activation: 'user-gesture', route: `genie://workspace/${encodeURIComponent(workspaceId)}?files=${encodeURIComponent(path)}`, reason: 'question: Open in Files' }); } }),
         // ANOTHER MACHINE'S question, answered or dismissed on that machine, with the person's notes (Tynn #726). This
         // machine's are the page's own features.act over the one protocol (Tynn #912, 2f-1): main answers none of them.
-        answer: (item, selections, notes) => remoteQuestions.act(item, { kind: 'deck.answerForm', selections, notes }),
+        answer: (item, selections, notes, images) => remoteQuestions.act(item, { kind: 'deck.answerForm', selections, notes, images }),
         dismiss: (item, notes) => remoteQuestions.act(item, { kind: 'deck.dismiss', notes }),
         // Do Not Disturb (Settings → General) is the ONE thing that keeps the window shut (the owner, 2026-10-15: "If DnD
         // is not turned on then FTQ always opens for every agent"). Read at every change; the agent is still told the DND

@@ -2,6 +2,7 @@ import type { DeckItem } from '../core/deck.js';
 import { deckItemRef } from '../core/deck-answer-wire.js';
 import type { DisplayPost } from '../core/artboard.js';
 import type { QuestionDraft, QuestionDrafts } from '../core/question-drafts.js';
+import type { QuestionImageDraft } from '../core/question-images.js';
 import type { QuestionMedia } from '../core/question-media.js';
 import { isRemoteQuestionId } from '../core/remote-question-id.js';
 import type { GenieBridge } from './bridge.js';
@@ -43,7 +44,8 @@ export interface QuestionPreload {
 /** What the page calls (components/QuestionApp via question-main.tsx). */
 export interface QuestionBridge {
     current(): Promise<QuestionView | null>;
-    answer(selections: string[][], notes: string[], id?: string): Promise<Outcome>;
+    /** `images` (Tynn #1105): pasted or dropped into the notes, each under its question; they go with the answer. */
+    answer(selections: string[][], notes: string[], id?: string, images?: readonly QuestionImageDraft[]): Promise<Outcome>;
     later(): Promise<void>;
     dismiss(notes: string[], id?: string): Promise<Outcome>;
     select?(id: string): Promise<void>;
@@ -130,13 +132,14 @@ export function questionBridge(preload: QuestionPreload, connect: () => Question
         ...(preload.openInFiles ? { openInFiles: (id: string, path: string) => preload.openInFiles!(id, path) } : {}),
         ...(preload.drawer ? { drawer: (open: boolean) => preload.drawer!(open) } : {}),
         ...(preload.maximize ? { maximize: (on: boolean) => preload.maximize!(on) } : {}),
-        answer: async (selections, notes, id) => {
+        answer: async (selections, notes, id, images) => {
             const target = id ?? view?.item.id;
-            if (target !== undefined && isRemoteQuestionId(target)) return outcomeOf(await preload.remote({ kind: 'answer', id: target, selections, notes }).catch((e: unknown) => ({ ok: false, reason: reasonOf(e) })));
+            const withImages = images && images.length > 0 ? { images } : {};
+            if (target !== undefined && isRemoteQuestionId(target)) return outcomeOf(await preload.remote({ kind: 'answer', id: target, selections, notes, ...withImages }).catch((e: unknown) => ({ ok: false, reason: reasonOf(e) })));
             const item = itemOf(target);
             if (!item) return { ok: false, reason: ANSWERED };
             // The Deck's own answer (Tynn #861): the item by id and revision, the picks, one note per question, no overall note.
-            return act({ kind: 'deck.answerForm', item: deckItemRef(item), selections, notes, note: '' } as unknown as FeatureAction);
+            return act({ kind: 'deck.answerForm', item: deckItemRef(item), selections, notes, note: '', ...withImages } as unknown as FeatureAction);
         },
         dismiss: async (notes, id) => {
             const target = id ?? view?.item.id;

@@ -1,4 +1,5 @@
 import { Badge, Button, Icon } from '@particle-academy/react-fancy';
+import type { QuestionImageDraft } from '../../core/question-images.js';
 import { useState, type ReactNode, type RefObject } from 'react';
 import { QuestionForm } from './QuestionForm.js';
 import { ProviderLogo } from './ProviderLogo.js';
@@ -44,7 +45,7 @@ export interface RowProps {
     /** `note`: the person's words with an approval's answer (beta.33 item 16); absent = none. */
     onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
     onOpenItem: (item: DeckItem) => void;
-    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[]) => void) | undefined;
+    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
     formRefusal: { itemId: string; reason: string } | null;
     focusId: string | null;
     focusRef: RefObject<HTMLDivElement | null>;
@@ -198,7 +199,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, f
                         item={item}
                         answering={answeringHere}
                         refusal={formRefusal?.itemId === item.id ? formRefusal.reason : null}
-                        onSubmit={(selections, notes) => onAnswerForm?.(item, selections, notes)}
+                        onSubmit={(selections, notes, images) => (images ? onAnswerForm?.(item, selections, notes, images) : onAnswerForm?.(item, selections, notes))}
                         onDismiss={dismissable ? (notes) => onDismiss?.(item, notes) : undefined}
                         showHeaders={questions.length > 1}
                         wide={max.full}
