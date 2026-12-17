@@ -303,7 +303,8 @@ describe('question:remote: only another machine’s question, through the window
         expect(await actOnRemoteQuestion({ kind: 'answer', id: 'remote:7:q', selections: [['A'], 3], notes: ['n', 4] }, p.ports)).toEqual({ ok: true });
         expect(await actOnRemoteQuestion({ kind: 'dismiss', id: 'remote:7:q', notes: ['x'] }, p.ports)).toEqual({ ok: true });
         expect(await actOnRemoteQuestion({ kind: 'visuals', id: 'remote:7:q' }, p.ports)).toEqual({ ok: true, posts: [{ id: 'p' }] });
-        expect(p.calls).toEqual([['answer', [['A'], []], ['n', ''], 'remote:7:q'], ['dismiss', ['x'], 'remote:7:q'], ['visuals', 'remote:7:q']]);
+        // [] = no images in its notes (Tynn #1105).
+        expect(p.calls).toEqual([['answer', [['A'], []], ['n', ''], 'remote:7:q', []], ['dismiss', ['x'], 'remote:7:q'], ['visuals', 'remote:7:q']]);
     });
 
     it('this machine’s question is refused here: it is answered over the protocol', async () => {

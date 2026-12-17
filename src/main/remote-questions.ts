@@ -1,4 +1,5 @@
 import type { DeckItem } from '../core/deck.js';
+import { questionImagesOf, type QuestionImage } from '../core/question-images.js';
 import { isWindowQuestion } from '../core/question-queue.js';
 import { REMOTE_QUESTION_PREFIX } from '../core/remote-question-id.js';
 
@@ -16,7 +17,7 @@ import { REMOTE_QUESTION_PREFIX } from '../core/remote-question-id.js';
  */
 
 export type RemoteQuestionAction =
-    | { kind: 'deck.answerForm'; selections: string[][]; notes: string[] }
+    | { kind: 'deck.answerForm'; selections: string[][]; notes: string[]; images?: readonly QuestionImage[] }
     | { kind: 'deck.dismiss'; notes: string[] };
 
 /**
@@ -24,7 +25,7 @@ export type RemoteQuestionAction =
  * question's VISUALS from the host's ArtBoard (Tynn #835) — the board as that window's ArtBoard tab reads it.
  */
 export type RemoteDeckAction =
-    | { kind: 'deck.answerForm'; item: DeckItem; selections: string[][]; notes: string[]; note: string }
+    | { kind: 'deck.answerForm'; item: DeckItem; selections: string[][]; notes: string[]; note: string; images?: readonly QuestionImage[] }
     | { kind: 'deck.dismiss'; item: DeckItem; notes: string[] }
     | { kind: 'deck.visuals'; item: DeckItem };
 
@@ -128,7 +129,8 @@ export class RemoteQuestions {
     /** Answer or Dismiss another machine's question, through the window driving it. Rejects with the reason it was refused. */
     act(item: DeckItem, action: RemoteQuestionAction): Promise<void> {
         return this.#request(item, (original) => (action.kind === 'deck.answerForm'
-            ? { kind: 'deck.answerForm', item: original, selections: action.selections, notes: action.notes, note: '' }
+            // Its images (Tynn #1105) go to that window as bytes; its bridge stages them on that host.
+            ? { kind: 'deck.answerForm', item: original, selections: action.selections, notes: action.notes, note: '', ...(action.images && action.images.length > 0 ? { images: action.images } : {}) }
             : { kind: 'deck.dismiss', item: original, notes: action.notes })).then(() => undefined);
     }
 
@@ -185,7 +187,7 @@ type RemoteAnswer = { ok: true } | { ok: false; reason: string };
 export interface RemoteQuestionPorts {
     /** Is this (shown) id another machine's question? */
     owns(id: string): boolean;
-    answer(selections: string[][], notes: string[], id: string): Promise<RemoteAnswer>;
+    answer(selections: string[][], notes: string[], id: string, images: QuestionImage[]): Promise<RemoteAnswer>;
     dismiss(notes: string[], id: string): Promise<RemoteAnswer>;
     visuals(id: string): Promise<{ posts: readonly unknown[] }>;
 }
@@ -201,11 +203,18 @@ const selectionsOf = (raw: unknown): string[][] => (Array.isArray(raw) ? raw.map
  * Anything else is refused in words, never answered here.
  */
 export async function actOnRemoteQuestion(raw: unknown, ports: RemoteQuestionPorts): Promise<RemoteAnswer | { ok: true; posts: readonly unknown[] }> {
-    const r = (typeof raw === 'object' && raw !== null ? raw : {}) as { kind?: unknown; id?: unknown; selections?: unknown; notes?: unknown };
+    const r = (typeof raw === 'object' && raw !== null ? raw : {}) as { kind?: unknown; id?: unknown; selections?: unknown; notes?: unknown; images?: unknown };
     const id = typeof r.id === 'string' ? r.id : '';
     if (r.kind !== 'answer' && r.kind !== 'dismiss' && r.kind !== 'visuals') return { ok: false, reason: 'not a question action' };
     if (id === '' || !ports.owns(id)) return { ok: false, reason: 'this question is answered over Genie’s protocol, not through another machine’s window' };
-    if (r.kind === 'answer') return ports.answer(selectionsOf(r.selections), notesOf(r.notes), id);
+    if (r.kind === 'answer') {
+        // Its images (Tynn #1105): bytes only, images by their bytes, within the caps — checked here so a page cannot hand
+        // main a path; the page's names for them are not kept. The host checks them again against its own question.
+        let images: QuestionImage[];
+        try { images = questionImagesOf(r.images, Number.MAX_SAFE_INTEGER); }
+        catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
+        return ports.answer(selectionsOf(r.selections), notesOf(r.notes), id, images);
+    }
     if (r.kind === 'dismiss') return ports.dismiss(notesOf(r.notes), id);
     try {
         return { ok: true, posts: (await ports.visuals(id)).posts };

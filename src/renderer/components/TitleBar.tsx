@@ -65,6 +65,11 @@ export interface TitleBarProps {
     /** Opens the update window (what is in it, and its next step). */
     onOpenUpdate?: (() => void) | undefined;
     /**
+     * Opens What's New (Tynn #1075): "Genie" and the build number become their own button for it, and the logo alone goes
+     * to the Dashboard. Absent = the mark is one button to the Dashboard, as before. A workspace-share window never has it.
+     */
+    onOpenWhatsNew?: (() => void) | undefined;
+    /**
      * The platform, for the palette's key hint. Injected so a test can render both branches on
      * one machine; resolved from the browser after mount when it is not.
      */
@@ -154,7 +159,7 @@ export function TitleBar(props: TitleBarProps) {
     // A workspace window (Tynn #690) carries none of the workstation's controls, whatever it was handed.
     const scopedHome = props.scopedHome;
     const { route, workstation, remote, onNavigate, onOpenPalette, platform, controlsInset = 0, onOpenUpdate, paletteKey, workspace, flows } = props;
-    const { update, version, inbox, connect, gapps, share, dnd, accountPills } = scopedHome ? { update: null, version: null, inbox: undefined, connect: undefined, gapps: undefined, share: undefined, dnd: undefined, accountPills: undefined } : props;
+    const { update, version, inbox, connect, gapps, share, dnd, accountPills, onOpenWhatsNew } = scopedHome ? { update: null, version: null, inbox: undefined, connect: undefined, gapps: undefined, share: undefined, dnd: undefined, accountPills: undefined, onOpenWhatsNew: undefined } : props;
     const [storeOpen, setStoreOpen] = useState(false);
     // The write is in flight until the host's next snapshot redraws the state: the button shows it is working meanwhile.
     const [dndPending, setDndPending] = useState(false);
@@ -210,19 +215,51 @@ export function TitleBar(props: TitleBarProps) {
             data-controls-inset={controlsInset}
             style={{ paddingRight: `calc(${controlsInset}px + 10px)` }}
         >
-            {/* The mark is a button, not an ornament: clicking it lands on the Dashboard. */}
-            <Button variant="ghost" size="xs" labelClassName="contents"
-                type="button"
-                data-nav={scopedHome ?? 'genie://dashboard'}
-                aria-label={scopedHome ? 'Genie — this workspace' : 'Genie — Dashboard'}
-                onClick={() => onNavigate(scopedHome ?? 'genie://dashboard')}
-                className="[-webkit-app-region:no-drag] flex shrink-0 items-center gap-2"
-            >
-                <GenieLogo />
-                <span className="text-[13px] font-semibold">Genie</span>
-                {/* The running version until there is an update to act on — then the chip says what comes next. */}
-                {version && !update ? <span data-running-version={version} className="font-mono text-[10px] text-[var(--fg-4)]">v{version}</span> : null}
-            </Button>
+            {onOpenWhatsNew ? (
+                <>
+                    {/* The mark is a button, not an ornament: clicking it lands on the Dashboard. */}
+                    <Button variant="ghost" size="xs" labelClassName="contents"
+                        type="button"
+                        data-nav="genie://dashboard"
+                        aria-label="Genie — Dashboard"
+                        onClick={() => onNavigate('genie://dashboard')}
+                        className="[-webkit-app-region:no-drag] flex shrink-0 items-center"
+                    >
+                        <GenieLogo />
+                    </Button>
+                    {/*
+                      * "GENIE" AND THE BUILD NUMBER OPEN WHAT'S NEW (Tynn #1075): the latest update's details, the window Help →
+                      * What's new opens. It looks clickable — a pointer, and a hover that lights it — and it is out of the drag
+                      * region, or the OS takes the click as the start of a window drag.
+                      */}
+                    <Tooltip content="What’s new" placement="bottom">
+                        <Button variant="ghost" size="xs" labelClassName="contents"
+                            type="button"
+                            data-action="whats-new"
+                            aria-label={version ? `What’s new in Genie ${version}` : 'What’s new in Genie'}
+                            onClick={onOpenWhatsNew}
+                            className="[-webkit-app-region:no-drag] -ml-1.5 flex shrink-0 cursor-pointer items-baseline gap-2 rounded-md px-1 py-0.5 hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] hover:underline hover:decoration-[var(--fg-4)] hover:underline-offset-4"
+                        >
+                            <span className="text-[13px] font-semibold">Genie</span>
+                            {/* The running version until there is an update to act on — then the chip says what comes next. */}
+                            {version && !update ? <span data-running-version={version} className="font-mono text-[10px] text-[var(--fg-4)]">v{version}</span> : null}
+                        </Button>
+                    </Tooltip>
+                </>
+            ) : (
+                /* The mark is a button, not an ornament: clicking it lands on the Dashboard (or this workspace's page). */
+                <Button variant="ghost" size="xs" labelClassName="contents"
+                    type="button"
+                    data-nav={scopedHome ?? 'genie://dashboard'}
+                    aria-label={scopedHome ? 'Genie — this workspace' : 'Genie — Dashboard'}
+                    onClick={() => onNavigate(scopedHome ?? 'genie://dashboard')}
+                    className="[-webkit-app-region:no-drag] flex shrink-0 items-center gap-2"
+                >
+                    <GenieLogo />
+                    <span className="text-[13px] font-semibold">Genie</span>
+                    {version && !update ? <span data-running-version={version} className="font-mono text-[10px] text-[var(--fg-4)]">v{version}</span> : null}
+                </Button>
+            )}
 
             {/*
              * The four feature icons — GApps, Knowledge Graph, Flows, Genie OSA.
