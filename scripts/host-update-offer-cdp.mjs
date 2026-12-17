@@ -189,6 +189,15 @@ async function endEverything() {
 const proof = { checks: [], notes: [], seen: {} };
 const check = (name, ok, detail) => { proof.checks.push({ name, ok: Boolean(ok), detail }); say(`${ok ? 'PASS' : 'FAIL'} ${name}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); return Boolean(ok); };
 const finish = async (code) => {
+    // A failed run says what the host said about the pairing and its keychain, before its home is removed (gate 948601:
+    // the host never listed studio as paired, and nothing kept the host's own words).
+    if (code !== 0) {
+        try {
+            const lines = readFileSync(join(genieHome, 'logs', 'genie-host.log'), 'utf8').split(/\r?\n/).filter((l) => /device link|keychain|keyring|paired|token/i.test(l));
+            proof.hostLog = lines.slice(-40);
+            say(`genie-host.log (device link, keychain):\n    ${proof.hostLog.map((l) => l.slice(0, 300)).join('\n    ') || '(nothing on the pairing or the keychain)'}`);
+        } catch (error) { say(`NOTE no genie-host.log to read: ${error instanceof Error ? error.message : String(error)}`); }
+    }
     writeFileSync(join(OUT, 'proof.json'), JSON.stringify(proof, null, 2));
     const left = await endEverything();
     process.exit(left ? 1 : code);
