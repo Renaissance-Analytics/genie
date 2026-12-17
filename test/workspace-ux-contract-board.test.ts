@@ -16,7 +16,7 @@ import {
     BOARD_QUERY,
     BOARD_STATE_GAPS,
     BOARD_STATES,
-    BOARD_WIP,
+    BOARD_PROGRESS_KEYS,
     SLICE_VERBS,
 } from '../src/core/tynn-board.js';
 import { RELEASE_COLOURS, RELEASE_KINDS } from '../src/core/release-kind.js';
@@ -68,7 +68,7 @@ describe('the Tynn tab\'s board, against the contract (0.15.0)', () => {
     });
 
     it('reads every WIP key the contract names (hotfix is a rule about the counts, not a key)', () => {
-        expect([...BOARD_WIP].sort()).toEqual(Object.keys(board.data.wip).filter((k) => k !== 'hotfix').sort());
+        expect([...BOARD_PROGRESS_KEYS].sort()).toEqual(Object.keys(board.data.wip).filter((k) => k !== 'hotfix').sort());
     });
 
     it('calls exactly the contract\'s API for every action it offers, and names every action it does not', () => {

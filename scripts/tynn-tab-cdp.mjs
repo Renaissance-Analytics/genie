@@ -901,7 +901,7 @@ try {
     const rulesSent = () => tynn.rules.sent.map((x) => ({ method: x.method, path: x.path, body: x.body, version: x.version }));
     const rulesSeen = () => ev(`JSON.stringify({
         nav: [...document.querySelectorAll('[data-tynn-section]')].map((x) => x.getAttribute('data-tynn-section')).join(','),
-        wip: (document.querySelector('[data-rules-repo="rp-1"] [data-rules-wip]')?.innerText ?? '').trim(),
+        wip: (document.querySelector('[data-rules-repo="rp-1"] [data-rules-progress]')?.innerText ?? '').trim(),
         repoRevision: (document.querySelector('[data-rules-repo="rp-1"] [data-rules-revision]')?.innerText ?? '').trim(),
         repoValues: Object.fromEntries([...document.querySelectorAll('[data-rules-repo="rp-1"] [data-rule-value]')].map((el) => [el.getAttribute('data-rule-value'), (el.innerText ?? '').replace(/\\s+/g, ' ').trim()])),
         agentValues: Object.fromEntries([...document.querySelectorAll('[data-rules-agent="ag-1"] [data-rule-value]')].map((el) => [el.getAttribute('data-rule-value'), (el.innerText ?? '').replace(/\\s+/g, ' ').trim()])),
@@ -918,7 +918,7 @@ try {
     await waitFor('the Rules', `Boolean(document.querySelector('[data-rules-repo="rp-1"]'))`, 30_000);
     await settled('Rules');
     const f1 = await rulesSeen();
-    check(f1.nav.endsWith(',rules') && f1.wip === 'WIP 2 of 3' && f1.repoRevision === 'revision 4' && /Claiming\s*optional/.test(f1.repoValues['claim.mode'] ?? '') && /Autonomy tier\s*bounded/.test(f1.agentValues.tier ?? '')
+    check(f1.nav.endsWith(',rules') && f1.wip === 'WIP 2 / 3' && f1.repoRevision === 'revision 4' && /Claiming\s*optional/.test(f1.repoValues['claim.mode'] ?? '') && /Autonomy tier\s*bounded/.test(f1.agentValues.tier ?? '')
         && f1.overrides.join(',') === 'ov-1' && /WIP limit.*override/.test(f1.effective['wip.limit'] ?? '') && /Claiming.*optional.*repository/.test(f1.effective['claim.mode'] ?? '')
         && f1.proposals.map((p) => p.id).join(',') === 'rq-1,rq-2' && f1.proposals[0].widens && f1.proposals[0].changes[0]?.includes('1 → 2')
         && f1.proposals[1].changes[0] === 'Claiming: optional → off' && f1.proposals[1].now.length === 0 && f1.proposals[1].widens && f1.proposals[1].widensLines.join('|') === 'claim.mode: optional → off (looser claiming)'
@@ -953,7 +953,7 @@ try {
     await waitFor('revision 6', `(document.querySelector('[data-rules-repo="rp-1"] [data-rules-revision]')?.innerText ?? '').includes('revision 6')`, 30_000);
     const f2b = await rulesSeen();
     const puts = rulesSent().filter((x) => x.method === 'PUT');
-    check(puts.length === 2 && JSON.stringify(puts[1].body) === JSON.stringify({ rules: { 'wip.limit': 6 }, expected_revision: 5 }) && f2b.wip === 'WIP 2 of 6' && f2b.stale === '',
+    check(puts.length === 2 && JSON.stringify(puts[1].body) === JSON.stringify({ rules: { 'wip.limit': 6 }, expected_revision: 5 }) && f2b.wip === 'WIP 2 / 6' && f2b.stale === '',
         'F2b-saved-again-at-the-new-revision-it-lands', JSON.stringify({ puts, wip: f2b.wip, stale: f2b.stale }));
 
     await spikePress('[data-override-new]');

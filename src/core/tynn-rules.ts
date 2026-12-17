@@ -81,7 +81,7 @@ export interface CatalogueKey extends RuleKeyDef { readonly scopes: readonly str
 export interface RulesCatalogue {
     readonly keys: readonly CatalogueKey[];
     readonly tiers: readonly string[];
-    readonly wipStates: readonly string[];
+    readonly progressStates: readonly string[];
     readonly permissions: readonly { key: string; action: string; label: string }[];
     readonly approvalSurfaces: readonly { surface: string; label: string }[];
     readonly approvalActions: readonly string[];
@@ -165,7 +165,7 @@ function catalogue(raw: unknown): RulesCatalogue {
             }];
         }),
         tiers: strings(c.tiers),
-        wipStates: strings(c.wip_states),
+        progressStates: strings(c.wip_states),
         permissions: rows(c.permissions).flatMap((p) => { const key = str(p.key); return key === null ? [] : [{ key, action: str(p.action) ?? key, label: str(p.label) ?? key }]; }),
         approvalSurfaces: rows(c.approval_surfaces).flatMap((s) => { const surface = str(s.surface); return surface === null ? [] : [{ surface, label: str(s.label) ?? surface }]; }),
         approvalActions: strings(c.approval_actions),

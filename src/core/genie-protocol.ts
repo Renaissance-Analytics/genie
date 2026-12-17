@@ -18,7 +18,7 @@ const HEADER = '<!-- Written by Genie 2 and replaced on every sync. Put your own
  * WHERE THE WORK IS PLANNED AND MOVED (Tynn story #402; the owner, 2026-11-07: "file based PM is a fallback, not the
  * goto"). `tynn`: Genie is signed in to tynn.ai, so every agent is told Tynn's work model and sent to the Tynn tools. The
  * model's canonical text is Tynn's own (tynn.ai#441, served to every agent's Tynn MCP connection as its `tynn-guidelines`
- * resource, its initialization and its tool descriptions): this names that source and carries the model's five rules in
+ * resource, its initialization and its tool descriptions): this names that source and carries the cutover model (spec #909 §5.1, PM GC-5) in
  * short, so an agent that has not read it yet still works the Tynn way. `files`: no Tynn here, so the plan lives in local
  * plan files, and the protocol says that is the fallback.
  */
@@ -30,11 +30,12 @@ function workSection(tracking: WorkTracking): string {
 
 Genie is signed in to Tynn (tynn.ai), so the work here is planned and tracked in Tynn, with the \`tynn\` MCP tools: \`next\` before choosing work, \`find\`, \`create\` and \`update\` to plan it, and \`workflow\` to move it. Tynn's own rules are in its \`tynn-guidelines\` resource; read them there. In short:
 
-- A release is a version: the active version is the release in flight. An urgent fix ships in a hotfix version.
-- A Slice is one PR (Tynn called it a story before), and its tasks are that PR's plan. A Spike is a time-boxed question that never merges.
-- Slices move through \`workflow\` as work happens: \`propose\` it, \`ready\` it when it can start, \`run\` it when you pick it up, \`submit\` it with the PR when the PR is green, and the reviewer will \`accept\` it (merged, gate passed, reviewed) or \`reject\` it. A Spike group is closed with \`decide\`.
-- Evidence (gate runs, reviews, merges, decisions) goes on the Slice with \`record\`; \`accept\` is refused until it is there, and the refusal names what is missing.
-- A release go request lists what is NOT in the build, beside what is in it; Tynn keeps it as a signed release decision.
+- Work ships in releases: the active ones are in flight. Roadmap releases (queued-up work) use the full workflow below; a hotfix release's Slices move through the same states without work-in-progress or tier limits.
+- A Slice is one PR that proves one user journey end to end; its tasks are that PR's plan. A Spike is a time-boxed question that ends in a decision memo; it never merges to a production path. A Spike group (the Spikes answering one question) is closed with \`decide\`.
+- Pull work with \`next\`. Move it with \`workflow\`: \`propose\` a Slice, \`ready\` it when it can start, \`run\` when you start, \`submit\` with the PR, then it waits for review: the reviewer will \`accept\` or \`reject\` it. A Slice is accepted only with the repo's gate passing at the merged commit and an independent review; merged is not done. Record evidence with \`record\`.
+- A refusal names the rule, tier or work-in-progress limit that stopped you and who can change it. Do not retry around it. If the rule itself is missing or wrong (for example the repo has no gate yet), propose the change with the \`rules\` tool; it applies once a person approves it.
+- An issue is raised, then triaged: triage it with the \`issue\` tool, which proposes a Slice that links back to it, or resolves or discards it with a reason.
+- A release go request is Tynn's release decision: it lists what is NOT in the release beside what is in it.
 - Local plan files are only a fallback, for when Tynn cannot be reached; say so, and bring the plan back into Tynn when it can.
 `;
     }

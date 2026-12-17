@@ -316,12 +316,19 @@ describe('the page client reads and writes at the contract\'s doors, as the pers
 describe('the panel', () => {
     it('shows each repository\'s rules with its WIP and revision, and each agent\'s', () => {
         draw();
-        expect(text('[data-rules-repo="r1"] [data-rules-wip]')).toBe('WIP 2 of 3');
+        // tynn.ai's own chip (Rules.jsx: `WIP ${count} / ${limit or 'no limit'}`; coordinator 2026-12-16).
+        expect(text('[data-rules-repo="r1"] [data-rules-progress]')).toBe('WIP 2 / 3');
         expect(text('[data-rules-repo="r1"] [data-rule-value="wip.limit"]')).toContain('3');
         expect(text('[data-rules-repo="r1"] [data-rule-value="claim.mode"]')).toContain('optional');
         expect(text('[data-rules-repo="r1"] [data-rules-revision]')).toBe('revision 4');
         expect(text('[data-rules-agent="a1"] [data-rule-value="tier"]')).toContain('bounded');
         expect(text('[data-rules-agent="a1"] [data-rule-value="permissions.start"]')).toContain('allow');
+    });
+
+    it('a repository with no WIP limit says so as tynn.ai does', () => {
+        const noLimit = { ...RULES, repositories: [{ ...RULES.repositories[0]!, wip: { count: 2, limit: null, counts: ['running'] } }] };
+        act(() => root.render(<TynnRulesPanel state={{ state: 'ready', view: parseRules(noLimit, PROPOSALS)! }} op={null} onAction={vi.fn()} />));
+        expect(text('[data-rules-repo="r1"] [data-rules-progress]')).toBe('WIP 2 / no limit');
     });
 
     it('edits a repository\'s rules at the revision read, sending only what changed', () => {
