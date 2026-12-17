@@ -191,6 +191,7 @@ const FAMILIES: Record<string, readonly Row[]> = {
         row('questions.files', 'allow', ['q_1', ['a.md']]),
         row('questions.file', 'allow', ['q_1', 'a.md']),
         row('questions.visuals', 'allow', ['q_1']),
+        row('questions.visualPart', 'allow', ['q_1', 'a', 'src', 0]),
         row('host.listDir', 'allow', ['/w/tynn'], [['/w/fancy'], ['/w'], ['/w/tynn/../fancy']]),
         row('host.home', 'answer'),
         row('host.mkdir', 'refuse', ['/w/tynn', 'x']),

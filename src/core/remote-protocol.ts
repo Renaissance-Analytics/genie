@@ -202,6 +202,8 @@ export const REMOTE_METHODS = [
     'questions.files',
     'questions.file',
     'questions.visuals',
+    // One slice of a visual too large for another machine's frame (Tynn #796).
+    'questions.visualPart',
     // A remote window's transport to ANOTHER machine (Tynn #941, 2f-2): genie-host's device link, owned by the calling
     // connection; its frames, closes and steps come back as LOCAL_EVENTS.device to that connection alone, a frame in
     // pieces (core/device-frames.ts). openBrowser: this machine's browser on the caller's relay channel's workstation.
@@ -453,6 +455,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'questions.files': 'read',
     'questions.file': 'read',
     'questions.visuals': 'read',
+    'questions.visualPart': 'read',
     'deviceLink.open': 'local',
     'deviceLink.openRelay': 'local',
     'deviceLink.send': 'local',
