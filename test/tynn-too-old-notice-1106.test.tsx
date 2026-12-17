@@ -15,7 +15,7 @@ import type { FeatureData, RemoteSection } from '../src/renderer/features.js';
  * (check, download, restart to install: GC-1's button, tynn-update-notice.ts). Never a download link, never "unreachable".
  */
 
-const TOO_OLD: TynnTooOld = { minGenie: '2.0.0-beta.69', reason: tooOldReason('2.0.0-beta.69') };
+const TOO_OLD: TynnTooOld = { minGenie: '2.0.0-beta.68', reason: tooOldReason('2.0.0-beta.68') };
 const signal = (over: Partial<TynnUpdateSignal> = {}): TynnUpdateSignal => ({ phase: 'idle', version: null, percent: null, error: null, ...over });
 const controls = (state: TynnUpdateSignal | null): TynnUpdateControls & { calls: string[] } => {
     const calls: string[] = [];
@@ -38,7 +38,7 @@ describe('the notice', () => {
         const notice = host.querySelector('[data-tynn-too-old]');
         expect(notice).not.toBeNull();
         expect(notice!.querySelector('h2, h3')?.textContent).toBe('Update Genie to use Tynn');
-        expect(notice!.querySelector('[data-tynn-too-old-min]')?.textContent).toContain('2.0.0-beta.69');
+        expect(notice!.querySelector('[data-tynn-too-old-min]')?.textContent).toContain('2.0.0-beta.68');
         expect(notice!.textContent).not.toMatch(/reach/i);
         const button = notice!.querySelector('button[data-tynn-update]') as HTMLButtonElement;
         expect(button.textContent).toContain('Check for a Genie update');
@@ -55,10 +55,10 @@ describe('the notice', () => {
     });
 
     it('an update downloaded: restart to install it', async () => {
-        const c = controls(signal({ phase: 'downloaded', version: '2.0.0-beta.69' }));
+        const c = controls(signal({ phase: 'downloaded', version: '2.0.0-beta.68' }));
         await render(<TynnTooOldNotice tooOld={TOO_OLD} updates={c} />);
         const button = host.querySelector('button[data-tynn-update]') as HTMLButtonElement;
-        expect(button.textContent).toContain('Restart to install Genie 2.0.0-beta.69');
+        expect(button.textContent).toContain('Restart to install Genie 2.0.0-beta.68');
         await act(async () => { button.click(); });
         expect(c.calls).toEqual(['install']);
     });
