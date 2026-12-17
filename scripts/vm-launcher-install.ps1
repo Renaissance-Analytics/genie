@@ -38,7 +38,9 @@ $script:HostStart = $null
 # Is the process with this pid still the host this row started? A pid alone is not a process: Windows hands a stopped
 # host's pid to the next process (gate 1216-213144-49d452: pid 4380 was VSSVC.exe by the uninstall check).
 function Test-SameHost([int]$Id, $Start, [string]$Name = 'genie-host') {
-    [bool](Get-Process -Id $Id -ErrorAction SilentlyContinue)
+    if (-not $Start) { return $false }
+    $p = Get-Process -Id $Id -ErrorAction SilentlyContinue
+    [bool]($p -and $p.ProcessName -eq $Name -and $p.StartTime -eq $Start)
 }
 # <<< SAME HOST
 

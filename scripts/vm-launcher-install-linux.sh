@@ -33,7 +33,7 @@ fail() { echo "### launcher-install=FAIL $*"; cleanup; exit 1; }
 # host's pid to the next process. Its start time (field 22 of /proc/<pid>/stat, clock ticks since boot) tells them apart.
 # Not the exe link: once the uninstall removes the programs it reads "... (deleted)" while the host may still run.
 proc_start() { local s; s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1; s="${s##*) }"; set -- $s; echo "${20}"; }
-same_host() { kill -0 "$1" 2>/dev/null; }
+same_host() { [ -n "$2" ] && [ "$(proc_start "$1")" = "$2" ]; }
 # <<< SAME HOST
 pids_started=()
 cleanup() {
