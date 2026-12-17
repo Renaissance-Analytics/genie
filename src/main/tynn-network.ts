@@ -1,3 +1,4 @@
+import { withTynnVersion } from '../core/tynn-api-version.js';
 import type { ServerTransport } from '../core/remote-protocol.js';
 import { isTynnTooOld, TynnTooOldError, tynnTooOld } from '../core/tynn-too-old.js';
 import { verifyMemberGrant, type GrantCheck, type TynnJwk } from './relay-grant.js';
@@ -131,7 +132,7 @@ export function relayHostPorts(input: { tynnHost: string; workstationId: string;
         async ticket() {
             let res: Response;
             try {
-                res = await input.fetch(`${base}/api/v1/workstations/${encodeURIComponent(input.workstationId)}/relay-ticket`, { method: 'POST', headers: { accept: 'application/json', authorization: await input.authHeader() } });
+                res = await input.fetch(`${base}/api/v1/workstations/${encodeURIComponent(input.workstationId)}/relay-ticket`, { method: 'POST', headers: withTynnVersion({ accept: 'application/json', authorization: await input.authHeader() }) });
             } catch (error) {
                 throw new Error(`Tynn could not be reached (${error instanceof Error ? error.message : String(error)})`);
             }
@@ -144,13 +145,13 @@ export function relayHostPorts(input: { tynnHost: string; workstationId: string;
             return { ticket: body.ticket, relayEndpoint: body.relay_endpoint };
         },
         async keys() {
-            const res = await input.fetch(`${base}/api/v1/workstations/grants/public-keys`, { headers: { accept: 'application/json' } });
+            const res = await input.fetch(`${base}/api/v1/workstations/grants/public-keys`, { headers: withTynnVersion({ accept: 'application/json' }) });
             const body = (await res.json()) as { keys?: unknown };
             return Array.isArray(body.keys) ? (body.keys as TynnJwk[]) : [];
         },
         async introspect(token) {
             try {
-                const res = await input.fetch(`${base}/api/v1/workstations/grants/introspect`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ token }) });
+                const res = await input.fetch(`${base}/api/v1/workstations/grants/introspect`, { method: 'POST', headers: withTynnVersion({ 'content-type': 'application/json', accept: 'application/json' }), body: JSON.stringify({ token }) });
                 return ((await res.json()) as { active?: unknown }).active === true;
             } catch {
                 return false; // cannot confirm it is still good → not active

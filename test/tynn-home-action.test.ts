@@ -12,7 +12,7 @@ import { runTynnPageAction } from '../src/main/tynn-page-client.js';
  */
 const SAVED = {
     project_id: 'proj', section: 'details', dashboard: null,
-    details: { can_edit: true, identity: { name: 'Tynn' }, vision: 'Ship it sooner', ai_guidance: '', knowledge: {}, repositories: [], members: [], agents: [], workflow: { claim_tasks: 'required' }, approvals: [], related: {} },
+    details: { can_edit: true, identity: { name: 'Tynn' }, vision: 'Ship it sooner', ai_guidance: '', knowledge: {}, repositories: [], members: [], agents: [], workflow: { max_active_releases: 2 }, approvals: [], related: {} },
 };
 
 function ports(answer: { ok: boolean; status: number; body: unknown }, linked = true, signedIn = true) {
@@ -31,9 +31,9 @@ function ports(answer: { ok: boolean; status: number; body: unknown }, linked = 
 describe('saving the Home\'s Details', () => {
     it('PATCHes the workspace\'s own project with only the web form\'s fields, and answers the saved Details', async () => {
         const { p, requests } = ports({ ok: true, status: 200, body: SAVED });
-        const r = await runTynnPageAction(p, 'work', { action: 'details.update', body: { vision: 'Ship it sooner', claim_tasks: 'required', owner_id: 'someone', project_id: 'other' } });
-        expect(r).toMatchObject({ ok: true, page: 'home', view: { section: 'details', details: { vision: 'Ship it sooner', workflow: { claimTasks: 'required' } } } });
-        expect(requests).toEqual([{ path: '/api/v1/projects/proj/details', method: 'PATCH', body: { vision: 'Ship it sooner', claim_tasks: 'required' } }]);
+        const r = await runTynnPageAction(p, 'work', { action: 'details.update', body: { vision: 'Ship it sooner', max_active_releases: 2, claim_tasks: 'required', owner_id: 'someone', project_id: 'other' } });
+        expect(r).toMatchObject({ ok: true, page: 'home', view: { section: 'details', details: { vision: 'Ship it sooner', workflow: { maxActiveReleases: 2 } } } });
+        expect(requests).toEqual([{ path: '/api/v1/projects/proj/details', method: 'PATCH', body: { vision: 'Ship it sooner', max_active_releases: 2 } }]);
     });
 
     it('says Tynn\'s own words for a body the form refuses (422), and 404 as signed out', async () => {

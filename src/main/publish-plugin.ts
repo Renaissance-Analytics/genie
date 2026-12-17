@@ -1,3 +1,4 @@
+import { withTynnVersion } from '../core/tynn-api-version.js';
 import { createPrivateKey, createPublicKey, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, sep } from 'node:path';
@@ -123,7 +124,7 @@ async function publish(options: PublishPluginOptions): Promise<PublishedPlugin> 
     try {
         let response: Awaited<ReturnType<Upload>>;
         try {
-            response = await upload(`${origin}/api/v1/marketplace/publish`, { method: 'POST', headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, 'Content-Type': `multipart/form-data; boundary=${boundary}`, 'Content-Length': String(body.length) }, body, credentials: 'omit', redirect: 'error', signal: controller.signal });
+            response = await upload(`${origin}/api/v1/marketplace/publish`, { method: 'POST', headers: withTynnVersion({ Accept: 'application/json', Authorization: `Bearer ${token}`, 'Content-Type': `multipart/form-data; boundary=${boundary}`, 'Content-Length': String(body.length) }), body, credentials: 'omit', redirect: 'error', signal: controller.signal });
         } catch { return refuse('Package upload failed or timed out. Check HTTPS trust, connectivity and the registry address; redirects are refused.'); }
         if (!Number.isInteger(response.status) || response.status < 100 || response.status > 599) refuse('Invalid registry confirmation response.');
         if (!response.ok || (response.status !== 200 && response.status !== 201)) {

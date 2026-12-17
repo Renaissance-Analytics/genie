@@ -10,11 +10,12 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { connectableWorkstations, mintConnectGrant, relayHostPorts, startRelayHost, type RelayHostStatus } from '../src/main/tynn-network.js';
 import { fakeTynnStorage, PAIRING_SCOPES, PAIRING_TOKEN, plainCredentialStore } from './helpers/tynn-storage.js';
+import { isTynnMetaCall, matchingTynnMeta } from './helpers/tynn-meta.js';
 import { fakeRelay, settle } from './relay-fake.js';
 
 /*
  * GENIE TOO OLD FOR TYNN IS ONE STATE (Tynn #1106, beta.68). At the PM cutover Tynn answers every Genie that sends no
- * Tynn-Version header (all before beta.69) with 426 {code: "update_genie", message, min_genie} on every Genie route
+ * Tynn-Version header (all before beta.68) with 426 {code: "update_genie", message, min_genie} on every Genie route
  * (tynn NegotiateTynnVersion, C-4). The owner: still cut off, "but tell them to update". Before this, the account read a
  * 426 from /me as "Tynn could not be reached" and asked again on a backoff for ever, the relay asked for a ticket again
  * every few minutes, and remote access said "unreachable".
@@ -23,14 +24,14 @@ import { fakeRelay, settle } from './relay-fake.js';
 const HOST = 'https://tynn.example';
 const CODE = 'aB3'.repeat(21) + 'x';
 const USER = { id: '7', name: 'Ada', email: 'ada@example.com' };
-const CUT_OFF = { code: 'update_genie', message: 'This Genie is older than Tynn. Update Genie to keep using Tynn. Scripts: send a Tynn-Version header.', min_genie: '2.0.0-beta.69' };
+const CUT_OFF = { code: 'update_genie', message: 'This Genie is older than Tynn. Update Genie to keep using Tynn. Scripts: send a Tynn-Version header.', min_genie: '2.0.0-beta.68' };
 
 /** The state itself, built without the parser (so only the parser's own tests rest on it). */
-const TOO_OLD = { minGenie: '2.0.0-beta.69', reason: tooOldReason('2.0.0-beta.69') };
+const TOO_OLD = { minGenie: '2.0.0-beta.68', reason: tooOldReason('2.0.0-beta.68') };
 
 describe('a 426 read', () => {
     it('Tynn\'s update_genie: too old, with the minimum version', () => {
-        expect(tynnTooOld(426, CUT_OFF)).toEqual({ minGenie: '2.0.0-beta.69', reason: tooOldReason('2.0.0-beta.69') });
+        expect(tynnTooOld(426, CUT_OFF)).toEqual({ minGenie: '2.0.0-beta.68', reason: tooOldReason('2.0.0-beta.68') });
     });
     it('no body, or a body that is not JSON, is still too old (no version named)', () => {
         expect(tynnTooOld(426, null)).toEqual({ minGenie: null, reason: tooOldReason(null) });
@@ -49,9 +50,9 @@ describe('a 426 read', () => {
         expect(tynnTooOld(426, { ...CUT_OFF, min_genie: 'v2.0.0' })?.minGenie).toBe('v2.0.0');
     });
     it('the sentence says update Genie, and never unreachable', () => {
-        const said = tooOldReason('2.0.0-beta.69');
+        const said = tooOldReason('2.0.0-beta.68');
         expect(said).toMatch(/Update Genie/);
-        expect(said).toContain('2.0.0-beta.69');
+        expect(said).toContain('2.0.0-beta.68');
         expect(said).not.toMatch(/reach/i);
     });
 });
@@ -78,6 +79,9 @@ function cutOffTynn(initial: false | 'update_genie' | 'empty' | 'html' = false) 
             const path = url.slice(HOST.length);
             calls.push(`${init.method} ${path}`);
             const answer = (status: number, text: string) => ({ ok: status < 300, status, text: async () => text });
+            // /api/meta is the dated-API check (PM GC-1): the cutover Tynn that 426s an older Genie serves it to anyone,
+            // exempt from the date itself, so it is answered (as a Tynn matching this Genie) even while cut off.
+            if (isTynnMetaCall(path, init)) return matchingTynnMeta();
             if (state.cutOff === 'update_genie') return answer(426, JSON.stringify(CUT_OFF));
             if (state.cutOff === 'empty') return answer(426, '');
             if (state.cutOff === 'html') return answer(426, '<html>426</html>');
@@ -107,7 +111,7 @@ describe('the account: a 426 is one state, with no retry', () => {
         t.scheduled.length = 0;
         // A latch of its own: the first account (still open here) would also arm its timer on a shared one.
         const account = await TynnAccount.open({ ...t.ports, tooOld: new TynnTooOldLatch() });
-        expect(account.status()).toEqual({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.69', reason: tooOldReason('2.0.0-beta.69') } });
+        expect(account.status()).toEqual({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.68', reason: tooOldReason('2.0.0-beta.68') } });
         expect(t.scheduled).toEqual([TYNN_TOO_OLD_RECHECK_MS]);
         // Kept: once Tynn answers again (after the update), the same sign-in is used, no new pairing.
         expect(account.savedUserId()).toBe('7');
@@ -142,7 +146,7 @@ describe('the account: a 426 is one state, with no retry', () => {
         t.state.cutOff = 'update_genie';
         const first = await account.request('/api/v1/workstations/connectable', { method: 'GET' }).then(() => null, (e: unknown) => e);
         expect(isTynnTooOld(first)).toBe(true);
-        expect(account.status()).toMatchObject({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.69' } });
+        expect(account.status()).toMatchObject({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.68' } });
         const before = t.calls.length;
         const second = await account.request('/api/v1/user/broadcasting-auth', { method: 'POST', body: {} }).then(() => null, (e: unknown) => e);
         expect(second).toBeInstanceOf(TynnTooOldError);
@@ -170,7 +174,7 @@ describe('the account: a 426 is one state, with no retry', () => {
         let heard = 0;
         account.onChange(() => { heard += 1; });
         t.latch.note(TOO_OLD);
-        expect(account.status()).toMatchObject({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.69' } });
+        expect(account.status()).toMatchObject({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.68' } });
         expect(heard).toBe(1);
     });
 
@@ -178,8 +182,8 @@ describe('the account: a 426 is one state, with no retry', () => {
         const t = cutOffTynn('update_genie');
         const account = await TynnAccount.open(t.ports);
         const r = await account.signIn(CODE);
-        expect(r).toEqual({ ok: false, reason: tooOldReason('2.0.0-beta.69') });
-        expect(account.status()).toMatchObject({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.69' } });
+        expect(r).toEqual({ ok: false, reason: tooOldReason('2.0.0-beta.68') });
+        expect(account.status()).toMatchObject({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.68' } });
     });
 
     it('THE WAY OUT: while too old /me is asked again on a FIXED interval (never a backoff), and the first 200 ends it', async () => {
@@ -193,7 +197,7 @@ describe('the account: a 426 is one state, with no retry', () => {
             const asked = t.calls.filter((c) => c === 'GET /api/v1/me').length;
             await t.tick();
             expect(t.calls.filter((c) => c === 'GET /api/v1/me').length).toBe(asked + 1);
-            expect(account.status()).toMatchObject({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.69' } });
+            expect(account.status()).toMatchObject({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.68' } });
         }
         // Every wait the same, one at a time: never the account's backoff (30 s, 2 min, …).
         expect(t.scheduled).toEqual([TYNN_TOO_OLD_RECHECK_MS, TYNN_TOO_OLD_RECHECK_MS, TYNN_TOO_OLD_RECHECK_MS, TYNN_TOO_OLD_RECHECK_MS]);
@@ -235,7 +239,7 @@ describe('the account: a 426 is one state, with no retry', () => {
         await account.recheck();
         await t.tick();
         await t.tick();
-        expect(account.status()).toMatchObject({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.69' } });
+        expect(account.status()).toMatchObject({ signedIn: false, tooOld: { minGenie: '2.0.0-beta.68' } });
         expect(t.calls.some((c) => c.startsWith('DELETE'))).toBe(false);
         expect((t.ports.secrets as unknown as { held: Map<string, string> }).held.get('tynn/pairing')).toBe(PAIRING_TOKEN);
         expect(JSON.parse(readFileSync(t.ports.file, 'utf8'))).toMatchObject({ state: 'signed-in', userId: '7' });
@@ -254,7 +258,7 @@ describe('the account: a 426 is one state, with no retry', () => {
         await account.signIn(CODE);
         t.state.cutOff = 'update_genie';
         await account.recheck();
-        expect(account.status()).toMatchObject({ tooOld: { minGenie: '2.0.0-beta.69' } });
+        expect(account.status()).toMatchObject({ tooOld: { minGenie: '2.0.0-beta.68' } });
         expect(t.scheduled).toEqual([TYNN_TOO_OLD_RECHECK_MS]);
         t.state.cutOff = false;
         expect(await account.recheck()).toEqual({ signedIn: true, host: HOST, user: { name: USER.name, email: USER.email } });
@@ -271,7 +275,7 @@ describe('the relay: its own Tynn calls', () => {
     it('any 426 through the relay\'s fetch is noted on the latch', async () => {
         const latch = new TynnTooOldLatch();
         await relayFetchOver(send(426, JSON.stringify(CUT_OFF)), 1000, latch)('https://tynn.example.com/api/v1/workstations/grants/public-keys');
-        expect(latch.current()).toEqual({ minGenie: '2.0.0-beta.69', reason: tooOldReason('2.0.0-beta.69') });
+        expect(latch.current()).toEqual({ minGenie: '2.0.0-beta.68', reason: tooOldReason('2.0.0-beta.68') });
         const other = new TynnTooOldLatch();
         await relayFetchOver(send(403, '{}'), 1000, other)('https://tynn.example.com/x');
         expect(other.current()).toBeNull();
@@ -302,7 +306,7 @@ describe('the relay: its own Tynn calls', () => {
         await settle();
         expect(asks).toBe(1);
         const last = statuses.at(-1)!;
-        expect(last).toEqual({ state: 'unavailable', reason: tooOldReason('2.0.0-beta.69') });
+        expect(last).toEqual({ state: 'unavailable', reason: tooOldReason('2.0.0-beta.68') });
         host.stop();
     });
 });
@@ -346,15 +350,15 @@ describe('remote access and sign-in read "update Genie", never "unreachable"', (
     const tooOld = () => Promise.reject(new TynnTooOldError(TOO_OLD));
     it('the workstations list and a grant (the role change went with Tynn #893)', async () => {
         const list = await connectableWorkstations(tooOld, new Set());
-        expect(list).toEqual({ ok: false, reason: tooOldReason('2.0.0-beta.69') });
+        expect(list).toEqual({ ok: false, reason: tooOldReason('2.0.0-beta.68') });
         const grant = await mintConnectGrant(tooOld, 'ws_1', { kty: 'OKP', crv: 'Ed25519', x: 'x' } as never);
-        expect(grant).toEqual({ ok: false, reason: tooOldReason('2.0.0-beta.69') });
+        expect(grant).toEqual({ ok: false, reason: tooOldReason('2.0.0-beta.68') });
     });
 
     it('a 426 answered (not thrown) reads the same', async () => {
         const said = () => Promise.resolve({ ok: false, status: 426, json: async () => CUT_OFF });
-        expect(await connectableWorkstations(said, new Set())).toEqual({ ok: false, reason: tooOldReason('2.0.0-beta.69') });
-        expect(await mintConnectGrant(said, 'ws_1', {} as never)).toEqual({ ok: false, reason: tooOldReason('2.0.0-beta.69') });
+        expect(await connectableWorkstations(said, new Set())).toEqual({ ok: false, reason: tooOldReason('2.0.0-beta.68') });
+        expect(await mintConnectGrant(said, 'ws_1', {} as never)).toEqual({ ok: false, reason: tooOldReason('2.0.0-beta.68') });
     });
 
     it('registration: too old is said as that, not "sign in to Tynn"', async () => {
@@ -369,13 +373,13 @@ describe('remote access and sign-in read "update Genie", never "unreachable"', (
         };
         const service = new RelayHostService(ports);
         await service.register();
-        expect(service.status().workstation).toEqual({ registered: false, reason: tooOldReason('2.0.0-beta.69'), role: null });
+        expect(service.status().workstation).toEqual({ registered: false, reason: tooOldReason('2.0.0-beta.68'), role: null });
     });
 
     it('Settings reads it: integrations.tynn.tooOld, and no second "message" line', () => {
         const status = { signedIn: false as const, tooOld: TOO_OLD };
         const account = { status: () => status, host: () => HOST, unreachableThrough: () => null } as never;
-        const out = tynnIntegration({ tynnMessage: tooOldReason('2.0.0-beta.69') } as never, account);
+        const out = tynnIntegration({ tynnMessage: tooOldReason('2.0.0-beta.68') } as never, account);
         expect(out.tynn.tooOld).toEqual(status.tooOld);
         expect(out.tynn.message).toBeNull();
         expect(out.tynnSignedIn).toBe(false);

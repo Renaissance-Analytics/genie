@@ -1,3 +1,4 @@
+import { withTynnVersion } from '../core/tynn-api-version.js';
 import { renameOver } from '../core/atomic-rename.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, open, readFile, rename, rm, rmdir } from 'node:fs/promises';
@@ -195,7 +196,7 @@ export class MarketplaceHost implements MarketplaceApi {
     }
     async #json(path: string, signal: AbortSignal): Promise<unknown> {
         signal.throwIfAborted();
-        const response = await abortable(this.#options.fetch(`${this.#origin}${path}`, { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'omit', redirect: 'error', signal }), signal);
+        const response = await abortable(this.#options.fetch(`${this.#origin}${path}`, { method: 'GET', headers: withTynnVersion({ Accept: 'application/json' }), credentials: 'omit', redirect: 'error', signal }), signal);
         if (!response.ok || response.status !== 200) throw new Error(`Marketplace registry answered ${response.status}`);
         return jsonBody(response, signal);
     }
@@ -273,7 +274,7 @@ export class MarketplaceHost implements MarketplaceApi {
                 dir = await mkdtemp(join(this.#session, 'package-'));
                 const archive = join(dir, 'download.zip'), extracted = join(dir, 'contents');
                 await mkdir(extracted, { mode: 0o700 });
-                const response = await abortable(this.#options.fetch(pkg.version.download_url, { method: 'GET', headers: { Accept: 'application/zip' }, credentials: 'omit', redirect: 'error', signal }), signal);
+                const response = await abortable(this.#options.fetch(pkg.version.download_url, { method: 'GET', headers: withTynnVersion({ Accept: 'application/zip' }), credentials: 'omit', redirect: 'error', signal }), signal);
                 if (!response.ok || response.status !== 200 || !response.body) throw new Error(`Marketplace download failed (${response.status}); a binary response is required`);
                 const length = response.headers?.get('content-length');
                 if (length && (!/^\d+$/.test(length) || Number(length) > this.#maxArchive)) throw new Error('Marketplace archive exceeds its size limit');

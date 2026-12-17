@@ -18,6 +18,7 @@ import { SessionHost } from '../src/main/session-host.js';
 import { TynnAccount, unreachableThroughMessage } from '../src/main/tynn-account.js';
 import { issueCa, issueLeaf, type IssuedPem } from '../src/main/x509.js';
 import { fakeKeychain, plainCredentialStore } from './helpers/tynn-storage.js';
+import { MATCHING_TYNN_META, TYNN_META_PATH } from './helpers/tynn-meta.js';
 
 /**
  * THE OS'S PROXY, FOR THE HOST (P3.4 cut c; the owner, 2026-11-02: "Yes, cover it."). A window's fetch goes where the OS says; Node knows
@@ -298,7 +299,12 @@ describe.runIf(routed)('the account, with a dead proxy', () => {
     it('IS UNREACHABLE THROUGH THAT PROXY, NOT SIGNED OUT: the credential and the record stay, and it comes back', async () => {
         const dead = await deadPort();
         const leaf = issueLeaf(CA, ['localhost'], new Date(NOW - DAY), new Date(NOW + 30 * DAY));
-        const server = createHttpsServer({ key: leaf.keyPem, cert: leaf.certPem }, (_req, res) => { res.writeHead(200); res.end(JSON.stringify({ id: 'user-7', name: 'W', email: 'w@example.invalid' })); });
+        const server = createHttpsServer({ key: leaf.keyPem, cert: leaf.certPem }, (req, res) => {
+            res.writeHead(200);
+            // /api/meta is the dated-API check (PM GC-1): a cutover Tynn answers it to anyone, with no bearer and no cookie.
+            if (req.url === TYNN_META_PATH && req.method === 'GET' && !req.headers.authorization && !req.headers.cookie) { res.end(JSON.stringify(MATCHING_TYNN_META)); return; }
+            res.end(JSON.stringify({ id: 'user-7', name: 'W', email: 'w@example.invalid' }));
+        });
         open.push(server);
         await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
         const host = `https://localhost:${(server.address() as AddressInfo).port}`;
@@ -322,6 +328,7 @@ describe.runIf(routed)('the account, with a dead proxy', () => {
         await account.recheck();
         expect(account.status().signedIn).toBe(true);
         expect(account.unreachableThrough()).toBeNull();
+        expect(account.mismatch(), 'the dated-API check went through the same route, and this Tynn matches').toBeNull();
     });
 });
 

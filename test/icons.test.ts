@@ -82,19 +82,18 @@ describe('the icons the Tynn tab passes through props', () => {
          * tables. Those were never scanned, and a name missing from ICON_NAMES renders a blank gap: the B2 flyout's
          * 'tag' and 'square-check' list marks did, on a green suite.
          */
-        const sources = import.meta.glob(['../src/renderer/components/TynnBoardPanel.tsx', '../src/core/tynn-board.ts', '../src/renderer/components/TynnWipPanel.tsx', '../src/renderer/components/TynnTab.tsx', '../src/core/tynn-pages.ts', '../src/renderer/components/TynnHomePanel.tsx', '../src/renderer/components/TynnFeaturesPanel.tsx', '../src/core/tynn-features.ts', '../src/renderer/components/TynnVipPanel.tsx'], { query: '?raw', import: 'default', eager: true });
+        const sources = import.meta.glob(['../src/renderer/components/TynnBoardPanel.tsx', '../src/core/tynn-board.ts', '../src/renderer/components/TynnTab.tsx', '../src/core/tynn-pages.ts', '../src/renderer/components/TynnHomePanel.tsx', '../src/renderer/components/TynnFeaturesPanel.tsx', '../src/core/tynn-features.ts'], { query: '?raw', import: 'default', eager: true });
         const used = new Set<string>();
         for (const source of Object.values(sources) as string[]) {
             for (const m of source.matchAll(/\b(?:icon|mark)(?:=\{?|:\s*)["']([a-z0-9-]+)["']/g)) used.add(m[1] as string);
         }
 
-        // POSITIVE CONTROL: both files were read and the prop names were found (the steps' 'rocket', a list's 'check').
-        expect(Object.keys(sources)).toHaveLength(9);
-        // The tab's pages (row W1): the nav's 'columns-3', WIP's lens 'circle-play'.
+        // POSITIVE CONTROL: every file was read and the prop names were found: the nav's 'columns-3' and 'rocket' (the
+        // tab's pages, row W1) and the Home's Rules link 'external-link' (PM GC-1). WIP and VIP are gone (workspace-ux 0.15.0).
+        expect(Object.keys(sources)).toHaveLength(7);
         expect(used).toContain('columns-3');
-        expect(used).toContain('circle-play');
         expect(used).toContain('rocket');
-        expect(used).toContain('check');
+        expect(used).toContain('external-link');
 
         expect([...used].filter((name) => !ICON_NAMES.includes(name))).toEqual([]);
     });

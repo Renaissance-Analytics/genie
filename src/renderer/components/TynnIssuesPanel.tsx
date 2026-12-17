@@ -1,5 +1,5 @@
 import { Button, ContentRenderer, Icon } from '@particle-academy/react-fancy';
-import { memo, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Flash } from './Flash.js';
 import { BoardFollower, type LiveState } from '../../core/tynn-board.js';
 import {
@@ -10,11 +10,13 @@ import {
     issueEditBody,
     normalizeIssueFilters,
     performIssueAction,
+    mayDelete,
     PRIORITY_LABEL,
-    triageOf,
+    triageActionsOf,
     type IssueActionInput,
     type IssueChanges,
     type IssueFilters,
+    type IssueLink,
     type IssueOp,
     type IssueQueueView,
     type IssueRow,
@@ -27,12 +29,14 @@ import { genieClipboardWriter } from '../clipboard.js';
 /**
  * THE TYNN TAB'S ISSUES (genie#1295 row I1) — tynn.ai's Issues page, natively.
  *
- * The project's one intake queue, as tynn.ai draws it: status tabs (Open, Converted, Resolved, Discarded, All), a source
- * filter (Any source / From people), a search; a grid of cards — number, title, a short body, the type (its icon, its
- * colour on the card's edge), who raised it, its GitHub repo and number, its status when it is not open; "No issues
- * match" when nothing does. A card opens into its form beside the queue: who raised it and where; Delete, Resolve,
- * Discard and Convert only on an open issue for a person who may triage; Resolve and Discard ask why first. No user menu,
- * no project picker: the queue is the workspace's own project's.
+ * The project's one intake queue, as tynn.ai draws it: status tabs (Open, Proposed, Spiked, Correction, Discarded,
+ * Resolved, All), a source filter (Any source / From people), a search; a grid of cards — number, title, a short body, the
+ * type (its icon, its colour on the card's edge), who raised it, its GitHub repo and number, its status when it is not
+ * open, and what it became; "No issues match" when nothing does. A card opens into its form beside the queue: who raised
+ * it, on which release and from where; the links back to what it became (its Slices, its Spike group, its correction);
+ * and its triage, through Tynn's one door — Propose a Slice on a chosen release, open a Spike group, record a correction,
+ * Discard or Resolve with a reason — each offered only as Tynn's row names it for this person. Delete only on an open
+ * issue. No user menu, no project picker: the queue is the workspace's own project's.
  *
  * Genie's rules on top (the owner): icons over words, each named for a screen reader; every action a real button that
  * says it is running, then that it worked, or Tynn's reason with Retry; live while it follows Tynn (the queue's own
@@ -41,21 +45,38 @@ import { genieClipboardWriter } from '../clipboard.js';
 
 const STATUS_TABS: readonly { id: string; label: string }[] = [
     { id: 'open', label: 'Open' },
-    { id: 'converted', label: 'Converted' },
-    { id: 'resolved', label: 'Resolved' },
+    { id: 'proposed', label: 'Proposed' },
+    { id: 'spiked', label: 'Spiked' },
+    { id: 'correction', label: 'Correction' },
     { id: 'discarded', label: 'Discarded' },
+    { id: 'resolved', label: 'Resolved' },
     { id: 'all', label: 'All' },
 ];
-/** Resolved and Discarded are both closed and deliberately different: answered, or turned down (tynn.ai IssueStatus). */
-const STATUS_CHIP: Readonly<Record<string, string>> = { converted: 'Converted', resolved: 'Resolved', discarded: 'Discarded' };
+/** Every status but open shows on the card: what triage made of it. Resolved and Discarded are deliberately different. */
+const STATUS_CHIP: Readonly<Record<string, string>> = { proposed: 'Proposed', spiked: 'Spiked', correction: 'Correction', resolved: 'Resolved', discarded: 'Discarded' };
+/** How a link back reads: its kind and number. */
+const LINK_WORDS: Readonly<Record<string, string>> = { slice: 'Slice', spike_group: 'Spike group', correction: 'Correction on Slice' };
+const linkLabel = (l: IssueLink) => `${LINK_WORDS[l.kind] ?? l.kind}${l.number !== null ? ` #${l.number}` : ''}`;
 
 const OP_WORDS: Readonly<Record<string, { running: string; done: string }>> = {
     'issue.create': { running: 'Raising issue…', done: 'Issue raised' },
     'issue.update': { running: 'Saving…', done: 'Saved' },
     'issue.delete': { running: 'Deleting…', done: 'Deleted' },
-    'issue.convert': { running: 'Converting…', done: 'Converted to a story' },
+    'issue.propose': { running: 'Proposing a Slice…', done: 'Slice proposed' },
+    'issue.spike': { running: 'Opening a Spike group…', done: 'Spike group opened' },
+    'issue.correction': { running: 'Recording the correction…', done: 'Correction recorded' },
     'issue.resolve': { running: 'Resolving…', done: 'Resolved' },
     'issue.discard': { running: 'Discarding…', done: 'Discarded' },
+};
+
+/** Each triage action's button: its icon and its name for a screen reader (icons over words). */
+/** Each triage verb: its icon, the ONE word on its button (an icon alone cannot be told apart; review 2026-12-13), its full label. */
+export const TRIAGE_LOOK: Readonly<Record<string, { icon: string; word: string; label: string; confirm: string }>> = {
+    'issue.propose': { icon: 'git-pull-request', word: 'Slice', label: 'Propose a Slice', confirm: 'Propose' },
+    'issue.spike': { icon: 'hourglass', word: 'Spike', label: 'Open a Spike group', confirm: 'Open Spike group' },
+    'issue.correction': { icon: 'circle-alert', word: 'Correction', label: 'Record a correction', confirm: 'Record correction' },
+    'issue.discard': { icon: 'ban', word: 'Discard', label: 'Discard', confirm: 'Discard' },
+    'issue.resolve': { icon: 'check', word: 'Resolve', label: 'Resolve', confirm: 'Resolve' },
 };
 
 const CLOSE_ASK: Readonly<Record<string, string>> = {
@@ -82,18 +103,20 @@ function Pill({ on, label, onClick, data, icon }: { on: boolean; label: string; 
     );
 }
 
-function IconButton({ icon, label, onClick, disabled = false, data, tone }: { icon: string; label: string; onClick: () => void; disabled?: boolean; data: Record<string, string>; tone?: 'danger' }) {
+function IconButton({ icon, label, word, onClick, disabled = false, data, tone }: { icon: string; label: string; word?: string; onClick: () => void; disabled?: boolean; data: Record<string, string>; tone?: 'danger' }) {
     return (
         <Button variant="ghost" size="sm"
             type="button"
             aria-label={label}
             title={label}
             disabled={disabled}
+            labelClassName="inline-flex items-center gap-1"
             onClick={(e) => { e.stopPropagation(); onClick(); }}
-            className={`inline-flex items-center gap-1 rounded-md border border-[var(--border-1)] px-2 py-1 text-[12px] hover:bg-[var(--bg-2)] disabled:opacity-40 ${tone === 'danger' ? 'text-[var(--danger,var(--warning))]' : 'text-[var(--fg-2)]'}`}
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[12px] disabled:opacity-40 ${tone === 'danger' ? 'border-[color-mix(in_srgb,var(--danger,#ef4444)_45%,transparent)] text-[var(--danger,#ef4444)] hover:bg-[color-mix(in_srgb,var(--danger,#ef4444)_12%,transparent)]' : 'border-[var(--border-1)] text-[var(--fg-2)] hover:bg-[var(--bg-2)]'}`}
             {...data}
         >
             <Icon name={icon} size="xs" />
+            {word ? <span>{word}</span> : null}
         </Button>
     );
 }
@@ -104,6 +127,7 @@ function PrimaryButton({ icon, label, busyLabel, busy, disabled, data, type = 'b
         <Button variant="ghost" size="sm"
             type={type}
             disabled={busy || disabled}
+            labelClassName="inline-flex items-center gap-1"
             onClick={onClick}
             className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-[var(--accent-fg,white)] hover:opacity-90 disabled:opacity-50"
             {...data}
@@ -153,6 +177,12 @@ const IssueCard = memo(function IssueCard({ issue, onOpen }: { issue: IssueRow; 
                 {issue.github ? <span className="rounded bg-[var(--bg-2)] px-1.5 py-0.5 text-[10px]">{issue.github.repo}#{issue.github.number}</span> : null}
                 {chip ? <span data-issue-status-chip={issue.status} className="rounded bg-[var(--bg-2)] px-1.5 py-0.5 text-[10px]">{chip}</span> : null}
             </span>
+            {issue.links.length > 0 ? (
+                <span data-issue-became="" className="flex flex-wrap items-center gap-1 text-[11px] text-[var(--fg-3)]">
+                    <Icon name="link" size="xs" />
+                    {issue.links.map((l, i) => <span key={`${l.kind}-${l.url}-${i}`} className="rounded bg-[var(--bg-2)] px-1.5 py-0.5">{linkLabel(l)}</span>)}
+                </span>
+            ) : null}
         </Button>
     );
 });
@@ -174,9 +204,105 @@ function FeaturePicks({ features, value, onChange, disabled }: { features: Issue
 
 interface FormValue { title: string; description: string; type: string; priority: string; feature_ids: string[] }
 
-/** The open issue (or a new one): the web form's fields, and — on an open issue, for a person who may — its triage. */
-function IssueForm({ view, issue, op, closing, onClosing, onAction, onClose, onRetry }: {
-    view: IssueQueueView; issue: IssueRow | null; op: IssueOp | null; closing: string | null; onClosing: (action: string | null) => void;
+/** What the issue became, each a link to it in Tynn (its text is never copied here). */
+function LinksBack({ links }: { links: readonly IssueLink[] }) {
+    if (links.length === 0) return null;
+    return (
+        <div data-issue-links="" className="flex flex-col gap-1 rounded-md border border-[var(--border-1)] p-2">
+            <p className="text-[11px] font-medium text-[var(--fg-3)]">Became</p>
+            {links.map((l, i) => (
+                <Button key={`${l.kind}-${l.url}-${i}`} href={l.url} target="_blank" rel="noreferrer" title={l.url} variant="ghost" size="xs"
+                    data-issue-link={l.kind}
+                    labelClassName="inline-flex min-w-0 items-center gap-1.5"
+                    className="inline-flex w-fit min-w-0 items-center gap-1.5 text-[12px] text-[var(--accent)] hover:underline">
+                    <Icon name="external-link" size="xs" />
+                    <span className="shrink-0 font-medium">{linkLabel(l)}</span>
+                    {l.title ? <span className="min-w-0 truncate text-[var(--fg-2)]">{l.title}</span> : null}
+                </Button>
+            ))}
+        </div>
+    );
+}
+
+type TriageFields = Record<string, string>;
+
+/** The chosen triage action's own fields (the contract's body for it), and its confirm button. */
+function TriageForm({ action, view, busy, op, onCancel, onSend }: {
+    action: string; view: IssueQueueView; busy: boolean; op: IssueOp | null; onCancel: () => void; onSend: (body: TriageFields) => void;
+}) {
+    const [v, setV] = useState<TriageFields>(() => (action === 'issue.propose' ? { release_id: view.releases[0]?.id ?? '' } : {}));
+    const set = (k: string) => (e: { target: { value: string } }) => setV((x) => ({ ...x, [k]: e.target.value }));
+    const val = (k: string) => v[k] ?? '';
+    const has = (k: string) => val(k).trim() !== '';
+    const look = TRIAGE_LOOK[action]!;
+    let fields: ReactNode;
+    let ready: boolean;
+    if (action === 'issue.propose') {
+        ready = has('release_id');
+        fields = view.releases.length === 0
+            ? <p className="text-[12px] text-[var(--fg-3)]">No active or accepted release to propose a Slice on.</p>
+            : (
+                <>
+                    <select aria-label="Release" value={val('release_id')} disabled={busy} onChange={set('release_id')} className={inputClass}>
+                        {view.releases.map((r) => <option key={r.id} value={r.id}>v{r.number} {r.title} ({r.status})</option>)}
+                    </select>
+                    <input aria-label="Slice title (optional)" placeholder="Slice title (optional)" value={val('title')} disabled={busy} onChange={set('title')} className={inputClass} />
+                    <textarea aria-label="Slice description (optional)" placeholder="Slice description (optional)" rows={3} value={val('description')} disabled={busy} onChange={set('description')} className={inputClass} />
+                </>
+            );
+    } else if (action === 'issue.spike') {
+        ready = true;
+        fields = (
+            <>
+                <textarea aria-label="Question" placeholder="The question the Spike answers" rows={2} value={val('question')} disabled={busy} onChange={set('question')} className={inputClass} />
+                <input aria-label="Success boundary" placeholder="Success boundary" value={val('success_boundary')} disabled={busy} onChange={set('success_boundary')} className={inputClass} />
+                <input aria-label="Baseline" placeholder="Baseline" value={val('baseline')} disabled={busy} onChange={set('baseline')} className={inputClass} />
+                <input aria-label="Representative data" placeholder="Representative data" value={val('representative_data')} disabled={busy} onChange={set('representative_data')} className={inputClass} />
+                <label className="flex items-center gap-2 text-[11px] text-[var(--fg-3)]">Time-box ends
+                    <input type="date" aria-label="Time-box ends" value={val('timebox_ends_at')} disabled={busy} onChange={set('timebox_ends_at')} className={`${inputClass} w-auto`} />
+                </label>
+                <select aria-label="Release (optional)" value={val('release_id')} disabled={busy} onChange={set('release_id')} className={inputClass}>
+                    <option value="">No release</option>
+                    {view.releases.map((r) => <option key={r.id} value={r.id}>v{r.number} {r.title} ({r.status})</option>)}
+                </select>
+            </>
+        );
+    } else if (action === 'issue.correction') {
+        ready = has('slice') && has('claim');
+        fields = (
+            <>
+                <input aria-label="Slice (number or id)" placeholder="The accepted Slice it reports: number or id" value={val('slice')} disabled={busy} onChange={set('slice')} className={inputClass} />
+                <textarea aria-label="Claim" placeholder="What the Slice gets wrong" rows={2} value={val('claim')} disabled={busy} onChange={set('claim')} className={inputClass} />
+                <input aria-label="Scope (optional)" placeholder="Scope (optional)" value={val('scope')} disabled={busy} onChange={set('scope')} className={inputClass} />
+            </>
+        );
+    } else {
+        ready = has('reason');
+        fields = <textarea aria-label={CLOSE_ASK[action]} placeholder={CLOSE_ASK[action]} rows={2} value={val('reason')} disabled={busy} onChange={set('reason')} className={inputClass} autoFocus />;
+    }
+    return (
+        <div data-issue-triage-form={action} className="flex flex-col gap-1.5 rounded-md border border-[var(--border-1)] p-2">
+            <p className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--fg-1)]"><Icon name={look.icon} size="xs" />{look.label}</p>
+            {fields}
+            <div className="flex items-center justify-end gap-1">
+                <IconButton icon="x" label="Cancel" onClick={onCancel} disabled={busy} data={{ 'data-issue-cancel-triage': '' }} />
+                <PrimaryButton
+                    icon={look.icon}
+                    label={look.confirm}
+                    busyLabel={OP_WORDS[action]!.running}
+                    busy={busy && op?.action === action}
+                    disabled={busy || !ready}
+                    data={{ 'data-issue-confirm-triage': action }}
+                    onClick={() => onSend(v)}
+                />
+            </div>
+        </div>
+    );
+}
+
+/** The open issue (or a new one): the web form's fields, what it became, and — for a person who may — its triage. */
+function IssueForm({ view, issue, op, triaging, onTriaging, onAction, onClose, onRetry }: {
+    view: IssueQueueView; issue: IssueRow | null; op: IssueOp | null; triaging: string | null; onTriaging: (action: string | null) => void;
     onAction: (input: IssueActionInput) => void; onClose: () => void; onRetry?: (() => void) | undefined;
 }) {
     const isNew = issue === null;
@@ -187,10 +313,9 @@ function IssueForm({ view, issue, op, closing, onClosing, onAction, onClose, onR
         priority: issue?.priority ?? ISSUES_FORM.defaults.priority,
         feature_ids: [...(issue?.featureIds ?? [])],
     }));
-    const [versionId, setVersionId] = useState(view.versions[0]?.id ?? '');
-    const [reason, setReason] = useState('');
     const busy = op?.phase === 'running';
-    const mayTriage = issue !== null && triageOf(view, issue);
+    const triage = issue !== null ? triageActionsOf(view, issue) : [];
+    const deletable = issue !== null && mayDelete(view, issue);
     const maySave = isNew || view.canTriage;
     const set = <K extends keyof FormValue>(key: K, value: FormValue[K]) => setForm((f) => ({ ...f, [key]: value }));
     const save = (e?: FormEvent) => {
@@ -202,17 +327,17 @@ function IssueForm({ view, issue, op, closing, onClosing, onAction, onClose, onR
     };
     const id = issue?.id ?? null;
     return (
-        <aside data-issue-form={issue?.id ?? 'new'} className="flex w-[380px] shrink-0 flex-col gap-2 overflow-y-auto border-l border-[var(--border-1)] bg-[var(--bg-1)] p-3">
+        <aside data-issue-form={issue?.id ?? 'new'} className="flex w-[min(380px,50%)] min-w-[260px] shrink-0 flex-col gap-2 overflow-y-auto border-l border-[var(--border-1)] bg-[var(--bg-1)] p-3">
             <div className="flex items-center gap-2">
                 <h3 className="text-[13px] font-semibold text-[var(--fg-1)]">{isNew ? 'New issue' : `Issue ${issue.number}`}</h3>
                 <span className="ml-auto"><IconButton icon="x" label="Close" onClick={onClose} data={{ 'data-issue-close-form': '' }} /></span>
             </div>
-            {issue?.from ? (
+            {issue && (issue.from || issue.releaseNumber || issue.contextUrl) ? (
                 <p className="text-[11px] text-[var(--fg-3)]">
-                    Raised by {issue.from}{issue.versionNumber ? ` on v${issue.versionNumber}` : ''}{issue.contextUrl ? ` — ${issue.contextUrl}` : ''}
+                    {issue.from ? `Raised by ${issue.from}` : 'Raised'}{issue.releaseNumber ? ` on release ${issue.releaseNumber}` : ''}{issue.contextUrl ? ` — ${issue.contextUrl}` : ''}
                 </p>
             ) : null}
-            {issue?.convertedStoryNumber != null ? <p className="text-[11px] text-[var(--fg-3)]">Converted to story #{issue.convertedStoryNumber}</p> : null}
+            {issue ? <LinksBack links={issue.links} /> : null}
             <form onSubmit={save} className="flex flex-col gap-2">
                 <input aria-label="Title" placeholder="Title" required value={form.title} disabled={busy || !maySave} onChange={(e) => set('title', e.target.value)} className={inputClass} />
                 <div className="grid grid-cols-2 gap-2">
@@ -226,41 +351,20 @@ function IssueForm({ view, issue, op, closing, onClosing, onAction, onClose, onR
                 <textarea aria-label="Description" placeholder="What happened, or what should exist…" rows={5} value={form.description} disabled={busy || !maySave} onChange={(e) => set('description', e.target.value)} className={inputClass} />
                 <FeaturePicks features={view.features} value={form.feature_ids} onChange={(ids) => set('feature_ids', ids)} disabled={busy || !maySave} />
                 {op ? <OpLine op={op} onRetry={onRetry} /> : null}
-                {closing !== null && id !== null ? (
-                    <div data-issue-close-reason={closing} className="flex flex-col gap-1.5 rounded-md border border-[var(--border-1)] p-2">
-                        <textarea aria-label={CLOSE_ASK[closing]} placeholder={CLOSE_ASK[closing]} rows={2} value={reason} disabled={busy} onChange={(e) => setReason(e.target.value)} className={inputClass} autoFocus />
-                        <div className="flex items-center justify-end gap-1">
-                            <IconButton icon="x" label="Cancel" onClick={() => { setReason(''); onClosing(null); }} disabled={busy} data={{ 'data-issue-cancel-close': '' }} />
-                            <PrimaryButton
-                                icon={closing === 'issue.resolve' ? 'check' : 'ban'}
-                                label={closing === 'issue.resolve' ? 'Resolve' : 'Discard'}
-                                busyLabel={OP_WORDS[closing]!.running}
-                                busy={busy && op?.action === closing}
-                                disabled={reason.trim() === ''}
-                                data={{ 'data-issue-confirm-close': closing }}
-                                onClick={() => onAction({ action: closing, issueId: id, body: { reason } })}
-                            />
-                        </div>
+                {triaging !== null && id !== null && triage.includes(triaging) ? (
+                    <TriageForm key={triaging} action={triaging} view={view} busy={busy} op={op} onCancel={() => onTriaging(null)}
+                        onSend={(body) => onAction({ action: triaging, issueId: id, body })} />
+                ) : null}
+                {id !== null && triage.length > 0 ? (
+                    <div data-issue-triage-row="" role="group" aria-label="Triage" className="flex flex-wrap items-center gap-1.5">
+                        {triage.map((a) => (
+                            <IconButton key={a} icon={TRIAGE_LOOK[a]!.icon} word={TRIAGE_LOOK[a]!.word} label={TRIAGE_LOOK[a]!.label} disabled={busy} onClick={() => onTriaging(a)} data={{ 'data-issue-action': a.slice('issue.'.length) }} />
+                        ))}
                     </div>
                 ) : null}
                 <div className="flex flex-wrap items-center gap-1.5">
-                    {mayTriage && id !== null ? (
-                        <>
-                            <IconButton icon="trash-2" label="Delete" tone="danger" disabled={busy} onClick={() => onAction({ action: 'issue.delete', issueId: id })} data={{ 'data-issue-action': 'delete' }} />
-                            <IconButton icon="check" label="Resolve" disabled={busy} onClick={() => onClosing('issue.resolve')} data={{ 'data-issue-action': 'resolve' }} />
-                            <IconButton icon="ban" label="Discard" disabled={busy} onClick={() => onClosing('issue.discard')} data={{ 'data-issue-action': 'discard' }} />
-                            {view.versions.length > 0 ? (
-                                <span className="inline-flex items-center gap-1">
-                                    <select aria-label="Convert to a story on" value={versionId} disabled={busy} onChange={(e) => setVersionId(e.target.value)} className={`${inputClass} w-auto`}>
-                                        {view.versions.map((v) => <option key={v.id} value={v.id}>v{v.number} {v.title} ({v.status})</option>)}
-                                    </select>
-                                    <IconButton icon="rocket" label="Convert" disabled={busy || versionId === ''} onClick={() => onAction({ action: 'issue.convert', issueId: id, body: { version_id: versionId } })} data={{ 'data-issue-action': 'convert' }} />
-                                </span>
-                            ) : null}
-                        </>
-                    ) : null}
                     {maySave ? (
-                        <span className="ml-auto">
+                        <span>
                             <PrimaryButton
                                 type="submit"
                                 icon={isNew ? 'plus' : 'check'}
@@ -270,6 +374,11 @@ function IssueForm({ view, issue, op, closing, onClosing, onAction, onClose, onR
                                 disabled={form.title.trim() === ''}
                                 data={{ 'data-issue-action': isNew ? 'create' : 'save' }}
                             />
+                        </span>
+                    ) : null}
+                    {deletable && id !== null ? (
+                        <span data-issue-danger="" className="ml-auto">
+                            <IconButton icon="trash-2" label="Delete this issue" tone="danger" disabled={busy} onClick={() => onAction({ action: 'issue.delete', issueId: id })} data={{ 'data-issue-action': 'delete' }} />
                         </span>
                     ) : null}
                 </div>
@@ -285,16 +394,18 @@ export interface TynnIssuesPanelProps {
     /** The open issue's id, `new` for a new one, or nothing. */
     readonly open?: string | null;
     readonly onOpen?: (id: string | null) => void;
-    /** Resolve or discard, asking why. */
-    readonly closing?: string | null;
-    readonly onClosing?: (action: string | null) => void;
+    /** The triage action whose fields are open (propose, spike, correction, discard, resolve), or nothing. */
+    readonly triaging?: string | null;
+    readonly onTriaging?: (action: string | null) => void;
+    /** The issue as Tynn answered the last step on it: shown while it is open even when the filters no longer hold it. */
+    readonly held?: IssueRow | null;
     readonly op?: IssueOp | null;
     readonly onRetry?: (() => void) | undefined;
     readonly onRefresh?: (() => void) | undefined;
     readonly live?: LiveState | undefined;
 }
 
-export function TynnIssuesPanel({ state, onFilters, onAction, open = null, onOpen, closing = null, onClosing, op = null, onRetry, onRefresh, live }: TynnIssuesPanelProps) {
+export function TynnIssuesPanel({ state, onFilters, onAction, open = null, onOpen, triaging = null, onTriaging, held = null, op = null, onRetry, onRefresh, live }: TynnIssuesPanelProps) {
     const [q, setQ] = useState(state.state === 'ready' ? state.view.filters.q : '');
     if (state.state !== 'ready') {
         const line = state.state === 'loading' ? <><Icon name="loader" size="xs" /> Reading Tynn…</> : state.state === 'not-linked' ? 'This workspace has no Tynn project.' : state.reason;
@@ -303,13 +414,14 @@ export function TynnIssuesPanel({ state, onFilters, onAction, open = null, onOpe
     const { view } = state;
     const f = view.filters;
     const go = (next: Partial<IssueFilters>) => onFilters(normalizeIssueFilters({ ...f, q, ...next }));
-    const openIssue = open !== null && open !== 'new' ? view.issues.find((i) => i.id === open) ?? null : null;
+    // A triaged issue leaves the Open queue; the form stays on it, as Tynn answered, so it shows what it became.
+    const openIssue = open !== null && open !== 'new' ? view.issues.find((i) => i.id === open) ?? (held?.id === open ? held : null) : null;
     const setOpen = (id: string | null) => onOpen?.(id);
     return (
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1">
             <div data-tynn-issues="" className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
                 <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex items-center gap-0.5" role="group" aria-label="Status">
+                    <div className="flex flex-wrap items-center gap-0.5" role="group" aria-label="Status">
                         {STATUS_TABS.map((t) => <Pill key={t.id} on={f.status === t.id} label={t.label} onClick={() => go({ status: t.id })} data={{ 'data-issues-status': t.id }} />)}
                     </div>
                     <div className="flex items-center gap-0.5" role="group" aria-label="Source">
@@ -344,11 +456,11 @@ export function TynnIssuesPanel({ state, onFilters, onAction, open = null, onOpe
                 )}
             </div>
             {open === 'new' ? (
-                <IssueForm key="new" view={view} issue={null} op={op} closing={null} onClosing={() => {}} onAction={onAction} onClose={() => setOpen(null)} onRetry={onRetry} />
+                <IssueForm key="new" view={view} issue={null} op={op} triaging={null} onTriaging={() => {}} onAction={onAction} onClose={() => setOpen(null)} onRetry={onRetry} />
             ) : open !== null && openIssue !== null ? (
-                <IssueForm key={openIssue.id} view={view} issue={openIssue} op={op} closing={closing} onClosing={(a) => onClosing?.(a)} onAction={onAction} onClose={() => setOpen(null)} onRetry={onRetry} />
+                <IssueForm key={openIssue.id} view={view} issue={openIssue} op={op} triaging={triaging} onTriaging={(a) => onTriaging?.(a)} onAction={onAction} onClose={() => setOpen(null)} onRetry={onRetry} />
             ) : open !== null ? (
-                <aside data-issue-form="missing" className="flex w-[380px] shrink-0 flex-col gap-2 border-l border-[var(--border-1)] p-3 text-[12px]">
+                <aside data-issue-form="missing" className="flex w-[min(380px,50%)] min-w-[260px] shrink-0 flex-col gap-2 border-l border-[var(--border-1)] p-3 text-[12px]">
                     <p className="font-semibold text-[var(--fg-1)]">Issue not found</p>
                     <p className="text-[var(--fg-3)]">This issue may have been deleted.</p>
                     <span><IconButton icon="x" label="Close" onClick={() => setOpen(null)} data={{ 'data-issue-close-form': '' }} /></span>
@@ -358,8 +470,9 @@ export function TynnIssuesPanel({ state, onFilters, onAction, open = null, onOpe
     );
 }
 
-/** An action that ends the form: a create, a delete, a conversion or a close closes it once it worked. */
-const ENDS_FORM = /^issue\.(create|delete|convert|resolve|discard)$/;
+/** An action that ends the form: a create or a delete closes it once it worked. A triage keeps it open on what it became. */
+const ENDS_FORM = /^issue\.(create|delete)$/;
+const TRIAGE_ID = /^issue\.(propose|spike|correction|discard|resolve)$/;
 
 /**
  * The tab: keeps the filters, reads the queue, acts and says so, and follows Tynn live — a ring asks what changed since
@@ -369,7 +482,8 @@ export function TynnIssuesTab({ workspaceId, host }: { workspaceId: string; host
     const [filters, setFilters] = useState<IssueFilters>(() => normalizeIssueFilters({}));
     const [state, setState] = useState<TynnIssuesState>({ state: 'loading' });
     const [open, setOpen] = useState<string | null>(null);
-    const [closing, setClosing] = useState<string | null>(null);
+    const [triaging, setTriaging] = useState<string | null>(null);
+    const [held, setHeld] = useState<IssueRow | null>(null);
     const [op, setOp] = useState<IssueOp | null>(null);
     const [lastInput, setLastInput] = useState<IssueActionInput | null>(null);
     const [live, setLive] = useState<LiveState | undefined>(undefined);
@@ -412,7 +526,8 @@ export function TynnIssuesTab({ workspaceId, host }: { workspaceId: string; host
             setState(r.state === 'not-linked' ? { state: 'not-linked' } : { state: 'signed-out', reason: r.reason });
             return;
         }
-        if (r.ok && ENDS_FORM.test(input.action)) { setOpen(null); setClosing(null); }
+        if (r.ok && ENDS_FORM.test(input.action)) { setOpen(null); setTriaging(null); }
+        if (r.ok && TRIAGE_ID.test(input.action)) { setTriaging(null); setHeld(r.issue); }
         // Read again: a write lands in the queue as Tynn has it (a create among the newest, a close out of Open).
         if (r.ok) await read(filtersRef.current);
     };
@@ -422,9 +537,10 @@ export function TynnIssuesTab({ workspaceId, host }: { workspaceId: string; host
             onFilters={(next) => { setOp(null); setFilters(next); }}
             onAction={(input) => { void act(input); }}
             open={open}
-            onOpen={(id) => { setOp(null); setClosing(null); setOpen(id); }}
-            closing={closing}
-            onClosing={setClosing}
+            onOpen={(id) => { setOp(null); setTriaging(null); setHeld(null); setOpen(id); }}
+            triaging={triaging}
+            onTriaging={setTriaging}
+            held={held}
             op={op}
             onRetry={lastInput ? () => { void act(lastInput); } : undefined}
             onRefresh={() => { void read(filters); }}

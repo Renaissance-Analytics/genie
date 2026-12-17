@@ -20,7 +20,7 @@ import { protocolContractDeps } from './support/protocol-contract-deps.js';
 const rows = [
     { name: 'tynnBoard', args: ['work', {}] },
     { name: 'tynnBoardAction', args: ['work', { action: 'move' }] },
-    { name: 'tynnPage', args: ['work', 'wip', {}] },
+    { name: 'tynnPage', args: ['work', 'releases', {}] },
     { name: 'tynnPageAction', args: ['work', { action: 'save' }] },
     { name: 'tynnBoardChanges', args: ['work', {}, 'cursor', []] },
     { name: 'tynnIssues', args: ['work', {}] },

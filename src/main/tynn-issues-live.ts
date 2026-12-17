@@ -2,7 +2,7 @@ import { issueChannel, issueRingIds, ISSUES_LIVE } from '../core/tynn-issues.js'
 import type { TynnLiveFeed } from './tynn-board-live.js';
 
 /**
- * THE LIVE ISSUE QUEUE (genie#1295 row I1, workspace-ux 0.7.0 `issues.data.live`).
+ * THE LIVE ISSUE QUEUE (genie#1295 row I1, workspace-ux 0.15.0 `issues.data.live`, unchanged since 0.7.0).
  *
  * The same follower as the board (TynnBoardLive: one socket, a catch-up ring on every (re)subscription, backoff, "off"
  * when Tynn will not sign), on the queue's own channel: `private-project-issues.{id}`, which Tynn admits exactly whoever

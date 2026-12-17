@@ -69,7 +69,7 @@ afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
 const CALLS: Array<[RemoteMethod, unknown[]]> = [
     ['workspaces.tynnBoard', ['tynn', {}]],
-    ['workspaces.tynnPage', ['tynn', 'wip', {}]],
+    ['workspaces.tynnPage', ['tynn', 'releases', {}]],
     ['workspaces.tynnIssues', ['tynn', {}]],
     ['workspaces.tynnBoardAction', ['tynn', { action: 'nothing-real', ids: {} }]],
     ['workspaces.tynnIssueAction', ['tynn', { action: 'nothing-real', issueId: null }]],
@@ -107,7 +107,7 @@ describe('the Tynn tab with no window', () => {
     });
 
     it('Issues answered with another page is an error, not a wrong view (CONTROL)', async () => {
-        const api = gate(hostAloneApi(ports({ readPage: async () => ({ ok: true, page: 'wip', view: {} }) })));
+        const api = gate(hostAloneApi(ports({ readPage: async () => ({ ok: true, page: 'releases', view: {} }) })));
         expect(await api.invoke('workspaces.tynnIssues', ['tynn', {}])).toMatchObject({ ok: false, state: 'error' });
     });
 

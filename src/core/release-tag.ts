@@ -1,7 +1,7 @@
 /**
  * PM G-4 (Tynn #937; spec pm-model.md row G-4, §17 answer 2): THE TAG STEP'S RELEASE DECISION. For a workspace linked to
  * Tynn, the Repository panel's Tag release asks Tynn's read-only door (PM-3, tynn#929)
- *   GET /api/v1/projects/{projectId}/versions/{versionId}/release-decision?commit={sha}
+ *   GET /api/v1/projects/{projectId}/releases/{releaseId}/decision?commit={sha}   (release_decision.v1; PM GC-1 moved it)
  * and follows Tynn's `required`. Where Tynn requires a decision, it tags only under one that is SIGNED, still VALID, not
  * already USED by a release, for the version that was asked about, and signed for the EXACT commit being tagged. Where
  * Tynn says `required: false` (the repository has not opted into the release rules, the owner's per-repo opt-in ruling,
@@ -31,7 +31,7 @@ export function repoCallNeedsOwner(method: string, args: readonly unknown[]): bo
 }
 
 export function releaseDecisionPath(projectId: string, versionId: string, commit: string): string {
-    return `/api/v1/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/release-decision?commit=${encodeURIComponent(commit)}`;
+    return `/api/v1/projects/${encodeURIComponent(projectId)}/releases/${encodeURIComponent(versionId)}/decision?commit=${encodeURIComponent(commit)}`;
 }
 
 const normal = (commit: string | null | undefined): string | null => {

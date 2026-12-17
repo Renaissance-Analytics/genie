@@ -109,10 +109,10 @@ describe('the Tynn tab opens on the last page used', () => {
 
     it('leave and come back: the page you were on', async () => {
         await mount('w1');
-        await pick('wip');
-        expect(onSection()).toEqual(['wip']);
+        await pick('features');
+        expect(onSection()).toEqual(['features']);
         await remount('w1');
-        expect(onSection()).toEqual(['wip']);
+        expect(onSection()).toEqual(['features']);
     });
 
     it('each workspace keeps its own', async () => {
@@ -126,14 +126,14 @@ describe('the Tynn tab opens on the last page used', () => {
 
     it('a link that names a page still wins', async () => {
         await mount('w1');
-        await pick('wip');
+        await pick('releases');
         await remount('w1', board, 'features');
         expect(onSection()).toEqual(['features']);
     });
 
     it('a remembered page this window cannot show falls back; Issues is offered only with its door', async () => {
         await mount('w1');
-        await pick('wip');
+        await pick('releases');
         await remount('w1', { read: refused, act: board.act });
         expect(container.querySelector('[data-tynn-tab]')).not.toBeNull();
         expect(onSection()).toEqual([]); // one page offered: no nav, and the board is what is shown

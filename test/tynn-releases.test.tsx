@@ -5,43 +5,45 @@ import { TynnReleasesPanel } from '../src/renderer/components/TynnReleasesPanel.
 import { TynnTab } from '../src/renderer/components/TynnTab.js';
 
 /**
- * THE TYNN TAB'S RELEASES (genie#1295 row R1, workspace-ux 0.8.0 surface `releases`): tynn.ai's Releases page, natively,
- * read only. The totals (releases, stories delivered), then each release newest first: its number, title, Released chip,
- * its PR, the date, its description, how many stories and the first five by number, "+ n more". "No releases yet" when
- * there are none. Read through the host's page door (genie-host `engine.tynnPage`), like WIP.
+ * THE TYNN TAB'S RELEASES (genie#1295 row R1, workspace-ux 0.15.0 surface `releases`): tynn.ai's Releases page, natively,
+ * read only, at GET /releases/overview. The totals (releases, Slices delivered), then each release newest first: its
+ * number, title, Released chip, its PR, the date, its description, how many Slices (and how many accepted) and the first
+ * five by number with their state, "+ n more". "No releases yet" when there are none. Read through the host's page door
+ * (genie-host `engine.tynnPage`). The release list and the release decision are GC-3's (named gaps).
  */
 const RELEASES = {
     project_id: 'p1',
     releases: [
         {
             id: 'v2', number: '1.1.0', title: 'Second <drop>', description: 'What shipped', why: null, released_at: '2026-10-30T12:00:00+00:00', pr_id: '42', repository_id: null,
-            story_count: 7, story_done_count: 6,
-            top_stories: [1, 2, 3, 4, 5, 6].map((n) => ({ id: `s${n}`, story_number: n, title: `Story ${n}`, status: 'done' })),
+            slice_count: 7, slices_accepted_count: 6,
+            top_slices: [1, 2, 3, 4, 5, 6].map((n) => ({ id: `s${n}`, slice_number: n, title: `Slice ${n}`, state: n === 1 ? 'awaiting_review' : 'accepted' })),
         },
-        { id: 'v1', number: '1.0.0', title: 'First', description: null, why: null, released_at: '2026-10-01T00:00:00+00:00', pr_id: null, repository_id: null, story_count: 0, story_done_count: 0, top_stories: [] },
+        { id: 'v1', number: '1.0.0', title: 'First', description: null, why: null, released_at: '2026-10-01T00:00:00+00:00', pr_id: null, repository_id: null, slice_count: 0, slices_accepted_count: 0, top_slices: [] },
     ],
 };
 const noop = () => {};
 
 describe('reading Releases', () => {
-    it('reads each release in Tynn\'s order (newest first), with the date, the PR, the rollup and at most five stories', () => {
+    it('reads each release in Tynn\'s order (newest first), with the date, the PR, the rollup and at most five Slices with their state', () => {
         const r = parseReleases(RELEASES)!;
-        expect(r.totalStories).toBe(7);
+        expect(r.totalSlices).toBe(7);
         expect(r.releases.map((x) => x.id)).toEqual(['v2', 'v1']);
-        expect(r.releases[0]).toMatchObject({ number: '1.1.0', date: '2026-10-30', pr: '42', storyCount: 7, storyDone: 6, more: 2 });
+        expect(r.releases[0]).toMatchObject({ number: '1.1.0', date: '2026-10-30', pr: '42', sliceCount: 7, slicesAccepted: 6, more: 2 });
         expect(r.releases[0]!.top.map((s) => s.number)).toEqual(['#1', '#2', '#3', '#4', '#5']);
-        expect(r.releases[1]).toMatchObject({ number: '1.0.0', pr: null, description: null, storyCount: 0, more: 0, top: [] });
+        expect(r.releases[0]!.top.map((s) => s.state)).toEqual(['awaiting_review', 'accepted', 'accepted', 'accepted', 'accepted']);
+        expect(r.releases[1]).toMatchObject({ number: '1.0.0', pr: null, description: null, sliceCount: 0, more: 0, top: [] });
         // Not a Releases answer: nothing is drawn from it.
         expect(parseReleases({ level: 'versions' })).toBeNull();
-        expect(parseTynnPage('releases', RELEASES)).toMatchObject({ page: 'releases', view: { totalStories: 7 } });
-        expect(parseTynnPage('releases', { stories: [] })).toBeNull();
+        expect(parseTynnPage('releases', RELEASES)).toMatchObject({ page: 'releases', view: { totalSlices: 7 } });
+        expect(parseTynnPage('releases', { slices: [] })).toBeNull();
     });
 
-    it('is read at the project\'s own Releases door, with only the contract\'s query (product)', () => {
+    it('is read at the project\'s Releases overview, with only the contract\'s query (product)', () => {
         expect(TYNN_PAGES).toContain('releases');
-        expect(tynnPagePath('p1', 'releases', {})).toBe('/api/v1/projects/p1/releases');
-        expect(tynnPagePath('p1', 'releases', { product: 'pr-1', view: 'attention', project_id: 'other' })).toBe('/api/v1/projects/p1/releases?product=pr-1');
-        expect(tynnPagePath('p1', 'releases', { product: '' })).toBe('/api/v1/projects/p1/releases');
+        expect(tynnPagePath('p1', 'releases', {})).toBe('/api/v1/projects/p1/releases/overview');
+        expect(tynnPagePath('p1', 'releases', { product: 'pr-1', view: 'attention', project_id: 'other' })).toBe('/api/v1/projects/p1/releases/overview?product=pr-1');
+        expect(tynnPagePath('p1', 'releases', { product: '' })).toBe('/api/v1/projects/p1/releases/overview');
     });
 
     it('is a page of the tab, after the Board as in tynn.ai\'s nav, with tynn.ai\'s rocket', () => {
@@ -58,15 +60,17 @@ describe('the Releases page', () => {
     it('shows the totals and each release card as tynn.ai does; titles are text, never markup', () => {
         const html = render();
         expect(html).toMatch(/data-releases-total="releases"[^>]*>2</);
-        expect(html).toMatch(/data-releases-total="stories"[^>]*>7</);
+        expect(html).toMatch(/data-releases-total="slices"[^>]*>7</);
         expect(html).toContain('Second &lt;drop&gt;');
         expect(html).not.toContain('<drop>');
         expect(html).toContain('2026-10-30');
         expect(html).toContain('#42');
-        expect(html).toContain('7 stories');
-        expect(html).toContain('Story 5');
-        expect(html).not.toContain('Story 6');
-        expect(html).toContain('+ 2 more stories');
+        expect(html).toContain('7 Slices · 6 accepted');
+        expect(html).toContain('Slice 5');
+        expect(html).not.toContain('Slice 6');
+        expect(html).toMatch(/data-slice-state="awaiting_review"[^>]*>Awaiting review</);
+        expect(html).toContain('+ 2 more Slices');
+        expect(html).not.toMatch(/\bstor(y|ies)\b/i);
         expect(html).toMatch(/data-release="v1"/);
     });
 

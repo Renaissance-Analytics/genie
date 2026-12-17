@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TynnAccount } from '../src/main/tynn-account.js';
 import { fakeTynnStorage, PAIRING_SCOPES, PAIRING_TOKEN } from './helpers/tynn-storage.js';
+import { isTynnMetaCall, matchingTynnMeta } from './helpers/tynn-meta.js';
 
 const move = vi.hoisted(() => ({ refused: '' }));
 vi.mock('node:fs/promises', async (original) => {
@@ -19,7 +20,9 @@ async function fixture(seed = true) {
     const user = { id: 'fixture-user', name: 'Fixture', email: 'fixture@example.invalid' };
     const ports = { ...storage, host: () => 'https://fixture.invalid',
         cookies: { clear: async () => {}, get: async () => null, set: async () => {} },
-        fetch: async (_url: string, init: { credentials: string; headers: Record<string, string> }) => {
+        fetch: async (url: string, init: { method: string; credentials: string; headers: Record<string, string> }) => {
+            // /api/meta is the dated-API check (PM GC-1), asked once /me confirms the person: neither an exchange nor a restore.
+            if (isTynnMetaCall(url.slice('https://fixture.invalid'.length), init)) { calls.push('meta'); return matchingTynnMeta(); }
             calls.push(init.credentials === 'include' ? 'exchange' : 'restore');
             return { ok: true, status: 200, text: async () => JSON.stringify(init.credentials === 'include' ? { ...user, pairing_token: PAIRING_TOKEN, pairing_scopes: PAIRING_SCOPES } : user) };
         },
@@ -45,7 +48,7 @@ describe.skipIf(process.platform === 'win32')('Tynn account credential migration
     it('moves an existing encrypted credential, restores without exchanging and preserves parent and sibling permissions', async () => {
         const t = await fixture(); const original = await readFile(t.legacy, 'utf8');
         expect((await TynnAccount.open(t.next)).status().signedIn).toBe(true);
-        expect(t.calls).toEqual(['restore']); expect(await readFile(t.next.file, 'utf8')).toBe(original);
+        expect(t.calls).toEqual(['restore', 'meta']); expect(await readFile(t.next.file, 'utf8')).toBe(original);
         await expect(stat(t.legacy)).rejects.toMatchObject({ code: 'ENOENT' });
         expect((await stat(t.home)).mode & 0o777).toBe(0o755);
         expect((await stat(dirname(t.next.file))).mode & 0o777).toBe(0o700);
@@ -55,7 +58,7 @@ describe.skipIf(process.platform === 'win32')('Tynn account credential migration
 
     it('pairs normally when no legacy credential exists without changing the home permissions', async () => {
         const t = await fixture(false); const account = await TynnAccount.open(t.next);
-        expect((await account.signIn(CODE)).ok).toBe(true); expect(t.calls).toEqual(['exchange']);
+        expect((await account.signIn(CODE)).ok).toBe(true); expect(t.calls).toEqual(['exchange', 'meta']);
         expect((await stat(t.home)).mode & 0o777).toBe(0o755);
     });
 

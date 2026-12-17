@@ -1,0 +1,625 @@
+{
+    "about": "The REST contract dated below, as Tynn serves it (PM cutover C-4). Both token families serve the same paths and bodies. Each body lists every key path with its JSON type; a list is described by all its rows ([]), \"empty\" is an empty list or object. tests/Feature/PmCutover/Rest/ContractFixtureTest.php holds the live answers to this file.",
+    "contract": "2026-12-01",
+    "header": "Tynn-Version",
+    "families": {
+        "genie": "/api/v1/projects/{project}",
+        "app": "/api/v1/project"
+    },
+    "slice_verbs": [
+        "ready",
+        "unready",
+        "run",
+        "submit",
+        "accept",
+        "reject",
+        "block",
+        "unblock",
+        "abandon",
+        "fail",
+        "cancel",
+        "repropose",
+        "move",
+        "claim",
+        "unclaim",
+        "assign"
+    ],
+    "release_verbs": [
+        "accept",
+        "reject",
+        "activate",
+        "review",
+        "release",
+        "reopen",
+        "archive"
+    ],
+    "task_verbs": [
+        "start",
+        "submit",
+        "done",
+        "reopen",
+        "block"
+    ],
+    "removed": [
+        {
+            "family": "app",
+            "old": "GET /api/v1/project/stories",
+            "use": "GET /api/v1/project/slices"
+        },
+        {
+            "family": "app",
+            "old": "POST /api/v1/project/stories",
+            "use": "POST /api/v1/project/slices"
+        },
+        {
+            "family": "app",
+            "old": "PATCH /api/v1/project/stories/{slice}",
+            "use": "PATCH /api/v1/project/slices/{id}"
+        },
+        {
+            "family": "app",
+            "old": "POST /api/v1/project/stories/{slice}/move",
+            "use": "POST /api/v1/project/slices/{id}/reorder"
+        },
+        {
+            "family": "app",
+            "old": "POST /api/v1/project/stories/{slice}/comments",
+            "use": "POST /api/v1/project/slices/{id}/comments"
+        },
+        {
+            "family": "app",
+            "old": "GET /api/v1/project/versions",
+            "use": "GET /api/v1/project/releases"
+        },
+        {
+            "family": "app",
+            "old": "POST /api/v1/project/versions",
+            "use": "POST /api/v1/project/releases"
+        },
+        {
+            "family": "app",
+            "old": "PATCH /api/v1/project/versions/{release}",
+            "use": "PATCH /api/v1/project/releases/{id}"
+        },
+        {
+            "family": "app",
+            "old": "GET /api/v1/project/versions/{release}/release-decision",
+            "use": "GET /api/v1/project/releases/{id}/decision"
+        },
+        {
+            "family": "app",
+            "old": "POST /api/v1/project/versions/{release}/move",
+            "use": "POST /api/v1/project/releases/{id}/reorder"
+        },
+        {
+            "family": "app",
+            "old": "POST /api/v1/project/versions/{release}/comments",
+            "use": "POST /api/v1/project/releases/{id}/comments"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/stories",
+            "use": "POST /api/v1/projects/{project}/slices"
+        },
+        {
+            "family": "genie",
+            "old": "GET /api/v1/projects/{project}/stories/{slice}",
+            "use": "GET /api/v1/projects/{project}/slices/{id}"
+        },
+        {
+            "family": "genie",
+            "old": "PATCH /api/v1/projects/{project}/stories/{slice}",
+            "use": "PATCH /api/v1/projects/{project}/slices/{id}"
+        },
+        {
+            "family": "genie",
+            "old": "DELETE /api/v1/projects/{project}/stories/{slice}",
+            "use": "DELETE /api/v1/projects/{project}/slices/{id}"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/stories/{slice}/start",
+            "use": "POST /api/v1/projects/{project}/slices/{id}/run"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/stories/{slice}/ready",
+            "use": "POST /api/v1/projects/{project}/slices/{id}/submit"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/stories/{slice}/done",
+            "use": "POST /api/v1/projects/{project}/slices/{id}/accept"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/stories/{slice}/restart",
+            "use": "POST /api/v1/projects/{project}/slices/{id}/abandon"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/stories/{slice}/block",
+            "use": "POST /api/v1/projects/{project}/slices/{id}/block"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/stories/{slice}/move",
+            "use": "POST /api/v1/projects/{project}/slices/{id}/reorder"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/stories/{slice}/claim",
+            "use": "POST /api/v1/projects/{project}/slices/{id}/claim"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/stories/{slice}/release",
+            "use": "POST /api/v1/projects/{project}/slices/{id}/unclaim"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/stories/{slice}/assign",
+            "use": "POST /api/v1/projects/{project}/slices/{id}/assign"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/versions/{release}/accept",
+            "use": "POST /api/v1/projects/{project}/releases/{id}/accept"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/versions/{release}/start",
+            "use": "POST /api/v1/projects/{project}/releases/{id}/activate"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/versions/{release}/review",
+            "use": "POST /api/v1/projects/{project}/releases/{id}/review"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/versions/{release}/release",
+            "use": "POST /api/v1/projects/{project}/releases/{id}/release"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/versions/{release}/restart",
+            "use": "POST /api/v1/projects/{project}/releases/{id}/reopen"
+        },
+        {
+            "family": "genie",
+            "old": "DELETE /api/v1/projects/{project}/versions/{release}",
+            "use": "DELETE /api/v1/projects/{project}/releases/{id}"
+        },
+        {
+            "family": "genie",
+            "old": "GET /api/v1/projects/{project}/versions/{release}/release-decision",
+            "use": "GET /api/v1/projects/{project}/releases/{id}/decision"
+        },
+        {
+            "family": "genie",
+            "old": "GET /api/v1/projects/{project}/vip",
+            "use": "GET /api/v1/projects/{project}/releases?kind=hotfix"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/vip",
+            "use": "POST /api/v1/projects/{project}/releases"
+        },
+        {
+            "family": "genie",
+            "old": "GET /api/v1/projects/{project}/wip",
+            "use": "GET /api/v1/projects/{project}/board?repo=all"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/tasks/{task}/ready",
+            "use": "POST /api/v1/projects/{project}/tasks/{id}/submit"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/tasks/{task}/restart",
+            "use": "POST /api/v1/projects/{project}/tasks/{id}/reopen"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/tasks/{task}/release",
+            "use": "POST /api/v1/projects/{project}/tasks/{id}/unclaim"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/issues/{issue}/convert",
+            "use": "POST /api/v1/projects/{project}/issues/{id}/triage"
+        },
+        {
+            "family": "genie",
+            "old": "POST /api/v1/projects/{project}/issues/{issue}/close",
+            "use": "POST /api/v1/projects/{project}/issues/{id}/triage"
+        }
+    ],
+    "bodies": {
+        "slice.list": {
+            "request": "GET /slices",
+            "status": 200,
+            "shape": {
+                "ok": "boolean",
+                "type": "string",
+                "version": "string",
+                "meta.count": "number",
+                "data[]": "list",
+                "data[].id": "string",
+                "data[].slice_number": "number",
+                "data[].title": "string",
+                "data[].state": "string",
+                "data[].kind": "string",
+                "data[].release_id": "string",
+                "data[].updated_at": "string"
+            }
+        },
+        "slice.v1": {
+            "request": "GET /slices/{slice}",
+            "status": 200,
+            "shape": {
+                "schema": "string",
+                "slice.id": "string",
+                "slice.number": "number",
+                "slice.state": "string",
+                "slice.state_label": "string",
+                "slice.kind": "string",
+                "slice.spike_group": "null",
+                "slice.revision": "number",
+                "slice.merged_commit": "null",
+                "slice.merged_at": "null",
+                "slice.accepted_at": "null",
+                "slice.transitions[]": "list",
+                "slice.transitions[].id": "string",
+                "slice.transitions[].from": "string",
+                "slice.transitions[].to": "string",
+                "slice.transitions[].verb": "string",
+                "slice.transitions[].actor.type": "string",
+                "slice.transitions[].actor.id": "string",
+                "slice.transitions[].actor.name": "string",
+                "slice.transitions[].via": "string",
+                "slice.transitions[].reason": "null",
+                "slice.transitions[].at": "string",
+                "slice.runs[]": "list",
+                "slice.runs[].id": "string",
+                "slice.runs[].attempt_no": "number",
+                "slice.runs[].actor.type": "string",
+                "slice.runs[].actor.id": "string",
+                "slice.runs[].actor.name": "string",
+                "slice.runs[].outcome": "string",
+                "slice.runs[].started_at": "string",
+                "slice.runs[].ended_at": "null",
+                "slice.runs[].pr_url": "null",
+                "slice.runs[].head_commit": "null",
+                "slice.runs[].cost_known": "boolean",
+                "slice.runs[].cost_usd": "null",
+                "slice.runs[].cost_source": "null",
+                "slice.receipts.handoffs": "empty",
+                "slice.receipts.corrections": "empty",
+                "slice.receipts.urls.correction": "string",
+                "slice.evidence": "empty",
+                "slice.acceptance.open": "boolean",
+                "slice.acceptance.checklist": "empty",
+                "slice.acceptance.can_review": "boolean",
+                "slice.acceptance.review_problem": "null",
+                "slice.acceptance.urls.accept": "string",
+                "slice.acceptance.urls.reject": "string",
+                "slice.source_issue": "null",
+                "slice.refusal": "null",
+                "slice.slug": "string",
+                "slice.title": "string",
+                "slice.description": "string",
+                "slice.negative_case": "null",
+                "slice.acceptance_criteria": "empty",
+                "slice.release_id": "string",
+                "slice.order": "number",
+                "slice.claimed_by": "null",
+                "slice.tasks[]": "list",
+                "slice.tasks[].id": "string",
+                "slice.tasks[].task_number": "number",
+                "slice.tasks[].title": "string",
+                "slice.tasks[].status": "string",
+                "slice.tasks[].order": "number",
+                "slice.updated_at": "string"
+            }
+        },
+        "slice.verb": {
+            "request": "POST /slices/{slice}/submit",
+            "status": 200,
+            "shape": {
+                "schema": "string",
+                "slice.id": "string",
+                "slice.number": "number",
+                "slice.state": "string",
+                "slice.state_label": "string",
+                "slice.kind": "string",
+                "slice.spike_group": "null",
+                "slice.revision": "number",
+                "slice.merged_commit": "null",
+                "slice.merged_at": "null",
+                "slice.accepted_at": "null",
+                "slice.transitions[]": "list",
+                "slice.transitions[].id": "string",
+                "slice.transitions[].from": "string",
+                "slice.transitions[].to": "string",
+                "slice.transitions[].verb": "string",
+                "slice.transitions[].actor.type": "string",
+                "slice.transitions[].actor.id": "string",
+                "slice.transitions[].actor.name": "string",
+                "slice.transitions[].via": "string",
+                "slice.transitions[].reason": "null",
+                "slice.transitions[].at": "string",
+                "slice.runs[]": "list",
+                "slice.runs[].id": "string",
+                "slice.runs[].attempt_no": "number",
+                "slice.runs[].actor.type": "string",
+                "slice.runs[].actor.id": "string",
+                "slice.runs[].actor.name": "string",
+                "slice.runs[].outcome": "string",
+                "slice.runs[].started_at": "string",
+                "slice.runs[].ended_at": "string",
+                "slice.runs[].pr_url": "null",
+                "slice.runs[].head_commit": "null",
+                "slice.runs[].cost_known": "boolean",
+                "slice.runs[].cost_usd": "null",
+                "slice.runs[].cost_source": "null",
+                "slice.receipts.handoffs": "empty",
+                "slice.receipts.corrections": "empty",
+                "slice.receipts.urls.correction": "string",
+                "slice.evidence": "empty",
+                "slice.acceptance.open": "boolean",
+                "slice.acceptance.checklist[]": "list",
+                "slice.acceptance.checklist[].key": "string",
+                "slice.acceptance.checklist[].label": "string",
+                "slice.acceptance.checklist[].met": "boolean",
+                "slice.acceptance.can_review": "boolean",
+                "slice.acceptance.review_problem": "null",
+                "slice.acceptance.urls.accept": "string",
+                "slice.acceptance.urls.reject": "string",
+                "slice.source_issue": "null",
+                "slice.refusal": "null",
+                "slice.slug": "string",
+                "slice.title": "string",
+                "slice.description": "string",
+                "slice.negative_case": "null",
+                "slice.acceptance_criteria": "empty",
+                "slice.release_id": "string",
+                "slice.order": "number",
+                "slice.claimed_by": "null",
+                "slice.tasks[]": "list",
+                "slice.tasks[].id": "string",
+                "slice.tasks[].task_number": "number",
+                "slice.tasks[].title": "string",
+                "slice.tasks[].status": "string",
+                "slice.tasks[].order": "number",
+                "slice.updated_at": "string",
+                "receipt.slice.id": "string",
+                "receipt.slice.number": "number",
+                "receipt.verb": "string",
+                "receipt.from": "string",
+                "receipt.to": "string",
+                "receipt.revision": "number",
+                "receipt.transition_id": "string"
+            }
+        },
+        "slice.refusal": {
+            "request": "POST /slices/{review}/accept",
+            "status": 422,
+            "shape": {
+                "refused": "boolean",
+                "code": "string",
+                "message": "string",
+                "rule.scope": "string",
+                "rule.key": "string",
+                "missing[]": "list",
+                "fix.who": "string"
+            }
+        },
+        "release.list": {
+            "request": "GET /releases",
+            "status": 200,
+            "shape": {
+                "ok": "boolean",
+                "type": "string",
+                "version": "string",
+                "meta.count": "number",
+                "data[]": "list",
+                "data[].id": "string",
+                "data[].number": "string",
+                "data[].title": "string",
+                "data[].status": "string",
+                "data[].release_kind": "string",
+                "data[].updated_at": "string"
+            }
+        },
+        "release.v1": {
+            "request": "POST /releases/{release}/review",
+            "status": 200,
+            "shape": {
+                "schema": "string",
+                "release.id": "string",
+                "release.number": "string",
+                "release.title": "string",
+                "release.why": "string",
+                "release.what": "string",
+                "release.how": "string",
+                "release.status": "string",
+                "release.release_kind": "string",
+                "release.colour": "string",
+                "release.repository_id": "string",
+                "release.order": "number",
+                "release.starts_at": "null",
+                "release.ends_at": "null",
+                "release.updated_at": "string",
+                "receipt.release.id": "string",
+                "receipt.release.number": "string",
+                "receipt.verb": "string"
+            }
+        },
+        "release_decision.v1": {
+            "request": "GET /releases/{release}/decision",
+            "status": 200,
+            "shape": {
+                "schema": "string",
+                "version.id": "string",
+                "version.repository_id": "string",
+                "version.number": "string",
+                "version.release_kind": "string",
+                "version.title": "string",
+                "version.status": "string",
+                "required": "boolean",
+                "decision.required": "boolean",
+                "decision.signed": "boolean",
+                "decision.valid": "boolean",
+                "decision.consumed": "boolean",
+                "decision.problem.code": "string",
+                "decision.problem.message": "string",
+                "decision.record_id": "null",
+                "decision.version_digest": "null",
+                "decision.current_digest": "null",
+                "decision.release_commit": "null",
+                "decision.commit_matches": "null",
+                "decision.signed_by": "null",
+                "decision.signed_at": "null",
+                "decision.expires_at": "null",
+                "decision.in": "empty",
+                "decision.not_in": "empty",
+                "decision.hidden.in": "number",
+                "decision.hidden.not_in": "number",
+                "decision.evidence": "empty",
+                "draft.version.id": "string",
+                "draft.version.repository_id": "string",
+                "draft.version.number": "string",
+                "draft.version.release_kind": "string",
+                "draft.version.title": "string",
+                "draft.version.status": "string",
+                "draft.in": "empty",
+                "draft.not_in[]": "list",
+                "draft.not_in[].kind": "string",
+                "draft.not_in[].id": "string",
+                "draft.not_in[].number": "number",
+                "draft.not_in[].title": "string",
+                "draft.not_in[].state": "string",
+                "draft.evidence": "empty",
+                "draft.release_commit": "null",
+                "draft.version_digest": "string",
+                "draft.hidden.in": "number",
+                "draft.hidden.not_in": "number"
+            }
+        },
+        "board.v1": {
+            "request": "GET /board?repo=all",
+            "status": 200,
+            "shape": {
+                "schema": "string",
+                "project_id": "string",
+                "repository_id": "null",
+                "cursor": "string",
+                "columns[]": "list",
+                "columns[].key": "string",
+                "columns[].label": "string",
+                "columns[].count": "number",
+                "columns[].counted": "boolean",
+                "columns[].items": "empty",
+                "columns[].items[]": "list",
+                "columns[].items[].id": "string",
+                "columns[].items[].number": "number",
+                "columns[].items[].slug": "string",
+                "columns[].items[].title": "string",
+                "columns[].items[].state": "string",
+                "columns[].items[].state_label": "string",
+                "columns[].items[].kind": "string",
+                "columns[].items[].url": "string",
+                "columns[].items[].release.id": "string",
+                "columns[].items[].release.number": "string",
+                "columns[].items[].release.kind": "string",
+                "columns[].items[].release.colour": "string",
+                "columns[].items[].hotfix": "boolean",
+                "columns[].items[].holder.type": "string",
+                "columns[].items[].holder.id": "string",
+                "columns[].items[].holder.name": "string",
+                "columns[].items[].age_hours": "number",
+                "columns[].items[].attempts": "number",
+                "columns[].items[].evidence.pr": "null",
+                "columns[].items[].evidence.merged": "boolean",
+                "columns[].items[].evidence.gate": "boolean",
+                "columns[].items[].evidence.review": "boolean",
+                "columns[].items[].blocked_reason": "null",
+                "columns[].items[].pr_url": "null",
+                "columns[].items[].accepted_at": "null",
+                "columns[].items[].updated_at": "string",
+                "proposed.count": "number",
+                "proposed.items": "empty",
+                "claims.mode": "string",
+                "claims.policy": "string",
+                "claims.can_assign": "boolean",
+                "repository": "null",
+                "wip.count": "number",
+                "wip.limit": "null",
+                "wip.per_agent": "null",
+                "wip.counts[]": "list",
+                "next": "null",
+                "pull_url": "null"
+            }
+        },
+        "board_changes.v1": {
+            "request": "GET /board/changes?since={cursor}",
+            "status": 200,
+            "shape": {
+                "schema": "string",
+                "cursor": "string",
+                "slices[]": "list",
+                "slices[].id": "string",
+                "slices[].number": "number",
+                "slices[].slug": "string",
+                "slices[].title": "string",
+                "slices[].state": "string",
+                "slices[].state_label": "string",
+                "slices[].kind": "string",
+                "slices[].url": "string",
+                "slices[].release.id": "string",
+                "slices[].release.number": "string",
+                "slices[].release.kind": "string",
+                "slices[].release.colour": "string",
+                "slices[].hotfix": "boolean",
+                "slices[].holder.type": "string",
+                "slices[].holder.id": "string",
+                "slices[].holder.name": "string",
+                "slices[].age_hours": "number",
+                "slices[].attempts": "number",
+                "slices[].evidence.pr": "null",
+                "slices[].evidence.merged": "boolean",
+                "slices[].evidence.gate": "boolean",
+                "slices[].evidence.review": "boolean",
+                "slices[].blocked_reason": "null",
+                "slices[].pr_url": "null",
+                "slices[].accepted_at": "null",
+                "slices[].updated_at": "string",
+                "ids[]": "list"
+            }
+        },
+        "removed": {
+            "request": "POST /stories/{slice}/start",
+            "status": 410,
+            "shape": {
+                "refused": "boolean",
+                "code": "string",
+                "message": "string",
+                "use.method": "string",
+                "use.path": "string",
+                "guide": "string"
+            }
+        },
+        "update_genie": {
+            "request": "GET /api/v1/projects (no Tynn-Version header)",
+            "status": 426,
+            "shape": {
+                "code": "string",
+                "message": "string",
+                "min_genie": "string"
+            }
+        }
+    }
+}

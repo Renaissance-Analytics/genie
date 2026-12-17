@@ -1,5 +1,9 @@
 import tailwindcss from '@tailwindcss/vite';
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
+
+/** Genie's version as built (src/main/genie-build-version.ts): the tests see the same value the main bundle is built with. */
+const { version: genieVersion } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 
 /**
  * The renderer's build.
@@ -20,6 +24,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
     base: './',
     plugins: [tailwindcss()],
+    define: { __GENIE_VERSION__: JSON.stringify(genieVersion) },
     build: {
         outDir: 'dist/renderer',
         emptyOutDir: true,

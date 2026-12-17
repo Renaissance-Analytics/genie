@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseBoard } from '../src/core/tynn-board.js';
+import { boardJson, card } from './tynn-board-fixture.js';
 import type { WorkspaceState } from '../src/core/workspace-view.js';
 import { NO_TERMINALS } from '../src/renderer/bridge.js';
 import { TynnBoardPanel } from '../src/renderer/components/TynnBoardPanel.js';
@@ -11,7 +12,7 @@ import { Workspace, type WorkspaceOpsProps } from '../src/renderer/components/Wo
 /**
  * MENUS ARE MENUS, BUTTONS ARE BUTTONS (Tynn #1115; the owner, 2026-11-01: "all buttons are real buttons ... fancy Button";
  * "should not be buttons, it's a menu ... everywhere"). The last hand-built menus in the renderer become react-fancy's:
- *   - the Tynn board's Start choice (Claim + Start / Start) and its Assign picker: a Dropdown under a Fancy Button;
+ *   - the Tynn board's Run choice (Claim + Run / Run) and its Assign picker: a Dropdown under a Fancy Button;
  *   - the workspace strip's "+ plugin": a Dropdown (it was a native <details> with a floating list);
  *   - the workspace strip's layout control (single / columns / rows / grid): a MultiSwitch, the mode in use checked.
  * Each keeps what it did: the same action, the same test hook on each choice, the claimants read when Assign opens.
@@ -26,36 +27,29 @@ const menu = () => document.querySelector<HTMLElement>('[data-react-fancy-dropdo
 const items = () => [...(menu()?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
 const click = async (el: Element | null | undefined) => { expect(el).toBeTruthy(); await act(async () => { (el as HTMLElement).click(); }); };
 
-const story = (id: string) => ({
-    id, story_number: 7, title: `Story ${id}`, status: 'backlog', order: 0, task_count: 0, tasks_done: 0,
-    claimed_by: null, claimed_by_me: false, can_start: true, can_move_to_qa: false, version_active: true,
-});
-const board = parseBoard({
-    project_id: 'p1', level: 'stories', version_id: 'v1', story_id: null, active_story: null, versions: [], tasks: null,
-    active_version: { id: 'v1', number: '0.4', title: 'Line', status: 'active' }, stories: [story('s1')],
-    claims: { mode: 'optional', policy: 'any', can_assign: true },
-})!;
+// The pull board (workspace-ux 0.15.0, PM GC-1): a ready Slice's Run choice and its Assign picker are the same menus.
+const board = parseBoard(boardJson([card('s1', 'ready')], { claims: { mode: 'optional', policy: 'any', can_assign: true } }))!;
 
-describe('the Tynn board: Start and Assign are react-fancy Dropdowns', () => {
+describe('the Tynn board: Run and Assign are react-fancy Dropdowns', () => {
     const mount = (props: { onAction: (a: unknown) => void; claimants?: unknown; onLoadClaimants?: () => void }) =>
         act(() => root.render(<TynnBoardPanel state={{ state: 'ready', view: board }} onScope={() => {}} onRetry={() => {}} {...(props as object)} onAction={props.onAction as never} />));
 
-    it('Start opens a menu of Claim + Start and Start; each does its own action and closes the menu', async () => {
+    it('Run opens a menu of Claim + Run and Run; each does its own action and closes the menu', async () => {
         const onAction = vi.fn();
         mount({ onAction });
         const trigger = host.querySelector('[data-tynn-start-choice="s1"]');
         expect(trigger?.hasAttribute('data-react-fancy-button')).toBe(true);
         expect(menu()).toBeNull();
         await click(trigger);
-        expect(items().map((i) => i.textContent?.trim())).toEqual(['Claim + Start', 'Start']);
+        expect(items().map((i) => i.textContent?.trim())).toEqual(['Claim + Run', 'Run']);
         expect(menu()!.querySelector('[data-tynn-claim-start="s1"]')).not.toBeNull();
         expect(menu()!.querySelector('[data-tynn-plain-start="s1"]')).not.toBeNull();
         await click(items()[0]);
-        expect(onAction).toHaveBeenCalledWith({ action: 'story.claim-start', ids: { storyId: 's1' } });
+        expect(onAction).toHaveBeenCalledWith({ action: 'slice.claim-start', ids: { sliceId: 's1' } });
         expect(menu()).toBeNull();
         await click(trigger);
         await click(items()[1]);
-        expect(onAction).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'story.start' }));
+        expect(onAction).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'slice.run' }));
     });
 
     it('Assign reads the claimants when it opens, and a picked claimant is assigned', async () => {
@@ -73,7 +67,7 @@ describe('the Tynn board: Start and Assign are react-fancy Dropdowns', () => {
         expect(onLoadClaimants).toHaveBeenCalledTimes(1); // already read: not asked again
         const ada = menu()!.querySelector('[data-tynn-assign-to="user:u1"]')?.closest('[role="menuitem"]');
         await click(ada);
-        expect(onAction).toHaveBeenCalledWith({ action: 'story.assign', ids: { storyId: 's1' }, body: { type: 'user', id: 'u1' } });
+        expect(onAction).toHaveBeenCalledWith({ action: 'slice.assign', ids: { sliceId: 's1' }, body: { type: 'user', id: 'u1' } });
     });
 });
 

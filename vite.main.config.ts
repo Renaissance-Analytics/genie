@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
+
+const { version: genieVersion } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 
 /**
  * The main process bundle — ESM, because `package.json` is `"type": "module"` and Electron
@@ -11,6 +14,8 @@ export default defineConfig({
     define: {
         __GENIE_TEST_HOLDS__: process.env.GENIE_TEST_HOLDS === '1' ? 'true' : 'false',
         __GENIE_TEST_HOST_MARK__: JSON.stringify(process.env.GENIE_TEST_HOST_MARK ?? ''),
+        // The Genie this is, held to Tynn's min_genie (src/main/genie-build-version.ts, PM GC-1).
+        __GENIE_VERSION__: JSON.stringify(genieVersion),
     },
     build: {
         outDir: 'dist/main',

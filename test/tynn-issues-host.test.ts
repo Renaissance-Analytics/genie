@@ -16,7 +16,7 @@ const QUEUE = {
     project_id: 'host-project', cursor: '2026-11-07T11:00:00Z',
     issues: [{ id: 'i1', issue_number: 7, title: 'Dark mode', status: 'resolved' }],
     filters: { status: 'resolved', source: 'feedback', q: 'Dark mode' },
-    features: [], convertible_versions: [], can_triage: true,
+    features: [], triage_releases: [], can_triage: true,
 };
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });

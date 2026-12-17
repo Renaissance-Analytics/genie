@@ -1,16 +1,17 @@
 import { Button, Chart, Icon, Input, Progress, Select, Switch, Tabs, Textarea } from '@particle-academy/react-fancy';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { LiveState } from '../../core/tynn-board.js';
-import { HOME_RANGES, pickedVersion, type ChartData, type HomeDashboard, type HomeDetails, type HomeSection, type HomeView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState } from '../../core/tynn-pages.js';
+import { SLICE_STATE_LABEL } from '../../core/slice-state.js';
+import { HOME_FIELDS, HOME_RANGES, pickedRelease, type ChartData, type HomeDashboard, type HomeDetails, type HomeSection, type HomeView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState } from '../../core/tynn-pages.js';
 import { LiveMark, OpLine } from './TynnBoardPanel.js';
 
 /**
  * THE TYNN TAB'S HOME (genie#1295 row H1, workspace-ux 0.9.0 surface `home`) — tynn.ai's project Home
  * (Pages/v2/Project/Show.jsx), natively, on the same Fancy charts tynn.ai draws it with.
  *
- * Dashboard: the range (7/30/90 days) and version pickers; the verdict (will the version land?) with its progress, its
- * forecast/target/scope facts and its burndown; the rate of work; the versions side by side; throughput charts; what is
- * waiting (blocked, then QA) and the latest activity, with the story and task breakdowns.
+ * Dashboard: the range (7/30/90 days) and release pickers; the verdict (will the release land?) with its progress, its
+ * forecast/target/scope facts and its burndown; the rate of work; the releases side by side; throughput charts; what is
+ * waiting (blocked, then awaiting review) and the latest activity, with the Slices by state and the tasks by status.
  * Details: identity, vision and AI guidance (edited in place by a person who may manage the project), knowledge,
  * repositories, members, agents, the workflow settings (edited in place), pending approvals and related counts.
  * A save says it is running, then that it worked, or Tynn's reason with Retry. Tynn's text is drawn as text.
@@ -27,14 +28,14 @@ const TASK_STATUSES = [
     { key: 'backlog', label: 'Backlog', color: '#a1a1aa' }, { key: 'blocked', label: 'Blocked', color: '#f43f5e' },
     { key: 'doing', label: 'Doing', color: '#6366f1' }, { key: 'qa', label: 'QA', color: '#f59e0b' }, { key: 'done', label: 'Done', color: '#10b981' },
 ];
-const STORY_STATUSES = [
-    { key: 'backlog', label: 'Backlog', color: '#a1a1aa' }, { key: 'blocked', label: 'Blocked', color: '#f43f5e' },
-    { key: 'in_progress', label: 'In Progress', color: '#6366f1' }, { key: 'qa', label: 'QA', color: '#f59e0b' }, { key: 'done', label: 'Done', color: '#10b981' },
-];
+/** Slices by state, in Tynn's order (HOME_FIELDS.sliceStates), each with Tynn's label. */
+const SLICE_STATE_COLOR: Readonly<Record<string, string>> = {
+    proposed: '#a1a1aa', ready: '#06b6d4', running: '#6366f1', awaiting_review: '#f59e0b', blocked: '#f43f5e',
+    accepted: '#10b981', rejected: '#fb923c', failed: '#be123c', cancelled: '#71717a',
+};
+const SLICE_STATES_DRAWN = HOME_FIELDS.sliceStates.map((key) => ({ key, label: SLICE_STATE_LABEL[key], color: SLICE_STATE_COLOR[key] ?? '#a1a1aa' }));
 const VERDICT_TONE: Readonly<Record<string, string>> = { on_track: 'text-[var(--success)]', complete: 'text-[var(--success)]', behind: 'text-[var(--warning)]' };
-const VERSION_CHIP: Readonly<Record<string, string>> = { released: 'Shipped', active: 'Active', accepted: 'On deck' };
-const CLAIM_TASKS = ['off', 'optional', 'required'];
-const CLAIMANT_POLICIES = ['any', 'human', 'agent'];
+const RELEASE_CHIP: Readonly<Record<string, string>> = { released: 'Shipped', active: 'Active', review: 'In review', accepted: 'On deck' };
 
 const hasData = (c: ChartData) => c.labels.length > 0 && c.series.some((s) => s.data.some((v) => v > 0));
 const withColors = (c: ChartData, colors: readonly string[]) => c.series.map((s, i) => ({ label: s.label, data: [...s.data], color: colors[i % colors.length] ?? '#10b981' }));
@@ -101,33 +102,33 @@ function Pills({ label, value, items, attr, onPick }: { label: string; value: st
     );
 }
 
-function verdictLine(f: NonNullable<HomeDashboard['version']>['forecast'], velocity: number): string {
-    if (f.tone === 'complete') return 'Every task in this version is done.';
+function verdictLine(f: NonNullable<HomeDashboard['release']>['forecast'], velocity: number): string {
+    if (f.tone === 'complete') return 'Every task in this release is done.';
     return [
         `${f.remaining} ${f.remaining === 1 ? 'task' : 'tasks'} left`,
         velocity > 0 ? ` at the current ${velocity} / day` : '',
         f.daysDelta !== null && f.targetDate ? (f.daysDelta === 0 ? ` — landing exactly on the ${shortDate(f.targetDate)} target.` : ` — ${Math.abs(f.daysDelta)} ${Math.abs(f.daysDelta) === 1 ? 'day' : 'days'} ${f.daysDelta > 0 ? 'inside' : 'past'} the ${shortDate(f.targetDate)} target.`) : '',
-        f.daysDelta === null && f.tone === 'no_target' ? ' — no target date is set for this version.' : '',
+        f.daysDelta === null && f.tone === 'no_target' ? ' — no target date is set for this release.' : '',
         f.daysDelta === null && f.tone === 'unknown' ? ' — no completed work yet, so there is nothing to forecast from.' : '',
     ].join('');
 }
 
 function Dashboard({ d, onQuery }: { d: HomeDashboard; onQuery: TynnHomePanelProps['onQuery'] }) {
-    const v = d.version;
+    const v = d.release;
     const f = v?.forecast;
     const velocity = Number(d.metrics.velocity_avg ?? d.metrics.velocity ?? 0);
     const trend = d.metrics.velocity_trend;
     const change = d.metrics.velocity_change_percent;
     const daily = d.charts.velocity.series[0]?.data ?? [];
-    const query = (over: TynnPageQuery) => onQuery({ section: 'dashboard', range: String(d.range), ...(v ? { version: v.id } : {}), ...over });
+    const query = (over: TynnPageQuery) => onQuery({ section: 'dashboard', range: String(d.range), ...(v ? { release: v.id } : {}), ...over });
     return (
         <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-2">
                 <Pills label="Period" value={String(d.range)} items={HOME_RANGES.map((r) => ({ value: r, label: `${r} days` }))} attr="data-home-range" onPick={(r) => query({ range: r })} />
                 <span className="flex-1" />
-                {d.versions.length > 0 ? (
-                    <span data-home-version="" className="min-w-48">
-                        <Select aria-label="Version" placeholder="Pick a version" value={pickedVersion(d) ?? ''} onValueChange={(id) => query({ version: id })} list={d.versions.map((x) => ({ value: x.id, label: `v${x.number ?? ''} — ${x.title || 'Untitled'}` }))} />
+                {d.releases.length > 0 ? (
+                    <span data-home-release="" className="min-w-48">
+                        <Select aria-label="Release" placeholder="Pick a release" value={pickedRelease(d) ?? ''} onValueChange={(id) => query({ release: id })} list={d.releases.map((x) => ({ value: x.id, label: `v${x.number ?? ''} — ${x.title || 'Untitled'}` }))} />
                     </span>
                 ) : null}
             </div>
@@ -140,7 +141,7 @@ function Dashboard({ d, onQuery }: { d: HomeDashboard; onQuery: TynnHomePanelPro
                         <h2 className="text-[18px] font-semibold text-[var(--fg-1)]">{f.tone === 'complete' ? 'All work delivered' : f.etaDate ? `Lands ${shortDate(f.etaDate)}` : 'No forecast yet'}</h2>
                         <p className="text-[12px] text-[var(--fg-2)]">{verdictLine(f, velocity)}</p>
                         <Bar label="Tasks" done={v.completedTasks} total={v.totalTasks} />
-                        <Bar label="Stories" done={v.completedStories} total={v.totalStories} />
+                        <Bar label="Slices" done={v.completedSlices} total={v.totalSlices} />
                         <div className="grid grid-cols-3 gap-2">
                             <Fact label="Forecast" value={f.etaDate ? shortDate(f.etaDate) : '—'} />
                             <Fact label="Target" value={v.window.endsAt ? shortDate(v.window.endsAt) : '—'} />
@@ -152,15 +153,15 @@ function Dashboard({ d, onQuery }: { d: HomeDashboard; onQuery: TynnHomePanelPro
                         <div className="text-[11px] text-[var(--fg-3)]">Remaining work against the scope it is measured from.</div>
                         {hasData(v.burndown)
                             ? <Chart.Line labels={thinLabels(v.burndown.labels)} series={withColors(v.burndown, ['#f43f5e', '#a1a1aa', '#71717a', '#10b981'])} height={210} curve="monotone" showDots={false} xAxis={{ tickCount: 6 }} yAxis grid={{ horizontal: true, vertical: false }} tooltip responsive />
-                            : <Empty>Burndown begins once the version is activated and work starts.</Empty>}
+                            : <Empty>Burndown begins once the release is activated and work starts.</Empty>}
                     </div>
                 </div>
-            ) : <Panel title="Delivery"><Empty>Activate a version to forecast a delivery date.</Empty></Panel>}
+            ) : <Panel title="Delivery"><Empty>Activate a release to forecast a delivery date.</Empty></Panel>}
 
             <Eyebrow label="Rate of work" aside={`last ${d.range} days`} />
             <div data-home-rate="" className="grid grid-cols-2 gap-3 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] p-3 md:grid-cols-4">
                 <Fact label="Velocity · tasks / day" value={<span className="inline-flex items-center gap-1">{d.metrics.velocity ?? 0}{trend && trend !== 'stable' && typeof change === 'number' ? <span className={`inline-flex items-center text-[10px] ${trend === 'up' ? 'text-[var(--success)]' : 'text-[var(--warning)]'}`}><Icon name={trend === 'up' ? 'trending-up' : 'trending-down'} size="xs" />{`${Math.abs(Math.round(change))}%`}</span> : null}</span>} />
-                <Fact label="Cycle time · story start → done" value={v?.cycleTimeDays != null ? `${v.cycleTimeDays} d` : '—'} />
+                <Fact label="Cycle time · Slice run → accepted" value={v?.cycleTimeDays != null ? `${v.cycleTimeDays} d` : '—'} />
                 <Fact label={v?.creep ? `Scope change · ${v.creep.atActivation} at activation` : 'Scope change'} value={v?.creep?.addedAfter != null ? `+${v.creep.addedAfter}` : '—'} warn={(v?.creep?.addedAfter ?? 0) > 0} />
                 <Fact label={`Corrections · last ${d.range} days`} value={d.metrics.corrections ?? 0} />
                 {daily.some((n) => n > 0) ? <div className="col-span-full"><Chart.Sparkline data={[...daily]} width={280} height={28} color="#10b981" className="w-full" /></div> : null}
@@ -168,14 +169,14 @@ function Dashboard({ d, onQuery }: { d: HomeDashboard; onQuery: TynnHomePanelPro
 
             {d.comparison.length > 0 ? (
                 <>
-                    <Eyebrow label="Versions" aside="shipped · active · on deck" />
+                    <Eyebrow label="Releases" aside="shipped · active · on deck" />
                     <div data-home-comparison="" className="overflow-x-auto rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)]">
                         <table className="w-full text-[12px]">
-                            <thead><tr><th />{d.comparison.map((r) => <th key={r.id} className="p-2 text-left font-normal"><span className="block text-[10px] text-[var(--fg-3)]">{VERSION_CHIP[r.status] ?? r.status}</span><b>{`v${text(r.number)}`}</b> <span className="text-[var(--fg-3)]">{text(r.title) || 'Untitled'}</span></th>)}</tr></thead>
+                            <thead><tr><th />{d.comparison.map((r) => <th key={r.id} className="p-2 text-left font-normal"><span className="block text-[10px] text-[var(--fg-3)]">{RELEASE_CHIP[r.status] ?? r.status}</span><b>{`v${text(r.number)}`}</b> <span className="text-[var(--fg-3)]">{text(r.title) || 'Untitled'}</span></th>)}</tr></thead>
                             <tbody>
                                 {([
                                     ['Tasks', (r) => `${text(r.tasks_done) || '0'} / ${text(r.tasks_total) || '0'}`],
-                                    ['Stories', (r) => `${text(r.stories_done) || '0'} / ${text(r.stories_total) || '0'}`],
+                                    ['Slices', (r) => `${text(r.slices_accepted) || '0'} / ${text(r.slices_total) || '0'}`],
                                     ['Scope change', (r) => (typeof r.scope_added === 'number' ? (r.scope_added > 0 ? `+${r.scope_added}` : String(r.scope_added)) : '—')],
                                     ['Cycle time', (r) => (typeof r.cycle_time_days === 'number' ? `${r.cycle_time_days} d` : '—')],
                                     ['Window', (r) => (r.starts_at || r.ends_at ? `${r.starts_at ? shortDate(text(r.starts_at)) : '—'} → ${r.ends_at ? shortDate(text(r.ends_at)) : '—'}` : '—')],
@@ -215,18 +216,18 @@ function Dashboard({ d, onQuery }: { d: HomeDashboard; onQuery: TynnHomePanelPro
                 </Panel>
                 <div className="flex min-w-0 flex-col gap-3">
                     <Panel title="Waiting on you" note={d.attention.length > 0 ? String(d.attention.length) : null} data={{ 'data-home-attention': '' }}>
-                        {d.attention.length === 0 ? <Empty>Nothing is blocked or waiting on review.</Empty> : (
+                        {d.attention.length === 0 ? <Empty>Nothing is blocked or awaiting review.</Empty> : (
                             <ul className="flex flex-col gap-1">
                                 {d.attention.map((s) => (
                                     <li key={s.id} className="flex items-center gap-2 text-[12px]">
-                                        <Icon name={s.status === 'blocked' ? 'octagon-alert' : 'clipboard-check'} size="sm" />
-                                        <span className="min-w-0 flex-1"><span className="block truncate text-[var(--fg-1)]">{s.title}</span><span className="text-[11px] text-[var(--fg-3)]">{`${s.status === 'blocked' ? 'Blocked' : 'QA review'}${s.openTasks > 0 ? ` · ${s.openTasks} open ${s.openTasks === 1 ? 'task' : 'tasks'}` : ''}`}</span></span>
+                                        <Icon name={s.state === 'blocked' ? 'octagon-alert' : 'clipboard-check'} size="sm" />
+                                        <span className="min-w-0 flex-1"><span className="block truncate text-[var(--fg-1)]">{s.number ? `#${s.number} ` : ''}{s.title}</span><span data-slice-state={s.state ?? ''} className="text-[11px] text-[var(--fg-3)]">{`${s.stateLabel}${s.openTasks > 0 ? ` · ${s.openTasks} open ${s.openTasks === 1 ? 'task' : 'tasks'}` : ''}`}</span></span>
                                     </li>
                                 ))}
                             </ul>
                         )}
                     </Panel>
-                    <Panel title="Stories · all versions" note={`${sum(d.storyBreakdown)} total`}><Donut data={d.storyBreakdown} statuses={STORY_STATUSES} empty="No stories yet." /></Panel>
+                    <Panel title="Slices by state" note={`${sum(d.sliceStates)} total`}><Donut data={d.sliceStates} statuses={SLICE_STATES_DRAWN} empty="No Slices yet." /></Panel>
                     <Panel title="Tasks by status" note={`${sum(d.taskBreakdown)} total`}><Donut data={d.taskBreakdown} statuses={TASK_STATUSES} empty="No tasks yet." /></Panel>
                     <Panel title="Activity" note={`${d.sparkline.reduce((a, b) => a + b, 0)} events · 14d`}>
                         {d.sparkline.some((n) => n > 0) ? <Chart.Sparkline data={[...d.sparkline]} width={280} height={44} color="#10b981" className="w-full" /> : <Empty>No activity in the last 14 days.</Empty>}
@@ -279,19 +280,21 @@ function rowText(r: unknown): string {
 function Workflow({ d, busy, onSave }: { d: HomeDetails; busy: boolean; onSave: TynnHomePanelProps['onSave'] }) {
     const w = d.workflow;
     const save = (body: Record<string, unknown>) => onSave({ action: 'details.update', body });
-    const [max, setMax] = useState(String(w.maxActiveVersions));
-    useEffect(() => { setMax(String(w.maxActiveVersions)); }, [w.maxActiveVersions]);
+    const [max, setMax] = useState(String(w.maxActiveReleases));
+    useEffect(() => { setMax(String(w.maxActiveReleases)); }, [w.maxActiveReleases]);
     const off = !d.canEdit || busy;
     const row = (label: string, field: string, control: ReactNode) => <div data-home-workflow={field} className="flex items-center justify-between gap-3 text-[12px] text-[var(--fg-2)]"><span>{label}</span>{control}</div>;
     const patterns = w.patterns.length > 0 ? w.patterns : [{ key: w.versioningPattern, label: w.versioningPattern }];
     return (
         <Panel title="Workflow" data={{ 'data-home-section-workflow': '' }}>
             {row('Versioning', 'versioning_pattern', <Select aria-label="Versioning" disabled={off} value={w.versioningPattern} onValueChange={(v) => save({ versioning_pattern: v })} list={patterns.map((p) => ({ value: p.key, label: p.label }))} />)}
-            {row('Active versions at once', 'max_active_versions', <Input aria-label="Active versions at once" type="number" min={1} max={25} disabled={off} value={max} onValueChange={setMax} onBlur={() => { const n = Number(max); if (Number.isInteger(n) && n !== w.maxActiveVersions) save({ max_active_versions: n }); }} className="w-16" />)}
-            {row('Auto-number versions', 'auto_version_number', <Switch aria-label="Auto-number versions" disabled={off} checked={w.autoVersionNumber} onCheckedChange={(on) => save({ auto_version_number: on })} />)}
+            {row('Active releases at once', 'max_active_releases', <Input aria-label="Active releases at once" type="number" min={1} max={25} disabled={off} value={max} onValueChange={setMax} onBlur={() => { const n = Number(max); if (Number.isInteger(n) && n !== w.maxActiveReleases) save({ max_active_releases: n }); }} className="w-16" />)}
+            {row('Auto-number releases', 'auto_version_number', <Switch aria-label="Auto-number releases" disabled={off} checked={w.autoVersionNumber} onCheckedChange={(on) => save({ auto_version_number: on })} />)}
             {row('Feature locking', 'feature_locking', <Switch aria-label="Feature locking" disabled={off} checked={w.featureLocking} onCheckedChange={(on) => save({ feature_locking: on })} />)}
-            {row('Claim tasks', 'claim_tasks', <Select aria-label="Claim tasks" disabled={off} value={w.claimTasks} onValueChange={(v) => save({ claim_tasks: v })} list={CLAIM_TASKS.map((m) => ({ value: m, label: m }))} />)}
-            {row('Who may claim', 'claimant_policy', <Select aria-label="Who may claim" disabled={off} value={w.claimantPolicy} onValueChange={(v) => save({ claimant_policy: v })} list={CLAIMANT_POLICIES.map((m) => ({ value: m, label: m }))} />)}
+            <div data-home-workflow="rules" className="flex items-center justify-between gap-3 border-t border-[var(--border-1)] pt-2 text-[12px] text-[var(--fg-3)]">
+                <span>Claims, approvals, reviews and WIP limits are rules, set on Tynn's Rules page.</span>
+                {w.rulesUrl && w.canOpenRules ? <Button href={w.rulesUrl} target="_blank" rel="noreferrer" size="xs" variant="ghost" icon="external-link" className="w-fit">Rules</Button> : null}
+            </div>
         </Panel>
     );
 }
@@ -310,8 +313,8 @@ function Details({ d, busy, onSave }: { d: HomeDetails; busy: boolean; onSave: T
                     <div className="col-span-2"><div className="text-[10px] text-[var(--fg-3)]">MCP</div><div className="font-mono text-[11px] text-[var(--fg-1)]">{[text(id.mcp_slug), text(id.mcp_url)].filter(Boolean).join(' · ')}</div></div>
                 </div>
                 <div className="grid grid-cols-3 gap-2 border-t border-[var(--border-1)] pt-2">
-                    <Fact label="Versions" value={d.related.versions} />
-                    <Fact label="Stories done" value={`${d.related.counts.stories_done ?? 0}/${d.related.counts.stories ?? 0}`} />
+                    <Fact label="Releases" value={d.related.releases} />
+                    <Fact label="Slices accepted" value={`${d.related.counts.slices_accepted ?? 0}/${d.related.counts.slices ?? 0}`} />
                     <Fact label="Tasks done" value={`${d.related.counts.tasks_done ?? 0}/${d.related.counts.tasks ?? 0}`} />
                     <Fact label="Features" value={d.related.counts.features ?? 0} />
                     <Fact label="Issues" value={d.related.counts.issues ?? 0} />

@@ -13,15 +13,13 @@ import { readTynnPage } from '../src/main/tynn-page-client.js';
 import type { TynnBoardPorts } from '../src/main/tynn-board-client.js';
 
 const TOKEN = 'd'.repeat(64);
-const WIP = { project_id: 'host-project', view: 'attention', active_version: null, available_versions: [], stories: [], selected_story: null, tasks: [], story_counts: { active: 0, attention: 0, done: 0, backlog: 0 } };
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
 
-const RELEASES = { project_id: 'host-project', releases: [{ id: 'v1', number: '1.0.0', title: 'First', description: null, why: null, released_at: '2026-10-01T00:00:00+00:00', pr_id: null, repository_id: null, story_count: 1, story_done_count: 1, top_stories: [{ id: 's1', story_number: 1, title: 'One', status: 'done' }] }] };
+const RELEASES = { project_id: 'host-project', releases: [{ id: 'v1', number: '1.0.0', title: 'First', description: null, why: null, released_at: '2026-10-01T00:00:00+00:00', pr_id: null, repository_id: null, slice_count: 1, slices_accepted_count: 1, top_slices: [{ id: 's1', slice_number: 1, title: 'One', state: 'accepted' }] }] };
 
-const VIP = { project_id: 'host-project', vip_version: null, stories: [], past_vips: [], can_start_vip: false };
 const FEATURES = { project_id: 'host-project', features: [{ id: 'f1', title: 'Board', task_count: 2, task_done: 1 }], domains: [], repositories: [], models: [], envelope_status: 'present', can_manage: false };
-const HOME = { project_id: 'host-project', section: 'dashboard', details: null, dashboard: { range: 7, metrics: {}, taskBreakdown: {}, storyBreakdown: {}, sparkline: [], charts: {}, availableVersions: [], version: null, versionComparison: [], attention: [], recentActivity: [] } };
+const HOME = { project_id: 'host-project', section: 'dashboard', details: null, dashboard: { range: 7, metrics: {}, taskBreakdown: {}, sliceStates: {}, sparkline: [], charts: {}, availableReleases: [], release: null, releaseComparison: [], attention: [], recentActivity: [] } };
 
 async function window(local: boolean, service = true) {
     const dir = await mkdtemp(join(tmpdir(), 'genie-tynn-page-host-'));
@@ -31,7 +29,7 @@ async function window(local: boolean, service = true) {
         projectFor: id => id === 'work' ? 'host-project' : null,
         request: async (path, init) => {
             requests.push({ path, method: init.method });
-            return { ok: true, status: 200, json: async () => (path.includes('/releases') ? RELEASES : path.includes('/home') ? HOME : path.includes('/features') ? FEATURES : path.endsWith('/vip') ? VIP : WIP) };
+            return { ok: true, status: 200, json: async () => (path.includes('/releases') ? RELEASES : path.includes('/home') ? HOME : path.includes('/features') ? FEATURES : null) };
         },
     };
     const tynnPages = { read: (id: string, page: unknown, query: unknown) => readTynnPage(ports, id, page as TynnPage, query as TynnPageQuery) };
@@ -51,53 +49,47 @@ async function window(local: boolean, service = true) {
     return { read, requests, client };
 }
 
-describe('WIP is read on genie-host', () => {
-    it('a local window gets WIP for the host registry project; a supplied project or URL cannot replace it', async () => {
+describe('a page is read on genie-host (the page door)', () => {
+    it('an unlinked workspace and an unknown page ask Tynn nothing; WIP and VIP are not pages any more (workspace-ux 0.15.0)', async () => {
         const w = await window(true);
-        expect(await w.read('work', 'wip', { view: 'attention', project_id: 'other', path: 'https://elsewhere.test', product: 'product-1' })).toMatchObject({ ok: true, value: { ok: true, page: 'wip', view: { lens: 'attention' } } });
-        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/wip?view=attention&product=product-1', method: 'GET' }]);
-    });
-
-    it('an unlinked workspace and an unknown page ask Tynn nothing', async () => {
-        const w = await window(true);
-        expect(await w.read('other', 'wip', {})).toMatchObject({ ok: true, value: { ok: false, state: 'not-linked' } });
-        expect(await w.read('work', 'manage', {})).toMatchObject({ ok: true, value: { ok: false, state: 'error' } });
+        expect(await w.read('other', 'releases', {})).toMatchObject({ ok: true, value: { ok: false, state: 'not-linked' } });
+        for (const gone of ['manage', 'wip', 'vip']) expect(await w.read('work', gone, {})).toMatchObject({ ok: true, value: { ok: false, state: 'error' } });
         expect(w.requests).toEqual([]);
     });
 
-    it('a non-local engine link cannot use the owner pairing (control: the local read above)', async () => {
+    it('a non-local engine link cannot use the owner pairing (control: the local reads below)', async () => {
         const w = await window(false);
-        expect(await w.read('work', 'wip', {})).toMatchObject({ ok: false, reason: expect.stringContaining('local window only') });
+        expect(await w.read('work', 'releases', {})).toMatchObject({ ok: false, reason: expect.stringContaining('local window only') });
         expect(w.requests).toEqual([]);
     });
 
     it('a host without the page service refuses explicitly', async () => {
         const w = await window(true, false);
-        expect(await w.read('work', 'wip', {})).toMatchObject({ ok: false, reason: expect.stringContaining('no Tynn pages') });
+        expect(await w.read('work', 'releases', {})).toMatchObject({ ok: false, reason: expect.stringContaining('no Tynn pages') });
         expect(w.requests).toEqual([]);
     });
 
     it('the window client returns the host page and makes a lost link an error, with no local read', async () => {
         const w = await window(true);
-        expect(await w.client.tynnPage('work', 'wip', { view: 'attention' })).toMatchObject({ ok: true, page: 'wip', view: { lens: 'attention' } });
+        expect(await w.client.tynnPage('work', 'releases', { product: 'product-1' })).toMatchObject({ ok: true, page: 'releases', view: { totalSlices: 1 } });
         w.client.disconnect();
-        expect(await w.client.tynnPage('work', 'wip', {})).toEqual({ ok: false, state: 'error', reason: NOT_CONNECTED });
-        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/wip?view=attention', method: 'GET' }]);
+        expect(await w.client.tynnPage('work', 'releases', {})).toEqual({ ok: false, state: 'error', reason: NOT_CONNECTED });
+        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/releases/overview?product=product-1', method: 'GET' }]);
     });
 });
 
 describe('Releases is read on genie-host, through the same page door', () => {
     it('a local window gets Releases for the host registry project, with only the contract\'s query', async () => {
         const w = await window(true);
-        expect(await w.read('work', 'releases', { product: 'product-1', project_id: 'other', path: 'https://elsewhere.test' })).toMatchObject({ ok: true, value: { ok: true, page: 'releases', view: { totalStories: 1, releases: [{ id: 'v1', number: '1.0.0' }] } } });
-        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/releases?product=product-1', method: 'GET' }]);
+        expect(await w.read('work', 'releases', { product: 'product-1', project_id: 'other', path: 'https://elsewhere.test' })).toMatchObject({ ok: true, value: { ok: true, page: 'releases', view: { totalSlices: 1, releases: [{ id: 'v1', number: '1.0.0', slicesAccepted: 1 }] } } });
+        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/releases/overview?product=product-1', method: 'GET' }]);
     });
 
     it('the window client returns the host\'s Releases; a non-local link and an unlinked workspace ask Tynn nothing', async () => {
         const w = await window(true);
-        expect(await w.client.tynnPage('work', 'releases', {})).toMatchObject({ ok: true, page: 'releases', view: { totalStories: 1 } });
+        expect(await w.client.tynnPage('work', 'releases', {})).toMatchObject({ ok: true, page: 'releases', view: { totalSlices: 1 } });
         expect(await w.read('other', 'releases', {})).toMatchObject({ ok: true, value: { ok: false, state: 'not-linked' } });
-        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/releases', method: 'GET' }]);
+        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/releases/overview', method: 'GET' }]);
         const remote = await window(false);
         expect(await remote.read('work', 'releases', {})).toMatchObject({ ok: false, reason: expect.stringContaining('local window only') });
         expect(remote.requests).toEqual([]);
@@ -105,10 +97,10 @@ describe('Releases is read on genie-host, through the same page door', () => {
 });
 
 describe('the Home is read on genie-host, through the same page door', () => {
-    it('a local window gets the Home for the host registry project, with only the contract\'s section, range and version', async () => {
+    it('a local window gets the Home for the host registry project, with only the contract\'s section, range and release', async () => {
         const w = await window(true);
-        expect(await w.read('work', 'home', { section: 'dashboard', range: '7', version: 'v1', project_id: 'other', path: 'https://elsewhere.test' })).toMatchObject({ ok: true, value: { ok: true, page: 'home', view: { section: 'dashboard', dashboard: { range: 7 } } } });
-        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/home?section=dashboard&range=7&version=v1', method: 'GET' }]);
+        expect(await w.read('work', 'home', { section: 'dashboard', range: '7', release: 'v1', version: 'v2', project_id: 'other', path: 'https://elsewhere.test' })).toMatchObject({ ok: true, value: { ok: true, page: 'home', view: { section: 'dashboard', dashboard: { range: 7 } } } });
+        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/home?section=dashboard&range=7&release=v1', method: 'GET' }]);
     });
 
     it('a non-local link and an unlinked workspace ask Tynn nothing (control: the local read above)', async () => {
@@ -138,24 +130,7 @@ describe('Features is read on genie-host, through the same page door', () => {
     });
 });
 
-describe('the VIP lane is read on genie-host, through the same page door', () => {
-    it('a local window gets the lane for the host registry project, whole, with no query passed on', async () => {
-        const w = await window(true);
-        expect(await w.read('work', 'vip', { view: 'x', project_id: 'other', path: 'https://elsewhere.test' })).toMatchObject({ ok: true, value: { ok: true, page: 'vip', view: { version: null, canStart: false } } });
-        expect(w.requests).toEqual([{ path: '/api/v1/projects/host-project/vip', method: 'GET' }]);
-    });
-
-    it('a non-local link and an unlinked workspace ask Tynn nothing (control: the local read above)', async () => {
-        const w = await window(true);
-        expect(await w.read('other', 'vip', {})).toMatchObject({ ok: true, value: { ok: false, state: 'not-linked' } });
-        expect(w.requests).toEqual([]);
-        const remote = await window(false);
-        expect(await remote.read('work', 'vip', {})).toMatchObject({ ok: false, reason: expect.stringContaining('local window only') });
-        expect(remote.requests).toEqual([]);
-    });
-});
-
-describe('the window delegates the WIP door', () => {
+describe('the window delegates the page door', () => {
     const main = readFileSync(new URL('../src/main/main.ts', import.meta.url), 'utf8');
     // P4 family 12 (Tynn #561): the HostApi is the one way in; the native IPC handler is gone.
     it('the HostApi uses the host-backed door, and no native IPC handler is left', () => {
