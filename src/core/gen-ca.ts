@@ -169,6 +169,7 @@ export function trustDeckItem(input: { trusted: boolean | null; sites: number; h
     return {
         id: TRUST_DECK_ID,
         source: 'genie',
+        notice: 'action',
         agentId: null,
         agentName: null,
         workspaceId: null,

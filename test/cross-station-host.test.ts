@@ -31,6 +31,8 @@ let rows: StationRow[] = ROWS;
 interface Side {
     id: string; host: CrossStationHost; inbox: InboxStore; atlas: AgentRecord; bolt: AgentRecord; extra: AgentRecord[]; online: boolean; person: Set<string>; links: number; dir: string;
     dials: number; booting: boolean; hang: boolean; shared: Map<string, string>; slugs: Map<string, string>;
+    /** Each call over this side's link takes this long first: a loaded machine, where a delivery's real file writes are slow. */
+    slowMs: number;
     /** Agents whose provider has them paused (they cannot take mail now), and hibernated workspaces. */
     paused: Set<string>; asleepWs: Set<string>;
 }
@@ -38,9 +40,12 @@ let offsetMs = 0;
 const sides: Record<'A' | 'B', Side> = {} as never;
 let mode: CrossStationMode = 'queue';
 const timers: Array<() => void> = [];
-// Real files under the inbox: a settle is time, not ticks.
+// Real files under the inbox: a settle is time, not ticks. Only for a check that nothing happens (no dial, no link).
 const settle = () => new Promise<void>((r) => setTimeout(r, 300));
-const runTimers = async () => { for (const t of timers.splice(0)) t(); await settle(); };
+/** Both hosts with no delivery pass running: what a pass does is awaited, never guessed at with a fixed wait. */
+const quiet = async () => { await Promise.all([sides.A.host.idle(), sides.B.host.idle()]); };
+// The timers due now, then every pass they started (and each pass that one asked for) to its end.
+const runTimers = async () => { for (const t of timers.splice(0)) t(); await quiet(); };
 
 async function side(id: string, other: () => Side): Promise<Side> {
     const dir = await mkdtemp(join(tmpdir(), `genie-xstation-${id.slice(-4)}-`));
@@ -50,7 +55,7 @@ async function side(id: string, other: () => Side): Promise<Side> {
     const bolt = agentRecord({ id: mintAgentId(), workspaceId: ws, provider: 'claude', name: 'bolt', accessScope: 'self' });
     const s: Side = {
         id, inbox, atlas, bolt, extra: [], online: true, person: new Set(), links: 0, dir, host: null as never,
-        dials: 0, booting: false, hang: false, shared: new Map([[ws, 'tynn:proj_p8x']]), slugs: new Map([[ws, 'p8x'], ['ws_other', 'other']]),
+        dials: 0, booting: false, hang: false, slowMs: 0, shared: new Map([[ws, 'tynn:proj_p8x']]), slugs: new Map([[ws, 'p8x'], ['ws_other', 'other']]),
         paused: new Set(), asleepWs: new Set(),
     };
     s.host = new CrossStationHost({
@@ -72,6 +77,7 @@ async function side(id: string, other: () => Side): Promise<Side> {
             return {
                 // As the wire says it (cross-station-wire.test.ts): only a DEFINITE refusal there is a StationRefused here.
                 call: async (method, arg) => {
+                    if (s.slowMs > 0) await new Promise<void>((r) => setTimeout(r, s.slowMs));
                     if (there.booting) throw new Error('laptop carries no agent mail between workstations');
                     return there.host.handle(method, arg, { station: id }).catch((e: unknown) => {
                         throw e instanceof DefiniteRefusal ? new StationRefused(e.message) : new Error(e instanceof Error ? e.message : String(e));
@@ -261,6 +267,8 @@ describe('finding 1, boot loss: only a DEFINITE answer settles a message', () =>
 
 describe('finding 2, retry storm: the backoff holds, offline stations are not dialled, reads do not each mint a grant', () => {
     it('while A backs off from B, five more sends dial nothing; the next retry takes all six in one link', async () => {
+        // On a loaded machine (the Windows unit row, twice on 2026-12-15) the six deliveries outlast any fixed wait.
+        sides.A.slowMs = 80;
         sides.B.online = false;
         await sendFromA('bolt@p8x@laptop', 'm0');
         const dialled = sides.A.dials;

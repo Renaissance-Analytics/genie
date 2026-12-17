@@ -29,9 +29,9 @@ describe('connectableWorkstations carries Tynn\'s `online`', () => {
 });
 
 const LIST = { ok: true as const, workstations: [
-    { id: 'ws_on', name: 'Aionima', active: true, connectable: true, local: true, source: 'owner', mine: true, role: 'pilot' as const, online: true },
-    { id: 'ws_off', name: 'Foundation', active: true, connectable: true, local: true, source: 'owner', mine: true, role: 'drone' as const, online: false },
-    { id: 'ws_unknown', name: 'Cloudy', active: true, connectable: true, local: false, source: 'owner', mine: true, role: 'drone' as const, online: null },
+    { id: 'ws_on', name: 'Aionima', active: true, connectable: true, local: true, source: 'owner', mine: true, online: true },
+    { id: 'ws_off', name: 'Foundation', active: true, connectable: true, local: true, source: 'owner', mine: true, online: false },
+    { id: 'ws_unknown', name: 'Cloudy', active: true, connectable: true, local: false, source: 'owner', mine: true, online: null },
 ] };
 const row = (html: string, id: string) => { const at = html.slice(html.indexOf(`data-tynn-workstation-row="${id}"`)); return at.slice(0, at.indexOf('</li>')); };
 /** The visible words of a fragment: tags (and their attributes) removed. */

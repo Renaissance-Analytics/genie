@@ -107,9 +107,9 @@ describe('service rows', () => {
 describe('site rows', () => {
     const site = (over: Partial<HostedSite>) => ({ id: 'site_web', name: 'web', host: 'web.example.gen', workspaceId: 'acme', repoPath: '/w', serve: { mode: 'proxy' }, port: null, state: 'stopped', processIds: [], problem: null, ...over }) as HostedSite;
 
-    it('running: Open and Stop are icon buttons; Restart, Edit and Remove (red, last, confirmed) are in the menu', () => {
+    it('running: Open, Open in your browser (Tynn #1103) and Stop are icon buttons; Restart, Edit and Remove (red, last, confirmed) are in the menu', () => {
         const a = siteActions(site({ state: 'running', port: 4101, processIds: ['site_web'] }), { editing: false });
-        expect(ids(a.primary)).toEqual(['open', 'stop']);
+        expect(ids(a.primary)).toEqual(['open', 'open-in-your-browser', 'stop']);
         expect(ids(a.menu)).toEqual(['restart', 'edit', 'remove']);
         const remove = a.menu[2]!;
         expect(remove.danger).toBe(true);

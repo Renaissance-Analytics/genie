@@ -1,5 +1,6 @@
 import { createPublicKey, verify } from 'node:crypto';
 import type { PreAuth } from '../core/remote-protocol.js';
+import { TYNN_ROLE_PRIMARY, primaryOrRestricted, type TynnRole } from '../core/tynn-role.js';
 
 /**
  * A TYNN CONNECT GRANT, CHECKED BY THE HOST (Tynn #838) — Genie 1's `host-core/relay-host/grant.ts`, unchanged.
@@ -30,8 +31,8 @@ export interface HostGrant {
     scopes: WorkspaceScope[];
     expiresAt: number;
     confirmationKeyThumbprint?: string;
-    /** What Tynn says THIS workstation is (`aud_role`, genie#1278); anything but exactly "pilot" reads as drone. */
-    audRole: 'pilot' | 'drone';
+    /** What Tynn says THIS workstation is (`aud_role`, genie#1278); anything but exactly the primary role reads as restricted. */
+    audRole: TynnRole;
     /** The caller's own registered machine (`src_ws`), resolved by Tynn from its device binding; null when none. */
     sourceWorkstationId: string | null;
     /** Where a `src: share` grant's share came from (`share_origin`): a redeemed share LINK, an email invite, or an
@@ -93,7 +94,7 @@ export function verifyMemberGrant(token: string, opts: { keys: readonly TynnJwk[
         ok: true,
         grant: {
             jti, sub, name: text(claims.name), source: text(claims.src), capability, scopes, expiresAt: claims.exp * 1000,
-            audRole: claims.aud_role === 'pilot' ? 'pilot' : 'drone',
+            audRole: primaryOrRestricted(claims.aud_role),
             sourceWorkstationId: text(claims.src_ws),
             shareOrigin: claims.share_origin === 'link' || claims.share_origin === 'invite' || claims.share_origin === 'member' ? claims.share_origin : null,
             ...(cnf ? { confirmationKeyThumbprint: cnf } : {}),
@@ -115,19 +116,20 @@ export function principalOf(grant: HostGrant, signedInHere: string | null): { ok
     // "owner" is a guest of the whole host, who meets the #731 Allow and has a guest's powers. Nobody signed in here:
     // nobody is the owner.
     const owner = grant.source === 'owner' && signedInHere !== null && signedInHere !== '' && grant.sub === signedInHere;
-    // A DRONE (genie#1278 W5; the owner: drones "auto-accept connections from known and paired devices"; 2026-10-28:
-    // "allow share links", then "links only") admits its owner connecting from one of the owner's own registered
-    // machines, and a guest whose access came from a redeemed share LINK (`src = share` with `share_origin = link`),
-    // scoped by that grant below exactly as on a pilot and never the owner. A member share, an email-invite share, a
-    // share grant that does not say its origin (an older Tynn, or a share written before origins were kept), every
-    // other guest, and an owner from an unbound device are refused. All of it from the Tynn-signed grant.
+    // A WORKSTATION IN TYNN'S RESTRICTED ROLE (genie#1278 W5; the owner: such a host "auto-accept[s] connections from
+    // known and paired devices"; 2026-10-28: "allow share links", then "links only") admits its owner connecting from
+    // one of the owner's own registered machines, and a guest whose access came from a redeemed share LINK (`src = share`
+    // with `share_origin = link`), scoped by that grant below exactly as in the primary role and never the owner. A member
+    // share, an email-invite share, a share grant that does not say its origin (an older Tynn, or a share written before
+    // origins were kept), every other guest, and an owner from an unbound device are refused. All of it from the
+    // Tynn-signed grant. Unchanged by Tynn #893, which renamed it (test/admission-unchanged-893.test.ts).
     const ownersOwnMachine = owner && grant.sourceWorkstationId !== null;
     const shareLink = grant.source === 'share' && grant.shareOrigin === 'link';
-    if (grant.audRole !== 'pilot' && !ownersOwnMachine && !shareLink) {
+    if (grant.audRole !== TYNN_ROLE_PRIMARY && !ownersOwnMachine && !shareLink) {
         if (grant.source === 'share') {
-            return { ok: false, reason: `this workstation is a drone: it admits a guest only through a share link, and this access came from ${grant.shareOrigin === 'member' ? 'a member share' : grant.shareOrigin === 'invite' ? 'an email invite' : 'a share Tynn did not identify as a link'}` };
+            return { ok: false, reason: `this workstation admits a guest only through a share link, and this access came from ${grant.shareOrigin === 'member' ? 'a member share' : grant.shareOrigin === 'invite' ? 'an email invite' : 'a share Tynn did not identify as a link'}` };
         }
-        return { ok: false, reason: 'this workstation is a drone: it accepts only its owner, from the owner’s own paired machines, and share links' };
+        return { ok: false, reason: 'this workstation accepts only its owner, from the owner’s own paired machines, and share links' };
     }
     // The owner's own machine says which one it is (P9): Tynn's `src_ws`, what a host takes agent mail from.
     if (owner) return { ok: true, principal: { label, isOwner: true, workspaceId: null, readonly, ...(grant.sourceWorkstationId ? { station: grant.sourceWorkstationId } : {}) } };

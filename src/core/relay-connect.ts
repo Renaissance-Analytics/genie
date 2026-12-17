@@ -1,4 +1,4 @@
-import { skewSentence } from './drone-version.js';
+import { skewSentence } from './host-version.js';
 
 /**
  * CONNECTING TO A TYNN WORKSTATION, STEP BY STEP (the owner, 2026-10-28, on beta.50's window: "So is the actually
@@ -19,11 +19,11 @@ export type RelayConnect =
     /** `asking` (Tynn #731): at `host`, the machine's person is being asked to let this guest in. */
     | { readonly kind: 'working'; readonly step: RelayStep; readonly asking?: true }
     /**
-     * `skew` (Tynn #651): the drone runs a Genie older than this Pilot needs: its build (`null`: it did not say) and this
-     * Pilot's, to update it to. Said in place of the reason, which is the drone's protocol words.
+     * `skew` (Tynn #651): the host runs a Genie older than this client needs: its build (`null`: it did not say) and this
+     * client's, to update it to. Said in place of the reason, which is the host's protocol words.
      */
-    | { readonly kind: 'failed'; readonly step: RelayStep; readonly reason: string; readonly offline?: boolean; readonly skew?: { readonly drone: string | null; readonly pilot: string | null } }
-    /** The drone went away after it was up (an upgrade's restart, a quit): the window dials again by itself (Tynn #651). */
+    | { readonly kind: 'failed'; readonly step: RelayStep; readonly reason: string; readonly offline?: boolean; readonly skew?: { readonly host: string | null; readonly client: string | null } }
+    /** The host went away after it was up (an upgrade's restart, a quit): the window dials again by itself (Tynn #651). */
     | { readonly kind: 'reconnecting' };
 export interface RelayConnectView {
     readonly title: string;

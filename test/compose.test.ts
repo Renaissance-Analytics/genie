@@ -153,7 +153,7 @@ describe('the front door for EXTERNAL browsers — Genie’s own Caddy on 443', 
         expect(caddyProcs()).toHaveLength(1);
         await new Promise((r) => setTimeout(r, 15));
         expect(services.externalFrontDoor).toEqual({
-            running: true, caddyfile, hostsPath: hostsFilePath(process.platform), hosts: { changed: true, elevated: false },
+            running: true, caddyfile, hostsPath: hostsFilePath(process.platform), hosts: { changed: true, elevated: false }, resolves: ['docs.gen'],
             authority: { source: 'created', thumbprint: expect.stringMatching(/^[0-9A-F]{40}$/) }, trusted: false, trustError: null, certificateError: null,
         });
         expect(hostsContent).toContain('# >>> genie .gen sites');

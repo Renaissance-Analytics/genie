@@ -78,7 +78,7 @@ describe('an uncaught exception and an unhandled rejection are recorded, logged,
         expect(lines).toEqual(['[genie] unhandled promise rejection in the main process, recorded on the Deck; Genie keeps running: connect ECONNREFUSED genie.example:443']);
     });
 
-    it('both kinds side by side are two items, counted on the Deck’s badge, and Dismiss resolves to Genie’s own command', () => {
+    it('both kinds side by side are two items — INFO, so not counted on the Needs-you badge (Tynn #1068) — and Dismiss resolves to Genie’s own command', () => {
         const { proc, book } = installed();
         proc.emit('uncaughtException', thrown('write EPIPE'));
         proc.emit('unhandledRejection', thrown('write EPIPE'));
@@ -86,7 +86,9 @@ describe('an uncaught exception and an unhandled rejection are recorded, logged,
         expect(items.map((i) => i.id)).toHaveLength(2);
         expect(new Set(items.map((i) => i.id)).size).toBe(2);
         expect(deckBand(items)).toHaveLength(2);
-        expect(needsYouCount(items)).toBe(2);
+        // Genie kept running and its log has the rest: a notice that tells, a toast that times out, never a number (Tynn #1068).
+        expect(items.map((i) => i.notice)).toEqual(['info', 'info']);
+        expect(needsYouCount(items)).toBe(0);
         expect(resolveDeckAnswer(items[0]!, 'dismiss')).toEqual({ kind: 'dismiss-main-error', id: items[0]!.id });
         expect(deckAnswerRoute(items[0]!, 'dismiss')).toEqual({ kind: 'feature' });
         expect(resolveDeckAnswer(items[0]!, 'retry')).toEqual({ kind: 'refused', reason: 'retry is not one of this item’s options' });
@@ -141,7 +143,9 @@ describe('the list is BOUNDED, and what the bound replaced is said', () => {
         const items = book.deckItems();
         expect(items).toHaveLength(4);
         expect(items[3]).toMatchObject({ id: MAIN_ERROR_OVERFLOW_ID, source: 'genie', title: '2 more errors were recorded in the main process and replaced here to keep this list to 3; each is in Genie’s log.' });
-        expect(needsYouCount(items)).toBe(4);
+        // All four only tell (Tynn #1068): none is counted as waiting on the person.
+        expect(items.map((i) => i.notice)).toEqual(['info', 'info', 'info', 'info']);
+        expect(needsYouCount(items)).toBe(0);
     });
 
     it('a thousand distinct errors still leave twenty items and one overflow item (the default bound)', () => {

@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { chmod, lstat, readFile, rm } from 'node:fs/promises';
 import { TYNN_META_PATH, tynnApiRefusal, tynnMetaVerdict, TynnVersionMismatch, withTynnVersion, type TynnMismatch, type TynnMismatchKind } from '../core/tynn-api-version.js';
 import { signInCodeFrom, tynnSignInUrl } from '../core/tynn-sign-in.js';
+import { TynnTooOldError, tynnTooOld, type TynnTooOld, type TynnTooOldLatch } from '../core/tynn-too-old.js';
+import { HOST_TYNN_TOO_OLD } from './tynn-too-old-latch.js';
 import type { KeychainRead, KeychainResult, SecretName } from './keychain.js';
 import type { MigrationSource, OldRead } from './keychain-migration.js';
 import { PRIVATE_CREDENTIAL_STORE, restrictPrivateFile, type PrivateCredentialStore } from './private-credentials.js';
@@ -49,6 +51,8 @@ export interface TynnAccountPorts {
     readonly now?: () => number;
     /** The Genie this is, as built (genie-build-version.ts): held to Tynn's `min_genie` (PM GC-1). Absent: the date alone decides. */
     readonly genieVersion?: string;
+    /** Genie too old for Tynn (Tynn #1106): this host's one latch, which the relay's own Tynn calls write too. */
+    readonly tooOld?: TynnTooOldLatch;
 }
 
 /** How long a verdict of /api/meta stands before a refused call asks again (a Tynn may be upgraded under Genie). */
@@ -68,6 +72,11 @@ const ME_RECHECK_PER_PATH_MS = 10 * 60 * 1000;
  * Waking the computer and an agent asking IssueWatch ask again too (`recheck`).
  */
 export const TYNN_RETRY_MS: readonly number[] = [30_000, 120_000, 600_000, 1_800_000];
+/**
+ * While Genie is too old for Tynn (Tynn #1106), how often it asks /me again by itself: a FIXED slow interval, never a
+ * backoff, so a Tynn rolled back (or one that never switched) is found without a restart. The first 200 ends the state.
+ */
+export const TYNN_TOO_OLD_RECHECK_MS = 10 * 60 * 1000;
 /** One deadline includes response headers and body; a stalled service must not block account or agent startup. */
 export const TYNN_REQUEST_TIMEOUT_MS = 30_000;
 
@@ -76,7 +85,8 @@ export interface TynnUser {
     readonly email: string;
 }
 
-export type TynnStatus = { readonly signedIn: false } | { readonly signedIn: true; readonly host: string; readonly user: TynnUser };
+/** Signed out, or signed in; `tooOld` while Tynn refuses this Genie (426, Tynn #1106): the sign-in is kept, nothing is asked. */
+export type TynnStatus = { readonly signedIn: false; readonly tooOld?: TynnTooOld } | { readonly signedIn: true; readonly host: string; readonly user: TynnUser };
 export type SignInResult = { readonly ok: true; readonly user: TynnUser } | { readonly ok: false; readonly reason: string };
 export type SignOutResult = { readonly ok: true; readonly revoked: true } | { readonly ok: true; readonly revoked: false; readonly reason: string };
 export type TynnResponse = { ok: boolean; status: number; json(): Promise<unknown> };
@@ -199,7 +209,39 @@ export class TynnAccount implements TynnAccountPort {
     /** Path -> when a 404 there was last followed by a /me that confirmed this credential (ME_RECHECK_PER_PATH_MS). */
     readonly #confirmedAfter404 = new Map<string, number>();
 
-    private constructor(ports: TynnAccountPorts) { this.#ports = ports; }
+    private constructor(ports: TynnAccountPorts) {
+        this.#ports = ports;
+        // One state for the host (Tynn #1106): a 426 the relay heard reaches every window through this account.
+        this.#tooOldLatch.onChange(() => {
+            if (this.#tooOldLatch.current()) { this.#retry?.cancel(); this.#retry = null; this.#askAgainLater(); }
+            else { this.#tooOldTimer?.(); this.#tooOldTimer = null; }
+            for (const l of this.#listeners) l();
+        });
+    }
+
+    #tooOldTimer: (() => void) | null = null;
+    /** Too old: ask /me again in TYNN_TOO_OLD_RECHECK_MS, and again after that while it still is. One timer, fixed. */
+    #askAgainLater(): void {
+        if (this.#tooOldTimer || !this.#ports.schedule || !this.#credential || !this.#tooOldLatch.current()) return;
+        this.#tooOldTimer = this.#ports.schedule(TYNN_TOO_OLD_RECHECK_MS, () => {
+            this.#tooOldTimer = null;
+            void this.#whoami().catch(() => {}).finally(() => { if (this.#tooOldLatch.current()) this.#askAgainLater(); });
+        });
+    }
+
+    get #tooOldLatch(): TynnTooOldLatch { return this.#ports.tooOld ?? HOST_TYNN_TOO_OLD; }
+
+    /**
+     * TYNN SAID 426 (Tynn #1106): this Genie is too old for it. One state, never "unreachable", never asked again on a
+     * backoff: nothing this Genie sends will be served until it is updated.
+     */
+    async #noteTooOld(res: TynnResponse): Promise<TynnTooOld | null> {
+        if (res.status !== 426) return null;
+        const tooOld = tynnTooOld(426, await res.json().catch(() => null));
+        if (!tooOld) return null;
+        this.#tooOldLatch.note(tooOld);
+        return this.#tooOldLatch.current() ?? tooOld;
+    }
 
     /** Genie's private store, unless the ports name another. */
     get #store(): PrivateCredentialStore { return this.#ports.credentials ?? PRIVATE_CREDENTIAL_STORE; }
@@ -210,7 +252,7 @@ export class TynnAccount implements TynnAccountPort {
         await ports.cookies.clear(account.host());
         await account.#restore();
         if (account.#credential) {
-            try { await account.#whoami(); } catch { account.#retryAfter(0); }
+            try { await account.#whoami(); } catch { account.#afterFailedCheck(); }
         }
         return account;
     }
@@ -261,6 +303,12 @@ export class TynnAccount implements TynnAccountPort {
         return work;
     }
 
+    /** A check that failed: the backoff, unless Genie is too old, when the fixed timer asks again (Tynn #1106). */
+    #afterFailedCheck(): void {
+        if (this.#tooOldLatch.current()) this.#askAgainLater();
+        else this.#retryAfter(0);
+    }
+
     #retryAfter(step: number): void {
         this.#retry?.cancel(); this.#retry = null;
         const ms = TYNN_RETRY_MS[step];
@@ -273,7 +321,11 @@ export class TynnAccount implements TynnAccountPort {
     }
 
     host(): string { return trimHost(this.#ports.host()); }
-    status(): TynnStatus { return this.#me && this.#meHost === this.host() ? { signedIn: true, host: this.#meHost, user: this.#me.user } : { signedIn: false }; }
+    status(): TynnStatus {
+        const tooOld = this.#tooOldLatch.current();
+        if (tooOld) return { signedIn: false, tooOld };
+        return this.#me && this.#meHost === this.host() ? { signedIn: true, host: this.#meHost, user: this.#me.user } : { signedIn: false };
+    }
     userId(): string | null { return this.status().signedIn ? this.#me!.id : null; }
     /** The held pairing credential's public id (`gpk_<id>.…`, never the secret): it changes when the person pairs again. */
     credentialId(): string | null {
@@ -321,11 +373,16 @@ export class TynnAccount implements TynnAccountPort {
         if (this.#credential !== credential) return;
         if (res.status === 401 || res.status === 419) { await this.#forget(credential); return; }
         if (res.status === 404) { this.#unconfirmed(); throw new Error(UNREACHABLE); }
+        // Too old: the state, and NO throw, so nothing schedules a retry (Tynn #1106).
+        if (await this.#noteTooOld(res)) { this.#retry?.cancel(); this.#retry = null; this.#askAgainLater(); return; }
+        // A 400 version is the dated contract's refusal (PM GC-1); a 426 is the too-old latch above (Tynn #1106).
         if (await this.#versionRefused(res)) return;
         if (!res.ok) throw new Error(UNREACHABLE);
         const me = parseMe(await res.json());
         if (this.#credential !== credential) return;
         if (!me || me.id !== credential.userId) { await this.#forget(credential); return; }
+        // Tynn serves this Genie again (it was updated, or Tynn rolled back).
+        this.#tooOldLatch.clear();
         this.#set(me, credential.host);
         await this.#checkMeta(signal);
     }
@@ -345,9 +402,12 @@ export class TynnAccount implements TynnAccountPort {
         this.#noteMismatch(tynnMetaVerdict(res.status, body, this.#metaAt, this.#ports.genieVersion ?? null));
     }
 
-    /** A 426 update_genie or a 400 version is the account's verdict, not one call's: it stands until /api/meta says otherwise. */
+    /**
+     * A 400 version is the account's verdict, not one call's: it stands until /api/meta says otherwise. A 426 update_genie
+     * is not read here: it is the host's too-old latch (#noteTooOld, Tynn #1106), which every caller checks first.
+     */
     async #versionRefused(res: TynnResponse): Promise<boolean> {
-        if (res.status !== 426 && res.status !== 400) return false;
+        if (res.status !== 400) return false;
         const refused = tynnApiRefusal(res.status, await res.json().catch(() => null));
         if (!refused || refused.kind === 'removed') return false;
         this.#noteMismatch({ kind: refused.kind, reason: refused.reason });
@@ -369,7 +429,7 @@ export class TynnAccount implements TynnAccountPort {
         return this.#serial(async () => {
             if (this.#credential) return;
             await this.#restore();
-            if (this.#credential) { try { await this.#whoami(); } catch { this.#retryAfter(0); } }
+            if (this.#credential) { try { await this.#whoami(); } catch { this.#afterFailedCheck(); } }
         });
     }
 
@@ -383,7 +443,7 @@ export class TynnAccount implements TynnAccountPort {
 
     async recheck(): Promise<TynnStatus> {
         this.#retry?.cancel(); this.#retry = null;
-        try { await this.#whoami(); } catch { this.#retryAfter(0); }
+        try { await this.#whoami(); } catch { this.#afterFailedCheck(); }
         return this.status();
     }
 
@@ -410,7 +470,9 @@ export class TynnAccount implements TynnAccountPort {
             await this.#ports.cookies.clear(host);
             await this.#ports.cookies.set(host, 'genie_token', code);
             const res = await this.#fetch('/api/v1/me', { method: 'GET' }, null, host);
-            const versionRefusal = res.status === 426 || res.status === 400 ? tynnApiRefusal(res.status, await res.json().catch(() => null)) : null;
+            const tooOld = await this.#noteTooOld(res);
+            if (tooOld) return { ok: false, reason: tooOld.reason };
+            const versionRefusal = res.status === 400 ? tynnApiRefusal(res.status, await res.json().catch(() => null)) : null;
             if (versionRefusal && versionRefusal.kind !== 'removed') { this.#noteMismatch({ kind: versionRefusal.kind, reason: versionRefusal.reason }); return { ok: false, reason: versionRefusal.reason }; }
             if (!res.ok) return { ok: false, reason: 'Tynn did not accept that code. Codes work once and expire 5 minutes after the Tynn page opens — open Tynn again for a fresh one.' };
             const body = await res.json() as Record<string, unknown> | null;
@@ -452,12 +514,17 @@ export class TynnAccount implements TynnAccountPort {
     async request(path: string, init: { method: Method; body?: unknown; signal?: AbortSignal }): Promise<TynnResponse> {
         const credential = this.#credential;
         if (!credential || credential.host !== this.host()) throw new Error('Sign in to Tynn first');
+        // Too old: refused here, with no call made, until Tynn answers /me again (Tynn #1106).
+        const latched = this.#tooOldLatch.current();
+        if (latched) throw new TynnTooOldError(latched);
         if (this.#mismatch !== null) {
             // Asked again at most every META_RECHECK_MS: Tynn may have been upgraded (or Genie updated) since.
             if ((this.#ports.now ?? Date.now)() - this.#metaAt >= META_RECHECK_MS) await this.#checkMeta(init.signal);
             if (this.#mismatch !== null) throw new TynnVersionMismatch(this.#mismatch.kind, this.#mismatch.reason);
         }
         const res = await this.#fetch(path, init, credential);
+        const tooOld = await this.#noteTooOld(res);
+        if (tooOld) throw new TynnTooOldError(tooOld);
         if (this.#credential === credential && await this.#versionRefused(res)) return res;
         if (this.#credential === credential) {
             if (res.status === 401 || res.status === 419) await this.#forget(credential);

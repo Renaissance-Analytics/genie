@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('genieBrowser', {
     // The sites row's "»" (Tynn #900): main pops a native menu over the page and answers the host picked, or null.
     sitesMenu: (hosts: readonly string[], at: { x: number; y: number }) => ipcRenderer.invoke('browser-window:sites-menu', hosts, at),
     popBack: () => ipcRenderer.invoke('browser-window:pop-back'),
+    // Tynn #1103: the site in the person's normal browser, after genie-host's setup when one is due.
+    openInYourBrowser: (host: string) => ipcRenderer.invoke('browser-window:open-in-your-browser', host),
     restart: () => ipcRenderer.invoke('browser-window:restart'),
     setBounds: (bounds: { x: number; y: number; width: number; height: number }) => ipcRenderer.invoke('browser-window:bounds', bounds),
     // The native buttons sit over the title row on Windows and Linux; macOS draws its own traffic lights.

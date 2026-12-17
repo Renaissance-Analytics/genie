@@ -19,7 +19,7 @@ import type { SettingDef } from './settings.js';
  * noise nobody agreed to.
  */
 export type AlertKind =
-    | 'question' | 'approval' | 'broken' | 'limited'
+    | 'question' | 'approval' | 'broken' | 'limited' | 'genieneeds'
     | 'started' | 'replied' | 'finished' | 'thumbsup' | 'stopped' | 'resumed'
     | 'edits' | 'runs' | 'reads' | 'fetches' | 'plans'
     | 'mail' | 'agentmail'
@@ -47,6 +47,8 @@ export interface AlertDef {
     /** What the Default chime plays for it (Genie 1's): someone needs you NOW, or something you waited on ended. */
     readonly motif: ChimeMotif;
     readonly verb: string;
+    /** It waits on the person though it is not in the needs-you group (a new security alert): see alertWaitsOnYou. */
+    readonly waitsOnYou?: true;
 }
 
 /**
@@ -127,6 +129,9 @@ export const ALERT_KINDS: readonly AlertDef[] = [
     { kind: 'approval', group: 'needs-you', label: 'An agent waits for an approval', sound: '3tootpipe', motif: 'attention', verb: 'Waits for approval' },
     { kind: 'broken', group: 'needs-you', label: 'An agent broke', sound: 'dingdongdoink', motif: 'attention', verb: 'Broken' },
     { kind: 'limited', group: 'needs-you', label: 'Agents hit a rate limit', sound: 'off', motif: 'attention', verb: 'Paused by a rate limit' },
+    // Tynn #1068: a notice of Genie's own that waits on the person (a permission, a setup step, a failure to fix) comes to
+    // him — the owner, 2026-12-16: "Anything I need to act on should never be buried in a notice I have to hunt for".
+    { kind: 'genieneeds', group: 'needs-you', label: 'Genie needs you to act', sound: '3tootpipe', motif: 'attention', verb: 'Needs you' },
     { kind: 'started', group: 'turn', label: 'An agent starts', sound: 'off', motif: 'done', verb: 'Started' },
     { kind: 'replied', group: 'turn', label: 'An agent finishes a reply', sound: 'off', motif: 'done', verb: 'Replied' },
     { kind: 'finished', group: 'turn', label: 'An agent finishes (imDone)', sound: 'triumphant', motif: 'done', verb: 'Finished' },
@@ -149,7 +154,7 @@ export const ALERT_KINDS: readonly AlertDef[] = [
     // What IssueWatch hears from GitHub (Tynn #806, core/issue-watch.ts issueWatchSoundKinds): what needs you knocks.
     { kind: 'ghissue', group: 'github', label: 'A new GitHub issue', sound: 'off', motif: 'done', verb: 'New issue' },
     { kind: 'ghpr', group: 'github', label: 'A new pull request', sound: 'off', motif: 'done', verb: 'New PR' },
-    { kind: 'ghsecurity', group: 'github', label: 'A new security alert', sound: 'off', motif: 'attention', verb: 'Security alert' },
+    { kind: 'ghsecurity', group: 'github', label: 'A new security alert', sound: 'off', motif: 'attention', verb: 'Security alert', waitsOnYou: true },
     { kind: 'ghci', group: 'github', label: 'A CI run fails', sound: 'off', motif: 'attention', verb: 'CI failed' },
 ];
 
@@ -245,6 +250,16 @@ export function previewSound(kind: AlertKind, choice: boolean | string | undefin
     return file !== null ? { kind: 'wav', file } : ownSound(def);
 }
 
+/**
+ * WHAT WAITS ON THE PERSON IS NEVER HIDDEN BY ITS SOUND (Tynn #1118; the owner: "anything I need to act on should never be
+ * buried"): an agent asking, an approval, a broken agent, a rate-limit pause, Genie needing him (the needs-you group), and a
+ * new security alert. Its chip and its toast are kept whatever its sound row says; the sound decides only whether it plays.
+ */
+export function alertWaitsOnYou(kind: AlertKind): boolean {
+    const def = ALERT_KINDS.find((k) => k.kind === kind);
+    return def !== undefined && (def.group === 'needs-you' || def.waitsOnYou === true);
+}
+
 /** What to play for an alert, or `null`: the master switch off, or this alert set to None. */
 export function alertSound(kind: AlertKind, settings: Readonly<Record<string, boolean | string | undefined>>): AlertSound | null {
     if (settings.notification_sounds === false) return null;
@@ -265,6 +280,9 @@ export function toastFor(alert: { kind: AlertKind; workspace: string; agent: str
  * WHERE AN ALERT SHOWS (genie#1211): Genie in front → its own toast, bottom-left, clear of the chat; Genie behind
  * another app → the OS notification, the only way to reach the person then (Windows places those; Genie cannot move them).
  */
-export function alertDelivery(genieFocused: boolean): 'in-app' | 'os' {
-    return genieFocused ? 'in-app' : 'os';
+export function alertDelivery(genieFocused: boolean, options: { osOnly?: boolean } = {}): 'in-app' | 'os' | 'none' {
+    // `osOnly` (Tynn #1068): the alert's subject already has its own toast in the window (a notice of Genie's own), so in
+    // front nothing more is drawn; behind another app the OS notification is still the only way to reach the person.
+    if (genieFocused) return options.osOnly === true ? 'none' : 'in-app';
+    return 'os';
 }

@@ -69,6 +69,8 @@ export interface HostMcpPorts {
      * this host runs none, and the tools say so.
      */
     readonly issueWatch?: import('./issue-watch-tools.js').HostIssueWatchTools;
+    /** The security alerts this host raised (Tynn #1118): an agent's checkIssues `handled` word goes on its notice. */
+    readonly securityNotices?: import('./mcp-tools.js').GenieToolsDeps['securityNotices'];
     /** Mail between the owner's workstations (P9, main/cross-station-host.ts): `agentinbox` list and send. */
     readonly crossStation?: import('./mcp-tools.js').GenieToolsDeps['crossStation'];
     /** A flow calling Genie's tools as a step is a caller too (genie#1204): its own key, its workspace. */
@@ -173,6 +175,7 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
             readPlan: (agentId) => ports.records().find((r) => r.id === agentId)?.plan ?? null,
             // checkIssues and imDone's count line read this host's own IssueWatch (Tynn #934 task #1474).
             ...(ports.issueWatch ? { issueWatch: ports.issueWatch } : {}),
+            ...(ports.securityNotices ? { securityNotices: ports.securityNotices } : {}),
             ...(ports.crossStation ? { crossStation: ports.crossStation } : {}),
             // THE WINDOW'S: these tools are forwarded whole (mcp-host-tools.ts); here they only give the tools their shape.
             openFile: unavailable('openFileForUser'),

@@ -170,6 +170,7 @@ export class StalledTurnBook {
         return [...this.#items.values()].map((s) => ({
             id: `${STALLED_DECK_PREFIX}${s.agentId}`,
             source: 'genie',
+            notice: 'action',
             agentId: s.agentId,
             agentName: s.agentName,
             workspaceId: s.workspaceId,

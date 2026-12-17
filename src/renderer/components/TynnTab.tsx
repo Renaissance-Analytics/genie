@@ -1,5 +1,5 @@
 import { Icon, Sidebar } from '@particle-academy/react-fancy';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { type BoardOp, type LiveState } from '../../core/tynn-board.js';
 import { PageFollower, readTynnSection, writeTynnSection, TYNN_FIRST_SECTION, TYNN_SECTIONS, type HomeView, type ReleasesView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState, type TynnSectionId, type TynnTabHost } from '../../core/tynn-pages.js';
 import { TynnBoardTab } from './TynnBoardPanel.js';
@@ -8,6 +8,7 @@ import { TynnHomePanel } from './TynnHomePanel.js';
 import type { FeaturesView } from '../../core/tynn-features.js';
 import { TynnReleasesPanel } from './TynnReleasesPanel.js';
 import { TynnIssuesTab } from './TynnIssuesPanel.js';
+import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 import type { TynnIssuesHost } from '../../core/tynn-issues.js';
 import type { TynnUpdateControls } from '../../core/tynn-update-notice.js';
 import { guardMismatch, TynnMismatchNotice, type TynnMismatchShown } from './TynnMismatchNotice.js';
@@ -186,11 +187,22 @@ export function TynnTab({ workspaceId, host: rawHost, issues: rawIssues, initial
     // board in a window with no page door.
     const [section, setSection] = useState<TynnSectionId>(() => initialSection ?? readTynnSection(deviceStore(), workspaceId, offered) ?? (host.page ? TYNN_FIRST_SECTION : 'board'));
     const choose = (id: TynnSectionId) => { setSection(id); writeTynnSection(deviceStore(), workspaceId, id); };
+    // Genie too old for Tynn (Tynn #1106): one notice in place of every page, and no page asks Tynn for anything.
+    // Genie's own update controls: the ones this tab was handed (PM GC-1), else the ones Shell provides (Tynn #1106).
+    const { tooOld, updates: shellUpdates } = useContext(TynnTooOldContext);
+    const updateControls = updates ?? shellUpdates ?? undefined;
+    if (tooOld) {
+        return (
+            <div data-tynn-tab="" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
+                <TynnTooOldNotice tooOld={tooOld} updates={updateControls ?? null} />
+            </div>
+        );
+    }
     return (
         <div data-tynn-tab="" className="flex min-h-0 min-w-0 flex-1 flex-col">
             {offered.length > 1 ? <TynnSectionNav current={section} onSection={choose} offered={offered} /> : null}
             <div className="flex min-h-0 min-w-0 flex-1 overflow-auto">
-                {mismatch ? <TynnMismatchNotice shown={mismatch} updates={updates} onRecheck={() => { setMismatch(null); setAttempt((n) => n + 1); }} />
+                {mismatch ? <TynnMismatchNotice shown={mismatch} updates={updateControls} onRecheck={() => { setMismatch(null); setAttempt((n) => n + 1); }} />
                     : <TynnSectionPage key={`${section} ${attempt}`} section={section} workspaceId={workspaceId} host={host} issues={issues} />}
             </div>
         </div>

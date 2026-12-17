@@ -10,7 +10,7 @@ import { createHmac } from 'node:crypto';
  *
  * Tynn never sees the id: it is sent as HMAC-SHA256 under Genie's own salt (`machine_key`), and Tynn stores only an HMAC
  * of THAT under the owner's id. Same machine → same key → Tynn re-attaches the same record instead of a duplicate.
- * A cloned VM or disk image shares its machine id, so Tynn sees ONE machine; that clone never gets more than a drone
+ * A cloned VM or disk image shares its machine id, so Tynn sees ONE machine; that clone never gets more than a host
  * without the original's enrolled key (Tynn's re-attach rule). Give a clone its own id to make it its own machine.
  */
 

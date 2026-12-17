@@ -1,4 +1,5 @@
 import type { ActivityFeed } from '../core/activity-feed.js';
+import type { VisualContentField } from '../core/question-visual-parts.js';
 import type { NativeTerminalPort } from './local-terminal-native.js';
 import { startWhyOf, type StartWhy } from '../core/start-why.js';
 import { isLocalTerminalMethod, decodeTerminalNativeArguments } from '../core/local-terminals.js';
@@ -22,11 +23,11 @@ import type { StartForWork as StartForWorkAnswer } from './start-on-demand.js';
 import { attachmentKind, type Attachment } from '../core/prompt-content.js';
 import type { BytesResult, FileOpResult, OpenResult } from './files-host.js';
 import type { TreeNode } from '../core/files-panel.js';
-import { droneRefusal, type WorkstationRole } from '../core/workstation-role.js';
+import type { TynnRole } from '../core/tynn-role.js';
 import { decideConnectLink } from '../core/connect-link.js';
 import type { AppSourceKind } from '../core/app-inbox.js';
 import type { AppInboxCardState } from '../renderer/components/AppInboxCard.js';
-import type { RoleChange, TynnWorkstationList, TynnNetworkBridge } from '../renderer/relay-transport.js';
+import type { TynnWorkstationList, TynnNetworkBridge } from '../renderer/relay-transport.js';
 import { isLocalFilesMethod } from '../core/local-files.js';
 import { invokeLocalFiles, type LocalFilesDeps } from './local-files-api.js';
 import type { FilesWatchPort } from './local-files-watches.js';
@@ -65,12 +66,10 @@ export interface LocalOwnerDeps {
     tynnNetwork: {
         hasAccount(): boolean;
         signedIn(): boolean;
-        role(): WorkstationRole | null;
+        role(): TynnRole | null;
         workstations(): Promise<TynnWorkstationList>;
         /** The Tynn this host is signed in to (Tynn #896, 2b-4); absent or null = none known. */
         host?(): string | null;
-        setRole(workstationId: string, role: WorkstationRole, code: string): Promise<RoleChange>;
-        rereadRole(): void;
         shares: NonNullable<TynnNetworkBridge['shares']>;
     };
 }
@@ -308,6 +307,8 @@ export interface HostApiDeps {
         setDrivePages(agentId: string, on: boolean): Promise<unknown>;
         /** One MCP server on or off for this agent (Tynn #628); checked by the operation itself, which refuses in words. */
         setMcpServer(agentId: string, name: unknown, on: unknown): Promise<unknown>;
+        /** One skill on or off for this agent (Tynn #1114); checked by the operation itself, which refuses in words. */
+        setSkill(agentId: string, name: unknown, on: unknown): Promise<unknown>;
         setIssueWatch(agentId: string, setting: unknown): Promise<unknown>;
         setPermissions(agentId: string, permissions: AgentPermissions): Promise<unknown>;
         setModel(agentId: string, model: string | null): Promise<unknown>;
@@ -439,16 +440,6 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 const host = network.hasAccount() && network.signedIn() ? network.host?.() ?? null : null;
                 return decideConnectLink(str(args[0]), host, network.role());
             }
-            case 'tynnNetwork.setRole': {
-                const network = owner().tynnNetwork, [workstationId, role, code] = args;
-                const refused = droneRefusal(network.role());
-                if (refused) return { ok: false, reason: refused };
-                if (typeof workstationId !== 'string' || (role !== 'pilot' && role !== 'drone') || typeof code !== 'string') return { ok: false, reason: 'not a role change' };
-                if (!network.signedIn()) return { ok: false, reason: 'Sign in to Tynn to change a workstation’s role' };
-                const result = await network.setRole(workstationId, role, code);
-                if (result.ok) network.rereadRole();
-                return result;
-            }
             case 'tynnNetwork.shares.list': return owner().tynnNetwork.shares.list(typeof args[0] === 'string' ? args[0] : null);
             case 'tynnNetwork.shares.mint': {
                 const input = (args[0] ?? {}) as { workspaceId?: unknown; capability?: unknown; expiresInDays?: unknown };
@@ -528,7 +519,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'resolvePrompt': {
                 const r = agent(args[0]);
                 const action = args[2];
-                // Withdraw / Edit a queued message (Tynn #843) cross from a Pilot window exactly as Send / Discard do.
+                // Withdraw / Edit a queued message (Tynn #843) cross from a client window exactly as Send / Discard do.
                 if (!r || typeof args[1] !== 'string' || !isPromptAction(action)) return { ok: false, reason: 'Invalid draft action.' };
                 return deps.host.resolvePrompt?.(r.id, args[1], action) ?? { ok: false, reason: 'This host does not support queued drafts.' };
             }
@@ -579,6 +570,9 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'agents.setMcpServer':
                 if (typeof args[0] !== 'string') return { ok: false, reason: 'Name the MCP server, and say on or off.' };
                 return deps.agentOps.setMcpServer(args[0], args[1], args[2]);
+            case 'agents.setSkill':
+                if (typeof args[0] !== 'string') return { ok: false, reason: 'Name the skill, and say on or off.' };
+                return deps.agentOps.setSkill(args[0], args[1], args[2]);
             case 'agents.setIssueWatch':
                 if (typeof args[0] !== 'string') return { ok: false, reason: 'unknown agent' };
                 return deps.agentOps.setIssueWatch(args[0], args[1]);
@@ -794,6 +788,11 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 if (!deps.questions) return { ok: false, reason: 'this host cannot read a question’s visuals' };
                 if (typeof args[0] !== 'string') return { ok: false, reason: 'Genie does not know this question' };
                 return deps.questions.visuals(args[0], context);
+            // One slice of one visual, for a window on another machine that could not take the visuals whole (Tynn #796).
+            case 'questions.visualPart':
+                if (!deps.questions) return { ok: false, reason: 'this host cannot read a question’s visuals' };
+                if (typeof args[0] !== 'string' || typeof args[1] !== 'string' || typeof args[2] !== 'string' || typeof args[3] !== 'number' || !Number.isFinite(args[3])) return { ok: false, reason: 'no such part of a visual' };
+                return deps.questions.visualPart(args[0], args[1], args[2] as VisualContentField, args[3], context);
             // A remote window's transport to another machine (Tynn #941, 2f-2): owned by the CALLING connection, which only
             // this machine's own windows are (`local`, RemoteHost's).
             case 'deviceLink.open':

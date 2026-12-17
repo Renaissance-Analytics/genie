@@ -284,7 +284,9 @@ export class HostFeatures {
                 { remoteAccess: { apply: () => this.ports.applyRemote() }, ...(ui?.openFlowEditor ? { openFlowEditor: route => ui.openFlowEditor!(route) } : {}) },
                 featureOriginOf(context, caller.picks))
                 || (this.#hosting ? await applyHostingFeatureAction(this.#hosting, action, state, next,
-                    { ...this.#hostingPorts, ...(ui?.openInBrowser ? { openInBrowser: url => ui.openInBrowser!(url) } : {}) }) : false)
+                    { ...this.#hostingPorts, ...(ui?.openInBrowser ? { openInBrowser: url => ui.openInBrowser!(url) } : {}),
+                        // Tynn #1103: a site's "Open in your browser" opens in THIS caller's normal browser.
+                        ...(ui?.openExternal ? { openExternal: url => ui.openExternal!(url) } : {}) }) : false)
                 || (this.#machine ? await applyMachineFeatureAction(this.#machine, action, state, next, effects) : false)
                 || (this.#hosting ? await applyToolchainCoreFeatureAction(this.#hosting, action, state, next, effects, this.#repairingCli, this.#checkControl) : false)
                 // "Open <name> in your browser" ends in the person's normal browser, from the window they clicked in (Tynn #743).

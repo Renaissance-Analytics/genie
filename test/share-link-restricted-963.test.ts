@@ -66,7 +66,7 @@ describe('the share screen on a drone says what is true, not "sign in"', () => {
         for (const out of [await shares.list(null), await shares.mint({ workspaceId: null, capability: 'control', expiresInDays: 7 }), await shares.revoke('l1')]) {
             expect(out.ok).toBe(false);
             const reason = (out as { reason: string }).reason;
-            expect(reason).toMatch(/drone/);
+            expect(reason).toMatch(/does not let this workstation make share links/);
             expect(reason).not.toMatch(/sign in/i);
             // Only {ok, reason} reaches the window.
             expect(Object.keys(out).sort()).toEqual(['ok', 'reason']);

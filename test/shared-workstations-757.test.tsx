@@ -40,9 +40,9 @@ describe('the list says which machines are yours', () => {
 
 describe('the menu files shared machines apart from yours', () => {
     const ws = { ok: true as const, workstations: [
-        { id: 'ws_mine', name: 'mine', active: true, connectable: true, local: true, source: 'owner', mine: true, role: 'pilot' as const },
-        { id: 'ws_other', name: 'other', active: true, connectable: true, local: true, source: 'owner', mine: false, role: 'pilot' as const },
-        { id: 'ws_share', name: 'share', active: true, connectable: true, local: true, source: 'share', mine: false, role: 'drone' as const },
+        { id: 'ws_mine', name: 'mine', active: true, connectable: true, local: true, source: 'owner', mine: true },
+        { id: 'ws_other', name: 'other', active: true, connectable: true, local: true, source: 'owner', mine: false },
+        { id: 'ws_share', name: 'share', active: true, connectable: true, local: true, source: 'share', mine: false },
     ] };
     const section = (html: string, name: string) => { const at = html.indexOf(`data-tynn-workstations="${name}"`); if (at < 0) return ''; const rest = html.slice(at); return rest.slice(0, rest.indexOf('</ul>')); };
     const rowOf = (html: string, id: string) => { const at = html.slice(html.indexOf(`data-tynn-workstation-row="${id}"`)); return at.slice(0, at.indexOf('</li>')); };
@@ -57,12 +57,11 @@ describe('the menu files shared machines apart from yours', () => {
         expect(html).toContain('Shared with you');
     });
 
-    it('a shared machine is labelled shared, even when Tynn says owner, and offers no role switch', () => {
-        const html = renderToStaticMarkup(<TynnWorkstationRows list={ws} onOpenWorkstation={() => {}} onSetRole={async () => ({ ok: true, role: 'drone' })} />);
+    it('a shared machine is labelled shared, even when Tynn says owner (no row offers a role switch: Tynn #893)', () => {
+        const html = renderToStaticMarkup(<TynnWorkstationRows list={ws} onOpenWorkstation={() => {}} />);
         expect(rowOf(html, 'ws_other')).toContain('aria-label="Shared with you"');
-        expect(rowOf(html, 'ws_other')).not.toContain('data-action="change-role"');
-        // CONTROL: your own desktop keeps its switch and no shared label.
-        expect(rowOf(html, 'ws_mine')).toContain('data-action="change-role"');
+        expect(html).not.toContain('data-action="change-role"');
+        // CONTROL: your own desktop has no shared label.
         expect(rowOf(html, 'ws_mine')).not.toContain('Shared with you');
     });
 });

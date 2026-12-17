@@ -474,6 +474,17 @@ export class GithubAccount implements GithubAccountPort {
         }
     }
 
+    /**
+     * A SECURITY ALERT AS GITHUB HAS IT NOW (Tynn #1118): `GET /repos/{owner}/{repo}/{dependabot|code-scanning|secret-scanning}/alerts/{n}`
+     * on the sign-in, only that shape of path, only a read. Signed out, or anything but a 2xx, is thrown in GitHub's words:
+     * the caller then closes nothing.
+     */
+    async securityAlert(path: string): Promise<unknown> {
+        if (!/^\/repos\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(dependabot|code-scanning|secret-scanning)\/alerts\/\d+$/.test(path) || path.includes('/../')) throw new Error(`not a security alert's path: ${path}`);
+        if (this.#status !== 'signed-in' || !this.#token) throw new GithubAuthError('not signed in to GitHub');
+        return this.#call('GET', path);
+    }
+
     /** `#request`, with anything but a 2xx thrown as GitHub said it. */
     async #call(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<unknown> {
         const answer = await this.#request(method, path, body);

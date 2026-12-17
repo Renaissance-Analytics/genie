@@ -190,6 +190,9 @@ export interface AgentOpsProps {
     /** Its MCP servers (Tynn #628): the rows, and the switch. Absent rows = no list; absent setter = a list with no switch. */
     readonly mcp?: readonly McpRow[];
     readonly onSetMcpServer?: (name: string, on: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>;
+    /** Its skills switched off (Tynn #1114), and the switch; absent = the list alone. */
+    readonly skillsOff?: readonly string[];
+    readonly onSetSkill?: (name: string, on: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>;
     /** What it hears from IssueWatch (Tynn #806): how, and which kinds. Absent setter = no section (a window that cannot set it). */
     readonly issueWatch?: IssueWatchPrefs;
     readonly onSetIssueWatch?: (setting: IssueWatchSetting) => Promise<IssueWatchSaved>;
@@ -1159,7 +1162,7 @@ function AgentViewBody({
                             model: ops?.onSetModel !== undefined, tools: ops?.onSetPermissions !== undefined, autonomous: ops?.onSetAutoApprove !== undefined,
                             manageTabs: ops?.onSetManageTabs !== undefined, drivePages: ops?.onSetDrivePages !== undefined,
                             issueWatch: ops?.onSetIssueWatch !== undefined && ops.issueWatch !== undefined,
-                            persona: persona !== null, skills: session?.extensions != null, mcp: ops?.mcp !== undefined,
+                            persona: persona !== null, skills: session?.extensions != null || (ops?.skillsOff?.length ?? 0) > 0, mcp: ops?.mcp !== undefined,
                             tui: onTakeOver !== undefined,
                             appWakeCap: ops?.onSetAppWakeCap !== undefined,
                         });
@@ -1506,8 +1509,9 @@ function AgentViewBody({
                                             {ops?.mcp && has.has('mcp') ? (
                                                 <McpServerSwitches rows={ops.mcp} agentName={agent.name} onSet={ops.onSetMcpServer} />
                                             ) : null}
-                                            {session?.extensions && has.has('skills') ? (
-                                                <SkillsAndCommands extensions={session.extensions} provider={agent.provider} />
+                                            {/* A skill switched off stays listed while no session has reported the list, so it can be switched back on (Tynn #1114). */}
+                                            {(session?.extensions || (ops?.skillsOff?.length ?? 0) > 0) && has.has('skills') ? (
+                                                <SkillsAndCommands extensions={session?.extensions ?? { commands: [], plugins: null, subagents: null }} provider={agent.provider} agentName={agent.name} skillsOff={ops?.skillsOff} onSetSkill={ops?.onSetSkill} />
                                             ) : null}
                                         </div>
                                     </div>
