@@ -711,6 +711,8 @@ export function Shell({
                 paletteKey={bindingsFrom(features.settings.values).commandWindow ?? undefined}
                 update={scoped ? null : updateNotice}
                 version={scoped ? null : features.version ?? null}
+                // "Genie" and the build number open What's New (Tynn #1075): the window Help → What's new opens, over the page.
+                onOpenWhatsNew={scoped ? undefined : () => { void onFeature({ kind: 'whatsNew.show' }); }}
                 onOpenUpdate={() => {
                     // Under the launcher (L6) the pill is its offer: its own Updates window opens, never Genie's download.
                     if (updateNotice?.action === 'launcher-updates') { void updates.openLauncher?.(); return; }
