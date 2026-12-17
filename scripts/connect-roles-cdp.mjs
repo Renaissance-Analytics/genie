@@ -23,6 +23,7 @@
  * Prints a PASS/FAIL line per check, then `### connect-roles=PASS|FAIL`; exits non-zero on FAIL. Run on CI and the test VMs,
  * never on a desktop. All names and addresses are fixtures.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { endOwnRun } from './end-own-tree.mjs';
@@ -133,17 +134,20 @@ class Cdp {
             this.#ws.send(JSON.stringify({ id, method, params }));
         });
     }
-    async evaluate(expression) {
-        const f = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    /** Constant page code as text, or a fixed function whose values go in as CDP arguments (scripts/cdp-call.mjs). */
+    async evaluate(expression, ...args) {
+        const f = typeof expression === 'function'
+            ? await callFunction((m, p) => this.send(m, p), expression, args)
+            : await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
         if (f.error) throw new Error(`CDP: ${JSON.stringify(f.error)}`);
         if (f.result.exceptionDetails) throw new Error(`page threw: ${f.result.exceptionDetails.exception?.description ?? '?'}`);
         return f.result.result.value;
     }
     close() { this.#ws.close(); }
 }
-async function waitFor(c, expression, ms = 30_000) {
+async function waitFor(c, expression, ms = 30_000, args = []) {
     for (const until = Date.now() + ms; Date.now() < until;) {
-        if (await c.evaluate(expression)) return true;
+        if (await c.evaluate(expression, ...args)) return true;
         await sleep(250);
     }
     return false;
@@ -151,7 +155,7 @@ async function waitFor(c, expression, ms = 30_000) {
 /** A real click, as a person's: the mouse pressed and released at the middle of what the selector finds. */
 async function click(c, selector) {
     await closeWhatsNew((expression) => c.evaluate(expression));
-    const at = await c.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const at = await c.evaluate((sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, selector);
     if (!at) return false;
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
         await c.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
@@ -270,7 +274,7 @@ try {
 
     cdp = await Cdp.connect();
     check(await waitFor(cdp, `Boolean(document.querySelector('[data-route]'))`, 60_000), '0b. the app is up, on a home of its own');
-    const signedIn = await waitFor(cdp, `(window.genieTest ?? window.genie).features.snapshot().then((d) => d?.integrations?.tynn?.user?.name === ${JSON.stringify(USER.name)})`, 60_000);
+    const signedIn = await waitFor(cdp, (name) => (window.genieTest ?? window.genie).features.snapshot().then((d) => d?.integrations?.tynn?.user?.name === name), 60_000, [USER.name]);
     check(signedIn, '0c. the host signed in to the fake Tynn over real TLS, through the proxy', `/me asked ${asked.me} time(s); tunnels ${tunnels}`);
     // Tynn's role for this machine was read, and is 'pilot': the data that used to draw a badge is there to draw one.
     const roleRead = await waitFor(cdp, `(window.genieTest ?? window.genie).features.snapshot().then((d) => d?.remote?.tynnWorkstation?.role === 'pilot')`, 45_000);
@@ -278,23 +282,25 @@ try {
 
     // 1. THE CONNECT MENU (the host picker): the title bar's Connect icon.
     const BUTTON = '[data-title-bar] [data-system-icon="Connect"], [data-system-icon="Connect"]';
-    check(await waitFor(cdp, `Boolean(document.querySelector(${JSON.stringify(BUTTON)}))`, 30_000), '1a. the title bar has the Connect icon');
+    const present = (sel) => Boolean(document.querySelector(sel));
+    check(await waitFor(cdp, present, 30_000, [BUTTON]), '1a. the title bar has the Connect icon');
     const MENU = '[data-connect-menu]';
-    const rowsUp = `document.querySelectorAll(${JSON.stringify(`${MENU} [data-tynn-workstation-row]`)}).length === ${MACHINES.length}`;
+    const rowsUp = (sel, count) => document.querySelectorAll(sel).length === count;
+    const ROWS = `${MENU} [data-tynn-workstation-row]`;
     let open = false;
     for (let i = 0; i < 3 && !open; i++) {
         if (i > 0) { console.log(`  the menu is not up after a click: Escape, then clicking again (${i})`); await escape(cdp); await sleep(400); }
         await click(cdp, BUTTON);
-        open = await waitFor(cdp, `Boolean(document.querySelector(${JSON.stringify(MENU)}))`, 5_000);
+        open = await waitFor(cdp, present, 5_000, [MENU]);
     }
     check(open, '1b. a click on it opens the connect menu');
     if (!open) throw new Error('the connect menu never opened');
-    const listed = await waitFor(cdp, rowsUp, 30_000);
+    const listed = await waitFor(cdp, rowsUp, 30_000, [ROWS, MACHINES.length]);
     // Positioned on screen (a popover is drawn off screen until it is placed): the picture is taken there.
-    await waitFor(cdp, `(() => { const r = document.querySelector(${JSON.stringify(MENU)})?.getBoundingClientRect(); return Boolean(r && r.left >= 0 && r.top >= 0 && r.width > 0); })()`, 5_000);
+    await waitFor(cdp, (sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return Boolean(r && r.left >= 0 && r.top >= 0 && r.width > 0); }, 5_000, [MENU]);
     await sleep(400);
-    const menu = JSON.parse(await cdp.evaluate(`JSON.stringify((() => {
-        const m = document.querySelector(${JSON.stringify(MENU)});
+    const menu = await cdp.evaluate((sel) => {
+        const m = document.querySelector(sel);
         return {
             rows: [...m.querySelectorAll('[data-tynn-workstation-row]')].map((r) => r.getAttribute('data-tynn-workstation-row')),
             role: m.querySelectorAll('[data-workstation-role]').length,
@@ -305,7 +311,7 @@ try {
             dots: [...m.querySelectorAll('[data-online]')].map((d) => d.getAttribute('data-online')),
             opens: m.querySelectorAll('[data-action="open-workstation"]').length,
         };
-    })())`));
+    }, MENU);
     console.log(`  menu: ${JSON.stringify({ ...menu, text: menu.text.replace(/\s+/g, ' ').slice(0, 300) })}`);
     check(listed && JSON.stringify(menu.rows) === JSON.stringify(MACHINES.map((w) => w.id)), '1c. the three machines are listed: Studio desktop, Build box (yours), Design laptop (shared)', JSON.stringify(menu.rows));
     check(menu.shared && JSON.stringify(menu.dots) === JSON.stringify(['online', 'offline', 'online']) && menu.opens === 3, '1d. CONTROL: the rows are drawn in full (online dots, the shared heading, an Open on each)', `dots ${JSON.stringify(menu.dots)}, shared heading ${menu.shared}, Open x${menu.opens}`);
