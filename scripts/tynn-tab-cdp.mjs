@@ -826,14 +826,14 @@ try {
     // ── E. SPIKES (PM GC-3, Tynn #936): tynn.ai's Spike page in the tab — the groups, a group's Spikes side by side with
     //    their measured results, a group held up by a running Spike, and decide: the body Tynn receives, then the draft memo
     //    waiting for its signer on tynn.ai with a direct link to sign. ──
-    const spikePress = (sel) => ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el || el.disabled) return false; el.click(); return true; })()`);
-    const spikeFill = (sel, value) => ev(`(() => {
-        const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false;
+    const spikePress = (sel) => ev((a0) => { const el = document.querySelector(a0); if (!el || el.disabled) return false; el.click(); return true; }, sel);
+    const spikeFill = (sel, value) => ev((a0, a1) => {
+        const el = document.querySelector(a0); if (!el) return false;
         const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-        Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(value)});
+        Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, a1);
         el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
         return true;
-    })()`);
+    }, sel, value);
     const navSpikes = await ev(`(() => { const el = document.querySelector('[data-tynn-section="spikes"]'); return el ? { at: [...document.querySelectorAll('[data-tynn-section]')].map((x) => x.getAttribute('data-tynn-section')).join(',') } : null; })()`);
     await section('spikes');
     await waitFor('the Spike groups', `Boolean(document.querySelector('[data-spike-group="7"]'))`, 30_000);
