@@ -1,3 +1,5 @@
+import { markupText } from './markup-text.js';
+
 /**
  * A control in static markup, read the way a person meets it: its opening tag (attributes in any order) and its visible
  * text. react-fancy's `<Button>` puts its label in a `<span data-react-fancy-button-label>` and renders its own
@@ -43,7 +45,7 @@ export function control(html: string, attr: string): ControlMarkup | null {
             }
         }
         const open = html.slice(start, openEnd + 1);
-        const text = html.slice(openEnd + 1, end).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+        const text = markupText(html.slice(openEnd + 1, end), ' ').replace(/\s+/g, ' ').trim();
         return { tag, open, inner: html.slice(openEnd + 1, end), text, fancy: /\sdata-react-fancy-button=""/.test(open), tab: /\sdata-react-fancy-tabs-tab=""/.test(open) };
     }
 }

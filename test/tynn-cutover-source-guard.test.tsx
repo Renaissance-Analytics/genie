@@ -7,6 +7,7 @@ import { parseIssueQueue } from '../src/core/tynn-issues.js';
 import { TynnIssuesPanel } from '../src/renderer/components/TynnIssuesPanel.js';
 import { codeOf, hitsIn, OLD_WORDS, pathRules, type Allow, type RemovedPath } from './helpers/tynn-cutover-guard.js';
 import { CUTOVER_ALLOW } from './tynn-cutover-allowlist.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * GENIE SPEAKS ONLY THE CUTOVER MODEL (PM GC-5, Tynn #1101; spec #909 part 8 §6.3; coordinator ruling 2026-12-16).
@@ -180,7 +181,7 @@ describe('"wish" is a value exchanged with Tynn, never shown (coordinator 2026-1
         expect(queue).not.toBeNull();
         const html = renderToStaticMarkup(<TynnIssuesPanel state={{ state: 'ready', view: queue! }} onFilters={() => {}} onAction={() => {}} />);
         expect(html).toContain('Dark mode');
-        const text = html.replace(/<[^>]*>/g, ' ');
+        const text = markupText(html, ' ');
         expect(text).not.toMatch(/wish/i);
         const shown = [...html.matchAll(/\s(aria-label|title|alt|placeholder|aria-description)="([^"]*)"/g)].map((m) => m[2]);
         expect(shown.filter((v) => /wish/i.test(v!))).toEqual([]);

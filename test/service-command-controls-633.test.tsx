@@ -8,6 +8,7 @@ import type { HostedProcess } from '../src/main/process-book.js';
 import type { FeatureAction } from '../src/renderer/features.js';
 import { ProcessSupervisor } from '../src/main/process-supervisor.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
+import { markupText } from './helpers/markup-text.js';
 
 /** A row's buttons by accessible name: its icon buttons, then "More actions" when it has a menu (Tynn #708). */
 const buttonTexts = (html: string) => [...html.matchAll(/<button\b[^>]*>/g)].map((m) => /aria-label="([^"]*)"/.exec(m[0])?.[1] ?? '');
@@ -17,8 +18,8 @@ const running: HostedProcess = { id: 'command-633', workspaceId: 'work', name: '
 const workspaces = [{ id: 'work', path: '/fixture' }];
 const markup = (process: HostedProcess, now = NOW) => renderToStaticMarkup(<ProcessesPanel processes={[process]} workspaces={workspaces} onAction={() => {}} now={now} />);
 const row = (html: string) => html.slice(html.indexOf('data-process="command-633"'));
-// Tags stripped until none is left, so a nested or split tag cannot survive one pass (code-scanning #108).
-const words = (html: string) => { let text = row(html); for (let prev = ''; prev !== text;) { prev = text; text = text.replace(/<[^>]*>/g, ''); } return text; };
+// Read with a real parser, never a tag regex (code-scanning #108, #187-#189; test/markup-text-guard.test.ts).
+const words = (html: string) => markupText(row(html));
 let host: HTMLDivElement; let root: Root;
 beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

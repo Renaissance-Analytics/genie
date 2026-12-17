@@ -9,6 +9,7 @@ import { control } from './helpers/control-markup.js';
 import * as view from '../src/core/dashboard-view.js';
 import { groupByWorkspace, workspaceFault, type AgentRow, type WorkspaceFault } from '../src/core/dashboard-view.js';
 import { Dashboard } from '../src/renderer/components/Dashboard.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * "LOCATE FOLDER" ON THE DASHBOARD (host split P7, build spec item 3; ruling R1, 2026-11-23). A workspace whose own
@@ -39,8 +40,7 @@ function messageOf(html: string, id: string): { open: string; inner: string; tex
         i = next + 1;
     }
     const inner = html.slice(openEnd, i - 1);
-    const decode = (t: string): string => t.replace(/&#x27;/g, "'").replace(/&amp;/g, '&');
-    return { open: html.slice(start, openEnd), inner, text: decode(inner.replace(/<[^>]+>/g, '')) };
+    return { open: html.slice(start, openEnd), inner, text: markupText(inner) };
 }
 
 describe('workspaceFault: the folder kind', () => {

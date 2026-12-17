@@ -8,6 +8,7 @@ import { AddProcessForm } from '../src/renderer/components/AddForms.js';
 import { EngineChoices, HostingSurface, ProcessesPanel } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData, type HostedSite } from '../src/renderer/features.js';
 import { buttonTexts } from './helpers/control-markup.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * THE HOSTING PAGES, CALMED (Tynn #708). The owner: service names in large monospace that wrap, five or six worded buttons
@@ -36,7 +37,7 @@ const rowOf = (html: string, attr: string) => {
     expect(start, attr).toBeGreaterThan(-1);
     return html.slice(html.lastIndexOf('<li', start), html.indexOf('</li>', start));
 };
-const words = (html: string) => { let text = html; for (let prev = ''; prev !== text;) { prev = text; text = text.replace(/<[^>]*>/g, ''); } return text.replace(/\s+/g, ' ').trim(); };
+const words = (html: string) => markupText(html).replace(/\s+/g, ' ').trim();
 const labels = (html: string) => [...html.matchAll(/<button\b[^>]*>/g)].map((m) => /aria-label="([^"]*)"/.exec(m[0])?.[1] ?? '');
 
 describe('Services: one line per engine', () => {

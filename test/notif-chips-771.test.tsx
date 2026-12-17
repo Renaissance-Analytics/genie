@@ -8,6 +8,7 @@ import { addCue, CUE_KINDS, cueEvent, cueSubject, groupCues, NO_CUES, seeCues, t
 import { SoundActivity } from '../src/renderer/components/SoundCues.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { SoundCuesContext, type SoundCuesView } from '../src/renderer/sound-cues-context.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * THE DASHBOARD'S CHIP ROW SAYS WHAT EACH CHIP IS (Tynn issue #771; the owner, 2026-11-30, of a row of a bell "60", fourteen
@@ -76,7 +77,7 @@ describe('events of one kind on one subject are one chip with a count', () => {
 });
 
 const within = (view: SoundCuesView, el: ReactElement) => renderToStaticMarkup(<SoundCuesContext.Provider value={view}>{el}</SoundCuesContext.Provider>);
-const textOf = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+const textOf = (html: string) => markupText(html, ' ').replace(/\s+/g, ' ');
 
 describe('the Dashboard row, drawn', () => {
     it('one chip per group, each saying its subject and its event, with its count', () => {

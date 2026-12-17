@@ -6,6 +6,7 @@ import { tabStrip } from '../src/core/workspace-tabs.js';
 import { TynnBoardPanel } from '../src/renderer/components/TynnBoardPanel.js';
 import { WorkspaceTabs } from '../src/renderer/components/WorkspaceTabs.js';
 import { ADA, BOT, boardJson, card, HOTFIX, repoBoardJson, repoBoardWithLimit, shotCards, sliceJson } from './tynn-board-fixture.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * THE TYNN TAB'S PULL BOARD (workspace-ux 0.15.0, PM GC-1 Tynn #1099): five columns with their counts, proposed
@@ -117,7 +118,7 @@ describe('every icon-only control is named (a screen reader says it; a pointer s
         const claimRequired = parseBoard(repoBoardWithLimit(shotCards(), 4, { claims: { mode: 'required', policy: 'any', can_assign: true } }))!;
         for (const view of [parseBoard(repoBoardWithLimit(shotCards(), 4))!, claimRequired]) {
             const html = render(ready(view));
-            const bare = [...html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].filter((m) => m[2]!.replace(/<[^>]*>/g, '').trim() === '');
+            const bare = [...html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].filter((m) => markupText(m[2]!).trim() === '');
             expect(bare.length).toBeGreaterThan(10);
             for (const [, attrs] of bare) {
                 expect(attrs, attrs).toMatch(/aria-label="[^"]+"/);
