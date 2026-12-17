@@ -17,7 +17,7 @@ import { formatLanes, parseLanes } from '../core/lanes.js';
 import { formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
 import { WorkspaceColorsContext, workspaceColorMap } from './workspace-colors.js';
 import { folderName } from '../core/workspace-name.js';
-import { Icon } from '@particle-academy/react-fancy';
+import { Button, Icon } from '@particle-academy/react-fancy';
 import { type DockPanel, type DockNotice, type PinnedPanel } from '../core/dock.js';
 import { chatScope, followChat } from '../core/chat-scope.js';
 import { composerMeter } from '../core/composer.js';
@@ -798,9 +798,9 @@ export function Shell({
                             : dockNotice.reason}
                     </span>
                     {dockNotice.kind === 'refused' && dockNotice.workspaceId && onPopOutFiles ? (
-                        <button type="button" data-action="pop-out-files" data-workspace={dockNotice.workspaceId} onClick={() => { onPopOutFiles(dockNotice.workspaceId!); onDismissDockNotice?.(); }} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[11px] hover:bg-[var(--bg-2)]">Pop the file panel out</button>
+                        <Button size="xs" type="button" data-action="pop-out-files" data-workspace={dockNotice.workspaceId} onClick={() => { onPopOutFiles(dockNotice.workspaceId!); onDismissDockNotice?.(); }} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[11px] hover:bg-[var(--bg-2)]">Pop the file panel out</Button>
                     ) : null}
-                    <button type="button" data-action="dismiss-dock-notice" aria-label="Dismiss" onClick={() => onDismissDockNotice?.()} className="text-[var(--fg-4)] hover:text-[var(--fg-2)]"><Icon name="x" size="xs" /></button>
+                    <Button variant="ghost" size="xs" icon="x" type="button" data-action="dismiss-dock-notice" aria-label="Dismiss" onClick={() => onDismissDockNotice?.()} className="h-auto p-0 text-[var(--fg-4)] hover:bg-transparent hover:text-[var(--fg-2)]" />
                 </div>
             ) : null}
 
@@ -1174,14 +1174,15 @@ export function Shell({
                                 No workspace is registered as{' '}
                                 <span className="font-mono text-[var(--fg-2)]">{parsed.workspaceId}</span>.
                             </p>
-                            <button
+                            <Button
+                                size="xs"
                                 type="button"
                                 data-nav="genie://dashboard"
                                 onClick={() => onNavigate('genie://dashboard')}
                                 className="rounded-md border border-[var(--border-1)] px-2.5 py-1 text-xs hover:bg-[var(--bg-2)]"
                             >
                                 Back to the Dashboard
-                            </button>
+                            </Button>
                         </div>
                     ) : null}
 
@@ -1201,14 +1202,15 @@ export function Shell({
                                 No agent is registered as{' '}
                                 <span className="font-mono text-[var(--fg-2)]">{parsed.agentId}</span>.
                             </p>
-                            <button
+                            <Button
+                                size="xs"
                                 type="button"
                                 data-nav="genie://dashboard"
                                 onClick={() => onNavigate('genie://dashboard')}
                                 className="rounded-md border border-[var(--border-1)] px-2.5 py-1 text-xs hover:bg-[var(--bg-2)]"
                             >
                                 Back to the Dashboard
-                            </button>
+                            </Button>
                         </div>
                     ) : null}
                 </main>

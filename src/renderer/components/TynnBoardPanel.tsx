@@ -1,4 +1,4 @@
-import { Icon, Kanban, useKanban } from '@particle-academy/react-fancy';
+import { Button, Dropdown, Icon, Kanban, useKanban } from '@particle-academy/react-fancy';
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Flash } from './Flash.js';
 import { LEGACY_STATUS_STATE, sliceStateLabel } from '../../core/slice-state.js';
@@ -93,35 +93,41 @@ function useShift(): boolean {
     return held;
 }
 
-function IconButton({ icon, label, onClick, disabled = false, data, menu = false }: { icon: string; label: string; onClick: () => void; disabled?: boolean; data: Record<string, string>; menu?: boolean }) {
+/** The board's small icon actions: a react-fancy Button (ghost), its look kept (Tynn #1115). */
+const iconButtonClass = 'h-auto w-auto rounded p-1 text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] disabled:opacity-40';
+
+function IconButton({ icon, label, onClick, disabled = false, data }: { icon: string; label: string; onClick: () => void; disabled?: boolean; data: Record<string, string> }) {
     return (
-        <button
+        <Button
+            variant="ghost"
+            size="xs"
+            icon={icon}
             type="button"
             aria-label={label}
             title={label}
             disabled={disabled}
-            {...(menu ? { 'aria-haspopup': 'menu' as const } : {})}
             onClick={(e) => { e.stopPropagation(); onClick(); }}
-            className="rounded p-1 text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] disabled:opacity-40"
+            className={iconButtonClass}
             {...data}
-        >
-            <Icon name={icon} size="xs" />
-        </button>
+        />
     );
 }
 
 /** A real button that looks like one: the form's submit, with its own in-progress label while it runs. */
 function SubmitButton({ icon, label, busyLabel, busy, disabled }: { icon: string; label: string; busyLabel: string; busy: boolean; disabled: boolean }) {
     return (
-        <button
+        <Button
+            size="xs"
+            color="blue"
+            labelClassName="contents"
             type="submit"
             data-tynn-submit=""
             disabled={busy || disabled}
-            className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-[var(--accent-fg,white)] hover:opacity-90 disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-medium"
         >
             <Icon name={busy ? 'loader' : icon} size="xs" className={busy ? 'animate-spin' : ''} />
             {busy ? busyLabel : label}
-        </button>
+        </Button>
     );
 }
 
@@ -179,14 +185,19 @@ export function Avatar({ who }: { who: { type: 'user' | 'agent'; id: string; nam
     );
 }
 
-const menuItemClass = 'flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[12px] text-[var(--fg-1)] hover:bg-[var(--bg-2)]';
+/** A small menu under an icon button (the Start choice, the Assign picker): react-fancy's Dropdown (Tynn #1115). */
+const menuItemClass = 'gap-1.5 px-2.5 py-1.5 text-[12px]';
+/** Dropdown.Item takes no data-* attributes, so each item's test hook rides on its content. */
+const menuItemBody = 'flex min-w-0 items-center gap-1.5';
+const menuClass = 'max-h-56 min-w-[10rem] overflow-y-auto';
 
-/** A small menu under an icon button (the Start choice, the Assign picker). */
-function Menu({ children, label }: { children: ReactNode; label: string }) {
+function MenuTrigger({ icon, label, disabled = false, onOpen, data }: { icon: string; label: string; disabled?: boolean; onOpen?: () => void; data: Record<string, string> }) {
     return (
-        <span role="menu" aria-label={label} onClick={(e) => e.stopPropagation()} className="absolute right-0 top-full z-20 mt-1 flex max-h-56 min-w-[10rem] flex-col overflow-y-auto rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] shadow-sm">
-            {children}
-        </span>
+        <Dropdown.Trigger>
+            <Button variant="ghost" size="xs" icon={icon} type="button" aria-label={label} title={label} disabled={disabled}
+                // Our handler runs before the Dropdown toggles, so aria-expanded still says whether this click OPENS it.
+                onClick={(e) => { e.stopPropagation(); if (e.currentTarget.getAttribute('aria-expanded') !== 'true') onOpen?.(); }} className={iconButtonClass} {...data} />
+        </Dropdown.Trigger>
     );
 }
 
@@ -195,7 +206,6 @@ function Menu({ children, label }: { children: ReactNode; label: string }) {
  * one "Claim and start"; optional → a choice of "Claim + Start" or "Start".
  */
 function StartControl({ card, claims, onAction }: { card: BoardCard; claims: BoardView['claims']; onAction: TynnBoardPanelProps['onAction'] }) {
-    const [open, setOpen] = useState(false);
     const step = card.quick!;
     const kind = card.kind as 'story' | 'task';
     const plan = startPlan(card, claims);
@@ -206,15 +216,13 @@ function StartControl({ card, claims, onAction }: { card: BoardCard; claims: Boa
     }
     if (plan === 'choose') {
         return (
-            <span className="relative inline-flex">
-                <IconButton icon="play" label={step.label} disabled={step.disabled} menu onClick={() => setOpen((o) => !o)} data={{ 'data-tynn-start-choice': card.id }} />
-                {open && !step.disabled ? (
-                    <Menu label="Start">
-                        <button type="button" role="menuitem" data-tynn-claim-start={card.id} className={menuItemClass} onClick={() => { setOpen(false); claimStart(); }}><Icon name="hand" size="xs" /> Claim + Start</button>
-                        <button type="button" role="menuitem" data-tynn-plain-start={card.id} className={menuItemClass} onClick={() => { setOpen(false); start(); }}><Icon name="play" size="xs" /> Start</button>
-                    </Menu>
-                ) : null}
-            </span>
+            <Dropdown placement="bottom-end">
+                <MenuTrigger icon="play" label={step.label} disabled={step.disabled} data={{ 'data-tynn-start-choice': card.id }} />
+                <Dropdown.Items className={menuClass}>
+                    <Dropdown.Item className={menuItemClass} onClick={claimStart}><span data-tynn-claim-start={card.id} className={menuItemBody}><Icon name="hand" size="xs" /> Claim + Start</span></Dropdown.Item>
+                    <Dropdown.Item className={menuItemClass} onClick={start}><span data-tynn-plain-start={card.id} className={menuItemBody}><Icon name="play" size="xs" /> Start</span></Dropdown.Item>
+                </Dropdown.Items>
+            </Dropdown>
         );
     }
     return <IconButton icon={step.icon} label={step.label} disabled={step.disabled} onClick={start} data={{ 'data-tynn-step': step.actionId }} />;
@@ -222,29 +230,24 @@ function StartControl({ card, claims, onAction }: { card: BoardCard; claims: Boa
 
 /** The Assign picker: the project's eligible claimants (read when first opened), each with their avatar. */
 function AssignControl({ card, claimants, onLoadClaimants, onAction }: { card: BoardCard; claimants: TynnBoardPanelProps['claimants']; onLoadClaimants?: (() => void) | undefined; onAction: TynnBoardPanelProps['onAction'] }) {
-    const [open, setOpen] = useState(false);
-    const toggle = () => {
-        setOpen((o) => !o);
-        if (!open && (claimants === null || claimants === undefined)) onLoadClaimants?.();
-    };
+    // Read the claimants when the picker opens and they are not read yet (closing it, or opening it again once read, asks nothing).
+    const load = () => { if (claimants === null || claimants === undefined) onLoadClaimants?.(); };
     return (
-        <span className="relative inline-flex">
-            <IconButton icon="user-plus" label="Assign to…" menu onClick={toggle} data={{ 'data-tynn-assign': card.id }} />
-            {open ? (
-                <Menu label="Assign to">
+        <Dropdown placement="bottom-end">
+            <MenuTrigger icon="user-plus" label="Assign to…" onOpen={load} data={{ 'data-tynn-assign': card.id }} />
+            <Dropdown.Items className={menuClass}>
                     {claimants === 'loading' || claimants === null || claimants === undefined
                         ? <span className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" /> Loading…</span>
                         : claimants.length === 0
                             ? <span className="px-2.5 py-1.5 text-[12px] text-[var(--fg-3)]">No one can be assigned here</span>
                             : claimants.map((c) => (
-                                <button key={`${c.type}:${c.id}`} type="button" role="menuitem" data-tynn-assign-to={`${c.type}:${c.id}`} className={menuItemClass}
-                                    onClick={() => { setOpen(false); onAction({ action: `${card.kind}.assign`, ids: idsOf(card), body: { type: c.type, id: c.id } }); }}>
-                                    <Avatar who={{ ...c, initials: initialsOf(c.name) }} /> <span className="min-w-0 truncate">{c.name}</span>
-                                </button>
+                                <Dropdown.Item key={`${c.type}:${c.id}`} className={menuItemClass}
+                                    onClick={() => onAction({ action: `${card.kind}.assign`, ids: idsOf(card), body: { type: c.type, id: c.id } })}>
+                                    <span data-tynn-assign-to={`${c.type}:${c.id}`} className={menuItemBody}><Avatar who={{ ...c, initials: initialsOf(c.name) }} /> <span className="min-w-0 truncate">{c.name}</span></span>
+                                </Dropdown.Item>
                             ))}
-                </Menu>
-            ) : null}
-        </span>
+            </Dropdown.Items>
+        </Dropdown>
     );
 }
 
@@ -261,9 +264,9 @@ export function OpLine({ op, onRetry }: { op: BoardOp; onRetry?: (() => void) | 
             <Icon name="circle-alert" size="xs" />
             <span className="min-w-0 flex-1">{op.reason ?? 'It did not work.'}</span>
             {onRetry ? (
-                <button type="button" data-tynn-retry="" onClick={onRetry} className="inline-flex items-center gap-1 rounded border border-current px-1.5 py-0.5 text-[11px] font-medium">
+                <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-tynn-retry="" onClick={onRetry} className="inline-flex items-center gap-1 rounded border border-current px-1.5 py-0.5 text-[11px] font-medium text-current hover:bg-transparent hover:opacity-80">
                     <Icon name="rotate-ccw" size="xs" /> Retry
-                </button>
+                </Button>
             ) : null}
         </p>
     );
@@ -321,7 +324,7 @@ function CardView({ card, scope, onScope, onAction, claim }: CardProps) {
             {card.number !== null ? <span data-tynn-card-label="" title={card.number} className="truncate font-mono text-[11px] text-[var(--fg-3)]">{card.number}</span> : null}
             <div className="flex items-start">
                 {drill ? (
-                    <button type="button" data-tynn-open={card.id} onClick={() => onScope(drill)} className="min-w-0 flex-1 text-left text-[var(--fg-1)] hover:underline">{card.title}</button>
+                    <Button variant="ghost" size="xs" type="button" data-tynn-open={card.id} onClick={() => onScope(drill)} className="h-auto min-w-0 flex-1 justify-start rounded-none p-0 text-left text-[12px] font-normal text-[var(--fg-1)] hover:bg-transparent hover:underline">{card.title}</Button>
                 ) : (
                     <span className="min-w-0 flex-1 text-[var(--fg-1)]">{card.title}</span>
                 )}
@@ -578,11 +581,11 @@ function Board({ state, onScope, onAction, onRefresh, onRetry, claimants, onLoad
             <div data-tynn-board={view.level} className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-3">
                 <div className="flex items-center gap-2 text-[12px]">
                     {view.up !== null ? <IconButton icon="chevron-left" label="Up" onClick={() => onScope(view.up!)} data={{ 'data-tynn-up': '' }} /> : null}
-                    <button type="button" data-tynn-crumb="versions" onClick={() => onScope({})} className="text-[var(--fg-2)] hover:text-[var(--fg-1)]">Versions</button>
+                    <Button variant="ghost" size="xs" type="button" data-tynn-crumb="versions" onClick={() => onScope({})} className="h-auto rounded-none p-0 text-[12px] font-normal text-[var(--fg-2)] hover:bg-transparent hover:text-[var(--fg-1)]">Versions</Button>
                     {view.crumbs.map((c) => (
                         <span key={`${c.scope.version ?? ''}:${c.scope.story ?? ''}`} className="flex items-center gap-2">
                             <Icon name="chevron-right" size="xs" />
-                            <button type="button" data-tynn-crumb={c.scope.story ?? c.scope.version ?? ''} onClick={() => onScope(c.scope)} className="text-[var(--fg-2)] hover:text-[var(--fg-1)]">{c.label}</button>
+                            <Button variant="ghost" size="xs" type="button" data-tynn-crumb={c.scope.story ?? c.scope.version ?? ''} onClick={() => onScope(c.scope)} className="h-auto rounded-none p-0 text-[12px] font-normal text-[var(--fg-2)] hover:bg-transparent hover:text-[var(--fg-1)]">{c.label}</Button>
                         </span>
                     ))}
                     {shift && view.draggable ? <span data-tynn-override="" className="text-[var(--warning)]">Shift: drop anywhere</span> : null}

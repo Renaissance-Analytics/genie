@@ -36,7 +36,7 @@ import {
 } from '../../core/workspace-view.js';
 import { closeCancelled, closeRequested, codeClosed, codeOpened, OUTPUT_CAP, pluginClosed, pluginOpened, terminalHidden, terminalShown, terminalSuspended } from '../../core/workspace-view.js';
 import { outputBatch } from '../terminal-output-batch.js';
-import { Badge, Button, Icon, Select, Switch } from '@particle-academy/react-fancy';
+import { Badge, Button, Dropdown, Icon, MultiSwitch, Select, Switch } from '@particle-academy/react-fancy';
 import { agentFilesLine, agentFilesWhen, type AgentFilesReport } from '../../core/agent-files-health.js';
 import type { SyncResult } from '../../core/integrations.js';
 import type { GenieBridge } from '../bridge.js';
@@ -421,11 +421,9 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
             <div data-terminal-tabs="" className="flex h-8 shrink-0 items-stretch border-b border-[var(--border-1)] bg-[var(--bg-1)]">
                 {ops?.settings ? (
                     <div data-layout-control className="flex items-center gap-0.5 border-r border-[var(--border-1)] px-1.5" title="Terminal layout — remembered for this workspace">
-                        {LAYOUT_MODES.map((m) => (
-                            <button key={m} type="button" data-action={`layout-${m}`} {...(m === layout ? { 'data-current': 'true' } : {})} aria-label={`${m} layout`} onClick={() => ops.settings!.onSet('panel_layout', m)} className={`rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wide ${m === layout ? 'bg-[var(--bg-3)] text-[var(--fg-1)]' : 'text-[var(--fg-4)] hover:bg-[var(--bg-2)]'}`}>
-                                {m}
-                            </button>
-                        ))}
+                        {/* A choice of one, so a react-fancy MultiSwitch (a radio group, the mode in use checked), not four Buttons (Tynn #1115). */}
+                        <MultiSwitch size="xs" aria-label="Terminal layout" value={layout} list={LAYOUT_MODES.map((m) => ({ value: m, label: m }))}
+                            onValueChange={(m) => ops.settings!.onSet('panel_layout', m)} className="[&_[role=radio]]:px-1.5 [&_[role=radio]]:py-0 [&_[role=radio]]:text-[10px] [&_[role=radio]]:uppercase [&_[role=radio]]:tracking-wide" />
                     </div>
                 ) : null}
                 {state.terminals.map((t) => {
@@ -440,7 +438,7 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                                 isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'
                             }`}
                         >
-                            <button type="button" onClick={() => setState((s) => activate(s, t.id))} className="flex items-center gap-2">
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, t.id))} className="flex h-auto items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
                                 <Icon name="square-terminal" className="h-3.5 w-3.5" />
                                 <span className="font-mono">{t.shell.split(/[\\/]/).pop()}</span>
                                 {/*
@@ -451,40 +449,49 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                                 {t.exited === null ? null : (
                                     <span className="font-mono text-[11px] text-[var(--fg-4)]">exit {t.exited}</span>
                                 )}
-                            </button>
+                            </Button>
                             {/* HIDE keeps the shell running (§6.5); CLOSE ends it. Two controls, two words. */}
-                            <button
+                            <Button
+                                variant="ghost"
+                                size="xs"
+                                labelClassName="contents"
                                 type="button"
                                 aria-label={t.suspended ? 'Resume output' : 'Suspend output'}
                                 title={t.suspended ? `Resume — ${formatHeld(t.droppedWhileSuspended ?? 0)} held while suspended` : 'Suspend — keep the shell running, hold its output back'}
                                 {...(t.suspended ? { 'data-terminal-suspended': t.id } : {})}
                                 data-terminal-suspend={t.id}
                                 onClick={() => setState((s) => terminalSuspended(s, t.id, !t.suspended))}
-                                className="rounded px-1 text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
+                                className="h-auto gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
                             >
                                 <Icon name={t.suspended ? 'play' : 'pause'} className="h-3 w-3" />
                                 {t.suspended ? <span className="ml-1 font-mono text-[10px]">{formatHeld(t.droppedWhileSuspended ?? 0)} held</span> : null}
-                            </button>
-                            <button
+                            </Button>
+                            <Button
+                                variant="ghost"
+                                size="xs"
+                                labelClassName="contents"
                                 type="button"
                                 aria-label="Hide terminal (keeps running)"
                                 title="Hide — the shell keeps running; show it again from the hidden chip"
                                 data-terminal-hide={t.id}
                                 onClick={() => setState((s) => terminalHidden(s, t.id))}
-                                className="rounded px-1 text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
+                                className="h-auto gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
                             >
                                 <Icon name="eye-off" className="h-3 w-3" />
-                            </button>
+                            </Button>
                             {readOnly ? null : (
-                            <button
+                            <Button
+                                variant="ghost"
+                                size="xs"
+                                labelClassName="contents"
                                 type="button"
                                 aria-label="Close terminal"
                                 data-terminal-close={t.id}
                                 onClick={() => requestClose(t.id)}
-                                className="rounded px-1 text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
+                                className="h-auto gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]"
                             >
                                 <Icon name="x" className="h-3 w-3" />
-                            </button>
+                            </Button>
                             )}
                         </div>
                     );
@@ -494,9 +501,9 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                         <Icon name="eye-off" className="h-3 w-3" />
                         <span>{(state.hidden ?? []).length} hidden</span>
                         {(state.hidden ?? []).map((h) => (
-                            <button key={h.id} type="button" data-terminal-show={h.id} title={`Show ${h.shell.split(/[\\/]/).pop()} (pid ${h.pid})`} onClick={() => setState((s) => terminalShown(s, h.id))} className="rounded px-1 font-mono text-[11px] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">
+                            <Button variant="ghost" size="xs" key={h.id} type="button" data-terminal-show={h.id} title={`Show ${h.shell.split(/[\\/]/).pop()} (pid ${h.pid})`} onClick={() => setState((s) => terminalShown(s, h.id))} className="h-auto rounded px-1 py-0 font-mono text-[11px] font-normal text-inherit hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">
                                 {h.shell.split(/[\\/]/).pop()}
-                            </button>
+                            </Button>
                         ))}
                     </div>
                 ) : null}
@@ -505,11 +512,11 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                     const isActive = c.id === state.active;
                     return (
                         <div key={c.id} data-code-tab={c.id} data-active={isActive ? 'true' : 'false'} className={`flex items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`}>
-                            <button type="button" onClick={() => setState((s) => activate(s, c.id))} className="flex items-center gap-2">
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, c.id))} className="flex h-auto items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
                                 <Icon name="file-code" className="h-3.5 w-3.5" />
                                 <span className="font-mono">{c.path.split('/').pop()}</span>
-                            </button>
-                            <button type="button" aria-label={`close ${c.path}`} data-code-close={c.id} onClick={() => setState((s) => codeClosed(s, c.id))} className="rounded px-1 text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">×</button>
+                            </Button>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" aria-label={`close ${c.path}`} data-code-close={c.id} onClick={() => setState((s) => codeClosed(s, c.id))} className="h-auto gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">×</Button>
                         </div>
                     );
                 })}
@@ -519,52 +526,58 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                     const panel = pluginPanels.find((x) => x.pluginId === p.pluginId && x.id === p.panelId);
                     return (
                         <div key={p.id} data-plugin-tab={p.id} data-active={isActive ? 'true' : 'false'} className={`flex items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`}>
-                            <button type="button" onClick={() => setState((s) => activate(s, p.id))} className="flex items-center gap-2">
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, p.id))} className="flex h-auto items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
                                 <Icon name="layout-grid" className="h-3.5 w-3.5" />
                                 <span>{panel?.title ?? p.panelId}</span>
-                            </button>
-                            <button type="button" aria-label={`close ${panel?.title ?? p.panelId}`} data-plugin-close={p.id} onClick={() => setState((s) => pluginClosed(s, p.id))} className="rounded px-1 text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">×</button>
+                            </Button>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" aria-label={`close ${panel?.title ?? p.panelId}`} data-plugin-close={p.id} onClick={() => setState((s) => pluginClosed(s, p.id))} className="h-auto gap-0 rounded px-1 py-0 font-normal text-[var(--fg-4)] hover:bg-[var(--bg-3)] hover:text-[var(--fg-1)]">×</Button>
                         </div>
                     );
                 })}
                 {readOnly ? null : (
-                <button
+                <Button
+                    variant="ghost"
+                    size="xs"
+                    labelClassName="contents"
                     type="button"
                     data-terminal-add=""
                     onClick={() => { void openTerminal().catch(() => {}); }}
-                    className="flex items-center gap-1.5 px-3 text-[12px] text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]"
+                    className="h-auto gap-1.5 rounded-none px-3 py-0 text-[12px] font-normal text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]"
                 >
                     <Icon name="plus" className="h-3.5 w-3.5" />
                     terminal
-                </button>
+                </Button>
                 )}
                 {files ? (
-                    <button type="button" data-action="add-code" title="Open a file as its own pane: pick it in the file panel, then ⧉ on its tab" onClick={() => { if (panel !== 'files') onTogglePanel?.(); }} className="flex items-center gap-1.5 px-3 text-[12px] text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]">
+                    <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="add-code" title="Open a file as its own pane: pick it in the file panel, then ⧉ on its tab" onClick={() => { if (panel !== 'files') onTogglePanel?.(); }} className="h-auto gap-1.5 rounded-none px-3 py-0 text-[12px] font-normal text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]">
                         <Icon name="plus" className="h-3.5 w-3.5" />
                         code
-                    </button>
+                    </Button>
                 ) : null}
                 {pluginPanels.length > 0 ? (
-                    <details data-action="add-plugin-pane" className="relative">
-                        <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 text-[12px] text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]"><Icon name="plus" className="h-3.5 w-3.5" />plugin</summary>
-                        <ul className="absolute right-0 top-full z-20 min-w-48 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] p-1 shadow-lg">
+                    // A menu, so react-fancy's Dropdown (Tynn #1115); Dropdown.Item takes no data-*, so each hook rides on its content.
+                    <Dropdown placement="bottom-end">
+                        <Dropdown.Trigger>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="add-plugin-pane" className="h-auto gap-1.5 rounded-none px-3 py-0 text-[12px] font-normal text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]"><Icon name="plus" className="h-3.5 w-3.5" />plugin</Button>
+                        </Dropdown.Trigger>
+                        <Dropdown.Items className="min-w-48">
                             {pluginPanels.map((p) => (
-                                <li key={`${p.pluginId}/${p.id}`}>
-                                    <button type="button" data-plugin-panel={`${p.pluginId}/${p.id}`} onClick={() => setState((s) => pluginOpened(s, p.pluginId, p.id))} className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[12px] hover:bg-[var(--bg-2)]">
+                                <Dropdown.Item key={`${p.pluginId}/${p.id}`} className="px-2 py-1 text-[12px]" onClick={() => setState((s) => pluginOpened(s, p.pluginId, p.id))}>
+                                    <span data-plugin-panel={`${p.pluginId}/${p.id}`} className="flex w-full items-center gap-2">
                                         <span>{p.title}</span>
                                         <span className="ml-auto font-mono text-[11px] text-[var(--fg-4)]">{p.pluginName}</span>
-                                    </button>
-                                </li>
+                                    </span>
+                                </Dropdown.Item>
                             ))}
-                        </ul>
-                    </details>
+                        </Dropdown.Items>
+                    </Dropdown>
                 ) : null}
             </div>
             {closing ? (
                 <div data-terminal-close-confirm={closing.id} className="flex shrink-0 items-center gap-3 border-b border-[var(--warning)] bg-[var(--bg-1)] px-4 py-2 text-xs">
                     <span><span className="font-semibold">Close {closing.shell.split(/[\\/]/).pop()}?</span> Its shell is ended — whatever is running in it stops.</span>
-                    <button type="button" data-action="confirm-close-terminal" onClick={() => closeTerminal(closing.id)} className="ml-auto rounded-lg bg-[var(--danger)] px-3 py-1 text-xs text-white">Close terminal</button>
-                    <button type="button" data-action="cancel-close-terminal" onClick={() => setState((s) => closeCancelled(s))} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-xs">Cancel</button>
+                    <Button size="xs" color="red" type="button" data-action="confirm-close-terminal" onClick={() => closeTerminal(closing.id)} className="ml-auto rounded-lg px-3 py-1 text-xs">Close terminal</Button>
+                    <Button size="xs" type="button" data-action="cancel-close-terminal" onClick={() => setState((s) => closeCancelled(s))} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-xs">Cancel</Button>
                 </div>
             ) : null}
 
@@ -637,14 +650,15 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                     <div data-terminal-empty="" className="flex h-full flex-col items-center justify-center gap-2 text-[13px] text-[var(--fg-3)]">
                         <p>No terminals open in {workspace.name ?? workspace.id}.</p>
                         {readOnly ? null : (
-                        <button
+                        <Button
+                            size="xs"
                             type="button"
                             data-terminal-add-empty=""
                             onClick={() => { void openTerminal().catch(() => {}); }}
                             className="rounded-md border border-[var(--border-1)] px-2.5 py-1 text-xs hover:bg-[var(--bg-2)]"
                         >
                             Open a terminal
-                        </button>
+                        </Button>
                         )}
                     </div>
                 )}
@@ -725,8 +739,8 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                         Genie forgets this workspace and its {ops.agentCount} agents. The folder <span className="font-mono">{workspace.path}</span> is not touched — every file stays where it is.
                     </p>
                     <div className="mt-2 flex gap-2">
-                        <button type="button" data-action="confirm-remove" onClick={ops.onConfirmRemove} className="rounded-lg bg-[var(--danger)] px-3 py-1.5 text-xs text-white">Remove from Genie</button>
-                        <button type="button" onClick={ops.onCancelRemove} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-xs">Cancel</button>
+                        <Button size="xs" color="red" type="button" data-action="confirm-remove" onClick={ops.onConfirmRemove} className="rounded-lg px-3 py-1.5 text-xs">Remove from Genie</Button>
+                        <Button size="xs" type="button" onClick={ops.onCancelRemove} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-xs">Cancel</Button>
                     </div>
                 </div>
             ) : null}
@@ -791,7 +805,7 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                                         ) : (
                                             <input type="text" defaultValue={String(value)} onBlur={(e) => ops.settings!.onSet(def.key, e.target.value)} className="w-full min-w-0 rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5" />
                                         )}
-                                        {overridden ? <button type="button" data-action="ws-setting-reset" data-ws-key={def.key} onClick={() => ops.settings!.onReset(def.key)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]" title="Drop this workspace's override; the workstation value applies again">reset</button> : null}
+                                        {overridden ? <Button size="xs" type="button" data-action="ws-setting-reset" data-ws-key={def.key} onClick={() => ops.settings!.onReset(def.key)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]" title="Drop this workspace's override; the workstation value applies again">reset</Button> : null}
                                         </div>
                                     </li>
                                 );
@@ -849,8 +863,8 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                                     <span className="font-mono text-[11px] text-[var(--fg-4)]">{r.path}</span>
                                     {r.host ? <span className="rounded bg-[var(--bg-2)] px-1 text-[10px] uppercase tracking-wide text-[var(--fg-3)]">host</span> : null}
                                     <span className="ml-auto" />
-                                    <button type="button" data-action="open-repo" onClick={() => ops.repos!.onOpen(r.path)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Open</button>
-                                    {!r.host ? <button type="button" data-action="remove-repo" data-repo-slug={r.slug} onClick={() => ops.repos!.onRemove(r.slug)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Remove</button> : null}
+                                    <Button size="xs" type="button" data-action="open-repo" onClick={() => ops.repos!.onOpen(r.path)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Open</Button>
+                                    {!r.host ? <Button size="xs" type="button" data-action="remove-repo" data-repo-slug={r.slug} onClick={() => ops.repos!.onRemove(r.slug)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Remove</Button> : null}
                                 </li>
                             ))}
                         </ul>
@@ -859,7 +873,7 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                         <input name="name" placeholder="Name" className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5" />
                         <input name="path" placeholder="repos/<folder>" className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5 font-mono" />
                         <PathBrowse name="path" root={workspace.path} />
-                        <button type="submit" className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Add repo</button>
+                        <Button size="xs" type="submit" className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Add repo</Button>
                     </form>
                 </section>
             ) : null}
@@ -930,8 +944,8 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                     <span>{workspace.name} files are open in their own window.</span>
                     <span data-files-window-route="" className="font-mono text-[11px] text-[var(--fg-4)]">{`genie://files/${workspace.id}`}</span>
                     {/* A second pop-out of a window already open FOCUSES it (`FilesWindows.popOut` re-opens the route): that is the board's `Focus window`. */}
-                    {onPopOutFiles ? <button type="button" data-action="focus-files-window" onClick={() => onPopOutFiles()} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Focus window</button> : null}
-                    <button type="button" data-action="bring-back-files" onClick={() => onBringBackFiles?.()} className="rounded-md border border-[var(--primary-hover)] bg-[var(--primary)] px-2 py-0.5 text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]">Bring back</button>
+                    {onPopOutFiles ? <Button size="xs" type="button" data-action="focus-files-window" onClick={() => onPopOutFiles()} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Focus window</Button> : null}
+                    <Button size="xs" color="blue" type="button" data-action="bring-back-files" onClick={() => onBringBackFiles?.()} className="rounded-md px-2 py-0.5">Bring back</Button>
                 </div>
             ) : null}
             {/* FILES — ITS OWN TAB (beta.35 #41; the owner: the panel docked beside the dashboard was "garbage"): the tree
@@ -970,7 +984,7 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                     return (
                         <div data-designed-tab-missing="" className="flex flex-1 flex-col items-center justify-center gap-2 text-[13px] text-[var(--fg-3)]">
                             <p>This tab is not in {label} any more.</p>
-                            <button type="button" onClick={() => onViewChange?.('home')} className="rounded-md border border-[var(--border-1)] px-2 py-1 text-xs hover:bg-[var(--bg-2)]">Back to the dashboard</button>
+                            <Button size="xs" type="button" onClick={() => onViewChange?.('home')} className="rounded-md border border-[var(--border-1)] px-2 py-1 text-xs hover:bg-[var(--bg-2)]">Back to the dashboard</Button>
                         </div>
                     );
                 }

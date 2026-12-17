@@ -35,12 +35,15 @@ describe('layout modes', () => {
 
     it('the four-way control marks the current mode; with no settings ops it still renders single and no control', () => {
         const html = render('rows');
-        expect(html).toContain('data-action="layout-single"');
-        expect(html).toContain('data-action="layout-columns"');
-        expect(html).toContain('data-action="layout-rows" data-current="true"');
-        expect(html).toContain('data-action="layout-grid"');
+        // A react-fancy MultiSwitch (Tynn #1115): a radio group, the mode in use checked.
+        const group = html.slice(html.indexOf('data-layout-control'));
+        expect(group).toContain('role="radiogroup"');
+        expect(group).toMatch(/role="radio" aria-checked="false"[^>]*>single</);
+        expect(group).toMatch(/role="radio" aria-checked="false"[^>]*>columns</);
+        expect(group).toMatch(/role="radio" aria-checked="true"[^>]*>rows</);
+        expect(group).toMatch(/role="radio" aria-checked="false"[^>]*>grid</);
         const bare = render('grid', null);
         expect(bare).toContain('data-layout="single"');
-        expect(bare).not.toContain('data-action="layout-grid"');
+        expect(bare).not.toContain('data-layout-control');
     });
 });
