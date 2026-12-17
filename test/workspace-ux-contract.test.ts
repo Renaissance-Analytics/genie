@@ -106,9 +106,9 @@ describe('the contract file', () => {
             repository: 'Renaissance-Analytics/tynn.ai',
             contract: 'workspace-ux',
             version: '0.15.0',
-            commit: '5d3aca31b2e5b64a04435eb5d1ef6aad47e9ffc0',
+            commit: '954ca34690edb63df6a3df075f1a6bbde6095377',
             path: 'contracts/workspace-ux/0.15.0/workspace-ux.json',
-            sha256: '0282a4a5e3b9e51e5dc0806613f6a459f2be5dd017090c5500ef0c3a59ff1485',
+            sha256: '9e37c687c5a12a7ae73fb8b6e3d192d4778c84ccc411f3a2bf5dedd129be457a',
         });
     });
 

@@ -82,13 +82,14 @@ export async function refusal(res: { status: number; json(): Promise<unknown> })
 
 /** What a slice.refusal adds beyond its message; nothing for any other answer (a release's or a task's errors.status). */
 export function sliceRefusalOf(raw: unknown): SliceRefusalDetail {
-    const b = raw as { refused?: unknown; code?: unknown; rule?: { scope?: unknown; key?: unknown }; missing?: unknown; fix?: { who?: unknown } } | null;
+    const b = raw as { refused?: unknown; code?: unknown; rule?: { scope?: unknown; key?: unknown }; missing?: unknown; fix?: { who?: unknown }; revision?: unknown } | null;
     if (b === null || typeof b !== 'object' || b.refused !== true) return {};
     return {
         ...(typeof b.code === 'string' ? { code: b.code } : {}),
         ...(b.rule && typeof b.rule.scope === 'string' && typeof b.rule.key === 'string' ? { rule: { scope: b.rule.scope, key: b.rule.key } } : {}),
         ...(Array.isArray(b.missing) ? { missing: b.missing.filter((m): m is string => typeof m === 'string') } : {}),
         ...(b.fix && typeof b.fix.who === 'string' ? { fix: { who: b.fix.who } } : {}),
+        ...(typeof b.revision === 'number' && Number.isInteger(b.revision) ? { revision: b.revision } : {}),
     };
 }
 

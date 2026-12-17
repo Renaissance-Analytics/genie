@@ -2,7 +2,7 @@
   "$id": "https://raw.githubusercontent.com/Renaissance-Analytics/tynn.ai/main/contracts/workspace-ux/0.15.0/workspace-ux.json",
   "contract": "workspace-ux",
   "version": "0.15.0",
-  "about": "The workspace UX tynn.ai and Genie both offer, surface by surface: what a person can DO there, what STATES they see, and the API each action uses. tynn.ai, Genie and genie-cloud each declare against it, and each repo's checks fail when its code and this file disagree. Canonical in Renaissance-Analytics/tynn.ai at contracts/workspace-ux/0.15.0/workspace-ux.json, published on main and never rewritten (genie#1295). Genie and genie-cloud carry a byte-identical copy beside a pin that records the version and sha256 of these bytes. Version 0.15.0 is the pull board (the PM cutover's web UI, Tynn #1054): the board is one per repository, by Slice state, with WIP counters and Pull next; a card moves only by a verb, and the action ids are the verbs (slice.run, release.activate, task.submit) on paths named for the model (/slices/…, /releases/…). The old board's page, levels, drag and status transitions are gone, and so are the two old surfaces beside it; issues are triaged with a link back instead of copied; the rule settings left the Details page for the Rules page. 0.14.0 was the rename and nothing else. It also names the Spike page (Tynn #936): Spike groups and their measured results, read and decided through the PM routes; a memo is signed on tynn.ai only.",
+  "about": "The workspace UX tynn.ai and Genie both offer, surface by surface: what a person can DO there, what STATES they see, and the API each action uses. tynn.ai, Genie and genie-cloud each declare against it, and each repo's checks fail when its code and this file disagree. Canonical in Renaissance-Analytics/tynn.ai at contracts/workspace-ux/0.15.0/workspace-ux.json, published on main and never rewritten (genie#1295). Genie and genie-cloud carry a byte-identical copy beside a pin that records the version and sha256 of these bytes. Version 0.15.0 is the pull board (the PM cutover's web UI, Tynn #1054): the board is one per repository, by Slice state, with WIP counters and Pull next; a card moves only by a verb, and the action ids are the verbs (slice.run, release.activate, task.submit) on paths named for the model (/slices/…, /releases/…). The old board's page, levels, drag and status transitions are gone, and so are the two old surfaces beside it; issues are triaged with a link back instead of copied; the rule settings left the Details page for the Rules page. 0.14.0 was the rename and nothing else. It also names the Spike page (Tynn #936): Spike groups and their measured results, read and decided through the PM routes; a memo is signed on tynn.ai only. It also names the Rules page (Tynn #935): the owner reads and edits the rules and decides agents' proposals through the PM routes.",
   "placeholders": {
     "{P}": "the web project prefix: /u/{user}/{project} or /o/{organization}/{project}",
     "{projectId}": "the Tynn project's id (the workspace's project.json tynn.projectId)"
@@ -2061,6 +2061,332 @@
           "web": "POST spikes.sign",
           "api": null,
           "rule": "only the signer spike.memo_signoff names (the project owner unless spike.owner_may_sign is off), as a person on tynn.ai's Spike page: there is no API; link to signoff.url"
+        }
+      ]
+    },
+    {
+      "id": "rules",
+      "title": "Rules",
+      "tynn": {
+        "page": "v2/Project/Rules",
+        "route": "rules",
+        "pageAccess": null
+      },
+      "data": {
+        "api": {
+          "method": "GET",
+          "path": "/rules"
+        },
+        "about": "tynn.ai's Rules page (Tynn #935): each repository's and each agent's ruleset (pm-rules/1: WIP limits, tiers, sign-offs, approvals, claims, review), the overrides that select an agent's value in one repository, and the effective value of every rule for agent x repository with where it comes from. The project owner only, as a person: anyone else is answered 404, and a key is refused (it proposes a change instead). Built by the Rules page's own builder (RulesPage).",
+        "gate": "the project owner (destroyAsOwner), as a person; no page key",
+        "answer": [
+          "schema",
+          "project_id",
+          "can_manage_rules",
+          "overrides_revision",
+          "repositories",
+          "agents",
+          "overrides",
+          "effective",
+          "catalogue",
+          "rules_url"
+        ],
+        "fields": {
+          "repository": [
+            "id",
+            "name",
+            "url",
+            "kind",
+            "ruleset",
+            "wip"
+          ],
+          "agent": [
+            "id",
+            "name",
+            "status",
+            "ruleset"
+          ],
+          "ruleset": [
+            "id",
+            "revision",
+            "rules",
+            "preset_id",
+            "updated_at",
+            "history"
+          ],
+          "history": [
+            "revision",
+            "rules",
+            "reason",
+            "via",
+            "by",
+            "at",
+            "proposed_by"
+          ],
+          "wip": [
+            "count",
+            "limit",
+            "counts"
+          ],
+          "override": [
+            "id",
+            "agent_id",
+            "repository_id",
+            "key",
+            "reason",
+            "source",
+            "selected_by",
+            "created_at",
+            "revoked_at",
+            "revoked_by"
+          ],
+          "effective": [
+            "agent_id",
+            "repository_id",
+            "rules"
+          ],
+          "value": [
+            "key",
+            "value",
+            "source",
+            "scope",
+            "revision"
+          ],
+          "proposal": [
+            "proposal",
+            "repo",
+            "agent",
+            "reason",
+            "changes",
+            "widens",
+            "expected_revision",
+            "created_at",
+            "expires_in",
+            "can_decide",
+            "approve",
+            "reject"
+          ]
+        },
+        "sources": "value.source and value.scope say where an effective value comes from: the default, the repository's ruleset, the agent's ruleset, or an override selecting the agent's value in that repository",
+        "revision": "compare-and-swap: a ruleset edit names that ruleset's revision (ruleset.revision); an override select or clear names overrides_revision. A stale one is refused stale_revision with the current revision",
+        "catalogue": "catalogue is pm-rules/1 as Tynn knows it: the keys, tiers, WIP states, permissions and approval levels a client may offer; a client invents none",
+        "proposals": {
+          "method": "GET",
+          "path": "/rules/proposals",
+          "answer": [
+            "type",
+            "proposals"
+          ]
+        }
+      },
+      "states": [
+        {
+          "id": "loading",
+          "what": "the rules are being read"
+        },
+        {
+          "id": "repositories",
+          "what": "each repository's ruleset: its WIP limit and what it counts, its tier and sign-off rules, its revision and history"
+        },
+        {
+          "id": "agents",
+          "what": "each agent's ruleset: its tier, permissions and WIP per agent"
+        },
+        {
+          "id": "effective",
+          "what": "for an agent in a repository, every rule's effective value and where it comes from"
+        },
+        {
+          "id": "overrides",
+          "what": "the overrides in force (and revoked ones), each with its reason and who selected it"
+        },
+        {
+          "id": "edit",
+          "what": "the owner edits a ruleset or selects or clears an override, at the revision read"
+        },
+        {
+          "id": "stale",
+          "what": "a write made against an old revision is refused; the client reads the rules again"
+        },
+        {
+          "id": "proposals",
+          "what": "agents' pending proposals: the diff (each key from and to), the reason, the agent, when, and what widens agents' powers; the owner approves or rejects with a reason"
+        },
+        {
+          "id": "refused",
+          "what": "a refused write shows the reason Tynn gave (code, message, rule, missing), with the fix it names"
+        },
+        {
+          "id": "not-owner",
+          "what": "only the project owner sees the Rules; anyone else sees nothing here"
+        },
+        {
+          "id": "not-linked",
+          "what": "the workspace has no Tynn project"
+        },
+        {
+          "id": "signed-out",
+          "what": "Genie is not paired with Tynn, or the pairing lacks the board scope"
+        }
+      ],
+      "actions": [
+        {
+          "id": "rules.read",
+          "web": "GET rules",
+          "api": {
+            "method": "GET",
+            "path": "/rules"
+          }
+        },
+        {
+          "id": "rules.effective",
+          "web": "GET rules.effective",
+          "api": null,
+          "rule": "the effective rules are in GET /rules (effective[]); there is no separate read"
+        },
+        {
+          "id": "rules.repo.edit",
+          "web": "PUT rules.repos.update",
+          "api": {
+            "method": "PUT",
+            "path": "/rules/repos/{repositoryId}"
+          },
+          "body": [
+            "rules",
+            "expected_revision",
+            "reason"
+          ],
+          "answer": [
+            "type",
+            "scope",
+            "id",
+            "ruleset"
+          ],
+          "rule": "the project owner; rules is {key: value} (null clears a key) checked against pm-rules/1; expected_revision is the ruleset's"
+        },
+        {
+          "id": "rules.repo.preset",
+          "web": "POST rules.repos.preset",
+          "api": null,
+          "rule": "a preset is applied on tynn.ai's Rules page; open rules_url"
+        },
+        {
+          "id": "rules.agent.edit",
+          "web": "PUT rules.agents.update",
+          "api": {
+            "method": "PUT",
+            "path": "/rules/agents/{agentId}"
+          },
+          "body": [
+            "rules",
+            "expected_revision",
+            "reason"
+          ],
+          "answer": [
+            "type",
+            "scope",
+            "id",
+            "ruleset"
+          ],
+          "rule": "the project owner; an agent's ruleset (tier, permissions, WIP per agent); expected_revision is the ruleset's"
+        },
+        {
+          "id": "rules.override.select",
+          "web": "POST rules.overrides.store",
+          "api": {
+            "method": "POST",
+            "path": "/rules/overrides"
+          },
+          "body": [
+            "agent_id",
+            "repository_id",
+            "key",
+            "reason",
+            "expected_revision"
+          ],
+          "answer": [
+            "type",
+            "override",
+            "overrides_revision"
+          ],
+          "rule": "the project owner; only an overridable key (catalogue.overridable); expected_revision is overrides_revision"
+        },
+        {
+          "id": "rules.override.clear",
+          "web": "DELETE rules.overrides.revoke",
+          "api": {
+            "method": "DELETE",
+            "path": "/rules/overrides/{overrideId}"
+          },
+          "body": [
+            "expected_revision"
+          ],
+          "answer": [
+            "type",
+            "override",
+            "overrides_revision"
+          ],
+          "rule": "the project owner; expected_revision is overrides_revision"
+        },
+        {
+          "id": "rule_proposal.list",
+          "api": {
+            "method": "GET",
+            "path": "/rules/proposals"
+          }
+        },
+        {
+          "id": "rule_proposal.approve",
+          "web": "POST manage.approvals.approve",
+          "api": {
+            "method": "POST",
+            "path": "/rules/proposals/{proposalId}/approve"
+          },
+          "answer": [
+            "type",
+            "proposal",
+            "status",
+            "repo",
+            "set",
+            "unset",
+            "reason",
+            "expected_revision",
+            "digest",
+            "expires_at",
+            "decided_by",
+            "rules_url",
+            "invalidated_reason",
+            "result"
+          ],
+          "rule": "the project owner, as a person; the ruleset is written at once (status executed), or the proposal is invalidated if the ruleset moved"
+        },
+        {
+          "id": "rule_proposal.reject",
+          "web": "POST manage.approvals.reject",
+          "api": {
+            "method": "POST",
+            "path": "/rules/proposals/{proposalId}/reject"
+          },
+          "body": [
+            "reason"
+          ],
+          "answer": [
+            "type",
+            "proposal",
+            "status",
+            "repo",
+            "set",
+            "unset",
+            "reason",
+            "expected_revision",
+            "digest",
+            "expires_at",
+            "decided_by",
+            "rules_url",
+            "invalidated_reason",
+            "result"
+          ],
+          "rule": "the project owner, as a person; nothing is written"
         }
       ]
     }

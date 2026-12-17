@@ -355,7 +355,7 @@ probe "the-cookie-is-sent-on-the-exchange" src/main/host-tynn-account.ts \
 
 # P3.4 cut c: the host's HTTPS. Broken, each of these sends a token where it should not, or refuses Tynn.
 probe "explicit-verification-beats-the-env-variable" src/main/host-https-fetch.ts \
-    "        const ask = request(target, { method: init.method, headers: init.headers, agent, rejectUnauthorized: true, signal: init.signal }, (res) => {" "        const ask = request(target, { method: init.method, headers: init.headers, signal: init.signal, agent: new Agent({ ca: [...rootsOfThisMachine()] }) }, (res) => {" \
+    "        const ask = request(target, { method: init.method, headers, agent, rejectUnauthorized: true, signal: init.signal }, (res) => {" "        const ask = request(target, { method: init.method, headers, signal: init.signal, agent: new Agent({ ca: [...rootsOfThisMachine()] }) }, (res) => {" \
     test/host-https-fetch.test.ts "turns nothing off"
 
 probe "the-trust-set-is-the-machines" src/main/host-https-fetch.ts \

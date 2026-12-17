@@ -5,6 +5,7 @@ import { type BoardLiveSignal, BOARD_LIVE, LIVE_QUIET_MS, type BoardOp, type Boa
 import { parseFeatures, type FeaturesView } from './tynn-features.js';
 import { issuesQueryPath, normalizeIssueFilters, parseIssueQueue, type IssueQueueView } from './tynn-issues.js';
 import type { SpikesView } from './tynn-spikes.js';
+import type { RulesView } from './tynn-rules.js';
 
 /**
  * THE TYNN TAB IS tynn.ai's WORKSPACE (genie#1295). The owner, 2026-10-31: "all I see is the board view for the tynn
@@ -17,7 +18,7 @@ import type { SpikesView } from './tynn-spikes.js';
 
 // ── The tab's pages, in tynn.ai's order with tynn.ai's icons (projectTabs.js) ────────────────────────────────────────
 
-export type TynnSectionId = 'home' | 'issues' | 'plans' | 'board' | 'spikes' | 'releases' | 'features' | 'activity' | 'manage';
+export type TynnSectionId = 'home' | 'issues' | 'plans' | 'board' | 'spikes' | 'releases' | 'features' | 'activity' | 'manage' | 'rules';
 export interface TynnSection { readonly id: TynnSectionId; readonly icon: string; readonly label: string }
 
 /**
@@ -33,6 +34,9 @@ export const TYNN_SECTIONS: readonly TynnSection[] = [
     { id: 'spikes', icon: 'flask-conical', label: 'Spikes' },
     { id: 'releases', icon: 'rocket', label: 'Releases' },
     { id: 'features', icon: 'layout-grid', label: 'Features' },
+    // tynn.ai's Rules page (PM GC-4, Tynn #935): last, where tynn.ai keeps it (under Settings). The project owner's alone:
+    // Tynn answers anyone else 404, and a share-link guest's window is refused the page doors by the host (OWNER_ONLY).
+    { id: 'rules', icon: 'shield-check', label: 'Rules' },
 ];
 
 /** The page the tab opens on: the project's Home, as tynn.ai's project opens on it (row H1). Without a page door, the board. */
@@ -57,8 +61,8 @@ export function writeTynnSection(storage: Store | null, workspaceId: string, sec
 }
 
 /** A page of the tab that is read as one answer (the board has its own door and scope query). */
-export type TynnPage = 'issues' | 'releases' | 'home' | 'features' | 'spikes';
-export const TYNN_PAGES: readonly TynnPage[] = ['issues', 'releases', 'home', 'features', 'spikes'];
+export type TynnPage = 'issues' | 'releases' | 'home' | 'features' | 'spikes' | 'rules';
+export const TYNN_PAGES: readonly TynnPage[] = ['issues', 'releases', 'home', 'features', 'spikes', 'rules'];
 
 /**
  * What a page of the tab hears on the board's channel (0.15.0's releases and home `live.events`): each one is a doorbell
@@ -496,7 +500,7 @@ export type TynnPageActionAnswer = ({ ok: true } & TynnPageView) | { ok: true; p
 // ── Reading a page ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type TynnPageQuery = Readonly<Record<string, string | undefined>>;
-export type TynnPageView = { readonly page: 'issues'; readonly view: IssueQueueView } | { readonly page: 'releases'; readonly view: ReleasesView } | { readonly page: 'home'; readonly view: HomeView } | { readonly page: 'features'; readonly view: FeaturesView } | { readonly page: 'spikes'; readonly view: SpikesView };
+export type TynnPageView = { readonly page: 'issues'; readonly view: IssueQueueView } | { readonly page: 'releases'; readonly view: ReleasesView } | { readonly page: 'home'; readonly view: HomeView } | { readonly page: 'features'; readonly view: FeaturesView } | { readonly page: 'spikes'; readonly view: SpikesView } | { readonly page: 'rules'; readonly view: RulesView };
 
 /** GET a page of the workspace's project: only the query the page's contract declares, and only real values. */
 export function tynnPagePath(projectId: string, page: TynnPage, query: TynnPageQuery): string {
@@ -506,6 +510,8 @@ export function tynnPagePath(projectId: string, page: TynnPage, query: TynnPageQ
     if (page === 'features') return `/api/v1/projects/${encodeURIComponent(projectId)}/features`;
     // Spikes is read by its own client (list, then a group); this is its list.
     if (page === 'spikes') return `/api/v1/projects/${encodeURIComponent(projectId)}/spike-groups`;
+    // Rules is read by its own client (the rules, and the pending proposals beside them); this is the rules.
+    if (page === 'rules') return `/api/v1/projects/${encodeURIComponent(projectId)}/rules`;
     if (page === 'home') {
         if (query.section !== undefined && (HOME_SECTIONS as readonly string[]).includes(query.section)) q.append('section', query.section);
         if (query.range !== undefined && (HOME_RANGES as readonly string[]).includes(query.range)) q.append('range', query.range);

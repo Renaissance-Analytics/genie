@@ -154,6 +154,38 @@ describe('it answers as the window’s fetch did', () => {
         expect(seen).toEqual({ method: 'POST', auth: 'Bearer t', cookie: 'genie_token=c', body: '{"a":1}' });
     });
 
+    // PM GC-4 (Tynn #935): clearing a rule override is DELETE /rules/overrides/{id} with {expected_revision}. Node sends a
+    // DELETE (or GET/HEAD/OPTIONS) body unframed unless its length is given, so the server read none and the clear reached
+    // Tynn with no revision — found by the real app (CDP F3), not by the client's fake port.
+    for (const method of ['DELETE', 'PUT', 'PATCH'] as const) {
+        it(`sends a ${method}'s body, framed with its length (in bytes)`, async () => {
+            let seen: { method?: string; length?: string; body?: string } = {};
+            const url = await tlsServer(GENIE_CA, (req, res) => {
+                let body = '';
+                req.setEncoding('utf8');
+                req.on('data', (chunk) => { body += chunk; });
+                req.on('end', () => { seen = { method: req.method ?? '', length: req.headers['content-length'] ?? '', body }; res.end('{}'); });
+            });
+            const body = '{"expected_revision":8,"note":"é"}';
+            await hostHttpsFetch({ machineRoots: trusted })(`${url}/rules/overrides/ov-1`, { ...GET, method, headers: { 'Content-Type': 'application/json' }, body });
+            // The multi-byte é makes the byte length differ from the string length: the length must be the bytes'.
+            expect(Buffer.byteLength(body)).not.toBe(body.length);
+            expect(seen).toEqual({ method, length: String(Buffer.byteLength(body)), body });
+        });
+    }
+    for (const method of ['GET'] as const) {
+        it(`a ${method} with no body sends no Content-Length (and no body; the transport's methods have no HEAD)`, async () => {
+            let seen: { method?: string; length?: string | null; body?: string } = {};
+            const url = await tlsServer(GENIE_CA, (req, res) => {
+                let body = '';
+                req.on('data', (chunk) => { body += chunk; });
+                req.on('end', () => { seen = { method: req.method ?? '', length: req.headers['content-length'] ?? null, body }; res.end(); });
+            });
+            await hostHttpsFetch({ machineRoots: trusted })(`${url}/rules`, { ...GET, method, headers: {} });
+            expect(seen).toEqual({ method, length: null, body: '' });
+        });
+    }
+
     it('a 404 is an answer, not an error', async () => {
         const url = await tlsServer(GENIE_CA, answers(404, { message: 'Not Found' }));
         const res = await hostHttpsFetch({ machineRoots: trusted })(`${url}/`, GET);

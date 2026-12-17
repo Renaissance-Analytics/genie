@@ -10,6 +10,8 @@ import type { FeaturesView } from '../../core/tynn-features.js';
 import { TynnReleasesPanel } from './TynnReleasesPanel.js';
 import { TynnSpikesPanel, type SpikeDecideOp } from './TynnSpikesPanel.js';
 import type { SpikesView } from '../../core/tynn-spikes.js';
+import { TynnRulesPanel, type RulesOp } from './TynnRulesPanel.js';
+import type { RulesView } from '../../core/tynn-rules.js';
 import { TynnIssuesTab } from './TynnIssuesPanel.js';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 import type { TynnIssuesHost } from '../../core/tynn-issues.js';
@@ -202,6 +204,44 @@ export function TynnSpikesTab({ workspaceId, host }: { workspaceId: string; host
     return <TynnSpikesPanel state={state} onGroup={pick} onDecide={(b) => { void onDecide(b); }} decide={decide} />;
 }
 
+/** Which row a rules write belongs to, so the panel shows its progress and its refusal there. */
+function rulesOpKey(input: TynnPageActionInput): string {
+    if (input.action === 'rules.repo.edit') return `repository:${input.id ?? ''}`;
+    if (input.action === 'rules.agent.edit') return `agent:${input.id ?? ''}`;
+    if (input.action === 'rules.override.select') return 'override:new';
+    if (input.action === 'rules.override.clear') return `override:${input.id ?? ''}`;
+    return `proposal:${input.id ?? ''}`;
+}
+
+/**
+ * The Rules page (PM GC-4, Tynn #935): the project owner's rules and the agents' pending proposals, read at the
+ * contract's doors. Each write goes through the page's write; on success the rules are read again. A stale revision is
+ * said plainly and the rules are read again at once, so the next edit starts from what Tynn has; any other refusal stays
+ * on the page in Tynn's words until the next write.
+ */
+export function TynnRulesTab({ workspaceId, host }: { workspaceId: string; host: TynnTabHost }) {
+    const [state, setState] = useState<TynnPageState<RulesView>>({ state: 'loading' });
+    const [op, setOp] = useState<RulesOp | null>(null);
+    const read = useCallback(async () => {
+        if (!host.page) { setState({ state: 'error', reason: 'This Genie cannot read Tynn\'s Rules page.' }); return; }
+        const r = await host.page(workspaceId, 'rules', {});
+        if (r.ok && r.page === 'rules') setState({ state: 'ready', view: r.view });
+        else if (r.ok) setState({ state: 'error', reason: 'Tynn answered with a different workspace page.' });
+        else setState(r.state === 'not-linked' ? { state: 'not-linked' } : r.state === 'signed-out' ? { state: 'signed-out', reason: r.reason } : { state: 'error', reason: r.reason });
+    }, [host, workspaceId]);
+    useEffect(() => { void read(); }, [read]);
+    const onAction = async (input: TynnPageActionInput) => {
+        if (!host.pageAct) return;
+        const key = rulesOpKey(input);
+        setOp({ key, phase: 'running' });
+        const r = await host.pageAct(workspaceId, input);
+        if (r.ok) { setOp(null); await read(); return; }
+        setOp({ key, phase: 'refused', refusal: r });
+        if (r.state !== 'mismatch' && r.code === 'stale_revision') await read();
+    };
+    return <TynnRulesPanel state={state} op={op} onAction={(i) => { void onAction(i); }} />;
+}
+
 /** The tab: the page nav, and the page that is open. */
 /** This device's store; `null` where there is none, or it refuses. */
 function deviceStore(): Storage | null {
@@ -245,6 +285,7 @@ export function TynnTab({ workspaceId, host: rawHost, issues: rawIssues, initial
 function TynnSectionPage({ section, workspaceId, host, issues }: { section: TynnSectionId; workspaceId: string; host: TynnTabHost; issues: TynnIssuesHost | undefined }) {
     return section === 'issues' && issues ? <TynnIssuesTab workspaceId={workspaceId} host={issues} />
         : section === 'spikes' && host.page ? <TynnSpikesTab workspaceId={workspaceId} host={host} />
+        : section === 'rules' && host.page ? <TynnRulesTab workspaceId={workspaceId} host={host} />
         : section === 'releases' && host.page ? <TynnReleasesTab workspaceId={workspaceId} host={host} />
         : section === 'home' && host.page ? <TynnHomeTab workspaceId={workspaceId} host={host} />
         : section === 'features' && host.page ? <TynnFeaturesTab workspaceId={workspaceId} host={host} />

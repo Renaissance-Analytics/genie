@@ -5,6 +5,7 @@ import { readTynnIssues } from './tynn-issues-client.js';
 import { readTynnReleases } from './tynn-releases-client.js';
 import { decideBody, spikesActionRequest } from '../core/tynn-spikes.js';
 import { readTynnSpikes } from './tynn-spikes-client.js';
+import { readTynnRules, runTynnRulesAction } from './tynn-rules-client.js';
 
 /**
  * THE TYNN TAB'S OTHER PAGES TALK TO TYNN AS AN APP, the same way the board does (genie#1295; tynn-board-client.ts):
@@ -28,6 +29,8 @@ export async function readTynnPage(
     if (page === 'releases') return readTynnReleases(ports, workspaceId, query);
     // Spikes reads the groups, then one group (PM GC-3).
     if (page === 'spikes') return readTynnSpikes(ports, workspaceId, query);
+    // Rules reads the rules and the pending proposals (PM GC-4); the project owner's alone.
+    if (page === 'rules') return readTynnRules(ports, workspaceId);
     const projectId = ports.projectFor(workspaceId);
     if (projectId === null) return NOT_LINKED;
     if (!ports.signedIn()) return SIGNED_OUT;
@@ -79,6 +82,9 @@ export async function runTynnPageAction(ports: TynnBoardPorts, workspaceId: stri
         catch (error) { return thrownRefusal(error); }
         return answer.ok ? { ok: true, page: null } : refusal(answer);
     }
+    // The Rules' writes (PM GC-4): a ruleset, an override, a proposal; the tab reads the rules again.
+    const rulesAnswer = await runTynnRulesAction(ports, projectId, input.action, input.id, input.body);
+    if (rulesAnswer !== null) return rulesAnswer;
     const request = typeof input.action === 'string' ? homeActionRequest(projectId, input.action) : null;
     const shape = request ? PAGE_BODY[input.action] : undefined;
     if (request === null || shape === undefined) return { ok: false, state: 'error', reason: `The Tynn tab does not offer ${String(input.action)} here.` };

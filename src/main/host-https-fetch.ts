@@ -138,7 +138,11 @@ export function hostHttpsFetch(options: HostHttpsOptions = {}): HostHttpsFetch {
     };
 
     const send = (target: URL, init: HostHttpsInit, agent: Agent, hops = 0): ReturnType<HostHttpsFetch> => new Promise((resolve, reject) => {
-        const ask = request(target, { method: init.method, headers: init.headers, agent, rejectUnauthorized: true, signal: init.signal }, (res) => {
+        // A body goes with its length in bytes (PM GC-4): Node frames a DELETE (or GET/HEAD/OPTIONS) body only when it is
+        // told its length, so without it a server reads none — a rule override's clear reached Tynn with no revision.
+        const headers = init.body === undefined ? init.headers
+            : { ...Object.fromEntries(Object.entries(init.headers).filter(([name]) => name.toLowerCase() !== 'content-length')), 'Content-Length': String(Buffer.byteLength(init.body)) };
+        const ask = request(target, { method: init.method, headers, agent, rejectUnauthorized: true, signal: init.signal }, (res) => {
             const status = res.statusCode ?? 0;
             if (status >= 300 && status < 400) {
                 res.destroy();
