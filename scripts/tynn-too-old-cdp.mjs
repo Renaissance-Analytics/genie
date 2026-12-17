@@ -26,6 +26,7 @@
  * Prints `### tynn-too-old <check>=PASS|FAIL  detail`, then `### tynn-too-old=PASS|FAIL`. Shots and proof.json in
  * ci-out/tynn-too-old/. Capped at 9 min; every exit ends what it started.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -142,6 +143,15 @@ let app = null;
 let cdp = null;
 const servers = [];
 const ev = (expression) => cdp.evaluate(expression);
+/** Runs a fixed function in the page with values as CDP arguments, never as code text (scripts/cdp-call.mjs, #2250). */
+async function call(fn, ...args) {
+    const frame = await callFunction((method, params) => cdp.send(method, params, 30_000), fn, args);
+    if (frame?.error) throw new Error(`CDP error: ${JSON.stringify(frame.error)}`);
+    if (frame?.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
+    return frame?.result?.result?.value;
+}
+/** Opens a workspace route by the hash; the workspace and the query come in as arguments. */
+const openWorkspace = (workspace, query = '') => call((ws, q) => { window.location.hash = '#genie://workspace/' + ws + q; return true; }, workspace, query);
 async function waitFor(label, expression, ms = 30_000) {
     const end = Date.now() + ms;
     while (Date.now() < end) {
@@ -225,10 +235,10 @@ async function launch(tag) {
 
 /** The workspace, then its Tynn tab by the tab strip (the hash names it if the strip item is not drawn yet). */
 async function openTynnTab() {
-    await ev(`window.location.hash = '#genie://workspace/${WORKSPACE}'; true`);
+    await openWorkspace(WORKSPACE);
     const strip = await waitFor('the Tynn tab in the strip', `Boolean(document.querySelector('[data-workspace-tab="tynn"]'))`, 45_000);
     if (strip) await ev(`document.querySelector('[data-workspace-tab="tynn"]').click(); true`);
-    else await ev(`window.location.hash = '#genie://workspace/${WORKSPACE}?view=tynn'; true`);
+    else await openWorkspace(WORKSPACE, '?view=tynn');
     return { strip: Boolean(strip), tab: Boolean(await waitFor('the Tynn tab', `Boolean(document.querySelector('[data-tynn-tab]'))`, 30_000)) };
 }
 
