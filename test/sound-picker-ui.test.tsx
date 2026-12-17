@@ -12,10 +12,10 @@ const general = (values: Record<string, boolean | string>) =>
     renderToStaticMarkup(<SettingsSurface data={{ ...EMPTY_FEATURES, settings: { values } }} onAction={() => {}} onNavigate={() => {}} section="notifications" />);
 
 describe('a sound per alert', () => {
-    it('each alert row is ONE Button naming its sound (Tynn #711); the popover of groups and play buttons opens from it, so a closed row holds no native select, option or play button; COUNTED: twenty-six rows', () => {
+    it('each alert row is ONE Button naming its sound (Tynn #711); the popover of groups and play buttons opens from it, so a closed row holds no native select, option or play button; COUNTED: twenty-eight rows', () => {
         const html = general({});
         const rows = html.match(/<li[^>]*data-setting="sound_[a-z]+"[\s\S]*?<\/li>/g) ?? [];
-        expect(rows).toHaveLength(27);
+        expect(rows).toHaveLength(28);
         for (const row of rows) {
             expect(row.match(/data-sound-picker=""/g)).toHaveLength(1);
             expect(row).toMatch(/<button[^>]*data-sound-picker=""[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"/);
