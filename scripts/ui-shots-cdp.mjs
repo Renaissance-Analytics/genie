@@ -24,6 +24,7 @@
  *
  * Out: the shots, proof.json (each check and its value), electron.log. Exit 0 every check passed; 1 one failed; 2 cannot run.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { appVersion, closeWhatsNew, WHATS_NEW_SEEN } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -106,8 +107,9 @@ class Cdp {
             this.#socket.send(JSON.stringify({ id, method, params }));
         });
     }
-    async evaluate(expression) {
-        const frame = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
+    /** Code text, or a function run in the page with `args` as its arguments (scripts/cdp-call.mjs). */
+    async evaluate(expression, ...args) {
+        const frame = typeof expression === 'function' ? await callFunction((m, p) => this.send(m, p, 30_000), expression, args) : await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
         if (frame.error) throw new Error(`CDP error: ${JSON.stringify(frame.error)}`);
         if (frame.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
         return frame.result?.result?.value;
@@ -149,11 +151,12 @@ const proof = { spec: specPath, checks: [], notes: [], log: [] };
 const check = (name, ok, detail) => { proof.checks.push({ name, ok: Boolean(ok), detail }); say(`${ok ? 'PASS' : 'FAIL'} ${name}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); return Boolean(ok); };
 
 let cdp;
-const ev = (expression) => cdp.evaluate(expression);
+// Code text, or [fn, ...args]: a function run in the page with its arguments.
+const ev = (expression) => cdp.evaluate(...[].concat(expression));
 async function waitFor(selector, ms = 30_000) {
     const until = Date.now() + ms;
     while (Date.now() < until) {
-        try { if (await ev(`Boolean(document.querySelector(${JSON.stringify(selector)}))`)) return true; } catch { /* no document yet */ }
+        try { if (await ev([(sel) => Boolean(document.querySelector(sel)), selector])) return true; } catch { /* no document yet */ }
         await sleep(250);
     }
     return false;
@@ -183,7 +186,7 @@ async function sizeWindow() {
     if (inner.w !== WIDTH || inner.h !== HEIGHT) await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
     await sleep(500);
 }
-const centre = (selector) => ev(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+const centre = (selector) => ev([(sel) => { const el = document.querySelector(sel); if (!el) return null; el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, selector]);
 async function mouse(type, at) {
     await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
 }
@@ -202,7 +205,7 @@ try {
     // (test/cdp-whats-new.test.ts), so no click lands on its backdrop.
     if ((await closeWhatsNew(ev, { log: say })).closed) proof.notes.push("a What's new window was open at start and was closed");
     for (const step of spec.steps ?? []) {
-        if (step.route) { await ev(`window.location.hash = ${JSON.stringify(`#${step.route}`)}; true`); await sleep(800); }
+        if (step.route) { await ev([(hash) => { window.location.hash = hash; return true; }, `#${step.route}`]); await sleep(800); }
         else if (step.waitfor) { if (!check(`wait for ${step.waitfor}`, await waitFor(step.waitfor, step.ms ?? 30_000))) throw new Error(`never came: ${step.waitfor}`); }
         else if (step.hover) { const at = await centre(step.hover); if (!at) throw new Error(`nothing to hover: ${step.hover}`); await mouse('mouseMoved', at); await sleep(step.ms ?? 900); }
         else if (step.click) {
