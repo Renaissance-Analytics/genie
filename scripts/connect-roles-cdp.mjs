@@ -74,6 +74,9 @@ function tynnAnswers(req, res) {
     req.on('end', () => {
         const reply = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
         const path = (req.url ?? '').split('?')[0];
+        // /api/meta is the dated-API check (PM GC-1): Tynn answers it to anyone, with no bearer, before any auth check. A Tynn
+        // that does not is "older than this Genie", and the host then refuses every later Tynn call as a version mismatch.
+        if (path === '/api/meta' && req.method === 'GET') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
         if (req.headers.authorization !== `Bearer ${PAIRING}`) return reply(404, { message: 'Not Found' });
         if (path === '/api/v1/me') { asked.me += 1; return reply(200, USER); }
         if (path === '/api/v1/workstations/me' && req.method === 'GET') { asked.role += 1; return reply(200, { role: 'pilot', workstation: { id: THIS_MACHINE, name: 'This machine' } }); }
