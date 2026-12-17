@@ -14,6 +14,7 @@
  *   auth status      exit 0: signed in
  *   update           refused (exit 1, EBUSY) while a session's pid is alive; otherwise the patch version + 1, after
  *                    the ms in <state>/update-ms (so a screenshot can see the step); <state>/fail-update fails it
+ *   install <ver>    the same, to exactly <ver> (what Genie runs to install the version it announced, Tynn #795)
  *   anything else    a session: its pid recorded until it exits; every control request answered (initialize with its
  *                    models), and each `user` frame answered with a short turn (as scripts/esc-unsend-stub-claude.mjs)
  *
@@ -41,7 +42,8 @@ if (args[0] === 'auth' && args[1] === 'status') {
     console.log(JSON.stringify({ loggedIn: true, authMethod: 'stub' }));
     process.exit(0);
 }
-if (args[0] === 'update') {
+const pinned = args[0] === 'install' && /^\d+\.\d+\.\d+/.test(args[1] ?? '') ? args[1] : null;
+if (args[0] === 'update' || pinned !== null) {
     const live = readdirSync(sessions).map((f) => Number(f.replace(/\.pid$/, ''))).filter((pid) => Number.isInteger(pid) && pid !== process.pid && alive(pid));
     if (live.length > 0) {
         event(`update refused in-use=${live.join(',')}`);
@@ -57,9 +59,9 @@ if (args[0] === 'update') {
     const wait = existsSync(join(state, 'update-ms')) ? Number(readFileSync(join(state, 'update-ms'), 'utf8').trim()) : 0;
     if (wait > 0) await new Promise((r) => setTimeout(r, Math.min(wait, 120_000)));
     const [a, b, c] = from.split('.').map(Number);
-    const to = `${a}.${b}.${c + 1}`;
+    const to = pinned ?? `${a}.${b}.${c + 1}`;
     writeFileSync(versionFile, to);
-    event(`update ok from=${from} to=${to}`);
+    event(`update ok from=${from} to=${to}${pinned !== null ? ' via=install' : ''}`);
     console.log(`Successfully updated from ${from} to version ${to}`);
     process.exit(0);
 }

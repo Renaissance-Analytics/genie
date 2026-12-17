@@ -644,6 +644,8 @@ export class SessionHost {
     readonly #stoppingIn = new Map<AgentId, string>();
     /** Agents being moved to the active account now (Tynn #1011): one move at a time per agent. */
     readonly #moving = new Set<AgentId>();
+    /** Every move scheduled or under way, from the switch to the owed prompts handed to the new run (`moved`, Tynn #794). */
+    readonly #moves = new Set<Promise<void>>();
     /** The account each agent was last told it could not move to: told once per account, not on every turn. */
     readonly #toldStayed = new Map<AgentId, string>();
     /** Tynn #1084: an agent that cannot move to the active account (`to`), and why, in plain words, for its row and the panel. */
@@ -1674,7 +1676,7 @@ export class SessionHost {
             const stays = this.#staysWhy(entry) !== null;
             if (stays && options.fresh !== true) continue;
             this.#toldStayed.delete(id);
-            void this.#considerMove(id, true, stays);
+            this.#trackMove(this.#considerMove(id, true, stays));
             count += 1;
         }
         return count;
@@ -1800,7 +1802,24 @@ export class SessionHost {
 
     /** After the turn's own end handling (what was queued is handed over first), see whether the agent moves. */
     #scheduleMove(agentId: AgentId): void {
-        setTimeout(() => { void this.#considerMove(agentId); }, 0);
+        this.#trackMove(new Promise<void>((resolve, reject) => {
+            setTimeout(() => { this.#considerMove(agentId).then(resolve, reject); }, 0);
+        }));
+    }
+
+    /** A move is in `#moves` until it is over; its failure stays its own (unhandled, as it was before it was tracked). */
+    #trackMove(move: Promise<void>): void {
+        this.#moves.add(move);
+        void move.finally(() => { this.#moves.delete(move); });
+    }
+
+    /**
+     * Resolves once every account move scheduled so far is over — the old run stopped, the new one started on the active
+     * account, and what the agent owed handed to it (`deliverOwed`) — and any move one of them scheduled in turn (Tynn #794).
+     * A move that stays, waits or fails is over too. What the move ends with is the caller's to read.
+     */
+    async moved(): Promise<void> {
+        while (this.#moves.size > 0) await Promise.allSettled([...this.#moves]);
     }
 
     async #considerMove(agentId: AgentId, force = false, fresh = false): Promise<void> {
@@ -1866,6 +1885,8 @@ export class SessionHost {
     /** A move that did not come up: the agent runs again on the account it came from, on its thread, and is told. */
     #moveBack(record: AgentRecord, cwd: string, from: AccountRecord, to: AccountRecord | undefined): void {
         const id = record.id;
+        let back!: () => void;
+        this.#trackMove(new Promise<void>((resolve) => { back = resolve; }));
         setTimeout(() => {
             void (async () => {
                 if (this.#running.get(id)) { this.stop(id, { graceful: false }); await this.ended(id); }
@@ -1878,7 +1899,7 @@ export class SessionHost {
                     this.#emit(id);
                     this.#movesChanged();
                 }
-            })().catch(() => { /* the refusal is on the agent's row (start says why) */ });
+            })().catch(() => { /* the refusal is on the agent's row (start says why) */ }).finally(back);
         }, 0);
     }
 

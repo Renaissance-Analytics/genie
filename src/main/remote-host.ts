@@ -4,6 +4,7 @@ import { readRegistryRead } from './registry-protocol.js';
 import { randomBytes } from 'node:crypto';
 import { LOCAL_FRAME_LIMIT_BYTES } from '../core/local-frame.js';
 import { REMOTE_FRAME_MAX_BYTES, fitRemoteFrame } from '../core/remote-frame.js';
+import { deferLargeVisuals } from '../core/question-visual-parts.js';
 import { AgentPush } from './agent-push.js';
 import { BATON_REFUSAL, type Baton, type PairingPins, type PinEnded } from '../core/remote.js';
 import { isLocalTerminalMethod } from '../core/local-terminals.js';
@@ -1303,6 +1304,12 @@ export class RemoteHost {
             // and through a blob when not, so nothing it carries can reach the door's frame cap. A sound's data the same.
             if (connection.local && method === 'snapshot') return ok(this.#content(connection).jsonResult(this.#windowSnapshot(connection, value), method));
             if (connection.local && (method === 'snapshot' || method === 'agentDetail' || method === 'features.snapshot' || method === 'features.soundData' || method === 'features.act')) return ok(this.#content(connection).jsonResult(value, method));
+            // A QUESTION'S VISUALS (Tynn #1071): every image whole, as a data: URL, so a few screenshots are over the door's
+            // 1 MiB frame, and a frame over it ENDS the connection: every visual read "could not be loaded". A blob, as above.
+            if (connection.local && method === 'questions.visuals') return ok(this.#content(connection).jsonResult(value, method));
+            // ANOTHER MACHINE (Tynn #796): its frame is at most 512 KB, so an answer that would not fit leaves each large
+            // content field out, named; the window reads those in slices with questions.visualPart.
+            if (method === 'questions.visuals') return ok(deferLargeVisuals(value, REMOTE_FRAME_MAX_BYTES - 32 * 1024));
             // ONE KEPT IMAGE (Tynn #642): a sent image can be up to 5 MB, so this machine's window takes it as a blob, never
             // a frame over the door's cap; another device takes one whose reply is at most REMOTE_ATTACHMENT_MAX_BYTES
             // (512 KB), and is told plainly when it is larger.

@@ -34,7 +34,7 @@ import { chatPickAfter, chatSubjectFor, resolveChatAgent } from '../core/chat-sc
 import { parseTabs } from '../core/workspace-tabs.js';
 import { addressOf, rehomeAddress, type AddressContext } from '../core/address.js';
 import { routeFor, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
-import { answerOutcome, remoteQuestionFeed, visualsOutcome } from './remote-questions-feed.js';
+import { answerOutcome, deckVisualsAnswer, remoteQuestionFeed } from './remote-questions-feed.js';
 import { Button, browserPlatformHints, detectPlatform, setThemePreference } from '@particle-academy/react-fancy';
 import { themePreferenceFrom } from '../core/theme.js';
 import { Shell } from './Shell.js';
@@ -1206,18 +1206,12 @@ function DesktopApp({ bridge }: AppProps) {
     useEffect(() => { window.genie?.remoteQuestions?.report(questionFeed.host, questionFeed.items); }, [questionFeed.host, questionFeed.items]);
     const questionAct = useRef<((action: FeatureAction) => Promise<unknown>) | null>(null);
     questionAct.current = remote.state?.connected === true && resolvedBridge ? (action) => resolvedBridge.features.act(action) : null;
-    // The connected machine's ArtBoard, for a question's visuals (Tynn #835): the reader this window's ArtBoard tab uses.
-    const questionArtboard = useRef<NonNullable<GenieBridge['artboard']> | null>(null);
-    questionArtboard.current = remote.state?.connected === true ? resolvedBridge?.artboard ?? null : null;
+    // The connection a connected machine's question's visuals are read through (Tynn #835).
+    const questionBridge = useRef<GenieBridge | null>(null);
+    questionBridge.current = remote.state?.connected === true ? resolvedBridge ?? null : null;
     useEffect(() => window.genie?.remoteQuestions?.onAct?.((action) => {
-        // A connected machine's question's VISUALS (Tynn #835): read from its ArtBoard, through this window, as its tab reads them.
-        if ((action as { kind: string }).kind === 'deck.visuals') {
-            const artboard = questionArtboard.current;
-            return visualsOutcome((action as unknown as { item: DeckItem }).item, (workspaceId) => {
-                if (!artboard) throw new Error('this window is no longer connected to that machine');
-                return artboard.read(workspaceId);
-            });
-        }
+        // A connected machine's question's VISUALS (Tynn #835): read through this window's connection to it.
+        if ((action as { kind: string }).kind === 'deck.visuals') return deckVisualsAnswer((action as unknown as { item: DeckItem }).item, questionBridge.current);
         return answerOutcome(() => {
             const act = questionAct.current;
             if (!act) throw new Error('this window is no longer connected to that machine');
