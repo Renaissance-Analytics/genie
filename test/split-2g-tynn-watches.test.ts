@@ -381,7 +381,7 @@ describe('a batch’s sound reaches the open windows as a tool signal', () => {
     it('genie-host sends it on the engine link’s tool signal, which is not kept for a later window; main plays it as a genie:action by its row', () => {
         expect(host).toMatch(/sayIssueWatchSounds\(issueWatch, \(signal\) => \{ engine\.callback\(\{ name: 'toolSignal', signal \}\); \}\);/);
         expect(DURABLE_CALLBACKS.has('toolSignal')).toBe(false);
-        expect(main).toMatch(/else if \(signal\.kind === 'issuewatch'\) \{ const sound = readIssueWatchSound\(raw\); if \(sound\) broadcast\('genie:action', \{ agentId: null, kind: sound \}\); \}/);
+        expect(main).toMatch(/else if \(signal\.kind === 'issuewatch'\) \{ const read = readIssueWatchSignal\(raw\); if \(read\) broadcast\('genie:action', \{ agentId: null, kind: read\.sound, \.\.\.\(read\.alerts\.length > 0 \? \{ alerts: read\.alerts \} : \{\}\) \}\); \}/);
         // CONTROL: a callback that IS kept for the next window is in the set, and the server keeps only those.
         expect(DURABLE_CALLBACKS.size).toBeGreaterThan(0);
         expect(server).toMatch(/if \(DURABLE_CALLBACKS\.has\(callback\.name\) && this\.#queue\.length < QUEUE_LIMIT\) this\.#queue\.push\(callback\);/);

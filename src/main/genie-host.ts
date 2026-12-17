@@ -1,8 +1,8 @@
-import { SecurityNoticeBook } from '../core/security-notices.js';
 import './process-start.js';
 import './close-inherited-fds.js';
 // ^ FIRST but for process-start, which opens nothing: close inherited handles before a contributor opens its own.
 import { BUILT_IN_MCP_SERVERS } from '../core/agent-mcp.js';
+import { SecurityNoticeBook } from '../core/security-notices.js';
 import { featureDownload } from './feature-download.js';
 import { HostFeatures } from './features-host.js';
 import { launcherToolchain } from './launcher-toolchain.js';
@@ -3037,10 +3037,10 @@ async function main(): Promise<void> {
             engine.callback({ name: 'toolSignal', signal });
         },
         // `checkIssues` and imDone's count line (Tynn #934 task #1474): this host's own IssueWatch, a window open or not.
-        issueWatch: { ...hostIssueWatchTools({ issueWatch, projectFor: workspaceTynnProject, recheckSignIn: () => { void recheckTynn(); } }),
-            // An agent says it handled a security alert (Tynn #1118).
-            // Its word is shown; GitHub is asked again at once, and only GitHub closing it stops the asking.
-            handled: (_workspaceId: string, ref: string, mark: { by: string; verb: string; note: string }) => { const known = securityNotices.handled(ref, { ...mark, at: Date.now() }); if (known) recheckSecurity(); return known; } },
+        issueWatch: hostIssueWatchTools({ issueWatch, projectFor: workspaceTynnProject, recheckSignIn: () => { void recheckTynn(); } }),
+        // An agent says it handled a security alert (Tynn #1118): its word is shown, GitHub is asked again at once, and
+        // only GitHub closing it stops the asking.
+        securityNotices: { handled: (_workspaceId, ref, mark) => { const known = securityNotices.handled(ref, { ...mark, at: Date.now() }); if (known) recheckSecurity(); return known; } },
         forwardedCalls,
         // THE AGENTS' `playwright` (Tynn #846): what Genie has, and asking it for a version.
         playwright: playwrightToolPort({ toolchainDir: playwrightToolchain, fs: nodePhpVersionsFs(), installer: playwrightInstaller, workspacePath: (id) => hostRegistry.workspace(id)?.path ?? null }),

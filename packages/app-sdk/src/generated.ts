@@ -15,6 +15,10 @@ export interface AppElementPayload {
 export interface GenieElements {
     checkIssues: {
         refresh?: boolean;
+        action?: 'list' | 'handled';
+        ref?: string;
+        outcome?: 'dismissed' | 'fixed' | 'handled';
+        note?: string;
     };
     knowledge: {
         action: 'search' | 'get' | 'add' | 'list' | 'link';

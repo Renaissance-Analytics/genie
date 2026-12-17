@@ -11,7 +11,7 @@ import { needsYouCount, noticeClass } from '../src/core/deck.js';
 import { resolveDeckAnswer } from '../src/core/deck-resolve.js';
 import { isNoticeToast } from '../src/core/genie-notices.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
-import { issueWatchSecurityAlerts, parseIssueWatchEntry, type IssueWatchSummary, type IwEvent } from '../src/core/issue-watch.js';
+import { issueWatchSecurityAlerts, parseIssueWatchEntry, type IssueWatchSummary, type IwEvent, type IwItem } from '../src/core/issue-watch.js';
 import { issueWatchSoundSignal, readIssueWatchSignal } from '../src/core/issue-watch-signal.js';
 import { githubAlertPath, handledLine, readGithubAlertState, SECURITY_DECK_PREFIX, SecurityNoticeBook, securityAlertOf } from '../src/core/security-notices.js';
 import { addCue, cueOfAction, NO_CUES, type SoundCue } from '../src/core/sound-cues.js';
@@ -34,7 +34,7 @@ import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
  */
 const raw = (n: number, extra: Record<string, unknown> = {}) => ({ kind: 'code-scanning', key: `acme/app:code-scanning:${n}`, number: n, title: `Uncontrolled data used in path expression ${n}`, url: `https://github.com/acme/app/security/code-scanning/${n}`, updatedAt: 't', owner: 'acme', repo: 'app', severity: 'high', ...extra });
 const ENTRY = parseIssueWatchEntry({ projectId: 'proj_1', items: [raw(7), raw(8, { severity: 'medium' }), { ...raw(9), kind: 'issue', key: 'acme/app:issue:9' }], feedbackItems: [] })!;
-const [SEC7, SEC8, ISSUE9] = ENTRY.items;
+const [SEC7, SEC8, ISSUE9] = ENTRY.items as [IwItem, IwItem, IwItem];
 const NOW = 1_800_000_000_000;
 
 describe('the alerts a batch raised', () => {
@@ -49,7 +49,7 @@ describe('a security alert is ACTION NEEDED until GitHub says it is closed', () 
     it('ACTION: a persistent toast of Genie\'s with Open on GitHub and Dismiss, counted in Needs you', () => {
         const book = new SecurityNoticeBook();
         expect(book.add([securityAlertOf(SEC7, NOW)])).toBe(true);
-        const [item] = book.items();
+        const item = book.items()[0]!;
         expect(item.id).toBe(`${SECURITY_DECK_PREFIX}${SEC7.key}`);
         expect(item.source).toBe('genie');
         expect(noticeClass(item)).toBe('action');
@@ -153,7 +153,7 @@ describe('a security alert is ACTION NEEDED until GitHub says it is closed', () 
     it('Open on GitHub opens the alert\'s own page; Dismiss puts it away', async () => {
         const book = new SecurityNoticeBook();
         book.add([securityAlertOf(SEC7, NOW)]);
-        const [item] = book.items();
+        const item = book.items()[0]!;
         expect(resolveDeckAnswer(item, 'open', '')).toEqual({ kind: 'open-security-alert', id: item.id, url: SEC7.url });
         expect(resolveDeckAnswer(item, 'dismiss', '')).toEqual({ kind: 'dismiss-security-alert', id: item.id });
         const opened: string[] = [];
@@ -329,8 +329,8 @@ describe('an agent says it handled an alert (checkIssues action: handled)', () =
         const t = genieTools({
             inbox, attention, roster: () => [tynn], resolveCaller: (id) => (id === 't-tynn' ? caller : null),
             userActive: () => true, glow: () => true, thumbsUp: () => {},
-            issueWatch: {
-                forWorkspace: () => summary,
+            issueWatch: { forWorkspace: () => summary },
+            securityNotices: {
                 handled: (workspaceId: string, ref: string, mark: { by: string; verb: string; note: string }) => { marks.push({ workspaceId, ref, ...mark }); return ref === 'acme/app#7'; },
             },
         });

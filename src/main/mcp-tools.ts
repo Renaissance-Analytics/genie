@@ -121,8 +121,11 @@ export interface GenieToolsDeps {
     /** IssueWatch (Tynn #806): what is open on GitHub for a workspace, as Genie last heard it from Tynn. Absent = no IssueWatch. */
     readonly issueWatch?: {
         forWorkspace(workspaceId: string): IssueWatchSummary; refresh?(workspaceId: string): Promise<IssueWatchRefreshAnswer>; /** Ask Tynn again whether this Genie is signed in (an agent found it signed out). */ recheckSignIn?(): void;
-        /** An agent says it handled a security alert (Tynn #1118): its note is shown; only GitHub closing it stops the asking. `false` = no alert here by that ref. */
-        handled?(workspaceId: string, ref: string, mark: { by: string; verb: string; note: string }): boolean;
+    };
+    /** The security alerts Genie raised (Tynn #1118). Absent = none kept here. */
+    readonly securityNotices?: {
+        /** An agent says it handled one: its note is shown; only GitHub closing it stops the asking. `false` = no alert here by that ref. */
+        handled(workspaceId: string, ref: string, mark: { by: string; verb: string; note: string }): boolean;
     };
     /** A workspace's folder (the registry's), for the ArtBoard a decided question writes to (Tynn #835). Absent = the folder an asking agent was seen in. */
     readonly workspacePath?: (workspaceId: string) => string | null;
@@ -212,15 +215,16 @@ export function genieTools(deps: GenieToolsDeps): Registration[] {
     const checkIssues: Registration = {
         definition: builtinToolDefinition(CHECK_ISSUES_TOOL),
         handler: withCaller(async (caller, args) => {
-            // HANDLED (Tynn #1118): the agent says what it did about a security alert, so the person's notice says so
-            // ("tynn dismissed: test-only false positive") and stops asking him. The alert is named by the ref this lists.
+            // HANDLED (Tynn #1118): the agent says what it did about a security alert, and the person's notice shows its
+            // word ("tynn says: test-only false positive (still open on GitHub)"). It does not stop the asking: only GitHub
+            // closing the alert does. The alert is named by the ref this lists.
             if (args.action === 'handled') {
                 const ref = str(args.ref);
                 if (!ref) return ok({ ok: false, reason: 'name the alert: ref, as checkIssues lists it (owner/repo#n)' });
-                if (!deps.issueWatch?.handled) return ok({ ok: false, reason: 'IssueWatch is not available in this Genie' });
+                if (!deps.securityNotices) return ok({ ok: false, reason: 'security alerts are not kept in this Genie' });
                 const verb = (['dismissed', 'fixed', 'handled'] as const).find((v) => v === args.outcome) ?? 'handled';
                 const note = (str(args.note) ?? '').slice(0, 300);
-                if (!deps.issueWatch.handled(caller.workspaceId, ref, { by: caller.agentName, verb, note })) {
+                if (!deps.securityNotices.handled(caller.workspaceId, ref, { by: caller.agentName, verb, note })) {
                     return ok({ ok: false, reason: `no security alert ${ref} is waiting on the person here (only alerts Genie raised while it ran are)` });
                 }
                 // Its word is recorded, and does NOT close it: GitHub does (re-read now). While GitHub has it open, it still asks.

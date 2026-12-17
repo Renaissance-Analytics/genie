@@ -34,7 +34,7 @@ import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
-import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
@@ -158,6 +158,22 @@ const env = {
     PATH: `${nodeDir}${delimiter}${process.env.PATH ?? ''}`,
 };
 const electron = createRequire(import.meta.url)('electron');
+// A REAL FRONT DOOR, as Tynn #1103's own row has one: the "Open <name> in your browser" ask (the ACTION notice this row
+// proves) is due only once Genie's front door runs and the store says its certificate is untrusted, which needs Caddy.
+// The job fetches the pinned one (scripts/fetch-caddy.ts writes build/runtime/); it is put beside this tree's Electron,
+// where an unpackaged app looks (process.resourcesPath/runtime), and on Linux :443 is made bindable without root. Taken
+// out again at the end. Without it the ACTION steps fail, as they should: nothing here pretends the ask came.
+const fetchedCaddy = join(ROOT, 'build', 'runtime', WIN ? 'caddy.exe' : 'caddy');
+let placedCaddy = null;
+if (existsSync(fetchedCaddy)) {
+    const caddyDir = join(dirname(electron), 'resources', 'runtime');
+    mkdirSync(caddyDir, { recursive: true });
+    placedCaddy = join(caddyDir, WIN ? 'caddy.exe' : 'caddy');
+    copyFileSync(fetchedCaddy, placedCaddy);
+    if (!WIN) chmodSync(placedCaddy, 0o755);
+    const sysctl = WIN ? { stdout: 'Windows: no privileged ports' } : spawnSync('sudo', ['-n', 'sysctl', '-w', 'net.ipv4.ip_unprivileged_port_start=0'], { encoding: 'utf8' });
+    say(`caddy placed at ${placedCaddy}; ${(sysctl.stdout || sysctl.stderr || '').trim()}`);
+} else say(`NOTE no Caddy at ${fetchedCaddy}: the front door stays off, and the ACTION ask cannot come`);
 const logFd = openSync(join(OUT, 'electron.log'), 'a');
 const app = spawn(electron, ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=basic']), `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: !WIN, windowsHide: false });
 
@@ -174,6 +190,7 @@ async function endEverything() {
         try { process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ }
     }
     try { siteServer.close(); } catch { /* closed */ }
+    if (placedCaddy) { try { rmSync(placedCaddy); } catch { /* gone */ } }
     try { rmSync(root, { recursive: true, force: true }); } catch { /* the VM is deleted anyway */ }
     return left;
 }
@@ -226,16 +243,22 @@ try {
     await cdp.send('Page.enable');
     await waitForPageProbe(cdp);
     check('0. the app is up, on a seeded home of its own', await waitFor('the Dashboard', `Boolean(document.querySelector('[data-surface="dashboard"]'))`, 60_000));
+    // THE INFO NOTICE IS A TOAST (Tynn #1068), not a Dashboard row. Its time is measured from its first drawing, taken
+    // here, before anything that waits: the What's new check below can wait 8 s, and the INFO time runs through it.
+    const live = await waitFor('the live notice’s toast', toasted(LIVE.id), 30_000);
+    const seenAt = Date.now();
     if (await waitFor("the What's new window (if it shows)", `Boolean(document.querySelector('[data-action="whats-new-close"]'))`, 8_000)) {
         const closed = await closeWhatsNew(ev);
         check("0b. the What's new window was shown and is closed with its Close button", closed.closed);
     }
+    // THE SECURITY ALERT'S CHIP (Tynn #1118, steps 16-19) is kept only for a kind set to a sound (core/sound-cues.ts
+    // cueWanted), and a new security alert is None by default: chosen here, as the owner has it, with the speakers off.
+    for (const [key, value] of [['notification_sounds', false], ['sound_ghsecurity', 'synth']]) {
+        await ev([(k, v) => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: k, value: v }).then(() => true), key, value]);
+    }
+    check('0d. the security alert has a sound (speakers off), so its chip is kept', await waitFor('the security sound', `(window.genieTest ?? window.genie).features.snapshot().then((f) => f.settings?.values?.sound_ghsecurity === 'synth' && f.settings?.values?.notification_sounds === false)`, 15_000));
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
     await ev(`window.location.hash = '#genie://dashboard'; true`);
-    // THE INFO NOTICE IS A TOAST (Tynn #1068), not a Dashboard row.
-    // Measured from the moment it is first drawn: the INFO time runs from there, whatever else the run does meanwhile.
-    const live = await waitFor('the live notice’s toast', toasted(LIVE.id), 30_000);
-    const seenAt = Date.now();
     check('1. the live rate-limit notice is a toast in the bottom-left toast column, marked INFO', live && (await ev(toastClass(LIVE.id))) === 'info');
     check('1b. with its Dismiss on the toast', await ev(toastDismiss(LIVE.id)));
     check('2. no Genie row on the Dashboard, and the notice is not drawn on the board', !(await ev(`Boolean(document.querySelector('[data-surface="dashboard"] [data-waiting-genie]'))`)) && !(await ev(onBoard(LIVE.id))));
@@ -244,7 +267,12 @@ try {
     check('3. no address is drawn in the toast', !/@/.test(text), text);
     check('3b. the toast carries the provider’s logo', await ev(toastHolds(LIVE.id, '[data-deck-provider="claude"]')));
     check('4. the notice whose window had already reset is not drawn', !(await ev(toasted(DEAD.id))));
-    check('5. CONTROL: the other live notice is a toast too', await ev(toasted(SOON.id)));
+    // The stack folds what does not fit behind "+N more from Genie" (components/NoticeToasts.tsx); unfolded, it is drawn.
+    const folded = await ev(`document.querySelector('[data-toast-column] [data-notice-more]')?.getAttribute('data-notice-more') ?? null`);
+    proof.seen.folded = folded;
+    if (folded !== null && !(await ev(toasted(SOON.id)))) await ev(`(() => { document.querySelector('[data-toast-column] [data-notice-more]')?.click(); return true; })()`);
+    check('5. CONTROL: the other live notice is a toast too (unfolded from "+N more from Genie" when the stack folds it)', await waitFor('the other live notice’s toast', toasted(SOON.id), 5_000), { folded });
+    if (await ev(`Boolean(document.querySelector('[data-toast-column] [data-notice-fewer]'))`)) await ev(`(() => { document.querySelector('[data-toast-column] [data-notice-fewer]')?.click(); return true; })()`);
     const chip = await ev(`document.querySelector('[data-dashboard-filter="needsYou"]')?.textContent ?? ''`);
     // CONTROL beside it: the two security alerts still open on GitHub wait on the person (one an agent marked handled),
     // the one GitHub closed does not, so Needs you counts exactly those two (Tynn #1118).
@@ -280,17 +308,15 @@ try {
     // ---- THE ACTION NOTICE (Tynn #1068, the owner's screenshot): "Open <name> in your browser" with the computer's ask.
     // It must never be buried: a persistent toast with its own buttons, on whatever page the person is on (here an
     // agent's terminal tab in a workspace, at 1050 wide), and the rail's Dashboard badge rises with it.
-    const SHOP = AGENTS.find((a) => a.ws === 'storefront');
     const badge = `document.querySelector('[data-nav="genie://dashboard"] [data-deck-badge]')?.getAttribute('data-deck-badge') ?? null`;
     const badgeIs = (want) => [(w) => document.querySelector('[data-nav="genie://dashboard"] [data-deck-badge]')?.getAttribute('data-deck-badge') === w, want];
     const reachCount = `document.querySelectorAll('[data-toast-column] [data-notice-toast^="genie:open-in-browser:"]').length`;
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1050, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
-    await ev(`window.location.hash = '#genie://workspace/storefront'; true`);
-    await waitFor('the storefront workspace', `Boolean(document.querySelector('[data-workspace-tabs]'))`, 20_000);
-    // A terminal in storefront, opened as the person does: the rail's agent list, the terminal button on its agent's row.
-    await ev(`document.querySelector('[data-rail-view="agents"]')?.click(); true`);
-    await waitFor('the agent rail', [(id) => Boolean(document.querySelector(`[data-agent-open-terminal="${CSS.escape(id)}"]`)), SHOP.id], 10_000);
-    await ev([(id) => { document.querySelector(`[data-agent-open-terminal="${CSS.escape(id)}"]`)?.click(); return true; }, SHOP.id]);
+    // A terminal in storefront, opened as the person does: its Terminals view, "Open a terminal" (a shell: no agent's CLI
+    // is needed, and this machine has none).
+    await ev(`window.location.hash = '#genie://workspace/storefront?view=terminals'; true`);
+    await waitFor('the storefront terminals view', `Boolean(document.querySelector('[data-terminal-add-empty], [data-terminal-add]'))`, 20_000);
+    await ev(`(() => { (document.querySelector('[data-terminal-add-empty]') ?? document.querySelector('[data-terminal-add]'))?.click(); return true; })()`);
     const onTerminal = await waitFor('a terminal in storefront', `Boolean(document.querySelector('.xterm'))`, 30_000);
     const before = await ev(badge);
     proof.seen.badgeBefore = before;
