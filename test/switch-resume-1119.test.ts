@@ -155,8 +155,11 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
             expect(w.drivers).toHaveLength(1);
             w.drivers[0]!.events.onUpdate?.(agentEnded(SUB1.id));
             w.drivers[0]!.events.onUpdate?.(agentEnded(SUB2.id));
-            await stepUntil(() => w.drivers.length === 2 && /CronCreate/.test(w.said(1)), 5_000);
+            await stepUntil(() => w.drivers.length === 2, 5_000);
             expect(w.drivers).toHaveLength(2);
+            // The words go after the record is read from disk (`deliverOwed`): real I/O, so a real clock from here.
+            vi.useRealTimers();
+            await vi.waitFor(() => expect(w.said(1)).toMatch(/CronCreate/), { timeout: 5_000 });
             expect(w.drivers[1]!.account?.id).toBe(B.id);
             // Exactly the job: the two background agents finished, so they are not in the list.
             expect(listed(w.said(1))).toEqual([EXPECTED_LIST[2]]);

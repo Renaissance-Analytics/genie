@@ -37,7 +37,8 @@ const SCHEDULED_ID = /\bScheduled\b[^\n]*?\b(?:job|task)\s+([0-9a-z]{4,})\b/i;
  * When a one-shot cron with its minute, hour, day and month pinned fires, in local time (Claude Code's scheduler is local),
  * after it was made: `null` when the expression pins less than that (it is kept: Genie does not guess it has fired).
  */
-function oneShotFiresAt(cron: string, createdAt: number): number | null {
+function oneShotFiresAt(cron: string, createdAt: number | null): number | null {
+    if (createdAt === null) return null;
     const f = cron.trim().split(/\s+/);
     if (f.length !== 5 || !f.slice(0, 4).every((x) => /^\d+$/.test(x))) return null;
     const [minute, hour, day, month] = f.slice(0, 4).map(Number) as [number, number, number, number];
@@ -54,12 +55,13 @@ export function cutWork(rows: readonly TimedEvent[], nowMs: number): CutWork {
     const tasks = live.filter((s) => s.kind !== 'subagent').map((s) => ({ id: s.key, kind: s.kind, description: s.description, command: s.command }));
 
     // The agent's own CronCreate / CronDelete calls, by call id: a name rides the first row, the input and answer later ones.
-    const calls = new Map<string, { name: string; input: Record<string, unknown> | null; output: string | null; at: number; sub: boolean }>();
+    const calls = new Map<string, { name: string; input: Record<string, unknown> | null; output: string | null; at: number | null; sub: boolean }>();
     const order: string[] = [];
     for (const { event: e, at } of rows) {
         if (e.kind !== 'tool' || e.toolCallId === '') continue;
-        let call = calls.get(e.toolCallId);
-        if (!call) { call = { name: '', input: null, output: null, at, sub: false }; calls.set(e.toolCallId, call); order.push(e.toolCallId); }
+        const known = calls.get(e.toolCallId);
+        const call = known ?? { name: '', input: null, output: null, at, sub: false };
+        if (!known) { calls.set(e.toolCallId, call); order.push(e.toolCallId); }
         const said = `${e.name ?? ''} ${e.title ?? ''}`.trim();
         if (said !== '' && call.name === '') call.name = said;
         if (isRecord(e.rawInput)) { call.input = e.rawInput; call.at = at; }
