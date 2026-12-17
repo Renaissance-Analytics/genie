@@ -1,6 +1,6 @@
 /**
  * GENIE IS TOO OLD FOR TYNN (Tynn #1106, beta.68). At the PM cutover Tynn cuts off every Genie that sends no
- * `Tynn-Version` header (all Genies before beta.69): any Genie-family route answers 426 with
+ * `Tynn-Version` header (all Genies before beta.68): any Genie-family route answers 426 with
  * `{code: "update_genie", message, min_genie}` (tynn NegotiateTynnVersion, C-4). The owner: they are still cut off,
  * "but tell them to update".
  *
@@ -36,7 +36,7 @@ export function tynnTooOld(status: number, body: unknown): TynnTooOld | null {
     return { minGenie, reason: tooOldReason(minGenie) };
 }
 
-/** A Genie version as Tynn names one (`2.0.0-beta.69`); anything else from the wire is not shown. */
+/** A Genie version as Tynn names one (`2.0.0-beta.68`); anything else from the wire is not shown. */
 const VERSION = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 /** Tynn's answer as text (the relay reads the body as text): parsed if it is JSON, else no body. */
