@@ -1,5 +1,6 @@
 import { renameOver } from '../core/atomic-rename.js';
 import { chosenVisualLine } from '../core/question-visuals.js';
+import { questionImageName, type QuestionImage } from '../core/question-images.js';
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -165,6 +166,12 @@ export interface Answer {
     readonly notes?: readonly string[];
     /** The overall note. Always present; may be empty. The form no longer shows one — a caller other than it may still send it. */
     readonly note: string;
+    /**
+     * Images the person pasted or dropped into a question's note (Tynn #1105), already checked by the caller
+     * (core/question-images.ts `questionImagesOf`): they go to the agent as attachments of the answer, under names the
+     * host gives them. Never kept in the record, never in what a waiting flow or a window is told.
+     */
+    readonly images?: readonly QuestionImage[];
 }
 
 interface ListRecord {
@@ -502,8 +509,19 @@ export class AttentionStore {
         this.#data.questions = this.#data.questions.filter((x) => x.id !== questionId);
         // How it left is known the moment it leaves the queue — before the write — so nothing can look in between.
         this.#keep(q, 'answered', answer.selections, answer.notes ?? [], answer.note.trim());
-        this.#left(questionId, { kind: 'answered', answer });
+        // The images' bytes stay out of what leaves: every window hears this (agent-stores-host.ts), and a flow needs none.
+        const { images: _bytes, ...told } = answer;
+        void _bytes;
+        this.#left(questionId, { kind: 'answered', answer: told });
         await this.#flush();
+
+        // The images (Tynn #1105), named by the host: question-<n>-image-<k>.<ext>, counted per question in the order sent.
+        const perQuestion = new Map<number, number>();
+        const files = (answer.images ?? []).map((image) => {
+            const k = perQuestion.get(image.question) ?? 0;
+            perQuestion.set(image.question, k + 1);
+            return { question: image.question, name: questionImageName(image.question, k, image.bytes), bytes: image.bytes };
+        });
 
         // Each question, what was chosen, and — right under it — that question's own note. "(no option chosen)" says a
         // note answered it instead; the overall Note line is only there when an overall note was given.
@@ -513,16 +531,18 @@ export class AttentionStore {
             const picked = chosen.length > 0 ? chosen.join(', ') : own ? '(no option chosen)' : '(no option chosen, no note)';
             // A chosen option that IS a visual (Tynn #835): which ArtBoard post, at which version, so the agent knows what was picked.
             const visuals = question.options.filter((o) => o.visual && chosen.includes(o.label)).map((o) => `\n  ${chosenVisualLine(o.visual!)}`).join('');
-            return `- **${question.header}** — ${question.question}\n  → ${picked}${visuals}${own ? `\n  Note: ${own}` : ''}`;
+            const images = files.filter((f) => f.question === i).map((f) => f.name);
+            return `- **${question.header}** — ${question.question}\n  → ${picked}${visuals}${own ? `\n  Note: ${own}` : ''}${images.length > 0 ? `\n  Images: ${images.join(', ')}` : ''}`;
         });
         const overall = answer.note.trim();
         const text = [
             `Answer to your question ${questionId}:`,
             ...lines,
             ...(overall ? [`\nNote: ${overall}`] : []),
+            ...(files.length > 0 ? [`\nThe images are attachments of this message: fetch one with agentinbox saveAttachment.`] : []),
         ].join('\n');
         await this.#recordVisuals(q, 'answered', answer.selections);
-        await this.#inbox.send({ from: HUMAN, to: q.agentId, text });
+        await this.#inbox.send({ from: HUMAN, to: q.agentId, text, ...(files.length > 0 ? { files: files.map(({ name, bytes }) => ({ name, bytes })) } : {}) });
     }
 
     /**

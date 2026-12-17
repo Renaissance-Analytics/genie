@@ -10,6 +10,7 @@ import type { ServiceInstance } from '../core/services.js';
 import type { ToolStatus } from '../core/toolchain.js';
 import type { RepairFinding } from '../core/toolchain-repair.js';
 import type { DeckItem } from '../core/deck.js';
+import type { QuestionImage, QuestionImageDraft } from '../core/question-images.js';
 import type { DeckItemRef } from '../core/deck-answer-wire.js';
 import type { GenRoute } from '../core/gen-router.js';
 import type { MemoryClass, Scope } from '../main/knowledge-store.js';
@@ -617,7 +618,9 @@ export type FeatureAction =
      * A multi-part question answered IN PLACE (§4.5): one array of labels per question and one note per question (a note
      * alone answers its question). `note` is the overall note — '' from the form, which no longer shows one.
      */
-    | { kind: 'deck.answerForm'; item: DeckItemRef; selections: string[][]; notes: string[]; note: string }
+    // `images` (Tynn #1105): bytes pasted into a question's note, each under the question it belongs to. The bridge stages
+    // them and the host takes them from that staging only (remote-host.ts #materialize; deck-answer.ts checks them).
+    | { kind: 'deck.answerForm'; item: DeckItemRef; selections: string[][]; notes: string[]; note: string; images?: readonly QuestionImageDraft[] | readonly QuestionImage[] }
     /**
      * Dismiss an agent's question WITHOUT an answer (Deck or question window): it leaves both, and the agent is told —
      * with the person's notes, one per question as the form holds them ('' where none; absent = no notes).

@@ -1,4 +1,5 @@
 import type { DeckItem } from '../core/deck.js';
+import type { QuestionImageDraft } from '../core/question-images.js';
 import type { FeatureData } from './features.js';
 import type { GenieBridge } from './bridge.js';
 
@@ -7,6 +8,7 @@ import type { GenieBridge } from './bridge.js';
  * and one note per question, as one feature action. main checks it (a question with neither an option nor a note, a label
  * that is not an option) and rejects with the reason, which the caller says beside the Answer button.
  */
-export function answerDeckForm(features: Pick<GenieBridge['features'], 'act'>, item: DeckItem, selections: string[][], notes: string[]): Promise<FeatureData> {
-    return features.act({ kind: 'deck.answerForm', item, selections, notes, note: '' });
+export function answerDeckForm(features: Pick<GenieBridge['features'], 'act'>, item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]): Promise<FeatureData> {
+    // Images pasted into the notes (Tynn #1105) go with it; the bridge stages their bytes.
+    return features.act({ kind: 'deck.answerForm', item, selections, notes, note: '', ...(images && images.length > 0 ? { images } : {}) });
 }

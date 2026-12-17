@@ -199,7 +199,7 @@ describe('the cleanup ends the run and waits for it, within a bound', () => {
 });
 
 describe('wired: every Windows row that starts its own Genie ends it through this helper', () => {
-    const SCRIPTS = ['local-door-cdp', 'host-late-ready-cdp', 'gapp-open-cdp', 'plan-popover-cdp', 'trust-step-cdp', 'accounts-popover-cdp', 'claude-accounts-cdp', 'sound-picker-cdp', 'question-maximize-cdp', 'question-window-fills-cdp'];
+    const SCRIPTS = ['local-door-cdp', 'host-late-ready-cdp', 'gapp-open-cdp', 'plan-popover-cdp', 'trust-step-cdp', 'accounts-popover-cdp', 'claude-accounts-cdp', 'sound-picker-cdp', 'question-maximize-cdp', 'question-window-fills-cdp', 'question-note-images-cdp'];
     for (const name of SCRIPTS) {
         it(`${name}: endOwnRun on Windows, no taskkill of its own, and a run that is left running fails`, () => {
             const source = readFileSync(`scripts/${name}.mjs`, 'utf8');
