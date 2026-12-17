@@ -103,7 +103,7 @@ describe('ActiveOutService: the setting, acted on while an agent is held on the 
             providers: () => ['claude'], known: () => known, activeId: () => active, room: (id) => rooms[id] ?? { state: 'unknown' }, choice: () => choice,
             heldOnActive: () => held,
             switchTo: async (id) => { switched.push(id); active = id; return { ok: true }; },
-            tell: (_provider, out) => { told.push(out); },
+            tell: (_provider, out) => { told.push(out); }, readUsage: () => {},
         });
         return { s, switched, told };
     };
@@ -138,7 +138,7 @@ describe('ActiveOutService: said once, not on every reading', () => {
         const s = new ActiveOutService({
             providers: () => ['claude'], known: () => known, activeId: () => 'acct_a',
             room: (id) => (id === 'acct_a' ? { state: 'spent', resetsAtMs: RESET } : id === 'acct_c' ? { state: 'room', leftPct: roomyLeft } : { state: 'unknown' }),
-            choice: () => 'ask', heldOnActive: () => true, switchTo: async () => ({ ok: true }), tell: (_p, out) => { told.push(out); },
+            choice: () => 'ask', heldOnActive: () => true, switchTo: async () => ({ ok: true }), tell: (_p, out) => { told.push(out); }, readUsage: () => {},
         });
         await s.check();
         roomyLeft = 68;

@@ -260,6 +260,8 @@ export function limitNoticeDeckItem(n: LimitNotice): DeckItem {
     return {
         id: n.id,
         source: 'genie',
+        // A reading he asked to be told of: nothing waits on him (Tynn #1068).
+        notice: 'info',
         agentId: null,
         agentName: null,
         workspaceId: null,

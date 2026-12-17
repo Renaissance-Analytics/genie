@@ -4,7 +4,7 @@
  * Main opens a Take Over window on `genie://takeover/<terminal>` (core/route.ts); the window then shows, and writes into its
  * own hash, the machine-qualified address `genie://<workstation>/takeover/<terminal>` (core/address.ts). App.tsx used to
  * tell a Take Over window by the prefix `#genie://takeover/` — so a window whose hash had been rewritten connected to
- * another machine as a plain remote window, without its ticket: the drone's Dashboard, "nobody is driving". The opener
+ * another machine as a plain remote window, without its ticket: the host's Dashboard, "nobody is driving". The opener
  * makes the route with `takeOverRouteOf`; the window reads either form with `takeOverTerminalOf`.
  */
 

@@ -63,12 +63,16 @@ describe('the count', () => {
 describe('on its agent’s row', () => {
     const html = render();
 
-    it('each live item sits on its own agent’s row, in rank order; Genie’s own item (no agent) is on the Genie row', () => {
+    it('each live item sits on its own agent’s row, in rank order; Genie’s own item (no agent) is not on the board: it is a toast (Tynn #1068)', () => {
         for (const id of ['q_a1', 'q_a2', 'q_b1']) expect(html, id).toContain(`data-waiting-items="agent_${id}"`);
-        expect(html).toContain('data-waiting-items="genie:"');
-        expect(html).toMatch(/data-waiting-items="genie:"[\s\S]*?data-deck-item="genie:main-error:1"/);
-        // COUNTED: every item is drawn exactly once.
-        expect((html.match(/data-deck-item="/g) ?? []).length).toBe(ITEMS.length);
+        // The board is what comes before the toast column (test/helpers/deck-on-dashboard.tsx draws both, as the Shell does).
+        const [board, toasts = ''] = html.split('<div data-toast-column="">');
+        expect(board).not.toContain('data-waiting-items="genie:"');
+        expect(board).not.toContain('data-deck-item="genie:main-error:1"');
+        // COUNTED: every agent's item is on the board exactly once; Genie's own one is in the toast column (core/genie-notices.ts).
+        expect((board!.match(/data-deck-item="/g) ?? []).length).toBe(ITEMS.length - 1);
+        expect(toasts).toContain('data-notice-toast="genie:main-error:1"');
+        for (const id of ['q_a1', 'q_a2', 'q_b1']) expect(toasts, id).not.toContain(`data-notice-toast="${id}"`);
     });
 
     it('the chip counts what waits on you (4); the ids are never text a person reads', () => {

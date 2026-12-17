@@ -24,18 +24,33 @@ const FULL = 'fixed inset-x-0 bottom-0 top-11 z-50 flex flex-col bg-[var(--bg-1)
 /** The gallery of one question: its own visuals, then its options' (each captioned with its option). */
 export function QuestionVisuals({ posts, initialFull = null, captions }: { posts: readonly DisplayPost[]; initialFull?: string | null; captions?: ReadonlyMap<string, string> }) {
     const [full, setFull] = useState<string | null>(initialFull);
-    // Esc restores, ahead of the window's own Esc (Later): taken in the capture phase and stopped there.
+    // Previous / Next (Tynn #1102): full screen steps through the gallery in its order, and stops at the ends.
+    const index = full === null ? -1 : posts.findIndex((p) => p.id === full);
+    const step = (by: -1 | 1): void => setFull((current) => {
+        const at = posts.findIndex((p) => p.id === current);
+        const to = posts[at + by];
+        return at < 0 || !to ? current : to.id;
+    });
+    // Esc restores, ahead of the window's own Esc (Later); Left / Right step. Taken in the capture phase and stopped there;
+    // an arrow typed in a text field is the field's.
     useEffect(() => {
         if (full === null) return;
         const onKey = (e: KeyboardEvent): void => {
-            if (e.key !== 'Escape' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+            if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                setFull(null);
+                return;
+            }
+            if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || posts.length < 2 || typing(e.target)) return;
             e.preventDefault();
             e.stopPropagation();
-            setFull(null);
+            step(e.key === 'ArrowLeft' ? -1 : 1);
         };
         window.addEventListener('keydown', onKey, true);
         return () => window.removeEventListener('keydown', onKey, true);
-    }, [full]);
+    }, [full, posts]);
     if (posts.length === 0) return null;
     const shown = full === null ? null : posts.find((p) => p.id === full) ?? null;
     return (
@@ -59,6 +74,13 @@ export function QuestionVisuals({ posts, initialFull = null, captions }: { posts
                 <div data-question-visual-full={shown.id} role="dialog" aria-label={shown.title} className={FULL}>
                     <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] px-3 py-2 text-[12px]">
                         <span className="min-w-0 flex-1 truncate font-semibold">{shown.title}</span>
+                        {posts.length > 1 ? (
+                            <>
+                                <Button size="xs" variant="ghost" type="button" icon="chevron-left" data-action="question-visual-prev" aria-label="Previous visual" aria-keyshortcuts="ArrowLeft" title="Previous (←)" disabled={index <= 0} onClick={() => step(-1)} />
+                                <span data-question-visual-position="" className="shrink-0 tabular-nums text-[11px] text-[var(--fg-3)]">{index + 1} of {posts.length}</span>
+                                <Button size="xs" variant="ghost" type="button" icon="chevron-right" data-action="question-visual-next" aria-label="Next visual" aria-keyshortcuts="ArrowRight" title="Next (→)" disabled={index >= posts.length - 1} onClick={() => step(1)} />
+                            </>
+                        ) : null}
                         <Button size="xs" variant="ghost" type="button" icon="minimize-2" data-action="question-visual-restore" aria-label="Restore" aria-keyshortcuts="Escape" title="Restore (Esc)" onClick={() => setFull(null)} />
                     </div>
                     <div className="relative min-h-0 flex-1 overflow-auto">
@@ -97,10 +119,19 @@ export function OptionVisual({ visual }: { visual: QuestionVisual }) {
     if (posts === null) return null;
     const post = posts.get(visual.postId) ?? missing(visual);
     return (
-        <span data-option-visual={visual.postId} className="pointer-events-none mt-1 block h-28 w-full overflow-hidden rounded-md border border-[var(--border-1)] [container-type:size]">
-            <ArtifactPreview post={post} />
+        // GROWS WITH ITS CARD (Tynn #1104 review): the card's width at a screenshot's ratio, the picture whole inside it at its
+        // own ratio, capped at 45% of the window's height so a tall preview never pushes the options off screen. It was a
+        // fixed 7rem strip showing the top of a ~410 px picture, however wide the window.
+        <span data-option-visual={visual.postId} className="pointer-events-none mt-1 block aspect-[16/10] max-h-[45vh] w-full overflow-hidden rounded-md border border-[var(--border-1)] [container-type:size]">
+            <ArtifactPreview post={post} full />
         </span>
     );
 }
 
 const missing = (v: QuestionVisual): DisplayPost => ({ id: v.postId, title: v.title, kind: v.kind, createdAt: '', askVerdict: false, contentError: `“${v.title}” could not be loaded.` });
+
+/** A key typed where text is written (a field, an editable region) belongs to it, not to the gallery. */
+function typing(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false;
+    return target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
+}

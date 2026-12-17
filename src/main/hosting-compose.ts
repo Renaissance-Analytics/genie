@@ -62,6 +62,8 @@ export type FrontDoorStatus =
           caddyfile: string;
           hostsPath: string;
           hosts: HostsSyncResult | null;
+          /** The `.gen` names the hosts file carried at Genie's last read or write; null = not read yet (Tynn #1103). */
+          resolves: readonly string[] | null;
           authority: { source: CaSource; thumbprint: string };
           trusted: boolean | null;
           trustError: string | null;
@@ -442,7 +444,7 @@ function startExternalFrontDoor(input: {
             ? { running: false, reason: failure, ...(blocked !== null ? { blocked: { port: blocked.port, holder: blocked.holder } } : {}) }
             : blocked !== null
             ? { running: false, reason: blocked.reason, blocked: { port: blocked.port, holder: blocked.holder } }
-            : { running: true, caddyfile, hostsPath: input.hostsPath, hosts: hosts.result, authority: { source: ca.source, thumbprint: ca.thumbprint }, trusted, trustError, certificateError };
+            : { running: true, caddyfile, hostsPath: input.hostsPath, hosts: hosts.result, resolves: hosts.carried, authority: { source: ca.source, thumbprint: ca.thumbprint }, trusted, trustError, certificateError };
     void track(startCaddy().catch(reportFailure));
     void track(readTrust().then(notify));
     return {

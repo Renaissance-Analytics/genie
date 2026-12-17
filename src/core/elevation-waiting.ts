@@ -16,6 +16,7 @@ export function elevationWaitingDeckItem(labels: readonly string[], at: number):
     return {
         id: ELEVATION_WAITING_DECK_ID,
         source: 'genie',
+        notice: 'action',
         agentId: null,
         agentName: null,
         workspaceId: null,

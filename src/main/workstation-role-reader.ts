@@ -1,17 +1,17 @@
-import { parseMeRole, type WorkstationRole } from '../core/workstation-role.js';
+import { parseMeRole, type TynnRole } from '../core/tynn-role.js';
 
 type TynnRequest = (path: string, init: { method: 'GET' | 'POST'; body?: unknown }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
 /**
  * What Tynn says this pairing is (genie#1278 W5): `GET /api/v1/workstations/me`, and nothing else. Any failure — a
- * refusal, an error, no network — is no answer, which a signed-in Genie treats as a drone (core/workstation-role.ts).
+ * refusal, an error, no network — is no answer, which a signed-in Genie treats as restricted (core/tynn-role.ts).
  */
-export async function readWorkstationRole(request: TynnRequest): Promise<WorkstationRole | null> {
+export async function readWorkstationRole(request: TynnRequest): Promise<TynnRole | null> {
     return (await readWorkstationRoleOutcome(request)).role;
 }
 
-/** The same read, with what happened in words for the log (beta.61.1): pilot, drone, no answer, or failed and why. */
-export async function readWorkstationRoleOutcome(request: TynnRequest): Promise<{ role: WorkstationRole | null; words: string; unbound?: boolean }> {
+/** The same read, with what happened in words for the log (beta.61.1): Tynn's role, no answer, or failed and why. */
+export async function readWorkstationRoleOutcome(request: TynnRequest): Promise<{ role: TynnRole | null; words: string; unbound?: boolean }> {
     try {
         const res = await request('/api/v1/workstations/me', { method: 'GET' });
         if (!res.ok) return { role: null, words: `no answer (HTTP ${res.status})` };

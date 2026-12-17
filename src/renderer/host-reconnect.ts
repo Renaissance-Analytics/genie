@@ -1,25 +1,25 @@
 import { reconnectDelay } from '../core/mobile.js';
 
 /**
- * A DRONE THAT WENT AWAY IS DIALLED AGAIN BY ITSELF (Tynn #651; the owner, 2026-11-12: "updating drone machines need to
- * reconnect after they upgrade"). A Tynn workstation's window said the drop with Retry and stayed there: a drone that
- * upgraded, quit or restarted needed a click on every Pilot. The window keeps the connection's intent instead.
+ * A HOST THAT WENT AWAY IS DIALLED AGAIN BY ITSELF (Tynn #651; the owner, 2026-11-12: "updating host machines need to
+ * reconnect after they upgrade"). A Tynn workstation's window said the drop with Retry and stayed there: a host that
+ * upgraded, quit or restarted needed a click on every client. The window keeps the connection's intent instead.
  *
- * - `dropped()`: the link was up and went away. The hold is `restarting` ("aion is restarting, reconnecting…"); the drone
+ * - `dropped()`: the link was up and went away. The hold is `restarting` ("aion is restarting, reconnecting…"); the host
  *   is dialled with backoff (`reconnectDelay`: 0.5 s doubling to 15 s), and a dial that connects lifts the hold. Gone past
  *   `giveUpAfterMs` (~5 min), the hold lifts with no connection: the window shows that last dial's failure, with Retry.
- * - `skewed()`: the drone answered on a Genie older than this Pilot needs. The hold is `skew` (the update sentence), and
- *   the drone is dialled again until it answers on a new enough build: updating it restarts it, and nothing tells this
+ * - `skewed()`: the host answered on a Genie older than this client needs. The hold is `skew` (the update sentence), and
+ *   the host is dialled again until it answers on a new enough build: updating it restarts it, and nothing tells this
  *   window when that is done. Never given up on while the window is open, and backed off (`skewDelay`: 20 s, 40 s, 80 s…
  *   capped at 5 min) because each dial asks Tynn for a way in: every 20 s, a window left open was ~4,300 Tynn calls a day.
  * - `retryNow()`: the person pressed Retry. One dial now, the backoff started over; its outcome decides as above.
  *
- * `dial` says how a dial went: `connected`, `skew` (an older drone), or `failed`. One run at a time; `stop()` ends it.
+ * `dial` says how a dial went: `connected`, `skew` (an older host), or `failed`. One run at a time; `stop()` ends it.
  */
-export type DroneHold = 'restarting' | 'skew' | null;
+export type HostHold = 'restarting' | 'skew' | null;
 export type DialOutcome = 'connected' | 'skew' | 'failed';
 
-export interface DroneReconnect {
+export interface HostReconnect {
     dropped(): void;
     skewed(): void;
     retryNow(): void;
@@ -28,29 +28,29 @@ export interface DroneReconnect {
     stop(): void;
 }
 
-export const DRONE_GIVE_UP_MS = 5 * 60_000;
-export const DRONE_SKEW_FIRST_MS = 20_000;
-export const DRONE_SKEW_MAX_MS = 5 * 60_000;
+export const HOST_GIVE_UP_MS = 5 * 60_000;
+export const HOST_SKEW_FIRST_MS = 20_000;
+export const HOST_SKEW_MAX_MS = 5 * 60_000;
 
-/** How long before older-drone dial `attempt` (0-based): 20 s doubling, capped at 5 min. */
+/** How long before older-host dial `attempt` (0-based): 20 s doubling, capped at 5 min. */
 export function skewDelay(attempt: number): number {
-    return Math.min(DRONE_SKEW_MAX_MS, DRONE_SKEW_FIRST_MS * 2 ** Math.max(0, Math.min(attempt, 10)));
+    return Math.min(HOST_SKEW_MAX_MS, HOST_SKEW_FIRST_MS * 2 ** Math.max(0, Math.min(attempt, 10)));
 }
 
-export function droneReconnect(input: {
+export function hostReconnect(input: {
     dial: () => Promise<DialOutcome>;
     schedule: (ms: number, fn: () => void) => () => void;
     now: () => number;
-    onHold: (hold: DroneHold) => void;
+    onHold: (hold: HostHold) => void;
     onGiveUp?: () => void;
     delay?: (attempt: number) => number;
     giveUpAfterMs?: number;
     skewDelay?: (attempt: number) => number;
-}): DroneReconnect {
+}): HostReconnect {
     const delay = input.delay ?? reconnectDelay;
-    const giveUpAfter = input.giveUpAfterMs ?? DRONE_GIVE_UP_MS;
+    const giveUpAfter = input.giveUpAfterMs ?? HOST_GIVE_UP_MS;
     const skewWait = input.skewDelay ?? skewDelay;
-    let hold: DroneHold = null;
+    let hold: HostHold = null;
     let attempt = 0;
     let skewAttempt = 0;
     let since = 0;
@@ -59,7 +59,7 @@ export function droneReconnect(input: {
     let cancel: () => void = () => {};
     let stopped = false;
 
-    const setHold = (next: DroneHold): void => { hold = next; input.onHold(next); };
+    const setHold = (next: HostHold): void => { hold = next; input.onHold(next); };
     const end = (): void => { run += 1; cancel(); cancel = () => {}; };
 
     const settle = (mine: number, outcome: DialOutcome): void => {

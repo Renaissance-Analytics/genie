@@ -1,4 +1,5 @@
 import { readOnlyTerminals } from './read-only-terminals.js';
+import type { QuestionImageDraft } from '../core/question-images.js';
 import { routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { useActivityFeeds } from './use-activity-feeds.js';
@@ -17,7 +18,7 @@ import { formatLanes, parseLanes } from '../core/lanes.js';
 import { formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
 import { WorkspaceColorsContext, workspaceColorMap } from './workspace-colors.js';
 import { folderName } from '../core/workspace-name.js';
-import { Icon } from '@particle-academy/react-fancy';
+import { Button, Icon } from '@particle-academy/react-fancy';
 import { type DockPanel, type DockNotice, type PinnedPanel } from '../core/dock.js';
 import { chatScope, followChat } from '../core/chat-scope.js';
 import { composerMeter } from '../core/composer.js';
@@ -26,6 +27,7 @@ import { useControlsInset, useOverlayColors } from './window-chrome.js';
 import { ApprovalToastStack, useApprovalToasts } from './components/ApprovalToasts.js';
 import { AlertToasts, type AlertToast } from './components/AlertToasts.js';
 import { ToastColumn } from './components/ToastColumn.js';
+import { NoticeToastStack, useNoticeToasts } from './components/NoticeToasts.js';
 import { earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
 import type { LiveSession } from '../core/roster.js';
 import { turnStopOffered } from '../core/agent-view.js';
@@ -40,6 +42,8 @@ import { Sidebar } from './components/Sidebar.js';
 import { useShared } from './stable-view.js';
 import { TitleBar } from './components/TitleBar.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
+import { HostUpdatePrompt, type HostUpdateControl } from './components/HostUpdatePrompt.js';
+import type { HostUpdateStep } from '../core/host-update-offer.js';
 import { UpdateWindow } from './components/UpdateWindow.js';
 import { Workspace, type WorkspaceOpsProps } from './components/Workspace.js';
 import { PanelHostContext } from './components/PluginPane.js';
@@ -60,6 +64,7 @@ import { isPersonInbox, PERSON_INBOX, personItems, personUnread } from '../core/
 import { UNNAMED_AGENT } from '../core/inbox.js';
 import { EMPTY_FEATURES, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
+import { TynnTooOldContext, useTynnTooOldFocusRecheck, type TynnTooOldView } from './components/TynnTooOldNotice.js';
 import type { ProviderStatus } from './components/FeatureSurfaces.js';
 import { openFileRoute } from '../core/files-panel.js';
 import { bindingsFrom } from '../core/hotkeys.js';
@@ -215,7 +220,7 @@ export interface ShellProps {
     /** An inline answer on a Deck item. The ITEM travels, because which channel it takes is decided by its id. */
     onAnswerDeckItem: (item: DeckItem, optionId: string, note?: string) => void;
     /** A multi-part question's form, filled in place (§4.5): labels and one note per question. */
-    onAnswerDeckForm?: ((item: DeckItem, selections: string[][], notes: string[]) => void) | undefined;
+    onAnswerDeckForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
     /** The last refused form answer, said beside that item's Answer button. */
     deckFormRefusal?: { itemId: string; reason: string } | null | undefined;
     /** The action running on one of Genie's own Deck items (Tynn #693). */
@@ -249,6 +254,8 @@ export interface ShellProps {
     activity?: GenieBridge['activity'] | undefined;
     /** Live site panels (beta.35 item 36, step 5); absent = not live in this window. */
     sitePanels?: GenieBridge['sitePanels'] | undefined;
+    /** Tynn #1103: a site panel's "Open in your browser" — this machine's host sets it up when due, then this window's normal browser. */
+    onOpenSiteInYourBrowser?: ((host: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>) | undefined;
     /** The commits in a workspace's repos since a moment (an observed agent's Activity tab); absent = no section. */
     readCommits?: ((workspaceId: string, sinceMs: number) => Promise<readonly RepoCommit[]>) | undefined;
     /** A tool row's whole output, asked of the host when a person opens the row (Tynn story #386); absent = previews only. */
@@ -277,6 +284,8 @@ export interface ShellProps {
     onFilesDirtyChange?: ((dirty: boolean) => void) | undefined;
     /** The updates half of the bridge (§7); the Deck's signal strip shows it and acts on it. */
     updates?: GenieBridge['updates'];
+    /** Ask Tynn again who is signed in (Tynn #1106): how "Genie is too old for Tynn" ends without a restart. */
+    onTynnRecheck?: (() => void) | undefined;
     /** The native window buttons over the title bar (their space and colours); absent in a browser or on a phone. */
     windowChrome?: GenieBridge['windowChrome'];
     onTakeOver?: ((agentId: string) => void) | undefined;
@@ -387,6 +396,10 @@ export type ShellRemote = {
     refusal?: string | null; needsBaton?: boolean; onDismissRefusal?: () => void;
     /** The host badge's Disconnect (Tynn #640). */
     onDisconnect?: () => void;
+    /** The host's menu on the badge (Tynn #1108): its OWNER only. */
+    update?: HostUpdateControl;
+    /** The prompt under the title bar when the host is behind (Tynn #1108); absent/`null` = not shown. */
+    updatePrompt?: { hostBuild: string | null; clientBuild: string | null; step: HostUpdateStep | null; onUpdate: () => void; onDismiss: () => void } | null;
 } | null;
 
 /** The dock's panels, as the notice names them (§4.4). */
@@ -447,6 +460,7 @@ export function Shell({
     terminals = NO_TERMINALS,
     files = NO_FILES,
     sitePanels,
+    onOpenSiteInYourBrowser,
     activity,
     filesPopped = [],
     readCommits,
@@ -462,6 +476,7 @@ export function Shell({
     onDismissDockNotice,
     onFilesDirtyChange,
     updates = NO_UPDATES,
+    onTynnRecheck,
     windowChrome,
     onTakeOver,
     crashReport,
@@ -534,6 +549,18 @@ export function Shell({
     // toast carries: the toast is where those are answered, and they show a marker instead of a second set of buttons.
     const toasts = useApprovalToasts(snapshot.deckItems ?? NO_DECK_ITEMS, features.settings.values?.do_not_disturb === true);
     const toastIds = useMemo(() => new Set(toasts.view.ids), [toasts.view.ids]);
+    /*
+     * GENIE'S NOTICES AS TOASTS (Tynn #1068): Genie's own items, and anything with no agent row on the Dashboard to sit on, in
+     * the same column. The board's agents: the roster's, less the hibernated or sleeping workspaces' (the Dashboard draws none
+     * of those), and Genie's own agent. An INFO notice the window times out is put away with its own Dismiss.
+     */
+    const onBoard = useMemo(() => new Set([...snapshot.agents.filter((a) => !hiddenWorkspaces.has(a.workspaceId)).map((a) => a.id), ...(snapshot.osAgent ? [snapshot.osAgent.id] : [])]),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [snapshot.agents, snapshot.osAgent, snapshot.workspaces, snapshot.hibernatedWorkspaces]);
+    const noticeFocus = useRef<HTMLDivElement | null>(null);
+    const notices = useNoticeToasts(snapshot.deckItems ?? NO_DECK_ITEMS, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
+        if (item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
+    });
     const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     const route = routeInScope(askedRoute, windowScope, snapshot.agents);
     // Read-only (a share) or view only (the host's person chose it, Tynn #732): nothing offers Take control.
@@ -582,6 +609,20 @@ export function Shell({
         if (updateState?.phase === 'idle' || updateState?.phase === 'none') setUpdateOpen(false);
     }, [updateState?.phase]);
     const updateNotice = updateChip(updateState && { ...updateState, userInitiated: updateOpen || updateState.userInitiated === true });
+    // GENIE TOO OLD FOR TYNN (Tynn #1106): what the host's account says, and Genie's own update, for every place Tynn shows.
+    const tynnTooOld: TynnTooOldView = {
+        tooOld: features.integrations?.tynn.tooOld ?? null,
+        recheck: onTynnRecheck ?? null,
+        updates: {
+            state: updateState,
+            check: () => { void updates.check(); },
+            download: () => { void updates.download(); },
+            install: askInstall,
+            openLauncher: () => { void updates.openLauncher?.(); },
+        },
+    };
+    // Coming back to Genie while it is too old for Tynn asks Tynn again (at most once a minute).
+    useTynnTooOldFocusRecheck(tynnTooOld.tooOld !== null, onTynnRecheck ?? null);
     // A workspace row's process / site indicator opened that workspace's config (Genie 1's modals).
     const [runtimeModal, setRuntimeModal] = useState<{ kind: 'processes' | 'sites'; workspaceId: string } | null>(null);
     const runtimeWorkspace = runtimeModal ? (snapshot.workspaces ?? []).find((w) => w.id === runtimeModal.workspaceId) ?? null : null;
@@ -707,6 +748,7 @@ export function Shell({
 
     return (
         <WorkspaceColorsContext.Provider value={colorMap}>
+        <TynnTooOldContext.Provider value={tynnTooOld}>
         <div className="flex h-full flex-col bg-[var(--bg-0)] text-[var(--fg-1)]">
             <TitleBar
                 route={scoped ? route : address ?? route}
@@ -720,6 +762,8 @@ export function Shell({
                 paletteKey={bindingsFrom(features.settings.values).commandWindow ?? undefined}
                 update={scoped ? null : updateNotice}
                 version={scoped ? null : features.version ?? null}
+                // "Genie" and the build number open What's New (Tynn #1075): the window Help → What's new opens, over the page.
+                onOpenWhatsNew={scoped ? undefined : () => { void onFeature({ kind: 'whatsNew.show' }); }}
                 onOpenUpdate={() => {
                     // Under the launcher (L6) the pill is its offer: its own Updates window opens, never Genie's download.
                     if (updateNotice?.action === 'launcher-updates') { void updates.openLauncher?.(); return; }
@@ -742,6 +786,10 @@ export function Shell({
             />
             {remoteShown?.onTakeControl ? (
                 <RemoteRefusalBar refusal={remoteShown.refusal ?? null} needsBaton={remoteShown.needsBaton === true && !remoteShown.driving} driver={remoteShown.driver} onTakeControl={remoteShown.onTakeControl} onDismiss={() => remoteShown.onDismissRefusal?.()} />
+            ) : null}
+            {/* AN OUT-OF-DATE HOST (Tynn #1108): offered to its owner on connection, with its update's progress and result. */}
+            {remoteShown?.updatePrompt ? (
+                <HostUpdatePrompt host={remoteShown.host} hostBuild={remoteShown.updatePrompt.hostBuild} clientBuild={remoteShown.updatePrompt.clientBuild} step={remoteShown.updatePrompt.step} onUpdate={remoteShown.updatePrompt.onUpdate} onDismiss={remoteShown.updatePrompt.onDismiss} />
             ) : null}
             {/* WHAT IS IN THIS UPDATE (Genie 1's upgrade window; the owner, 2026-10-19), opened from the header's update button. */}
             {updateOpen && updateNotice && !scoped ? (
@@ -772,9 +820,9 @@ export function Shell({
                             : dockNotice.reason}
                     </span>
                     {dockNotice.kind === 'refused' && dockNotice.workspaceId && onPopOutFiles ? (
-                        <button type="button" data-action="pop-out-files" data-workspace={dockNotice.workspaceId} onClick={() => { onPopOutFiles(dockNotice.workspaceId!); onDismissDockNotice?.(); }} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[11px] hover:bg-[var(--bg-2)]">Pop the file panel out</button>
+                        <Button size="xs" type="button" data-action="pop-out-files" data-workspace={dockNotice.workspaceId} onClick={() => { onPopOutFiles(dockNotice.workspaceId!); onDismissDockNotice?.(); }} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[11px] hover:bg-[var(--bg-2)]">Pop the file panel out</Button>
                     ) : null}
-                    <button type="button" data-action="dismiss-dock-notice" aria-label="Dismiss" onClick={() => onDismissDockNotice?.()} className="text-[var(--fg-4)] hover:text-[var(--fg-2)]"><Icon name="x" size="xs" /></button>
+                    <Button variant="ghost" size="xs" icon="x" type="button" data-action="dismiss-dock-notice" aria-label="Dismiss" onClick={() => onDismissDockNotice?.()} className="h-auto p-0 text-[var(--fg-4)] hover:bg-transparent hover:text-[var(--fg-2)]" />
                 </div>
             ) : null}
 
@@ -1100,6 +1148,7 @@ export function Shell({
                             files={files}
                             {...(onOpenScratchTerminal && !readOnly ? { onOpenScratchTerminal: () => onOpenScratchTerminal(parsed.workspaceId) } : {})}
                             sitePanels={sitePanels}
+                            onOpenSiteInYourBrowser={onOpenSiteInYourBrowser}
                             feeds={activityFeeds}
                             onStartAgent={readOnly ? undefined : onStartAgent}
                             panel={parsed.panel}
@@ -1148,14 +1197,15 @@ export function Shell({
                                 No workspace is registered as{' '}
                                 <span className="font-mono text-[var(--fg-2)]">{parsed.workspaceId}</span>.
                             </p>
-                            <button
+                            <Button
+                                size="xs"
                                 type="button"
                                 data-nav="genie://dashboard"
                                 onClick={() => onNavigate('genie://dashboard')}
                                 className="rounded-md border border-[var(--border-1)] px-2.5 py-1 text-xs hover:bg-[var(--bg-2)]"
                             >
                                 Back to the Dashboard
-                            </button>
+                            </Button>
                         </div>
                     ) : null}
 
@@ -1175,14 +1225,15 @@ export function Shell({
                                 No agent is registered as{' '}
                                 <span className="font-mono text-[var(--fg-2)]">{parsed.agentId}</span>.
                             </p>
-                            <button
+                            <Button
+                                size="xs"
                                 type="button"
                                 data-nav="genie://dashboard"
                                 onClick={() => onNavigate('genie://dashboard')}
                                 className="rounded-md border border-[var(--border-1)] px-2.5 py-1 text-xs hover:bg-[var(--bg-2)]"
                             >
                                 Back to the Dashboard
-                            </button>
+                            </Button>
                         </div>
                     ) : null}
                 </main>
@@ -1196,6 +1247,20 @@ export function Shell({
                     workspaces={snapshot.workspaces}
                     agents={snapshot.agents}
                     onTrustWorkspace={(workspaceId) => trustFromCard(workspaceId)?.() ?? Promise.resolve({ ok: false, reason: 'Genie does not have that workspace here.' })}
+                />
+                </ErrorBoundary>}
+                {scoped ? null : <ErrorBoundary surface="Notices">
+                <NoticeToastStack
+                    view={notices.view}
+                    onExpand={notices.expand}
+                    row={{
+                        answering: answeringApproval, onAnswer: (item, optionId, note) => onAnswerDeckItem(item, optionId, note), onOpenItem: (item) => { if (item.agentId) onChatAgent(item.agentId); },
+                        onAnswerForm: onAnswerDeckForm, formRefusal: deckRefusal ?? deckFormRefusal ?? null,
+                        // The door `genie://deck?item=<id>` marks the item it names wherever it is: a notice is in its toast now.
+                        focusId: parsed.surface === 'dashboard' ? parsed.item ?? null : null, focusRef: noticeFocus, now: Date.now(), busy: deckBusy,
+                        onDismiss: (item, notes) => deckAct(item.id, { kind: 'deck.dismiss', item, notes }),
+                        onTrustWorkspace: (workspaceId) => trustFromCard(workspaceId)?.() ?? Promise.resolve({ ok: false, reason: 'Genie does not have that workspace here.' }),
+                    }}
                 />
                 </ErrorBoundary>}
                 {alertToasts && onDismissAlert ? <AlertToasts toasts={alertToasts} onDismiss={onDismissAlert} /> : null}
@@ -1295,6 +1360,7 @@ export function Shell({
                 </div>
             </div>
         </div>
+        </TynnTooOldContext.Provider>
         </WorkspaceColorsContext.Provider>
     );
 }

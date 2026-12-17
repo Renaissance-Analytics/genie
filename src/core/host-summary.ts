@@ -1,4 +1,4 @@
-import type { WorkstationRole } from './workstation-role.js';
+import { TYNN_ROLE_RESTRICTED, tynnRoleOf, type TynnRole } from './tynn-role.js';
 
 /**
  * WHAT GENIE-HOST RUNS, AS THIS MACHINE'S TRAY AND QUIT READ IT (Tynn #953, client/host split step 2g-2). The tray's
@@ -19,10 +19,11 @@ export interface HostSummary {
     /** The hosts genie-host's front door routes: the sites that list names. */
     readonly sites: readonly string[];
     /**
-     * This machine's Pilot/Drone role as genie-host read it from Tynn (Tynn #954, 2g-3a): what main's dial refusals and its
-     * WebSocket gate read. `null` = not on the Tynn network (signed out). Not heard yet = `drone` (fail closed).
+     * This machine's role as genie-host read it from Tynn (Tynn #954, 2g-3a; core/tynn-role.ts): what main's dial refusals
+     * and its WebSocket gate read. `null` = not on the Tynn network (signed out). Not heard yet = restricted (fail closed).
+     * The field and its values are on the wire as they were (Tynn #893 renamed only Genie's own words).
      */
-    readonly workstationRole: WorkstationRole | null;
+    readonly workstationRole: TynnRole | null;
     /** The Tynn account genie-host is signed in to (remote-window-policy.ts accountKeyOf); `null` = signed out. */
     readonly tynnAccountKey: string | null;
     /**
@@ -34,11 +35,11 @@ export interface HostSummary {
     readonly githubBlocked: boolean;
 }
 
-export const EMPTY_HOST_SUMMARY: HostSummary = { terminals: [], armedFlows: [], scheduledTasks: [], processes: [], services: [], sites: [], workstationRole: 'drone', tynnAccountKey: null, keychainReady: false, githubBlocked: false };
+export const EMPTY_HOST_SUMMARY: HostSummary = { terminals: [], armedFlows: [], scheduledTasks: [], processes: [], services: [], sites: [], workstationRole: TYNN_ROLE_RESTRICTED, tynnAccountKey: null, keychainReady: false, githubBlocked: false };
 
 /** What the host's accounts and keychain say, beside its lists. Absent members read fail closed. */
 export interface HostSummaryAccount {
-    readonly workstationRole: WorkstationRole | null;
+    readonly workstationRole: TynnRole | null;
     readonly tynnAccountKey: string | null;
     readonly keychainReady?: boolean;
     readonly githubBlocked?: boolean;
@@ -56,7 +57,7 @@ export function hostSummaryOf(
     terminals: ReadonlyArray<{ readonly workspaceId: string; readonly pid?: number | null | undefined }>,
     flows: ReadonlyArray<{ readonly name: string; readonly armed: boolean }>,
     kept: ReadonlyArray<{ readonly name: string; readonly wanted: boolean; readonly schedule?: unknown }>,
-    account: HostSummaryAccount = { workstationRole: 'drone', tynnAccountKey: null },
+    account: HostSummaryAccount = { workstationRole: TYNN_ROLE_RESTRICTED, tynnAccountKey: null },
     runs: HostSummaryRuns = { processes: [], services: [], routes: [] },
 ): HostSummary {
     return {
@@ -73,8 +74,8 @@ export function hostSummaryOf(
     };
 }
 
-/** A role as it came over the wire: one Tynn says, `null` for none; anything else is a drone (fail closed). */
-const roleOf = (raw: unknown): WorkstationRole | null => (raw === null ? null : raw === 'pilot' || raw === 'drone' ? raw : 'drone');
+/** A role as it came over the wire: one Tynn says, `null` for none; anything else is restricted (fail closed). */
+const roleOf = (raw: unknown): TynnRole | null => (raw === null ? null : tynnRoleOf(raw) ?? TYNN_ROLE_RESTRICTED);
 
 const names = (raw: unknown): string[] | null => (Array.isArray(raw) && raw.every((x) => typeof x === 'string') ? [...raw] : null);
 

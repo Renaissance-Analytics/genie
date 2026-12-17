@@ -20,6 +20,7 @@
  * Out (ci-out/chat-long-lines/ by default): 1-person.png, 2-agent.png, 3-code-scrolled.png, 0-window.png, proof.json.
  * Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -60,8 +61,11 @@ class Cdp {
             this.socket.send(JSON.stringify({ id, method, params }));
         });
     }
-    async evaluate(expression) {
-        const r = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    /** Code text, or a function run in the page with `args` as its arguments (scripts/cdp-call.mjs). */
+    async evaluate(expression, ...args) {
+        const called = typeof expression === 'function' ? await callFunction((m, p) => this.send(m, p).then((result) => ({ result }), (e) => ({ error: { message: e.message } })), expression, args) : null;
+        if (called?.error) throw new Error(called.error.message);
+        const r = called ? called.result : await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
         if (r?.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? 'page exception');
         return r.result.value;
     }
@@ -79,8 +83,8 @@ const AGENT = ['To make a new one, open the developer settings and create a key.
  * node; a line inside a `pre` or a `table` is that box's business (it scrolls), so those are counted apart and the
  * box itself must sit in the pane.
  */
-const MEASURE = (chat) => `(() => {
-  const chat = document.querySelector(${JSON.stringify(chat)});
+const MEASURE = (chatSelector) => {
+  const chat = document.querySelector(chatSelector);
   const scroller = chat?.querySelector('[data-chat-scroll]');
   if (!scroller) return { error: 'no chat scroller' };
   const s = scroller.getBoundingClientRect();
@@ -108,7 +112,7 @@ const MEASURE = (chat) => `(() => {
     return { text: body.textContent, body: round(body.getBoundingClientRect()), message: round(m.getBoundingClientRect()), lines: lines.length, boxedLines: boxed.length, outside: out.length, firstOutside: out.slice(0, 3).map((l) => ({ ...round(l.r), text: l.text })), leftmost: Math.round(Math.min(...lines.map((l) => l.r.left))), rightmost: Math.round(Math.max(...lines.map((l) => l.r.right))), boxes };
   };
   return { pane: { left: Math.round(pane.left), right: Math.round(pane.right) }, sideways: { scrollWidth: scroller.scrollWidth, clientWidth: scroller.clientWidth }, you: message('you'), agent: message('agent') };
-})()`;
+};
 
 let app, page, main, root, hostRecord, failure = null, code = 1;
 const proof = { checks, seen: {} };
@@ -147,30 +151,30 @@ try {
         const s = await page.send('Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale: 1 } } : {}) });
         writeFileSync(join(OUT, `${name}.png`), Buffer.from(s.data, 'base64')); console.log(`SHOT ${name}.png`);
     };
-    const chatClip = async () => page.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(CHAT)}).getBoundingClientRect(); return { x: Math.max(0, r.left - 40), y: Math.max(0, r.top), width: Math.min(innerWidth - Math.max(0, r.left - 40), r.width + 40), height: r.height }; })()`);
+    const chatClip = async () => page.evaluate((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { x: Math.max(0, r.left - 40), y: Math.max(0, r.top), width: Math.min(innerWidth - Math.max(0, r.left - 40), r.width + 40), height: r.height }; }, CHAT);
 
     // wren, started, with its chat beside it.
-    await page.evaluate(`window.location.hash = '#genie://agent/${wren.id}?tab=stream'; true`);
-    await until('wren with its chat and composer', () => page.evaluate(`Boolean(document.querySelector(${JSON.stringify(FIELD)}))`), 60_000);
-    await page.evaluate(`window.genieTest.agents.restart(${JSON.stringify(wren.id)}, 'graceful').then(() => true)`).catch(() => null);
-    await until("wren's session", () => page.evaluate(`window.genieTest.agentDetail(${JSON.stringify(wren.id)}).then((d) => d?.session?.running === true)`), 90_000);
+    await page.evaluate((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, wren.id);
+    await until('wren with its chat and composer', () => page.evaluate((sel) => Boolean(document.querySelector(sel)), FIELD), 60_000);
+    await page.evaluate((id) => window.genieTest.agents.restart(id, 'graceful').then(() => true), wren.id).catch(() => null);
+    await until("wren's session", () => page.evaluate((id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), wren.id), 90_000);
 
     // The person's message, typed into the composer and sent, as a person does.
-    demand(await page.evaluate(`(() => { const f = document.querySelector(${JSON.stringify(FIELD)}); f?.focus(); return document.activeElement === f; })()`), 'the composer takes focus');
+    demand(await page.evaluate((sel) => { const f = document.querySelector(sel); f?.focus(); return document.activeElement === f; }, FIELD), 'the composer takes focus');
     await page.send('Input.insertText', { text: PERSON });
-    demand(await page.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(`${BOX} [data-react-fancy-prompt-input-send]`)}); if (!b || b.disabled) return false; b.click(); return true; })()`), 'the send button');
-    await until("the person's message and wren's reply in the chat", () => page.evaluate(`(() => { const c = document.querySelector(${JSON.stringify(CHAT)}); const you = c?.querySelector('[data-chat-message][data-who="you"] [data-chat-user-text]'); const agent = c?.querySelector('[data-chat-message][data-who="agent"] [data-chat-prose] pre'); return Boolean(you && you.textContent.includes('E784') && agent); })()`), 90_000);
+    demand(await page.evaluate((sel) => { const b = document.querySelector(sel); if (!b || b.disabled) return false; b.click(); return true; }, `${BOX} [data-react-fancy-prompt-input-send]`), 'the send button');
+    await until("the person's message and wren's reply in the chat", () => page.evaluate((sel) => { const c = document.querySelector(sel); const you = c?.querySelector('[data-chat-message][data-who="you"] [data-chat-user-text]'); const agent = c?.querySelector('[data-chat-message][data-who="agent"] [data-chat-prose] pre'); return Boolean(you && you.textContent.includes('E784') && agent); }, CHAT), 90_000);
     await sleep(1500);
 
-    const m = await page.evaluate(MEASURE(CHAT));
+    const m = await page.evaluate(MEASURE, CHAT);
     proof.seen.measure = m;
     if (m.error) throw new Error(m.error);
     console.log(`MEASURE ${JSON.stringify({ pane: m.pane, sideways: m.sideways, you: { body: m.you?.body, leftmost: m.you?.leftmost, outside: m.you?.outside }, agent: { body: m.agent?.body, outside: m.agent?.outside, boxes: m.agent?.boxes } })}`);
     await shot('0-window');
     // The person's message in view, then the agent's code block.
-    await page.evaluate(`document.querySelector(${JSON.stringify(`${CHAT} [data-chat-message][data-who="you"]`)}).scrollIntoView({ block: 'start' }); true`);
+    await page.evaluate((sel) => { document.querySelector(sel).scrollIntoView({ block: 'start' }); return true; }, `${CHAT} [data-chat-message][data-who="you"]`);
     await shot('1-person', await chatClip());
-    await page.evaluate(`document.querySelector(${JSON.stringify(`${CHAT} [data-chat-message][data-who="agent"] pre`)}).scrollIntoView({ block: 'start' }); true`);
+    await page.evaluate((sel) => { document.querySelector(sel).scrollIntoView({ block: 'start' }); return true; }, `${CHAT} [data-chat-message][data-who="agent"] pre`);
     await shot('2-agent', await chatClip());
 
     const you = m.you, agent = m.agent;
@@ -185,12 +189,12 @@ try {
     check('4', m.sideways.scrollWidth <= m.sideways.clientWidth + 1, 'the chat does not scroll sideways', m.sideways);
 
     // 5: the command's code block holds a line wider than itself, and it scrolls: scrollLeft moves.
-    const scrolled = await page.evaluate(`(() => {
-      const pre = [...document.querySelectorAll(${JSON.stringify(`${CHAT} [data-chat-message][data-who="agent"] pre`)})].find((p) => p.textContent.includes('--transport http'));
+    const scrolled = await page.evaluate((sel) => {
+      const pre = [...document.querySelectorAll(sel)].find((p) => p.textContent.includes('--transport http'));
       if (!pre) return null;
       const before = pre.scrollLeft; pre.scrollLeft = pre.scrollWidth;
       return { scrollWidth: pre.scrollWidth, clientWidth: pre.clientWidth, overflowX: getComputedStyle(pre).overflowX, before, after: pre.scrollLeft };
-    })()`);
+    }, `${CHAT} [data-chat-message][data-who="agent"] pre`);
     await shot('3-code-scrolled', await chatClip());
     check('5', scrolled && scrolled.scrollWidth > scrolled.clientWidth && /auto|scroll/.test(scrolled.overflowX) && scrolled.after > scrolled.before,
         "the command's code block is wider inside than its box and scrolls sideways inside the bubble", scrolled);

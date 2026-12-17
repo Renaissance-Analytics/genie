@@ -38,7 +38,7 @@ import { windowFrontDoor } from './window-front-door.js';
 import { EMPTY_FRONT_DOOR_WATCH, type FrontDoorWatchView } from '../core/front-door-watch.js';
 import { windowApprovals } from './approvals-gate-protocol.js';
 import { readThingSignal } from '../core/thing-sounds.js';
-import { readIssueWatchSound } from '../core/issue-watch-signal.js';
+import { readIssueWatchSignal } from '../core/issue-watch-signal.js';
 import { installQuit, leaveForInstall, quitAnswer, quitPlan, quitSequence, runQuit, type QuitPorts, quitThroughLauncher } from '../core/quit.js';
 import { windowLaunchFlags } from '../core/launch-flags.js';
 import { hostHashOf } from '../core/update-kind.js';
@@ -958,7 +958,7 @@ function attractMainWindow(reason: string): void {
 /** The Tynn and GitHub accounts, the keyring card and this machine's registration are genie-host's (Tynn #959, 2g-3b): main holds none. */
 /** Late-bound: main's boot has reached its own client's watches; genie:// links wait for it (they reach genie-host's account). */
 let ownProtocolTunnelled = false;
-/** What Tynn says this machine is (genie#1278 W5) is genie-host's, in its summary (hostSummaryNow, Tynn #954): a drone until said. */
+/** What Tynn says this machine is (genie#1278 W5) is genie-host's, in its summary (hostSummaryNow, Tynn #954): restricted until said. */
 /** A secret's move, said where it can be read afterwards: names and states, never a value. */
 const keychainLog = (line: string): void => { console.error(`[keychain] ${line}`); try { openLifecycleLog(runtimeDir(genieRoot()))(`keychain ${line}`); } catch { /* the console has it */ } };
 /** agents.json is read here for its seals only: no key is asked of a keychain from this process. */
@@ -1241,7 +1241,8 @@ async function boot(): Promise<void> {
             else if (signal.kind === 'thing') { const thing = readThingSignal((raw as { thing?: unknown }).thing); if (thing) broadcast('genie:action', thing); }
             // A batch of IssueWatch (Tynn #806; a tool signal since Tynn #934 task #1474): genie-host hears Tynn and says each sound;
             // only one of its four sound rows goes on, played by its row like any action.
-            else if (signal.kind === 'issuewatch') { const sound = readIssueWatchSound(raw); if (sound) broadcast('genie:action', { agentId: null, kind: sound }); }
+            // A security sound carries its alerts (Tynn #1118), read strictly: what its chip shows and opens.
+            else if (signal.kind === 'issuewatch') { const read = readIssueWatchSignal(raw); if (read) broadcast('genie:action', { agentId: null, kind: read.sound, ...(read.alerts.length > 0 ? { alerts: read.alerts } : {}) }); }
             // An agent's `sites open` in genie-host's browser (Tynn #1046 D2): the site's workspace pulses for the person (genie#1265).
             else if (signal.kind === 'site-opened' && typeof signal.workspaceId === 'string') showToPerson({ activation: 'background', workspaceId: signal.workspaceId, reason: 'sites open' });
             else if (signal.kind === 'action' && typeof signal.agentId === 'string') broadcast('genie:action', { agentId: signal.agentId, kind: signal.action, ...(signal.tool ? { tool: signal.tool } : {}), ...(signal.reason ? { reason: signal.reason } : {}) });
@@ -1600,7 +1601,7 @@ async function boot(): Promise<void> {
             openWorkstation: (id, name) => openRemoteWindow(`relay:${id}`, name ?? null),
         });
     });
-    // ANOTHER MACHINE (P3.4 cut e, audit M-e; Tynn #552): genie-host dials it, refuses a drone, and holds the token and the
+    // ANOTHER MACHINE (P3.4 cut e, audit M-e; Tynn #552): genie-host dials it, refuses what Tynn refuses, and holds the token and the
     // grant; a window's channel is its own protocol session's since 2f-2 (Tynn #941, device-link-protocol.ts). main holds none.
     ipcMain.handle('genie:files-bringback', (_event, workspaceId: unknown) => { if (typeof workspaceId === 'string') filesWindows?.bringBack(workspaceId); });
     ipcMain.handle('genie:files-windows', () => filesWindows?.list() ?? []);
@@ -1690,7 +1691,7 @@ async function boot(): Promise<void> {
     // A share-link guest waiting to be let in (Tynn #731) also gets a desktop notification, once: the window may be hidden
     // in the tray, and the ask lapses in two minutes.
     // SOMEONE CONNECTED TO THIS MACHINE (Tynn #726, consent): a desktop notice for each arrival, whether or not a window
-    // is open (the windows carry the banner while anyone stays). A Pilot over the relay is never asked to pair, so
+    // is open (the windows carry the banner while anyone stays). A client over the relay is never asked to pair, so
     // without this the person at this machine was never told.
     // Both read genie-host's remote.watch on main's own client (Tynn #997, 2g-4a): who is here and who asks, as it changes.
     const guestAsksSeen = new Set<string>();
@@ -1966,7 +1967,7 @@ async function boot(): Promise<void> {
             openInFiles: (workspaceId, path) => { revealMainWindow('question: Open in Files'); showToPerson({ activation: 'user-gesture', route: `genie://workspace/${encodeURIComponent(workspaceId)}?files=${encodeURIComponent(path)}`, reason: 'question: Open in Files' }); } }),
         // ANOTHER MACHINE'S question, answered or dismissed on that machine, with the person's notes (Tynn #726). This
         // machine's are the page's own features.act over the one protocol (Tynn #912, 2f-1): main answers none of them.
-        answer: (item, selections, notes) => remoteQuestions.act(item, { kind: 'deck.answerForm', selections, notes }),
+        answer: (item, selections, notes, images) => remoteQuestions.act(item, { kind: 'deck.answerForm', selections, notes, images }),
         dismiss: (item, notes) => remoteQuestions.act(item, { kind: 'deck.dismiss', notes }),
         // Do Not Disturb (Settings → General) is the ONE thing that keeps the window shut (the owner, 2026-10-15: "If DnD
         // is not turned on then FTQ always opens for every agent"). Read at every change; the agent is still told the DND

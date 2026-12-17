@@ -1,10 +1,7 @@
 // @vitest-environment happy-dom
-import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { AgentRow } from '../src/core/dashboard-view.js';
-import type { SignalState } from '../src/core/deck.js';
 import { LimitNoticeBook, limitNoticeAccountId, type LimitAlertSignal } from '../src/core/limit-alerts.js';
-import { Dashboard } from '../src/renderer/components/Dashboard.js';
+import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
 
 /**
  * EVERY PROVIDER NOTICE SHOWS ITS LOGO (Tynn issue #770, after #2220). The owner's Dashboard showed two rate-limit cards:
@@ -16,13 +13,7 @@ import { Dashboard } from '../src/renderer/components/Dashboard.js';
 const NOW = 1_760_000_000_000;
 const HOUR = 3_600_000;
 const noop = () => {};
-const QUIET: SignalState = { flowsRunning: 0, uncollectedMail: 0, githubBlocked: false, osAgentWorking: false };
 const PROVIDERS: Readonly<Record<string, string>> = { account_a: 'claude', account_b: 'claude', 'codex:work': 'codex' };
-const ROW: AgentRow = {
-    id: 'a_meridian', name: 'meridian', provider: 'claude', workspaceId: 'ws_atlas', fidelity: 'declared', state: 'working', duration: null, ask: null,
-    reason: null, fixes: [], step: null, target: null, activity: null, delivery: null, collaborators: null,
-    commsAgeSeconds: null, contextUsed: null, contextSize: null,
-};
 const providerOf = (accountId: string): string | undefined => PROVIDERS[accountId];
 
 const fresh: LimitAlertSignal = {
@@ -61,21 +52,16 @@ describe('a notice kept without its provider is given the provider of the accoun
         expect(items[0]!.provider).toBeUndefined();
     });
 
-    it('the Dashboard draws a logo on both cards of the owner’s screenshot', () => {
+    it('each notice’s toast draws a logo: both cards of the owner’s screenshot (Tynn #1068: a notice is a toast, not a Dashboard row)', () => {
         const book = new LimitNoticeBook(() => [kept], noop, providerOf);
         book.record(fresh);
         const items = book.items(NOW);
         book.close();
-        const html = renderToStaticMarkup(
-            <Dashboard
-                rows={[ROW]} workspaces={[{ id: 'ws_atlas', path: '/w/atlas.example', name: 'atlas.example' }]} onOpenAgent={noop} onAddAgent={noop}
-                waiting={{ items, signals: QUIET, answering: null, onAnswer: noop, onOpenItem: noop, now: NOW }}
-            />,
-        );
+        const html = drawNoticeToasts(items, NOW);
         for (const item of items) {
-            const at = html.indexOf(`data-deck-item="${item.id}"`);
-            expect(at).toBeGreaterThan(-1);
-            const next = html.indexOf('data-deck-item="', at + 1);
+            const at = html.indexOf(`data-notice-toast="${item.id}"`);
+            expect(at, item.title).toBeGreaterThan(-1);
+            const next = html.indexOf('data-notice-toast="', at + 1);
             const card = html.slice(at, next === -1 ? undefined : next);
             expect(card, item.title).toMatch(/data-deck-provider="claude"/);
         }

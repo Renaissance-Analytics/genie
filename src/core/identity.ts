@@ -145,6 +145,11 @@ export interface AgentRecord {
     /** Every MCP server one of its sessions reported, by name: what its Settings can list while it is not running. */
     readonly mcpSeen?: readonly string[];
     /**
+     * SKILLS SWITCHED OFF FOR THIS AGENT (Tynn #1114), by the name its CLI reports: denied to its provider at its next
+     * session start (core/agent-skill-switches.ts skillPolicyOptions). Absent = none.
+     */
+    readonly skillsOff?: readonly string[];
+    /**
      * What this agent hears from IssueWatch (Tynn #806): how and which kinds. Absent = never set, and the default applies
      * (`issueWatchPrefsFor`: the workspace's first agent hears new issues, PRs, security and feedback; the rest nothing).
      */

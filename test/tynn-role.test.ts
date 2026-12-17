@@ -3,12 +3,12 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { droneRefusal, effectiveRoleOf, parseMeRole } from '../src/core/workstation-role.js';
+import { TYNN_ROLE_PRIMARY, TYNN_ROLE_RESTRICTED, effectiveRoleOf, parseMeRole } from '../src/core/tynn-role.js';
 import { readWorkstationRole } from '../src/main/workstation-role-reader.js';
 import { workstationKeyStore } from '../src/main/workstation-identity.js';
 
 /**
- * PILOT / DRONE ON THIS GENIE (genie#1278 W5; the owner, 2026-10-27): "no agent running on a workstation should ever be
+ * TYNN'S WORKSTATION ROLE ON THIS GENIE (genie#1278 W5; Tynn #893 renamed Genie's side; the owner, 2026-10-27): "no agent running on a workstation should ever be
  * able to change this setting by hacking the db or flipping a bool in a config file". The role lives in Tynn; Genie
  * reads it from `GET /api/v1/workstations/me` and from nowhere else. Signed in to Tynn, anything but a plain "pilot"
  * from Tynn is a drone — an unreadable answer, an unbound pairing, a network error. Signed out, this Genie is not on the
@@ -33,11 +33,9 @@ describe('what Tynn says this workstation is', () => {
         expect(effectiveRoleOf({ signedIn: false })).toBeNull();
     });
 
-    it('a drone is refused only a role change, in words; a pilot and a Genie not on the Tynn network are not (Tynn #423)', () => {
-        expect(droneRefusal('drone')).toMatch(/drone: only a pilot changes workstation roles/);
-        expect(droneRefusal('drone')).not.toMatch(/browse|open other workstations/);
-        expect(droneRefusal('pilot')).toBeNull();
-        expect(droneRefusal(null)).toBeNull();
+    it('Tynn\'s two API values are the constants Genie branches on (Tynn #893: unchanged on the wire)', () => {
+        expect(TYNN_ROLE_PRIMARY).toBe('pilot');
+        expect(TYNN_ROLE_RESTRICTED).toBe('drone');
     });
 });
 

@@ -372,9 +372,9 @@ describe('a Pilot’s typing reaches this machine’s window again (Tynn #730)',
         window.send(JSON.stringify({ kind: 'hello', auth: { kind: 'local' }, label: LABEL }));
         // The Pilot, over the relay, as its owner.
         const pair = inMemoryPair();
-        for (const cb of relay) cb({ ...pair.server, remoteAddress: 'relay:Pilot laptop', preAuth: { label: 'Pilot laptop', isOwner: true, workspaceId: null, readonly: false } });
+        for (const cb of relay) cb({ ...pair.server, remoteAddress: 'relay:Work laptop', preAuth: { label: 'Work laptop', isOwner: true, workspaceId: null, readonly: false } });
         const pilot = listen(pair.client);
-        pair.client.send(JSON.stringify({ kind: 'hello', auth: { kind: 'relay' }, label: 'Pilot laptop' }));
+        pair.client.send(JSON.stringify({ kind: 'hello', auth: { kind: 'relay' }, label: 'Work laptop' }));
         await settle();
         pair.client.send(JSON.stringify({ kind: 'call', id: 1, method: 'baton.take', args: [] }));
         await settle();
@@ -383,7 +383,7 @@ describe('a Pilot’s typing reaches this machine’s window again (Tynn #730)',
         await settle();
         expect(pilot.frames.find((f) => f.kind === 'result' && f.id === 2)).toMatchObject({ ok: true });
         const typed = local.frames.filter((f) => f.kind === 'event' && f.channel === LOCAL_EVENTS.typing).map((f) => (f as { payload: unknown }).payload);
-        expect(typed).toEqual([{ agentId: 'agent_kai', text: 'can you see', source: 'window-pilot', label: 'Pilot laptop' }]);
+        expect(typed).toEqual([{ agentId: 'agent_kai', text: 'can you see', source: 'window-pilot', label: 'Work laptop' }]);
     });
 
     it('CONTROL: with no Pilot typing, the window hears no typing', async () => {
@@ -509,9 +509,9 @@ const NOTICE: RendererNotice = { at: 1_700_000_000_000, reason: 'oom', rendererM
 /** A Pilot over the relay, as its owner: never this machine's window. */
 function pilotOn(relay: Array<(c: ServerConnection) => void>) {
     const pair = inMemoryPair();
-    for (const cb of relay) cb({ ...pair.server, remoteAddress: 'relay:Pilot laptop', preAuth: { label: 'Pilot laptop', isOwner: true, workspaceId: null, readonly: false } });
+    for (const cb of relay) cb({ ...pair.server, remoteAddress: 'relay:Work laptop', preAuth: { label: 'Work laptop', isOwner: true, workspaceId: null, readonly: false } });
     const heard = listen(pair.client);
-    pair.client.send(JSON.stringify({ kind: 'hello', auth: { kind: 'relay' }, label: 'Pilot laptop' }));
+    pair.client.send(JSON.stringify({ kind: 'hello', auth: { kind: 'relay' }, label: 'Work laptop' }));
     return { client: pair.client, heard };
 }
 

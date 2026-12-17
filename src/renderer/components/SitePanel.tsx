@@ -23,6 +23,8 @@ export interface SitePanelLive {
     readonly onRestart?: () => void;
     /** Whether it is out, as that changes. Answers the leaving function. */
     readonly onPopped?: (panelKey: string, listener: (out: boolean) => void) => () => void;
+    /** Tynn #1103: the site in the person's normal browser (the host's setup first when due); answers why when it could not. */
+    readonly onOpenInYourBrowser?: (host: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>;
 }
 
 /**
@@ -100,6 +102,7 @@ function LiveSite({ host, live }: { host: string; live: SitePanelLive }) {
                 onForward={() => live.onForward(panelKey)}
                 onReload={() => live.onReload(panelKey)}
                 onPop={() => live.onOpenInWindow(host)}
+                {...(live.onOpenInYourBrowser ? { onOpenInYourBrowser: () => live.onOpenInYourBrowser!(host) } : {})}
             />
             {why ? (
                 <div data-site-refused="" className="flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] px-2 py-1 text-[11px] text-[var(--fg-2)]">

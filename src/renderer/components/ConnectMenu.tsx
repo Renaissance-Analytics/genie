@@ -2,7 +2,7 @@ import { Button, Icon, Modal } from '@particle-academy/react-fancy';
 import { useEffect, useState } from 'react';
 import { Flash } from './Flash.js';
 import { CONNECT_EMPTY_GUIDANCE, type ConnectProgress } from '../../core/connect-machine.js';
-import type { RoleChange, TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
+import type { TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
 
 type OpenWorkstation = (workstation: TynnWorkstationRow) => void | Promise<unknown>;
 
@@ -54,8 +54,8 @@ function Progress({ state, onRetry, retryAction }: { state: ConnectProgress; onR
  * Tynn relay; one you may not is shown with the reason, and has no Open. `opening` is where each Open stands.
  *
  * READ AT A GLANCE (the owner, 2026-10-28, on beta.50: "ugly"). As Genie 1's rows (master.tsx:5056-5079): one line per
- * machine, no box around it — a glyph, the name in full and bold (beta.50 cut it: "Foundati…"), a small Open. The role
- * is a badge with its word (beta.50's lone paper-plane glyph read as a stray "send" icon).
+ * machine, no box around it — a glyph, the name in full and bold (beta.50 cut it: "Foundati…"), a small Open. No role
+ * badge (Tynn #893): every machine here is a host this client can open.
  *
  * ONLINE NOW (genie#1278 presence; the owner approved 2026-10-29): a dot before the name — filled green online, hollow
  * grey offline, a faint dashed ring when it is not known — never a word (the owner's reduce-reading rule); the words are
@@ -65,10 +65,6 @@ function Progress({ state, onRetry, retryAction }: { state: ConnectProgress; onR
  * EMPTY IS NEVER BLANK: no machines, or Tynn could not be asked, shows the steps to take on the other machine, after
  * Tynn's own reason when it gave one.
  */
-type SetRole = (workstation: TynnWorkstationRow, role: 'pilot' | 'drone', code: string) => Promise<RoleChange>;
-
-const ROLE_ICON = { pilot: 'plane', drone: 'bot' } as const;
-
 /** The presence dot: its state, its words (hover, screen reader) and its look. */
 const PRESENCE = {
     online: { label: 'Online now', className: 'bg-[var(--success)] ring-2 ring-[var(--success)]/25' },
@@ -81,67 +77,14 @@ function PresenceDot({ online }: { online: boolean | null | undefined }) {
     const { label, className } = PRESENCE[state];
     return <span data-online={state} title={label} aria-label={label} role="img" className={`inline-block h-2 w-2 shrink-0 rounded-full ${className}`} />;
 }
-const ROLE_NAME = { pilot: 'Pilot', drone: 'Drone' } as const;
-const ROLE_TITLE = { pilot: 'Pilot: it can open your other machines', drone: 'Drone: it can be opened, and opens nothing' } as const;
 /** The one thing to press on a row: filled, so it reads as a button at a glance (the owner, 2026-10-27). */
 const OPEN_BUTTON = 'inline-flex items-center rounded-md bg-[var(--primary)] px-2.5 py-1 text-xs font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-hover)] disabled:cursor-default disabled:opacity-60';
 
-/**
- * THE CODE PROMPT FOR A ROLE CHANGE (genie#1278 W6): what will change, the authenticator code, Confirm; then its step,
- * and success, or Tynn's reason with Retry. Tynn checks the code; this only collects it.
- */
-export function RoleChangeForm({ to, name, code, state, onCode, onConfirm, onCancel }: {
-    to: 'pilot' | 'drone';
-    name: string;
-    code: string;
-    state: ConnectProgress;
-    onCode: (code: string) => void;
-    onConfirm: () => void;
-    onCancel: () => void;
-}) {
-    const ready = /^[0-9]{6}$/.test(code.replace(/[ -]/g, ''));
-    return (
-        <form
-            data-form="change-role"
-            className="flex flex-col gap-1.5 rounded-md bg-[var(--bg-2)] p-2 text-xs"
-            onSubmit={(e) => { e.preventDefault(); if (ready && state.kind !== 'working') onConfirm(); }}
-        >
-            <span className="flex items-center gap-1.5 text-[var(--fg-2)]">
-                <Icon name={ROLE_ICON[to]} size="xs" />
-                Make {name} a {to}. {to === 'drone' ? 'It can no longer open other workstations.' : 'It can open your other workstations.'}
-            </span>
-            <div className="flex items-center gap-2">
-                <span className="flex shrink-0 text-[var(--fg-3)]" title="Authenticator code" aria-label="Authenticator code"><Icon name="shield-check" size="xs" /></span>
-                <input
-                    data-role-code=""
-                    aria-label="Authenticator code"
-                    placeholder="123456"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={9}
-                    value={code}
-                    onChange={(e) => onCode(e.target.value)}
-                    className="w-24 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 font-mono tracking-widest"
-                />
-                <Button size="xs" type="submit" data-action="confirm-role" disabled={!ready || state.kind === 'working'} className={BUTTON}>Confirm</Button>
-                <Button size="xs" labelClassName="contents" type="button" data-action="cancel-role" onClick={onCancel} aria-label="Cancel" title="Cancel" className="rounded-md p-1 text-[var(--fg-3)] hover:bg-[var(--bg-1)]"><Icon name="x" size="xs" /></Button>
-            </div>
-            <Progress state={state} onRetry={onConfirm} retryAction="retry-role" />
-        </form>
-    );
-}
-
-export function TynnWorkstationRows({ list, onOpenWorkstation, opening = {}, onSetRole }: {
+export function TynnWorkstationRows({ list, onOpenWorkstation, opening = {} }: {
     list: TynnWorkstationList;
     onOpenWorkstation?: ((workstation: TynnWorkstationRow) => void) | undefined;
     opening?: Readonly<Record<string, ConnectProgress>> | undefined;
-    /** A pilot only (genie#1278 W6): change a workstation's role with an authenticator code. */
-    onSetRole?: SetRole | undefined;
 }) {
-    // The one row whose role is being changed, its code and where the change stands.
-    const [changing, setChanging] = useState<{ id: string; to: 'pilot' | 'drone'; code: string; state: ConnectProgress } | null>(null);
-    // What Tynn answered, until the list is read again.
-    const [changed, setChanged] = useState<Readonly<Record<string, 'pilot' | 'drone'>>>({});
     if (!list.ok || list.workstations.length === 0) {
         return (
             <div data-tynn-workstations={list.ok ? 'empty' : 'unavailable'} className="flex flex-col gap-1 text-xs text-[var(--fg-3)]">
@@ -152,20 +95,6 @@ export function TynnWorkstationRows({ list, onOpenWorkstation, opening = {}, onS
     }
     const row = (w: TynnWorkstationRow) => {
         const state = opening[w.id] ?? { kind: 'idle' as const };
-        const role = changed[w.id] ?? w.role ?? null;
-        // Only your own desktops: a cloud machine is always a drone, and one shared with you is not yours to change.
-        const switchable = onSetRole !== undefined && w.local && w.mine === true && role !== null;
-        const confirm = (to: 'pilot' | 'drone', code: string) => {
-            if (!onSetRole) return;
-            setChanging({ id: w.id, to, code, state: { kind: 'working', step: 'Asking Tynn…' } });
-            onSetRole(w, to, code).then(
-                (r) => {
-                    if (r.ok) setChanged((now) => ({ ...now, [w.id]: r.role }));
-                    setChanging((now) => (now?.id === w.id ? { ...now, code: r.ok ? '' : now.code, state: r.ok ? { kind: 'done', note: `${w.name} is now a ${r.role}` } : { kind: 'failed', reason: r.reason } } : now));
-                },
-                (error: unknown) => setChanging((now) => (now?.id === w.id ? { ...now, state: { kind: 'failed', reason: error instanceof Error ? error.message : String(error) } } : now)),
-            );
-        };
         return (
             <li key={w.id} data-tynn-workstation-row={w.id} className="flex flex-col gap-1 rounded-lg px-2 py-1.5 text-[13px] hover:bg-[var(--bg-2)]">
                 <div className="flex items-center gap-2">
@@ -176,14 +105,6 @@ export function TynnWorkstationRows({ list, onOpenWorkstation, opening = {}, onS
                     <PresenceDot online={w.online} />
                     <span className="min-w-0 flex-1 font-semibold break-words">{w.name}</span>
                     {w.mine !== true ? <span title="Shared with you" aria-label="Shared with you" className="flex shrink-0 text-[var(--fg-4)]"><Icon name="link" size="xs" /></span> : null}
-                    {role ? (
-                        <span data-workstation-role={role} title={ROLE_TITLE[role]} aria-label={ROLE_NAME[role]} className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium ${role === 'pilot' ? 'bg-[var(--primary)]/10 text-[var(--primary)]' : 'bg-[var(--bg-3)] text-[var(--fg-3)]'}`}><Icon name={ROLE_ICON[role]} size="xs" />{ROLE_NAME[role]}</span>
-                    ) : null}
-                    {switchable && role ? (
-                        <Button size="xs" labelClassName="contents" type="button" data-action="change-role" title={`Make ${w.name} a ${role === 'pilot' ? 'drone' : 'pilot'}`} onClick={() => setChanging({ id: w.id, to: role === 'pilot' ? 'drone' : 'pilot', code: '', state: { kind: 'idle' } })} className={`shrink-0 whitespace-nowrap ${BUTTON}`}>
-                            <Icon name={ROLE_ICON[role === 'pilot' ? 'drone' : 'pilot']} size="xs" />Make {role === 'pilot' ? 'drone' : 'pilot'}
-                        </Button>
-                    ) : null}
                     {w.connectable && onOpenWorkstation ? (
                         // Its step is the button's spinner and "opened" a Flash on it: no line under the row (the owner, 2026-11-16).
                         <Flash note={state.kind === 'done' ? state.note : null}>
@@ -194,17 +115,6 @@ export function TynnWorkstationRows({ list, onOpenWorkstation, opening = {}, onS
                     )}
                 </div>
                 {onOpenWorkstation && state.kind === 'failed' ? <Progress state={state} onRetry={() => onOpenWorkstation(w)} retryAction="retry-workstation" /> : null}
-                {changing?.id === w.id ? (
-                    <RoleChangeForm
-                        to={changing.to}
-                        name={w.name}
-                        code={changing.code}
-                        state={changing.state}
-                        onCode={(code) => setChanging((now) => (now ? { ...now, code, state: now.state.kind === 'working' ? now.state : { kind: 'idle' } } : now))}
-                        onConfirm={() => confirm(changing.to, changing.code)}
-                        onCancel={() => setChanging(null)}
-                    />
-                ) : null}
             </li>
         );
     };
@@ -268,8 +178,8 @@ export interface ConnectMenuProps {
 
 /**
  * The title bar's menu and the Command Window's "Connect to my workstations": your machines first, then the other ways.
- * Changing a machine's ROLE is not here (the owner, 2026-10-28: a "Make drone" on every row was the ugliest part of it):
- * it is Settings → Remote access, where each of your desktops has it (genie#1278 W6). The menu is for connecting.
+ * A machine is a host or a client by what it does (Tynn #893), so a row says no role and offers no role change. The menu is
+ * for connecting.
  */
 export function ConnectMenu({ workstations, onOpenWorkstation, onOpenSurface, onOpenLink, refresh = { kind: 'idle' }, onRefresh, fill = false }: ConnectMenuProps) {
     const [opening, open] = useOpenProgress(onOpenWorkstation);
