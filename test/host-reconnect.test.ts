@@ -263,9 +263,10 @@ describe('the connect screen while it reconnects', () => {
 describe('the window wires it', () => {
     const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8');
     it('a Tynn workstation’s window that dropped reconnects through hostReconnect, not a Retry', () => {
-        expect(app).toMatch(/hostReconnect\(\{/);
-        expect(app).toMatch(/reconnectHost\.dropped\(\)/);
-        expect(app).toMatch(/reconnectHost\.skewed\(\)/);
+        // The redial is the object hostReconnect returns (hostRedial); reconnectHost() is the window's Reconnect (#2249).
+        expect(app).toMatch(/const \[hostRedial\] = useState\(\(\) => hostReconnect\(\{/);
+        expect(app).toMatch(/hostRedial\.dropped\(\)/);
+        expect(app).toMatch(/hostRedial\.skewed\(\)/);
         expect(app).toMatch(/kind: 'reconnecting'/);
     });
 });
