@@ -2594,6 +2594,7 @@ function DesktopApp({ bridge }: AppProps) {
             // Attachments (§6.4) are the HOST's files, picked over its disk (Tynn #835).
             pickFiles={pickHostPath ? () => pickHostPath({ mode: 'files', title: 'Attach files', initialPath: pickerStart({ workspacePath: workspaceRow?.path ?? null, primaryWorkspace, home: hostHome }) }).then(async (p) => { const paths = Array.isArray(p) ? p : typeof p === 'string' ? [p] : []; await resolvedBridge?.features?.picked?.(paths); return paths; }) : undefined}
             updates={resolvedBridge?.updates ?? NO_UPDATES}
+            onTynnRecheck={resolvedBridge?.tynnRecheck ? () => { void resolvedBridge.tynnRecheck?.().catch(() => {}); } : undefined}
             windowChrome={windowChromeOf({ local: ownBridge })}
             // A refused Take over is said, never a dead click (Tynn #529): a remote window's bridge keeps it under the title bar.
             onTakeOver={(agentId) => { void resolvedBridge?.takeOver(agentId).then((r) => {

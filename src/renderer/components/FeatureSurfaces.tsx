@@ -5,7 +5,8 @@ import { PluginsPage } from './PluginsPage.js';
 import { MarketplacePane } from './MarketplacePane.js';
 import type { MarketplaceApi } from '../../core/marketplace.js';
 import { SOUND_FILE_EXTENSIONS } from '../../core/custom-sound.js';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 import { McpServerPanel } from './McpServerPanel.js';
 import { Avatar, Badge, Button, Icon, Input, Kbd, Modal, Progress, Select, Sidebar, Skeleton, Switch, Table, Tabs, Textarea, Tooltip, browserPlatformHints, detectPlatform } from '@particle-academy/react-fancy';
 import { BINDING_SETTING, DEFAULT_HOTKEYS, bindingProblem, bindingsFrom, type BindingName, type HotkeyBindings } from '../../core/hotkeys.js';
@@ -2727,12 +2728,17 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
 function TynnSignIn({ tynn, onAction }: { tynn: NonNullable<FeatureData['integrations']>['tynn']; onAction: SurfaceProps['onAction'] }) {
     // Copied through main's clipboard, and it says whether it landed (CopyText).
     const link = useCopyText();
+    const tooOldView = useContext(TynnTooOldContext);
+    const tooOld = tynn.tooOld ?? tooOldView.tooOld;
     return (
         <div data-tynn-sign-in="" className="flex flex-col gap-2 text-sm">
             <div className="flex min-w-0 items-center gap-1.5">
                 <span data-tynn-host={tynn.host} className="flex-1 truncate font-mono text-xs text-[var(--fg-3)]" title={tynn.host}>{tynn.host}</span>
             </div>
-            {tynn.user ? (
+            {tooOld ? (
+                // Too old for Tynn (Tynn #1106): a sign-in cannot work until Genie is updated, so the update is offered instead.
+                <TynnTooOldNotice tooOld={tooOld} updates={tooOldView.updates} compact />
+            ) : tynn.user ? (
                 <div className="flex items-center gap-2">
                     <span className="flex-1">Signed in as <strong>{tynn.user.name}</strong> <span className="text-[var(--fg-3)]">{tynn.user.email}</span></span>
                     <Button type="button" data-action="tynn-sign-out" variant="ghost" size="sm" onClick={() => onAction({ kind: 'integrations.tynnSignOut' })}>Sign out</Button>
@@ -2828,7 +2834,7 @@ function McpServerBlock({ integrations }: { integrations: FeatureData['integrati
  * TYNN — the sign-in card (Genie 1's) and the rows Tynn gates. Tynn is tynn.ai (core/tynn.ts TYNN_HOST): there is no
  * host to change (the owner, 2026-10-21: "tynn is not a changeable host").
  */
-function TynnBlock({ integrations, onAction }: { integrations: FeatureData['integrations']; onAction: SurfaceProps['onAction'] }) {
+export function TynnBlock({ integrations, onAction }: { integrations: FeatureData['integrations']; onAction: SurfaceProps['onAction'] }) {
     if (integrations === null) return <div data-integrations=""><Skeletons rows={2} /></div>;
     return (
         <div data-integrations="" className="flex flex-col gap-2">
@@ -3108,6 +3114,8 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
     // a machine in Tynn's restricted role still does not list its tailnet's devices here (unchanged by Tynn #893).
     const role = remote?.tynnWorkstation?.role ?? null;
     const browse = role !== TYNN_ROLE_RESTRICTED;
+    // Genie too old for Tynn (Tynn #1106): the Tynn row says update Genie, never "not registered" or "not reachable".
+    const tynnTooOld = useContext(TynnTooOldContext);
     return (
         <section data-remote className="flex flex-col gap-3 border-t border-[var(--border-1)] px-5 py-3">
             <h2 className="text-sm font-semibold">Remote access</h2>
@@ -3128,7 +3136,10 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
                         makes this machine reachable through the Tynn relay (main.ts relayAfterSwitch), so it says Tynn first. */}
                     <div data-remote-enabled={remote.enabled ? 'true' : 'false'} className="flex flex-wrap items-center gap-3 text-sm">
                         <Switch checked={remote.enabled} onCheckedChange={(checked) => onAction({ kind: 'settings.set', key: 'remote_access', value: checked })} aria-label="Let your other machines reach this Genie" />
-                        <span>{remote.enabled ? `Your other machines can reach ${remote.host} through Tynn, and devices on your tailnet.` : `Remote access is off: your other machines cannot reach ${remote.host} through Tynn or your tailnet.`}</span>
+                        <span>{remote.enabled
+                            // Too old for Tynn (Tynn #1106): the relay is off until Genie is updated; the tailnet is not Tynn's.
+                            ? tynnTooOld.tooOld ? `Remote access is on, but your other machines cannot reach ${remote.host} through Tynn until Genie is updated. Devices on your tailnet still can.` : `Your other machines can reach ${remote.host} through Tynn, and devices on your tailnet.`
+                            : `Remote access is off: your other machines cannot reach ${remote.host} through Tynn or your tailnet.`}</span>
                         {remote.enabled ? <Button size="xs" type="button" data-action="remote-restart" className={button} onClick={() => onAction({ kind: 'remote.restart' })}>Restart</Button> : null}
                     </div>
                     {/* WINDOWS FIREWALL (Tynn #685): whether Genie's rule is there, as Windows reports it; Remove when it is. */}
@@ -3141,7 +3152,9 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
                     {remote.tynnWorkstation ? (
                         <div data-tynn-workstation={remote.tynnWorkstation.registered ? 'registered' : 'unregistered'} className="flex flex-wrap items-center gap-3 text-sm">
                             <span className="font-medium">Tynn</span>
-                            {remote.tynnWorkstation.registered ? (
+                            {tynnTooOld.tooOld ? (
+                                <TynnTooOldNotice tooOld={tynnTooOld.tooOld} updates={tynnTooOld.updates} compact />
+                            ) : remote.tynnWorkstation.registered ? (
                                 <>
                                     <span>This machine is registered with <span className="font-mono">{remote.tynnWorkstation.host.replace(/^https?:\/\//, '')}</span> as workstation <span className="font-mono text-xs">{remote.tynnWorkstation.workstationId}</span></span>
                                     {/* Reachable over the Tynn relay (Tynn #838), or why not — Tynn's own words. */}

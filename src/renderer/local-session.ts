@@ -17,7 +17,7 @@ export type WorkspaceProtocolKey = 'listRepos' | 'addRepo' | 'removeRepo' | 'rem
     | 'hibernate' | 'wake' | 'remove';
 type Workspaces = GenieBridge['workspaces'];
 type Agents = GenieBridge['agents'];
-type HostFamily = Required<Pick<GenieBridge, 'updates' | 'activity' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
+type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
 type Refusal = { ok: false; reason: string };
 type Connected = { ok: true } | Refusal;
 
@@ -317,6 +317,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             onState: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
             retry: () => { if (state.phase === 'failed') ready = start(true); },
         },
+        tynnRecheck: () => read((bridge) => bridge.tynnRecheck?.() ?? Promise.resolve()),
         updates: {
             state: () => read((bridge) => bridge.updates.state()),
             check: () => read((bridge) => bridge.updates.check()),
