@@ -250,6 +250,9 @@ export class MainErrorBook {
         const items: DeckItem[] = this.#errors.map((e): DeckItem => ({
             id: e.id,
             source: 'genie',
+            // Tynn #1068: an error Genie kept running through only tells (its log has the rest); the rest wait on the person —
+            // a copy to retry, a stop it could not verify, containment not ready, an agent host down, an update that failed.
+            notice: e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection' || (e.kind === 'host-copy' && e.settled) ? 'info' : 'action',
             agentId: null,
             agentName: null,
             workspaceId: null,
@@ -268,6 +271,7 @@ export class MainErrorBook {
             items.push({
                 id: MAIN_ERROR_OVERFLOW_ID,
                 source: 'genie',
+                notice: 'info',
                 agentId: null,
                 agentName: null,
                 workspaceId: null,

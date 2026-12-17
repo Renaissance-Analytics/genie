@@ -1,11 +1,11 @@
 import type { AppSourceKind } from '../core/app-inbox.js';
-import type { WorkstationRole } from '../core/workstation-role.js';
+import type { TynnRole } from '../core/tynn-role.js';
 import type { AppInboxCardState } from '../renderer/components/AppInboxCard.js';
 import type { AppInboxDump } from './app-inbox-host.js';
 import type { LocalOwnerDeps } from './host-api.js';
 import { HOST_LOCAL_OWNER } from './host-local-watches.js';
 import { thisMachineWorkstationIds } from './this-machine.js';
-import { connectableWorkstations, setWorkstationRole } from './tynn-network.js';
+import { connectableWorkstations } from './tynn-network.js';
 
 /**
  * THE OWNER'S OPERATIONS, ANSWERED BY GENIE-HOST (Tynn #898 step 2d-3b): a workspace's Apps and scripts card, the device
@@ -69,7 +69,7 @@ export interface HostOwnerSources {
     readonly deviceLink: { call(owner: string, method: string, args: readonly unknown[]): Promise<unknown> };
     readonly tynn: {
         readonly account: () => { request: TynnRequest; host(): string; status(): { signedIn: boolean } } | null;
-        readonly role: () => WorkstationRole | null;
+        readonly role: () => TynnRole | null;
         readonly readRole: () => Promise<void>;
         /** This launch's registration of this machine; null = not registered. */
         readonly registered: () => string | null;
@@ -120,9 +120,6 @@ export function hostOwnerOps(sources: HostOwnerSources): HostOwnerOps {
                 const a = account();
                 return connectableWorkstations((path, init) => a.request(path, init), await thisMachine(a.host()));
             },
-            // Tynn decides a role change with a fresh authenticator code (genie#1278 W6).
-            setRole: (workstationId, role, code) => { const a = account(); return setWorkstationRole((path, init) => a.request(path, init), workstationId, role, code); },
-            rereadRole: () => { void tynn.readRole().catch(() => {}); },
         },
     };
 }

@@ -132,9 +132,10 @@ export function executableOf(pid) {
 }
 const execAsync = (file, args, options) => new Promise((resolveIt) => { execFile(file, args, options, (error, stdout) => resolveIt({ error, stdout: String(stdout ?? '') })); });
 /**
- * Every live process whose command line holds `needle`, as `{pid, ppid, key}`, where `key` is `pid@<its start>`: a pid the
- * OS reused for another process is another key. Linux reads /proc; Windows one filtered CIM query (asynchronous, so the
- * row's other waits keep running), which leaves out PowerShell itself (its own command line holds the needle).
+ * Every live process whose command line holds `needle`, as `{pid, ppid, key, cmd}`, where `key` is `pid@<its start>`: a pid
+ * the OS reused for another process is another key; `cmd` is its command line (Linux: its argv joined by spaces), which
+ * says WHAT it was started to do (`providerStarts`). Linux reads /proc; Windows one filtered CIM query (asynchronous, so
+ * the row's other waits keep running), which leaves out PowerShell itself (its own command line holds the needle).
  */
 export async function processesNamed(needle) {
     if (!WIN) {
@@ -147,14 +148,15 @@ export async function processesNamed(needle) {
             const stat = readOr(`/proc/${name}/stat`);
             const rest = stat.slice(stat.lastIndexOf(') ') + 2).split(' ');
             if (rest.length < 20) continue;
-            out.push({ pid: Number(name), ppid: Number(rest[1]), key: `${name}@${rest[19]}` });
+            out.push({ pid: Number(name), ppid: Number(rest[1]), key: `${name}@${rest[19]}`, cmd: cmd.split('\0').filter(Boolean).join(' ') });
         }
         return out;
     }
-    const script = `Get-CimInstance Win32_Process -Filter "Name <> 'powershell.exe' AND CommandLine LIKE '%${needle}%'" | ForEach-Object { "$($_.ProcessId)|$($_.ParentProcessId)|$($_.CreationDate.ToFileTimeUtc())" }`;
+    const script = `Get-CimInstance Win32_Process -Filter "Name <> 'powershell.exe' AND CommandLine LIKE '%${needle}%'" | ForEach-Object { "$($_.ProcessId)|$($_.ParentProcessId)|$($_.CreationDate.ToFileTimeUtc())|$($_.CommandLine)" }`;
     const r = await execAsync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', timeout: 90_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true });
     if (r.error) return null;
-    return r.stdout.split(/\r?\n/).map((l) => l.trim().split('|')).filter((p) => p.length === 3 && /^\d+$/.test(p[0])).map(([pid, ppid, start]) => ({ pid: Number(pid), ppid: Number(ppid), key: `${pid}@${start}` }));
+    // The command line last, and whole: it may hold a `|` of its own.
+    return r.stdout.split(/\r?\n/).map((l) => l.trim().split('|')).filter((p) => p.length >= 4 && /^\d+$/.test(p[0])).map(([pid, ppid, start, ...cmd]) => ({ pid: Number(pid), ppid: Number(ppid), key: `${pid}@${start}`, cmd: cmd.join('|') }));
 }
 /** Every process's parent, now: pid -> ppid (Linux /proc; Windows one CIM read without command lines). */
 export function parents() {
@@ -182,6 +184,22 @@ export function descends(pid, ancestor, map) {
         at = map.get(at);
     }
     return false;
+}
+/** How every Codex App Server is started, agents' and reads alike (prism-acp's codex transport; src/main/account-identity.ts). */
+const CODEX_APP_SERVER = / app-server --listen stdio:\/\/$/;
+/**
+ * WHICH stub-codex PROCESSES ARE AGENTS' PROVIDERS (beta.68 gate 1217-093159-cf9bd4, host-update-rollback 15c): `seen` as
+ * `processesNamed` gives them, split into `providers` and `identityReads`. Every host start reads who is signed in to
+ * Codex (src/main/account-identity.ts): the configured Codex — the stub — run as the App Server by the host ITSELF, asked
+ * `account/read`, gone in well under a second. An agent's provider is never a host's direct child: prism-acp starts it
+ * under its supervisor. So a read is a process whose parent is one of `hostPids` AND whose command line is the App
+ * Server's; anything else — a second supervised start included, or one seen without its command line — is a provider.
+ */
+export function providerStarts(seen, hostPids) {
+    const providers = [];
+    const identityReads = [];
+    for (const p of seen) (hostPids.has(p.ppid) && CODEX_APP_SERVER.test(String(p.cmd ?? '').trim()) ? identityReads : providers).push(p);
+    return { providers, identityReads };
 }
 
 // ---------------------------------------------------------------- the screen, as the person sees it
@@ -224,6 +242,109 @@ export function parsePpm(buf) {
     }
     if (fields[0] !== 'P6' || fields[3] !== '255') return null;
     return { w: Number(fields[1]), h: Number(fields[2]), px: buf.subarray(i + 1) };
+}
+
+// ---------------------------------------------------------------- the desktop kept quiet while a window is measured
+/*
+ * THE DESKTOP'S OWN NOTIFICATIONS ARE NOT GENIE'S, AND ARE GONE BEFORE A GENIE WINDOW IS JUDGED (beta.68's gate, item
+ * 1215-173036-291009: step 7's tray panel under Omarchy's four first-run toasts, 2017 of 3264 edge pixels). Measured on
+ * the queue's Omarchy 4.5 image (items 1215-181909-d0db32, 1215-182343-522402, 1215-183409-be41d7): its notifier is the
+ * Omarchy shell (quickshell -p /usr/share/omarchy/shell); first run posts critical toasts that never time out (the last
+ * of them from a detached step that waits for the network); org.freedesktop.Notifications.CloseNotification answers and
+ * removes nothing; the shell's own IPC (`omarchy-shell notifications dismissAll`) takes them all down; Do Not Disturb
+ * silences an app's toast but not Omarchy's own nor a bare `notify-send -u critical`. So: first run waited out, DND on
+ * for the rest of the run, every toast dismissed, and the toast count read where a frame is judged
+ * (test/launcher-quiet-desktop.test.ts).
+ */
+const OMARCHY_TREE = '/usr/share/omarchy';
+/** The environment `omarchy-shell` needs, from a row that is not one of the session's apps; null with no Omarchy shell. */
+export function omarchyShellEnv(base = process.env, exists = existsSync, uid = process.getuid?.() ?? 1000) {
+    const tree = base.OMARCHY_PATH || OMARCHY_TREE;
+    if (!exists(`${tree}/shell/shell.qml`)) return null;
+    return { ...base, OMARCHY_PATH: tree, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8', XDG_RUNTIME_DIR: base.XDG_RUNTIME_DIR || `/run/user/${uid}` };
+}
+/** The shell's `notifications probe` answer: `{toasts, dnd}`, or null for anything else (never a made-up 0). */
+export function notifierState(text) {
+    for (const line of String(text ?? '').split('\n')) {
+        try {
+            const j = JSON.parse(line);
+            if (j && Number.isInteger(j.toasts)) return { toasts: j.toasts, dnd: j.doNotDisturb === true };
+        } catch { /* not its answer */ }
+    }
+    return null;
+}
+/** Omarchy's first run still running (its provisioning, or its detached first-run step that posts once online). */
+export function firstRunPending(argvs) {
+    return argvs.some((argv) => argv.some((a) => /(^|\/)omarchy-provision-first-run$/.test(a) || a.includes('/install/user/first-run/')));
+}
+/**
+ * Who spoiled a watched window's frames. A frame is `{off, n, toasts}` (toasts: the notifier's count as it was grabbed;
+ * null when unread) or null (no frame). Bad frames drawn while the desktop showed toasts are the OS notifier's; any
+ * other bad frame is Genie's own and is never excused. `rewatch`: every bad frame was under toasts, so the window is
+ * judged again once they are dismissed.
+ */
+export function badFramesCause(frames, limit) {
+    let bad = 0;
+    let underToasts = 0;
+    for (const f of frames) {
+        if (f && f.off <= limit) continue;
+        bad++;
+        if (f && Number.isInteger(f.toasts) && f.toasts > 0) underToasts++;
+    }
+    return { bad, underToasts, withoutToasts: bad - underToasts, rewatch: bad > 0 && underToasts === bad };
+}
+/** An `omarchy-shell` call: `{status, out, err}`; null with no Omarchy shell. */
+export function omarchyShell(...args) {
+    const env = omarchyShellEnv();
+    if (!env) return null;
+    const r = spawnSync('omarchy-shell', args, { encoding: 'utf8', timeout: 5_000, env });
+    return { status: r.status, out: String(r.stdout ?? '').trim(), err: String(r.stderr || r.error?.code || '').trim() };
+}
+/** What the Omarchy shell draws now: `{toasts, dnd}`, or null (no shell, or it did not answer). */
+export function notifierNow() {
+    if (WIN) return null;
+    const r = omarchyShell('notifications', 'probe');
+    return r ? notifierState(r.out) : null;
+}
+function processArgvs() {
+    const out = [];
+    for (const pid of readdirSync('/proc').filter((n) => /^\d+$/.test(n))) {
+        try { out.push(readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean)); } catch { /* gone */ }
+    }
+    return out;
+}
+let firstRunSettled = false;
+/**
+ * The desktop made quiet (Linux; Windows has no notifier the rows meet): on Omarchy, its first run waited out (once,
+ * up to 3 min), Do Not Disturb turned on, every toast dismissed through the shell's own IPC and the count read back;
+ * elsewhere, mako's, swaync's or dunst's own dismiss-all. Returns `{toasts, said}`: toasts is what the notifier still
+ * draws (null when it cannot be read).
+ */
+export function quietDesktop() {
+    if (WIN) return { toasts: 0, said: 'windows' };
+    const said = [];
+    if (omarchyShellEnv()) {
+        if (!firstRunSettled) {
+            const t0 = Date.now();
+            while (firstRunPending(processArgvs()) && Date.now() - t0 < 180_000) spawnSync('sleep', ['1']);
+            said.push(firstRunPending(processArgvs()) ? 'Omarchy\'s first run still runs after 180 s' : `Omarchy's first run done (waited ${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+            const dnd = omarchyShell('notifications', 'setDnd', 'on');
+            said.push(`do not disturb: ${dnd.out || dnd.err}`);
+            firstRunSettled = true;
+        }
+        const d = omarchyShell('notifications', 'dismissAll');
+        said.push(`dismissAll: ${d.out || d.err || `exit ${d.status}`}`);
+        spawnSync('sleep', ['0.4']);
+        const now = notifierNow();
+        said.push(`toasts now ${now ? now.toasts : 'unread'}`);
+        return { toasts: now ? now.toasts : null, said: said.join('; ') };
+    }
+    for (const [cmd, ...args] of [['makoctl', 'dismiss', '--all'], ['swaync-client', '--close-all'], ['dunstctl', 'close-all']]) {
+        const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 5_000 });
+        if (r.status === 0) said.push(`${cmd} ${args.join(' ')}: done`);
+    }
+    spawnSync('sleep', ['0.4']);
+    return { toasts: null, said: said.join('; ') || 'no notification daemon answered' };
 }
 
 // ---------------------------------------------------------------- the tray panel's own pixels (Tynn #788)

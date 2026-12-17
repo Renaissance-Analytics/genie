@@ -5,7 +5,7 @@ import { signedOutGithubView } from '../core/github.js';
 import type { FeatureAction, FeatureData } from '../renderer/features.js';
 import type { WindowServices } from './host-services.js';
 import type { FeaturePorts, FeatureState } from './feature-ipc.js';
-import type { TynnAccountPort } from './tynn-account.js';
+import type { TynnAccountPort, TynnStatus } from './tynn-account.js';
 import { unreachableThroughMessage } from './tynn-account.js';
 import type { GithubAccountPort } from './github-account.js';
 import { FIREWALL_RULE_NAME } from './remote-firewall.js';
@@ -36,16 +36,18 @@ export function githubAccountOf(ports: Pick<MachineFeaturePorts, 'githubAccount'
 }
 
 /** Tynn in Settings → Integrations: who is signed in where, the sign-in under way, and the rows Tynn gates. */
-function tynnIntegration(state: FeatureState, account: TynnAccountPort | undefined) {
-    const status = account?.status() ?? { signedIn: false as const };
+export function tynnIntegration(state: FeatureState, account: TynnAccountPort | undefined) {
+    const status: TynnStatus = account?.status() ?? { signedIn: false };
 
     const host = account ? account.host() : TYNN_HOST;
     // Out of reach through a proxy reads as that: the sign-in stands, whatever the status says for now.
     const through = account?.unreachableThrough?.() ?? null;
+    const tooOld = !status.signedIn ? status.tooOld ?? null : null;
     return {
         tynnSignedIn: status.signedIn,
-        tynn: { host, user: status.signedIn ? status.user : null, signInUrl: status.signedIn ? null : state.tynnSignInUrl ?? null, message: state.tynnMessage ?? (through ? unreachableThroughMessage(through) : null) },
-        gated: tynnGate([{ id: 'tynn-sync', label: 'Sync work items with Tynn', tynn: true }], { signedIn: status.signedIn }),
+        // Too old for Tynn (Tynn #1106): the notice says it, so no second line repeats it or says "unreachable".
+        tynn: { host, user: status.signedIn ? status.user : null, signInUrl: status.signedIn ? null : state.tynnSignInUrl ?? null, message: tooOld ? null : state.tynnMessage ?? (through ? unreachableThroughMessage(through) : null), tooOld },
+        gated: tynnGate([{ id: 'tynn-sync', label: 'Sync work items with Tynn', tynn: true }], { signedIn: status.signedIn, tooOld: tooOld !== null }),
     };
 }
 

@@ -143,6 +143,9 @@ describe('every choice resolves to a packaged file', () => {
     it('today’s defaults are kept: no alert starts playing a new sound', () => {
         expect(Object.fromEntries(ALERT_KINDS.filter((k) => k.sound !== 'off').map((k) => [k.kind, k.sound]))).toEqual({
             question: 'dingdongdoink', approval: '3tootpipe', broken: 'dingdongdoink', finished: 'triumphant', mail: 'dingdongdoink',
+            // The one new kind that sounds from the start (Tynn #1068): Genie's own ask that waits on the person - the owner,
+            // 2026-12-16: "Anything I need to act on should never be buried in a notice I have to hunt for".
+            genieneeds: '3tootpipe',
         });
     });
 

@@ -41,5 +41,5 @@ export function hostIssueWatchTools(ports: HostIssueWatchToolPorts): HostIssueWa
 
 /** Each sound genie-host's IssueWatch says to play now, as a tool signal; a change of state is no sound. */
 export function sayIssueWatchSounds(issueWatch: { onEvent(listener: (event: IssueWatchHostEvent) => void): () => void }, say: (signal: IssueWatchSoundSignal) => void): () => void {
-    return issueWatch.onEvent((event) => { if (event.kind === 'sound') say(issueWatchSoundSignal(event.sound)); });
+    return issueWatch.onEvent((event) => { if (event.kind === 'sound') say(issueWatchSoundSignal(event.sound, event.alerts ?? [])); });
 }

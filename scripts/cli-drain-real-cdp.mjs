@@ -7,7 +7,8 @@
  * run's own, and an agent on it is recorded as cut off mid-turn by the last quit (so the window resumes it at once). Then
  * Genie is launched on that home:
  *   - the wait window says what the host is updating, and is photographed while it does;
- *   - afterwards `claude --version` in that home is the newest published version;
+ *   - afterwards `claude --version` in that home is the version the wait window ANNOUNCED (Tynn #795: never a newest read
+ *     separately, which a release landing mid-run moves);
  *   - genie-host's lifecycle log has `startup updates: done` BEFORE it composed hosting, opened its process book and
  *     before any agent started — and the agent did start after it (the positive control of that gauge).
  *
@@ -129,7 +130,10 @@ async function partStart() {
     check(/Updating Claude Code \S+ → \S+/.test(waitText) && waitShot !== null, '2a. the wait window says Claude Code is being updated, and was photographed', waitText || 'never shown');
     const { cdp } = await attach({ port: PORT, inspect: INSPECT, label: 'start' });
     const after = spawnSync(claude, ['--version'], { env: h.env, encoding: 'utf8', timeout: 60_000, windowsHide: true }).stdout.trim();
-    check(after.startsWith(latest), `2b. Claude Code in that home is now ${latest}`, after);
+    // Tynn #795: what was announced is what is installed. A newest read here, apart from Genie's own read, is moved by a
+    // release that lands mid-run (1215-194050-22dea1: announced 2.1.347, `claude update` installed 2.1.348).
+    const announced = /Updating Claude Code \S+ → (\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)/.exec(waitText)?.[1] ?? null;
+    check(announced !== null && after.startsWith(`${announced} `), `2b. Claude Code in that home is now the version announced (${announced ?? 'none announced'})`, `${after}; newest read before the launch ${latest}`);
 
     const agentStarted = await until(() => at(readOr(h.lifecycle), /spawn kind=agent|agent start owner=/) >= 0, 120_000);
     const log = readOr(h.lifecycle);

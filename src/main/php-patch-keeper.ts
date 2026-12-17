@@ -187,6 +187,8 @@ export class PhpPatchNotices {
         return [...this.#items.values()].map((n) => ({
             id: `${PHP_PATCH_DECK_PREFIX}${n.line}`,
             source: 'genie',
+            // Installed: told. Could not be installed: a security release he has to see to.
+            notice: n.failed !== undefined ? 'action' : 'info',
             agentId: null,
             agentName: null,
             workspaceId: null,

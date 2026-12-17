@@ -83,14 +83,17 @@ async function runSteps(steps: readonly RepairStep[], ports: CliRepairPorts): Pr
  * UPDATE one provider's CLI (Tynn #734): the program the agents run (the health check's resolution, as the launcher resolves
  * it) is the one updated, and its version is read again from the same resolution — never a bare `claude` through cmd.exe,
  * which could be another copy. Judged by the version measured after (the core's honest-repair rule).
+ *
+ * `version` (Tynn #795): install exactly that one (the version a start read and announced); the outcome notes it when the
+ * version measured after is another (an installer that takes no version installs its newest).
  */
-export async function runCliUpdate(provider: string, ports: CliRepairPorts): Promise<RepairOutcome | { readonly kind: 'refused'; readonly reason: string }> {
+export async function runCliUpdate(provider: string, ports: CliRepairPorts, version: string | null = null): Promise<RepairOutcome | { readonly kind: 'refused'; readonly reason: string }> {
     const name = providerName(provider);
     try {
         ports.progress(`Checking ${name}`);
         const before = await ports.check(provider);
         if (before === null) return { kind: 'unverified', reason: `${name} could not be checked, so Genie did not change anything` };
-        const steps = planCliUpdate({ provider, platform: ports.platform as Platform, health: before });
+        const steps = planCliUpdate({ provider, platform: ports.platform as Platform, health: before, version });
         if (!Array.isArray(steps)) return { kind: 'refused', reason: steps.refused };
         const failed = await runSteps(steps, ports);
         if (failed !== null) return { kind: 'unchanged', installed: before.version, reason: failed };
@@ -98,7 +101,7 @@ export async function runCliUpdate(provider: string, ports: CliRepairPorts): Pro
         putOnPath(provider, ports);
         ports.progress(`Checking that ${provider} answers`);
         const after = await ports.check(provider);
-        return repairOutcome({ tool: PROVIDER_TOOL[provider] ?? provider, wanted: null, before: before.version, after: after?.installed ? after.version : null, exitCode: 0 });
+        return repairOutcome({ tool: PROVIDER_TOOL[provider] ?? provider, wanted: version, before: before.version, after: after?.installed ? after.version : null, exitCode: 0 });
     } finally {
         ports.progress(null);
     }

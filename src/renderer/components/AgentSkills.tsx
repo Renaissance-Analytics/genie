@@ -2,6 +2,7 @@ import { Button, Switch } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { MCP_WORDS, type McpRow } from '../../core/agent-mcp.js';
 import { commandGroups, type ProviderExtensions } from '../../core/provider-commands.js';
+import { SKILL_WORDS, skillRows } from '../../core/agent-skill-switches.js';
 
 /**
  * AN AGENT'S MCP SERVERS, EACH WITH ITS SWITCH (Tynn #628; core/agent-mcp.ts). Genie's own are required: said, and no
@@ -63,9 +64,24 @@ export function McpServerSwitches({ rows, agentName, workspace = false, onSet, i
  * never shrank and the name was the only part that could, so a long description squeezed its name to "/…" or to nothing
  * and ran into a second column.
  */
-export function SkillsAndCommands({ extensions, provider, initialQuery = '', initiallyOpen = [] }: { extensions: ProviderExtensions; provider: string; initialQuery?: string | undefined; initiallyOpen?: readonly string[] | undefined }) {
+export function SkillsAndCommands({ extensions: reported, provider, initialQuery = '', initiallyOpen = [], agentName = 'this agent', skillsOff = [], onSetSkill }: { extensions: ProviderExtensions; provider: string; initialQuery?: string | undefined; initiallyOpen?: readonly string[] | undefined; agentName?: string | undefined; skillsOff?: readonly string[] | undefined; onSetSkill?: ((name: string, on: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>) | undefined }) {
     const [query, setQuery] = useState(initialQuery);
     const [open, setOpen] = useState<readonly string[]>(initiallyOpen);
+    // SKILLS SWITCHED ON AND OFF (Tynn #1114): a skill switched off that the CLI no longer reports is still listed, off.
+    const rows = skillRows(reported.commands, skillsOff);
+    const skillOn = new Map(rows.map((r) => [r.name, r.on]));
+    const listed = new Set(reported.commands.map((c) => c.name));
+    const extensions: ProviderExtensions = { ...reported, commands: [...reported.commands, ...rows.filter((r) => !listed.has(r.name)).map((r) => ({ name: r.name, description: r.description, source: 'skill' as const }))] };
+    const [busy, setBusy] = useState<string | null>(null);
+    const [outcome, setOutcome] = useState<{ name: string; ok: boolean; text: string } | null>(null);
+    const setSkill = (name: string, on: boolean) => {
+        if (!onSetSkill || busy !== null) return;
+        setBusy(name);
+        setOutcome(null);
+        void onSetSkill(name, on)
+            .then((r) => setOutcome({ name, ok: r.ok, text: r.ok ? SKILL_WORDS.saved(agentName) : r.reason }), (e: unknown) => setOutcome({ name, ok: false, text: e instanceof Error ? e.message : String(e) }))
+            .finally(() => setBusy(null));
+    };
     const total = extensions.commands.length;
     const groups = commandGroups(extensions, { provider, query });
     const shown = groups.reduce((n, g) => n + g.items.length, 0);
@@ -79,6 +95,7 @@ export function SkillsAndCommands({ extensions, provider, initialQuery = '', ini
                     <input data-field="command-search" type="search" aria-label="Search skills and commands" value={query} placeholder="Search by name or description" onChange={(e) => setQuery(e.target.value)} className="ml-auto w-56 max-w-full rounded-md border border-[var(--border-1)] bg-transparent px-2 py-1 text-[12px]" />
                 ) : null}
             </div>
+            {onSetSkill && rows.length > 0 ? <p data-skills-note="" className="mb-2 max-w-[80ch] text-[11px] leading-normal text-[var(--fg-3)]">{SKILL_WORDS.note(agentName)}</p> : null}
             {total === 0 ? (
                 <p className="text-[11px] text-[var(--fg-3)]">Its CLI offers none.</p>
             ) : shown === 0 ? (
@@ -96,13 +113,26 @@ export function SkillsAndCommands({ extensions, provider, initialQuery = '', ini
                                     const opened = open.includes(c.name);
                                     const about = c.description || 'No description.';
                                     return (
-                                        <li key={c.name} data-command={c.name} className="flex min-w-0 items-baseline gap-3 border-b border-[var(--border-1)]/50 py-1 text-[12px]">
+                                        <li key={c.name} data-command={c.name} className={`flex min-w-0 items-baseline gap-x-3 ${outcome?.name === c.name && busy !== c.name ? 'flex-wrap gap-y-0.5' : ''} border-b border-[var(--border-1)]/50 py-1 text-[12px]`}>
                                             <span data-command-name="" className="max-w-[45%] shrink-0 break-all font-mono text-[var(--fg-1)]">/{c.name}</span>
                                             {/* The part that gives way. A click opens the whole text; hover shows it too. */}
                                             <Button size="xs" type="button" data-command-about="" title={about} aria-expanded={opened} onClick={() => setOpen((now) => (now.includes(c.name) ? now.filter((n) => n !== c.name) : [...now, c.name]))} className={`h-auto min-w-0 flex-1 justify-start p-0 text-left font-sans text-[12px] font-normal text-[var(--fg-3)] ${opened ? 'whitespace-normal break-words' : 'truncate'}`}>
                                                 {about}
                                             </Button>
                                             {c.source ? <span data-command-kind={c.source} className="shrink-0 text-[11px] text-[var(--fg-4)]">{c.source}</span> : null}
+                                            {/* Its switch (Tynn #1114): a skill only; a command is the CLI's own and has none. */}
+                                            {onSetSkill && skillOn.has(c.name) ? (
+                                                <span data-skill-switch={c.name} data-skill-state={skillOn.get(c.name) ? 'on' : 'off'} className="flex shrink-0 items-center gap-2 self-center">
+                                                    {busy === c.name ? <span data-skill-busy="" role="status" className="text-[11px] text-[var(--fg-3)]">Saving…</span> : null}
+                                                    <Switch checked={skillOn.get(c.name) === true} disabled={busy !== null} onCheckedChange={(checked) => setSkill(c.name, checked)} aria-label={`${c.name}, on for ${agentName}`} />
+                                                </span>
+                                            ) : null}
+                                            {/* Said on its own line, so the description keeps its width. */}
+                                            {outcome?.name === c.name && busy !== c.name ? (
+                                                outcome.ok
+                                                    ? <span data-skill-outcome="saved" role="status" className="basis-full text-right text-[11px] text-[var(--fg-2)]">{outcome.text}</span>
+                                                    : <span data-skill-outcome="failed" role="alert" className="basis-full text-right text-[11px] text-[var(--danger)]">{outcome.text}</span>
+                                            ) : null}
                                         </li>
                                     );
                                 })}

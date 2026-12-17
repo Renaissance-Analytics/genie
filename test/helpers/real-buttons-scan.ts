@@ -20,15 +20,19 @@ import { parseAst } from 'vite';
  *   menu-as-button           a Button (react-fancy's or raw) that is a MENU or TAB item — `aria-current`/`data-current`, or role
  *                            tab/menuitem — (the owner, 2026-11-01: "those should not be buttons, it's a menu"): use
  *                            react-fancy's Sidebar/Navbar/Tabs
+ *   hand-built-menu          a popup menu made by hand (Tynn #1115; the owner, 2026-11-01: "it's a menu ... everywhere"):
+ *                            an intrinsic element given role="menu"/"menubar"/"listbox" (react-fancy's Dropdown sets those
+ *                            itself), or a `<details>` whose body is a positioned popup (`absolute`) — use react-fancy's
+ *                            Dropdown (Dropdown.Trigger + Dropdown.Items + Dropdown.Item)
  * AUDIT-ONLY rules (reported in the audit; too heuristic to gate on):
  *   link-styled-static       `underline` text on an element with no handler that is not a link or button
  *   button-styled-static     a bordered, rounded, padded div/span with no handler (looks like a button, is not one)
  */
 
-export type GuardedRule = 'raw-button' | 'raw-anchor' | 'click-on-non-interactive' | 'role-button' | 'pointer-without-handler' | 'menu-as-button';
+export type GuardedRule = 'raw-button' | 'raw-anchor' | 'click-on-non-interactive' | 'role-button' | 'pointer-without-handler' | 'menu-as-button' | 'hand-built-menu';
 export type AuditRule = 'link-styled-static' | 'button-styled-static';
 export type Rule = GuardedRule | AuditRule;
-export const GUARDED_RULES: readonly GuardedRule[] = ['raw-button', 'raw-anchor', 'click-on-non-interactive', 'role-button', 'pointer-without-handler', 'menu-as-button'];
+export const GUARDED_RULES: readonly GuardedRule[] = ['raw-button', 'raw-anchor', 'click-on-non-interactive', 'role-button', 'pointer-without-handler', 'menu-as-button', 'hand-built-menu'];
 
 export interface Finding {
     /** Path relative to the scanned root, always with `/`. */
@@ -50,6 +54,8 @@ export interface Finding {
 
 /** Elements a person can already operate without a click handler bolted on. */
 const CONTROLS = new Set(['button', 'a', 'input', 'select', 'textarea', 'summary', 'option']);
+/** Container roles react-fancy's Dropdown (and Select, Combobox) set themselves: app code setting them built a menu by hand. */
+const MENU_CONTAINER_ROLES = new Set(['menu', 'menubar', 'listbox']);
 const CLICK_ATTRS = new Set(['onClick', 'onDoubleClick']);
 const POINTER_HANDLERS = new Set(['onClick', 'onDoubleClick', 'onMouseDown', 'onPointerDown', 'onMouseUp', 'onPointerUp']);
 
@@ -258,6 +264,16 @@ export function scanSource(source: string, file: string): Finding[] {
             // A component with cursor-pointer and no handler still looks clickable and is not.
             if (classes.has('cursor-pointer') && !hasPointerHandler) add('pointer-without-handler');
             return;
+        }
+        if (MENU_CONTAINER_ROLES.has(literal(attrs.get('role')))) add('hand-built-menu');
+        if (tag === 'details') {
+            // A disclosure whose body floats over the page is a popup menu, not a disclosure.
+            const popup = ((el.children as unknown[]) ?? []).some((c) => {
+                if (!isNode(c) || c.type !== 'JSXElement') return false;
+                const a = attrMap(c.openingElement as Node);
+                return a.has('className') && classStrings(a.get('className'), consts).strings.join(' ').split(/\s+/).includes('absolute');
+            });
+            if (popup) add('hand-built-menu');
         }
         if (tag === 'button') add('raw-button');
         else if (tag === 'a') add('raw-anchor');

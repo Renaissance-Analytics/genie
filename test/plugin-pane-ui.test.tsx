@@ -56,8 +56,8 @@ describe('the Workspace surface with plugin panes', () => {
     it('+plugin lists the enabled plugins’ panels when there are any; absent otherwise', () => {
         const withPanels = renderToStaticMarkup(<Workspace view="terminals" workspace={workspace} terminals={NO_TERMINALS} pluginPanels={panels} />);
         expect(withPanels).toContain('data-action="add-plugin-pane"');
-        expect(withPanels).toContain('data-plugin-panel="acme.lint/report"');
-        expect(withPanels).toContain('data-plugin-panel="acme.lint/config"');
+        // A react-fancy Dropdown (Tynn #1115): its panels are listed once it is opened (test/real-menus-1115.test.tsx).
+        expect(withPanels).toMatch(/data-action="add-plugin-pane"[^>]*aria-haspopup="menu"|aria-haspopup="menu"[^>]*data-action="add-plugin-pane"/);
         expect(renderToStaticMarkup(<Workspace view="terminals" workspace={workspace} terminals={NO_TERMINALS} pluginPanels={[]} />)).not.toContain('data-action="add-plugin-pane"');
         expect(renderToStaticMarkup(<Workspace view="terminals" workspace={workspace} terminals={NO_TERMINALS} />)).not.toContain('data-action="add-plugin-pane"');
     });

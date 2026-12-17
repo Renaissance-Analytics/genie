@@ -122,7 +122,8 @@ describe('the page', () => {
 
     it('the agent’s view draws this page, and no list of its own', () => {
         const view = readFileSync('src/renderer/components/AgentView.tsx', 'utf8');
-        expect(view).toMatch(/<SkillsAndCommands extensions=\{session\.extensions\} provider=\{agent\.provider\} \/>/);
+        // With each skill's switch (Tynn #1114): the reported list, or an empty one while a switched-off skill must still show.
+        expect(view).toMatch(/<SkillsAndCommands extensions=\{session\?\.extensions \?\? \{ commands: \[\], plugins: null, subagents: null \}\} provider=\{agent\.provider\} agentName=\{agent\.name\} skillsOff=\{ops\?\.skillsOff\} onSetSkill=\{ops\?\.onSetSkill\} \/>/);
         expect(view).not.toMatch(/data-rail-commands=/);
     });
 });

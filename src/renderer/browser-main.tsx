@@ -30,6 +30,8 @@ interface BrowserBridge {
     /** The sites row's "»": a native menu over the page (Tynn #900); the host picked, or null when dismissed. */
     sitesMenu(hosts: readonly string[], at: { x: number; y: number }): Promise<string | null>;
     popBack(): Promise<void>;
+    /** Tynn #1103: genie-host's setup when due, then the person's normal browser; answers why when it could not. */
+    openInYourBrowser?(host: string): Promise<Answer>;
     restart(): Promise<void>;
     setBounds(bounds: { x: number; y: number; width: number; height: number }): Promise<void>;
     /** The native window buttons are drawn over the title row (Windows, Linux): their colours follow the theme. */
@@ -68,7 +70,7 @@ function Browser({ bridge }: { bridge: BrowserBridge }) {
     useLayoutEffect(report, [report, snapshot.sites.length, active?.error, refusal]);
     const answer = (call: Promise<Answer>) => { void call.then((a) => setRefusal(a.ok ? null : a.error)); };
     if (new URLSearchParams(window.location.search).has('single')) {
-        return <SingleSiteWindow snapshot={snapshot} pageRef={pageRef} onBack={() => void bridge.back()} onForward={() => void bridge.forward()} onReload={() => void bridge.reload()} onPop={() => void bridge.popBack()} />;
+        return <SingleSiteWindow snapshot={snapshot} pageRef={pageRef} onBack={() => void bridge.back()} onForward={() => void bridge.forward()} onReload={() => void bridge.reload()} onPop={() => void bridge.popBack()} {...(bridge.openInYourBrowser ? { onOpenInYourBrowser: (host: string) => bridge.openInYourBrowser!(host) } : {})} />;
     }
     return (
         <GenieBrowserChrome
@@ -88,6 +90,7 @@ function Browser({ bridge }: { bridge: BrowserBridge }) {
             onPreset={(id) => void bridge.setPreset(id)}
             onSitesMenu={(hosts, at) => bridge.sitesMenu(hosts, at)}
             onRestart={() => void bridge.restart()}
+            {...(bridge.openInYourBrowser ? { onOpenInYourBrowser: (host: string) => { const call = bridge.openInYourBrowser!(host); answer(call); return call; } } : {})}
         />
     );
 }

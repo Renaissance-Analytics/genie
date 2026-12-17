@@ -51,7 +51,7 @@ export function electronQuestionWindow(input: {
         if (!ctl) return { ok: false, reason: 'Genie is not ready' };
         return actOnRemoteQuestion(raw, {
             owns: (id) => input.owns?.(id) === true,
-            answer: (selections, notes, id) => ctl.answer(selections, notes, id),
+            answer: (selections, notes, id, images) => ctl.answer(selections, notes, id, images),
             dismiss: (notes, id) => ctl.dismiss(notes, id),
             visuals: async (id) => {
                 const item = held(id);

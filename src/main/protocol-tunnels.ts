@@ -10,7 +10,7 @@ import type { FeatureBrowser } from './feature-callers.js';
  * with a RemoteHost of its own; now it forwards each connection over its engine link (`engine.protocol`), and this
  * transport hands it to genie-host's RemoteHost (through its remote hub), admitted as this machine's own window, as the
  * door admitted it. So every client, this machine's window included, is served by the same host, and what one person
- * does (a Pilot's typing, Tynn #730) reaches every other.
+ * does (a client's typing, Tynn #730) reaches every other.
  *
  * Only a LOCAL window's engine link may open one (session-engine-server.ts checks): the link on this host's own pipe,
  * token-checked. The window's process says which of its windows a connection is (`main` or `remote`), as the door
@@ -118,7 +118,7 @@ export class ProtocolTunnels implements ServerTransport {
 
     /**
      * What only this window adds to its own snapshot (gate renderer-crash B3/B4): its "the page came back" notice, which
-     * is the window's state, never the host's. RemoteHost overlays it on that one local connection's snapshot; a Pilot
+     * is the window's state, never the host's. RemoteHost overlays it on that one local connection's snapshot; a client
      * and this machine's other windows never see it. null = not a tunnelled window's connection.
      */
     windowSnapshotOf(connectionId: string): { rendererNotice: RendererNotice | null } | null {

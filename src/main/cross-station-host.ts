@@ -164,6 +164,14 @@ export class CrossStationHost {
         this.#receiptTimers.clear();
     }
 
+    /**
+     * Once no delivery pass is running to any station: a pass a running one asked for (`#again`) is waited for too. What a
+     * caller awaits instead of guessing how long a pass takes (the tests; a pass's file writes are slow on a loaded machine).
+     */
+    async idle(): Promise<void> {
+        while (this.#busy.size > 0) await Promise.allSettled([...this.#busy.values()]);
+    }
+
     // ---- sending ------------------------------------------------------------------------------------------------------
 
     /**

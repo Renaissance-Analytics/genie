@@ -141,7 +141,7 @@ describe('the welcome says the protocol and the build', () => {
         const offer = remoteOffer('host', '2.0.0-beta.57+0123456789ab');
         // Tynn #894: the host's track, schema, window floor and capabilities, so the client negotiates both ways.
         expect(welcome).toEqual({ kind: 'welcome', connectionId: expect.any(String), host: 'alphar', isOwner: true, workspaceId: null, token: 'tok0', protocol: REMOTE_PROTOCOL, build: '2.0.0-beta.57+0123456789ab', readonly: false, track: 'host', schema: REMOTE_SCHEMA, minSchema: offer.minSchema, capabilities: offer.capabilities });
-        // The pre-schema number rose to 2 with the schema; older clients read it as "at least 1" (drone-version.ts).
+        // The pre-schema number rose to 2 with the schema; older clients read it as "at least 1" (host-version.ts).
         expect(REMOTE_PROTOCOL).toBe(2);
     });
 

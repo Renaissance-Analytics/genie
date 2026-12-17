@@ -9,6 +9,7 @@ import { LIMIT_NOTICE_DECK_PREFIX } from './limit-alerts.js';
 import { PLAYWRIGHT_NOTICE_DECK_PREFIX } from './playwright-managed.js';
 import { PHP_PATCH_DECK_PREFIX } from './php-releases.js';
 import { STALLED_DECK_PREFIX } from './hung-call.js';
+import { isAlertUrl, SECURITY_DECK_PREFIX, SECURITY_DISMISS_OPTION, SECURITY_OPEN_OPTION } from './security-notices.js';
 
 /**
  * RESOLVING A DECK ITEM IN PLACE (§4.5) — what pressing an option on each kind MEANS, as a plain
@@ -49,6 +50,9 @@ export type DeckCommand =
     | { kind: 'playwright-install'; id: string; retry: boolean }
     /** A PHP security patch Genie installed by itself, or could not (main/php-patch-keeper.ts, Tynn #1066): the person has read it. */
     | { kind: 'dismiss-php-patch'; id: string }
+    /** A security alert (core/security-notices.ts, Tynn #1118): Open on GitHub opens its page and keeps it; Dismiss puts it away. */
+    | { kind: 'open-security-alert'; id: string; url: string }
+    | { kind: 'dismiss-security-alert'; id: string }
     /** Something a host could not restore on a rebuilt machine (core/attach-report.ts, Tynn #419): its action, or Dismiss. */
     | { kind: 'attach'; id: string; optionId: string }
     /** A turn Genie ended as stalled (core/hung-call.ts, Tynn #855): Stop the agent, Restart it, or put the item away. */
@@ -210,6 +214,10 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
             }
             if (item.id.startsWith(PLAYWRIGHT_NOTICE_DECK_PREFIX)) return { kind: 'playwright-install', id: item.id, retry: optionId === 'retry' };
             if (item.id.startsWith(PHP_PATCH_DECK_PREFIX)) return { kind: 'dismiss-php-patch', id: item.id };
+            if (item.id.startsWith(SECURITY_DECK_PREFIX)) {
+                if (optionId === SECURITY_OPEN_OPTION) return isAlertUrl(item.link) ? { kind: 'open-security-alert', id: item.id, url: item.link } : refuse('this alert carries no GitHub page to open');
+                if (optionId === SECURITY_DISMISS_OPTION) return { kind: 'dismiss-security-alert', id: item.id };
+            }
             if (item.id.startsWith(MAIN_ERROR_DECK_PREFIX)) {
                 // An action that does something (Tynn #693), beside Dismiss.
                 if (optionId === 'retry') return { kind: 'retry-host-copy', id: item.id };

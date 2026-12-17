@@ -87,13 +87,13 @@ describe('the sender: one send per pause, never one per keystroke', () => {
     });
 });
 
-const PILOT_TYPES: TypingEvent = { agentId: 'agent_kai', text: 'can you see this', source: 'window-pilot', label: 'Pilot laptop' };
+const PILOT_TYPES: TypingEvent = { agentId: 'agent_kai', text: 'can you see this', source: 'window-pilot', label: 'Work laptop' };
 
 describe('the board: what the other person sees', () => {
     it('another window’s typing shows, with who typed it', () => {
         const b = new TypingBoard('window-client');
         expect(b.apply(PILOT_TYPES, 1)).toBe(true);
-        expect(b.line('agent_kai', 2)).toEqual({ label: 'Pilot laptop', text: 'can you see this' });
+        expect(b.line('agent_kai', 2)).toEqual({ label: 'Work laptop', text: 'can you see this' });
         expect(b.line('agent_mo', 2)).toBeNull();
     });
 
@@ -154,7 +154,7 @@ describe('the composer reports every change', () => {
 
 // ---- The whole path: the Pilot's window → genie-host on the client → the client's window process, and back. ----
 
-const OWNER: PreAuth = { label: 'Pilot laptop', isOwner: true, workspaceId: null, readonly: false };
+const OWNER: PreAuth = { label: 'Work laptop', isOwner: true, workspaceId: null, readonly: false };
 const GUEST_HERE: PreAuth = { label: 'Guest tablet', isOwner: false, workspaceId: 'ws_shop', readonly: false };
 const GUEST_ELSEWHERE: PreAuth = { label: 'Other tablet', isOwner: false, workspaceId: 'ws_other', readonly: false };
 const KAI = { id: 'agent_kai', workspaceId: 'ws_shop', provider: 'claude', name: 'kai' };
@@ -260,7 +260,7 @@ describe('the whole path: the Pilot’s typing on the client, and the client’s
         const id = p.call('agents.typing', KAI.id, 'can you see', 'window-pilot');
         await settle();
         expect(p.result(id)?.ok).toBe(true);
-        expect(windowHeard).toEqual([{ agentId: KAI.id, text: 'can you see', source: 'window-pilot', label: 'Pilot laptop' }]);
+        expect(windowHeard).toEqual([{ agentId: KAI.id, text: 'can you see', source: 'window-pilot', label: 'Work laptop' }]);
     });
 
     it('the client’s typing reaches the Pilot (the host’s own window is named by nobody: null)', async () => {
@@ -304,9 +304,9 @@ describe('the window shows it without moving anything', () => {
     );
 
     it('another person typing: a line over the composer, floating (it takes no space), with who and what', () => {
-        const html = flyout({ label: 'Pilot laptop', text: 'can you see' });
+        const html = flyout({ label: 'Work laptop', text: 'can you see' });
         expect(html).toMatch(/data-peer-typing=""[^>]*class="[^"]*\babsolute\b/);
-        expect(html).toContain('Pilot laptop is typing');
+        expect(html).toContain('Work laptop is typing');
         expect(html).toContain('can you see');
         // The composer's frame is what it floats over, so nothing under it moves.
         expect(html).toMatch(/class="relative shrink-0 border-t/);

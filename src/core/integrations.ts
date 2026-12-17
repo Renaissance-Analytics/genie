@@ -23,10 +23,11 @@ export interface AnnotatedRow extends GatedRow {
     readonly route: string | null;
 }
 
-export function tynnGate(rows: readonly GatedRow[], state: { signedIn: boolean }): AnnotatedRow[] {
+export function tynnGate(rows: readonly GatedRow[], state: { signedIn: boolean; tooOld?: boolean }): AnnotatedRow[] {
     return rows.map((r) =>
         r.tynn && !state.signedIn
-            ? { ...r, enabled: false, note: 'Sign in to Tynn to use this', route: 'genie://settings/tynn' }
+            // Too old for Tynn (Tynn #1106): signing in would not help; updating Genie does.
+            ? { ...r, enabled: false, note: state.tooOld ? 'Update Genie to use this' : 'Sign in to Tynn to use this', route: 'genie://settings/tynn' }
             : { ...r, enabled: true, note: null, route: null },
     );
 }
