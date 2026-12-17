@@ -443,7 +443,7 @@ function Column({ column, view, scope, onScope, onAction, claim, lane, refusal, 
             className="flex min-w-[200px] flex-1 basis-0 snap-start flex-col rounded-md bg-[var(--bg-2)]">
             {/* THE HEADER STAYS while the cards scroll under it (Tynn #1126): icon, name, count. */}
             <h3 className="sticky top-0 z-10 flex items-center gap-1.5 rounded-t-md bg-[var(--bg-2)] px-2 pb-1.5 pt-2 text-[12px] font-medium text-[var(--fg-2)]">
-                <span data-tynn-column-icon={column.key} className="inline-flex shrink-0 text-[var(--fg-3)]"><Icon name={COLUMN_ICON[column.key] ?? 'circle-dot'} size="xs" /></span>
+                <span data-tynn-column-glyph={column.key} className="inline-flex shrink-0 text-[var(--fg-3)]"><Icon name={COLUMN_ICON[column.key] ?? 'circle-dot'} size="xs" /></span>
                 <span className="min-w-0 truncate">{column.label}</span>
                 <span data-tynn-column-count={String(column.count)} className="shrink-0 rounded bg-[var(--bg-1)] px-1.5 text-[11px] tabular-nums text-[var(--fg-3)]">{column.count}</span>
                 {column.counted ? <span title="Counts toward WIP" className="text-[var(--fg-4)]"><Icon name="gauge" size="xs" /></span> : null}
@@ -462,10 +462,10 @@ function Column({ column, view, scope, onScope, onAction, claim, lane, refusal, 
 function ProposedRail({ count, onOpen }: { count: number; onOpen: () => void }) {
     const label = `Show the ${count} proposed Slice${count === 1 ? '' : 's'}`;
     return (
-        <section data-tynn-column="proposed" className="flex w-9 shrink-0 flex-col items-center self-stretch rounded-md bg-[var(--bg-2)]">
+        <section data-tynn-column="proposed" className="flex w-9 shrink-0 flex-col items-center self-start rounded-md bg-[var(--bg-2)]">
             <Button variant="ghost" size="xs" type="button" data-tynn-proposed-toggle="" aria-expanded="false" aria-label={label} title={label} onClick={onOpen}
                 labelClassName="contents" className="flex h-auto w-full flex-col items-center gap-2 rounded-md px-0 py-2 text-[12px] font-medium text-[var(--fg-2)] hover:bg-[var(--bg-1)]">
-                <span data-tynn-column-icon="proposed" className="inline-flex text-[var(--fg-3)]"><Icon name={COLUMN_ICON.proposed!} size="xs" /></span>
+                <span data-tynn-column-glyph="proposed" className="inline-flex text-[var(--fg-3)]"><Icon name={COLUMN_ICON.proposed!} size="xs" /></span>
                 <span data-tynn-column-count={String(count)} className="rounded bg-[var(--bg-1)] px-1 text-[11px] tabular-nums text-[var(--fg-3)]">{count}</span>
                 <span className="whitespace-nowrap [writing-mode:vertical-rl] rotate-180">Proposed</span>
             </Button>
@@ -529,6 +529,14 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
         [proposedOpen, view.proposed, view.columns],
     );
     const fit = laneFit(lanesWidth, lanes.length);
+    // Proposed just opened (by the rail, or a board whose flow emptied): the row comes back to its start, where the lane
+    // now is. Scroll snapping would otherwise hold the lane it was on, leaving the new one out of view (the first shots).
+    const wasOpen = useRef(proposedOpen);
+    useLayoutEffect(() => {
+        const opened = proposedOpen && !wasOpen.current;
+        wasOpen.current = proposedOpen;
+        if (opened && lanesRef.current) lanesRef.current.scrollLeft = 0;
+    }, [proposedOpen]);
     // A card's lane is brought into view whole, moving as little as it can: the open card's when it opens (or the lanes are
     // refitted), and the card a step was refused on, so its refusal is read. A re-read or a live update moves nothing.
     const columnsRef = useRef(lanes);
@@ -633,6 +641,7 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
                 {composing ? <ProposeForm release={scope.release} releases={releases} op={proposeOp} onAction={onAction} onClose={() => setComposing(false)} /> : null}
                 {releaseForm !== null ? <ReleaseForm key={releaseForm} editing={releaseForm === 'edit' ? editingRelease : null} op={releaseOp} onAction={onAction} onClose={() => setReleaseForm(null)} /> : null}
                 <div className="flex min-h-0 min-w-0 flex-1 items-start gap-2">
+                    {/* Proposed, collapsed, is a rail before the lanes: it is not one of the lanes the row fits and snaps. */}
                     {!proposedOpen ? <ProposedRail count={view.proposed.count} onOpen={() => setProposedOpen(true)} /> : null}
                     <div ref={lanesRef} data-tynn-lanes="" className="flex min-h-0 min-w-0 flex-1 snap-x snap-mandatory items-start gap-2 self-stretch overflow-x-auto overflow-y-auto">
                         {lanes.map((col) => (

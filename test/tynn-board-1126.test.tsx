@@ -74,7 +74,7 @@ describe('the columns', () => {
         for (const key of FLOW) {
             const head = tagAt(columnOf(html, key), '<h3');
             expect(classOf(head), `${key}: ${head}`).toEqual(expect.arrayContaining(['sticky', 'top-0']));
-            expect(columnOf(html, key)).toMatch(new RegExp(`data-tynn-column-icon="${key}"`));
+            expect(columnOf(html, key)).toMatch(new RegExp(`data-tynn-column-glyph="${key}"`));
         }
     });
 
