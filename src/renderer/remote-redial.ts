@@ -1,6 +1,6 @@
 /**
  * A WINDOW WHOSE LINK TO A HOST DROPPED DIALS AGAIN (beta.61 blocker, step five; Azure pair gp-11110200, checks 6 and 7).
- * The remote host is genie-host's now: when the Drone's genie-host restarts, every link drops, and a Pilot's window that
+ * The remote host is genie-host's now: when the Host's genie-host restarts, every link drops, and a client's window that
  * never dialled by itself stayed disconnected, with no badge and not driving. `dropped()` dials the same host again after
  * `delay(attempt)`, and again after each failed dial, until one connects or `stop()`. A dial that connects ends the run;
  * the next drop starts a new one. One run at a time.

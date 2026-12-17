@@ -179,7 +179,6 @@ export const REMOTE_METHODS = [
     'providers.chooseProgram',
     // "Open a share link…" (Tynn #896, 2b-4): what a pasted link is, against the host's Tynn account and role.
     'tynnNetwork.classifyLink',
-    'tynnNetwork.setRole',
     'tynnNetwork.shares.list',
     'tynnNetwork.shares.mint',
     'tynnNetwork.shares.revoke',
@@ -436,7 +435,6 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'crashReport.send': 'write',
     'providers.chooseProgram': 'write',
     'tynnNetwork.classifyLink': 'local',
-    'tynnNetwork.setRole': 'local',
     // Tynn #587: the host being shared makes its own links. Its owner only (OWNER_ONLY, remote-host.ts); making or revoking takes the baton.
     'tynnNetwork.shares.list': 'read',
     'tynnNetwork.shares.mint': 'write',

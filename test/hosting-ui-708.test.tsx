@@ -176,7 +176,7 @@ describe('Sites: the same calm row', () => {
     const r = rowOf(render('sites', data({ sites: [site] })), 'data-site="site_web"');
 
     it('Open and Stop are icon buttons, the rest is in the menu, and the host is not monospace', () => {
-        expect(labels(r)).toEqual(['Open', 'Stop', 'More actions']);
+        expect(labels(r)).toEqual(['Open', 'Open in your browser', 'Stop', 'More actions']);
         expect(buttonTexts(r).every((t) => t === '')).toBe(true);
         expect(r).not.toMatch(/font-mono[^"]*"[^>]*>web\.example\.gen/);
         expect(r).toMatch(/font-mono[^"]*"[^>]*>127\.0\.0\.1:4101/);

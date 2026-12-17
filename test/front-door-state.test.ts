@@ -162,7 +162,7 @@ describe('the hosts file', () => {
         await settle();
         const caddyfile = join(dir, 'runtime', 'caddy', 'Caddyfile');
         expect(services.externalFrontDoor).toEqual({
-            running: true, caddyfile, hostsPath: hostsFilePath(process.platform), hosts: { changed: false, elevated: false },
+            running: true, caddyfile, hostsPath: hostsFilePath(process.platform), hosts: { changed: false, elevated: false }, resolves: [],
             authority: { source: 'created', thumbprint: expect.stringMatching(/^[0-9A-F]{40}$/) }, trusted: false, trustError: null, certificateError: null,
         });
         expect(hosts.content()).toBe('127.0.0.1 localhost\n');

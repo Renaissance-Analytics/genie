@@ -13,7 +13,7 @@ const NO_BODY = new Set([101, 103, 204, 205, 304]);
  * `relayHostPorts`) speak `fetch`: they may send no signal, and they read `res.json()`. genie-host's client
  * (host-https-fetch.ts) takes a narrower request (a signal always, headers as a record, no cookies, no redirects) and
  * answers with `text()` only. This turns one into the other in the open: genie-host cast them into each other instead,
- * and every relay ticket threw before it was sent, so no 61.x drone reached the relay.
+ * and every relay ticket threw before it was sent, so no 61.x host reached the relay.
  */
 /*
  * A 426 here (the relay ticket, the grant keys, introspection, a crash report) is Tynn refusing this Genie as too old

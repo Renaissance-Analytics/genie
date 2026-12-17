@@ -195,7 +195,7 @@ try {
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.NODE_EXTRA_CA_CERTS;
     const cdp = await launch(env);
-    // Main is a drone until Tynn's first answer (fail closed), and signed out that answer is "not on the network".
+    // Main is a host until Tynn's first answer (fail closed), and signed out that answer is "not on the network".
     const dialable = await until('main to allow a dial', 30_000, async () => (await cdp.evaluate(`window.genieTest.deviceLink.open(${JSON.stringify(URL_OLD)}).then((o) => { if (o.ok) window.genieTest.tynnNetwork.close(o.channel); return o.ok; })`)) === true);
     check(Boolean(dialable), '1-a-window-can-open-a-channel');
 

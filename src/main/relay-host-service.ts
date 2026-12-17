@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { effectiveRoleOf, type WorkstationRole } from '../core/workstation-role.js';
+import { TYNN_ROLE_RESTRICTED, effectiveRoleOf, type TynnRole } from '../core/tynn-role.js';
 import type { TynnWorkstationState } from '../renderer/features.js';
 import type { RelayHostHandle, RelayHostStatus } from './tynn-network.js';
 import type { LegacyIdentity } from './workstation-identity.js';
@@ -10,7 +10,7 @@ type TynnRequest = Parameters<typeof readWorkstationRole>[0];
 
 /**
  * THIS MACHINE ON THE TYNN RELAY, AS A HOST (Tynn #410, host split P5d.3; the host side of `genie.relay-host`). Its
- * registration with Tynn, the role Tynn gives it, and the relay link run in genie-host, so a Pilot reaches this machine with
+ * registration with Tynn, the role Tynn gives it, and the relay link run in genie-host, so a client reaches this machine with
  * every window closed. A window reads them through its replica and hands over Genie 1's record, which only it can open.
  */
 export interface RelayHostServicePorts {
@@ -20,7 +20,7 @@ export interface RelayHostServicePorts {
     /** The `remote_access` setting. */
     readonly enabled: () => boolean;
     /** Tynn's role for this sign-in. `unbound`: Tynn answered, and this sign-in is not bound to a workstation (its own null). */
-    readonly readRole: (request: TynnRequest) => Promise<WorkstationRole | null | { readonly role: WorkstationRole | null; readonly unbound?: boolean }>;
+    readonly readRole: (request: TynnRequest) => Promise<TynnRole | null | { readonly role: TynnRole | null; readonly unbound?: boolean }>;
     /** Start the link on this identity (`startRelayHost`, wired in genie-host). */
     readonly start: (input: { host: string; workstationId: string; fingerprint: string; onStatus: (status: RelayHostStatus) => void }) => RelayHostHandle;
     readonly onChange: () => void;
@@ -33,9 +33,9 @@ const ROLE_RETRY_MS = [5_000, 15_000, 60_000, 300_000] as const;
 
 export interface RelayHostView {
     readonly workstation: TynnWorkstationState | null;
-    readonly role: WorkstationRole | null;
-    /** What Tynn answered, `null` = no answer yet: what a window shows, and what tells a drone from "not known". */
-    readonly said?: WorkstationRole | null;
+    readonly role: TynnRole | null;
+    /** What Tynn answered, `null` = no answer yet: what a window shows, and what tells a host from "not known". */
+    readonly said?: TynnRole | null;
     /** Why the role is not known, in words a person can act on, when genie-host knows; `null` = a read that got no answer. */
     readonly unknownWhy?: string | null;
     readonly relay: RelayHostStatus;
@@ -52,14 +52,14 @@ export interface RelayHostView {
 export class RelayHostService {
     readonly #ports: RelayHostServicePorts;
     #workstation: TynnWorkstationState | null = null;
-    /** A drone until Tynn's first answer (fail closed): what connecting out is gated on. */
-    #role: WorkstationRole | null = 'drone';
+    /** Restricted until Tynn's first answer (fail closed): what connecting out is gated on. */
+    #role: TynnRole | null = TYNN_ROLE_RESTRICTED;
     /**
-     * What Tynn SAID, and nothing else: what a window shows (beta.61.1). A Pilot whose read had not answered, or had failed,
-     * was shown as a drone and lost its host picker; showing is not the boundary (Tynn refuses a drone, and connecting out
+     * What Tynn SAID, and nothing else: what a window shows (beta.61.1). A primary machine whose read had not answered, or had failed,
+     * was shown as restricted and lost its host picker; showing is not the boundary (Tynn refuses a restricted one, and connecting out
      * still reads `#role`).
      */
-    #said: WorkstationRole | null = null;
+    #said: TynnRole | null = null;
     #unbound = false;
     #retries = 0;
     #registerRetries = 0;
@@ -92,8 +92,8 @@ export class RelayHostService {
         if (this.#unbound) return 'Tynn says this sign-in is not attached to this workstation yet, so Genie did not connect. Genie is attaching it again; try again in a moment. If this stays, sign out of Tynn in Genie and sign in again.';
         return null;
     }
-    said(): WorkstationRole | null { return this.#said; }
-    role(): WorkstationRole | null { return this.#role; }
+    said(): TynnRole | null { return this.#said; }
+    role(): TynnRole | null { return this.#role; }
 
     /** Register with the Tynn in use, one at a time. Genie 1's record arriving during a run gets a run of its own. */
     register(legacy: LegacyIdentity | null = null): Promise<void> {
@@ -127,7 +127,7 @@ export class RelayHostService {
         this.#changed();
     }
 
-    /** What Tynn says this machine is: Tynn's answer only; signed in, no answer is a drone. */
+    /** What Tynn says this machine is: Tynn's answer only; signed in, no answer is restricted. */
     async readRole(): Promise<void> {
         const account = this.#ports.account();
         const signedIn = account?.status().signedIn === true;

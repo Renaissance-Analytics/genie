@@ -8,7 +8,7 @@ import { RelayHostService, type RelayHostServicePorts } from '../src/main/relay-
 import { TynnAccount, TYNN_RETRY_MS, TYNN_TOO_OLD_RECHECK_MS, type TynnAccountPorts } from '../src/main/tynn-account.js';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { connectableWorkstations, mintConnectGrant, relayHostPorts, setWorkstationRole, startRelayHost, type RelayHostStatus } from '../src/main/tynn-network.js';
+import { connectableWorkstations, mintConnectGrant, relayHostPorts, startRelayHost, type RelayHostStatus } from '../src/main/tynn-network.js';
 import { fakeTynnStorage, PAIRING_SCOPES, PAIRING_TOKEN, plainCredentialStore } from './helpers/tynn-storage.js';
 import { fakeRelay, settle } from './relay-fake.js';
 
@@ -344,13 +344,11 @@ describe('only Tynn-dependent features stop', () => {
 
 describe('remote access and sign-in read "update Genie", never "unreachable"', () => {
     const tooOld = () => Promise.reject(new TynnTooOldError(TOO_OLD));
-    it('the workstations list, a grant, and a role change', async () => {
+    it('the workstations list and a grant (the role change went with Tynn #893)', async () => {
         const list = await connectableWorkstations(tooOld, new Set());
         expect(list).toEqual({ ok: false, reason: tooOldReason('2.0.0-beta.69') });
         const grant = await mintConnectGrant(tooOld, 'ws_1', { kty: 'OKP', crv: 'Ed25519', x: 'x' } as never);
         expect(grant).toEqual({ ok: false, reason: tooOldReason('2.0.0-beta.69') });
-        const role = await setWorkstationRole(tooOld, 'ws_1', 'pilot', '123456');
-        expect(role).toEqual({ ok: false, reason: tooOldReason('2.0.0-beta.69') });
     });
 
     it('a 426 answered (not thrown) reads the same', async () => {

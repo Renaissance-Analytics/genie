@@ -1,5 +1,6 @@
 import type { EngineChoice, ServiceInstance } from '../../core/services.js';
 import { mailpitInboxUrl } from '../../core/mailpit-name.js';
+import type { SiteReach } from '../../core/site-reach.js';
 import type { FeatureAction, FeatureData, HostedSite } from '../features.js';
 
 /**
@@ -115,13 +116,19 @@ export function serviceActions(i: ServiceInstance, status: string, o: { warning:
     return { primary, menu: dangerLast(menu) };
 }
 
-export function siteActions(s: HostedSite, o: { editing: boolean }): RowActions {
+/** `reach` (Tynn #1103): whether the site opens in the person's normal browser; with the front door off its action is disabled. */
+export function siteActions(s: HostedSite, o: { editing: boolean; reach?: SiteReach | null | undefined }): RowActions {
     if (s.state === 'unservable') return NONE;
     const id = s.id;
     const up = s.state === 'running' || s.state === 'restarting' || s.state === 'external';
     const starting = s.state === 'starting';
     const down = (s.state === 'failed' || s.state === 'exited') && s.processIds.length > 0;
     const open: RowAction = { id: 'open', label: 'Open', icon: 'external-link', acts: [{ kind: 'hosting.openSite', siteId: id }] };
+    // Tynn #1103: the person's own browser, beside Open (Genie's browser). It runs the #743 setup when one is due.
+    const yours: RowAction = {
+        id: 'open-in-your-browser', label: 'Open in your browser', icon: 'globe', acts: [{ kind: 'hosting.openInYourBrowser', siteId: id }],
+        ...(o.reach?.kind === 'off' ? { disabled: true } : {}),
+    };
     const stop: RowAction = { id: 'stop', label: 'Stop', icon: 'square', acts: [{ kind: 'hosting.stopSite', siteId: id }] };
     const retry: RowAction = { id: 'retry', label: 'Retry', icon: 'rotate-ccw', acts: [{ kind: 'hosting.restartSite', siteId: id }] };
     const restart: RowAction = { id: 'restart', label: 'Restart', icon: 'rotate-cw', acts: [{ kind: 'hosting.restartSite', siteId: id }] };
@@ -135,7 +142,7 @@ export function siteActions(s: HostedSite, o: { editing: boolean }): RowActions 
     const primary: RowAction[] = [];
     const menu: RowAction[] = [];
     if (up) {
-        primary.push(open, stop);
+        primary.push(open, yours, stop);
         if (s.state !== 'external') menu.push(restart);
     } else if (down) {
         primary.push(retry);

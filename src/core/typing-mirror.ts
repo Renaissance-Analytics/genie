@@ -1,13 +1,13 @@
 import type { ChatDraft } from './chat-drafts.js';
 
 /**
- * WHAT THE OTHER PERSON IS TYPING (Tynn #730; the client call, 2026-11-16: "Do you see my typing at all?" "No."). A Pilot
+ * WHAT THE OTHER PERSON IS TYPING (Tynn #730; the client call, 2026-11-16: "Do you see my typing at all?" "No."). A client
  * driving a client's Genie typed into an agent's composer, and the client, watching the same agent, saw nothing until
  * the message was sent. A composer's draft lived only in the window typing it (core/chat-draft-keeper.ts, kept on THAT
  * machine), so nothing ever crossed.
  *
  * Now each window reports its composer's text, throttled, as `agents.typing` (a write, on the baton like a send), and
- * the machine being reached relays it to every OTHER window on that agent, the host's own and the Pilot's. What arrives
+ * the machine being reached relays it to every OTHER window on that agent, the host's own and the client's. What arrives
  * is shown as a line over the composer, never written into it: nobody's caret moves and nobody's own draft is replaced.
  *
  * PURE: no DOM, no Electron. The timer and the clock are injected.

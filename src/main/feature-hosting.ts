@@ -6,6 +6,7 @@ import type { HostingApi } from './hosting-host.js';
 import type { HostedProcess } from './process-book.js';
 import { ROW_LOG_LINES } from '../core/output-tail.js';
 import type { SitePin } from './php-versions.js';
+import { readySiteForYourBrowser, runReachSetup } from './site-reach-open.js';
 import {
     createService, createSite, detachService, openSite, removeService, removeSite, restartSite, serviceLogs,
     setActiveService, siteDefaultsIn, siteEditTarget, siteLogs, startService, startSite, stopService, stopSite,
@@ -22,6 +23,8 @@ export interface HostingFeatureServices extends HostingServices, Pick<HostingApi
 export type HostingFeaturePorts = Pick<FeaturePorts, 'processes' | 'processScheduler' | 'openInBrowser'
     | 'engineStatusWaitMs' | 'onEngineStatusesLate'> & {
     readonly toolchain?: Pick<NonNullable<FeaturePorts['toolchain']>, 'php'>;
+    /** The person's normal browser, in the window that asked (Tynn #1103): "Open in your browser" ends there. */
+    readonly openExternal?: (url: string) => Promise<void>;
 };
 
 /** How much of a process's log rides each snapshot: the end of it (core/output-tail.ts). All of it is the Log button's. */
@@ -149,6 +152,21 @@ export async function applyHostingFeatureAction(services: HostingFeatureServices
             next.browserUrl = (await openSite(services, action.siteId, ports.openInBrowser)).url;
             break;
         }
+        case 'hosting.openInYourBrowser': {
+            // Tynn #1103: the #743 setup when one is due (one prompt, also after a Not now), then the person's own browser.
+            // Refused before anything is asked when there is no window here to open it in.
+            if (!ports.openExternal) throw new Error('opening a site in your browser needs Genie’s window on this machine: open Genie there');
+            const host = 'siteId' in action ? services.sites.get(action.siteId)?.host : action.host;
+            if (host === undefined) throw new Error(`no site ${'siteId' in action ? action.siteId : ''}`);
+            const url = await readySiteForYourBrowser({
+                hosts: () => services.sites.list().map((s) => s.host),
+                frontDoor: () => services.externalFrontDoor,
+                trustCertificate: () => services.trustCertificate(),
+                syncHosts: () => services.syncHosts(),
+            }, host);
+            await ports.openExternal(url);
+            break;
+        }
         case 'hosting.createSite': {
             // The same call an agent's `sites add` makes (hosting-actions.ts): one validation, one env, one envelope write.
             const r = await createSite(services, { workspaceId: action.workspaceId, repoPath: action.repoPath, form: action.form });
@@ -168,6 +186,10 @@ export async function applyHostingFeatureAction(services: HostingFeatureServices
         }
         case 'hosting.syncHosts':
             await services.syncHosts();
+            break;
+        case 'hosting.setUpReach':
+            // Hosting's notice (Tynn #1103): the same one prompt as Open in your browser; a decline is a refusal with why.
+            await runReachSetup({ trustCertificate: () => services.trustCertificate(), syncHosts: () => services.syncHosts() });
             break;
         case 'hosting.retryFrontDoor':
             // The person's Try again on a front door whose port another process held: asked again; started when free.

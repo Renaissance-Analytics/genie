@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { inMemoryPair, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
-import { droneRefusal } from '../src/core/workstation-role.js';
 import type { AppInboxDump } from '../src/main/app-inbox-host.js';
 import { FilesWatchHub, type FilesHubEvent } from '../src/main/files-watch-hub.js';
 import { hostAloneApi, type HostAloneEngine, type HostAlonePorts } from '../src/main/host-alone-api.js';
@@ -260,16 +259,8 @@ describe('the owner operations are genie-host\'s', () => {
         const refused = owner({ status: 404, roleAfterRead: 'drone' });
         const answer = await hostAloneApi(ports({ owner: hostOwnerOps(refused.s) })).invoke('tynnNetwork.workstations', []) as { ok: boolean; reason?: string };
         expect(answer.ok).toBe(false);
-        expect(answer.reason).not.toBe(droneRefusal('drone'));
+        expect(answer.reason).not.toMatch(/\brole\b/);
         expect(refused.calls).not.toContainEqual(['readRole']);
-    });
-
-    it('a role change goes to Tynn with the code, and the role is read again once it is changed', async () => {
-        const { s, calls } = owner();
-        const api = hostAloneApi(ports({ owner: hostOwnerOps(s) }));
-        expect(await api.invoke('tynnNetwork.setRole', ['ws_beta', 'pilot', '123 456'])).toEqual({ ok: true, role: 'pilot' });
-        expect(calls).toContainEqual(['tynn', 'PUT', '/api/v1/workstations/ws_beta/role', { role: 'pilot', code: '123456' }]);
-        expect(calls).toContainEqual(['readRole']);
     });
 
     it('every owner method is answered by genie-host: none says to open a window', async () => {
@@ -278,7 +269,7 @@ describe('the owner operations are genie-host\'s', () => {
         const asks: Array<[string, unknown[]]> = [
             ['appInbox.state', ['tynn']], ['appInbox.createKey', ['tynn', 'ci']], ['appInbox.revokeKey', ['tynn', 'k1']], ['appInbox.source', ['tynn', 'allow', 'site', 's1']],
             ['deviceLink.hosts', []], ['deviceLink.forget', ['wss://beta:7443']], ['deviceLink.adopt', ['wss://beta:7443', 't']],
-            ['tynnNetwork.workstations', []], ['tynnNetwork.setRole', ['ws_beta', 'drone', '123456']], ['tynnNetwork.shares.list', [null]],
+            ['tynnNetwork.workstations', []], ['tynnNetwork.shares.list', [null]],
         ];
         for (const [method, args] of asks) await expect(api.invoke(method as never, args), method).resolves.not.toBeUndefined();
     });

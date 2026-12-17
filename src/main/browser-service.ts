@@ -1,3 +1,4 @@
+import { genSiteName } from '../core/site-reach.js';
 import { isCookieMessage, type CookieMessage } from '../core/cookie-sync.js';
 
 /**
@@ -119,6 +120,11 @@ export interface BrowserServicePorts {
     /** Why this host has no Genie browser (P10.1d: plain Node, no Electron to start it with). Absent = it has one. */
     readonly unavailable?: string;
     readonly now?: () => number;
+    /**
+     * Tynn #1103: make a Genie site reachable from the person's normal browser (site-reach-open.ts: the #743 setup when one
+     * is due) and answer its URL; the Genie browser's process opens it. Absent = this host has no hosting.
+     */
+    readonly openInYourBrowser?: (host: string) => Promise<string>;
 }
 
 export class BrowserService {
@@ -249,6 +255,12 @@ export class BrowserService {
                 }
                 this.#emit(event);
                 return { browserUp: true };
+            }
+            case 'openInYourBrowser': {
+                const host = genSiteName(args[0]);
+                if (host === null) throw new Error('that is not a Genie site');
+                if (!this.#ports.openInYourBrowser) throw new Error('this Genie serves no sites');
+                return this.#ports.openInYourBrowser(host);
             }
             case 'popBack': {
                 const panelKey = String(args[0]);

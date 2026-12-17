@@ -138,8 +138,8 @@ describe('the capability table', () => {
         // 195 with `elevation.answer` (a write: the client's answer to the host's password prompt, from the asked connection only) (Tynn #973).
         // 196 with `updates.openLauncher` (local: a local window's "Updates (N)" asks the host to open the launcher's Updates
         // window) (Tynn #1058 L6).
-        // 197 with `questions.visualPart` (a read: one slice of a question's visual too large for another machine's frame) (Tynn #796).
-        expect(REMOTE_METHODS.length).toBe(197);
+        // 196: 197 with `questions.visualPart` (Tynn #796), less `tynnNetwork.setRole` (Genie no longer changes a workstation's role, Tynn #893).
+        expect(REMOTE_METHODS.length).toBe(196);
         expect(capabilityOf('questions.visualPart')).toBe('read');
         expect(capabilityOf('updates.openLauncher')).toBe('local');
         expect(capabilityOf('elevation.answer')).toBe('write');

@@ -7,9 +7,6 @@ import type { ShareLink } from '../main/tynn-share-links.js';
  * crosses the window's own protocol session on it (Tynn #941, 2f-2: renderer/device-channels.ts).
  */
 
-/** What Tynn answered a role change (main/tynn-network.ts setWorkstationRole). */
-export type RoleChange = { readonly ok: true; readonly role: 'pilot' | 'drone' } | { readonly ok: false; readonly reason: string; readonly needsTwoFactor?: true };
-
 export interface TynnWorkstationRow {
     readonly id: string;
     readonly name: string;
@@ -19,8 +16,6 @@ export interface TynnWorkstationRow {
     readonly source: string | null;
     /** This account registered it and Tynn says owner (Tynn #757); absent/false = shared with you. */
     readonly mine?: boolean | undefined;
-    /** Its Pilot/Drone role as Tynn holds it (genie#1278); `null`/absent = Tynn did not say. */
-    readonly role?: 'pilot' | 'drone' | null | undefined;
     /** Connected to its relay now (genie#1278 presence); `null`/absent = not known. */
     readonly online?: boolean | null | undefined;
 }
@@ -43,8 +38,6 @@ export interface TynnNetworkBridge {
      * workstation's door, for the channel this window owns. `view`: the window's title and place, where the browser opens.
      */
     openBrowser?(channel: string, address: string | null, hosts: readonly string[], view: import('./device-channels.js').BrowserView): Promise<{ ok: true } | { ok: false; error: string }>;
-    /** Change a workstation's role with an authenticator code (genie#1278 W6); Tynn enforces it. */
-    setRole?(workstationId: string, role: 'pilot' | 'drone', code: string): Promise<RoleChange>;
     /** A pasted share link (genie#1278 C1): main classifies it and acts (core/connect-link.ts). */
     openLink?(text: string): Promise<{ ok: boolean; note: string }>;
     send(channel: string, text: string): void;
