@@ -1,3 +1,4 @@
+import type { SecurityAbout } from '../core/security-notices.js';
 import type { ApplyWhen, BudgetDecision, DeletePlan, SwitchDecision } from '../core/agent-ops.js';
 import type { FilesViewEvent, FilesViewWant } from '../core/local-files-watch.js';
 export type { FilesViewEvent, FilesViewWant } from '../core/local-files-watch.js';
@@ -36,7 +37,7 @@ export interface LocalOwnerBridge {
     appInbox: AppInboxBridge;
     /** Since 2f-2 (Tynn #941) the whole device link is the window's session's: a channel to another machine is genie-host's. */
     deviceLink: DeviceLinkBridge;
-    tynnNetwork: Pick<TynnNetworkBridge, 'workstations' | 'setRole' | 'shares' | 'open' | 'onOpenStep' | 'send' | 'close' | 'onMessage' | 'onClosed' | 'openBrowser'>;
+    tynnNetwork: Pick<TynnNetworkBridge, 'workstations' | 'shares' | 'open' | 'onOpenStep' | 'send' | 'close' | 'onMessage' | 'onClosed' | 'openBrowser'>;
 }
 import type { LiveSession } from '../core/roster.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
@@ -127,7 +128,7 @@ export interface GenieSnapshot {
  * history down the wire to redraw one line.
  */
 export interface AgentDetail {
-    agent: { id: string; name: string; workspaceId?: string | undefined; provider: string; fidelity: Fidelity; cwd: string; raisesApprovals?: boolean | null | undefined; dailyBudgetUsd?: number | null; /** Its app wake cap in force (Tynn #1053): turns an hour an app's mail may give it, or no limit. */ appWakeCap?: number | 'unlimited'; mode?: 'automated' | 'manual'; accessScope?: 'none' | 'self' | 'specific' | 'all'; /** Chosen agents who may message it (Tynn #526). */ accessAgents?: readonly string[]; /** Autonomous (Tynn #801). */ autoApprove?: boolean; manageTabs?: boolean; /** May drive pages (browser rebuild step 7). */ drivePages?: boolean; /** Its MCP servers (Tynn #628): switched off, and ever reported. */ mcpOff?: readonly string[]; mcpSeen?: readonly string[]; /** On for it over its workspace's default; and that default. */ mcpOn?: readonly string[]; workspaceMcpOff?: readonly string[]; issueWatch?: IssueWatchPrefs; permissions?: AgentPermissions; /** The model CHOSEN for it; `null` = the provider's default. The one IN USE is `session.model`. */ model?: string | null; /** The persona file, workspace-relative (`.agents/<name>/AGENT.md`); `null` when the record names none. */ instructions?: string | null };
+    agent: { id: string; name: string; workspaceId?: string | undefined; provider: string; fidelity: Fidelity; cwd: string; raisesApprovals?: boolean | null | undefined; dailyBudgetUsd?: number | null; /** Its app wake cap in force (Tynn #1053): turns an hour an app's mail may give it, or no limit. */ appWakeCap?: number | 'unlimited'; mode?: 'automated' | 'manual'; accessScope?: 'none' | 'self' | 'specific' | 'all'; /** Chosen agents who may message it (Tynn #526). */ accessAgents?: readonly string[]; /** Autonomous (Tynn #801). */ autoApprove?: boolean; manageTabs?: boolean; /** May drive pages (browser rebuild step 7). */ drivePages?: boolean; /** Its MCP servers (Tynn #628): switched off, and ever reported. */ mcpOff?: readonly string[]; mcpSeen?: readonly string[]; /** On for it over its workspace's default; and that default. */ mcpOn?: readonly string[]; workspaceMcpOff?: readonly string[]; /** Its skills switched off (Tynn #1114). */ skillsOff?: readonly string[]; issueWatch?: IssueWatchPrefs; permissions?: AgentPermissions; /** The model CHOSEN for it; `null` = the provider's default. The one IN USE is `session.model`. */ model?: string | null; /** The persona file, workspace-relative (`.agents/<name>/AGENT.md`); `null` when the record names none. */ instructions?: string | null };
     /** `null` when the agent is registered but not running. Not an error. */
     session: LiveSession | null;
     rows: readonly TimedEvent[];
@@ -267,7 +268,7 @@ export interface GenieBridge {
      */
     onWorkspacePulse?(onPulse: (pulse: WorkspacePulse) => void): () => void;
     /** What an agent just did (Tynn #766 C), for its sound. Absent on a remote bridge for now: the host's own window plays it. */
-    onAction?(onAction: (action: { agentId: string | null; kind: string; to?: string; id?: string; ids?: readonly string[]; workspaceId?: string; terminalId?: string; agentName?: string; sound?: string; title?: string; body?: string; outcome?: unknown }) => void): () => void;
+    onAction?(onAction: (action: { agentId: string | null; kind: string; to?: string; id?: string; ids?: readonly string[]; workspaceId?: string; terminalId?: string; agentName?: string; sound?: string; title?: string; body?: string; outcome?: unknown; alerts?: readonly SecurityAbout[] }) => void): () => void;
     /** Each provider's rate limit for the Dashboard header, buffered in main; the current ones at once, then each change. */
     onHeadroom?(onHeadroom: (limits: Readonly<Record<string, Headroom>>) => void): () => void;
 
@@ -496,6 +497,8 @@ export interface GenieBridge {
         setDrivePages(agentId: string, on: boolean): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** One MCP server on or off for this agent (Tynn #628); it applies at the agent's next session start. */
         setMcpServer(agentId: string, name: string, on: boolean): Promise<{ ok: true } | { ok: false; reason: string }>;
+        /** One skill on or off for this agent (Tynn #1114): kept on its record, applied at its next session start. */
+        setSkill(agentId: string, name: string, on: boolean): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** What the agent hears from IssueWatch (Tynn #806). */
         setIssueWatch(agentId: string, setting: IssueWatchSetting): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** What a Claude agent may do: all tools, ask before shell commands, or edits only. Refused for a Codex agent. */
@@ -612,6 +615,8 @@ export interface GenieBridge {
         /** What the buttons were last painted with; `null` before the first paint. */
         current(): Promise<{ color: string; symbolColor: string } | null>;
     } | undefined;
+    /** Ask Tynn again who is signed in (`tynn.recheck`): the way out of "Genie is too old for Tynn" (Tynn #1106). */
+    tynnRecheck?(): Promise<void>;
     updates: {
         state(): Promise<UpdateState>;
         subscribe(onChange: (state: UpdateState) => void): () => void;
@@ -805,7 +810,7 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     const local = localSession(typeof window === 'undefined' ? undefined : window.genieLocalProtocol);
     const views = new AgentDetailViews<Omit<AgentDetail, 'rows'>, TimedEvent>(local.agentWire);
     const bridge: GenieBridge = { ...preload, workspaces: { ...preload.workspaces, ...local.workspaces }, agents: local.agents, localProtocol: local.control,
-        updates: local.updates, activity: local.activity, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
+        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
         accounts: local.accounts, accountsAct: local.accountsAct, dismissSwitchOffer: local.dismissSwitchOffer,
         crashReport: local.crashReport,
         chooseProviderProgram: local.chooseProviderProgram,

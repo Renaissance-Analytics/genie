@@ -11,7 +11,7 @@ import { browserTarget, isAllowedBrowserRequest } from '../core/genie-browser.js
 import { browserWindowOptions, overlayColorsOk, TITLE_BAR_HEIGHT } from '../core/window.js';
 import { genieWindowIcon } from './app-identity.js';
 import { genCertificateVerifier, type PresentedCertificate } from './browser-trust.js';
-import { GenieBrowser, type TabViewEvents, type TabViewPort } from './genie-browser-window.js';
+import { GenieBrowser, type BrowserAnswer, type TabViewEvents, type TabViewPort } from './genie-browser-window.js';
 import { attachPageNavigation } from './page-navigation-electron.js';
 import { bringUp, onceShowable, showWhenReady, type Activation, type ActivationLedger } from '../core/window-activation.js';
 
@@ -54,6 +54,11 @@ export interface GenieBrowserWindowOptions {
     readonly workspaceOf?: (host: string) => string;
     /** A site's own window was closed, or asked to go back to its panel. */
     readonly onSingleClosed?: (panelKey: string) => void;
+    /**
+     * The bar's "Open in your browser" (Tynn #1103): genie-host makes the site reachable from the normal browser (the #743
+     * setup, when one is due) and answers the URL, which this process opens in the person's browser.
+     */
+    readonly openInYourBrowser?: (host: string) => Promise<string>;
     /** Where each bring-up is recorded for main's focus log (genie#1235). */
     readonly ledger?: ActivationLedger;
 }
@@ -208,6 +213,19 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
     ipcMain.handle('browser-window:restart', (event) => brain(event) && restartThisProcess());
     ipcMain.handle('browser-window:pop-back', (event) => brain(event) && closeIfSingle(event));
     ipcMain.handle('browser-window:preset', (event, id: unknown) => brain(event)?.setPreset(String(id)));
+    // Tynn #1103: genie-host's setup first (a declined prompt answers its reason and opens nothing), then the system browser.
+    const openInYourBrowser = async (host: string): Promise<BrowserAnswer> => {
+        if (!options.openInYourBrowser) return { ok: false, error: 'this Genie browser is not linked to Genie' };
+        try {
+            const url = await options.openInYourBrowser(host);
+            if (!/^https:\/\/[a-z0-9.-]+\.gen$/i.test(url)) return { ok: false, error: `Genie answered ${url}, not a Genie site` };
+            await shell.openExternal(url);
+            return { ok: true };
+        } catch (error) {
+            return { ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+    };
+    ipcMain.handle('browser-window:open-in-your-browser', (event, host: unknown) => brain(event) ? openInYourBrowser(String(host ?? '')) : NOT_OURS);
     // The sites row's "»" (Tynn #900): a NATIVE menu, because the page is a native view over the box below the row and a
     // menu in the chrome's DOM is drawn under it. Built from this window's own list (the chrome only says which are
     // hidden), over this window at the »; the OS gives it arrow keys, Enter and Esc. Answers the host picked, or null

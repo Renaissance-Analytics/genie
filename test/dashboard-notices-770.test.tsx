@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
 import type { AgentRow } from '../src/core/dashboard-view.js';
 import type { DeckItem, SignalState } from '../src/core/deck.js';
 import { DECK_ITEM_GONE, isDeckItemGone } from '../src/core/deck-answer-wire.js';
@@ -39,24 +40,13 @@ const NOTICE: DeckItem = {
 const waiting = (over: Partial<DashboardWaiting> = {}): DashboardWaiting => ({ items: [NOTICE], signals: QUIET, answering: null, onAnswer: noop, onOpenItem: noop, now: NOW, ...over });
 const ssr = (w: DashboardWaiting) => renderToStaticMarkup(<Dashboard rows={ROWS} workspaces={WORKSPACES} onOpenAgent={noop} onAddAgent={noop} waiting={w} />);
 
-describe('the Genie row is at the top of the Dashboard', () => {
-    it('it is drawn above the agent table, before the first agent row', () => {
+describe('the notice is not a Dashboard row at all (Tynn #1068 replaced the row at the top)', () => {
+    it('neither at the top nor at the bottom: no Genie row, and the notice is not drawn on the board', () => {
         const html = ssr(waiting());
-        const genie = html.indexOf('data-waiting-genie');
-        expect(genie).toBeGreaterThan(-1);
-        expect(genie).toBeLessThan(html.indexOf('data-dashboard-table'));
-        expect(genie).toBeLessThan(html.indexOf('data-agent="a_meridian"'));
-    });
-
-    it('it is open without a click: the item and its Dismiss are on screen', () => {
-        const html = ssr(waiting());
-        expect(html).toContain('data-waiting-items="genie:"');
-        expect(html).toContain(`data-deck-item="${NOTICE.id}"`);
-        expect(html).toMatch(/>Dismiss</);
-    });
-
-    it('nothing waiting with no agent: no Genie row at the top either', () => {
-        expect(ssr(waiting({ items: [] }))).not.toContain('data-waiting-genie');
+        expect(html).not.toContain('data-waiting-genie');
+        expect(html).not.toContain(`data-deck-item="${NOTICE.id}"`);
+        // CONTROL: the board itself is drawn, with its agents.
+        expect(html).toContain('data-agent="a_meridian"');
     });
 });
 
@@ -155,10 +145,13 @@ describe('a rate-limit notice names no account email', () => {
         expect(limitNoticeTitle('95% of the weekly window used')).toBe('95% of the weekly window used');
     });
 
-    it('the Dashboard draws the provider logo on the notice', () => {
-        const html = ssr(waiting({ items: [{ ...NOTICE, provider: 'claude' }] }));
-        const card = html.slice(html.indexOf(`data-deck-item="${NOTICE.id}"`));
-        expect(card).toMatch(/data-deck-provider="claude"/);
+    it('the notice’s toast draws the provider logo (Tynn #1068: a notice is a toast, not a Dashboard row)', () => {
+        const html = drawNoticeToasts([{ ...NOTICE, provider: 'claude' }], NOW);
+        const at = html.indexOf(`data-notice-toast="${NOTICE.id}"`);
+        expect(at).toBeGreaterThan(-1);
+        expect(html.slice(at)).toMatch(/data-deck-provider="claude"/);
+        // CONTROL: the same notice without a provider draws no logo, so the match above is the provider's.
+        expect(drawNoticeToasts([NOTICE], NOW)).not.toMatch(/data-deck-provider=/);
     });
 });
 
@@ -168,8 +161,8 @@ describe('every notice on the Deck reaches the window when it changes', () => {
         const code = readFileSync('src/main/genie-host.ts', 'utf8');
         const list = /notices: \[([^\]]+)\]/.exec(code)?.[1] ?? '';
         const sources = [...list.matchAll(/\.\.\.(\w+)\.items\(/g)].map((m) => m[1]!);
-        // CONTROL: the list is read — the five sources the Deck carries today.
-        expect(sources).toEqual(['attachHost', 'limitNotices', 'playwrightInstaller', 'phpPatchNotices', 'stalledTurns']);
+        // CONTROL: the list is read — the six sources the Deck carries today (security alerts since Tynn #1118).
+        expect(sources).toEqual(['attachHost', 'limitNotices', 'playwrightInstaller', 'phpPatchNotices', 'stalledTurns', 'securityNotices']);
         const pushes = (s: string) => [`${s}.onChange(() => { phoneTouch(); })`, `${s}.onChange(() => phoneRegistry.touch())`].some((wiring) => code.includes(wiring));
         const unpushed = sources.filter((s) => !pushes(s));
         expect(unpushed).toEqual([]);

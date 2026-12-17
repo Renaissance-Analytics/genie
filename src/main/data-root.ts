@@ -179,6 +179,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('usage-probe/', 'the empty folder an account’s usage is read from (Tynn #1084)'),
     machine('limit-alerts-armed.json', 'which rate-limit alerts already fired'),
     machine('limit-alert-notices.json', 'the rate-limit notices not yet dismissed'),
+    machine('security-notices.json', 'the GitHub security alerts raised, an agent’s word and GitHub’s state on each, and those dismissed (Tynn #1118)'),
     machine('switch-offers.json', 'the account switches offered'),
     machine('claude-design-state.json', 'a sign-in to Claude Design that is under way'),
 ];

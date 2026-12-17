@@ -2,12 +2,17 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { AgentRow } from '../../src/core/dashboard-view.js';
 import type { DeckItem, SignalAction, SignalState } from '../../src/core/deck.js';
 import type { ApprovalAnswering } from '../../src/core/approval-answering.js';
+import { EMPTY_NOTICES, isNoticeToast, noticeReducer, noticeView } from '../../src/core/genie-notices.js';
 import { Dashboard } from '../../src/renderer/components/Dashboard.js';
+import { NoticeToastStack } from '../../src/renderer/components/NoticeToasts.js';
 
 /**
  * THE WAITING ITEMS AS THE DASHBOARD DRAWS THEM (Tynn #730: the Deck is not a page). The Deck page is gone; its rows are the
  * Dashboard's waiting items under each agent's row, and the tests that read those rows draw them through this helper: one agent
- * row per agent named by an item, every row opened (an item with no agent is on the Genie row, opened), the Deck's own props.
+ * row per agent named by an item, every row opened, the Deck's own props.
+ *
+ * Since Tynn #1068 an item of Genie's own, or of no agent on the board, is not a Dashboard row: it is a notice TOAST, drawn
+ * here as the Shell draws it (NoticeToastStack, every notice shown), after the Dashboard — the same DeckRow inside.
  */
 export interface DeckOnDashboardProps {
     items: readonly DeckItem[];
@@ -42,16 +47,33 @@ export function DeckOnDashboard(props: DeckOnDashboardProps) {
     // A workspace is named as the rail says it (its NAME, never its id); one this machine has no name for is said as such.
     const nameOf = (id: string): string => props.items.find((i) => i.workspaceId === id && i.workspaceName)?.workspaceName ?? 'A workspace not known here';
     const { onNavigate, focusId, ...waiting } = props;
+    const onBoard = new Set(rows.map((r) => r.id));
+    const notices = noticeReducer(noticeReducer(EMPTY_NOTICES, { kind: 'items', items: props.items, onBoard, dnd: false }), { kind: 'expand', on: true });
+    const view = noticeView(notices, props.items.filter((i) => isNoticeToast(i, onBoard)), onBoard);
     return (
-        <Dashboard
-            rows={rows}
-            workspaces={workspaceIds.map((id) => ({ id, path: `/w/${id}`, name: nameOf(id) }))}
-            onOpenAgent={() => {}}
-            onAddAgent={() => {}}
-            onNavigate={onNavigate}
-            waiting={{ ...waiting, focusItemId: focusId ?? null, initiallyOpen: [...rows.map((r) => r.id), 'genie:'] }}
-        />
+        <>
+            <Dashboard
+                rows={rows}
+                workspaces={workspaceIds.map((id) => ({ id, path: `/w/${id}`, name: nameOf(id) }))}
+                onOpenAgent={() => {}}
+                onAddAgent={() => {}}
+                onNavigate={onNavigate}
+                waiting={{ ...waiting, focusItemId: focusId ?? null, initiallyOpen: rows.map((r) => r.id) }}
+            />
+            <div data-toast-column="">
+                <NoticeToastStack view={view} onExpand={() => {}} row={{
+                    answering: props.answering, onAnswer: props.onAnswer, onOpenItem: props.onOpenItem, onAnswerForm: props.onAnswerForm,
+                    formRefusal: props.formRefusal ?? null, focusId: focusId ?? null, focusRef: { current: null }, onDismiss: props.onDismiss,
+                    now: props.now ?? Date.now(), initiallyExpanded: props.initiallyExpanded, busy: props.busy, onTrustWorkspace: props.onTrustWorkspace,
+                }} />
+            </div>
+        </>
     );
 }
 
 export const drawDeck = (props: DeckOnDashboardProps): string => renderToStaticMarkup(<DeckOnDashboard {...props} />);
+
+/** Genie's notices as the Shell's toast column draws them (Tynn #1068), every one shown: for the tests that read a notice's card. */
+export function drawNoticeToasts(items: readonly DeckItem[], now = Date.now()): string {
+    return drawDeck({ items, signals: { flowsRunning: 0, uncollectedMail: 0, githubBlocked: false, osAgentWorking: false } as SignalState, answering: null, onAnswer: () => {}, onOpenItem: () => {}, now });
+}

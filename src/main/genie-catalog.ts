@@ -75,14 +75,14 @@ export const REMOTE_ACCESS_ELEMENT: ElementDefinition = {
     version: BUILTIN_VERSION,
     packageId: BUILTIN_PACKAGE_ID,
     source: 'builtin',
-    docs: { name: 'Remote access', description: 'A paired phone (over the tailnet) or a Pilot (over the Tynn relay) reaches this machine, with every Genie window closed. One baton, one lock, one list of paired devices.' },
+    docs: { name: 'Remote access', description: 'A paired phone (over the tailnet) or another of your machines (over the Tynn relay) reaches this machine, with every Genie window closed. One baton, one lock, one list of paired devices.' },
     reach: { scopes: ['workstation'], side: 'both', requiresWindow: false, remote: 'local', link: { calls: ['engine.remoteAccess'], events: ['remoteAccess.event'] } },
     permissions: { capabilities: [], network: [] },
     payload: { start: 'remoteAccess.start', stop: 'remoteAccess.stop', health: 'remoteAccess.health', settingsSection: 'workstation' },
 };
 
 /**
- * A PILOT'S CONNECTION TO ANOTHER WORKSTATION (Tynn #552, host split P5d.4; audit M-e). A host-service on BOTH sides:
+ * A CLIENT'S CONNECTION TO ANOTHER WORKSTATION (Tynn #552, host split P5d.4; audit M-e). A host-service on BOTH sides:
  * genie-host mints the Tynn grant with its own account, holds the proof key, opens the relay member and the browser's door
  * to that workstation's sites; the window that asked speaks the remote protocol on a channel, through the engine link's
  * device link, which is the only channel between the two sides. The grant never crosses to the window.

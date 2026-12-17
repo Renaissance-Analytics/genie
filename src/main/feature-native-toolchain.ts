@@ -250,7 +250,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 return (await withDocker(withProviderHealth([status], await providerHealth.refreshAll())))[0]!;
             },
             update: async (tool, version, progress, elevate, options) => AGENT_CLI_PROVIDER[tool] !== undefined
-                ? runCliUpdate(AGENT_CLI_PROVIDER[tool]!, cliPorts((step) => { busyLine(step); if (step) progress?.(step); }))
+                ? runCliUpdate(AGENT_CLI_PROVIDER[tool]!, cliPorts((step) => { busyLine(step); if (step) progress?.(step); }), version ?? null)
                 : runUpdate(tool, { platform: process.platform as Platform, packageManager: await packageManager(), pacman }, longRunner, version ?? null, languageUpdates(progress), elevate, { ...(options?.systemUpdate === true ? { systemUpdate: true } : {}), progress }),
             // The row's in-progress state, pushed: which update, and its step (genie#1306).
             now: Date.now,

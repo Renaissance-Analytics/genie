@@ -91,7 +91,7 @@
  */
 import {
     OS, SYNC_MS, WIN, alive, check, commandLine, contiguous, descends, executableOf, freePort, openClient, openLinuxTrayMenu, ownHome, parents,
-    pressKey, processesNamed, readJson, readOr, refuse, run, since, shot, sleep, step, testMachineOrRefuse, ticksOf, until, wireAttach, wireCall,
+    pressKey, processesNamed, providerStarts, readJson, readOr, refuse, run, since, shot, sleep, step, testMachineOrRefuse, ticksOf, until, wireAttach, wireCall,
     wireHello,
 } from './launcher-row-lib.mjs';
 import { ARCH, PLATFORM, startFeed } from './ci/local-track-feed.mjs';
@@ -694,13 +694,18 @@ async function hostUpdate(broken) {
 
     step('15', 'every agent back ONCE: the providers under the new host (≤ 120 s), then 10 s for a second start to show');
     const newHost = rec?.pid ?? -1;
-    const underNew = async () => { const m = parents(); return ((await processesNamed('stub-codex')) ?? []).filter((p) => !beforeKeys.has(p.key) && descends(p.pid, newHost, m)); };
+    // Agents' providers only: every host start runs the stub once more to read who is signed in to Codex (providerStarts).
+    const underNew = async () => { const m = parents(); return providerStarts(((await processesNamed('stub-codex')) ?? []).filter((p) => !beforeKeys.has(p.key) && descends(p.pid, newHost, m)), hostPids).providers; };
     await until(async () => ((await underNew()).length >= AGENTS ? true : null), 120_000, 2_000);
     await sleep(10_000);
     const live = (await processesNamed('stub-codex')) ?? [];
     const now = await underNew();
     const saw = await watch.stop();
-    const fresh = [...saw.seen.keys()].filter((k) => !beforeKeys.has(k));
+    // What started while it ran, told apart by parent and command line (1217-093159-cf9bd4: the new host's own read of who is
+    // signed in to Codex, its direct child for a moment, was the "4th provider"); the reads are shown, never silently dropped.
+    const started = providerStarts([...saw.seen.values()].filter((p) => !beforeKeys.has(p.key)), hostPids);
+    const fresh = started.providers.map((p) => p.key);
+    console.log(`  the hosts' own Codex identity reads seen while it ran (not agents' providers): ${started.identityReads.length} ${JSON.stringify(started.identityReads)}`);
     for (const p of now) restoredPids.add(p.pid);
     check(before.every((p) => !live.some((q) => q.key === p.key)), '15a. every provider from before the update is gone', JSON.stringify(live));
     check(now.length === AGENTS, `15b. exactly ${AGENTS} new providers run under the new host ${newHost}: one per agent`, JSON.stringify(now));

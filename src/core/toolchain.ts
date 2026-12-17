@@ -232,20 +232,27 @@ export function toolStatus(p: ToolProbe): ToolStatus {
  * when the step ends. On Windows the vendor's `irm … | iex` stays, with the download made to stop on error and an empty
  * one refused, so powershell.exe exits non-zero; it holds no double quote, which Node and PowerShell quote differently.
  */
-function posixInstaller(url: string, shell: 'bash' | 'sh'): readonly string[] {
-    return [shell, '-c', `set -eu; f="$(mktemp)"; trap 'rm -f "$f"' EXIT; curl --proto '=https' --tlsv1.2 -fsSL ${url} -o "$f"; ${shell} "$f"`];
+// `version` (Tynn #795): the installer is handed it as its argument, as the vendor documents (`… | bash -s <version>`,
+// `& ([scriptblock]::Create((irm …))) <version>`). Only a PLAIN_VERSION reaches here (planCliUpdate refuses anything else).
+function posixInstaller(url: string, shell: 'bash' | 'sh', version?: string): readonly string[] {
+    return [shell, '-c', `set -eu; f="$(mktemp)"; trap 'rm -f "$f"' EXIT; curl --proto '=https' --tlsv1.2 -fsSL ${url} -o "$f"; ${shell} "$f"${version ? ` ${version}` : ''}`];
 }
-function windowsInstaller(url: string): readonly string[] {
-    return ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `$installer = irm ${url} -ErrorAction Stop; if (-not $installer) { throw '${url} sent nothing' }; $installer | iex`];
+function windowsInstaller(url: string, version?: string): readonly string[] {
+    return ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `$installer = irm ${url} -ErrorAction Stop; if (-not $installer) { throw '${url} sent nothing' }; ${version ? `& ([scriptblock]::Create($installer)) ${version}` : '$installer | iex'}`];
 }
 
-export const VENDOR_INSTALLERS: Readonly<Record<string, { readonly name: string; readonly urls: { readonly win32: string; readonly linux: string }; readonly win32: readonly string[]; readonly linux: readonly string[] }>> = {
+/** A version an installer or `claude install` may be handed: digits and dots, an optional pre-release; nothing a shell reads. */
+export const PLAIN_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/;
+
+export const VENDOR_INSTALLERS: Readonly<Record<string, { readonly name: string; readonly urls: { readonly win32: string; readonly linux: string }; readonly win32: readonly string[]; readonly linux: readonly string[]; readonly pinned?: { readonly win32: (version: string) => readonly string[]; readonly linux: (version: string) => readonly string[] } }>> = {
     'claude-code': {
         name: 'Claude Code',
         // code.claude.com/docs/en/setup, "Native Install": `irm https://claude.ai/install.ps1 | iex`, `curl -fsSL https://claude.ai/install.sh | bash`.
         urls: { win32: 'https://claude.ai/install.ps1', linux: 'https://claude.ai/install.sh' },
         win32: windowsInstaller('https://claude.ai/install.ps1'),
         linux: posixInstaller('https://claude.ai/install.sh', 'bash'),
+        // Its installers take the version to install (code.claude.com/docs/en/setup, "Install a specific version").
+        pinned: { win32: (v) => windowsInstaller('https://claude.ai/install.ps1', v), linux: (v) => posixInstaller('https://claude.ai/install.sh', 'bash', v) },
     },
     codex: {
         name: 'Codex',
@@ -256,12 +263,17 @@ export const VENDOR_INSTALLERS: Readonly<Record<string, { readonly name: string;
     },
 };
 
-/** The vendor installer's argv here, or why there is none. Its label names the vendor's URL, not the hardening around it. */
-export function vendorInstaller(tool: string, platform: Platform): { readonly argv: readonly string[]; readonly label: string } | { readonly refused: string } | null {
+/**
+ * The vendor installer's argv here, or why there is none. Its label names the vendor's URL, not the hardening around it.
+ * `version` (Tynn #795): handed to an installer that takes one; one that does not installs its newest, which the caller
+ * measures after and names.
+ */
+export function vendorInstaller(tool: string, platform: Platform, version?: string): { readonly argv: readonly string[]; readonly label: string } | { readonly refused: string } | null {
     const v = VENDOR_INSTALLERS[tool];
     if (!v) return null;
     if (platform === 'darwin') return { refused: `Genie does not support macOS yet, so it cannot install ${v.name} here` };
-    return { argv: v[platform], label: `${v.name}’s installer: ${v.urls[platform]}` };
+    if (version !== undefined && !PLAIN_VERSION.test(version)) return { refused: `${JSON.stringify(version)} is not a version Genie will hand to ${v.name}’s installer` };
+    return { argv: version !== undefined && v.pinned ? v.pinned[platform](version) : v[platform], label: `${v.name}’s installer: ${v.urls[platform]}` };
 }
 
 /**

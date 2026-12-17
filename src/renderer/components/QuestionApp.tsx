@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import type { QuestionImageDraft } from '../../core/question-images.js';
 import { Button, ContentRenderer, Dropdown, Tabs } from '@particle-academy/react-fancy';
 import { genieClipboardWriter } from '../clipboard.js';
 import { CONTAINED_PROSE } from '../prose-contain.js';
@@ -60,7 +61,7 @@ export interface QuestionAppProps {
     readonly sending: boolean;
     readonly refusal: string | null;
     /** The answer to the question shown, with its id — any question in the queue can be the one answered. */
-    readonly onAnswer: (selections: string[][], notes: string[], id: string) => void;
+    readonly onAnswer: (selections: string[][], notes: string[], id: string, images?: readonly QuestionImageDraft[]) => void;
     readonly onLater: () => void;
     /** Dismiss without an answer, with the notes written in the form (one per question) — they reach the agent. */
     readonly onDismiss: (notes: string[], id: string) => void;
@@ -233,10 +234,10 @@ export function QuestionApp({ view, sending, refusal, onAnswer, onLater, onDismi
                     cancelKey="Esc"
                     onCancel={onLater}
                     onDismiss={(notes) => onDismiss(notes, item.id)}
-                    onSubmit={(selections, notes) => onAnswer(selections, notes, item.id)}
+                    onSubmit={(selections, notes, images) => onAnswer(selections, notes, item.id, images)}
                     {...(draft ? { initial: draft } : {})}
                     onDraft={(d) => onDraft?.(item.id, { ...d, revision: item.revision ?? 0 })}
-                    wide={maximized}
+                    fill
                     {...(item.stale ? { submitLabel: 'Answer anyway' } : {})}
                 />
                 </QuestionVisualsContext.Provider>

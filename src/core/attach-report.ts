@@ -137,6 +137,8 @@ export function attachDeckItem(item: AttachItem, at: number): DeckItem {
     return {
         id: item.id,
         source: 'genie',
+        // Standing (missing until it is fixed) or with a step to take: his to act on; said once with nothing to do: told.
+        notice: item.standing || item.action ? 'action' : 'info',
         agentId: null,
         agentName: null,
         workspaceId: null,

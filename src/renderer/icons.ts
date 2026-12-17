@@ -70,7 +70,7 @@ export const ICON_NAMES: readonly string[] = [
     'bell', 'bell-off',
     // Share a workspace or the workstation through Tynn (Tynn #587).
     'share-2',
-    // A Tynn workstation's role (genie#1278 W6): pilot, drone.
+    // Agents (bot), and a direction glyph (navigation).
     'navigation', 'bot',
     // A workspace's GitHub (IssueWatch) panel heading (Tynn #806), its rows' kinds and its Refresh.
     'git-pull-request', 'circle-dot', 'shield-alert', 'refresh-cw',

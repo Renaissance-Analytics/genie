@@ -56,7 +56,7 @@ describe('the queue’s calls, page → preload → main → controller', () => 
         // Main's handlers, given what the preload sent: the id reaches the controller with the answer, exactly once each.
         for (const [channel, ...args] of ipc.invoked) await ipc.handlers.get(channel as string)!({}, ...args);
         expect(calls).toEqual([
-            ['answer', [['A']], ['ship it'], 'remote:7:q_wren'],
+            ['answer', [['A']], ['ship it'], 'remote:7:q_wren', []], // [] = no images in its notes (Tynn #1105)
             ['dismiss', ['not now'], 'remote:7:q_kai'],
             ['select', 'q_wren'],
             ['draft', 'q_kai', { selections: [['B']], notes: ['use the staging one'], revision: 0 }],

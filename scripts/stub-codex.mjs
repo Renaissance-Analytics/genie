@@ -45,6 +45,17 @@ function recordMethod(method, unhandled = false) {
     }
 }
 
+// Opt-in (Tynn #1114): the `skills` part of the per-thread config a thread/start or thread/resume carried, as one JSON line
+// each — what decides which skills this Codex may use. Only that part: never servers, headers or credentials.
+const threadConfigIndex = process.argv.indexOf('--record-thread-config');
+const threadConfigLog = threadConfigIndex < 0 ? undefined : process.argv[threadConfigIndex + 1];
+function recordThreadConfig(method, params) {
+    if (!threadConfigLog) return;
+    const config = params && typeof params.config === 'object' && params.config !== null ? params.config : {};
+    const skills = Object.fromEntries(Object.entries(config).filter(([key]) => key === 'skills' || key.startsWith('skills.')));
+    appendFileSync(threadConfigLog, `${JSON.stringify({ method, skills })}\n`, { mode: 0o600 });
+}
+
 /**
  * TICKER MODE (scripts/quit-keeps-host-cdp.mjs, the host split P1b): while `<tmpdir>/genie-stub-codex-ticker` names a LIVE pid when this
  * stub STARTS, a turn asks nothing and streams `tick <n> pid <pid>` four times a second, for ever — an agent that is
@@ -361,12 +372,14 @@ function handle(frame) {
 
         case 'thread/start':
             recordServers(frame?.params);
+            recordThreadConfig('thread/start', frame?.params);
             keepGenieServer(frame?.params);
             respond(id, { thread: { id: threadId } });
             return;
 
         case 'thread/resume':
             recordServers(frame?.params, 'thread/resume');
+            recordThreadConfig('thread/resume', frame?.params);
             keepGenieServer(frame?.params);
             if (typeof frame?.params?.threadId === 'string' && frame.params.threadId.length > 0) threadId = frame.params.threadId;
             respond(id, { thread: { id: threadId } });

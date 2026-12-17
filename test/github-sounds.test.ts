@@ -22,7 +22,7 @@ describe('the rows', () => {
             expect(alertSound(r.kind, { notification_sounds: true, [`sound_${r.kind}`]: 'sparkle' }), r.kind).toEqual({ kind: 'wav', file: 'sparkle.wav' });
         }
         expect(Object.fromEntries(rows.map((r) => [r.kind, r.motif]))).toEqual({ ghissue: 'done', ghpr: 'done', ghsecurity: 'attention', ghci: 'attention' });
-        expect(ALERT_KINDS).toHaveLength(26);
+        expect(ALERT_KINDS).toHaveLength(27);
     });
 });
 
@@ -34,9 +34,9 @@ describe('which sound an IssueWatch batch plays', () => {
 
     it('genie-host says them for every batch Tynn sends (P5c) as a tool signal (Tynn #934 task #1474), and main plays each as a genie:action the window plays by its row', () => {
         const code = (file: string) => readFileSync(file, 'utf8').split(/\r?\n/).map((l) => l.replace(/^\s*(\/\/|\*|\/\*).*$/, '')).join('\n');
-        expect(code('src/main/issue-watch-host.ts')).toMatch(/for \(const sound of issueWatchSoundKinds\(events\)\) this\.#emit\(\{ kind: 'sound', sound \}\);/);
+        expect(code('src/main/issue-watch-host.ts')).toMatch(/for \(const sound of issueWatchSoundKinds\(events\)\) this\.#emit\(sound === 'ghsecurity' && alerts\.length > 0 \? \{ kind: 'sound', sound, alerts \} : \{ kind: 'sound', sound \}\);/);
         expect(code('src/main/genie-host.ts')).toMatch(/sayIssueWatchSounds\(issueWatch, \(signal\) => \{ engine\.callback\(\{ name: 'toolSignal', signal \}\); \}\);/);
-        expect(code('src/main/main.ts')).toMatch(/else if \(signal\.kind === 'issuewatch'\) \{ const sound = readIssueWatchSound\(raw\); if \(sound\) broadcast\('genie:action', \{ agentId: null, kind: sound \}\); \}/);
+        expect(code('src/main/main.ts')).toMatch(/else if \(signal\.kind === 'issuewatch'\) \{ const read = readIssueWatchSignal\(raw\); if \(read\) broadcast\('genie:action', \{ agentId: null, kind: read\.sound, \.\.\.\(read\.alerts\.length > 0 \? \{ alerts: read\.alerts \} : \{\}\) \}\); \}/);
         // The rows the signal may name are the rows IssueWatch plays: no other kind reaches a window this way.
         expect(code('src/core/issue-watch-signal.ts')).toMatch(/ISSUE_WATCH_SOUNDS = \['ghissue', 'ghpr', 'ghsecurity', 'ghci'\] as const;/);
     });

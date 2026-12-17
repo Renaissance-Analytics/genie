@@ -1,4 +1,5 @@
 import { Badge, Button, Icon } from '@particle-academy/react-fancy';
+import type { QuestionImageDraft } from '../../core/question-images.js';
 import { useState, type ReactNode, type RefObject } from 'react';
 import { QuestionForm } from './QuestionForm.js';
 import { ProviderLogo } from './ProviderLogo.js';
@@ -44,7 +45,7 @@ export interface RowProps {
     /** `note`: the person's words with an approval's answer (beta.33 item 16); absent = none. */
     onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
     onOpenItem: (item: DeckItem) => void;
-    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[]) => void) | undefined;
+    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
     formRefusal: { itemId: string; reason: string } | null;
     focusId: string | null;
     focusRef: RefObject<HTMLDivElement | null>;
@@ -58,10 +59,15 @@ export interface RowProps {
      * shows a marker and no second set of buttons. Absent / not in it = the row's own card answers (Do Not Disturb held it back).
      */
     toastIds?: ReadonlySet<string> | undefined;
+    /**
+     * A TOAST CARD (Tynn #1068): narrow, so its buttons go on a row of their own under the title and why, never beside
+     * the title (at 372 px they crushed it to a word a line, or covered it), and the card's padding, not the board's.
+     */
+    stacked?: boolean | undefined;
 }
 
 
-export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, formRefusal, focusId, focusRef, onDismiss, now, initiallyExpanded, busy, onTrustWorkspace, toastIds }: RowProps & { item: DeckItem }) {
+export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, formRefusal, focusId, focusRef, onDismiss, now, initiallyExpanded, busy, onTrustWorkspace, toastIds, stacked = false }: RowProps & { item: DeckItem }) {
     // A stale question's form is folded away until the person chooses to answer it anyway — its agent is not waiting.
     const [opened, setOpened] = useState(false);
     // A long to-do or message shows its first line; a click opens the whole text (the owner, 2026-10-18).
@@ -86,7 +92,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, f
             {...(stale ? { 'data-deck-item-stale': stale } : {})}
             data-blocking={item.blocking && !stale ? 'true' : 'false'}
             data-priority={item.priority}
-            className={`border-b border-[var(--border-1)] px-7 py-3 ${focused ? 'bg-[var(--bg-1)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
+            className={`${stacked ? 'px-3 pb-3 pt-1' : 'border-b border-[var(--border-1)] px-7 py-3'} ${focused ? 'bg-[var(--bg-1)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
         >
             <div className="flex items-center gap-2 text-[13px]">
                 {/* Blocking is the most important bit on the item, so it is the first thing on the row. An agent has
@@ -138,7 +144,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, f
                     </Button>
                 ) : null}
                 {/* Done (a to-do's answer, a message's) ends the row, beside Open (Tynn #602): not a row of its own. */}
-                {item.answer.kind === 'inline' && item.source !== 'agent-question' ? (
+                {item.answer.kind === 'inline' && item.source !== 'agent-question' && !stacked ? (
                     <InlineOptions options={item.answer.options} answering={answeringHere} busy={busy?.itemId === item.id ? busy.optionId : null} onAnswer={(optionId) => onAnswer(item, optionId)} inRow />
                 ) : null}
                 {/* A stale question goes in one click (its form is folded; once opened, its own Dismiss carries the notes). */}
@@ -152,6 +158,10 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, f
             {/* WHY GENIE ASKS, in place (Tynn #743): what the computer will be asked and why — "Open shop.gen in your
                 browser" says the one prompt before it is clicked, never behind Show all. Drawn from the first paint. */}
             {item.source === 'genie' && item.why ? <p data-deck-why={item.id} className="mt-1 max-w-[72ch] text-[12px] leading-snug text-[var(--fg-3)]">{item.why}</p> : null}
+            {/* A toast card's buttons: their own row, under what they answer (`stacked`). */}
+            {stacked && item.answer.kind === 'inline' && item.source !== 'agent-question' ? (
+                <InlineOptions options={item.answer.options} answering={answeringHere} busy={busy?.itemId === item.id ? busy.optionId : null} onAnswer={(optionId) => onAnswer(item, optionId)} />
+            ) : null}
 
             {/* The whole text, opened (its line breaks kept): instructions read step by step, not as one run-on line. */}
             {expanded && !questions ? <DeckItemBody item={item} /> : null}
@@ -198,7 +208,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, f
                         item={item}
                         answering={answeringHere}
                         refusal={formRefusal?.itemId === item.id ? formRefusal.reason : null}
-                        onSubmit={(selections, notes) => onAnswerForm?.(item, selections, notes)}
+                        onSubmit={(selections, notes, images) => (images ? onAnswerForm?.(item, selections, notes, images) : onAnswerForm?.(item, selections, notes))}
                         onDismiss={dismissable ? (notes) => onDismiss?.(item, notes) : undefined}
                         showHeaders={questions.length > 1}
                         wide={max.full}
