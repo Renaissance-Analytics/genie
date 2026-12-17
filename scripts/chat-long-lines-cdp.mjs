@@ -63,9 +63,9 @@ class Cdp {
     }
     /** Code text, or a function run in the page with `args` as its arguments (scripts/cdp-call.mjs). */
     async evaluate(expression, ...args) {
-        const r = typeof expression === 'function'
-            ? (await callFunction((m, p) => this.send(m, p).then((result) => ({ result })), expression, args)).result
-            : await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+        const called = typeof expression === 'function' ? await callFunction((m, p) => this.send(m, p).then((result) => ({ result }), (e) => ({ error: { message: e.message } })), expression, args) : null;
+        if (called?.error) throw new Error(called.error.message);
+        const r = called ? called.result : await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
         if (r?.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? 'page exception');
         return r.result.value;
     }

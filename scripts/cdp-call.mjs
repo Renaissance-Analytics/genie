@@ -17,11 +17,20 @@ export function callFunctionParams(fn, args = []) {
     return { functionDeclaration: fn.toString(), arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true };
 }
 
+// The page navigated or reloaded between the global lookup and the call: its old global is gone. One Runtime.evaluate
+// never had that window, so the call looks the page up again (measured: accounts-popover, "Cannot find context").
+const STALE = /Cannot find context|Cannot find object|Execution context was destroyed|Inspected target navigated/i;
+
 export async function callFunction(send, fn, args = []) {
     const params = callFunctionParams(fn, args);
-    const global = await send('Runtime.evaluate', { expression: 'globalThis' });
-    if (global?.error) return global;
-    const objectId = global?.result?.result?.objectId;
-    if (!objectId) return { error: { message: 'the page gave no global object to call the function on' } };
-    return send('Runtime.callFunctionOn', { objectId, ...params });
+    let frame = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+        const global = await send('Runtime.evaluate', { expression: 'globalThis' });
+        if (global?.error) return global;
+        const objectId = global?.result?.result?.objectId;
+        if (!objectId) return { error: { message: 'the page gave no global object to call the function on' } };
+        frame = await send('Runtime.callFunctionOn', { objectId, ...params });
+        if (!STALE.test(String(frame?.error?.message ?? ''))) return frame;
+    }
+    return frame;
 }
