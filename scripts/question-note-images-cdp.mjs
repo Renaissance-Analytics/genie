@@ -10,6 +10,7 @@
  *
  * Shots: 01-pasted, 02-refused, 03-two-images, 04-answered (the question window), 05-agent-mail (the main window).
  */
+import { callFunction } from './cdp-call.mjs';
 import { isGeniePage, mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -119,8 +120,11 @@ class Cdp {
             this.#socket.send(JSON.stringify({ id, method, params }));
         });
     }
-    async evaluate(expression) {
-        const frame = await Promise.race([this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }), sleep(30_000).then(() => { throw new Error(`no answer in 30 s: ${expression.slice(0, 80)}`); })]);
+    /** Code text, or a function run in the page with `args` as its arguments (scripts/cdp-call.mjs), or [fn, ...args]. */
+    async evaluate(expression, ...args) {
+        if (Array.isArray(expression)) [expression, ...args] = expression;
+        const asked = typeof expression === 'function' ? callFunction((m, p) => this.send(m, p), expression, args) : this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+        const frame = await Promise.race([asked, sleep(30_000).then(() => { throw new Error(`no answer in 30 s: ${String(expression).slice(0, 80)}`); })]);
         if (frame.error) throw new Error(`CDP error: ${JSON.stringify(frame.error)}`);
         if (frame.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
         return frame.result?.result?.value;
@@ -181,7 +185,7 @@ let ask;
 async function waitOn(cdp, label, expression, ms = 30_000) {
     const until = Date.now() + ms;
     while (Date.now() < until) {
-        try { if (await cdp.evaluate(expression)) return true; } catch { /* no document yet */ }
+        try { if (await cdp.evaluate(...[].concat(expression))) return true; } catch { /* no document yet */ }
         await sleep(300);
     }
     proof.notes.push(`timed out waiting for ${label}`);
@@ -198,7 +202,7 @@ async function shot(cdp, name) {
     say(`shot ${name}`);
 }
 async function click(cdp, selector) {
-    const at = await cdp.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const hit = document.elementFromPoint(x, y); return { x, y, reaches: Boolean(hit && (hit === el || el.contains(hit))) }; })()`);
+    const at = await cdp.evaluate((sel) => { const el = document.querySelector(sel); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const hit = document.elementFromPoint(x, y); return { x, y, reaches: Boolean(hit && (hit === el || el.contains(hit))) }; }, selector);
     if (!at || !at.reaches) return false;
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
     return true;
@@ -207,15 +211,15 @@ async function click(cdp, selector) {
 /** A screenshot-sized PNG over this window's 1 MiB frame cap: 1400x900, most of it photo-like noise. */
 const bigShot = () => png(1400, 900, (x, y) => (y < 60 ? [59, 111, 216] : x > 80 && x < 1320 && y > 120 && y < 860 ? (() => { const v = noise(); return [v, (v * 7) & 0xff, (v * 13) & 0xff]; })() : [244, 245, 247]));
 /** Hand `bytes` to the page as a person does: a paste (Ctrl/Cmd+V) into, or a drop onto, `selector`. Its default prevented? */
-const handIn = (kind, bytes, name, type, selector) => `(() => {
-  const bin = atob(${JSON.stringify(Buffer.from(bytes).toString('base64'))});
+const handIn = (kind, bytes, name, type, selector) => [(kind, base64, name, type, selector) => {
+  const bin = atob(base64);
   const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
-  const dt = new DataTransfer(); dt.items.add(new File([u], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} }));
-  const t = document.querySelector(${JSON.stringify(selector)}); if (!t) return null;
+  const dt = new DataTransfer(); dt.items.add(new File([u], name, { type }));
+  const t = document.querySelector(selector); if (!t) return null;
   t.scrollIntoView({ block: 'center' });
-  const e = ${JSON.stringify(kind)} === 'paste' ? new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }) : new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true });
+  const e = kind === 'paste' ? new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }) : new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true });
   t.dispatchEvent(e); return e.defaultPrevented;
-})()`;
+}, kind, Buffer.from(bytes).toString('base64'), name, type, selector];
 
 let failed = false;
 try {
@@ -233,9 +237,9 @@ try {
 
     // THE ASK: the agent's turn calls ForceTheQuestion with its own key and its visuals, and ends.
     writeFileSync(ASK_MARKER, JSON.stringify({ owner: process.pid, questions: QUESTIONS }));
-    await main.evaluate(`window.genieTest.agents.restart(${JSON.stringify(AGENT.id)}, 'graceful').then((r) => JSON.stringify(r))`);
-    await waitOn(main, `${AGENT.key}'s session`, `window.genieTest.agentDetail(${JSON.stringify(AGENT.id)}).then((d) => d?.session?.running === true)`, 60_000);
-    await main.evaluate(`window.genieTest.prompt(${JSON.stringify(AGENT.id)}, 'ask me which layout to use').then((r) => JSON.stringify(r))`);
+    await main.evaluate((id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), AGENT.id);
+    await waitOn(main, `${AGENT.key}'s session`, [(id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), AGENT.id], 60_000);
+    await main.evaluate((id) => window.genieTest.prompt(id, 'ask me which layout to use').then((r) => JSON.stringify(r)), AGENT.id);
 
     let qt = null;
     for (const until = Date.now() + 60_000; !qt && Date.now() < until;) { try { qt = await questionTarget(); } catch { /* not up */ } if (!qt) await sleep(500); }
@@ -290,7 +294,7 @@ try {
     const key = [AGENT.id, 'human'].sort().join('|');
     let mail = null;
     for (const until = Date.now() + 20_000; !mail && Date.now() < until;) {
-        const data = JSON.parse(await main.evaluate(`window.genieTest.features.act({ kind: 'inbox.thread', key: ${JSON.stringify(key)}, limit: 20 }).then((d) => JSON.stringify(d?.inbox?.thread ?? null))`));
+        const data = JSON.parse(await main.evaluate((key) => window.genieTest.features.act({ kind: 'inbox.thread', key, limit: 20 }).then((d) => JSON.stringify(d?.inbox?.thread ?? null)), key));
         mail = (data?.messages ?? []).find((m) => m.from === 'human' && /Answer to your question/.test(m.text ?? '')) ?? null;
         if (!mail) await sleep(500);
     }
@@ -298,13 +302,13 @@ try {
     check('14. the asking agent got the answer, with the image under the host\'s own name', mail !== null && JSON.stringify((mail.attachments ?? []).map((a) => [a.name, a.size])) === JSON.stringify([['question-1-image-1.png', big.length]]), proof.seen.mail);
     check('15. the mail says the image under its question, and how to fetch it', mail !== null && /Images: question-1-image-1\.png/.test(mail.text) && /saveAttachment/.test(mail.text) && /Table/.test(mail.text) && /filters on the left/.test(mail.text), mail?.text);
     if (mail?.attachments?.[0]) {
-        const served = JSON.parse(await main.evaluate(`window.genieTest.features.act({ kind: 'inbox.attachment', attachmentId: ${JSON.stringify(mail.attachments[0].id)} }).then((d) => JSON.stringify(d?.inbox?.servedAttachment ?? null))`));
+        const served = JSON.parse(await main.evaluate((attachmentId) => window.genieTest.features.act({ kind: 'inbox.attachment', attachmentId }).then((d) => JSON.stringify(d?.inbox?.servedAttachment ?? null)), mail.attachments[0].id));
         const got = served?.base64 ? Buffer.from(served.base64, 'base64') : Buffer.alloc(0);
         const sha = (b) => createHash('sha256').update(b).digest('hex');
         check('16. the attachment is the pasted image, byte for byte', got.length === big.length && sha(got) === sha(big), { got: got.length, sent: big.length });
     }
     // The person's own view of it: the AgentInbox flyout on that agent's thread, the attachment listed with the answer.
-    await main.evaluate(`(() => { window.location.hash = ${JSON.stringify(`genie://dashboard?inbox=${encodeURIComponent(key)}`)}; return true; })()`);
+    await main.evaluate((hash) => { window.location.hash = hash; return true; }, `genie://dashboard?inbox=${encodeURIComponent(key)}`);
     proof.notes.push(`the Inbox shows the attachment: ${await waitOn(main, 'the attachment in the Inbox', `document.body.innerText.includes('question-1-image-1.png')`, 15_000)}`);
     await shot(main, '05-agent-mail');
 
