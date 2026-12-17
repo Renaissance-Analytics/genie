@@ -145,7 +145,7 @@ function Question({ bridge }: { bridge: QuestionBridge }) {
                 setDrafts((local) => putDraft(local, id, draft));
                 void bridge.draft?.(id, draft);
             }}
-            onAnswer={(selections, notes, id) => settle(bridge.answer(selections, notes, id), id)}
+            onAnswer={(selections, notes, id, images) => settle(bridge.answer(selections, notes, id, images), id)}
             onLater={() => { setPicked(null); void bridge.later(); }}
             // Said beside the buttons like a refused answer — a Dismiss that did nothing must not look like one that worked.
             // The notes the person wrote in the form go with it — the agent reads why, or what to do instead.
