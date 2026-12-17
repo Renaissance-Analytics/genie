@@ -3,6 +3,7 @@
  * (docs/releases/v<version>.md), its "What's new" section ONLY: the migration and build notes there are for the people
  * shipping it, not the person using it (the owner: no migration or dev notes in the product).
  */
+import { compareGenieVersions } from './update-notes.js';
 
 /** The "## What's new" section of a release's notes, without its heading; `null` when it has none. */
 export function whatsNewSection(markdown: string): string | null {
@@ -25,7 +26,9 @@ export function genieDocsUrl(tynnHost: string): string {
 
 /**
  * What to show for the running version: its section, unless already seen or there is none to show. `shown` — the
- * person asked for it (Help → What's new) — shows it although seen.
+ * person asked for it (Help → What's new, or "Genie" and the build number in the title bar, Tynn #1075) — shows it
+ * although seen, and for a build with no notes of its own shows the latest update's: the newest notes at or below the
+ * running version, never a newer build's. Not asked for, a build with no notes shows nothing.
  */
 export function whatsNewFor(
     version: string,
@@ -36,5 +39,12 @@ export function whatsNewFor(
     if (seen === version && !shown) return null;
     const raw = notes[version];
     const section = raw === undefined ? null : whatsNewSection(raw);
-    return section === null ? null : { version, notes: section };
+    if (section !== null) return { version, notes: section };
+    if (!shown) return null;
+    const latest = Object.keys(notes)
+        .filter((v) => compareGenieVersions(v, version) <= 0)
+        .sort((a, b) => compareGenieVersions(b, a))
+        .map((v) => ({ version: v, notes: whatsNewSection(notes[v]!) }))
+        .find((n): n is { version: string; notes: string } => n.notes !== null);
+    return latest ?? null;
 }
