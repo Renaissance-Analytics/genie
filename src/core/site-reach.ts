@@ -74,3 +74,37 @@ export function reachDeckItems(input: ReachInput): DeckItem[] {
         ...(hosts ? { detail: hosts.manualBlock } : {}),
     }];
 }
+
+/**
+ * WHETHER A SITE OPENS IN THE PERSON'S NORMAL BROWSER (Tynn #1103). Read from the front door as the host reports it: the
+ * trust store's own answer about Genie's certificate, and the `.gen` names the hosts file really carried when Genie last
+ * read or wrote it. Unknown is never reachable: a store that has not answered, or a hosts file not read yet, is a setup.
+ */
+export type SiteReach =
+    | { readonly kind: 'browser'; readonly words: string; readonly why: string }
+    | { readonly kind: 'setup'; readonly words: string; readonly why: string }
+    | { readonly kind: 'off'; readonly words: string; readonly why: string };
+
+/** The front door as far as reach is concerned: running with its trust and hosts facts, or off with its reason. */
+export type ReachDoor =
+    | { readonly running: true; readonly trusted: boolean | null; readonly resolves?: readonly string[] | null | undefined }
+    | { readonly running: false; readonly reason: string };
+
+export const REACH_WORDS = { browser: 'In your browser', setup: 'Genie’s browser only — set up', off: 'Genie’s browser only' } as const;
+
+export function siteReach(door: ReachDoor, host: string): SiteReach {
+    if (!door.running) return { kind: 'off', words: REACH_WORDS.off, why: door.reason };
+    const name = host.toLowerCase();
+    const certificate = door.trusted !== true;
+    const hosts = !(door.resolves ?? null)?.includes(name);
+    if (!certificate && !hosts) return { kind: 'browser', words: REACH_WORDS.browser, why: `https://${name} opens in your normal browser.` };
+    const what = [hosts ? `adds ${name} to your hosts file` : null, certificate ? 'trusts its own certificate' : null].filter((w) => w !== null).join(' and ');
+    return { kind: 'setup', words: REACH_WORDS.setup, why: `Open in your browser asks your computer once for administrator permission: Genie ${what}.` };
+}
+
+/** A Genie site's name, or null: what "Open in your browser" may be asked for from a bar (a `.gen` host, nothing else). */
+export function genSiteName(host: unknown): string | null {
+    if (typeof host !== 'string') return null;
+    const name = host.trim().toLowerCase();
+    return /^[a-z0-9-]+(\.[a-z0-9-]+)*\.gen$/.test(name) ? name : null;
+}
