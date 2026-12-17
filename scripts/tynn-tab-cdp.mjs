@@ -617,7 +617,7 @@ try {
 
     // ── C. THE BOARD WRITES (PM GC-2, Tynn #1064): pull a card → run → submit → accept from the evidence panel; a WIP
     //    refusal shows its rule; a release is made; a task is added. Every step is clicked in the real app. ──
-    const press = (sel) => ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el || el.disabled) return false; el.click(); return true; })()`);
+    const press = (sel) => ev((a0) => { const el = document.querySelector(a0); if (!el || el.disabled) return false; el.click(); return true; }, sel);
     // The owner's board: about 1130 px wide, the chat dock open at its default width. The window is widened until the board's
     // row (board + Slice panel) measures that, then measured once more: the shots below are at the width he works at.
     const boardRowWidth = () => ev(`Math.round(document.querySelector('[data-tynn-board="pull"]')?.parentElement?.getBoundingClientRect().width ?? 0)`);
@@ -634,10 +634,10 @@ try {
     check(Math.abs(boardAt - OWNER_BOARD) <= 20, 'C0-the-board-is-at-the-owners-width-about-1130', `board row ${boardAt} px in a ${windowWidth} px window; chat dock ${dockAt} px`);
     // No lane cut while the Slice panel is open: every lane is wholly in the lanes' view or wholly out of it, and the panel
     // sits beside the lanes, never over them. A control first: the same gauge must see at least two lanes in view.
-    const wholeLanes = (tag) => ev(`(() => {
+    const wholeLanes = (tag) => ev((a0) => {
         const lanes = document.querySelector('[data-tynn-lanes]');
         const panel = document.querySelector('[data-tynn-detail]');
-        if (!lanes) return { tag: ${JSON.stringify(tag)}, ok: false, why: 'no lanes row' };
+        if (!lanes) return { tag: a0, ok: false, why: 'no lanes row' };
         const L = lanes.getBoundingClientRect();
         const cols = [...lanes.querySelectorAll(':scope > [data-tynn-column]')].map((c) => {
             const r = c.getBoundingClientRect();
@@ -648,18 +648,18 @@ try {
         const inView = cols.filter((c) => c.seen >= c.width - 1).length;
         const P = panel ? panel.getBoundingClientRect() : null;
         const over = P ? Math.round(L.right - P.left) : null;
-        return { tag: ${JSON.stringify(tag)}, ok: cut.length === 0 && inView >= 2 && Boolean(P) && over <= 1, lanes: Math.round(L.width), inView, cut, panelOverlap: over };
-    })()`);
+        return { tag: a0, ok: cut.length === 0 && inView >= 2 && Boolean(P) && over <= 1, lanes: Math.round(L.width), inView, cut, panelOverlap: over };
+    }, tag);
     const laneChecks = [];
-    const fill = (sel, value) => ev(`(() => {
-        const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false;
+    const fill = (sel, value) => ev((a0, a1) => {
+        const el = document.querySelector(a0); if (!el) return false;
         const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-        Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(value)});
+        Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, a1);
         el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
         return true;
-    })()`);
-    const send = (sel) => ev(`(() => { const f = document.querySelector(${JSON.stringify(sel)}); if (!f) return false; f.requestSubmit(); return true; })()`);
-    const cardState = (id) => ev(`document.querySelector('[data-tynn-card="${id}"]')?.getAttribute('data-tynn-card-state') ?? null`);
+    }, sel, value);
+    const send = (sel) => ev((a0) => { const f = document.querySelector(a0); if (!f) return false; f.requestSubmit(); return true; }, sel);
+    const cardState = (id) => ev((cid) => [...document.querySelectorAll('[data-tynn-card]')].find((c) => c.getAttribute('data-tynn-card') === cid)?.getAttribute('data-tynn-card-state') ?? null, id);
     const runCard = async (id) => {
         if (await press(`[data-tynn-card="${id}"] [data-tynn-verb="slice.run"]`)) return 'verb';
         if (await press(`[data-tynn-card="${id}"] [data-tynn-start-choice]`)) { await sleep(300); return (await press(`[data-tynn-plain-start="${id}"]`)) ? 'menu' : 'no-plain-start'; }
@@ -733,10 +733,10 @@ try {
 
     // delete-proposed: #48 has history, so Tynn refuses and says to cancel; #47 is fresh and goes.
     const openProposed = async (id) => {
-        if (!(await ev(`Boolean(document.querySelector('[data-tynn-open="${id}"]'))`))) await press('[data-tynn-proposed-toggle]');
-        await waitFor(`the proposed card ${id}`, `Boolean(document.querySelector('[data-tynn-open="${id}"]'))`, 10_000);
+        if (!(await ev((cid) => [...document.querySelectorAll('[data-tynn-open]')].some((c) => c.getAttribute('data-tynn-open') === cid), id))) await press('[data-tynn-proposed-toggle]');
+        await waitFor(`the proposed card ${id}`, [(cid) => [...document.querySelectorAll('[data-tynn-open]')].some((c) => c.getAttribute('data-tynn-open') === cid), id], 10_000);
         await press(`[data-tynn-open="${id}"]`);
-        return await waitFor(`the panel of ${id}`, `Boolean(document.querySelector('[data-tynn-detail="${id}"] [data-tynn-slice-delete]'))`, 15_000);
+        return await waitFor(`the panel of ${id}`, [(cid) => [...document.querySelectorAll('[data-tynn-detail]')].some((d) => d.getAttribute('data-tynn-detail') === cid && Boolean(d.querySelector('[data-tynn-slice-delete]'))), id], 15_000);
     };
     const refusedOpen = await openProposed('s-48');
     await press('[data-tynn-detail="s-48"] [data-tynn-slice-delete]');

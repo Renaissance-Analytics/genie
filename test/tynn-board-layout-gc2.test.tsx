@@ -118,7 +118,8 @@ describe('a refused step is read on the card it was pressed on', () => {
         const run = $('[data-tynn-card="r1"] [data-tynn-verb="slice.run"]') ?? $('[data-tynn-card="r1"] [data-tynn-start-choice]');
         expect(run).not.toBeNull();
         act(() => { (run as HTMLElement).click(); });
-        const plain = $('[data-tynn-plain-start="r1"]');
+        // The Run choice is a react-fancy Dropdown (Tynn #1115): its menu opens outside the board, so it is looked up in the document.
+        const plain = document.querySelector('[data-tynn-plain-start="r1"]')?.closest('[role="menuitem"]') ?? null;
         if (plain) act(() => { (plain as HTMLElement).click(); });
         await flush();
         expect($('[data-tynn-card="r1"] [data-tynn-card-refused]')?.textContent).toContain('WIP limit');
