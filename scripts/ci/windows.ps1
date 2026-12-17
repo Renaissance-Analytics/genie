@@ -420,7 +420,8 @@ function Row-ui-lag { Need-Build; Need-TestMachine; Run 'ui-lag-cdp' { node scri
 function Row-plan-popover { Need-Build; Need-TestMachine; Run 'plan-popover-cdp' { node scripts/plan-popover-cdp.mjs } }
 function Row-dashboard-table { Need-Build; Need-TestMachine; Run 'dashboard-table-cdp' { node scripts/dashboard-table-cdp.mjs } }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
-function Row-dashboard-notices { Need-Build; Need-TestMachine; Run 'dashboard-notices-cdp' { node scripts/dashboard-notices-cdp.mjs } }
+# Its Reach ACTION toast needs Genie's front door: the pinned Caddy fetched first (build\runtime), placed by the script (Tynn #1068).
+function Row-dashboard-notices { Need-Build; Need-TestMachine; Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; Run 'dashboard-notices-cdp' { node scripts/dashboard-notices-cdp.mjs } }
 # Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
 function Row-chat-long-lines { Need-Build; Need-TestMachine; Run 'chat-long-lines-cdp' { node scripts/chat-long-lines-cdp.mjs } }
 function Row-php-live-shots { Need-Build; Need-TestMachine; Run 'php-live-shots-cdp' { node scripts/php-live-shots-cdp.mjs } }

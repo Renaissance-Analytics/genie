@@ -543,7 +543,9 @@ row_plan-popover() { need_build && need_display && on_display timeout 420 node s
 # The Dashboard table at 1130 px: twenty stub agents, every name whole, no empty column, no zero count, tooltips where cut (Tynn #769).
 row_dashboard-table() { need_build && need_display && on_display timeout 600 node scripts/dashboard-table-cdp.mjs; }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
-row_dashboard-notices() { need_build && need_display && on_display timeout 540 node scripts/dashboard-notices-cdp.mjs; }
+# Its Reach ACTION toast needs Genie's front door, so the pinned Caddy is fetched first (build/runtime/); the script puts it
+# beside Electron and makes :443 bindable, and takes it out again (Tynn #1068).
+row_dashboard-notices() { need_build && need_display && npx tsx scripts/fetch-caddy.ts && on_display timeout 540 node scripts/dashboard-notices-cdp.mjs; }
 # Tynn #893: only host, client and launcher. The connect menu and Settings → Remote access, signed in to a fake Tynn that
 # still sends Pilot/Drone: no role badge, no role change, no role word; screenshots of both. The keyring holds the sign-in.
 row_connect-roles() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/connect-roles-cdp.mjs; }
