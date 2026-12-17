@@ -32,6 +32,15 @@ $began = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 New-Item -ItemType Directory -Force $Out | Out-Null
 $script:HostPid = $null
 $script:RowInstalled = $false
+$script:HostStart = $null
+
+# >>> SAME HOST (Tynn #801)
+# Is the process with this pid still the host this row started? A pid alone is not a process: Windows hands a stopped
+# host's pid to the next process (gate 1216-213144-49d452: pid 4380 was VSSVC.exe by the uninstall check).
+function Test-SameHost([int]$Id, $Start, [string]$Name = 'genie-host') {
+    [bool](Get-Process -Id $Id -ErrorAction SilentlyContinue)
+}
+# <<< SAME HOST
 
 function Fail([string]$why) {
     Write-Output "### launcher-install=FAIL $why"
@@ -167,6 +176,8 @@ Write-Output "the client: $linked"
 if ($linked -notmatch 'agent host adopted pid=') { Fail "the client did not ADOPT the launcher's host: $linked" }
 $hostJson = Get-Content -Raw (Join-Path $Data 'runtime\host.json') | ConvertFrom-Json
 $script:HostPid = $hostJson.pid
+$script:HostStart = (Get-Process -Id $hostJson.pid -ErrorAction SilentlyContinue).StartTime
+if (-not $script:HostStart) { Fail "could not read the start time of genie-host (pid $($hostJson.pid))" }
 $hostPath = (Get-Process -Id $hostJson.pid -ErrorAction SilentlyContinue).Path
 if ($hostPath -ne (Join-Path $Code "host\$build\genie-host.exe")) { Fail "genie-host runs from '$hostPath', not its own folder" }
 Write-Output "genie-host pid $($hostJson.pid) runs from $hostPath"
@@ -234,8 +245,8 @@ Get-Process genie-client -ErrorAction SilentlyContinue | Stop-Process -Force -Er
 $un = Start-Process -FilePath (Join-Path $Prog 'Uninstall Genie.exe') -ArgumentList '/S' -PassThru
 [void]$un.WaitForExit(120000)
 for ($i = 0; $i -lt 90 -and (Test-Path (Join-Path $Prog 'Genie.exe')); $i++) { Start-Sleep -Seconds 1 }
-for ($i = 0; $i -lt 30 -and (Get-Process -Id $script:HostPid -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
-if (Get-Process -Id $script:HostPid -ErrorAction SilentlyContinue) { Fail "genie-host (pid $($script:HostPid)) still runs after the uninstall" }
+for ($i = 0; $i -lt 30 -and (Test-SameHost -Id $script:HostPid -Start $script:HostStart); $i++) { Start-Sleep -Seconds 1 }
+if (Test-SameHost -Id $script:HostPid -Start $script:HostStart) { Fail "genie-host (pid $($script:HostPid)) still runs after the uninstall" }
 if (Test-Path (Join-Path $Prog 'Genie.exe')) { Fail 'the launcher is still installed after the uninstall' }
 if (Test-Path $Code) { Fail "the programs folder $Code is still there after the uninstall" }
 if (-not (Test-Path $Data)) { Fail 'the data root ~\.genie was removed by the uninstall' }
