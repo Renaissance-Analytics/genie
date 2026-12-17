@@ -27,6 +27,7 @@
  * Prints `### tynn-tab <check>=PASS|FAIL  detail`, then `### tynn-tab=PASS|FAIL`. Shots and proof.json in
  * ci-out/tynn-tab/. Capped at 9 min; every exit ends what it started.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -572,8 +573,11 @@ class Cdp {
             this.#socket.send(JSON.stringify({ id, method, params }));
         });
     }
-    async evaluate(expression) {
-        const frame = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
+    /** Fixed code text, or a function run in the page with its values as CDP arguments (scripts/cdp-call.mjs), never spliced in. */
+    async evaluate(expression, ...args) {
+        const frame = typeof expression === 'function'
+            ? await callFunction((method, params) => this.send(method, params, 30_000), expression, args)
+            : await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
         if (frame.error) throw new Error(`CDP error: ${JSON.stringify(frame.error)}`);
         if (frame.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
         return frame.result?.result?.value;
@@ -584,11 +588,11 @@ class Cdp {
 let app = null;
 let cdp = null;
 const servers = [];
-const ev = (expression) => cdp.evaluate(expression);
+const ev = (expression, ...args) => cdp.evaluate(expression, ...args);
 async function waitFor(label, expression, ms = 30_000) {
     const end = Date.now() + ms;
     while (Date.now() < end) {
-        try { const v = await ev(expression); if (v) return v; } catch { /* no document yet */ }
+        try { const v = Array.isArray(expression) ? await ev(...expression) : await ev(expression); if (v) return v; } catch { /* no document yet */ }
         await sleep(300);
     }
     say(`NOTE timed out waiting for ${label}`);
@@ -667,15 +671,15 @@ async function launch(tag) {
 }
 /** The workspace, then its Tynn tab by the tab strip (the hash names it if the strip item is not drawn yet). */
 async function openTynnTab() {
-    await ev(`window.location.hash = '#genie://workspace/${WORKSPACE}'; true`);
+    await ev((ws) => { window.location.hash = `#genie://workspace/${ws}`; return true; }, WORKSPACE);
     const strip = await waitFor('the Tynn tab in the strip', `Boolean(document.querySelector('[data-workspace-tab="tynn"]'))`, 45_000);
     if (strip) await ev(`document.querySelector('[data-workspace-tab="tynn"]').click(); true`);
-    else await ev(`window.location.hash = '#genie://workspace/${WORKSPACE}?view=tynn'; true`);
+    else await ev((ws) => { window.location.hash = `#genie://workspace/${ws}?view=tynn`; return true; }, WORKSPACE);
     return { strip: Boolean(strip), tab: Boolean(await waitFor('the Tynn tab', `Boolean(document.querySelector('[data-tynn-tab]'))`, 30_000)) };
 }
 const settled = (what) => waitFor(`${what} to settle`, `(() => { const t = document.querySelector('[data-tynn-tab]'); return Boolean(t) && !t.querySelector('[data-tynn-page-state="loading"]') && (t.innerText ?? '').trim().length > 40; })()`, 30_000);
 const tabText = () => ev(`(document.querySelector('[data-tynn-tab]')?.innerText ?? '').replace(/\\s+/g, ' ').trim()`);
-const section = async (id) => { await ev(`(() => { const el = document.querySelector('[data-tynn-section="${id}"]'); if (!el) return false; (el.querySelector('button,a') ?? el).click(); return true; })()`); await sleep(500); };
+const section = async (id) => { await ev((sid) => { const el = [...document.querySelectorAll('[data-tynn-section]')].find((x) => x.getAttribute('data-tynn-section') === sid); if (!el) return false; (el.querySelector('button,a') ?? el).click(); return true; }, id); await sleep(500); };
 
 try {
     // A CA and a leaf for tynn.ai, by Genie's own builder.
@@ -1033,7 +1037,7 @@ try {
     })()`);
     await sleep(300);
     await ev(`(() => { const b = document.querySelector('[data-issue-confirm-triage="issue.propose"]'); b?.click(); return Boolean(b) && !b.disabled; })()`);
-    const became = await waitFor('"Became" with the Slice link', `(() => { const f = document.querySelector('[data-issue-form="i1"] [data-issue-links]'); const l = f?.querySelector('[data-issue-link="slice"]'); return Boolean(f && l && (f.innerText ?? '').includes('Became') && l.getAttribute('href') === ${JSON.stringify(BECAME_SLICE.url)}); })()`, 20_000);
+    const became = await waitFor('"Became" with the Slice link', [(url) => { const f = document.querySelector('[data-issue-form="i1"] [data-issue-links]'); const l = f?.querySelector('[data-issue-link="slice"]'); return Boolean(f && l && (f.innerText ?? '').includes('Became') && l.getAttribute('href') === url); }, BECAME_SLICE.url], 20_000);
     const sentTriage = tynn.log.find((e) => e.method === 'POST' && e.path.endsWith('/issues/i1/triage'));
     const becameText = await ev(`(document.querySelector('[data-issue-form="i1"] [data-issue-links]')?.innerText ?? '') + ' || ' + (document.querySelector('[data-issue-form="i1"] [data-issue-link="slice"]')?.getAttribute('href') ?? '')`);
     check(Boolean(became) && sentTriage?.body?.action === 'propose' && sentTriage?.body?.release_id === 'rel-24', 'A11-a-triage-shows-what-the-issue-became', `sent ${JSON.stringify(sentTriage?.body ?? null)} (Tynn-Version ${sentTriage?.version ?? 'none'}); shown: ${String(becameText).replace(/\s+/g, ' ').slice(0, 160)}`);
@@ -1056,7 +1060,7 @@ try {
 
     // ── C. THE BOARD WRITES (PM GC-2, Tynn #1064): pull a card → run → submit → accept from the evidence panel; a WIP
     //    refusal shows its rule; a release is made; a task is added. Every step is clicked in the real app. ──
-    const press = (sel) => ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el || el.disabled) return false; el.click(); return true; })()`);
+    const press = (sel) => ev((a0) => { const el = document.querySelector(a0); if (!el || el.disabled) return false; el.click(); return true; }, sel);
     // The owner's board: about 1130 px wide, the chat dock open at its default width. The window is widened until the board's
     // row (board + Slice panel) measures that, then measured once more: the shots below are at the width he works at.
     const boardRowWidth = () => ev(`Math.round(document.querySelector('[data-tynn-board="pull"]')?.parentElement?.getBoundingClientRect().width ?? 0)`);
@@ -1076,10 +1080,10 @@ try {
     check(Math.abs(boardAt - OWNER_BOARD) <= 20 && Math.abs(dockAt - dockDefault) <= 2, 'C0-the-board-is-at-the-owners-width-about-1130-beside-the-chat-dock-at-its-default', `board row ${boardAt} px in a ${windowWidth} px window; chat dock measured ${dockAt} px (default drawn ${dockDefault} px)`);
     // No lane cut while the Slice panel is open: every lane is wholly in the lanes' view or wholly out of it, and the panel
     // sits beside the lanes, never over them. A control first: the same gauge must see at least two lanes in view.
-    const wholeLanes = (tag) => ev(`(() => {
+    const wholeLanes = (tag) => ev((a0) => {
         const lanes = document.querySelector('[data-tynn-lanes]');
         const panel = document.querySelector('[data-tynn-detail]');
-        if (!lanes) return { tag: ${JSON.stringify(tag)}, ok: false, why: 'no lanes row' };
+        if (!lanes) return { tag: a0, ok: false, why: 'no lanes row' };
         const L = lanes.getBoundingClientRect();
         const cols = [...lanes.querySelectorAll(':scope > [data-tynn-column]')].map((c) => {
             const r = c.getBoundingClientRect();
@@ -1090,18 +1094,18 @@ try {
         const inView = cols.filter((c) => c.seen >= c.width - 1).length;
         const P = panel ? panel.getBoundingClientRect() : null;
         const over = P ? Math.round(L.right - P.left) : null;
-        return { tag: ${JSON.stringify(tag)}, ok: cut.length === 0 && inView >= 2 && Boolean(P) && over <= 1, lanes: Math.round(L.width), inView, cut, panelOverlap: over };
-    })()`);
+        return { tag: a0, ok: cut.length === 0 && inView >= 2 && Boolean(P) && over <= 1, lanes: Math.round(L.width), inView, cut, panelOverlap: over };
+    }, tag);
     const laneChecks = [];
-    const fill = (sel, value) => ev(`(() => {
-        const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false;
+    const fill = (sel, value) => ev((a0, a1) => {
+        const el = document.querySelector(a0); if (!el) return false;
         const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-        Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(value)});
+        Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, a1);
         el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
         return true;
-    })()`);
-    const send = (sel) => ev(`(() => { const f = document.querySelector(${JSON.stringify(sel)}); if (!f) return false; f.requestSubmit(); return true; })()`);
-    const cardState = (id) => ev(`document.querySelector('[data-tynn-card="${id}"]')?.getAttribute('data-tynn-card-state') ?? null`);
+    }, sel, value);
+    const send = (sel) => ev((a0) => { const f = document.querySelector(a0); if (!f) return false; f.requestSubmit(); return true; }, sel);
+    const cardState = (id) => ev((cid) => [...document.querySelectorAll('[data-tynn-card]')].find((c) => c.getAttribute('data-tynn-card') === cid)?.getAttribute('data-tynn-card-state') ?? null, id);
     const runCard = async (id) => {
         if (await press(`[data-tynn-card="${id}"] [data-tynn-verb="slice.run"]`)) return 'verb';
         if (await press(`[data-tynn-card="${id}"] [data-tynn-start-choice]`)) { await sleep(300); return (await press(`[data-tynn-plain-start="${id}"]`)) ? 'menu' : 'no-plain-start'; }
@@ -1175,10 +1179,10 @@ try {
 
     // delete-proposed: #48 has history, so Tynn refuses and says to cancel; #47 is fresh and goes.
     const openProposed = async (id) => {
-        if (!(await ev(`Boolean(document.querySelector('[data-tynn-open="${id}"]'))`))) await press('[data-tynn-proposed-toggle]');
-        await waitFor(`the proposed card ${id}`, `Boolean(document.querySelector('[data-tynn-open="${id}"]'))`, 10_000);
+        if (!(await ev((cid) => [...document.querySelectorAll('[data-tynn-open]')].some((c) => c.getAttribute('data-tynn-open') === cid), id))) await press('[data-tynn-proposed-toggle]');
+        await waitFor(`the proposed card ${id}`, [(cid) => [...document.querySelectorAll('[data-tynn-open]')].some((c) => c.getAttribute('data-tynn-open') === cid), id], 10_000);
         await press(`[data-tynn-open="${id}"]`);
-        return await waitFor(`the panel of ${id}`, `Boolean(document.querySelector('[data-tynn-detail="${id}"] [data-tynn-slice-delete]'))`, 15_000);
+        return await waitFor(`the panel of ${id}`, [(cid) => [...document.querySelectorAll('[data-tynn-detail]')].some((d) => d.getAttribute('data-tynn-detail') === cid && Boolean(d.querySelector('[data-tynn-slice-delete]'))), id], 15_000);
     };
     const refusedOpen = await openProposed('s-48');
     await press('[data-tynn-detail="s-48"] [data-tynn-slice-delete]');
@@ -1246,7 +1250,7 @@ try {
     await shot('6-mismatch');
     if (notice.button && !notice.button.disabled) {
         await ev(`(() => { document.querySelector('[data-tynn-mismatch] button[data-tynn-update]')?.click(); return true; })()`);
-        const moved = await waitFor('the update button to show its step', `(() => { const b = document.querySelector('[data-tynn-mismatch] button[data-tynn-update]'); return Boolean(b && b.getAttribute('data-update-phase') !== ${JSON.stringify(notice.button.phase)}) || Boolean(document.querySelector('[data-tynn-update-note]')); })()`, 20_000);
+        const moved = await waitFor('the update button to show its step', [(phase) => { const b = document.querySelector('[data-tynn-mismatch] button[data-tynn-update]'); return Boolean(b && b.getAttribute('data-update-phase') !== phase) || Boolean(document.querySelector('[data-tynn-update-note]')); }, notice.button.phase], 20_000);
         const after = await ev(`JSON.stringify({ phase: document.querySelector('[data-tynn-update]')?.getAttribute('data-update-phase') ?? null, label: (document.querySelector('[data-tynn-update]')?.innerText ?? '').trim(), note: (document.querySelector('[data-tynn-update-note]')?.innerText ?? '').trim() })`);
         check(Boolean(moved), 'B8-the-update-button-shows-what-it-is-doing', `before ${notice.button.phase}; after ${after}`);
         await shot('7-mismatch-after-update-check');
