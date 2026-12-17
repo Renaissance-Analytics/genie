@@ -226,6 +226,7 @@ try {
     await go('#genie://workspace/tynn?view=settings');
     check(Boolean(await until('the repos list', 20_000, () => present('[data-action="open-repo"]'))), 'workspace-settings');
     check(await fancy('[data-action="open-repo"]') === true, 'repo-open-is-a-fancy-button');
+    await cdp.evaluate(`document.querySelector('[data-action="open-repo"]')?.scrollIntoView({ block: 'center' }); true`);
     await sleep(500);
     await shot('05-workspace-settings');
 
