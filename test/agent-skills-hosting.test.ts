@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GENIE_SKILLS } from '../src/main/agent-skills.js';
 import { moreGenieTools } from '../src/main/mcp-tools-more.js';
+import { SITES_TOOL } from '../src/main/mcp-tools-hosting.js';
 
 /**
  * WHAT GENIE TELLS AN AGENT ABOUT SERVICES (the owner, 2026-10-14: agents use Genie's MCP tools for all configuration;
@@ -64,5 +65,37 @@ describe('the manageTerminals tool', () => {
         expect(description).toMatch(/`services` tool/);
         expect(description).toMatch(/`sites` tool/);
         expect(description).toMatch(/never run `docker`/);
+    });
+});
+
+/**
+ * SITES ARE NOT FOR SMOKE TESTS (the owner, 2026-12-16: "make sure that the genie sites guide mentions that genie sites
+ * are not for smoke testing, only for persistent sites and services"). Sites and services are for things that keep
+ * running; a test runs in the project's own test setup. The rule is in the skill, the tool's own description and the
+ * automation recipe's sites row, so an agent meets it wherever it reads about sites first.
+ */
+describe('sites and services are only for things that keep running', () => {
+    const NOT_FOR_TESTS = /not for smoke tests, quick checks, previews of unmerged work/;
+    const TESTS_GO = /test runs in the project.s own test setup \(its CI or test machines\)/;
+
+    it('the services-and-sites skill says it, and where a test runs instead', () => {
+        const body = GENIE_SKILLS.find((s) => s.name === 'genie-services')!.body;
+        expect(body).toMatch(/Sites and services are for things that keep running/);
+        expect(body).toMatch(NOT_FOR_TESTS);
+        expect(body).toMatch(TESTS_GO);
+    });
+
+    it('the sites tool says it', () => {
+        expect(SITES_TOOL.description).toMatch(/only for something that keeps running/);
+        expect(SITES_TOOL.description).toMatch(NOT_FOR_TESTS);
+        expect(SITES_TOOL.description).toMatch(TESTS_GO);
+    });
+
+    it('the automation recipe offers sites only for something that keeps running (control: the row is there)', () => {
+        const body = GENIE_SKILLS.find((s) => s.name === 'genie-automation')!.body;
+        const row = body.split('\n').find((l) => l.endsWith('| `sites` |')) ?? '';
+        expect(row).not.toBe('');
+        expect(row).toMatch(/keeps running/);
+        expect(row).toMatch(/not a smoke test/);
     });
 });
