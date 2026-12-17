@@ -7,13 +7,13 @@
  *
  * The app on a home of its own: a signed-in Tynn pairing (in the throwaway keyring) and one workspace linked to a Tynn
  * project. Tynn is a small fake over real TLS that is CUT OFF as Tynn is at the PM cutover for every Genie before
- * beta.69 (tynn NegotiateTynnVersion, C-4): EVERY /api request, signed in or not, any route, answers
- * 426 {code: "update_genie", message, min_genie: "2.0.0-beta.69"}. Nothing reaches the network: the host reaches tynn.ai
+ * beta.68 (tynn NegotiateTynnVersion, C-4): EVERY /api request, signed in or not, any route, answers
+ * 426 {code: "update_genie", message, min_genie: "2.0.0-beta.68"}. Nothing reaches the network: the host reaches tynn.ai
  * through HTTPS_PROXY (a local CONNECT proxy to the fake) and trusts the fake's CA through SSL_CERT_FILE (the harness of
  * GC-1's tynn-tab-cdp.mjs). All names and keys are test words.
  *
  * 0. CONTROL: the fake answers 426 update_genie to a signed request.
- * 1. The host is in ONE state: integrations.tynn.tooOld names 2.0.0-beta.69, signed out, no "unreachable" message.
+ * 1. The host is in ONE state: integrations.tynn.tooOld names 2.0.0-beta.68, signed out, no "unreachable" message.
  * 2. Settings → Tynn shows the notice (no sign-in button); photographed.
  * 3. The Tynn tab shows the notice in place of its pages; photographed.
  * 4. Remote access, turned on: the Tynn row shows the notice, not "Not registered" or "Not reachable"; photographed.
@@ -49,7 +49,7 @@ const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'tynn-too-old'));
 const PORT = Number(process.env.TYNN_TOO_OLD_CDP_PORT ?? 9378);
 const WIDTH = 1440;
 const HEIGHT = 1000;
-const MIN_GENIE = '2.0.0-beta.69';
+const MIN_GENIE = '2.0.0-beta.68';
 const PAIRING = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FAV.${'ab'.repeat(32)}`;
 const USER = { id: 'vm-user-1', name: 'Test Person', email: 'person@example.invalid' };
 const PROJECT = 'proj-sample-1';
