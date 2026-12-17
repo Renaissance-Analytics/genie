@@ -1,10 +1,10 @@
 /**
- * SOMEONE IS CONNECTED TO THIS MACHINE (Tynn #726, critical; the owner's live trial, 2026-11-16). A Pilot reached a
+ * SOMEONE IS CONNECTED TO THIS MACHINE (Tynn #726, critical; the owner's live trial, 2026-11-16). A client reached a
  * client's Genie over the relay and the client saw nothing. genie-host always knew (RemoteHost.connections(), on every
  * window as `features.remote.connections`); only Settings → Remote access read it. This is what the client's windows say
  * while anyone is connected (ConnectedHereBanner), and what main notifies on each arrival.
  *
- * A person is a LABEL: a Pilot's Take Over window is a second connection under the same label, and is one person.
+ * A person is a LABEL: a client's Take Over window is a second connection under the same label, and is one person.
  */
 
 /** How a connected person may use this machine (Tynn #732): watch only, or full control. The person HERE picks it. */

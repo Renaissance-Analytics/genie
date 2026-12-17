@@ -174,7 +174,7 @@ describe('a member over the relay', () => {
     it('a DRONE host (Tynn says so in the grant): an invite is refused over the relay, the owner from a paired machine is not', async () => {
         // Refused before the connection opens (P9.2: nobody is admitted, and nothing of Genie's own is exchanged, before the grant seats).
         const guest = await member({ src: 'invite', cap: 'control', scope: ['workspace:tynn'], aud_role: 'drone' });
-        expect(guest).toEqual({ ok: false, reason: expect.stringMatching(/drone/) });
+        expect(guest).toEqual({ ok: false, reason: expect.stringMatching(/accepts only its owner|share link/) });
         const owner = await member({ src: 'owner', src_ws: 'ws_pilot', cap: 'control', scope: ['host:all'], aud_role: 'drone' });
         expect(owner.ok).toBe(true);
         const c = wireClient((owner as { transport: ClientTransport }).transport);

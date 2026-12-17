@@ -958,7 +958,7 @@ function attractMainWindow(reason: string): void {
 /** The Tynn and GitHub accounts, the keyring card and this machine's registration are genie-host's (Tynn #959, 2g-3b): main holds none. */
 /** Late-bound: main's boot has reached its own client's watches; genie:// links wait for it (they reach genie-host's account). */
 let ownProtocolTunnelled = false;
-/** What Tynn says this machine is (genie#1278 W5) is genie-host's, in its summary (hostSummaryNow, Tynn #954): a drone until said. */
+/** What Tynn says this machine is (genie#1278 W5) is genie-host's, in its summary (hostSummaryNow, Tynn #954): restricted until said. */
 /** A secret's move, said where it can be read afterwards: names and states, never a value. */
 const keychainLog = (line: string): void => { console.error(`[keychain] ${line}`); try { openLifecycleLog(runtimeDir(genieRoot()))(`keychain ${line}`); } catch { /* the console has it */ } };
 /** agents.json is read here for its seals only: no key is asked of a keychain from this process. */
@@ -1600,7 +1600,7 @@ async function boot(): Promise<void> {
             openWorkstation: (id, name) => openRemoteWindow(`relay:${id}`, name ?? null),
         });
     });
-    // ANOTHER MACHINE (P3.4 cut e, audit M-e; Tynn #552): genie-host dials it, refuses a drone, and holds the token and the
+    // ANOTHER MACHINE (P3.4 cut e, audit M-e; Tynn #552): genie-host dials it, refuses what Tynn refuses, and holds the token and the
     // grant; a window's channel is its own protocol session's since 2f-2 (Tynn #941, device-link-protocol.ts). main holds none.
     ipcMain.handle('genie:files-bringback', (_event, workspaceId: unknown) => { if (typeof workspaceId === 'string') filesWindows?.bringBack(workspaceId); });
     ipcMain.handle('genie:files-windows', () => filesWindows?.list() ?? []);
@@ -1690,7 +1690,7 @@ async function boot(): Promise<void> {
     // A share-link guest waiting to be let in (Tynn #731) also gets a desktop notification, once: the window may be hidden
     // in the tray, and the ask lapses in two minutes.
     // SOMEONE CONNECTED TO THIS MACHINE (Tynn #726, consent): a desktop notice for each arrival, whether or not a window
-    // is open (the windows carry the banner while anyone stays). A Pilot over the relay is never asked to pair, so
+    // is open (the windows carry the banner while anyone stays). A client over the relay is never asked to pair, so
     // without this the person at this machine was never told.
     // Both read genie-host's remote.watch on main's own client (Tynn #997, 2g-4a): who is here and who asks, as it changes.
     const guestAsksSeen = new Set<string>();

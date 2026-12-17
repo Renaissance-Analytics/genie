@@ -1,4 +1,4 @@
-import { compareVersions, shownBuild } from './drone-version.js';
+import { compareVersions, shownBuild } from './host-version.js';
 import { parseTrackBuild, type HostUpdateAnswer, type HostUpdateView } from './protocol-version.js';
 
 /**

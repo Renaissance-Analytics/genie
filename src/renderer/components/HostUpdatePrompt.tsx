@@ -1,5 +1,5 @@
 import { Button } from '@particle-academy/react-fancy';
-import { shownBuild } from '../../core/drone-version.js';
+import { shownBuild } from '../../core/host-version.js';
 import { hostUpdateRunning, hostUpdateWords, type HostUpdateStep } from '../../core/host-update-offer.js';
 
 /**

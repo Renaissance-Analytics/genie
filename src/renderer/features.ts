@@ -1,4 +1,4 @@
-import type { WorkstationRole } from '../core/workstation-role.js';
+import type { TynnRole } from '../core/tynn-role.js';
 import type { SystemUpdateOffer } from '../core/pacman.js';
 import type { TailscaleStatus } from '../main/tailscale-cli.js';
 import type { KeyringView } from '../main/linux-keyring.js';
@@ -239,8 +239,8 @@ export type TynnRelayState =
 
 /** Whether this machine is registered with Tynn as a workstation, and with which Tynn; or why not. */
 export type TynnWorkstationState =
-    | { readonly registered: true; readonly host: string; readonly workstationId: string; readonly relay?: TynnRelayState | undefined; readonly role?: WorkstationRole | null | undefined }
-    | { readonly registered: false; readonly reason: string; readonly role?: WorkstationRole | null | undefined };
+    | { readonly registered: true; readonly host: string; readonly workstationId: string; readonly relay?: TynnRelayState | undefined; readonly role?: TynnRole | null | undefined }
+    | { readonly registered: false; readonly reason: string; readonly role?: TynnRole | null | undefined };
 
 /** §6.9 as the Settings surface sees it. `lastSync` is the most recent config sync's four results. */
 export interface IntegrationsSection {

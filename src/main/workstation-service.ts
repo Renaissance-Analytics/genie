@@ -58,7 +58,7 @@ export class WorkstationService implements WorkstationPort {
 
     /*
      * ONE REGISTRATION AT A TIME, AND NO PROOF TWICE (beta.61.1). Tynn takes a re-attach proof once, and a request whose
-     * proof it does not accept is the same machine registering unproven: a drone. The proof signs a time in whole seconds,
+     * proof it does not accept is the same machine registering unproven: restricted. The proof signs a time in whole seconds,
      * so two registrations in one second were one proof. Each waits for the one before, and each proof's second is its own.
      */
     #registering: Promise<unknown> = Promise.resolve();

@@ -1,5 +1,5 @@
 import { deviceExpiryText, isExpiringSoon } from '../../core/device-expiry.js';
-import { droneRefusal } from '../../core/workstation-role.js';
+import { TYNN_ROLE_RESTRICTED } from '../../core/tynn-role.js';
 import { useHostPathPicker } from './HostPathPicker.js';
 import { PluginsPage } from './PluginsPage.js';
 import { MarketplacePane } from './MarketplacePane.js';
@@ -36,7 +36,7 @@ import type { RemoteState } from '../remote-bridge.js';
 import type { KnownHost } from '../remote-session.js';
 import { agoText } from '../../core/remote-window.js';
 import type { HostUpgradeStep } from '../../core/host-upgrade.js';
-import type { RoleChange, TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
+import type { TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
 import type { ConnectProgress } from '../../core/connect-machine.js';
 import { TynnWorkstationRows, useOpenProgress } from './ConnectMenu.js';
 import type { Problem, ServiceForm, SiteFormDefaults } from '../../core/forms.js';
@@ -2601,8 +2601,6 @@ export interface RemoteConnectProps {
     readonly onOpenWorkstation?: ((workstation: TynnWorkstationRow) => void | Promise<unknown>) | undefined;
     /** Paste a share link instead (genie#1278 C1): opens the Command Window's share-link box. */
     readonly onOpenLink?: (() => void) | undefined;
-    /** A pilot only (genie#1278 W6): change a workstation's role with an authenticator code. */
-    readonly onSetRole?: ((workstation: TynnWorkstationRow, role: 'pilot' | 'drone', code: string) => Promise<RoleChange>) | undefined;
     /** Read Tynn's list again, and where that read stands (M0 finding 1; the title bar's menu and ⌘K use them). */
     readonly onRefresh?: (() => void) | undefined;
     readonly refresh?: ConnectProgress | undefined;
@@ -2626,7 +2624,7 @@ function upgradeWords(step: HostUpgradeStep, host: string): string {
  * "DRIVE ANOTHER MACHINE" — a host, a PIN (or a remembered token), a label for this screen. While
  * connected: who you are driving and Disconnect. A refusal from the host is shown where it was caused.
  */
-export function ConnectRemote({ state, remembered, onConnect, onDisconnect, known = [], onOpenHost, onForgetHost, onReconnect, now = Date.now(), onUpgradeHost, upgrade = null, tynnWorkstations = null, onOpenWorkstation, onSetRole }: RemoteConnectProps) {
+export function ConnectRemote({ state, remembered, onConnect, onDisconnect, known = [], onOpenHost, onForgetHost, onReconnect, now = Date.now(), onUpgradeHost, upgrade = null, tynnWorkstations = null, onOpenWorkstation }: RemoteConnectProps) {
     const [opening, openWorkstation] = useOpenProgress(onOpenWorkstation);
     const button = 'rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]';
     // An upgrade in flight is said in place of its button — connected or not: the link DROPS while the host restarts.
@@ -2667,7 +2665,7 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
     const tynnList = tynnWorkstations === null ? null : (
         <div className="flex flex-col gap-1">
             <span className="text-xs font-medium text-[var(--fg-3)]">Your Tynn workstations</span>
-            <TynnWorkstationRows list={tynnWorkstations} onOpenWorkstation={openWorkstation} opening={opening} onSetRole={onSetRole} />
+            <TynnWorkstationRows list={tynnWorkstations} onOpenWorkstation={openWorkstation} opening={opening} />
         </div>
     );
     // Host and PIN over the tailnet is the OTHER way: folded under the Tynn list. Open when it is the only way (Tynn was
@@ -3107,9 +3105,9 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
     // The QR carries the PAGE a phone opens (§6.8), with the PIN in its hash — a socket URL is nothing a phone can scan into.
     const pairUrl = mobilePageUrl(remote?.url ?? null) ?? remote?.url ?? '';
     // What Tynn says this machine is (main reads it from Tynn; genie#1278 W5). It gates no connecting out (Tynn #423);
-    // a drone still does not list its tailnet's devices here.
+    // a machine in Tynn's restricted role still does not list its tailnet's devices here (unchanged by Tynn #893).
     const role = remote?.tynnWorkstation?.role ?? null;
-    const browse = role !== 'drone';
+    const browse = role !== TYNN_ROLE_RESTRICTED;
     return (
         <section data-remote className="flex flex-col gap-3 border-t border-[var(--border-1)] px-5 py-3">
             <h2 className="text-sm font-semibold">Remote access</h2>
@@ -3143,8 +3141,6 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
                     {remote.tynnWorkstation ? (
                         <div data-tynn-workstation={remote.tynnWorkstation.registered ? 'registered' : 'unregistered'} className="flex flex-wrap items-center gap-3 text-sm">
                             <span className="font-medium">Tynn</span>
-                            {role ? <span data-workstation-role={role} className="rounded-full border border-[var(--border-1)] px-2 py-0.5 text-xs">{role === 'pilot' ? 'Pilot' : 'Drone'}</span> : null}
-                            {role === 'drone' ? <span className="basis-full text-xs text-[var(--fg-3)]">{droneRefusal(role)}</span> : null}
                             {remote.tynnWorkstation.registered ? (
                                 <>
                                     <span>This machine is registered with <span className="font-mono">{remote.tynnWorkstation.host.replace(/^https?:\/\//, '')}</span> as workstation <span className="font-mono text-xs">{remote.tynnWorkstation.workstationId}</span></span>

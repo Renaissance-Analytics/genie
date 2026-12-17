@@ -38,7 +38,7 @@ describe('connectableWorkstations — what this person may reach through Tynn', 
         expect(result).toEqual({
             ok: true,
             workstations: [
-                { id: 'ws_cloud', name: 'cloud box', active: true, connectable: true, local: false, source: 'owner', mine: true, role: null, online: null },
+                { id: 'ws_cloud', name: 'cloud box', active: true, connectable: true, local: false, source: 'owner', mine: true, online: null },
             ],
         });
     });

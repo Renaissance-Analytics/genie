@@ -8,7 +8,7 @@ import { REMOTE_QUESTION_PREFIX } from '../core/remote-question-id.js';
  * 2026-11-16: connected to a client's machine, no ForceTheQuestion question reached his window).
  *
  * The question window is native, in each machine's own main process (question-window.ts), and read only this machine's
- * Deck. A drone's agent asked; the window opened on the drone's screen, and the Pilot's never knew. A window driving
+ * Deck. A host's agent asked; the window opened on the host's screen, and the client's never knew. A window driving
  * another machine already HAS that machine's Deck (its snapshot, over the remote link); it reports the live questions
  * here, by its webContents id. They join the one window and its queue under ids of their own (two machines can hold the
  * same id), with the machine named beside the workspace. An answer or a Dismiss goes back to THAT window, which sends it
