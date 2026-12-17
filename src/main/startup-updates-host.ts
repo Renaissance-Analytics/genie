@@ -73,7 +73,7 @@ export async function applyStartupUpdates(input: StartupUpdatesHostInput): Promi
             check: input.check,
             log: input.log,
             latest: (pkg) => npmLatest(input.fetchJson, pkg),
-            update: (provider, progress) => input.toolchain.update(PROVIDER_TOOL[provider]!, undefined, progress),
+            update: (provider, progress, version) => input.toolchain.update(PROVIDER_TOOL[provider]!, version, progress),
             ...(applyDue ? { php: applyDue } : {}),
         })),
         progress: (state) => { try { writeStartupProgress(input.runtime, state); } catch (error) { input.log(`startup updates: progress not written: ${error instanceof Error ? error.message : String(error)}`); } },

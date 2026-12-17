@@ -1,4 +1,5 @@
 import type { ActivityFeed } from '../core/activity-feed.js';
+import { fillDeferredVisuals, type VisualPartAnswer, type VisualPostOnWire } from '../core/question-visual-parts.js';
 import { localTerminalClient } from './local-terminal-client.js';
 import type { Headroom } from '../core/headroom.js';
 import type { CrashReportAnswer } from './components/SafeModeBanner.js';
@@ -538,7 +539,12 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         questions: {
             files: async (id, paths) => { const r = await call('questions.files', id, paths); return r.ok && Array.isArray(r.value) ? r.value.filter((p): p is string => typeof p === 'string') : null; },
             file: (id, path) => answer<{ ok: true; path: string; text: string } | { ok: true; path: string; media: QuestionMedia } | { ok: false; reason: string }>('questions.file', id, path),
-            visuals: (id) => answer<{ ok: true; posts: DisplayPost[] } | { ok: false; reason: string }>('questions.visuals', id),
+            // Another machine's answer leaves out what would not fit its frame; read in slices and joined (Tynn #796).
+            visuals: async (id) => {
+                const r = await answer<{ ok: true; posts: VisualPostOnWire[] } | { ok: false; reason: string }>('questions.visuals', id);
+                if (!r.ok) return r;
+                return fillDeferredVisuals(r.posts, (postId, field, offset) => answer<VisualPartAnswer>('questions.visualPart', id, postId, field, offset));
+            },
         },
         // The answer comes back to the caller (an undelivered draft is kept, §4.4) AND a host refusal (the lock, a
         // scope) still lands in `lastRefusal` as it did when this was fire-and-forget.
@@ -922,6 +928,15 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
             },
         });
+        // A QUESTION'S VISUALS (Tynn #1071): screenshots together are over the door's frame, so one blob when large (RemoteHost).
+        if (bridge.questions) {
+            Object.assign(bridge.questions, {
+                visuals: async (id: string): Promise<{ ok: true; posts: DisplayPost[] } | { ok: false; reason: string }> => {
+                    try { return await decodeJson<{ ok: true; posts: DisplayPost[] } | { ok: false; reason: string }>(() => read('questions.visuals', id)); }
+                    catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
+                },
+            });
+        }
         terminalClient = localTerminalClient({ read: blobRead, release: ref => blobRead('content.release', ref), blobs: blobs!, on, limit });
         bridge.terminals = terminalClient.terminals;
         bridge.artboard = localArtboardClient({ read: blobRead, release: ref => blobRead('content.release', ref), blobs: blobs!, uploads: uploads!, pages: pages!, limit });
