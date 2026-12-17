@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { CARRY_OVER_BYTES, CARRY_OVER_ROWS } from '../core/carry-over.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { sessionHostPort, type AgentOpsHostEngine } from './agent-ops-host-port.js';
-import { deleteAgent, diagnose, listModels, previewDelete, restartAgent, setAccessAgents, setAccessScope, setAppWakeCap, setAutoApprove, setBudget, setDrivePages, setIssueWatch, setMcpServer, setManageTabs, setMode, setModel, setPermissions, switchDriver, type AgentOpsPorts } from './agent-ops-host.js';
+import { deleteAgent, diagnose, listModels, previewDelete, restartAgent, setAccessAgents, setAccessScope, setAppWakeCap, setAutoApprove, setBudget, setDrivePages, setIssueWatch, setMcpServer, setManageTabs, setSkill, setMode, setModel, setPermissions, switchDriver, type AgentOpsPorts } from './agent-ops-host.js';
 import type { AgentEngine } from './agent-engine.js';
 import type { Finished } from './attention-store.js';
 import type { HostApiDeps } from './host-api.js';
@@ -13,7 +13,7 @@ import type { Registry } from './registry.js';
  * AGENT OPERATIONS, ONE WIRING FOR EVERY PROCESS THAT ANSWERS THEM (Tynn #553, host split P5d.5a).
  *
  * The window and genie-host answer the same `agents.*` calls with the same operations (agent-ops-host.ts). What differs is
- * where the registry, the session host and the model list come from, so those are the only things each one passes. A Pilot
+ * where the registry, the session host and the model list come from, so those are the only things each one passes. A client
  * with every window closed gets exactly what a window gives it, because there is no second copy to drift.
  */
 
@@ -55,6 +55,7 @@ export function agentOpsPorts(wiring: AgentOpsWiring): AgentOpsPorts {
             setManageTabs: (id, on) => registry().setManageTabs(id, on),
             setDrivePages: (id, on) => registry().setDrivePages(id, on),
             setMcpOff: (id, off, on) => registry().setMcpOff(id, off, on),
+            setSkillsOff: (id, off) => registry().setSkillsOff(id, off),
             workspaceMcpOff: (workspaceId) => wiring.registry()?.workspaceMcpOff(workspaceId) ?? [],
             setIssueWatch: (id, setting) => registry().setIssueWatch(id, setting),
             setPermissions: (id, permissions) => registry().setPermissions(id, permissions),
@@ -107,6 +108,7 @@ export function agentOpsApi(ops: AgentOpsPorts, touch: () => void, engine: () =>
         setManageTabs: (id, on) => setManageTabs(ops, id, on).finally(touch),
         setDrivePages: (id, on) => setDrivePages(ops, id, on).finally(touch),
         setMcpServer: (id, name, on) => setMcpServer(ops, id, name, on).finally(touch),
+        setSkill: (id, name, on) => setSkill(ops, id, name, on).finally(touch),
         setIssueWatch: (id, setting) => setIssueWatch(ops, id, setting).finally(touch),
         setPermissions: (id, permissions) => setPermissions(ops, id, permissions).finally(touch),
         setModel: (id, model) => setModel(ops, id, model).finally(touch),

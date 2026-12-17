@@ -1,3 +1,4 @@
+import type { SecurityAbout } from '../core/security-notices.js';
 import { contextBridge, ipcRenderer } from 'electron';
 import { LOCAL_FRAME_CHANNELS, type LocalFramePort } from '../core/local-frame.js';
 import { FEATURE_CHANNELS, type PreloadBridge } from '../renderer/bridge.js';
@@ -36,7 +37,7 @@ const bridge: PreloadBridge = {
         return () => ipcRenderer.removeListener('genie:workspace-pulse', listener);
     },
     onAction: (onAction) => {
-        const listener = (_event: unknown, action: { agentId: string | null; kind: string; to?: string; id?: string; ids?: readonly string[]; workspaceId?: string; terminalId?: string; agentName?: string; sound?: string; title?: string; body?: string; outcome?: unknown }): void => onAction(action);
+        const listener = (_event: unknown, action: { agentId: string | null; kind: string; to?: string; id?: string; ids?: readonly string[]; workspaceId?: string; terminalId?: string; agentName?: string; sound?: string; title?: string; body?: string; outcome?: unknown; alerts?: readonly SecurityAbout[] }): void => onAction(action);
         ipcRenderer.on('genie:action', listener);
         return () => ipcRenderer.removeListener('genie:action', listener);
     },

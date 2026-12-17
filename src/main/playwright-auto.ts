@@ -108,6 +108,7 @@ export class PlaywrightInstaller {
         return [...this.#failures.values()].map((f) => ({
             id: `${PLAYWRIGHT_NOTICE_DECK_PREFIX}${f.version}`,
             source: 'genie',
+            notice: 'action',
             agentId: null,
             agentName: null,
             workspaceId: null,

@@ -10,7 +10,7 @@
 
 import type { ProviderHealth } from './provider-health.js';
 import { providerName } from './provider-health.js';
-import { HOST_TOOLS, vendorInstaller, type Platform } from './toolchain.js';
+import { HOST_TOOLS, PLAIN_VERSION, vendorInstaller, type Platform } from './toolchain.js';
 
 export interface RepairStep {
     /** What the person reads while it runs. */
@@ -31,10 +31,10 @@ const NPM_TIMEOUT_MS = 3 * 60_000;
 const isNpmCopy = (program: string, pkg: string): boolean => program.replace(/[\x5c]/g, '/').includes(`/node_modules/${pkg}/`);
 
 /** The vendor's installer as a step, plus the removal of an npm copy AFTER it (Anthropic's documented fix). */
-function installerSteps(provider: string, platform: Platform, program: string): RepairStep[] | { readonly refused: string } {
+function installerSteps(provider: string, platform: Platform, program: string, version?: string): RepairStep[] | { readonly refused: string } {
     const name = providerName(provider);
     const tool = PROVIDER_TOOL[provider]!;
-    const installer = vendorInstaller(tool, platform);
+    const installer = vendorInstaller(tool, platform, version);
     if (installer === null) return { refused: `Genie has no installer for ${name}` };
     if ('refused' in installer) return installer;
     const steps: RepairStep[] = [{ label: `Running ${name}’s installer`, binary: installer.argv[0]!, args: installer.argv.slice(1), timeoutMs: INSTALLER_TIMEOUT_MS }];
@@ -59,15 +59,21 @@ export function planCliRepair(input: { provider: string; platform: Platform; hea
  * resolves it), never from a bare name looked up by cmd.exe, which found the npm `claude.cmd` wherever it sat on PATH and
  * updated a copy no agent ran. A native Claude Code updates itself, run by its own path. An npm copy is replaced by the native
  * install and its package removed (npm 12 skips the postinstall, so its own update cannot work). Codex: its installer again.
+ *
+ * `version` (Tynn #795): the version to install, the one read and announced (a start's update). A native Claude Code runs
+ * `install <version>`, its installer is handed it; with none, `update` (the newest at that moment, the row's Update). It
+ * reaches a command line, so anything but a plain version is refused before a step is planned.
  */
-export function planCliUpdate(input: { provider: string; platform: Platform; health: ProviderHealth }): RepairStep[] | { readonly refused: string } {
+export function planCliUpdate(input: { provider: string; platform: Platform; health: ProviderHealth; version?: string | null }): RepairStep[] | { readonly refused: string } {
     const name = providerName(input.provider);
     const tool = PROVIDER_TOOL[input.provider];
     if (!tool) return { refused: `Genie does not know how to update ${input.provider}` };
+    const version = input.version ?? undefined;
+    if (version !== undefined && !PLAIN_VERSION.test(version)) return { refused: `${JSON.stringify(version)} is not a version Genie will install` };
     if (!input.health.installed) return { refused: `${name} does not run, so Repair it first: an update cannot start it` };
     const program = input.health.program ?? '';
     const pkg = HOST_TOOLS.find((t) => t.name === tool)?.npmPackage;
     const native = input.provider === 'claude' && program !== '' && !(pkg && isNpmCopy(program, pkg)) && (input.platform !== 'win32' || /[.]exe$/i.test(program));
-    if (native) return [{ label: `Updating ${name}`, binary: program, args: ['update'], timeoutMs: INSTALLER_TIMEOUT_MS }];
-    return installerSteps(input.provider, input.platform, program);
+    if (native) return [{ label: `Updating ${name}`, binary: program, args: version !== undefined ? ['install', version] : ['update'], timeoutMs: INSTALLER_TIMEOUT_MS }];
+    return installerSteps(input.provider, input.platform, program, version);
 }

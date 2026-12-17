@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import { providerStarts } from '../scripts/launcher-row-lib.mjs';
+
+/*
+ * WHICH NEW stub-codex PROCESSES ARE AGENTS' PROVIDERS (beta.68 gate 1217-093159-cf9bd4, linux/host-update-rollback 15c).
+ * The row counts the stub-codex processes it saw start while a host update ran, and wants one per agent. The gate saw four
+ * for three agents: the fourth was pid 31776, a DIRECT child of the new host 31720, seen once, 1 s before the first restore.
+ * That is the host's read of who is signed in to Codex (src/main/account-identity.ts, `accountIdentity.refreshAll()` at
+ * every host start): the configured Codex — the stub — run as `app-server --listen stdio://`, answering `account/read`
+ * and exiting. An agent's provider is never a host's direct child: prism-acp starts it under its supervisor.
+ *
+ * So a read is told apart by BOTH its parent (a host of the run) and its arguments (the App Server's), and nothing else is:
+ * an agent started twice is a supervised App Server, and counts.
+ */
+const HOST = 31720;
+const APP_SERVER = '/usr/bin/node /work/scripts/stub-codex.mjs app-server --listen stdio://';
+const seen = (pid: number, ppid: number, cmd: string) => ({ pid, ppid, key: `${pid}@${pid * 10}`, cmd });
+
+describe('providerStarts: agents\' providers, and the host\'s identity reads apart', () => {
+    it('the gate\'s four: the host\'s direct App Server child is an identity read; the three supervised ones are the agents\'', () => {
+        const read = seen(31776, HOST, APP_SERVER);
+        const agents = [seen(32150, 32131, APP_SERVER), seen(32377, 32365, APP_SERVER), seen(32475, 32463, APP_SERVER)];
+        const split = providerStarts([read, ...agents], new Set([29692, HOST]));
+        expect(split.providers.map((p) => p.pid)).toEqual([32150, 32377, 32475]);
+        expect(split.identityReads.map((p) => p.pid)).toEqual([31776]);
+    });
+
+    it('an agent started TWICE still counts twice: a second supervised App Server is never taken for a read', () => {
+        const twice = [seen(32150, 32131, APP_SERVER), seen(32160, 32155, APP_SERVER)];
+        expect(providerStarts(twice, new Set([HOST])).providers).toHaveLength(2);
+    });
+
+    it('a host\'s direct child that is not the App Server counts; so does an App Server under no host of the run', () => {
+        const other = seen(40001, HOST, '/usr/bin/node /work/scripts/stub-codex.mjs');
+        const stray = seen(40002, 1, APP_SERVER);
+        const split = providerStarts([other, stray], new Set([HOST]));
+        expect(split.providers.map((p) => p.pid)).toEqual([40001, 40002]);
+        expect(split.identityReads).toEqual([]);
+    });
+
+    it('a process seen without its command line is never excused', () => {
+        const blind = { pid: 40003, ppid: HOST, key: '40003@1' };
+        expect(providerStarts([blind], new Set([HOST])).providers).toHaveLength(1);
+    });
+
+    it('Windows\' command line, quoted, is read the same way', () => {
+        const read = seen(5120, HOST, '"C:\\genie\\genie-host.exe" "D:\\work\\scripts\\stub-codex.mjs" app-server --listen stdio://');
+        expect(providerStarts([read], new Set([HOST])).identityReads).toHaveLength(1);
+    });
+});

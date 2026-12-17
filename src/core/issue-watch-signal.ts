@@ -1,3 +1,4 @@
+import { isAlertUrl, SECURITY_DECK_PREFIX, securityAbout, type SecurityAbout, type SecurityAlert } from './security-notices.js';
 /**
  * THE SOUND OF AN ISSUEWATCH BATCH, AS GENIE-HOST SAYS IT TO ITS WINDOWS (Tynn #934 task #1474). genie-host hears Tynn and
  * holds IssueWatch; a batch plays one sound per kind (core/issue-watch.ts `issueWatchSoundKinds`) in the windows open NOW.
@@ -11,10 +12,12 @@ export type IssueWatchSoundKind = (typeof ISSUE_WATCH_SOUNDS)[number];
 export interface IssueWatchSoundSignal {
     readonly kind: 'issuewatch';
     readonly sound: IssueWatchSoundKind;
+    /** The security alerts a `ghsecurity` sound is for (Tynn #1118): what its chip shows and opens. Absent = none said. */
+    readonly alerts?: readonly SecurityAbout[];
 }
 
-export function issueWatchSoundSignal(sound: IssueWatchSoundKind): IssueWatchSoundSignal {
-    return { kind: 'issuewatch', sound };
+export function issueWatchSoundSignal(sound: IssueWatchSoundKind, alerts: readonly SecurityAlert[] = []): IssueWatchSoundSignal {
+    return sound === 'ghsecurity' && alerts.length > 0 ? { kind: 'issuewatch', sound, alerts: alerts.map(securityAbout) } : { kind: 'issuewatch', sound };
 }
 
 /** The sound a tool signal names; anything that does not read is no sound. */
@@ -23,4 +26,26 @@ export function readIssueWatchSound(raw: unknown): IssueWatchSoundKind | null {
     const signal = raw as { kind?: unknown; sound?: unknown };
     if (signal.kind !== 'issuewatch' || typeof signal.sound !== 'string') return null;
     return ISSUE_WATCH_SOUNDS.find((s) => s === signal.sound) ?? null;
+}
+
+const text = (v: unknown, max: number): string | null => (typeof v === 'string' && v.length > 0 ? v.slice(0, max) : null);
+
+/** One alert as a window was handed it: every field read strictly, and a link that is not GitHub's https page drops it. */
+function readAbout(raw: unknown): SecurityAbout | null {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const r = raw as Record<string, unknown>;
+    const ref = text(r.ref, 200);
+    const title = text(r.title, 500);
+    const deckId = text(r.deckId, 300);
+    if (ref === null || title === null || deckId === null || !deckId.startsWith(SECURITY_DECK_PREFIX) || !isAlertUrl(r.url)) return null;
+    return { ref, title, repo: text(r.repo, 200), severity: text(r.severity, 40), url: r.url, deckId };
+}
+
+/** THE SOUND AND THE ALERTS IT IS FOR (Tynn #1118), read strictly: no sound, no signal; an alert that does not read is dropped. */
+export function readIssueWatchSignal(raw: unknown): { sound: IssueWatchSoundKind; alerts: SecurityAbout[] } | null {
+    const sound = readIssueWatchSound(raw);
+    if (sound === null) return null;
+    const list = (raw as { alerts?: unknown }).alerts;
+    const alerts = sound === 'ghsecurity' && Array.isArray(list) ? list.slice(0, 20).map(readAbout).filter((a): a is SecurityAbout => a !== null) : [];
+    return { sound, alerts };
 }

@@ -32,6 +32,13 @@ const windowsCeiling = (row: string): number | null => {
     return m ? Number(m[1]) : null;
 };
 /** The rows whose leftovers linux.sh reaps before they start. */
+/**
+ * A row that needs something fetched first says so, exactly: dashboard-notices' Reach ACTION toast needs Genie's front door,
+ * so both of its rows fetch the pinned Caddy before the script (beta.68 gate, after Tynn #1068). Every other row has none.
+ */
+const PREP: Readonly<Record<string, { linux: string; windows: string }>> = {
+    'dashboard-notices': { linux: 'npx tsx scripts/fetch-caddy.ts && ', windows: "Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; " },
+};
 const reaped = (): string[] => (/case " ([a-z0-9 -]+) " in\n\s*\*" \$name "\*\) reap_leftovers/.exec(linux)?.[1] ?? '').split(' ');
 
 describe.each([
@@ -43,7 +50,7 @@ describe.each([
 ])('%s is a row of both CI scripts', (_title, row) => {
     it('Linux: in ROWS, with a row function that builds, needs the display, and runs its script under a timeout', () => {
         expect(linuxRows()).toContain(row);
-        expect(linux).toMatch(new RegExp(`^row_${esc(row)}\\(\\) \\{ need_build && need_display && on_display timeout \\d+ node scripts/${esc(row)}-cdp\\.mjs; \\}$`, 'm'));
+        expect(linux).toMatch(new RegExp(`^row_${esc(row)}\\(\\) \\{ need_build && need_display && ${esc(PREP[row]?.linux ?? '')}on_display timeout \\d+ node scripts/${esc(row)}-cdp\\.mjs; \\}$`, 'm'));
     });
 
     it('Linux: it has a ceiling above its own timeout, and its leftovers are reaped before it starts', () => {
@@ -55,7 +62,7 @@ describe.each([
 
     it('Windows: in $Rows, with a Row function that builds, needs a test machine, and runs its script', () => {
         expect(windowsRows()).toContain(row);
-        expect(windows).toMatch(new RegExp(`^function Row-${esc(row)} \\{ Need-Build; Need-TestMachine; Run '${esc(row)}-cdp' \\{ node scripts/${esc(row)}-cdp\\.mjs \\} \\}$`, 'm'));
+        expect(windows).toMatch(new RegExp(`^function Row-${esc(row)} \\{ Need-Build; Need-TestMachine; ${esc(PREP[row]?.windows ?? '')}Run '${esc(row)}-cdp' \\{ node scripts/${esc(row)}-cdp\\.mjs \\} \\}$`, 'm'));
     });
 
     it('Windows: it has a ceiling', () => {

@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Baton, PairingPins } from '../src/core/remote.js';
 import { capabilityOf, inMemoryPair, REMOTE_METHODS, type PreAuth, type RemoteMethod, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
 import type { LocalFramePort } from '../src/core/local-frame.js';
-import { droneRefusal } from '../src/core/workstation-role.js';
 import { buildHostApi } from '../src/main/host-api.js';
 import { RemoteHost } from '../src/main/remote-host.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
@@ -17,11 +16,11 @@ import { allowEveryPairing } from './support/allow-every-pairing.js';
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 const localProof: PreAuth = { kind: 'local', label: 'local', isOwner: true, workspaceId: null, readonly: false };
-const methods = ['appInbox.state', 'appInbox.createKey', 'appInbox.revokeKey', 'appInbox.source', 'deviceLink.hosts', 'deviceLink.forget', 'deviceLink.adopt', 'tynnNetwork.workstations', 'tynnNetwork.setRole', 'tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke'] as const;
+const methods = ['appInbox.state', 'appInbox.createKey', 'appInbox.revokeKey', 'appInbox.source', 'deviceLink.hosts', 'deviceLink.forget', 'deviceLink.adopt', 'tynnNetwork.workstations', 'tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke'] as const;
 const state = { url: null, enabled: false, sources: [], revoked: [], scriptKeys: [{ id: 'key_fixture', name: 'test', createdAt: '2026-01-01T00:00:00Z', lastUsedAt: null }] };
 const share = { id: 'share_fixture', url: 'https://example.test/connect/synthetic', whole: true, workspaceIds: [], capability: 'readonly', claimed: false, expiresAt: null };
 const listedShare = { ...share, url: null };
-type Owner = { appInbox: NonNullable<GenieBridge['appInbox']>; deviceLink: Pick<NonNullable<GenieBridge['deviceLink']>, 'hosts' | 'forget' | 'adopt'>; tynnNetwork: Pick<NonNullable<GenieBridge['tynnNetwork']>, 'workstations' | 'setRole' | 'shares'> };
+type Owner = { appInbox: NonNullable<GenieBridge['appInbox']>; deviceLink: Pick<NonNullable<GenieBridge['deviceLink']>, 'hosts' | 'forget' | 'adopt'>; tynnNetwork: Pick<NonNullable<GenieBridge['tynnNetwork']>, 'workstations' | 'shares'> };
 const rows: Array<{ method: typeof methods[number]; args: unknown[]; call: (b: Owner) => Promise<unknown>; value: unknown; port: string; portArgs: unknown[] }> = [
     { method: 'appInbox.state', args: ['work'], call: b => b.appInbox.state('work'), value: { ok: true, state }, port: 'state', portArgs: ['work'] },
     { method: 'appInbox.createKey', args: ['work', ' test '], call: b => b.appInbox.createKey('work', ' test '), value: { ok: true, id: 'key_fixture', name: 'test', token: 'synthetic-key-never-a-real-secret', state }, port: 'createKey', portArgs: ['work', ' test '] },
@@ -31,7 +30,6 @@ const rows: Array<{ method: typeof methods[number]; args: unknown[]; call: (b: O
     { method: 'deviceLink.forget', args: ['wss://example.test/genie'], call: b => b.deviceLink.forget('wss://example.test/genie'), value: false, port: 'forget', portArgs: ['wss://example.test/genie'] },
     { method: 'deviceLink.adopt', args: ['wss://example.test/genie', 'synthetic-device-token'], call: b => b.deviceLink.adopt!('wss://example.test/genie', 'synthetic-device-token'), value: true, port: 'adopt', portArgs: ['wss://example.test/genie', 'synthetic-device-token'] },
     { method: 'tynnNetwork.workstations', args: [], call: b => b.tynnNetwork.workstations(), value: { ok: true, workstations: [{ id: 'ws_fixture', source: null, online: null }] }, port: 'workstations', portArgs: [] },
-    { method: 'tynnNetwork.setRole', args: ['ws_fixture', 'drone', 'synthetic-code'], call: b => b.tynnNetwork.setRole!('ws_fixture', 'drone', 'synthetic-code'), value: { ok: true, role: 'drone' }, port: 'setRole', portArgs: ['ws_fixture', 'drone', 'synthetic-code'] },
     { method: 'tynnNetwork.shares.list', args: [null], call: b => b.tynnNetwork.shares!.list(null), value: { ok: true, links: [listedShare] }, port: 'list', portArgs: [null] },
     { method: 'tynnNetwork.shares.mint', args: [{ workspaceId: null, capability: 'readonly', expiresInDays: 3 }], call: b => b.tynnNetwork.shares!.mint({ workspaceId: null, capability: 'readonly', expiresInDays: 3 }), value: { ok: true, link: share }, port: 'mint', portArgs: [{ workspaceId: null, capability: 'readonly', expiresInDays: 3 }] },
     { method: 'tynnNetwork.shares.revoke', args: ['share_fixture'], call: b => b.tynnNetwork.shares!.revoke('share_fixture'), value: { ok: true }, port: 'revoke', portArgs: ['share_fixture'] },
@@ -49,7 +47,6 @@ function setup() {
         hosts: vi.fn(async () => ['wss://example.test/genie']), forget: vi.fn(async (_url: string) => false), adopt: vi.fn(async (_url: string, _token: string) => true),
         hasAccount: vi.fn(() => true), signedIn: vi.fn(() => true), role: vi.fn((): 'pilot' | 'drone' | null => 'pilot'),
         workstations: vi.fn(async () => ({ ok: true, workstations: [{ id: 'ws_fixture', source: null, online: null }] })),
-        setRole: vi.fn(async (_id: string, _role: string, _code: string) => ({ ok: true, role: 'drone' })), rereadRole: vi.fn(() => {}),
         list: vi.fn(async (_workspace: unknown) => ({ ok: true, links: [listedShare] })), mint: vi.fn(async (_input: unknown) => ({ ok: true, link: share })), revoke: vi.fn(async (_id: string) => ({ ok: true })),
     };
     const deps = protocolContractDeps(dir);
@@ -123,7 +120,7 @@ describe('family5 owner methods and real recorded bridge calls', () => {
     it.each(rows)('pageBridge $method replaces its old native forward on the cached connection', async row => {
         const f = setup(), old = vi.fn(async () => { throw new Error('old native path'); }), open = vi.fn(), send = vi.fn(), close = vi.fn(), onMessage = vi.fn(), onClosed = vi.fn(), onOpenStep = vi.fn(), openLink = vi.fn();
         vi.stubGlobal('window', { genieLocalProtocol: f.port() });
-        const preload = { appInbox: { state: old, createKey: old, revokeKey: old, source: old }, deviceLink: { open, hosts: old, forget: old, adopt: old }, tynnNetwork: { open, send, close, onMessage, onClosed, onOpenStep, openLink, workstations: old, setRole: old, shares: { list: old, mint: old, revoke: old } }, subscribeAgentWire: () => () => {}, workspaces: {} } as unknown as PreloadBridge;
+        const preload = { appInbox: { state: old, createKey: old, revokeKey: old, source: old }, deviceLink: { open, hosts: old, forget: old, adopt: old }, tynnNetwork: { open, send, close, onMessage, onClosed, onOpenStep, openLink, workstations: old, shares: { list: old, mint: old, revoke: old } }, subscribeAgentWire: () => () => {}, workspaces: {} } as unknown as PreloadBridge;
         const b = pageBridge(preload); expect(pageBridge(preload)).toBe(b);
         expect(await row.call(b as Owner)).toEqual(row.value); expect(f.calls).toEqual([{ method: row.method, args: row.args }]); expect(old).not.toHaveBeenCalled();
         // Since 2f-2 (Tynn #941) a channel to another machine is this window's session's, never the preload's: only the
@@ -134,7 +131,7 @@ describe('family5 owner methods and real recorded bridge calls', () => {
     });
     it.each(rows)('pageBridge $method rejects a missing local door instead of using preload', async row => {
         vi.stubGlobal('window', {}); const old = vi.fn();
-        const b = pageBridge({ appInbox: { state: old, createKey: old, revokeKey: old, source: old }, deviceLink: { hosts: old, forget: old, adopt: old }, tynnNetwork: { workstations: old, setRole: old, shares: { list: old, mint: old, revoke: old } }, subscribeAgentWire: () => () => {}, workspaces: {} } as unknown as PreloadBridge);
+        const b = pageBridge({ appInbox: { state: old, createKey: old, revokeKey: old, source: old }, deviceLink: { hosts: old, forget: old, adopt: old }, tynnNetwork: { workstations: old, shares: { list: old, mint: old, revoke: old } }, subscribeAgentWire: () => () => {}, workspaces: {} } as unknown as PreloadBridge);
         await expect(row.call(b as Owner)).rejects.toThrow('no local protocol connection'); expect(old).not.toHaveBeenCalled();
     });
     it('a stable owner facade survives a dropped page connection: the call waits for the link', async () => {
@@ -154,7 +151,6 @@ describe('native guards, null and refusal remain visible', () => {
         { method: 'appInbox.source', call: b => b.appInbox.source('work', 'rotate', 'site', cycle as never), value: { ok: false, reason: 'rotate, revoke or allow a site or a process' } },
         { method: 'deviceLink.forget', call: b => b.deviceLink.forget(cycle as never), value: false },
         { method: 'deviceLink.adopt', call: b => b.deviceLink.adopt('host', 9n as never), value: false },
-        { method: 'tynnNetwork.setRole', call: b => b.tynnNetwork.setRole!('ws', 9n as never, 'code'), value: { ok: false, reason: 'not a role change' } },
         { method: 'tynnNetwork.shares.list', call: b => b.tynnNetwork.shares!.list(cycle as never), value: { ok: true, links: [listedShare] } },
         { method: 'tynnNetwork.shares.mint', call: b => b.tynnNetwork.shares!.mint(9n as never), value: { ok: true, link: share } },
         { method: 'tynnNetwork.shares.revoke', call: b => b.tynnNetwork.shares!.revoke(9n as never), value: { ok: false, reason: 'not a link' } },
@@ -166,15 +162,9 @@ describe('native guards, null and refusal remain visible', () => {
             if (target === 'client') owner = (await f.client() as unknown as { localOwner: Owner }).localOwner;
             else { vi.stubGlobal('window', { genieLocalProtocol: f.port() }); owner = pageBridge({ subscribeAgentWire: () => () => {}, workspaces: {} } as unknown as PreloadBridge) as Owner; }
             expect(await row.call(owner)).toEqual(row.value);
-            expect(f.ports.createKey).not.toHaveBeenCalled(); expect(f.ports.revokeKey).not.toHaveBeenCalled(); expect(f.ports.rotate).not.toHaveBeenCalled(); expect(f.ports.forget).not.toHaveBeenCalled(); expect(f.ports.adopt).not.toHaveBeenCalled(); expect(f.ports.setRole).not.toHaveBeenCalled(); expect(f.ports.revoke).not.toHaveBeenCalled();
+            expect(f.ports.createKey).not.toHaveBeenCalled(); expect(f.ports.revokeKey).not.toHaveBeenCalled(); expect(f.ports.rotate).not.toHaveBeenCalled(); expect(f.ports.forget).not.toHaveBeenCalled(); expect(f.ports.adopt).not.toHaveBeenCalled(); expect(f.ports.revoke).not.toHaveBeenCalled();
             if (row.method.includes('mint')) expect(f.ports.mint).toHaveBeenCalledExactlyOnceWith({ workspaceId: null, capability: row.method.startsWith('mint') ? 'readonly' : 'control', expiresInDays: row.method.startsWith('mint') ? 3 : 7 });
             if (row.method === 'tynnNetwork.shares.list') expect(f.ports.list).toHaveBeenCalledExactlyOnceWith(null);
-        });
-        it(`${target} keeps the native drone refusal ahead of invalid non-JSON role arguments`, async () => {
-            const f = setup(); f.ports.role.mockReturnValue('drone'); let owner: Owner;
-            if (target === 'client') owner = (await f.client() as unknown as { localOwner: Owner }).localOwner;
-            else { vi.stubGlobal('window', { genieLocalProtocol: f.port() }); owner = pageBridge({ subscribeAgentWire: () => () => {}, workspaces: {} } as unknown as PreloadBridge) as Owner; }
-            expect(await owner.tynnNetwork.setRole!(cycle as never, 9n as never, cycle as never)).toEqual({ ok: false, reason: droneRefusal('drone') }); expect(f.ports.setRole).not.toHaveBeenCalled();
         });
     }
     const bad = [undefined, null, false, 42, {}, [], ''];
@@ -203,10 +193,7 @@ describe('native guards, null and refusal remain visible', () => {
     it('absent device link keeps the native empty list/false answers', async () => { const f = setup(); (f.deps as unknown as { localOwner: { deviceLink: unknown } }).localOwner.deviceLink = undefined; expect(await f.api.invoke('deviceLink.hosts' as RemoteMethod, [])).toEqual([]); expect(await f.api.invoke('deviceLink.forget' as RemoteMethod, ['host'])).toBe(false); expect(await f.api.invoke('deviceLink.adopt' as RemoteMethod, ['host', 'token'])).toBe(false); });
     it('device empty strings still reach the original device service', async () => { const f = setup(); await f.api.invoke('deviceLink.adopt' as RemoteMethod, ['', '']); expect(f.ports.adopt).toHaveBeenCalledExactlyOnceWith('', ''); });
     it('workstation listing preserves account-before-role refusal', async () => { const f = setup(); f.ports.hasAccount.mockReturnValue(false); f.ports.role.mockReturnValue('drone'); expect(await f.api.invoke('tynnNetwork.workstations' as RemoteMethod, [])).toEqual({ ok: false, reason: 'this Genie has no Tynn account' }); expect(f.ports.role).not.toHaveBeenCalled(); expect(f.ports.workstations).not.toHaveBeenCalled(); });
-    it('a drone lists like any machine (Tynn #423) and is refused a role change before Tynn calls', async () => { const f = setup(); f.ports.role.mockReturnValue('drone'); expect(await f.api.invoke('tynnNetwork.workstations' as RemoteMethod, [])).toEqual({ ok: true, workstations: [{ id: 'ws_fixture', source: null, online: null }] }); expect(f.ports.workstations).toHaveBeenCalledTimes(1); expect(await f.api.invoke('tynnNetwork.setRole' as RemoteMethod, [])).toEqual({ ok: false, reason: droneRefusal('drone') }); expect(f.ports.setRole).not.toHaveBeenCalled(); });
-    it.each([['ws', 'admin', 'code'], [null, 'pilot', 'code'], ['ws', 'pilot', null]])('role guard preserves refusal for %j', async (...args) => { const f = setup(); expect(await f.api.invoke('tynnNetwork.setRole' as RemoteMethod, args)).toEqual({ ok: false, reason: 'not a role change' }); expect(f.ports.setRole).not.toHaveBeenCalled(); expect(f.ports.signedIn).not.toHaveBeenCalled(); });
-    it('role change requires sign-in and re-reads the role only on success', async () => { const f = setup(); f.ports.signedIn.mockReturnValue(false); expect(await f.api.invoke('tynnNetwork.setRole' as RemoteMethod, ['ws', 'pilot', 'code'])).toEqual({ ok: false, reason: 'Sign in to Tynn to change a workstation’s role' }); f.ports.signedIn.mockReturnValue(true); await f.api.invoke('tynnNetwork.setRole' as RemoteMethod, ['ws', 'drone', 'code']); expect(f.ports.rereadRole).toHaveBeenCalledTimes(1); });
-    it('Tynn role refusal keeps its authenticator marker and does not re-read', async () => { const f = setup(), refusal = { ok: false, reason: 'fixture authenticator required', needsTwoFactor: true }; f.ports.setRole.mockResolvedValue(refusal as never); expect(await f.api.invoke('tynnNetwork.setRole' as RemoteMethod, ['ws', 'pilot', 'code'])).toEqual(refusal); expect(f.ports.rereadRole).not.toHaveBeenCalled(); });
+    it('a machine in Tynn\'s restricted role lists like any machine (Tynn #423)', async () => { const f = setup(); f.ports.role.mockReturnValue('drone'); expect(await f.api.invoke('tynnNetwork.workstations' as RemoteMethod, [])).toEqual({ ok: true, workstations: [{ id: 'ws_fixture', source: null, online: null }] }); expect(f.ports.workstations).toHaveBeenCalledTimes(1); });
     it.each([null, undefined, 42, {}, []].map(v => [v]))('shares retain native defaults for %j', async raw => { const f = setup(); await f.api.invoke('tynnNetwork.shares.list' as RemoteMethod, [raw]); expect(f.ports.list).toHaveBeenCalledExactlyOnceWith(null); await f.api.invoke('tynnNetwork.shares.mint' as RemoteMethod, [raw]); expect(f.ports.mint).toHaveBeenCalledExactlyOnceWith({ workspaceId: null, capability: 'control', expiresInDays: 7 }); expect(await f.api.invoke('tynnNetwork.shares.revoke' as RemoteMethod, [raw])).toEqual({ ok: false, reason: 'not a link' }); expect(f.ports.revoke).not.toHaveBeenCalled(); });
     it('share native normalization keeps explicit workspace, number and capability', async () => { const f = setup(); await f.api.invoke('tynnNetwork.shares.mint' as RemoteMethod, [{ workspaceId: '', capability: 'other', expiresInDays: 0 }]); expect(f.ports.mint).toHaveBeenCalledExactlyOnceWith({ workspaceId: '', capability: 'control', expiresInDays: 0 }); });
     it('transport and operation exceptions reject moved reads instead of returning success', async () => { const f = setup(); f.ports.hosts.mockRejectedValue(new Error('fixture device unavailable')); const c = await f.client(); const owner = (c as unknown as { localOwner: Owner }).localOwner; expect(owner).toBeDefined(); await expect(owner.deviceLink.hosts()).rejects.toThrow('fixture device unavailable'); });

@@ -43,7 +43,7 @@ export type ConnectGrant = Awaited<ReturnType<typeof mintConnectGrant>>;
  * A CONNECTION TO ANOTHER WORKSTATION OVER THE TYNN RELAY (Tynn #552, host split P5d.4; audit M-e): genie-host mints the
  * grant with its own Tynn account, holds the proof key, opens the relay member and renews its grant. The window gets a
  * channel. There is no local role gate (Tynn #963): Tynn decides whether this machine gets a grant (a share link is how
- * a drone opens another host), and its refusal is worded from the role read again (device-link-protocol.ts).
+ * a host opens another host), and its refusal is worded from the role read again (device-link-protocol.ts).
  */
 export interface RelayMemberPorts {
     readonly signedIn: () => boolean;

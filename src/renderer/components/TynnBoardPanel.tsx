@@ -1,6 +1,6 @@
-import { Badge, Button, Icon } from '@particle-academy/react-fancy';
+import { Badge, Button, Dropdown, Icon } from '@particle-academy/react-fancy';
 import { RELEASE_COLOURS, type ReleaseColour } from '../../core/release-kind.js';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Flash } from './Flash.js';
 import { ProposeForm, ReleaseForm, WordButton } from './TynnBoardForms.js';
 import { TynnSlicePanel } from './TynnSlicePanel.js';
@@ -74,27 +74,33 @@ export interface TynnBoardPanelProps {
     readonly onLoadReleases?: (() => void) | undefined;
 }
 
-function IconButton({ icon, label, onClick, disabled = false, data, menu = false }: { icon: string; label: string; onClick: () => void; disabled?: boolean; data: Record<string, string>; menu?: boolean }) {
+/** The board's small icon actions: a react-fancy Button (ghost), its look kept (Tynn #1115). */
+const iconButtonClass = 'h-auto w-auto rounded p-1 text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] disabled:opacity-40';
+
+function IconButton({ icon, label, onClick, disabled = false, data }: { icon: string; label: string; onClick: () => void; disabled?: boolean; data: Record<string, string> }) {
     return (
-        <button
+        <Button
+            variant="ghost"
+            size="xs"
+            icon={icon}
             type="button"
             aria-label={label}
             title={label}
             disabled={disabled}
-            {...(menu ? { 'aria-haspopup': 'menu' as const } : {})}
             onClick={(e) => { e.stopPropagation(); onClick(); }}
-            className="rounded p-1 text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] disabled:opacity-40"
+            className={iconButtonClass}
             {...data}
-        >
-            <Icon name={icon} size="xs" />
-        </button>
+        />
     );
 }
 
 /** A Slice verb: an icon named for what it does (the owner: icons over words). */
 function VerbButton({ step, onClick, disabled = false }: { step: Pick<BoardStep, 'actionId' | 'label' | 'icon' | 'needsReason'>; onClick: () => void; disabled?: boolean }) {
     return (
-        <button
+        <Button
+            variant="ghost"
+            size="xs"
+            icon={step.icon}
             type="button"
             data-tynn-verb={step.actionId}
             aria-label={step.label}
@@ -102,25 +108,26 @@ function VerbButton({ step, onClick, disabled = false }: { step: Pick<BoardStep,
             {...(step.needsReason ? { 'data-tynn-needs-reason': '' } : {})}
             disabled={disabled}
             onClick={(e) => { e.stopPropagation(); onClick(); }}
-            className="rounded p-1 text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] disabled:opacity-40"
-        >
-            <Icon name={step.icon} size="xs" />
-        </button>
+            className={iconButtonClass}
+        />
     );
 }
 
 /** A real button that looks like one: the form's submit, with its own in-progress label while it runs. */
 function SubmitButton({ icon, label, busyLabel, busy, disabled }: { icon: string; label: string; busyLabel: string; busy: boolean; disabled: boolean }) {
     return (
-        <button
+        <Button
+            size="xs"
+            color="blue"
+            labelClassName="contents"
             type="submit"
             data-tynn-submit=""
             disabled={busy || disabled}
-            className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-[var(--accent-fg,white)] hover:opacity-90 disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-medium"
         >
             <Icon name={busy ? 'loader' : icon} size="xs" className={busy ? 'animate-spin' : ''} />
             {busy ? busyLabel : label}
-        </button>
+        </Button>
     );
 }
 
@@ -170,14 +177,19 @@ export function Avatar({ who }: { who: { type: 'user' | 'agent'; id: string; nam
     );
 }
 
-const menuItemClass = 'flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[12px] text-[var(--fg-1)] hover:bg-[var(--bg-2)]';
+/** A small menu under an icon button (the Run choice, the Assign picker): react-fancy's Dropdown (Tynn #1115). */
+const menuItemClass = 'gap-1.5 px-2.5 py-1.5 text-[12px]';
+/** Dropdown.Item takes no data-* attributes, so each item's test hook rides on its content. */
+const menuItemBody = 'flex min-w-0 items-center gap-1.5';
+const menuClass = 'max-h-56 min-w-[10rem] overflow-y-auto';
 
-/** A small menu under an icon button (the Run choice, the Assign picker). */
-function Menu({ children, label }: { children: ReactNode; label: string }) {
+function MenuTrigger({ icon, label, disabled = false, onOpen, data }: { icon: string; label: string; disabled?: boolean; onOpen?: () => void; data: Record<string, string> }) {
     return (
-        <span role="menu" aria-label={label} onClick={(e) => e.stopPropagation()} className="absolute right-0 top-full z-20 mt-1 flex max-h-56 min-w-[10rem] flex-col overflow-y-auto rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] shadow-sm">
-            {children}
-        </span>
+        <Dropdown.Trigger>
+            <Button variant="ghost" size="xs" icon={icon} type="button" aria-label={label} title={label} aria-haspopup="menu" disabled={disabled}
+                // Our handler runs before the Dropdown toggles, so aria-expanded still says whether this click OPENS it.
+                onClick={(e) => { e.stopPropagation(); if (e.currentTarget.getAttribute('aria-expanded') !== 'true') onOpen?.(); }} className={iconButtonClass} {...data} />
+        </Dropdown.Trigger>
     );
 }
 
@@ -194,9 +206,9 @@ export function OpLine({ op, onRetry }: { op: BoardOp; onRetry?: (() => void) | 
             <Icon name="circle-alert" size="xs" />
             <span className="min-w-0 flex-1">{op.reason ?? 'It did not work.'}</span>
             {onRetry ? (
-                <button type="button" data-tynn-retry="" onClick={onRetry} className="inline-flex items-center gap-1 rounded border border-current px-1.5 py-0.5 text-[11px] font-medium">
+                <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-tynn-retry="" onClick={onRetry} className="inline-flex items-center gap-1 rounded border border-current px-1.5 py-0.5 text-[11px] font-medium text-current hover:bg-transparent hover:opacity-80">
                     <Icon name="rotate-ccw" size="xs" /> Retry
-                </button>
+                </Button>
             ) : null}
         </p>
     );
@@ -283,22 +295,19 @@ function ReasonForm({ step, onSend, onClose }: { step: BoardStep; onSend: (reaso
 
 /** A ready card's Run, by the project's claim mode (tynn.ai's Claim.jsx): off or mine → Run; required → "Claim and run"; optional → a choice. */
 function RunControl({ card, step, claims, onAction }: { card: BoardCard; step: BoardStep; claims: BoardView['claims']; onAction: TynnBoardPanelProps['onAction'] }) {
-    const [open, setOpen] = useState(false);
     const plan = startPlan(card, claims);
     const claimRun = () => onAction({ action: 'slice.claim-start', ids: idsOf(card) });
     const run = () => onAction({ action: step.actionId, ids: idsOf(card) });
     if (plan === 'claim-then-start') return <VerbButton step={{ ...step, actionId: 'slice.claim-start', label: 'Claim and run' }} onClick={claimRun} />;
     if (plan === 'choose') {
         return (
-            <span className="relative inline-flex">
-                <IconButton icon={step.icon} label={step.label} menu onClick={() => setOpen((o) => !o)} data={{ 'data-tynn-start-choice': card.id }} />
-                {open ? (
-                    <Menu label="Run">
-                        <button type="button" role="menuitem" data-tynn-claim-start={card.id} className={menuItemClass} onClick={() => { setOpen(false); claimRun(); }}><Icon name="hand" size="xs" /> Claim + Run</button>
-                        <button type="button" role="menuitem" data-tynn-plain-start={card.id} className={menuItemClass} onClick={() => { setOpen(false); run(); }}><Icon name="play" size="xs" /> Run</button>
-                    </Menu>
-                ) : null}
-            </span>
+            <Dropdown placement="bottom-end">
+                <MenuTrigger icon={step.icon} label={step.label} data={{ 'data-tynn-start-choice': card.id }} />
+                <Dropdown.Items className={menuClass}>
+                    <Dropdown.Item className={menuItemClass} onClick={claimRun}><span data-tynn-claim-start={card.id} className={menuItemBody}><Icon name="hand" size="xs" /> Claim + Run</span></Dropdown.Item>
+                    <Dropdown.Item className={menuItemClass} onClick={run}><span data-tynn-plain-start={card.id} className={menuItemBody}><Icon name="play" size="xs" /> Run</span></Dropdown.Item>
+                </Dropdown.Items>
+            </Dropdown>
         );
     }
     return <VerbButton step={step} onClick={run} />;
@@ -306,29 +315,24 @@ function RunControl({ card, step, claims, onAction }: { card: BoardCard; step: B
 
 /** The Assign picker: the project's eligible claimants (read when first opened), each with their avatar. */
 function AssignControl({ card, claimants, onLoadClaimants, onAction }: { card: BoardCard; claimants: TynnBoardPanelProps['claimants']; onLoadClaimants?: (() => void) | undefined; onAction: TynnBoardPanelProps['onAction'] }) {
-    const [open, setOpen] = useState(false);
-    const toggle = () => {
-        setOpen((o) => !o);
-        if (!open && (claimants === null || claimants === undefined)) onLoadClaimants?.();
-    };
+    // Read the claimants when the picker opens and they are not read yet (closing it, or opening it again once read, asks nothing).
+    const load = () => { if (claimants === null || claimants === undefined) onLoadClaimants?.(); };
     return (
-        <span className="relative inline-flex">
-            <IconButton icon="user-plus" label="Assign to…" menu onClick={toggle} data={{ 'data-tynn-assign': card.id }} />
-            {open ? (
-                <Menu label="Assign to">
-                    {claimants === 'loading' || claimants === null || claimants === undefined
-                        ? <span className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" /> Loading…</span>
-                        : claimants.length === 0
-                            ? <span className="px-2.5 py-1.5 text-[12px] text-[var(--fg-3)]">No one can be assigned here</span>
-                            : claimants.map((c) => (
-                                <button key={`${c.type}:${c.id}`} type="button" role="menuitem" data-tynn-assign-to={`${c.type}:${c.id}`} className={menuItemClass}
-                                    onClick={() => { setOpen(false); onAction({ action: 'slice.assign', ids: idsOf(card), body: { type: c.type, id: c.id } }); }}>
-                                    <Avatar who={{ ...c, initials: initialsOf(c.name) }} /> <span className="min-w-0 truncate">{c.name}</span>
-                                </button>
-                            ))}
-                </Menu>
-            ) : null}
-        </span>
+        <Dropdown placement="bottom-end">
+            <MenuTrigger icon="user-plus" label="Assign to…" onOpen={load} data={{ 'data-tynn-assign': card.id }} />
+            <Dropdown.Items className={menuClass}>
+                {claimants === 'loading' || claimants === null || claimants === undefined
+                    ? <span className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" /> Loading…</span>
+                    : claimants.length === 0
+                        ? <span className="px-2.5 py-1.5 text-[12px] text-[var(--fg-3)]">No one can be assigned here</span>
+                        : claimants.map((c) => (
+                            <Dropdown.Item key={`${c.type}:${c.id}`} className={menuItemClass}
+                                onClick={() => onAction({ action: 'slice.assign', ids: idsOf(card), body: { type: c.type, id: c.id } })}>
+                                <span data-tynn-assign-to={`${c.type}:${c.id}`} className={menuItemBody}><Avatar who={{ ...c, initials: initialsOf(c.name) }} /> <span className="min-w-0 truncate">{c.name}</span></span>
+                            </Dropdown.Item>
+                        ))}
+            </Dropdown.Items>
+        </Dropdown>
     );
 }
 
@@ -353,7 +357,7 @@ function CardView({ card, scope, readOnly, onScope, onAction, claim, refusal = n
         <div data-tynn-card={card.id} data-tynn-card-state={card.state} className="flex flex-col gap-1 rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] p-2 text-[12px]">
             {/* THE NUMBER ON ITS OWN LINE (Tynn #676): beside the title it never shrank, so the title wrapped every word or two. */}
             {card.number !== null ? <span data-tynn-card-label="" title={card.number} className="truncate font-mono text-[11px] text-[var(--fg-3)]">{card.number}</span> : null}
-            <button type="button" data-tynn-open={card.id} onClick={() => onScope({ ...scope, focus: `slice:${card.id}` })} className="min-w-0 text-left text-[var(--fg-1)] hover:underline">{card.title}</button>
+            <Button variant="ghost" size="xs" type="button" data-tynn-open={card.id} onClick={() => onScope({ ...scope, focus: `slice:${card.id}` })} className="h-auto min-w-0 justify-start rounded-none p-0 text-left text-[12px] font-normal text-[var(--fg-1)] hover:bg-transparent hover:underline">{card.title}</Button>
             <div className="flex flex-wrap items-center gap-1 text-[11px] text-[var(--fg-3)]">
                 <span data-tynn-state-label={card.state} className="rounded-full bg-[var(--bg-2)] px-1.5 text-[10px] font-medium text-[var(--fg-2)]">{card.stateLabel}</span>
                 {card.release !== null ? <ReleaseChip release={card.release} onPick={() => onScope({ ...without(scope, 'focus'), release: card.release!.id })} /> : null}

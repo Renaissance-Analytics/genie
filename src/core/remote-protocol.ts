@@ -74,6 +74,7 @@ export const REMOTE_METHODS = [
     'agents.setManageTabs',
     'agents.setDrivePages',
     'agents.setMcpServer',
+    'agents.setSkill',
     'activity',
     'accountRetry',
     'headroom',
@@ -179,7 +180,6 @@ export const REMOTE_METHODS = [
     'providers.chooseProgram',
     // "Open a share link…" (Tynn #896, 2b-4): what a pasted link is, against the host's Tynn account and role.
     'tynnNetwork.classifyLink',
-    'tynnNetwork.setRole',
     'tynnNetwork.shares.list',
     'tynnNetwork.shares.mint',
     'tynnNetwork.shares.revoke',
@@ -201,6 +201,8 @@ export const REMOTE_METHODS = [
     'questions.files',
     'questions.file',
     'questions.visuals',
+    // One slice of a visual too large for another machine's frame (Tynn #796).
+    'questions.visualPart',
     // A remote window's transport to ANOTHER machine (Tynn #941, 2f-2): genie-host's device link, owned by the calling
     // connection; its frames, closes and steps come back as LOCAL_EVENTS.device to that connection alone, a frame in
     // pieces (core/device-frames.ts). openBrowser: this machine's browser on the caller's relay channel's workstation.
@@ -324,6 +326,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'agents.setDrivePages': 'write',
     // One MCP server switched on or off for one agent (Tynn #628): a write, agent-scoped; it applies at its next session start.
     'agents.setMcpServer': 'write',
+    'agents.setSkill': 'write',
     // The Dashboard's lanes (beta.33 item 10): every agent's activity feed in one workspace — a read, workspace-scoped.
     activity: 'read',
     accountRetry: 'local',
@@ -434,7 +437,6 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'crashReport.send': 'write',
     'providers.chooseProgram': 'write',
     'tynnNetwork.classifyLink': 'local',
-    'tynnNetwork.setRole': 'local',
     // Tynn #587: the host being shared makes its own links. Its owner only (OWNER_ONLY, remote-host.ts); making or revoking takes the baton.
     'tynnNetwork.shares.list': 'read',
     'tynnNetwork.shares.mint': 'write',
@@ -451,6 +453,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'questions.files': 'read',
     'questions.file': 'read',
     'questions.visuals': 'read',
+    'questions.visualPart': 'read',
     'deviceLink.open': 'local',
     'deviceLink.openRelay': 'local',
     'deviceLink.send': 'local',
@@ -497,7 +500,7 @@ export function capabilityOf(method: RemoteMethod): RemoteCapability {
 }
 
 /** Methods whose FIRST argument is an agent id — what a guest's workspace scope is checked against. */
-export const AGENT_SCOPED_METHODS: readonly RemoteMethod[] = ['agentDetail', 'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'providerLogin', 'prompt', 'resolvePrompt', 'answerApproval', 'takeOver', 'agents.toolOutput', 'agents.attachment', 'agents.typing', 'agents.restart', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope', 'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setIssueWatch', 'agents.setPermissions', 'agents.setModel', 'agents.models', 'agents.diagnose'];
+export const AGENT_SCOPED_METHODS: readonly RemoteMethod[] = ['agentDetail', 'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'providerLogin', 'prompt', 'resolvePrompt', 'answerApproval', 'takeOver', 'agents.toolOutput', 'agents.attachment', 'agents.typing', 'agents.restart', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope', 'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions', 'agents.setModel', 'agents.models', 'agents.diagnose'];
 /** Methods whose FIRST argument is a workspace id. */
 export const WORKSPACE_SCOPED_METHODS: readonly RemoteMethod[] = ['workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'workspaces.setMcpServer', 'addAgent', 'activity', 'terminals.open', 'terminals.scratch', 'terminals.attach', 'terminals.list', 'workspaces.hibernate', 'workspaces.wake', 'workspaces.remove', 'workspaces.listRepos', 'workspaces.addRepo', 'workspaces.removeRepo', 'workspaces.removeRepoLock', 'workspaces.settings', 'workspaces.setSetting', 'workspaces.resetSetting', 'workspaces.setGoverns', 'workspaces.setDefaultAgent', 'workspaces.setColor', 'workspaces.commitsSince', 'workspaces.locateRepo', 'workspaces.relocate', 'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'files.children', 'files.open', 'files.readMedia', 'files.upload', 'files.openExternal', 'files.reveal'];
 

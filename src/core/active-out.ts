@@ -106,6 +106,12 @@ export interface ActiveOutPorts {
     readonly switchTo: (accountId: string) => Promise<{ ok: boolean; reason?: string }>;
     /** What the held agents and the Accounts chip show now; `null` = nothing. */
     readonly tell: (provider: string, out: ActiveOut | null) => void;
+    /**
+     * Read these accounts' usage again (Tynn #807), under the usage probes' own 15-min rules. Asked before "no account has
+     * room" can stand: room comes from each account's LAST reading, and a reading can be days old (a window since reset, an
+     * account never read). The fresh reading arrives like any other, and `check()` decides again.
+     */
+    readonly readUsage: (provider: string, accountIds: readonly string[]) => void;
 }
 
 /**
@@ -133,6 +139,12 @@ export class ActiveOutService {
                 // Refused (a sign-in it needs, the account gone): the person is asked instead, with the reason.
                 if (!result.ok) this.#say(provider, { ...out, kind: 'ask' });
                 continue;
+            }
+            if (out.kind === 'no-room') {
+                // NO ROOM ON STALE READINGS (Tynn #807: said, and nothing switched, until the Accounts panel read the
+                // accounts again). Every other account of the provider is read again; the probes keep it to once in 15 min.
+                const others = this.#ports.known().filter((a) => a.provider === provider && a.id !== out.active.id).map((a) => a.id);
+                if (others.length > 0) this.#ports.readUsage(provider, others);
             }
             this.#say(provider, out.kind === 'fine' ? null : out);
         }
