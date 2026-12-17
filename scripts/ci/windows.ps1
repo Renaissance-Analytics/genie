@@ -57,7 +57,7 @@ $Rows = @(
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
     'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-notices', 'chat-long-lines', 'ftq-survives-restart',
-    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'usage-on-switch', 'limit-hold', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain',
+    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'usage-on-switch', 'limit-hold', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
@@ -445,6 +445,8 @@ function Row-sound-picker { Need-Build; Need-TestMachine; Run 'sound-picker-cdp'
 function Row-sound-cues { Need-Build; Need-TestMachine; Run 'sound-cues-cdp' { node scripts/sound-cues-cdp.mjs } }
 # The whole question window maximized and restored, screenshots of both (Tynn #1019): the window's maximize is Windows' own here.
 function Row-question-maximize { Need-Build; Need-TestMachine; Run 'question-maximize-cdp' { node scripts/question-maximize-cdp.mjs } }
+# Tynn #1104: the question window's content fills the window at small, default, large and maximized sizes.
+function Row-question-window-fills { Need-Build; Need-TestMachine; Run 'question-window-fills-cdp' { node scripts/question-window-fills-cdp.mjs } }
 # Esc unsends a message still in the send buffer, files and all, in the real chat with a real key press (Tynn #1029).
 function Row-esc-unsend { Need-Build; Need-TestMachine; Run 'esc-unsend-cdp' { node scripts/esc-unsend-cdp.mjs } }
 function Row-usage-on-switch { Need-Build; Need-TestMachine; Run 'usage-on-switch-cdp' { node scripts/usage-on-switch-cdp.mjs } }
@@ -729,7 +731,7 @@ function Ceiling([string]$name) {
         { $_ -in 'spawn-host', 'app-stopped' } { return 120 }
         { $_ -in 'no-pty', 'smoke', 'layout', 'local-door-break', 'local-door', 'gapp-open', 'trust-step' } { return 360 }
         'accounts-popover' { return 540 }
-        { $_ -in 'plan-popover', 'ftq-survives-restart', 'site-open-in-your-browser' } { return 480 }
+        { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'site-open-in-your-browser' } { return 480 }
         'dashboard-table' { return 720 }
         'dashboard-notices' { return 600 }
         'chat-long-lines' { return 480 }

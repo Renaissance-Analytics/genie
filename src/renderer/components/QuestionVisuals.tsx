@@ -119,8 +119,11 @@ export function OptionVisual({ visual }: { visual: QuestionVisual }) {
     if (posts === null) return null;
     const post = posts.get(visual.postId) ?? missing(visual);
     return (
-        <span data-option-visual={visual.postId} className="pointer-events-none mt-1 block h-28 w-full overflow-hidden rounded-md border border-[var(--border-1)] [container-type:size]">
-            <ArtifactPreview post={post} />
+        // GROWS WITH ITS CARD (Tynn #1104 review): the card's width at a screenshot's ratio, the picture whole inside it at its
+        // own ratio, capped at 45% of the window's height so a tall preview never pushes the options off screen. It was a
+        // fixed 7rem strip showing the top of a ~410 px picture, however wide the window.
+        <span data-option-visual={visual.postId} className="pointer-events-none mt-1 block aspect-[16/10] max-h-[45vh] w-full overflow-hidden rounded-md border border-[var(--border-1)] [container-type:size]">
+            <ArtifactPreview post={post} full />
         </span>
     );
 }

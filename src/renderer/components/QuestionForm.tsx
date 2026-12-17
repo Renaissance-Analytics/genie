@@ -56,15 +56,21 @@ export interface QuestionFormProps {
     readonly initial?: QuestionDraft;
     /** Show each question's header chip. The Deck hides it for a single question: the row's title is that header. */
     readonly showHeaders?: boolean;
-    /** The question maximized (Tynn #1019): the form uses the room instead of its reading column. */
+    /** The Deck's overlay full (Tynn #1019): the form uses the room instead of its reading column. */
     readonly wide?: boolean;
+    /**
+     * The question window (Tynn #1104): the form is as wide as the window at ANY size — resized by hand, maximized by the
+     * OS or by Genie's own Maximize. A reading column floating in a big window, or one wider than a small window, is what
+     * the owner saw. The Deck keeps its column (`wide`): there the form sits beside the rest of the Dashboard.
+     */
+    readonly fill?: boolean;
     /** Every change to the draft (an option picked or cleared, a note written), as the whole draft. */
     readonly onDraft?: ((draft: QuestionDraft) => void) | undefined;
     /** The answer button's words: "Answer anyway" for a question whose agent no longer waits (Tynn #1085). */
     readonly submitLabel?: string;
 }
 
-export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel = 'Cancel', cancelKey, onDismiss, refusal = null, initial, showHeaders = true, onDraft, wide = false, submitLabel = 'Answer' }: QuestionFormProps) {
+export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel = 'Cancel', cancelKey, onDismiss, refusal = null, initial, showHeaders = true, onDraft, wide = false, fill = false, submitLabel = 'Answer' }: QuestionFormProps) {
     const questions = item.answer.kind === 'form' ? (item.answer.questions ?? null) : null;
     const count = questions?.length ?? 0;
     const [selections, setSelections] = useState<string[][]>(() => Array.from({ length: count }, (_, i) => [...(initial?.selections[i] ?? [])]));
@@ -103,7 +109,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
         onSubmit(selections.map((s) => [...s]), [...notes]);
     };
     return (
-        <form data-deck-form={item.id} onSubmit={submit} className={`flex min-w-0 ${wide ? 'max-w-[160ch]' : 'max-w-[72ch]'} flex-col gap-4 font-sans text-[13px]`}>
+        <form data-deck-form={item.id} onSubmit={submit} className={`flex min-w-0 ${fill ? 'w-full' : wide ? 'max-w-[160ch]' : 'max-w-[72ch]'} flex-col gap-4 font-sans text-[13px]`}>
             {questions.map((q, i) => (
                 <fieldset key={i} data-deck-question={i} className="flex min-w-0 flex-col gap-2">
                     {showHeaders ? (
