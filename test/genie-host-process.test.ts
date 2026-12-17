@@ -302,12 +302,24 @@ describe('genie-host as its own process', () => {
         process.kill(firstPid, 'SIGKILL'); // the worker crashes, with nobody watching
 
         // The host's restart policy, with no window: a new worker comes up, and the next window is shown it.
+        const killedAt = Date.now();
         const second = await window();
         const secondOwn = ownOver(second.client);
+        // What the snapshot showed, as it changed, and the supervisor's own log of the process: a restart that does not come
+        // says whether the exit was seen ("exited with code …; restarting") or only found by the liveness check.
+        const seen: string[] = [];
         const restarted = await until('a new worker pid, in the snapshot', async () => {
             const p = await worker(secondOwn.own);
+            const now = `${p?.state}/${p?.pid}/${p?.restarts}`;
+            if (seen[seen.length - 1]?.endsWith(` ${now}`) !== true) seen.push(`+${Date.now() - killedAt}ms ${now}`);
             return p && p.id === kept.id && p.state === 'running' && p.pid !== null && p.pid !== firstPid ? p : null;
-        }, 30_000);
+        }, 30_000).catch(async (error: Error) => {
+            await ask(secondOwn.own, 'features.act', [{ kind: 'hosting.openProcessLog', processId: kept.id }]);
+            const snap = await ask(secondOwn.own, 'features.snapshot', []);
+            const log = snap.ok ? (snap.value as FeatureData).hosting?.processLog?.text ?? '(no log)' : snap.reason;
+            throw new Error(`${error.message}\n--- the worker as the snapshot showed it, from its kill ---\n${seen.join('\n')}\n--- its process log ---\n${log}`);
+        });
+        console.log(`P3.3b: the killed worker ${firstPid} came back as ${restarted.pid} ${Date.now() - killedAt} ms after its kill: ${seen.join(' → ')}`);
         const secondPid = restarted.pid!;
         expect(pidAlive(secondPid)).toBe(true);
         expect(restarted.restarts).toBeGreaterThanOrEqual(1);
