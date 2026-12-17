@@ -132,9 +132,10 @@ export function executableOf(pid) {
 }
 const execAsync = (file, args, options) => new Promise((resolveIt) => { execFile(file, args, options, (error, stdout) => resolveIt({ error, stdout: String(stdout ?? '') })); });
 /**
- * Every live process whose command line holds `needle`, as `{pid, ppid, key}`, where `key` is `pid@<its start>`: a pid the
- * OS reused for another process is another key. Linux reads /proc; Windows one filtered CIM query (asynchronous, so the
- * row's other waits keep running), which leaves out PowerShell itself (its own command line holds the needle).
+ * Every live process whose command line holds `needle`, as `{pid, ppid, key, cmd}`, where `key` is `pid@<its start>`: a pid
+ * the OS reused for another process is another key; `cmd` is its command line (Linux: its argv joined by spaces), which
+ * says WHAT it was started to do (`providerStarts`). Linux reads /proc; Windows one filtered CIM query (asynchronous, so
+ * the row's other waits keep running), which leaves out PowerShell itself (its own command line holds the needle).
  */
 export async function processesNamed(needle) {
     if (!WIN) {
@@ -147,14 +148,15 @@ export async function processesNamed(needle) {
             const stat = readOr(`/proc/${name}/stat`);
             const rest = stat.slice(stat.lastIndexOf(') ') + 2).split(' ');
             if (rest.length < 20) continue;
-            out.push({ pid: Number(name), ppid: Number(rest[1]), key: `${name}@${rest[19]}` });
+            out.push({ pid: Number(name), ppid: Number(rest[1]), key: `${name}@${rest[19]}`, cmd: cmd.split('\0').filter(Boolean).join(' ') });
         }
         return out;
     }
-    const script = `Get-CimInstance Win32_Process -Filter "Name <> 'powershell.exe' AND CommandLine LIKE '%${needle}%'" | ForEach-Object { "$($_.ProcessId)|$($_.ParentProcessId)|$($_.CreationDate.ToFileTimeUtc())" }`;
+    const script = `Get-CimInstance Win32_Process -Filter "Name <> 'powershell.exe' AND CommandLine LIKE '%${needle}%'" | ForEach-Object { "$($_.ProcessId)|$($_.ParentProcessId)|$($_.CreationDate.ToFileTimeUtc())|$($_.CommandLine)" }`;
     const r = await execAsync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', timeout: 90_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true });
     if (r.error) return null;
-    return r.stdout.split(/\r?\n/).map((l) => l.trim().split('|')).filter((p) => p.length === 3 && /^\d+$/.test(p[0])).map(([pid, ppid, start]) => ({ pid: Number(pid), ppid: Number(ppid), key: `${pid}@${start}` }));
+    // The command line last, and whole: it may hold a `|` of its own.
+    return r.stdout.split(/\r?\n/).map((l) => l.trim().split('|')).filter((p) => p.length >= 4 && /^\d+$/.test(p[0])).map(([pid, ppid, start, ...cmd]) => ({ pid: Number(pid), ppid: Number(ppid), key: `${pid}@${start}`, cmd: cmd.join('|') }));
 }
 /** Every process's parent, now: pid -> ppid (Linux /proc; Windows one CIM read without command lines). */
 export function parents() {
@@ -182,6 +184,22 @@ export function descends(pid, ancestor, map) {
         at = map.get(at);
     }
     return false;
+}
+/** How every Codex App Server is started, agents' and reads alike (prism-acp's codex transport; src/main/account-identity.ts). */
+const CODEX_APP_SERVER = / app-server --listen stdio:\/\/$/;
+/**
+ * WHICH stub-codex PROCESSES ARE AGENTS' PROVIDERS (beta.68 gate 1217-093159-cf9bd4, host-update-rollback 15c): `seen` as
+ * `processesNamed` gives them, split into `providers` and `identityReads`. Every host start reads who is signed in to
+ * Codex (src/main/account-identity.ts): the configured Codex — the stub — run as the App Server by the host ITSELF, asked
+ * `account/read`, gone in well under a second. An agent's provider is never a host's direct child: prism-acp starts it
+ * under its supervisor. So a read is a process whose parent is one of `hostPids` AND whose command line is the App
+ * Server's; anything else — a second supervised start included, or one seen without its command line — is a provider.
+ */
+export function providerStarts(seen, hostPids) {
+    const providers = [];
+    const identityReads = [];
+    for (const p of seen) (hostPids.has(p.ppid) && CODEX_APP_SERVER.test(String(p.cmd ?? '').trim()) ? identityReads : providers).push(p);
+    return { providers, identityReads };
 }
 
 // ---------------------------------------------------------------- the screen, as the person sees it
