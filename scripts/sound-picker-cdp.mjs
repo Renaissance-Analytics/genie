@@ -24,6 +24,11 @@ import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+// Every alert kind has a row (V14). The count is read from ALERT_KINDS itself (src/core/alerts.ts), so a new kind never
+// leaves this row pinned to the old number (beta.68 gate, after Tynn #1068 added genieneeds).
+const ALERT_KIND_COUNT = (readFileSync(new URL('../src/core/alerts.ts', import.meta.url), 'utf8').match(/^\s*\{ kind: '[a-z]+', group: '/gm) ?? []).length;
+if (ALERT_KIND_COUNT < 20) throw new Error(`ALERT_KINDS read as ${ALERT_KIND_COUNT} kinds: the pattern no longer matches src/core/alerts.ts`);
 process.env.GENIE_PAGE_PROBE ??= '1';
 
 const PORT = Number(process.env.SOUND_PICKER_CDP_PORT ?? 9352);
@@ -329,7 +334,10 @@ async function volumeProof(cdp) {
     await cdp.evaluate(`(() => { const A = window.Audio; window.__made = []; const W = function (url) { const a = new A(url); window.__made.push(a); return a; }; W.prototype = A.prototype; window.Audio = W; return true; })()`);
     // Advanced: every kind, its own level, its own play button.
     check(await click(cdp, '[data-action="sound-levels-toggle"]'), 'V13. Advanced takes a mouse click');
-    check(await waitFor(cdp, `document.querySelectorAll('[data-sound-level]').length === 26`, 5_000), 'V14. it lists every alert kind (26), each with a level', String(await cdp.evaluate(`document.querySelectorAll('[data-sound-level]').length`)));
+    const levelRows = async () => cdp.evaluate(`document.querySelectorAll('[data-sound-level]').length`);
+    let levels = await levelRows();
+    for (const until = Date.now() + 5_000; levels !== ALERT_KIND_COUNT && Date.now() < until; levels = await levelRows()) await sleep(200);
+    check(levels === ALERT_KIND_COUNT, `V14. it lists every alert kind (${ALERT_KIND_COUNT}), each with a level`, String(levels));
     const LEVEL = '[data-sound-level="finished"] input[type="range"]';
     const l = await dragRange(cdp, LEVEL, 0.2, 0.5);
     check(l !== null && l.width >= 120 && l.reaches, 'V15. "An agent finishes" draws a track the mouse reaches (>= 120 px, the input itself)', `${l?.width} px`);
