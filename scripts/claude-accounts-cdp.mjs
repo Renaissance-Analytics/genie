@@ -231,7 +231,10 @@ const q = (s) => JSON.stringify(s);
 const CHIP = '[data-title-bar] [data-account-chip="claude"]';
 const POP = '[data-account-popover="claude"]';
 /** What the page shows of the chip and its popover (fixed text: the selectors are the two above, written out). */
-const POPOVER_STATE = `JSON.stringify((() => {
+const POPOVER_STATE = `(async () => {
+    // react-fancy's Popover is placed by a requestAnimationFrame poll (its Portal mounts after an effect): does a frame come?
+    const frame = await new Promise((r) => { const t0 = performance.now(); requestAnimationFrame(() => r(Math.round(performance.now() - t0))); setTimeout(() => r('none in 2 s'), 2_000); });
+    return JSON.stringify({ frame, ...(() => {
     const pop = document.querySelector('[data-account-popover="claude"]');
     const chip = document.querySelector('[data-title-bar] [data-account-chip="claude"]');
     const r = pop?.getBoundingClientRect();
@@ -239,8 +242,9 @@ const POPOVER_STATE = `JSON.stringify((() => {
     return { popover: pop ? { left: r.left, top: r.top, width: r.width, height: r.height, invisible: pop.classList.contains('invisible'), style: pop.getAttribute('style') } : null,
         chip: chip ? { expanded: chip.getAttribute('aria-expanded'), left: c.left, top: c.top, width: c.width, height: c.height } : null,
         whatsNew: Boolean(document.querySelector('[data-whats-new]')), dialogs: [...document.querySelectorAll('[role="dialog"]')].map((d) => d.getAttribute('aria-label') ?? d.className.slice(0, 40)),
-        focus: document.hasFocus(), visibility: document.visibilityState, size: [window.innerWidth, window.innerHeight] };
-})())`;
+        focus: document.hasFocus(), visibility: document.visibilityState, size: [window.innerWidth, window.innerHeight], screen: [window.screenX, window.screenY] };
+    })() });
+})()`;
 
 /** What's new closed first with the shared helper (Tynn #1009; its home is seeded as seen, so normally none opens), then the popover. */
 async function openPopover(cdp) {
