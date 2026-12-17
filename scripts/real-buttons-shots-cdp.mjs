@@ -14,7 +14,8 @@
  *
  * Shots, in <out-dir>: 01 the terminals strip, empty; 02 with two terminals (layout switch, tabs, + terminal, + code);
  * 03 the layout switched to columns; 04 the close confirmation; 05 the workspace settings (repos); 06 the Shell's unknown
- * workspace page; 07 the Tynn board; 08 its Start menu open; 09 its Assign menu open. Prints `### shots <check>=PASS|FAIL`
+ * workspace page; 07 the Tynn board; 08 its Start menu open; 09 its Assign menu open; 10 the New story form's Create (a
+ * filled primary). The close confirmation and Create are checked filled by their computed background, not only by eye. Prints `### shots <check>=PASS|FAIL`
  * per step and `### shots=PASS|FAIL`. Capped at 6 min; every exit ends what it started.
  */
 import { mainWindow } from './cdp-main-window.mjs';
@@ -110,6 +111,8 @@ const press = (sel) => cdp.evaluate(`(() => { const el = document.querySelector(
 const go = (hash) => cdp.evaluate(`window.location.hash = ${q(hash)}; true`);
 /** react-fancy's Button marks itself; a raw <button> does not. */
 const fancy = (sel) => cdp.evaluate(`document.querySelector(${q(sel)})?.hasAttribute('data-react-fancy-button') ?? null`);
+/** An element's computed background, to tell a filled (danger, primary) button from a neutral one. */
+const fill = (sel) => cdp.evaluate(`(() => { const el = document.querySelector(${q(sel)}); return el ? getComputedStyle(el).backgroundColor : null; })()`);
 /** The box of an element, for a size and alignment read beside the shot. */
 const box = (sel) => cdp.evaluate(`(() => { const r = document.querySelector(${q(sel)})?.getBoundingClientRect(); return r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)].join(',') : null; })()`);
 const rawButtons = () => cdp.evaluate(`[...document.querySelectorAll('button:not([data-react-fancy-button]):not([role=radio]):not([role=menuitem]):not([role=tab]):not([data-react-fancy-dropdown-trigger])')].filter((b) => !b.closest('[data-react-fancy-sidebar], [data-react-fancy-prompt-input], [data-react-fancy-tabs], [data-react-fancy-kanban]')).length`);
@@ -218,6 +221,9 @@ try {
     await press('[data-terminal-close]');
     check(Boolean(await until('the close confirmation', 10_000, () => present('[data-action="confirm-close-terminal"]'))), 'close-asks-first');
     check(await fancy('[data-action="confirm-close-terminal"]') === true && await fancy('[data-action="cancel-close-terminal"]') === true, 'confirm-and-cancel-are-fancy-buttons');
+    const danger = await fill('[data-action="confirm-close-terminal"]');
+    const neutral = await fill('[data-action="cancel-close-terminal"]');
+    check(Boolean(danger) && danger !== neutral && danger !== 'rgba(0, 0, 0, 0)', 'close-terminal-keeps-its-danger-fill', `Close terminal ${danger} · Cancel ${neutral}`);
     await shot('04-close-confirm');
     await press('[data-action="cancel-close-terminal"]');
     console.log(`  raw buttons left on the terminals view: ${await rawButtons()}`);
@@ -259,6 +265,23 @@ try {
     check(Boolean(assignMenu) && assignMenu.includes('Ada Lovelace') && assignMenu.includes('Builder Bot'), 'assign-is-a-fancy-dropdown-with-claimants', String(assignMenu));
     await sleep(400);
     await shot('09-tynn-assign-menu');
+
+    // CREATE: the New story form's submit is a primary (blue) react-fancy Button, filled in dark mode too.
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await until('the Assign menu closed', 5_000, async () => !(await present('[data-react-fancy-dropdown]')));
+    await press('[data-tynn-new="story"]');
+    check(Boolean(await until('the New story form', 10_000, () => present('[data-tynn-new-form="story"] [data-tynn-submit]'))), 'new-story-form');
+    for (const [field, words] of [['input[aria-label="Title"]', 'A story from the shots'], ['textarea[aria-label="Description"]', 'Its description.']]) {
+        await cdp.evaluate(`document.querySelector(${q(`[data-tynn-new-form="story"] ${field}`)})?.focus(); true`);
+        await cdp.send('Input.insertText', { text: words });
+    }
+    const enabled = await until('Create enabled', 5_000, () => cdp.evaluate(`document.querySelector('[data-tynn-submit]')?.disabled === false`));
+    const primary = await fill('[data-tynn-submit]');
+    const plain = await fill('[data-tynn-cancel]');
+    check(Boolean(enabled) && await fancy('[data-tynn-submit]') === true && Boolean(primary) && primary !== plain && primary !== 'rgba(0, 0, 0, 0)', 'create-is-a-filled-primary-fancy-button', `Create ${primary} · Cancel ${plain}`);
+    await sleep(400);
+    await shot('10-tynn-create');
 } catch (error) {
     check(false, 'run', error instanceof Error ? error.message : String(error));
 }
