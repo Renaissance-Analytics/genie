@@ -60,7 +60,10 @@ function element(html: string, marker: string, from = 0): string {
     }
     throw new Error(`${marker} did not close`);
 }
-const text = (html: string) => html.replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&#x27;/g, "'").trim();
+// The text between the tags, its entities decoded in one pass (React's static markup escapes `<` in text, so every `<` opens a
+// tag). Not a sanitizer: it reads markup this test rendered itself.
+const text = (html: string) => html.split('<').map((part, i) => (i === 0 ? part : part.slice(part.indexOf('>') + 1))).join('')
+    .replace(/&(amp|#x27);/g, (_, entity: string) => (entity === 'amp' ? '&' : "'")).trim();
 const headers = (html: string) => [...html.matchAll(/data-column-header="([a-z]+)"/g)].map((m) => m[1]);
 const cells = (html: string, column: string) => html.split(`data-column="${column}"`).length - 1;
 
