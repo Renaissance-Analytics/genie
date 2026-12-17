@@ -1,4 +1,5 @@
 import type { ActivityFeed } from '../core/activity-feed.js';
+import type { VisualContentField } from '../core/question-visual-parts.js';
 import type { NativeTerminalPort } from './local-terminal-native.js';
 import { startWhyOf, type StartWhy } from '../core/start-why.js';
 import { isLocalTerminalMethod, decodeTerminalNativeArguments } from '../core/local-terminals.js';
@@ -782,6 +783,11 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 if (!deps.questions) return { ok: false, reason: 'this host cannot read a question’s visuals' };
                 if (typeof args[0] !== 'string') return { ok: false, reason: 'Genie does not know this question' };
                 return deps.questions.visuals(args[0], context);
+            // One slice of one visual, for a window on another machine that could not take the visuals whole (Tynn #796).
+            case 'questions.visualPart':
+                if (!deps.questions) return { ok: false, reason: 'this host cannot read a question’s visuals' };
+                if (typeof args[0] !== 'string' || typeof args[1] !== 'string' || typeof args[2] !== 'string' || typeof args[3] !== 'number' || !Number.isFinite(args[3])) return { ok: false, reason: 'no such part of a visual' };
+                return deps.questions.visualPart(args[0], args[1], args[2] as VisualContentField, args[3], context);
             // A remote window's transport to another machine (Tynn #941, 2f-2): owned by the CALLING connection, which only
             // this machine's own windows are (`local`, RemoteHost's).
             case 'deviceLink.open':

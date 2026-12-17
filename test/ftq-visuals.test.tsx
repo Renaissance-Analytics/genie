@@ -372,8 +372,8 @@ describe('a remote driver sees the same', () => {
         await expect(done).resolves.toBeUndefined();
     });
 
-    it('the driving window answers deck.visuals from its own ArtBoard bridge', () => {
+    it('the driving window answers deck.visuals through its connection to that machine (remote-questions-feed.ts)', () => {
         const app = readFileSync('src/renderer/App.tsx', 'utf8');
-        expect(app).toMatch(/'deck\.visuals'[\s\S]{0,600}artboard[\s\S]{0,200}\.read\(/);
+        expect(app).toMatch(/'deck\.visuals'\) return deckVisualsAnswer\([\s\S]{0,80}?\.item, questionBridge\.current\)/);
     });
 });

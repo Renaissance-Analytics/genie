@@ -34,7 +34,7 @@ import { chatPickAfter, chatSubjectFor, resolveChatAgent } from '../core/chat-sc
 import { parseTabs } from '../core/workspace-tabs.js';
 import { addressOf, rehomeAddress, type AddressContext } from '../core/address.js';
 import { routeFor, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
-import { answerOutcome, remoteQuestionFeed, visualsOutcome } from './remote-questions-feed.js';
+import { answerOutcome, deckVisualsAnswer, remoteQuestionFeed } from './remote-questions-feed.js';
 import { Button, browserPlatformHints, detectPlatform, setThemePreference } from '@particle-academy/react-fancy';
 import { themePreferenceFrom } from '../core/theme.js';
 import { Shell } from './Shell.js';
@@ -111,6 +111,7 @@ import { webSocketTransport } from './ws-transport.js';
 import { MOBILE_PATH, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHash, mobilePhase, mobileView, previewKind, previewMime, reconnectDelay, type MobileEntry } from '../core/mobile.js';
 import { offerKeep, phonePlatform } from '../core/pairing-guide.js';
 import { answerDeckForm } from './deck-answer.js';
+import type { QuestionImageDraft } from '../core/question-images.js';
 import { MobileAgent, MobileConnecting, MobileFileView, MobileFiles, MobilePair, MobileShell, type MobilePreview } from './components/MobileShell.js';
 import type { ChatThread } from './components/ChatFlyout.js';
 import type { AgentOpsProps } from './components/AgentView.js';
@@ -933,10 +934,10 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
         }
     };
     // A QUESTION FORM answered on the phone (Tynn #652): the desktop Deck's own call, and its refusal said in words.
-    const answerForm = (item: DeckItem, selections: string[][], notes: string[]): void => {
+    const answerForm = (item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]): void => {
         setNote(null);
         setInFlight(item.id);
-        void answerDeckForm(bridge.features, item, selections, notes)
+        void answerDeckForm(bridge.features, item, selections, notes, images)
             .catch((error: unknown) => setNote((error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')))
             .finally(() => setInFlight(null));
     };
@@ -1130,18 +1131,12 @@ function DesktopApp({ bridge }: AppProps) {
     useEffect(() => { window.genie?.remoteQuestions?.report(questionFeed.host, questionFeed.items); }, [questionFeed.host, questionFeed.items]);
     const questionAct = useRef<((action: FeatureAction) => Promise<unknown>) | null>(null);
     questionAct.current = remote.state?.connected === true && resolvedBridge ? (action) => resolvedBridge.features.act(action) : null;
-    // The connected machine's ArtBoard, for a question's visuals (Tynn #835): the reader this window's ArtBoard tab uses.
-    const questionArtboard = useRef<NonNullable<GenieBridge['artboard']> | null>(null);
-    questionArtboard.current = remote.state?.connected === true ? resolvedBridge?.artboard ?? null : null;
+    // The connection a connected machine's question's visuals are read through (Tynn #835).
+    const questionBridge = useRef<GenieBridge | null>(null);
+    questionBridge.current = remote.state?.connected === true ? resolvedBridge ?? null : null;
     useEffect(() => window.genie?.remoteQuestions?.onAct?.((action) => {
-        // A connected machine's question's VISUALS (Tynn #835): read from its ArtBoard, through this window, as its tab reads them.
-        if ((action as { kind: string }).kind === 'deck.visuals') {
-            const artboard = questionArtboard.current;
-            return visualsOutcome((action as unknown as { item: DeckItem }).item, (workspaceId) => {
-                if (!artboard) throw new Error('this window is no longer connected to that machine');
-                return artboard.read(workspaceId);
-            });
-        }
+        // A connected machine's question's VISUALS (Tynn #835): read through this window's connection to it.
+        if ((action as { kind: string }).kind === 'deck.visuals') return deckVisualsAnswer((action as unknown as { item: DeckItem }).item, questionBridge.current);
         return answerOutcome(() => {
             const act = questionAct.current;
             if (!act) throw new Error('this window is no longer connected to that machine');
@@ -2392,12 +2387,12 @@ function DesktopApp({ bridge }: AppProps) {
             answeringApproval={answering}
             approvalRefusal={approvalRefusal}
             onAnswerApproval={(id, optionId, note, approval) => answerApproval(id, optionId, note ?? '', approval ?? null)}
-            onAnswerDeckForm={(item, selections, notes) => {
+            onAnswerDeckForm={(item, selections, notes, images) => {
                 // The filled form goes to main as one feature action — labels and one note per question; the form shows
                 // no overall note. A refusal (a question with neither an option nor a note, a label that is not an
                 // option) comes back as the reason and is said beside the Answer button, never only in the console.
                 setDeckFormRefusal(null);
-                void answerDeckForm(resolvedBridge?.features ?? NO_FEATURES, item, selections, notes).then(setFeatures).catch((error: unknown) => {
+                void answerDeckForm(resolvedBridge?.features ?? NO_FEATURES, item, selections, notes, images).then(setFeatures).catch((error: unknown) => {
                     // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
                     const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
                     console.error('[genie] deck form refused:', reason);

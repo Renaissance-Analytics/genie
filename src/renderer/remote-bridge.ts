@@ -1,4 +1,5 @@
 import type { ActivityFeed } from '../core/activity-feed.js';
+import { fillDeferredVisuals, type VisualPartAnswer, type VisualPostOnWire } from '../core/question-visual-parts.js';
 import { localTerminalClient } from './local-terminal-client.js';
 import type { Headroom } from '../core/headroom.js';
 import type { CrashReportAnswer } from './components/SafeModeBanner.js';
@@ -394,6 +395,33 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         stagedSends = run.catch(() => undefined);
         return run;
     };
+    /**
+     * AN ANSWER WITH IMAGES (Tynn #1105): each image's BYTES are staged on the host first, in chunks under the frame cap,
+     * and the answer then names them (`{ question, staged }`) — never a path, never the page's name for the file, never
+     * the bytes inline (a screenshot is larger than a frame). `send` makes the call; what was staged for it is freed when
+     * it fails. An action without images is sent as it is.
+     */
+    const actWithImages = <T>(wire: FeatureAction, send: (action: FeatureAction) => Promise<T>): Promise<T> => {
+        const images = (wire as { kind: string; images?: unknown }).kind === 'deck.answerForm' ? (wire as { images?: unknown }).images : undefined;
+        if (images === undefined) return send(wire);
+        return oneAtATime(async () => {
+            if (!Array.isArray(images)) throw new Error('The images of an answer are a list of images.');
+            const refs: Array<{ question: unknown; staged: string }> = [];
+            for (const [k, image] of images.entries()) {
+                const bytes = (image as { bytes?: unknown } | null)?.bytes;
+                if (!(bytes instanceof Uint8Array)) { unstage(refs.map((r) => r.staged)); throw new Error(`Image ${k + 1} of this answer is not an image's bytes; paste or drop the image again.`); }
+                const staged = await stage(`question-image-${k + 1}`, bytes);
+                if (!staged.ok) { unstage(refs.map((r) => r.staged)); throw new Error(`Image ${k + 1} could not be sent: ${staged.reason}`); }
+                refs.push({ question: (image as { question?: unknown }).question, staged: staged.id });
+            }
+            try {
+                return await send({ ...(wire as object), images: refs } as unknown as FeatureAction);
+            } catch (error) {
+                unstage(refs.map((r) => r.staged));
+                throw error;
+            }
+        });
+    };
 
     /** A phone's push applied to its window: the whole detail, `null` for no such agent, or `undefined` = ask again. */
     const applyPush = (agentId: string, push: PhonePush): AgentDetail | null | undefined => {
@@ -537,7 +565,12 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         questions: {
             files: async (id, paths) => { const r = await call('questions.files', id, paths); return r.ok && Array.isArray(r.value) ? r.value.filter((p): p is string => typeof p === 'string') : null; },
             file: (id, path) => answer<{ ok: true; path: string; text: string } | { ok: true; path: string; media: QuestionMedia } | { ok: false; reason: string }>('questions.file', id, path),
-            visuals: (id) => answer<{ ok: true; posts: DisplayPost[] } | { ok: false; reason: string }>('questions.visuals', id),
+            // Another machine's answer leaves out what would not fit its frame; read in slices and joined (Tynn #796).
+            visuals: async (id) => {
+                const r = await answer<{ ok: true; posts: VisualPostOnWire[] } | { ok: false; reason: string }>('questions.visuals', id);
+                if (!r.ok) return r;
+                return fillDeferredVisuals(r.posts, (postId, field, offset) => answer<VisualPartAnswer>('questions.visualPart', id, postId, field, offset));
+            },
         },
         // The answer comes back to the caller (an undelivered draft is kept, §4.4) AND a host refusal (the lock, a
         // scope) still lands in `lastRefusal` as it did when this was fire-and-forget.
@@ -679,7 +712,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             // to another device is never more than a frame can take: a phone, which holds no feature state, is told only
             // that it was done; a window driving this machine reads the snapshot again when it did not fit (remote-host.ts).
             act: async (action) => {
-                const result = await read<unknown>('features.act', deckActionForWire(action));
+                const result = await actWithImages(deckActionForWire(action), (wire) => read<unknown>('features.act', wire));
                 if (!isFeaturesRevision(result)) return result as FeatureData;
                 return phone ? (result as unknown as FeatureData) : read<FeatureData>('features.snapshot');
             },
@@ -902,9 +935,10 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             soundData: (key: string) => decodeJson<string | null>(() => read('features.soundData', key)),
             // P4 (Tynn #560): an action and its result. The limiter holds only a result that came as a blob: an action can take long.
             act: async (action: FeatureAction) => {
-                const wire = deckActionForWire(action);
-                if (tooLargeForFrame([wire])) throw new Error('this is too large to send to Genie in one piece');
-                const result = await read<unknown>('features.act', wire);
+                const result = await actWithImages(deckActionForWire(action), (wire) => {
+                    if (tooLargeForFrame([wire])) throw new Error('this is too large to send to Genie in one piece');
+                    return read<unknown>('features.act', wire);
+                });
                 if (!result || typeof result !== 'object' || !('jsonContent' in result)) return result as FeatureData;
                 return decodeJson<FeatureData>(async () => result);
             },
@@ -920,6 +954,15 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
             },
         });
+        // A QUESTION'S VISUALS (Tynn #1071): screenshots together are over the door's frame, so one blob when large (RemoteHost).
+        if (bridge.questions) {
+            Object.assign(bridge.questions, {
+                visuals: async (id: string): Promise<{ ok: true; posts: DisplayPost[] } | { ok: false; reason: string }> => {
+                    try { return await decodeJson<{ ok: true; posts: DisplayPost[] } | { ok: false; reason: string }>(() => read('questions.visuals', id)); }
+                    catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
+                },
+            });
+        }
         terminalClient = localTerminalClient({ read: blobRead, release: ref => blobRead('content.release', ref), blobs: blobs!, on, limit });
         bridge.terminals = terminalClient.terminals;
         bridge.artboard = localArtboardClient({ read: blobRead, release: ref => blobRead('content.release', ref), blobs: blobs!, uploads: uploads!, pages: pages!, limit });

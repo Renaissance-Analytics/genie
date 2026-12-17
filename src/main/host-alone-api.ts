@@ -102,7 +102,7 @@ export const HOST_LAST_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod
     // The throwaway shell (Tynn #897, 2c-4): opened on genie-host's terminal host, in the caller's window.
     'terminals.scratch',
     // A question's files and visuals, from genie-host's own Deck; a file opened on its own screen (Tynn #912, 2f-1).
-    'questions.files', 'questions.file', 'questions.visuals', 'files.openExternal', 'files.reveal',
+    'questions.files', 'questions.file', 'questions.visuals', 'questions.visualPart', 'files.openExternal', 'files.reveal',
     // A remote window's transport to another machine, owned by the calling connection (Tynn #941, 2f-2).
     'deviceLink.open', 'deviceLink.openRelay', 'deviceLink.send', 'deviceLink.close', 'deviceLink.openBrowser',
     // What an older Genie sealed, into genie-host's own keychain; Tynn asked again (Tynn #959, 2g-3b).

@@ -62,7 +62,8 @@ export interface StartupTaskPorts {
     readonly check: (provider: string) => Promise<ProviderHealth | null>;
     /** The newest published version of the CLI's npm package (the vendor publishes each release there). */
     readonly latest: (npmPackage: string) => Promise<string | null>;
-    readonly update: (provider: string, progress: (step: string | null) => void) => Promise<RepairOutcome | { readonly kind: 'refused'; readonly reason: string }>;
+    /** Installs `version`, the one read (`latest`) and announced in the task's label (Tynn #795), never whatever is newest later. */
+    readonly update: (provider: string, progress: (step: string | null) => void, version: string) => Promise<RepairOutcome | { readonly kind: 'refused'; readonly reason: string }>;
     /** PHP's live patch source (php-live): applies the security patches due within each installed line. Absent = not in this build. */
     readonly php?: (progress: (step: string | null) => void) => Promise<{ readonly updated: readonly string[]; readonly failed: readonly { readonly version: string; readonly reason: string }[] }>;
     /** Why a CLI is not updated (current, not installed, no newest version, could not be checked), one line each. */
@@ -89,9 +90,10 @@ export async function startupTasks(ports: StartupTaskPorts): Promise<StartupUpda
         tasks.push({
             label: `Updating ${d.label} ${d.from} → ${d.to}`,
             run: async (say) => {
-                const outcome = await ports.update(d.provider, (step) => { if (step) say(step); });
+                const outcome = await ports.update(d.provider, (step) => { if (step) say(step); }, d.to);
                 if (outcome.kind !== 'repaired') throw new Error(outcome.reason);
-                return `${d.label} ${outcome.from ?? d.from} → ${outcome.to}`;
+                // What was measured after; when it is not the version announced, that is said too.
+                return `${d.label} ${outcome.from ?? d.from} → ${outcome.to}${outcome.note ? ` (${outcome.note})` : ''}`;
             },
         });
     }
