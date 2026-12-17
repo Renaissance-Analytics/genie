@@ -395,6 +395,33 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         stagedSends = run.catch(() => undefined);
         return run;
     };
+    /**
+     * AN ANSWER WITH IMAGES (Tynn #1105): each image's BYTES are staged on the host first, in chunks under the frame cap,
+     * and the answer then names them (`{ question, staged }`) — never a path, never the page's name for the file, never
+     * the bytes inline (a screenshot is larger than a frame). `send` makes the call; what was staged for it is freed when
+     * it fails. An action without images is sent as it is.
+     */
+    const actWithImages = <T>(wire: FeatureAction, send: (action: FeatureAction) => Promise<T>): Promise<T> => {
+        const images = (wire as { kind: string; images?: unknown }).kind === 'deck.answerForm' ? (wire as { images?: unknown }).images : undefined;
+        if (images === undefined) return send(wire);
+        return oneAtATime(async () => {
+            if (!Array.isArray(images)) throw new Error('The images of an answer are a list of images.');
+            const refs: Array<{ question: unknown; staged: string }> = [];
+            for (const [k, image] of images.entries()) {
+                const bytes = (image as { bytes?: unknown } | null)?.bytes;
+                if (!(bytes instanceof Uint8Array)) { unstage(refs.map((r) => r.staged)); throw new Error(`Image ${k + 1} of this answer is not an image's bytes; paste or drop the image again.`); }
+                const staged = await stage(`question-image-${k + 1}`, bytes);
+                if (!staged.ok) { unstage(refs.map((r) => r.staged)); throw new Error(`Image ${k + 1} could not be sent: ${staged.reason}`); }
+                refs.push({ question: (image as { question?: unknown }).question, staged: staged.id });
+            }
+            try {
+                return await send({ ...(wire as object), images: refs } as unknown as FeatureAction);
+            } catch (error) {
+                unstage(refs.map((r) => r.staged));
+                throw error;
+            }
+        });
+    };
 
     /** A phone's push applied to its window: the whole detail, `null` for no such agent, or `undefined` = ask again. */
     const applyPush = (agentId: string, push: PhonePush): AgentDetail | null | undefined => {
@@ -686,7 +713,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             // to another device is never more than a frame can take: a phone, which holds no feature state, is told only
             // that it was done; a window driving this machine reads the snapshot again when it did not fit (remote-host.ts).
             act: async (action) => {
-                const result = await read<unknown>('features.act', deckActionForWire(action));
+                const result = await actWithImages(deckActionForWire(action), (wire) => read<unknown>('features.act', wire));
                 if (!isFeaturesRevision(result)) return result as FeatureData;
                 return phone ? (result as unknown as FeatureData) : read<FeatureData>('features.snapshot');
             },
@@ -910,9 +937,10 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             soundData: (key: string) => decodeJson<string | null>(() => read('features.soundData', key)),
             // P4 (Tynn #560): an action and its result. The limiter holds only a result that came as a blob: an action can take long.
             act: async (action: FeatureAction) => {
-                const wire = deckActionForWire(action);
-                if (tooLargeForFrame([wire])) throw new Error('this is too large to send to Genie in one piece');
-                const result = await read<unknown>('features.act', wire);
+                const result = await actWithImages(deckActionForWire(action), (wire) => {
+                    if (tooLargeForFrame([wire])) throw new Error('this is too large to send to Genie in one piece');
+                    return read<unknown>('features.act', wire);
+                });
                 if (!result || typeof result !== 'object' || !('jsonContent' in result)) return result as FeatureData;
                 return decodeJson<FeatureData>(async () => result);
             },

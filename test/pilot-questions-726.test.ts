@@ -155,7 +155,7 @@ describe('the Pilot’s window reports what the connected machine asks', () => {
         expect(main).toMatch(/items: \(\) => \[\.\.\.hostDeckNow, \.\.\.remoteQuestions\.items\(\)\]/);
         // Only another machine's question reaches main (question:remote, Tynn #912 2f-1): main answers it on that machine.
         expect(main).toMatch(/owns: \(id\) => remoteQuestions\.owns\(id\)/);
-        expect(main).toMatch(/answer: \(item, selections, notes\) => remoteQuestions\.act\(item, \{ kind: 'deck\.answerForm'/);
+        expect(main).toMatch(/answer: \(item, selections, notes, images\) => remoteQuestions\.act\(item, \{ kind: 'deck\.answerForm', selections, notes, images \}/);
         expect(main).toMatch(/dismiss: \(item, notes\) => remoteQuestions\.act\(item, \{ kind: 'deck\.dismiss'/);
         expect(main).toMatch(/ipcMain\.on\('genie:remote-questions'[\s\S]{0,300}remoteQuestions\.report\(/);
         expect(main).toMatch(/ipcMain\.on\('genie:remote-question-acted'[\s\S]{0,200}remoteQuestions\.settle\(/);
