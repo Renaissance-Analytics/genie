@@ -152,7 +152,7 @@ function HandledChip({ handled }: { handled: CueHandled }) {
 
 function CueDetail({ cue, handled, onOpenLink, onClose }: { cue: SoundCue; handled: ((deckId: string) => CueHandled | null) | undefined; onOpenLink: ((url: string) => void) | undefined; onClose: () => void }) {
     return (
-        <div data-cue-detail={cue.id} role="group" aria-label={cueWords(cue)} className="basis-full rounded-md border border-[var(--border-1)] bg-[var(--bg-2)] px-3 py-2 text-[12px]">
+        <div data-cue-detail={cue.id} role="group" aria-label={cueWords(cue)} className="relative z-40 basis-full rounded-md border border-[var(--border-1)] bg-[var(--bg-2)] px-3 py-2 text-[12px]">
             <div className="flex items-center gap-1.5">
                 <CueIcon cue={cue} size="sm" />
                 <span className="min-w-0 flex-1 truncate font-medium text-[var(--fg-1)]">{cueWords(cue)}</span>

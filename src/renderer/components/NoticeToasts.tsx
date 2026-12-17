@@ -26,7 +26,7 @@ export function NoticeToastStack({ view, row, onExpand }: { view: NoticeStackVie
                             <span className="font-semibold text-[var(--fg-1)]">{item.agentName ?? 'Genie'}</span>
                             {action ? <span data-notice-needs="" className="text-[var(--warning)]">Needs you</span> : null}
                         </div>
-                        <DeckRow item={item} {...row} />
+                        <DeckRow item={item} {...row} stacked />
                     </div>
                 );
             })}
