@@ -3,7 +3,7 @@ import type { Liveness, StalledReason } from '../core/hung-call.js';
 import { type AccountRecord, type ProviderAccountHome } from '../core/accounts.js';
 import { askedWhy, codexDecisionFor, permissionDecisionFor } from '../core/agent-ops.js';
 import { PROGRAM_LOOKUP_VARIABLE } from '../core/program-lookup.js';
-import { listModels, type ListModelsOptions, type McpServer, type SessionModelState } from '@particle-academy/prism-acp';
+import { listModels, type CodexConfig, type ListModelsOptions, type McpServer, type SessionModelState } from '@particle-academy/prism-acp';
 import { join } from 'node:path';
 import type { ListProviderModels } from '../core/provider-models.js';
 import type { SessionStore } from '@particle-academy/prism-harness';
@@ -22,6 +22,7 @@ import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
 import { deferredDriverFactory } from './deferred-driver.js';
 import { McpPreparationError } from './mcp-preparation-error.js';
 import { mcpOffFor, sameMcpServer } from '../core/agent-mcp.js';
+import { skillPolicyOptions } from '../core/agent-skill-switches.js';
 import { CLAUDE_DRIVER_CAPABILITIES, CODEX_DRIVER_CAPABILITIES, ClaudeDriver, CodexDriver, claudeAccounts, probeSessionStore } from '@particle-academy/prism-acp';
 import { respawnDecision, stayedWords } from '../core/claude-accounts.js';
 import { staysWhy, switchNoteFor } from '../core/account-switch.js';
@@ -492,6 +493,15 @@ export function codexTrustOptions(untrusted: GenieInstructionFiles | null): { co
     return { config: { project_doc_max_bytes: 0, 'skills.include_instructions': false } };
 }
 
+/**
+ * A CODEX THREAD'S CONFIG: the untrusted-workspace settings (codexTrustOptions) and the skills switched off for the agent
+ * (Tynn #1114, `skills.config`), in ONE `config`: two spreads of `config` would drop the first.
+ */
+export function codexConfigOptions(untrusted: GenieInstructionFiles | null, record: { readonly skillsOff?: readonly string[] | undefined }): { config?: CodexConfig } {
+    const config: CodexConfig = { ...codexTrustOptions(untrusted).config, ...skillPolicyOptions('codex', record).config };
+    return Object.keys(config).length > 0 ? { config } : {};
+}
+
 /** A Codex agent set to run unasked does not, in an untrusted workspace: Codex keeps its own approvals and sandbox. */
 export function codexRecordFor<T extends { readonly autoApprove?: boolean }>(record: T, untrusted: GenieInstructionFiles | null): T {
     return untrusted === null ? record : { ...record, autoApprove: false };
@@ -549,10 +559,10 @@ export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) =
 
     switch (record.provider) {
         case 'claude':
-            return (options) => new ClaudeDriver({ ...claudeOptionsFor(record, cwd, resumeSessionId), ...launch, ...claudeDriverAccountOptions(extras?.account),...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []) }, driverEvents(options.events));
+            return (options) => new ClaudeDriver({ ...claudeOptionsFor(record, cwd, resumeSessionId), ...launch, ...claudeDriverAccountOptions(extras?.account),...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(options.events));
 
         case 'codex':
-            return (options) => new CodexDriver({ ...codexOptionsFor(codexRecordFor(record, extras?.untrusted ?? null), cwd, resumeSessionId, extras?.mcpServers ?? []), ...launch, ...codexTrustOptions(extras?.untrusted ?? null), ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []) }, driverEvents(options.events));
+            return (options) => new CodexDriver({ ...codexOptionsFor(codexRecordFor(record, extras?.untrusted ?? null), cwd, resumeSessionId, extras?.mcpServers ?? []), ...launch, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...codexConfigOptions(extras?.untrusted ?? null, record) }, driverEvents(options.events));
 
         default:
             return null;

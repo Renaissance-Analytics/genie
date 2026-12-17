@@ -139,8 +139,11 @@ describe('the capability table', () => {
         // 196 with `updates.openLauncher` (local: a local window's "Updates (N)" asks the host to open the launcher's Updates
         // window) (Tynn #1058 L6).
         // 196: 197 with `questions.visualPart` (Tynn #796), less `tynnNetwork.setRole` (Genie no longer changes a workstation's role, Tynn #893).
-        expect(REMOTE_METHODS.length).toBe(196);
+        // 197 with `agents.setSkill` (one skill on or off for one agent, Tynn #1114): a write, agent-scoped.
+        expect(REMOTE_METHODS.length).toBe(197);
         expect(capabilityOf('questions.visualPart')).toBe('read');
+        expect(capabilityOf('agents.setSkill')).toBe('write');
+        expect(AGENT_SCOPED_METHODS).toContain('agents.setSkill');
         expect(capabilityOf('updates.openLauncher')).toBe('local');
         expect(capabilityOf('elevation.answer')).toBe('write');
         expect(capabilityOf('agents.setAppWakeCap')).toBe('write');

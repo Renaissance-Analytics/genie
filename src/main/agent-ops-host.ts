@@ -1,3 +1,4 @@
+import { withSkill } from '../core/agent-skill-switches.js';
 import { permissionDecisionFor } from '../core/agent-ops.js';
 import { isOsAgent } from '../core/os-agent.js';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -44,6 +45,7 @@ export interface AgentOpsPorts {
         setManageTabs(id: AgentRecord['id'], manageTabs: boolean): Promise<AgentRecord | null>;
         setDrivePages(id: AgentRecord['id'], drivePages: boolean): Promise<AgentRecord | null>;
         setMcpOff(id: AgentRecord['id'], mcpOff: readonly string[], mcpOn?: readonly string[]): Promise<AgentRecord | null>;
+        setSkillsOff(id: AgentRecord['id'], skillsOff: readonly string[]): Promise<AgentRecord | null>;
         /** What its workspace has off by default. Absent = a registry with no workspace defaults. */
         workspaceMcpOff?(workspaceId: string): readonly string[];
         setIssueWatch(id: AgentRecord['id'], setting: IssueWatchSetting): Promise<AgentRecord | null>;
@@ -543,6 +545,21 @@ export async function setMcpServer(ports: AgentOpsPorts, agentId: string, name: 
     const changed = withMcpServer(record, name, on, ports.registry.workspaceMcpOff?.(record.workspaceId) ?? []);
     if (!changed.ok) return changed;
     const updated = await ports.registry.setMcpOff(record.id, changed.record.mcpOff ?? [], changed.record.mcpOn ?? []);
+    return updated ? { ok: true, record: updated } : UNKNOWN;
+}
+
+/**
+ * ONE SKILL ON OR OFF FOR ONE AGENT (Tynn #1114). Kept on its record; its provider is told at the agent's next session
+ * start (session-host.ts realDriverFor, core/agent-skill-switches.ts skillPolicyOptions), so nothing restarts here.
+ */
+export async function setSkill(ports: AgentOpsPorts, agentId: string, name: unknown, on: unknown): Promise<{ ok: true; record: AgentRecord } | Refusal> {
+    const changed = withSkill({}, name, on);
+    if (!changed.ok) return changed;
+    const record = ports.registry.find(agentId);
+    if (!record) return UNKNOWN;
+    const next = withSkill(record, name, on);
+    if (!next.ok) return next;
+    const updated = await ports.registry.setSkillsOff(record.id, next.record.skillsOff);
     return updated ? { ok: true, record: updated } : UNKNOWN;
 }
 
