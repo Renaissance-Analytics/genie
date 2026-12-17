@@ -118,11 +118,12 @@ function SubmitButton({ icon, label, busyLabel, busy, disabled }: { icon: string
     return (
         <Button
             size="xs"
+            color="blue"
             labelClassName="contents"
             type="submit"
             data-tynn-submit=""
             disabled={busy || disabled}
-            className="inline-flex items-center gap-1 rounded-md border-0 bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-[var(--accent-fg,white)] hover:bg-[var(--accent)] hover:opacity-90 disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-medium"
         >
             <Icon name={busy ? 'loader' : icon} size="xs" className={busy ? 'animate-spin' : ''} />
             {busy ? busyLabel : label}

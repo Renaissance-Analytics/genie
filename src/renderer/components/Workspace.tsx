@@ -421,7 +421,7 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                     <div data-layout-control className="flex items-center gap-0.5 border-r border-[var(--border-1)] px-1.5" title="Terminal layout — remembered for this workspace">
                         {/* A choice of one, so a react-fancy MultiSwitch (a radio group, the mode in use checked), not four Buttons (Tynn #1115). */}
                         <MultiSwitch size="xs" aria-label="Terminal layout" value={layout} list={LAYOUT_MODES.map((m) => ({ value: m, label: m }))}
-                            onValueChange={(m) => ops.settings!.onSet('panel_layout', m)} className="text-[10px] uppercase tracking-wide [&_[role=radio]]:px-1.5 [&_[role=radio]]:py-0" />
+                            onValueChange={(m) => ops.settings!.onSet('panel_layout', m)} className="[&_[role=radio]]:px-1.5 [&_[role=radio]]:py-0 [&_[role=radio]]:text-[10px] [&_[role=radio]]:uppercase [&_[role=radio]]:tracking-wide" />
                     </div>
                 ) : null}
                 {state.terminals.map((t) => {
@@ -574,7 +574,7 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
             {closing ? (
                 <div data-terminal-close-confirm={closing.id} className="flex shrink-0 items-center gap-3 border-b border-[var(--warning)] bg-[var(--bg-1)] px-4 py-2 text-xs">
                     <span><span className="font-semibold">Close {closing.shell.split(/[\\/]/).pop()}?</span> Its shell is ended — whatever is running in it stops.</span>
-                    <Button size="xs" type="button" data-action="confirm-close-terminal" onClick={() => closeTerminal(closing.id)} className="ml-auto rounded-lg border-transparent bg-[var(--danger)] px-3 py-1 text-xs text-white hover:border-transparent hover:bg-[var(--danger)] hover:opacity-90">Close terminal</Button>
+                    <Button size="xs" color="red" type="button" data-action="confirm-close-terminal" onClick={() => closeTerminal(closing.id)} className="ml-auto rounded-lg px-3 py-1 text-xs">Close terminal</Button>
                     <Button size="xs" type="button" data-action="cancel-close-terminal" onClick={() => setState((s) => closeCancelled(s))} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-xs">Cancel</Button>
                 </div>
             ) : null}
@@ -737,7 +737,7 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                         Genie forgets this workspace and its {ops.agentCount} agents. The folder <span className="font-mono">{workspace.path}</span> is not touched — every file stays where it is.
                     </p>
                     <div className="mt-2 flex gap-2">
-                        <Button size="xs" type="button" data-action="confirm-remove" onClick={ops.onConfirmRemove} className="rounded-lg border-transparent bg-[var(--danger)] px-3 py-1.5 text-xs text-white hover:border-transparent hover:bg-[var(--danger)] hover:opacity-90">Remove from Genie</Button>
+                        <Button size="xs" color="red" type="button" data-action="confirm-remove" onClick={ops.onConfirmRemove} className="rounded-lg px-3 py-1.5 text-xs">Remove from Genie</Button>
                         <Button size="xs" type="button" onClick={ops.onCancelRemove} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-xs">Cancel</Button>
                     </div>
                 </div>
@@ -943,7 +943,7 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                     <span data-files-window-route="" className="font-mono text-[11px] text-[var(--fg-4)]">{`genie://files/${workspace.id}`}</span>
                     {/* A second pop-out of a window already open FOCUSES it (`FilesWindows.popOut` re-opens the route): that is the board's `Focus window`. */}
                     {onPopOutFiles ? <Button size="xs" type="button" data-action="focus-files-window" onClick={() => onPopOutFiles()} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Focus window</Button> : null}
-                    <Button size="xs" type="button" data-action="bring-back-files" onClick={() => onBringBackFiles?.()} className="rounded-md border border-[var(--primary-hover)] bg-[var(--primary)] px-2 py-0.5 text-[var(--primary-fg)] hover:bg-[var(--primary-hover)]">Bring back</Button>
+                    <Button size="xs" color="blue" type="button" data-action="bring-back-files" onClick={() => onBringBackFiles?.()} className="rounded-md px-2 py-0.5">Bring back</Button>
                 </div>
             ) : null}
             {/* FILES — ITS OWN TAB (beta.35 #41; the owner: the panel docked beside the dashboard was "garbage"): the tree
