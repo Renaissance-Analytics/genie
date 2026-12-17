@@ -1,8 +1,10 @@
+import { releaseLookOf, RELEASE_KINDS, type ReleaseKind } from './release-kind.js';
 import { sliceStateLabel, sliceStateOf, type ShownSliceState } from './slice-state.js';
 import type { TynnMismatchKind } from './tynn-api-version.js';
 import { type BoardLiveSignal, BOARD_LIVE, LIVE_QUIET_MS, type BoardOp, type BoardRefusal, type TynnBoardHost } from './tynn-board.js';
 import { parseFeatures, type FeaturesView } from './tynn-features.js';
 import { issuesQueryPath, normalizeIssueFilters, parseIssueQueue, type IssueQueueView } from './tynn-issues.js';
+import type { SpikesView } from './tynn-spikes.js';
 
 /**
  * THE TYNN TAB IS tynn.ai's WORKSPACE (genie#1295). The owner, 2026-10-31: "all I see is the board view for the tynn
@@ -15,7 +17,7 @@ import { issuesQueryPath, normalizeIssueFilters, parseIssueQueue, type IssueQueu
 
 // ── The tab's pages, in tynn.ai's order with tynn.ai's icons (projectTabs.js) ────────────────────────────────────────
 
-export type TynnSectionId = 'home' | 'issues' | 'plans' | 'board' | 'releases' | 'features' | 'activity' | 'manage';
+export type TynnSectionId = 'home' | 'issues' | 'plans' | 'board' | 'spikes' | 'releases' | 'features' | 'activity' | 'manage';
 export interface TynnSection { readonly id: TynnSectionId; readonly icon: string; readonly label: string }
 
 /**
@@ -27,6 +29,8 @@ export const TYNN_SECTIONS: readonly TynnSection[] = [
     { id: 'home', icon: 'home', label: 'Home' },
     { id: 'issues', icon: 'sparkles', label: 'Issues' },
     { id: 'board', icon: 'columns-3', label: 'Board' },
+    // tynn.ai's Spike page (PM GC-3, Tynn #936), where tynn.ai's nav has it: after the Board, before Releases.
+    { id: 'spikes', icon: 'flask-conical', label: 'Spikes' },
     { id: 'releases', icon: 'rocket', label: 'Releases' },
     { id: 'features', icon: 'layout-grid', label: 'Features' },
 ];
@@ -53,8 +57,8 @@ export function writeTynnSection(storage: Store | null, workspaceId: string, sec
 }
 
 /** A page of the tab that is read as one answer (the board has its own door and scope query). */
-export type TynnPage = 'issues' | 'releases' | 'home' | 'features';
-export const TYNN_PAGES: readonly TynnPage[] = ['issues', 'releases', 'home', 'features'];
+export type TynnPage = 'issues' | 'releases' | 'home' | 'features' | 'spikes';
+export const TYNN_PAGES: readonly TynnPage[] = ['issues', 'releases', 'home', 'features', 'spikes'];
 
 /**
  * What a page of the tab hears on the board's channel (0.15.0's releases and home `live.events`): each one is a doorbell
@@ -86,21 +90,22 @@ export const RELEASES_TOTALS = ['releases', 'slices'] as const;
 /** The page's calls, by the contract's action id (relative to the project's API base). */
 export const RELEASES_API: Readonly<Record<string, { readonly method: 'GET'; readonly path: string }>> = {
     'releases.overview': RELEASES_DATA_API,
+    // PM GC-3 (Tynn #936): each release's kind and status (narrowed by kind), and a waiting release's decision.
+    'releases.list': { method: 'GET', path: '/releases' },
+    'releases.decision': { method: 'GET', path: '/releases/{releaseId}/decision' },
 };
 /** What the page does not offer yet, and why: never silently missing (test/workspace-ux-contract.test.ts). */
-export const RELEASES_GAPS: Readonly<Record<string, string>> = {
-    'releases.list': 'GC-3 (Tynn #936): the Releases panel is rebuilt with the roadmap and hotfix kinds; until then it reads only the overview',
-    'releases.decision': 'GC-3 (Tynn #936): the Releases panel is rebuilt around the release decision (in, NOT in, evidence); the Repository panel\'s Tag release already reads it (core/release-tag.ts)',
-};
+export const RELEASES_GAPS: Readonly<Record<string, string>> = {};
+/** The status of a release waiting for its go: its card shows the release decision (the contract's `decision` state). */
+/** A release decision's answer (release_decision.v1); sign_url is the tynn.ai page where it is signed (tynn #535). */
+export const RELEASE_DECISION_ANSWER: readonly string[] = ['schema', 'version', 'required', 'decision', 'draft', 'sign_url'];
+export const RELEASE_WAITING_STATUS = 'review';
 /** Live on the board's own channel and rings: each burst is one read of Releases (as tynn.ai reloads its props). */
 export const RELEASES_LIVE = { channel: BOARD_LIVE.channel, events: TYNN_PAGE_EVENTS, refresh: 'read' } as const;
 /** The states the panel draws. */
-export const RELEASES_STATES = ['loading', 'totals', 'release-card', 'more-slices', 'refused', 'empty', 'live', 'reconnecting', 'not-linked', 'signed-out'] as const;
+export const RELEASES_STATES = ['loading', 'kind', 'totals', 'release-card', 'more-slices', 'decision', 'refused', 'empty', 'live', 'reconnecting', 'not-linked', 'signed-out'] as const;
 /** The contract's states the panel does not draw yet, and why. */
-export const RELEASES_STATE_GAPS: Readonly<Record<string, string>> = {
-    kind: 'GC-3 (Tynn #936): roadmap and hotfix releases apart, with the release list',
-    decision: 'GC-3 (Tynn #936): the release decision on its card',
-};
+export const RELEASES_STATE_GAPS: Readonly<Record<string, string>> = {};
 
 export interface ReleaseSlice { readonly id: string; readonly number: string | null; readonly title: string; readonly state: ShownSliceState | null }
 export interface Release {
@@ -116,8 +121,53 @@ export interface Release {
     readonly top: readonly ReleaseSlice[];
     /** How many more Slices than the card lists. */
     readonly more: number;
+    /** Roadmap or hotfix, from the release list (the overview names none); null when Tynn named none Genie knows. */
+    readonly kind: ReleaseKind | null;
 }
-export interface ReleasesView { readonly releases: readonly Release[]; readonly totalSlices: number }
+/** One release in Tynn's list (GET /releases): its kind and where it is (draft, active, review, released...). */
+export interface ReleaseListItem { readonly id: string; readonly number: string | null; readonly title: string; readonly status: string; readonly kind: ReleaseKind | null }
+/** A Slice (or issue) the decision names: in the release, or NOT in it. */
+export interface DecisionItem { readonly kind: string; readonly id: string; readonly number: string | null; readonly title: string; readonly state: string | null }
+/** A piece of evidence the decision rests on (a gate run, a review). */
+export interface DecisionEvidence { readonly kind: string; readonly outcome: string | null; readonly label: string | null; readonly commit: string | null; readonly url: string | null }
+/**
+ * A release decision (release_decision.v1) as the card draws it. Signed, it is the signed one; unsigned, it is Tynn's
+ * draft, what the signer would sign. Signing is Tynn's web app's (the contract has no sign action).
+ */
+export interface ReleaseDecisionView {
+    readonly source: 'signed' | 'draft';
+    readonly required: boolean;
+    readonly signed: boolean;
+    readonly valid: boolean;
+    readonly signedBy: string | null;
+    readonly signedAt: string | null;
+    /** Tynn's word for why it does not hold (unsigned, stale, used); null when it does. */
+    readonly problem: string | null;
+    readonly in: readonly DecisionItem[];
+    readonly notIn: readonly DecisionItem[];
+    readonly hiddenIn: number;
+    readonly hiddenNotIn: number;
+    readonly evidence: readonly DecisionEvidence[];
+    /** Where this decision is signed on tynn.ai (release_decision.v1 `sign_url`): an absolute https page, else null. */
+    readonly signUrl: string | null;
+}
+/** A release waiting for its go, with its decision (or why Tynn would not give it). */
+export interface WaitingRelease {
+    readonly id: string;
+    readonly number: string | null;
+    readonly title: string;
+    readonly kind: ReleaseKind | null;
+    readonly decision: ReleaseDecisionView | null;
+    readonly decisionRefused: string | null;
+}
+export interface ReleasesView {
+    readonly releases: readonly Release[];
+    readonly totalSlices: number;
+    /** The kind the page is narrowed to; null = every kind. */
+    readonly kind: ReleaseKind | null;
+    /** Releases waiting for their go (status review), each with its decision. */
+    readonly waiting: readonly WaitingRelease[];
+}
 
 /** Tynn's Releases overview (GET /releases/overview) as the tab draws it; null when it is not Releases. */
 export function parseReleases(json: unknown): ReleasesView | null {
@@ -143,9 +193,64 @@ export function parseReleases(json: unknown): ReleasesView | null {
             slicesAccepted: num(r.slices_accepted_count),
             top,
             more: Math.max(0, sliceCount - top.length),
+            kind: releaseLookOf(r)?.kind ?? null,
         }];
     });
-    return { releases, totalSlices: releases.reduce((n, r) => n + r.sliceCount, 0) };
+    return { releases, totalSlices: releases.reduce((n, r) => n + r.sliceCount, 0), kind: null, waiting: [] };
+}
+
+/** Tynn's release list (GET /releases, release.list: its `data`); null when it is not one. */
+export function parseReleaseList(json: unknown): ReleaseListItem[] | null {
+    if (!isRow(json) || !Array.isArray(json.data)) return null;
+    return rows(json.data).flatMap((r): ReleaseListItem[] => {
+        const id = str(r.id);
+        return id === null ? [] : [{ id, number: str(r.number), title: str(r.title) ?? '', status: str(r.status) ?? '', kind: releaseLookOf(r)?.kind ?? null }];
+    });
+}
+
+const decisionItems = (v: unknown): DecisionItem[] => rows(v).flatMap((i): DecisionItem[] => {
+    const id = str(i.id);
+    const n = str(i.number);
+    return id === null ? [] : [{ kind: str(i.kind) ?? 'slice', id, number: n === null ? null : `#${n}`, title: str(i.title) ?? '', state: str(i.state) }];
+});
+const decisionEvidence = (v: unknown): DecisionEvidence[] => rows(v).map((e) => ({
+    kind: str(e.kind) ?? 'evidence',
+    outcome: str(e.outcome),
+    label: str(e.gate) ?? str(e.gate_name) ?? str(e.title) ?? str(e.note),
+    commit: str(e.commit),
+    url: str(e.url),
+}));
+const nameOf = (v: unknown): string | null => (isRow(v) ? str(v.name) : str(v));
+/** A tynn.ai page Tynn sends to open outside the app: only an absolute https URL is one; anything else is no link. */
+export function tynnWebUrl(v: unknown): string | null {
+    const s = str(v);
+    if (s === null) return null;
+    try { return new URL(s).protocol === 'https:' ? s : null; } catch { return null; }
+}
+
+/** A release decision (release_decision.v1) as the card draws it; null when it is not one. */
+export function parseReleaseDecision(json: unknown): ReleaseDecisionView | null {
+    if (!isRow(json) || json.schema !== 'release_decision.v1' || !isRow(json.decision)) return null;
+    const d = json.decision;
+    const signed = d.signed === true;
+    const from = signed ? d : isRow(json.draft) ? json.draft : d;
+    const hidden = isRow(from.hidden) ? from.hidden : {};
+    const problem = isRow(d.problem) ? str(d.problem.message) ?? str(d.problem.code) : str(d.problem);
+    return {
+        source: signed ? 'signed' : 'draft',
+        required: json.required !== false && d.required !== false,
+        signed,
+        valid: d.valid === true,
+        signedBy: nameOf(d.signed_by),
+        signedAt: str(d.signed_at),
+        problem,
+        in: decisionItems(from.in),
+        notIn: decisionItems(from.not_in),
+        hiddenIn: num(hidden.in),
+        hiddenNotIn: num(hidden.not_in),
+        evidence: decisionEvidence(from.evidence),
+        signUrl: tynnWebUrl(json.sign_url),
+    };
 }
 
 // ── Home: Dashboard and Details (workspace-ux 0.15.0, surface `home`, parity row H1) ──────────────────────────────────
@@ -391,7 +496,7 @@ export type TynnPageActionAnswer = ({ ok: true } & TynnPageView) | { ok: true; p
 // ── Reading a page ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type TynnPageQuery = Readonly<Record<string, string | undefined>>;
-export type TynnPageView = { readonly page: 'issues'; readonly view: IssueQueueView } | { readonly page: 'releases'; readonly view: ReleasesView } | { readonly page: 'home'; readonly view: HomeView } | { readonly page: 'features'; readonly view: FeaturesView };
+export type TynnPageView = { readonly page: 'issues'; readonly view: IssueQueueView } | { readonly page: 'releases'; readonly view: ReleasesView } | { readonly page: 'home'; readonly view: HomeView } | { readonly page: 'features'; readonly view: FeaturesView } | { readonly page: 'spikes'; readonly view: SpikesView };
 
 /** GET a page of the workspace's project: only the query the page's contract declares, and only real values. */
 export function tynnPagePath(projectId: string, page: TynnPage, query: TynnPageQuery): string {
@@ -399,6 +504,8 @@ export function tynnPagePath(projectId: string, page: TynnPage, query: TynnPageQ
     const q = new URLSearchParams();
     // Features is read whole: the page takes no query (its tabs are the tab's own).
     if (page === 'features') return `/api/v1/projects/${encodeURIComponent(projectId)}/features`;
+    // Spikes is read by its own client (list, then a group); this is its list.
+    if (page === 'spikes') return `/api/v1/projects/${encodeURIComponent(projectId)}/spike-groups`;
     if (page === 'home') {
         if (query.section !== undefined && (HOME_SECTIONS as readonly string[]).includes(query.section)) q.append('section', query.section);
         if (query.range !== undefined && (HOME_RANGES as readonly string[]).includes(query.range)) q.append('range', query.range);

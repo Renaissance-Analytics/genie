@@ -9,9 +9,13 @@ import { releaseMarkOf, type ReleaseLook } from '../../core/release-kind.js';
 export function ReleaseKindMark({ release }: { release: ReleaseLook | null }) {
     if (release === null) return null;
     const mark = releaseMarkOf(release);
+    // Its name where a pointer and a screen reader find it: a roadmap release is only its icon (GC-3 review).
+    const name = `${mark.kind === 'hotfix' ? 'Hotfix' : 'Roadmap'} release`;
     return (
-        <Badge size="sm" color={mark.colour} variant={mark.solid ? 'solid' : 'soft'} data-release-kind={mark.kind} data-release-colour={mark.colour} title={mark.label} aria-label={mark.label}>
-            <Icon name={mark.icon} size="xs" />{mark.solid ? ` ${mark.label}` : null}
-        </Badge>
+        <span role="img" aria-label={name} title={name} data-release-kind={mark.kind} data-release-colour={mark.colour} className="inline-flex">
+            <Badge size="sm" color={mark.colour} variant={mark.solid ? 'solid' : 'soft'} aria-hidden="true">
+                <Icon name={mark.icon} size="xs" />{mark.solid ? ` ${mark.label}` : null}
+            </Badge>
+        </span>
     );
 }

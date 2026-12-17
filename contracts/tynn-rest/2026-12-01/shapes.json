@@ -1,5 +1,5 @@
 {
-    "about": "The REST contract dated below, as Tynn serves it (PM cutover C-4). Both token families serve the same paths and bodies. Each body lists every key path with its JSON type; a list is described by all its rows ([]), \"empty\" is an empty list or object. tests/Feature/PmCutover/Rest/ContractFixtureTest.php holds the live answers to this file.",
+    "about": "The REST contract dated below, as Tynn serves it (PM cutover C-4). Both token families serve the same paths and bodies. Each body lists every key path with its JSON type; a list is described by all its rows ([]), \"empty\" is an empty list or object. tests/Feature/PmCutover/Rest/ContractFixtureTest.php holds the live answers to this file; tests/Feature/PmCutover/Rest/SpikeGroupDecideTest.php holds the Spike group bodies (an open group of two Spikes awaiting review, decided by its owner through Genie: a draft).",
     "contract": "2026-12-01",
     "header": "Tynn-Version",
     "families": {
@@ -506,7 +506,8 @@
                 "draft.release_commit": "null",
                 "draft.version_digest": "string",
                 "draft.hidden.in": "number",
-                "draft.hidden.not_in": "number"
+                "draft.hidden.not_in": "number",
+                "sign_url": "string"
             }
         },
         "board.v1": {
@@ -598,6 +599,82 @@
                 "slices[].accepted_at": "null",
                 "slices[].updated_at": "string",
                 "ids[]": "list"
+            }
+        },
+        "spike_group.list": {
+            "request": "GET /spike-groups",
+            "status": 200,
+            "shape": {
+                "data[]": "list",
+                "data[].id": "string",
+                "data[].number": "number",
+                "data[].question": "string",
+                "data[].state": "string",
+                "data[].timebox_ends_at": "string",
+                "data[].overdue": "boolean",
+                "data[].spike_count": "number",
+                "data[].hidden_spikes": "number",
+                "data[].awaiting_review": "number",
+                "data[].updated_at": "string"
+            }
+        },
+        "spike_group.v1": {
+            "request": "GET /spike-groups/{group}",
+            "status": 200,
+            "shape": {
+                "spike_group.id": "string",
+                "spike_group.number": "number",
+                "spike_group.question": "string",
+                "spike_group.success_boundary": "string",
+                "spike_group.baseline": "string",
+                "spike_group.representative_data": "null",
+                "spike_group.timebox_ends_at": "string",
+                "spike_group.overdue": "boolean",
+                "spike_group.state": "string",
+                "spike_group.revision": "number",
+                "spike_group.repository.id": "string",
+                "spike_group.repository.name": "string",
+                "spike_group.created_at": "string",
+                "spike_group.spikes[]": "list",
+                "spike_group.spikes[].id": "string",
+                "spike_group.spikes[].number": "number",
+                "spike_group.spikes[].slug": "string",
+                "spike_group.spikes[].title": "string",
+                "spike_group.spikes[].state": "string",
+                "spike_group.spikes[].state_label": "string",
+                "spike_group.spikes[].overdue": "boolean",
+                "spike_group.spikes[].winner": "boolean",
+                "spike_group.spikes[].results[]": "list",
+                "spike_group.spikes[].results[].id": "string",
+                "spike_group.spikes[].results[].note": "string",
+                "spike_group.spikes[].results[].url": "null",
+                "spike_group.spikes[].results[].at": "string",
+                "spike_group.hidden_spikes": "number",
+                "spike_group.winner_slice_id": "null",
+                "spike_group.follow_on": "null",
+                "spike_group.memo": "null",
+                "spike_group.memo_history": "empty",
+                "spike_group.signoff.rule": "string",
+                "spike_group.signoff.label": "string",
+                "spike_group.signoff.owner_may_sign": "boolean",
+                "spike_group.signoff.url": "string"
+            }
+        },
+        "spike_group.decide": {
+            "request": "POST /spike-groups/{group}/decide",
+            "status": 200,
+            "shape": {
+                "spike_group.id": "string",
+                "spike_group.number": "number",
+                "state": "string",
+                "revision": "number",
+                "timebox_ends_at": "string",
+                "memo.id": "string",
+                "memo.status": "string",
+                "memo.digest": "string",
+                "signoff.status": "string",
+                "signoff.needed": "string",
+                "signoff.url": "string"
             }
         },
         "removed": {

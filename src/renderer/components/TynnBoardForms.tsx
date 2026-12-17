@@ -41,11 +41,15 @@ export function WordButton({ icon, label, word, onClick, disabled = false, data,
 /** A form's send: a real button that looks like one, with its own in-progress label while it runs. */
 export function SendButton({ icon, label, busyLabel, busy, disabled, data = {} }: { icon: string; label: string; busyLabel: string; busy: boolean; disabled: boolean; data?: Record<string, string> }) {
     return (
-        <Button variant="ghost" size="sm"
+        // Fancy's solid violet primary, the chat Send's own paint: an enabled send looks clickable in both themes. (It was a
+        // ghost Button on var(--accent), the pale violet-400 text accent in dark mode, with the ghost's soft text left on top,
+        // so an enabled Decide read as disabled; GC-3 review, 13c.) Fancy's base `disabled:opacity-50` fades it only when
+        // it is disabled or pending.
+        <Button color="violet" size="sm"
             type="submit"
             disabled={busy || disabled}
             labelClassName="inline-flex items-center gap-1"
-            className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-[var(--accent-fg,white)] hover:opacity-90 disabled:opacity-50"
+            className="inline-flex shrink-0 items-center gap-1 px-2.5 py-1 text-[12px]"
             data-tynn-submit=""
             {...data}
         >

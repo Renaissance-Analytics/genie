@@ -276,11 +276,65 @@ const tynn = {
     mode: 'match', seq: 0, log: [], triaged: false,
     deleted: [],
     s45: { state: 'ready', revision: 1, transitions: [], runs: [], evidence: [], sent: {}, tasks: [{ id: 't-101', task_number: 101, title: 'List every shortcut', status: 'done', order: 1 }] },
+    spike7: { decided: null, sent: null },
     releases: [
         { id: 'rel-24', number: '2.4.0', title: 'Winter release', status: 'active', release_kind: 'roadmap', updated_at: isoIn(-1) },
         { id: 'rel-25', number: '2.5.0', title: 'Spring planning', status: 'accepted', release_kind: 'roadmap', updated_at: isoIn(-1) },
+        // PM GC-3: the overview's two released releases (their kind is only here), and three waiting for their go.
+        { id: 'rel-23', number: '2.3.0', title: 'Autumn polish', status: 'released', release_kind: 'roadmap', updated_at: isoIn(-21) },
+        { id: 'rel-22', number: '2.2.0', title: 'Summer cleanup', status: 'released', release_kind: 'hotfix', updated_at: isoIn(-60) },
+        { id: 'rel-26', number: '2.4.1', title: 'Sync fixes', status: 'review', release_kind: 'roadmap', updated_at: isoIn(-0.2) },
+        { id: 'rel-27', number: '2.3.1', title: 'Login hotfix', status: 'review', release_kind: 'hotfix', updated_at: isoIn(-0.1) },
+        { id: 'rel-28', number: '2.4.2', title: 'No repository yet', status: 'review', release_kind: 'roadmap', updated_at: isoIn(-0.1) },
     ],
 };
+/** GET /releases/{id}/decision (release_decision.v1): rel-26 unsigned (Tynn's draft), rel-27 signed, rel-28 refused. */
+const decisionItem = (kind, n, title, state) => ({ kind, id: `s-${n}`, number: n, title, state });
+const SIGN_URL = 'https://tynn.ai/u/sample-owner/sample-project/releases';
+const DECISIONS = {
+    'rel-26': {
+        schema: 'release_decision.v1', sign_url: SIGN_URL, version: { id: 'rel-26', number: '2.4.1', title: 'Sync fixes' }, required: true,
+        decision: { required: true, signed: false, valid: false, consumed: false, problem: { code: 'evidence_missing', message: 'Cannot release release 2.4.1: it needs a signed release decision. Sign it on the Releases page.' }, record_id: null, signed_by: null, signed_at: null, in: [], not_in: [], hidden: { in: 0, not_in: 0 }, evidence: [] },
+        draft: {
+            version: { id: 'rel-26', number: '2.4.1' },
+            in: [decisionItem('slice', 51, 'Sync resumes after sleep', 'accepted'), decisionItem('slice', 52, 'Conflict banner names the file', 'accepted')],
+            not_in: [decisionItem('slice', 46, 'Offline queue', 'running'), decisionItem('slice', 38, 'Bulk export to CSV', 'ready')],
+            evidence: [{ kind: 'gate_run', outcome: 'pass', gate: 'scripts/ci/gate.sh', commit: 'c0ffee1', url: null }],
+            release_commit: 'c0ffee1', version_digest: 'sha256:abc', hidden: { in: 0, not_in: 3 },
+        },
+    },
+    'rel-27': {
+        schema: 'release_decision.v1', sign_url: SIGN_URL, version: { id: 'rel-27', number: '2.3.1', title: 'Login hotfix' }, required: true,
+        decision: {
+            required: true, signed: true, valid: true, consumed: false, problem: null, record_id: 'rd-1', signed_by: { id: 'u-2', name: 'Release Signer' }, signed_at: isoIn(-0.05),
+            in: [decisionItem('slice', 60, 'Login keeps the session', 'accepted')], not_in: [decisionItem('slice', 61, 'Remember the last workspace', 'ready')], hidden: { in: 0, not_in: 0 },
+            evidence: [{ kind: 'gate_run', outcome: 'pass', gate: 'scripts/ci/gate.sh', commit: 'beef123', url: null }],
+        },
+    },
+};
+/** rel-26 once the release signer has signed it on tynn.ai: the same release, its decision now the signed one. */
+const signedNow = (draft, at) => ({ ...draft, decision: { ...draft.decision, signed: true, valid: true, problem: null, record_id: 'rd-2', signed_by: { id: 'u-2', name: 'Release Signer' }, signed_at: at, in: draft.draft.in, not_in: draft.draft.not_in, hidden: draft.draft.hidden, evidence: draft.draft.evidence } });
+/** PM GC-3 Spikes: group 7 can be decided (both Spikes await review); group 5 is held up by a running Spike. */
+const SPIKE_SIGN_URL = 'https://tynn.ai/u/sample-owner/sample-project/spikes?group=7';
+const spikeRow = (n, title, state, label, results, over = {}) => ({ id: `s-${n}`, number: n, slug: title.toLowerCase().replace(/[^a-z0-9]+/g, '-'), title, state, state_label: label, overdue: false, winner: false, results, ...over });
+function spikeGroupBody(number) {
+    if (number === 5) {
+        return { spike_group: { id: 'g-5', number: 5, question: 'Does the new parser cut memory in half?', success_boundary: 'Peak memory under 200 MB on the big fixture', baseline: 'Today: 410 MB', representative_data: null, timebox_ends_at: isoIn(-1), overdue: true, state: 'open', revision: 2, repository: { id: REPO, name: 'sample-app' }, created_at: isoIn(-9),
+            spikes: [spikeRow(63, 'Streaming parser', 'awaiting_review', 'Awaiting review', [{ id: 'e-63', note: 'Peak 180 MB', url: null, at: isoIn(-2) }]), spikeRow(64, 'Arena allocator', 'running', 'Running', [], { overdue: true })],
+            hidden_spikes: 0, winner_slice_id: null, follow_on: null, memo: null, memo_history: [], signoff: { rule: 'owner', label: 'the project owner', owner_may_sign: true, url: 'https://tynn.ai/u/sample-owner/sample-project/spikes?group=5' } } };
+    }
+    const decided = tynn.spike7.decided;
+    return { spike_group: { id: 'g-7', number: 7, question: 'Which sync engine keeps up with 10k files?', success_boundary: 'Under 2 s for a full rescan of 10k files', baseline: 'Today: 9 s', representative_data: null, timebox_ends_at: isoIn(4), overdue: false, state: decided ? 'deciding' : 'open', revision: decided ? 5 : 4, repository: { id: REPO, name: 'sample-app' }, created_at: isoIn(-7),
+        spikes: [
+            spikeRow(61, 'Watcher on inotify', 'awaiting_review', 'Awaiting review', [{ id: 'e-61', note: 'Rescan 1.4 s on 10k files', url: 'https://ci.example.test/runs/61', at: isoIn(-1) }], { winner: Boolean(decided) && decided.winner === '61' }),
+            spikeRow(62, 'Polling with a hash cache', 'awaiting_review', 'Awaiting review', [{ id: 'e-62', note: 'Rescan 3.8 s on 10k files', url: null, at: isoIn(-1) }]),
+        ],
+        hidden_spikes: 0, winner_slice_id: decided ? 's-61' : null, follow_on: null,
+        memo: decided ? { id: 'm-1', status: 'draft', digest: 'd-1', author_type: 'user', created_at: isoIn(0), body: { decision: decided.decision, winner_slice_id: 's-61', measured_results: decided.measured_results, follow_on: decided.follow_on ?? null, no_follow_on_reason: null } } : null,
+        memo_history: decided ? [{ id: 'm-1', status: 'draft', author_type: 'user', created_at: isoIn(0) }] : [],
+        signoff: { rule: 'owner', label: 'the project owner', owner_may_sign: true, url: SPIKE_SIGN_URL } } };
+}
+const DECISION_REFUSAL = { refused: true, code: 'no_repository', message: 'Release 2.4.2 has no repository, so it has no release decision.', rule: { scope: 'release', key: 'decision.repository' }, missing: ['repository'], fix: { who: 'maintainer' } };
 function metaBody() {
     if (tynn.mode === 'newer') return { current: NEWER_DATE, versions: [{ date: NEWER_DATE, sunset: null }], min_genie: '2.0.0-beta.66' };
     return { current: API_DATE, versions: [{ date: API_DATE, sunset: null }], min_genie: '2.0.0-beta.66' };
@@ -325,7 +379,31 @@ function tynnAnswers(req, res) {
             tynn.deleted.push(proposed.id);
             entry.status = 204; res.writeHead(204); return res.end();
         }
-        if (req.method === 'GET' && path === `${base}/releases`) return reply(200, RELEASE_LIST());
+        if (req.method === 'GET' && path === `${base}/releases`) {
+            const kind = url.searchParams.get('kind');
+            const list = RELEASE_LIST();
+            return reply(200, kind ? { ...list, meta: { count: list.data.filter((r) => r.release_kind === kind).length }, data: list.data.filter((r) => r.release_kind === kind) } : list);
+        }
+        // PM GC-3: the Spike page's doors.
+        if (req.method === 'GET' && path === `${base}/spike-groups`) {
+            return reply(200, { data: [
+                { id: 'g-7', number: 7, question: 'Which sync engine keeps up with 10k files?', state: tynn.spike7.decided ? 'deciding' : 'open', timebox_ends_at: isoIn(4), overdue: false, spike_count: 2, hidden_spikes: 0, awaiting_review: 2, updated_at: isoIn(-0.1) },
+                { id: 'g-5', number: 5, question: 'Does the new parser cut memory in half?', state: 'open', timebox_ends_at: isoIn(-1), overdue: true, spike_count: 2, hidden_spikes: 0, awaiting_review: 1, updated_at: isoIn(-1) },
+            ] });
+        }
+        const group = req.method === 'GET' ? new RegExp(`^${base}/spike-groups/(7|5)$`).exec(path) : null;
+        if (group) return reply(200, spikeGroupBody(Number(group[1])));
+        if (req.method === 'POST' && path === `${base}/spike-groups/7/decide`) {
+            tynn.spike7.sent = { body, version };
+            if (body?.expected_revision !== 4) return reply(422, { refused: true, code: 'stale_revision', message: 'Spike group 7 changed since it was read.', rule: { scope: 'spike', key: 'decide.revision' }, missing: ['the group as it is now'], fix: { who: 'anyone' } });
+            tynn.spike7.decided = body;
+            return reply(200, { spike_group: { id: 'g-7', number: 7 }, state: 'deciding', revision: 5, timebox_ends_at: isoIn(4), memo: { id: 'm-1', status: 'draft', digest: 'd-1' }, signoff: { status: 'pending', needed: 'the project owner', url: SPIKE_SIGN_URL } });
+        }
+        const decided = req.method === 'GET' ? new RegExp(`^${base}/releases/([^/]+)/decision$`).exec(path) : null;
+        if (decided) {
+            if (decided[1] === 'rel-26' && tynn.rel26SignedAt) return reply(200, signedNow(DECISIONS['rel-26'], tynn.rel26SignedAt));
+            return DECISIONS[decided[1]] ? reply(200, DECISIONS[decided[1]]) : reply(422, DECISION_REFUSAL);
+        }
         if (req.method === 'POST' && path === `${base}/releases`) {
             const made = { id: `rel-${tynn.releases.length + 30}`, number: String(body?.title ?? ''), title: String(body?.title ?? ''), status: 'draft', release_kind: body?.release_kind === 'hotfix' ? 'hotfix' : 'roadmap', updated_at: isoIn(0) };
             tynn.releases.push(made);
@@ -558,6 +636,138 @@ try {
     check(Boolean(rel) && relText.includes('Autumn polish') && relText.includes('Exports stream instead of buffering'), 'A8-releases-draws-the-overview-and-its-top-slices', relText.slice(0, 200));
     await shot('3-releases');
 
+    // ── D. RELEASES AROUND THE RELEASE DECISION (PM GC-3, Tynn #936): each card's kind in release-kind.ts's colours, the
+    //    releases waiting for their go with their decision (Tynn's draft, or the signed one), a refused decision on its own
+    //    card, and the kind filter asking Tynn with ?kind=. ──
+    const releasesSeen = () => ev(`JSON.stringify({
+        kinds: Object.fromEntries([...document.querySelectorAll('[data-release]')].map((c) => [c.getAttribute('data-release'), c.querySelector('[data-release-kind]')?.getAttribute('data-release-kind') + '/' + c.querySelector('[data-release-colour]')?.getAttribute('data-release-colour')])),
+        waiting: [...document.querySelectorAll('[data-release-waiting]')].map((w) => ({
+            id: w.getAttribute('data-release-waiting'),
+            decision: w.querySelector('[data-release-decision]')?.getAttribute('data-release-decision') ?? null,
+            notIn: [...w.querySelectorAll('[data-decision-not-in]')].map((e) => e.getAttribute('data-decision-not-in')),
+            hidden: (w.querySelector('[data-decision-hidden="not_in"]')?.innerText ?? '').trim(),
+            evidence: [...w.querySelectorAll('[data-decision-evidence]')].map((e) => (e.innerText ?? '').replace(/\\s+/g, ' ').trim()),
+            signer: (w.querySelector('[data-decision-signer]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
+            lines: w.querySelectorAll('[data-decision-signer], [data-decision-problem]').length,
+            link: w.querySelector('[data-decision-sign-link]') ? { href: w.querySelector('[data-decision-sign-link]').getAttribute('href'), text: (w.querySelector('[data-decision-sign-link]').innerText ?? '').trim(), visible: w.querySelector('[data-decision-sign-link]').getBoundingClientRect().width > 0 } : null,
+            refused: (w.querySelector('[data-release-decision-refused]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
+            signButton: Boolean(w.querySelector('button[data-decision-sign]')),
+        })),
+        marks: [...document.querySelectorAll('[data-release-kind]')].map((m) => ({ kind: m.getAttribute('data-release-kind'), role: m.getAttribute('role'), label: m.getAttribute('aria-label'), title: m.getAttribute('title') })),
+        filter: Object.fromEntries([...document.querySelectorAll('[data-releases-kind-filter]')].map((b) => [b.getAttribute('data-releases-kind-filter'), b.getAttribute('aria-pressed')])),
+    })`).then((t) => JSON.parse(t ?? '{}'));
+    await waitFor('the releases waiting for their go', `document.querySelectorAll('[data-release-waiting]').length >= 3`, 30_000);
+    const seenAll = await releasesSeen();
+    check(seenAll.kinds?.['rel-23'] === 'roadmap/slate' && seenAll.kinds?.['rel-22'] === 'hotfix/red', 'D1-each-release-card-shows-its-kind-in-release-kind-colours', JSON.stringify(seenAll.kinds));
+    const w26 = seenAll.waiting?.find((w) => w.id === 'rel-26');
+    check(Boolean(w26) && w26.decision === 'draft' && w26.notIn.join(',') === 's-46,s-38' && /3 more/.test(w26.hidden) && w26.evidence.some((e) => e.includes('scripts/ci/gate.sh'))
+        && w26.lines === 1 && w26.signer.includes('Sign it on the Releases page') && w26.link?.href === SIGN_URL && w26.link?.text === 'Open in Tynn to sign' && w26.link?.visible === true && !w26.signButton,
+        'D2-an-unsigned-release-shows-tynns-draft-one-status-line-and-a-direct-link-to-sign-it', JSON.stringify(w26 ?? null));
+    const w27 = seenAll.waiting?.find((w) => w.id === 'rel-27');
+    check(Boolean(w27) && w27.decision === 'signed' && w27.signer.includes('Release Signer') && w27.notIn.join(',') === 's-61' && w27.link === null && !w27.signButton, 'D3-a-signed-release-shows-the-signed-decision-and-its-signer-and-no-sign-link', JSON.stringify(w27 ?? null));
+    const marks = seenAll.marks ?? [];
+    check(marks.length >= 5 && marks.every((m) => m.role === 'img' && m.label === `${m.kind === 'hotfix' ? 'Hotfix' : 'Roadmap'} release` && m.title === m.label), 'D7-every-kind-mark-is-named-for-pointer-and-screen-reader', JSON.stringify(marks));
+    const w28 = seenAll.waiting?.find((w) => w.id === 'rel-28');
+    check(Boolean(w28) && w28.decision === null && w28.refused.includes('has no repository'), 'D4-a-refused-decision-shows-tynns-reason-on-that-card-only', JSON.stringify(w28 ?? null));
+    // From the top, so the page's heading is in the picture (GC-3 review): rel-26 is the first waiting card.
+    await ev(`(() => { const p = document.querySelector('[data-tynn-page="releases"]'); if (p) p.scrollTop = 0; })()`); await sleep(300);
+    await shot('3b-release-waiting-draft');
+    const listAsked = tynn.log.length;
+    await ev(`document.querySelector('[data-releases-kind-filter="hotfix"]')?.click()`);
+    await waitFor('the hotfix releases', `!document.querySelector('[data-release="rel-23"]') && Boolean(document.querySelector('[data-release="rel-22"]'))`, 30_000);
+    await settled('Releases (hotfix)');
+    const seenHot = await releasesSeen();
+    const askedHot = tynn.log.slice(listAsked).filter((e) => e.path === `/api/v1/projects/${PROJECT}/releases`).map((e) => e.query);
+    check(askedHot.includes('?kind=hotfix') && Object.keys(seenHot.kinds ?? {}).join(',') === 'rel-22' && (seenHot.waiting ?? []).map((w) => w.id).join(',') === 'rel-27' && seenHot.filter?.hotfix === 'true' && seenHot.filter?.all === 'false',
+        'D5-the-hotfix-filter-asks-tynn-for-hotfixes-and-shows-only-them', JSON.stringify({ askedHot, kinds: seenHot.kinds, waiting: (seenHot.waiting ?? []).map((w) => w.id), filter: seenHot.filter }));
+    await ev(`document.querySelector('[data-tynn-page="releases"]')?.scrollIntoView({ block: 'start' })`); await sleep(300);
+    await shot('3d-releases-hotfix');
+    await ev(`document.querySelector('[data-releases-kind-filter="all"]')?.click()`);
+    await waitFor('all releases again', `Boolean(document.querySelector('[data-release="rel-23"]'))`, 30_000);
+    // The release signer signs rel-26 on tynn.ai; the page is read again (left and come back) and the SAME card now shows
+    // the signed decision: who signed it and today's date, and no link left to sign (GC-3 review: 3c is the state change).
+    tynn.rel26SignedAt = new Date().toISOString();
+    await section('home'); await settled('Home');
+    await section('releases');
+    await waitFor('rel-26 signed', `document.querySelector('[data-release-waiting="rel-26"] [data-release-decision]')?.getAttribute('data-release-decision') === 'signed'`, 30_000);
+    const w26After = (await releasesSeen()).waiting?.find((w) => w.id === 'rel-26');
+    check(Boolean(w26After) && w26After.decision === 'signed' && w26After.lines === 1 && w26After.signer.includes('Signed by Release Signer') && w26After.signer.includes(tynn.rel26SignedAt.slice(0, 10)) && w26After.link === null,
+        'D6-the-release-just-signed-shows-its-signer-and-date-and-no-sign-link', JSON.stringify(w26After ?? null));
+    await ev(`document.querySelector('[data-release-waiting="rel-26"]')?.scrollIntoView({ block: 'start' })`); await sleep(300);
+    await shot('3c-release-just-signed');
+
+    // ── E. SPIKES (PM GC-3, Tynn #936): tynn.ai's Spike page in the tab — the groups, a group's Spikes side by side with
+    //    their measured results, a group held up by a running Spike, and decide: the body Tynn receives, then the draft memo
+    //    waiting for its signer on tynn.ai with a direct link to sign. ──
+    const spikePress = (sel) => ev((a0) => { const el = document.querySelector(a0); if (!el || el.disabled) return false; el.click(); return true; }, sel);
+    const spikeFill = (sel, value) => ev((a0, a1) => {
+        const el = document.querySelector(a0); if (!el) return false;
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, a1);
+        el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+        return true;
+    }, sel, value);
+    const navSpikes = await ev(`(() => { const el = document.querySelector('[data-tynn-section="spikes"]'); return el ? { at: [...document.querySelectorAll('[data-tynn-section]')].map((x) => x.getAttribute('data-tynn-section')).join(',') } : null; })()`);
+    await section('spikes');
+    await waitFor('the Spike groups', `Boolean(document.querySelector('[data-spike-group="7"]'))`, 30_000);
+    await settled('Spikes');
+    const spikesSeen = () => ev(`JSON.stringify({
+        rows: [...document.querySelectorAll('[data-spike-group-row]')].map((r) => ({ n: r.getAttribute('data-spike-group-row'), pressed: r.getAttribute('aria-pressed'), overdue: Boolean(r.querySelector('[data-spike-group-overdue]')) })),
+        spikes: [...document.querySelectorAll('[data-spike]')].map((s) => ({ n: s.getAttribute('data-spike'), state: s.getAttribute('data-spike-state'), results: [...s.querySelectorAll('[data-spike-result]')].map((r) => (r.innerText ?? '').replace(/\\s+/g, ' ').trim()), winner: Boolean(s.querySelector('[data-spike-winner]')) })),
+        boundary: (document.querySelector('[data-spike-boundary]')?.innerText ?? '').trim(),
+        blocked: (document.querySelector('[data-spike-decide-blocked]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
+        decideOffered: Boolean(document.querySelector('[data-spike-decide-open]')),
+        awaiting: (document.querySelector('[data-spike-awaiting-signature]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
+        memo: (document.querySelector('[data-spike-memo]')?.innerText ?? '').trim(),
+        link: document.querySelector('[data-spike-sign-link]') ? { href: document.querySelector('[data-spike-sign-link]').getAttribute('href'), text: (document.querySelector('[data-spike-sign-link]').innerText ?? '').trim(), visible: document.querySelector('[data-spike-sign-link]').getBoundingClientRect().width > 0 } : null,
+        signButton: Boolean(document.querySelector('button[data-spike-sign]')),
+    })`).then((t) => JSON.parse(t ?? '{}'));
+    const s7 = await spikesSeen();
+    check(navSpikes?.at?.includes('board,spikes,releases') && s7.rows.map((r) => r.n).join(',') === '7,5' && s7.rows[0].pressed === 'true' && s7.rows[1].overdue === true
+        && s7.spikes.map((x) => `${x.n}:${x.state}`).join(',') === '61:awaiting_review,62:awaiting_review' && s7.spikes[0].results.some((r) => r.includes('Rescan 1.4 s')) && s7.boundary.includes('Under 2 s') && s7.decideOffered,
+        'E1-spikes-shows-the-groups-and-a-group-with-its-spikes-side-by-side-and-their-results', JSON.stringify({ nav: navSpikes, ...s7 }));
+    await shot('13-spikes');
+    await spikePress('[data-spike-group-row="5"]');
+    await waitFor('group 5', `Boolean(document.querySelector('[data-spike-group="5"]'))`, 30_000);
+    const s5 = await spikesSeen();
+    check(s5.blocked.includes('Spike #64 is Running') && !s5.decideOffered, 'E2-a-group-with-a-running-spike-says-which-and-offers-no-decide', JSON.stringify(s5));
+    await shot('13b-spikes-blocked');
+    await spikePress('[data-spike-group-row="7"]');
+    await waitFor('group 7 again', `Boolean(document.querySelector('[data-spike-group="7"] [data-spike-decide-open]'))`, 30_000);
+    await spikePress('[data-spike-decide-open]');
+    await waitFor('the decide form', `Boolean(document.querySelector('form[data-spike-decide-form]'))`, 10_000);
+    await spikeFill('[data-spike-decision]', 'Go with the inotify watcher: it rescans 10k files in 1.4 s.');
+    await spikeFill('[data-spike-winner-select]', '61');
+    await spikeFill('[data-spike-measured="61"] [data-measured-metric]', 'full rescan');
+    await spikeFill('[data-spike-measured="61"] [data-measured-value]', '1.4 s');
+    await spikeFill('[data-spike-measured="61"] [data-measured-conditions]', '10k files, warm cache');
+    await spikeFill('[data-spike-measured="62"] [data-measured-metric]', 'full rescan');
+    await spikeFill('[data-spike-measured="62"] [data-measured-value]', '3.8 s');
+    await spikeFill('[data-spike-follow-title]', 'Ship the inotify watcher');
+    await sleep(300);
+    await ev(`document.querySelector('form[data-spike-decide-form]')?.scrollIntoView({ block: 'center' })`); await sleep(200);
+    // The filled form's Decide is ENABLED when photographed (GC-3 review asked: its look is SendButton's own, not disabled).
+    const decideButton = await ev(`(() => { const b = document.querySelector('form[data-spike-decide-form] button[type="submit"]'); return b ? { disabled: b.disabled, text: (b.innerText ?? '').trim() } : null; })()`);
+    check(decideButton?.disabled === false && decideButton?.text === 'Decide', 'E3a-the-filled-decide-form-is-ready-to-send-when-photographed', JSON.stringify(decideButton));
+    // GC-3 review (13c): an enabled Decide LOOKS enabled: fully opaque, painted like the chat's Send (Fancy's violet primary)
+    // in the same window, its text the same colour. Background colour is unaffected by the chat Send's own disabled fade.
+    const decideLook = await ev(`JSON.stringify((() => { const b = document.querySelector('form[data-spike-decide-form] button[type="submit"]'); const ref = document.querySelector('[data-react-fancy-prompt-input-send]'); const look = (el) => { if (!el) return null; const cs = getComputedStyle(el); return { opacity: cs.opacity, bg: cs.backgroundColor, color: cs.color }; }; return { decide: look(b), chatSend: look(ref) }; })())`);
+    const dl = JSON.parse(decideLook ?? 'null');
+    check(dl?.decide?.opacity === '1' && dl?.chatSend != null && dl.decide.bg === dl.chatSend.bg && dl.decide.color === dl.chatSend.color && !/rgba\(0, 0, 0, 0\)|transparent/.test(dl.decide.bg),
+        'E3b-the-enabled-decide-is-opaque-and-painted-like-the-chat-send', decideLook);
+    await shot('13c-spikes-decide-form');
+    await spikePress('form[data-spike-decide-form] button[type="submit"]');
+    await waitFor('the draft awaiting its signer', `Boolean(document.querySelector('[data-spike-awaiting-signature]'))`, 30_000);
+    const sent = tynn.spike7.sent;
+    const wantBody = { winner: '61', decision: 'Go with the inotify watcher: it rescans 10k files in 1.4 s.', measured_results: [{ slice: '61', metric: 'full rescan', value: '1.4 s', conditions: '10k files, warm cache' }, { slice: '62', metric: 'full rescan', value: '3.8 s', conditions: null }], follow_on: { title: 'Ship the inotify watcher' }, expected_revision: 4 };
+    check(JSON.stringify(sent?.body) === JSON.stringify(wantBody) && sent?.version === API_DATE, 'E3-decide-sends-tynn-exactly-the-contracts-body', `sent ${JSON.stringify(sent ?? null)}`);
+    const sd = await spikesSeen();
+    check(/awaiting the project owner's signature on tynn\.ai/i.test(sd.awaiting) && sd.link?.href === SPIKE_SIGN_URL && sd.link?.text === 'Open in Tynn to sign' && sd.link?.visible === true && !sd.decideOffered && !sd.signButton
+        && sd.memo.includes('Go with the inotify watcher') && sd.spikes.find((x) => x.n === '61')?.winner === true,
+        'E4-after-decide-it-awaits-the-signers-signature-on-tynn-with-a-direct-link', JSON.stringify(sd));
+    await ev(`document.querySelector('[data-spike-awaiting-signature]')?.scrollIntoView({ block: 'center' })`); await sleep(200);
+    await shot('13d-spikes-awaiting-signature');
+
     await section('issues');
     await waitFor('the Issues queue', `Boolean(document.querySelector('[data-issue-card="i1"]'))`, 30_000);
     await settled('Issues');
@@ -630,8 +840,11 @@ try {
         await sleep(400);
     }
     const boardAt = await boardRowWidth();
-    const dockAt = await ev(`Math.round(document.querySelector('[data-chat-dock], [data-dock="chat"], aside[aria-label*="hat"]')?.getBoundingClientRect().width ?? -1)`);
-    check(Math.abs(boardAt - OWNER_BOARD) <= 20, 'C0-the-board-is-at-the-owners-width-about-1130', `board row ${boardAt} px in a ${windowWidth} px window; chat dock ${dockAt} px`);
+    // The chat dock is measured, never assumed (coordinator, GC-2 review): Shell.tsx's always-drawn [data-dock-frame="chat"]
+    // at its default width — chat-width.ts draws min(520, window − 560 kept for the view), never under the dock's 380.
+    const dockAt = await ev(`Math.round(document.querySelector('[data-dock-frame="chat"]')?.getBoundingClientRect().width ?? -1)`);
+    const dockDefault = Math.min(Math.max(380, windowWidth - 560), Math.max(380, 520));
+    check(Math.abs(boardAt - OWNER_BOARD) <= 20 && Math.abs(dockAt - dockDefault) <= 2, 'C0-the-board-is-at-the-owners-width-about-1130-beside-the-chat-dock-at-its-default', `board row ${boardAt} px in a ${windowWidth} px window; chat dock measured ${dockAt} px (default drawn ${dockDefault} px)`);
     // No lane cut while the Slice panel is open: every lane is wholly in the lanes' view or wholly out of it, and the panel
     // sits beside the lanes, never over them. A control first: the same gauge must see at least two lanes in view.
     const wholeLanes = (tag) => ev((a0) => {

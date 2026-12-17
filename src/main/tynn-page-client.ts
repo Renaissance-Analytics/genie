@@ -2,6 +2,9 @@ import { featuresActionRequest, featuresBody } from '../core/tynn-features.js';
 import { detailsBody, homeActionRequest, parseTynnPage, tynnPagePath, TYNN_PAGES, type TynnPage, type TynnPageActionAnswer, type TynnPageActionInput, type TynnPageView } from '../core/tynn-pages.js';
 import { bodyOf, NOT_LINKED, refusal, SIGNED_OUT, thrownRefusal, type TynnBoardPorts, type TynnBoardRefusal } from './tynn-board-client.js';
 import { readTynnIssues } from './tynn-issues-client.js';
+import { readTynnReleases } from './tynn-releases-client.js';
+import { decideBody, spikesActionRequest } from '../core/tynn-spikes.js';
+import { readTynnSpikes } from './tynn-spikes-client.js';
 
 /**
  * THE TYNN TAB'S OTHER PAGES TALK TO TYNN AS AN APP, the same way the board does (genie#1295; tynn-board-client.ts):
@@ -21,6 +24,10 @@ export async function readTynnPage(
         const answer = await readTynnIssues(ports, workspaceId, query);
         return answer.ok ? { ok: true, page, view: answer.view } : answer;
     }
+    // Releases reads three of the contract's doors (overview, list, each waiting release's decision): PM GC-3.
+    if (page === 'releases') return readTynnReleases(ports, workspaceId, query);
+    // Spikes reads the groups, then one group (PM GC-3).
+    if (page === 'spikes') return readTynnSpikes(ports, workspaceId, query);
     const projectId = ports.projectFor(workspaceId);
     if (projectId === null) return NOT_LINKED;
     if (!ports.signedIn()) return SIGNED_OUT;
@@ -57,6 +64,18 @@ export async function runTynnPageAction(ports: TynnBoardPorts, workspaceId: stri
         if (!ports.signedIn()) return SIGNED_OUT;
         let answer;
         try { answer = await ports.request(featureRequest.path, { method: featureRequest.method, ...(built.body !== undefined ? { body: built.body } : {}) }); }
+        catch (error) { return thrownRefusal(error); }
+        return answer.ok ? { ok: true, page: null } : refusal(answer);
+    }
+    // Spikes' decide (PM GC-3): the group's door; a person's decide is a draft memo, and the tab reads the group again to
+    // show it waiting for its signer on tynn.ai.
+    const decideRequest = typeof input.action === 'string' ? spikesActionRequest(projectId, input.action, input.id) : null;
+    if (decideRequest !== null) {
+        const built = decideBody(input.body);
+        if (!built.ok) return { ok: false, state: 'error', reason: built.reason };
+        if (!ports.signedIn()) return SIGNED_OUT;
+        let answer;
+        try { answer = await ports.request(decideRequest.path, { method: decideRequest.method, body: built.body }); }
         catch (error) { return thrownRefusal(error); }
         return answer.ok ? { ok: true, page: null } : refusal(answer);
     }
