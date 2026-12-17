@@ -18,6 +18,7 @@
  * filled primary). The close confirmation and Create are checked filled by their computed background, not only by eye. Prints `### shots <check>=PASS|FAIL`
  * per step and `### shots=PASS|FAIL`. Capped at 6 min; every exit ends what it started.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { spawn, execFileSync } from 'node:child_process';
@@ -99,22 +100,29 @@ class Cdp {
         if (r.exceptionDetails) throw new Error(`page threw: ${r.exceptionDetails.exception?.description ?? '?'}`);
         return r.result?.value;
     }
+    /** Runs a fixed function in the page with values as CDP arguments, never as code text (scripts/cdp-call.mjs). */
+    async call(fn, ...args) {
+        const raw = (method, params) => this.send(method, params).then((result) => ({ result }), (e) => ({ error: { message: e.message } }));
+        const f = await callFunction(raw, fn, args);
+        if (f?.error) throw new Error(`Runtime.callFunctionOn: ${f.error.message}`);
+        if (f?.result?.exceptionDetails) throw new Error(`page threw: ${f.result.exceptionDetails.exception?.description ?? '?'}`);
+        return f?.result?.result?.value;
+    }
 }
-const q = (s) => JSON.stringify(s);
 async function shot(name) {
     const s = await cdp.send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(join(OUT, `${name}.png`), Buffer.from(s.data, 'base64'));
     console.log(`SHOT ${name}.png`);
 }
-const present = (sel) => cdp.evaluate(`Boolean(document.querySelector(${q(sel)}))`);
-const press = (sel) => cdp.evaluate(`(() => { const el = document.querySelector(${q(sel)}); if (!el || el.disabled) return false; el.scrollIntoView({ block: 'nearest' }); el.click(); return true; })()`);
-const go = (hash) => cdp.evaluate(`window.location.hash = ${q(hash)}; true`);
+const present = (sel) => cdp.call((s) => Boolean(document.querySelector(s)), sel);
+const press = (sel) => cdp.call((s) => { const el = document.querySelector(s); if (!el || el.disabled) return false; el.scrollIntoView({ block: 'nearest' }); el.click(); return true; }, sel);
+const go = (hash) => cdp.call((h) => { window.location.hash = h; return true; }, hash);
 /** react-fancy's Button marks itself; a raw <button> does not. */
-const fancy = (sel) => cdp.evaluate(`document.querySelector(${q(sel)})?.hasAttribute('data-react-fancy-button') ?? null`);
+const fancy = (sel) => cdp.call((s) => document.querySelector(s)?.hasAttribute('data-react-fancy-button') ?? null, sel);
 /** An element's computed background, to tell a filled (danger, primary) button from a neutral one. */
-const fill = (sel) => cdp.evaluate(`(() => { const el = document.querySelector(${q(sel)}); return el ? getComputedStyle(el).backgroundColor : null; })()`);
+const fill = (sel) => cdp.call((s) => { const el = document.querySelector(s); return el ? getComputedStyle(el).backgroundColor : null; }, sel);
 /** The box of an element, for a size and alignment read beside the shot. */
-const box = (sel) => cdp.evaluate(`(() => { const r = document.querySelector(${q(sel)})?.getBoundingClientRect(); return r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)].join(',') : null; })()`);
+const box = (sel) => cdp.call((s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)].join(',') : null; }, sel);
 const rawButtons = () => cdp.evaluate(`[...document.querySelectorAll('button:not([data-react-fancy-button]):not([role=radio]):not([role=menuitem]):not([role=tab]):not([data-react-fancy-dropdown-trigger])')].filter((b) => !b.closest('[data-react-fancy-sidebar], [data-react-fancy-prompt-input], [data-react-fancy-tabs], [data-react-fancy-kanban]')).length`);
 
 const STORY = { id: 's1', story_number: 7, title: 'A backlog story to start', status: 'backlog', order: 0, task_count: 2, tasks_done: 0, claimed_by: null, claimed_by_me: false, can_start: true, can_move_to_qa: false, version_active: true };
@@ -273,7 +281,7 @@ try {
     await press('[data-tynn-new="story"]');
     check(Boolean(await until('the New story form', 10_000, () => present('[data-tynn-new-form="story"] [data-tynn-submit]'))), 'new-story-form');
     for (const [field, words] of [['input[aria-label="Title"]', 'A story from the shots'], ['textarea[aria-label="Description"]', 'Its description.']]) {
-        await cdp.evaluate(`document.querySelector(${q(`[data-tynn-new-form="story"] ${field}`)})?.focus(); true`);
+        await cdp.call((s) => { document.querySelector(s)?.focus(); return true; }, `[data-tynn-new-form="story"] ${field}`);
         await cdp.send('Input.insertText', { text: words });
     }
     const enabled = await until('Create enabled', 5_000, () => cdp.evaluate(`document.querySelector('[data-tynn-submit]')?.disabled === false`));
