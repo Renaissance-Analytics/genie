@@ -27,6 +27,14 @@ HOMES="$(cd "$ROOT/.." && pwd)/launcher-install-homes"
 PKG="$ROOT/release/tracks/packages"
 KEY="$ROOT/ci-out/setup/THROWAWAY-manifest-public-key.txt"
 fail() { echo "### launcher-install=FAIL $*"; cleanup; exit 1; }
+
+# >>> SAME HOST (Tynn #801)
+# Is the process with this pid still the host this row started? A pid alone is not a process: the kernel hands a stopped
+# host's pid to the next process. Its start time (field 22 of /proc/<pid>/stat, clock ticks since boot) tells them apart.
+# Not the exe link: once the uninstall removes the programs it reads "... (deleted)" while the host may still run.
+proc_start() { local s; s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1; s="${s##*) }"; set -- $s; echo "${20}"; }
+same_host() { [ -n "$2" ] && [ "$(proc_start "$1")" = "$2" ]; }
+# <<< SAME HOST
 pids_started=()
 cleanup() {
     local p
@@ -132,6 +140,8 @@ cat "$OUT/status-running.json"; echo
 HOST_PID="$(node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(s.host.running?s.host.pid:"")' "$OUT/status-running.json")"
 [ -n "$HOST_PID" ] || fail 'the launcher says no host is running'
 HOST_EXE="$(readlink "/proc/$HOST_PID/exe")"
+HOST_START="$(proc_start "$HOST_PID")"
+[ -n "$HOST_START" ] || fail "could not read the start time of genie-host (pid $HOST_PID)"
 [ "$HOST_EXE" = "$CODE/host/$BUILD/genie-host" ] || fail "genie-host runs from '$HOST_EXE', not its own folder $CODE/host/$BUILD"
 echo "genie-host pid $HOST_PID runs from $HOST_EXE"
 CLIENT_EXE=''
@@ -211,8 +221,8 @@ echo "--- 5. genie uninstall"
 pkill -f "$CODE/client/" 2>/dev/null || true
 as_person "$H" "$EXEC" uninstall >"$OUT/uninstall.log" 2>&1 || { cat "$OUT/uninstall.log"; fail 'genie uninstall failed'; }
 cat "$OUT/uninstall.log"
-for _ in $(seq 1 30); do kill -0 "$HOST_PID" 2>/dev/null || break; sleep 1; done
-kill -0 "$HOST_PID" 2>/dev/null && fail "genie-host (pid $HOST_PID) still runs after the uninstall"
+for _ in $(seq 1 30); do same_host "$HOST_PID" "$HOST_START" || break; sleep 1; done
+same_host "$HOST_PID" "$HOST_START" && fail "genie-host (pid $HOST_PID) still runs after the uninstall"
 grep -q 'genie-host' "$H/.genie/logs/genie-host.log" 2>/dev/null || true
 [ ! -e "$CODE" ] || fail 'the programs folder is still there'
 [ ! -e "$H/.local/bin/genie" ] && [ ! -e "$ENTRY" ] || fail 'the link or the desktop entry is still there'
