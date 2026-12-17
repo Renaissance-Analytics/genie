@@ -251,12 +251,9 @@ try {
         const closed = await closeWhatsNew(ev);
         check("0b. the What's new window was shown and is closed with its Close button", closed.closed);
     }
-    // THE SECURITY ALERT'S CHIP (Tynn #1118, steps 16-19) is kept only for a kind set to a sound (core/sound-cues.ts
-    // cueWanted), and a new security alert is None by default: chosen here, as the owner has it, with the speakers off.
-    for (const [key, value] of [['notification_sounds', false], ['sound_ghsecurity', 'synth']]) {
-        await ev([(k, v) => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: k, value: v }).then(() => true), key, value]);
-    }
-    check('0d. the security alert has a sound (speakers off), so its chip is kept', await waitFor('the security sound', `(window.genieTest ?? window.genie).features.snapshot().then((f) => f.settings?.values?.sound_ghsecurity === 'synth' && f.settings?.values?.notification_sounds === false)`, 15_000));
+    // DEFAULT SOUND SETTINGS, nothing picked (Tynn #1118): a new security alert's sound is None by default, and its chip
+    // and its toast must be there anyway. A row that chose a sound would hide exactly the bug the owner hit.
+    check('0d. CONTROL: the security alert’s sound is the default (None): nothing was picked for it', await waitFor('the settings', `(window.genieTest ?? window.genie).features.snapshot().then((f) => (f.settings?.values?.sound_ghsecurity ?? 'off') === 'off')`, 15_000));
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
     await ev(`window.location.hash = '#genie://dashboard'; true`);
     check('1. the live rate-limit notice is a toast in the bottom-left toast column, marked INFO', live && (await ev(toastClass(LIVE.id))) === 'info');
