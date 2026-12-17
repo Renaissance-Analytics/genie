@@ -10,6 +10,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { connectableWorkstations, mintConnectGrant, relayHostPorts, startRelayHost, type RelayHostStatus } from '../src/main/tynn-network.js';
 import { fakeTynnStorage, PAIRING_SCOPES, PAIRING_TOKEN, plainCredentialStore } from './helpers/tynn-storage.js';
+import { isTynnMetaCall, matchingTynnMeta } from './helpers/tynn-meta.js';
 import { fakeRelay, settle } from './relay-fake.js';
 
 /*
@@ -78,6 +79,9 @@ function cutOffTynn(initial: false | 'update_genie' | 'empty' | 'html' = false) 
             const path = url.slice(HOST.length);
             calls.push(`${init.method} ${path}`);
             const answer = (status: number, text: string) => ({ ok: status < 300, status, text: async () => text });
+            // /api/meta is the dated-API check (PM GC-1): the cutover Tynn that 426s an older Genie serves it to anyone,
+            // exempt from the date itself, so it is answered (as a Tynn matching this Genie) even while cut off.
+            if (isTynnMetaCall(path, init)) return matchingTynnMeta();
             if (state.cutOff === 'update_genie') return answer(426, JSON.stringify(CUT_OFF));
             if (state.cutOff === 'empty') return answer(426, '');
             if (state.cutOff === 'html') return answer(426, '<html>426</html>');
