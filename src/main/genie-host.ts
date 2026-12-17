@@ -2005,6 +2005,11 @@ async function main(): Promise<void> {
             activeOutHost?.setActiveOut(provider, view);
             accountsChangedNow?.();
         },
+        // Tynn #807: "no room" asks for the other accounts' usage again, as the Accounts panel opening does; each reading
+        // reaches the headroom feed, which checks again (and switches, under Switch).
+        readUsage: (_provider, ids) => {
+            for (const id of ids) { const account = accounts.get(id); if (account) void usageProbes.request(account); }
+        },
     });
     activeOutNow = activeOut;
     const checkActiveOut = (): void => { void activeOut.check().catch((error: unknown) => say(`when the active account runs out: ${error instanceof Error ? error.message : String(error)}`)); };
