@@ -491,7 +491,10 @@
         {
           "id": "slice.delete",
           "web": "DELETE slices.destroy",
-          "api": null,
+          "api": {
+            "method": "DELETE",
+            "path": "/slices/{sliceId}"
+          },
           "rule": "only a proposed Slice with no history; otherwise refused naming cancel or abandon"
         },
         {

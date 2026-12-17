@@ -86,9 +86,11 @@ describe('the Tynn tab\'s board, against the contract (0.15.0)', () => {
         for (const id of Object.keys(BOARD_API)) expect(BOARD_GAPS[id], id).toBeUndefined();
     });
 
-    it('the Slice evidence panel\'s accept and reject are GC-2\'s, named as gaps', () => {
-        expect(BOARD_GAPS['slice.accept']).toMatch(GC2);
-        expect(BOARD_GAPS['slice.reject']).toMatch(GC2);
+    it('the Slice evidence panel\'s accept and reject are offered (PM GC-2), each at the contract\'s door', () => {
+        expect(BOARD_GAPS['slice.accept']).toBeUndefined();
+        expect(BOARD_GAPS['slice.reject']).toBeUndefined();
+        expect(BOARD_API['slice.accept']).toEqual({ method: 'POST', path: '/slices/{sliceId}/accept' });
+        expect(BOARD_API['slice.reject']).toEqual({ method: 'POST', path: '/slices/{sliceId}/reject' });
     });
 
     it('offers each card only verbs it has the call for, each to the state the contract names', () => {

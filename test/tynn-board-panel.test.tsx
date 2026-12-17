@@ -241,7 +241,10 @@ describe('the board\'s controls', () => {
     });
 
     it('a refused verb shows Tynn\'s words', () => {
-        expect(render(ready(VIEW, { refused: 'genie is at its WIP limit (3 of 3).' }))).toMatch(/data-tynn-board-refused=""[^>]*>genie is at its WIP limit \(3 of 3\)\.</);
+        // Tynn's words in their own span, so its rule (GC-2) can sit beside them; with no rule given, none is drawn.
+        const html = render(ready(VIEW, { refused: 'genie is at its WIP limit (3 of 3).' }));
+        expect(html).toMatch(/data-tynn-board-refused=""[^>]*><span>genie is at its WIP limit \(3 of 3\)\.<\/span><\/p>/);
+        expect(html).not.toMatch(/data-tynn-board-refused-rule/);
     });
 
     it('nothing to show says why: loading, not linked, signed out, an error', () => {
@@ -252,7 +255,7 @@ describe('the board\'s controls', () => {
     });
 });
 
-describe('a card\'s detail: its Slice, minimal until the Slice panel (GC-2)', () => {
+describe('a card\'s detail: its Slice, in the Slice evidence panel (GC-2; its review, evidence and forms: tynn-slice-panel-gc2)', () => {
     it('its number, title as text, state, description, criteria and tasks, and a Close', () => {
         const detail = parseDetail(sliceJson('s1', { acceptance_criteria: ['It pulls'] }))!;
         const html = render(ready(VIEW, { detail }));
@@ -261,7 +264,7 @@ describe('a card\'s detail: its Slice, minimal until the Slice panel (GC-2)', ()
         expect(aside).toMatch(/data-tynn-detail-state="running"[^>]*>Running</);
         expect(aside).toContain('The board, pulled.');
         expect(aside).toContain('It pulls');
-        expect(aside).toMatch(/#1 Columns/);
+        expect(aside).toMatch(/data-tynn-task="t1"[^>]*>.*#1.*Columns/s);
         expect(aside).toMatch(/data-tynn-detail-close=""/);
     });
 

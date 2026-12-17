@@ -82,7 +82,13 @@ export const BOARD_API: Readonly<Record<string, { readonly method: BoardMethod; 
     'slice.claim': post('/slices/{sliceId}/claim'),
     'slice.unclaim': post('/slices/{sliceId}/unclaim'),
     'slice.assign': post('/slices/{sliceId}/assign'),
+    'slice.accept': post('/slices/{sliceId}/accept'),
+    'slice.reject': post('/slices/{sliceId}/reject'),
+    'slice.edit': { method: 'PATCH', path: '/slices/{sliceId}' },
+    'slice.move': post('/slices/{sliceId}/move'),
     'slice.detail': { method: 'GET', path: '/slices/{sliceId}' },
+    'release.create': post('/releases'),
+    'release.edit': { method: 'PATCH', path: '/releases/{releaseId}' },
     'release.accept': post('/releases/{releaseId}/accept'),
     'release.reject': post('/releases/{releaseId}/reject'),
     'release.activate': post('/releases/{releaseId}/activate'),
@@ -100,25 +106,20 @@ export const BOARD_API: Readonly<Record<string, { readonly method: BoardMethod; 
     'task.unclaim': post('/tasks/{taskId}/unclaim'),
     'task.assign': post('/tasks/{taskId}/assign'),
     'task.delete': { method: 'DELETE', path: '/tasks/{taskId}' },
+    'task.create': post('/tasks'),
+    'task.edit': { method: 'PATCH', path: '/tasks/{taskId}' },
+    'task.move': post('/tasks/{taskId}/move'),
+    // A proposed Slice with no history only; anything else is refused (422) naming cancel or abandon.
+    'slice.delete': { method: 'DELETE', path: '/slices/{sliceId}' },
     'board.claimants': { method: 'GET', path: '/claimants' },
 };
 
-/** The contract's actions this board does not offer yet, and why. GC-2 (Tynn #1064) is the Slice panel. */
+/** The contract's actions this board does not offer, and why. GC-2 (Tynn #1064) is the Slice evidence panel. */
 const GC2 = 'GC-2 (Tynn #1064)';
 export const BOARD_GAPS: Readonly<Record<string, string>> = {
     'board.pull': 'Tynn gives the web\'s Pull next no API; the board\'s Pull next runs slice.run on the answer\'s `next` instead',
-    'slice.delete': 'Tynn\'s contract gives deleting a Slice no API (only a proposed Slice with no history may go); cancel instead',
     'release.detail': 'Tynn\'s contract gives a release\'s page no API; the Releases page shows a release',
-    'slice.accept': `Accepting needs the Slice evidence panel (its acceptance checklist and what is missing): ${GC2}`,
-    'slice.reject': `Rejecting needs the Slice evidence panel (the changes requested): ${GC2}`,
-    'slice.edit': `Editing a Slice's own fields is the Slice panel's: ${GC2}`,
-    'slice.move': `Moving a Slice to another release (its release picker) is the Slice panel's: ${GC2}`,
-    'release.create': `Creating and editing a release (its form) waits for the Releases page's realignment: ${GC2}`,
-    'release.edit': `Creating and editing a release (its form) waits for the Releases page's realignment: ${GC2}`,
-    'task.create': `A Slice's tasks are in its slice.v1 body, edited in the Slice panel: ${GC2}`,
-    'task.edit': `A Slice's tasks are in its slice.v1 body, edited in the Slice panel: ${GC2}`,
-    'task.detail': `A Slice's tasks are in its slice.v1 body; a task's own detail is the Slice panel's: ${GC2}`,
-    'task.move': `A Slice's tasks are in its slice.v1 body, ordered in the Slice panel: ${GC2}`,
+    'task.detail': `A task is read in its Slice's slice.v1 body, which the Slice evidence panel draws (${GC2}); no call of its own`,
 };
 
 /**
@@ -130,10 +131,17 @@ export const SLICE_VERBS: Readonly<Partial<Record<SliceState, readonly string[]>
     proposed: ['ready', 'cancel'],
     ready: ['run', 'unready', 'block', 'cancel'],
     running: ['submit', 'abandon', 'fail', 'block', 'cancel'],
-    awaiting_review: ['block', 'cancel'],
+    awaiting_review: ['accept', 'reject', 'block', 'cancel'],
     blocked: ['unblock', 'cancel'],
+    rejected: ['repropose', 'cancel'],
+    failed: ['repropose', 'cancel'],
     accepted: [],
 };
+/**
+ * The verbs only the Slice evidence panel offers, as the person (PM GC-2): accepting or rejecting is a review, done with
+ * the acceptance checklist and what is missing in view, never a card's one-click button.
+ */
+export const PANEL_VERBS: readonly string[] = ['accept', 'reject'];
 /** Verbs Tynn refuses without a `reason` (SliceWorkflow::NEEDS_REASON; reject is GC-2). */
 export const SLICE_VERB_NEEDS_REASON: readonly string[] = ['unready', 'fail', 'reject', 'block', 'cancel', 'repropose'];
 
@@ -141,11 +149,34 @@ export const SLICE_VERB_NEEDS_REASON: readonly string[] = ['unready', 'fail', 'r
 export const BOARD_STATES = [
     'loading', 'repo-picker', 'empty-column', 'proposed-collapsed', 'wip-counter', 'wip-at-limit', 'pull-next', 'refused',
     'hotfix', 'lens', 'detail', 'read-only', 'claimed', 'assign', 'live', 'reconnecting', 'not-linked', 'signed-out',
+    'delete-proposed',
 ] as const;
 /** The contract's states the tab does not draw yet, and why. */
-export const BOARD_STATE_GAPS: Readonly<Record<string, string>> = {
-    'delete-proposed': `Tynn's contract gives deleting a Slice no API (slice.delete); the Delete is the Slice panel's: ${GC2}`,
-};
+export const BOARD_STATE_GAPS: Readonly<Record<string, string>> = {};
+
+/** A lane's least width, and the gap between lanes (the board's `gap-2`). */
+export const LANE_MIN = 200;
+export const LANE_GAP = 8;
+
+/**
+ * The lanes the board's row shows at `width`: as many whole lanes as fit at LANE_MIN (never more than there are, never
+ * fewer than one), each widened so they fill the row exactly, so a stop of the row's scroll is always at a lane's edge
+ * and no lane is cut (the coordinator's GC-2 review). An unmeasured row (0) is null: the board's own layout until it is.
+ */
+export function laneFit(width: number, lanes: number): { shown: number; lane: number } | null {
+    if (!(width > 0) || lanes < 1) return null;
+    const shown = Math.min(lanes, Math.max(1, Math.floor((width + LANE_GAP) / (LANE_MIN + LANE_GAP))));
+    return { shown, lane: Math.floor((width - (shown - 1) * LANE_GAP) / shown) };
+}
+
+/**
+ * The first lane in view after bringing lane `index` into it, from `first`, with `shown` lanes in view of `lanes`: moved as
+ * little as it can (a lane already in view moves nothing), never past the last full view.
+ */
+export function laneFirstFor(index: number, first: number, shown: number, lanes: number): number {
+    const next = index < first ? index : index >= first + shown ? index - shown + 1 : first;
+    return Math.max(0, Math.min(next, Math.max(0, lanes - shown)));
+}
 
 /** The release kinds and colour tokens a card's release chip draws (release-kind.ts holds the contract's lists). */
 export const BOARD_RELEASE_KINDS = RELEASE_KINDS;
@@ -216,6 +247,10 @@ export type TynnBoardState =
         readonly state: 'ready';
         readonly view: BoardView;
         readonly refused?: string | null;
+        /** The rule that refused it, when Tynn named one (a WIP limit's `repo · wip.limit`; PM GC-2). */
+        readonly refusedRule?: string | null;
+        /** The card the refused step was pressed on: the refusal is drawn there, where it was pressed (PM GC-2). */
+        readonly refusedOn?: string | null;
         /** The open card's Slice (the scope's focus), or null with why when Tynn would not show it. */
         readonly detail?: BoardDetail | null;
         readonly detailRefused?: string | null;
@@ -225,15 +260,25 @@ export type TynnBoardState =
 
 /** One action on the board: the contract's id, the item's ids, and its body (a propose's fields, a verb's reason, an assignee). */
 export interface BoardActionInput { readonly action: string; readonly ids: BoardIds; readonly body?: Readonly<Record<string, unknown>> }
+/**
+ * A refused Slice step in full (slice.refusal, PM GC-2): its code, the rule that refused it, what is missing, and who can
+ * fix it — so the evidence panel can name the rule and list the missing evidence, not just say no.
+ */
+export interface SliceRefusalDetail {
+    readonly code?: string;
+    readonly rule?: { readonly scope: string; readonly key: string };
+    readonly missing?: readonly string[];
+    readonly fix?: { readonly who: string };
+}
 export type BoardRefusal =
-    | { ok: false; state: 'not-linked' | 'signed-out' | 'transition-refused' | 'error'; reason: string }
+    | ({ ok: false; state: 'not-linked' | 'signed-out' | 'transition-refused' | 'error'; reason: string } & SliceRefusalDetail)
     /** This Genie and this Tynn do not match (PM GC-1): who must update. Drawn as a notice, never a grey line. */
     | { ok: false; state: 'mismatch'; kind: TynnMismatchKind; reason: string };
 /** What the tab needs from the host: the board at a scope, and one action — both for the WORKSPACE's own project. */
 export interface TynnBoardHost {
     read(workspaceId: string, scope: BoardScope): Promise<{ ok: true; view: BoardView; detail?: BoardDetail | null; detailRefused?: string | null } | BoardRefusal>;
-    /** One action; `board.claimants` answers the project's eligible claimants. */
-    act(workspaceId: string, input: BoardActionInput): Promise<{ ok: true; claimants?: readonly Claimant[] } | BoardRefusal>;
+    /** One action; `board.claimants` answers the project's eligible claimants, `releases.list` its releases (PM GC-2). */
+    act(workspaceId: string, input: BoardActionInput): Promise<{ ok: true; claimants?: readonly Claimant[]; releases?: readonly ReleaseOption[] } | BoardRefusal>;
     /** What changed on the board since a cursor (and the open card's Slice, when that card changed). */
     changes?(workspaceId: string, scope: BoardScope, cursor: string, ids: readonly string[]): Promise<{ ok: true; changes: BoardChanges; detail?: BoardDetail | null } | BoardRefusal>;
     /** Follow the workspace's board — its live state and its rings — until the answer is called. */
@@ -257,11 +302,17 @@ const STEP: Readonly<Record<string, { icon: string; label: string }>> = {
     unblock: { icon: 'circle-play', label: 'Unblock' },
     cancel: { icon: 'archive-x', label: 'Cancel' },
     repropose: { icon: 'corner-left-up', label: 'Propose again' },
+    accept: { icon: 'check-check', label: 'Accept' },
+    reject: { icon: 'message-square-reply', label: 'Reject' },
 };
+/** A verb's look, for the card's buttons and the evidence panel's. */
+export function stepLook(verb: string): { icon: string; label: string } {
+    return STEP[verb] ?? { icon: 'arrow-right', label: verb };
+}
 
 function stepsFor(state: ShownSliceState, readOnly: boolean): BoardStep[] {
     if (readOnly || state === 'unknown') return [];
-    return (SLICE_VERBS[state] ?? []).map((verb) => {
+    return (SLICE_VERBS[state] ?? []).filter((verb) => !PANEL_VERBS.includes(verb)).map((verb) => {
         const look = STEP[verb] ?? { icon: 'arrow-right', label: verb };
         return { verb, actionId: `slice.${verb}`, label: look.label, icon: look.icon, needsReason: SLICE_VERB_NEEDS_REASON.includes(verb) };
     });
@@ -396,6 +447,8 @@ export function startPlan(item: { readonly holder?: BoardClaim | null; readonly 
 
 /** One of the project's eligible claimants (GET /claimants): a member or an agent. */
 export interface Claimant { readonly type: 'user' | 'agent'; readonly id: string; readonly name: string }
+/** A release the board's pickers offer (release.list, PM GC-2): its id, number, title, status and kind. */
+export interface ReleaseOption { readonly id: string; readonly number: string; readonly title: string; readonly status: string; readonly kind: 'roadmap' | 'hotfix' }
 export function parseClaimants(json: unknown): Claimant[] {
     const rows = isRow(json) && Array.isArray(json.claimants) ? json.claimants : [];
     return rows.filter(isRow).flatMap((r) => {
@@ -412,27 +465,120 @@ export function assignBody(raw: unknown): { assignee_type: 'user' | 'agent'; ass
     return (raw.type === 'user' || raw.type === 'agent') && id !== null ? { assignee_type: raw.type, assignee_id: id } : null;
 }
 
+type Body = Record<string, unknown>;
+type Shaped = { body: Body } | { refused: string };
+const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+const lines = (v: unknown): string[] => (Array.isArray(v) ? v.map(text).filter((x) => x !== '') : []);
+
 /**
- * What a propose sends (POST /slices, SliceDoor's propose arguments): a title, a description when given, and a release —
- * the one named, else the one the board is narrowed to. Never a state: a Slice starts proposed. Null without a title.
+ * What a propose sends (POST /slices, SliceDoor::propose): a title, a description and a release — the one named, else the
+ * one the board is narrowed to — and, for a Spike, its group. Never a state: a Slice starts proposed. Tynn requires all
+ * three, so a propose missing one is refused here, saying which (PM GC-2: an un-narrowed board sent none, and got a 422).
  */
-export function proposeBody(raw: unknown, scope: BoardScope): Record<string, string> | null {
+export function proposeShape(raw: unknown, scope: BoardScope): Shaped {
     const b = isRow(raw) ? raw : {};
-    const title = typeof b.title === 'string' ? b.title.trim() : '';
-    if (title === '') return null;
-    const out: Record<string, string> = { title };
-    const description = typeof b.description === 'string' ? b.description.trim() : '';
-    if (description !== '') out.description = description;
+    const title = text(b.title);
+    if (title === '') return { refused: 'A new Slice needs a title.' };
+    const description = text(b.description);
+    if (description === '') return { refused: 'A new Slice needs a description: what it does, for whom.' };
     const release = str(b.release_id) ?? scope.release ?? null;
-    if (release !== null) out.release_id = release;
+    if (release === null) return { refused: 'Pick the release this Slice goes in.' };
+    const body: Body = { title, description, release_id: release };
+    const group = num(b.spike_group);
+    if (group !== null) body.spike_group = group;
+    return { body };
+}
+/** The body of a propose Tynn would take; null when one of its three is missing (proposeShape says which). */
+export function proposeBody(raw: unknown, scope: BoardScope): Body | null {
+    const shaped = proposeShape(raw, scope);
+    return 'body' in shaped ? shaped.body : null;
+}
+
+/** What each step carries besides its reason (SliceDoor: run records its branch and job, submit its PR and head). */
+const VERB_FIELDS: Readonly<Record<string, readonly string[]>> = { run: ['branch', 'tms_job_id'], submit: ['pr_url', 'head_commit'] };
+
+/**
+ * What a Slice's step sends: its reason when Tynn wants one (null without it: nothing is sent), what the step records
+ * (run: branch and TMS job; submit: PR and head commit; reject: whether changes are requested) and the revision the person
+ * read (`expected_revision`), so a Slice that moved since is refused rather than stepped twice. Nothing else.
+ */
+export function verbBody(verb: string, raw: unknown): Body | null {
+    const b = isRow(raw) ? raw : {};
+    const out: Body = {};
+    if (SLICE_VERB_NEEDS_REASON.includes(verb)) {
+        const reason = text(b.reason);
+        if (reason === '') return null;
+        out.reason = reason;
+    }
+    for (const key of VERB_FIELDS[verb] ?? []) {
+        const value = text(b[key]);
+        if (value !== '') out[key] = value;
+    }
+    if (verb === 'reject' && typeof b.changes_requested === 'boolean') out.changes_requested = b.changes_requested;
+    const revision = num(b.expected_revision);
+    if (revision !== null) out.expected_revision = revision;
     return out;
 }
 
-/** What a verb sends: its reason when Tynn wants one (null without it: nothing is sent); otherwise nothing. */
-export function verbBody(verb: string, raw: unknown): Record<string, string> | null {
-    if (!SLICE_VERB_NEEDS_REASON.includes(verb)) return {};
-    const reason = isRow(raw) && typeof raw.reason === 'string' ? raw.reason.trim() : '';
-    return reason === '' ? null : { reason };
+/** Fields an edit takes, by what each is: a line of text, a list of lines. Anything else (a state, a release) is dropped. */
+const SLICE_EDIT = { text: ['title', 'description', 'persona', 'outcome_metric'], lists: ['acceptance_criteria'] } as const;
+const TASK_EDIT = { text: ['title', 'description', 'code_area'], lists: ['verification_steps'] } as const;
+const RELEASE_FIELDS = ['title', 'why', 'what', 'how', 'number', 'colour'] as const;
+
+function picked(b: Row, spec: { readonly text: readonly string[]; readonly lists: readonly string[] }): Body {
+    const out: Body = {};
+    for (const key of spec.text) if (typeof b[key] === 'string' && text(b[key]) !== '') out[key] = text(b[key]);
+    for (const key of spec.lists) if (Array.isArray(b[key])) out[key] = lines(b[key]);
+    return out;
+}
+
+/**
+ * The body of a board write that is not a step — a Slice's edit and move, a release's create and edit, a task's create,
+ * edit and move — shaped to the fields Tynn's own rules take (SlicesController::EDIT_RULES, BoardItems' task and release
+ * rules, GenieBoardController::moveInput), or why it is refused here before anything is sent. Null: not one of these.
+ */
+export function writeShape(action: string, raw: unknown): Shaped | null {
+    const b = isRow(raw) ? raw : {};
+    switch (action) {
+        case 'slice.edit': {
+            if ('title' in b && text(b.title) === '') return { refused: 'A Slice keeps a title.' };
+            const body = picked(b, SLICE_EDIT);
+            return Object.keys(body).length === 0 ? { refused: 'Nothing here is something Tynn edits on a Slice.' } : { body };
+        }
+        case 'slice.move': {
+            const release = str(b.release_id);
+            return release === null ? { refused: 'Pick the release to move this Slice to.' } : { body: { release_id: release } };
+        }
+        case 'release.create':
+        case 'release.edit': {
+            const body: Body = {};
+            for (const key of RELEASE_FIELDS) if (text(b[key]) !== '') body[key] = text(b[key]);
+            // A release's kind is chosen when it is made, and fixed after (Tynn's edit refuses it).
+            if (action === 'release.create' && (b.release_kind === 'roadmap' || b.release_kind === 'hotfix')) body.release_kind = b.release_kind;
+            if (action === 'release.create' && (body.title === undefined || body.why === undefined)) return { refused: 'A new release needs a title and why it ships.' };
+            if (action === 'release.edit' && Object.keys(body).length === 0) return { refused: 'Nothing here is something Tynn edits on a release.' };
+            return { body };
+        }
+        case 'task.create': {
+            const slice = str(b.slice_id);
+            const title = text(b.title);
+            const description = text(b.description);
+            if (slice === null || title === '' || description === '') return { refused: 'A new task needs its Slice, a title and a description.' };
+            return { body: { slice_id: slice, title, description } };
+        }
+        case 'task.edit': {
+            if ('title' in b && text(b.title) === '') return { refused: 'A task keeps a title.' };
+            const body = picked(b, TASK_EDIT);
+            return Object.keys(body).length === 0 ? { refused: 'Nothing here is something Tynn edits on a task.' } : { body };
+        }
+        case 'task.move': {
+            const status = text(b.status);
+            const order = num(b.order);
+            return status === '' || order === null ? { refused: 'A task moves to a column and a place in it.' } : { body: { status, order } };
+        }
+        default:
+            return null;
+    }
 }
 
 const base = (projectId: string) => `/api/v1/projects/${encodeURIComponent(projectId)}`;
@@ -473,7 +619,35 @@ export function idsOf(c: Pick<BoardCard, 'id'>): BoardIds {
     return { sliceId: c.id };
 }
 
-// ── A card's detail: its Slice (slice.v1), minimal until the Slice panel (GC-2) ───────────────────────────────────
+// ── A card's detail: its Slice (slice.v1), drawn as the Slice evidence panel (PM GC-2) ─────────────────────────────
+
+/** A piece of evidence on a Slice: a gate run, a review, a result… as Tynn recorded it, and who recorded it. */
+export interface DetailEvidence {
+    readonly id: string;
+    readonly kind: string;
+    readonly outcome: string | null;
+    readonly gate: string | null;
+    readonly commit: string | null;
+    readonly url: string | null;
+    readonly note: string | null;
+    readonly by: string | null;
+    readonly at: string | null;
+}
+/** A run attempt: who ran it, how it ended, and the PR it was submitted with. */
+export interface DetailRun { readonly id: string; readonly attempt: number; readonly outcome: string | null; readonly by: string | null; readonly pr: string | null; readonly head: string | null }
+/** One step in the Slice's history: the verb, the states, who, and why. */
+export interface DetailStep { readonly id: string; readonly verb: string; readonly from: string | null; readonly to: string | null; readonly by: string | null; readonly reason: string | null; readonly at: string | null }
+/**
+ * The Accept / Reject panel (SlicePage's `acceptance`): whether a review is open, Tynn's acceptance checklist, what of it
+ * is still missing (its unmet items, in Tynn's words), and whether this person may review — and, when not, why.
+ */
+export interface DetailAcceptance {
+    readonly open: boolean;
+    readonly checklist: ReadonlyArray<{ readonly key: string; readonly label: string; readonly met: boolean }>;
+    readonly missing: readonly string[];
+    readonly canReview: boolean;
+    readonly reviewProblem: string | null;
+}
 
 export interface BoardDetail {
     readonly id: string;
@@ -486,6 +660,13 @@ export interface BoardDetail {
     readonly tasks: ReadonlyArray<{ readonly id: string; readonly number: string | null; readonly title: string; readonly status: string }>;
     /** Run attempts. */
     readonly attempts: number;
+    /** The revision the person read, sent back with a step so a Slice that moved since is refused, not stepped twice. */
+    readonly revision: number | null;
+    readonly releaseId: string | null;
+    readonly evidence: readonly DetailEvidence[];
+    readonly runs: readonly DetailRun[];
+    readonly history: readonly DetailStep[];
+    readonly acceptance: DetailAcceptance;
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
@@ -513,6 +694,47 @@ export function parseDetail(json: unknown): BoardDetail | null {
             })
             : [],
         attempts: Array.isArray(s.runs) ? s.runs.length : 0,
+        revision: num(s.revision),
+        releaseId: str(s.release_id),
+        evidence: rows(s.evidence).flatMap((e) => {
+            const eid = str(e.id);
+            const kind = str(e.kind);
+            return eid === null || kind === null ? [] : [{
+                id: eid, kind, outcome: str(e.outcome), gate: str(e.gate_name), commit: str(e.commit), url: str(e.url),
+                note: str(e.note), by: actorName(e.actor), at: str(e.at),
+            }];
+        }),
+        runs: rows(s.runs).flatMap((r) => {
+            const rid = str(r.id);
+            return rid === null ? [] : [{ id: rid, attempt: num(r.attempt_no) ?? 0, outcome: str(r.outcome), by: actorName(r.actor), pr: str(r.pr_url), head: str(r.head_commit) }];
+        }),
+        history: rows(s.transitions).flatMap((t) => {
+            const tid = str(t.id);
+            const verb = str(t.verb);
+            return tid === null || verb === null ? [] : [{ id: tid, verb, from: str(t.from), to: str(t.to), by: actorName(t.actor), reason: str(t.reason), at: str(t.at) }];
+        }),
+        acceptance: acceptanceOf(s.acceptance),
+    };
+}
+
+const rows = (v: unknown): Row[] => (Array.isArray(v) ? v.filter(isRow) : []);
+const actorName = (v: unknown): string | null => (isRow(v) ? str(v.name) : null);
+
+function acceptanceOf(raw: unknown): DetailAcceptance {
+    const a = isRow(raw) ? raw : {};
+    const open = a.open === true;
+    const checklist = open
+        ? rows(a.checklist).flatMap((c) => {
+            const key = str(c.key);
+            return key === null ? [] : [{ key, label: str(c.label) ?? key, met: c.met === true }];
+        })
+        : [];
+    return {
+        open,
+        checklist,
+        missing: checklist.filter((c) => !c.met).map((c) => c.label),
+        canReview: a.can_review === true,
+        reviewProblem: str(a.review_problem),
     };
 }
 
@@ -524,7 +746,45 @@ export function boardDetailRequest(projectId: string, focus: string | undefined)
 }
 
 /** An action, in flight or ended: what the tab says while it runs, and after. */
-export interface BoardOp { readonly action: string; readonly phase: 'running' | 'done' | 'failed'; readonly reason?: string }
+export interface BoardOp {
+    readonly action: string;
+    readonly phase: 'running' | 'done' | 'failed';
+    readonly reason?: string;
+    /** A refused Slice step's rule, what is missing and who can fix it (PM GC-2), for the evidence panel to draw. */
+    readonly refusal?: SliceRefusalDetail;
+}
+
+/** The rule a refusal names, as the board shows it (`repo · wip.limit`); null when it names none (PM GC-2). */
+export function refusalRule(r: BoardRefusal): string | null {
+    return r.state !== 'mismatch' && r.rule !== undefined ? `${r.rule.scope} · ${r.rule.key}` : null;
+}
+
+/** The part of a refusal that is Tynn's slice.refusal detail; undefined when it has none. */
+function refusalDetail(r: BoardRefusal): SliceRefusalDetail | undefined {
+    if (r.state === 'mismatch') return undefined;
+    const d: SliceRefusalDetail = {
+        ...(r.code !== undefined ? { code: r.code } : {}),
+        ...(r.rule !== undefined ? { rule: r.rule } : {}),
+        ...(r.missing !== undefined ? { missing: r.missing } : {}),
+        ...(r.fix !== undefined ? { fix: r.fix } : {}),
+    };
+    return Object.keys(d).length === 0 ? undefined : d;
+}
+
+/**
+ * The steps a task's status offers (Tynn's task rules: backlog → doing → qa → done, blocked from any, reopen back to the
+ * backlog). An archived task, or a status this Genie does not know, offers none.
+ */
+const TASK_STEPS: Readonly<Record<string, readonly string[]>> = {
+    backlog: ['start', 'block'],
+    doing: ['submit', 'block'],
+    qa: ['done', 'reopen'],
+    done: ['reopen'],
+    blocked: ['reopen'],
+};
+export function taskSteps(status: string): readonly string[] {
+    return TASK_STEPS[status] ?? [];
+}
 
 /** Run one action and say so: `running` first, then `done` or `failed` with the reason (never silent, never a hang). */
 export async function performBoardAction(
@@ -540,7 +800,11 @@ export async function performBoardAction(
     } catch (error) {
         r = { ok: false, state: 'error', reason: error instanceof Error ? error.message : String(error) };
     }
-    report(r.ok ? { action: input.action, phase: 'done' } : { action: input.action, phase: 'failed', reason: r.reason });
+    if (r.ok) report({ action: input.action, phase: 'done' });
+    else {
+        const refusal = refusalDetail(r);
+        report({ action: input.action, phase: 'failed', reason: r.reason, ...(refusal !== undefined ? { refusal } : {}) });
+    }
     return r;
 }
 
