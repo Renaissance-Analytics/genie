@@ -1,4 +1,5 @@
 import { readOnlyTerminals } from './read-only-terminals.js';
+import type { QuestionImageDraft } from '../core/question-images.js';
 import { routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { useActivityFeeds } from './use-activity-feeds.js';
@@ -39,6 +40,8 @@ import { Sidebar } from './components/Sidebar.js';
 import { useShared } from './stable-view.js';
 import { TitleBar } from './components/TitleBar.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
+import { HostUpdatePrompt, type HostUpdateControl } from './components/HostUpdatePrompt.js';
+import type { HostUpdateStep } from '../core/host-update-offer.js';
 import { UpdateWindow } from './components/UpdateWindow.js';
 import { Workspace, type WorkspaceOpsProps } from './components/Workspace.js';
 import { PanelHostContext } from './components/PluginPane.js';
@@ -214,7 +217,7 @@ export interface ShellProps {
     /** An inline answer on a Deck item. The ITEM travels, because which channel it takes is decided by its id. */
     onAnswerDeckItem: (item: DeckItem, optionId: string, note?: string) => void;
     /** A multi-part question's form, filled in place (§4.5): labels and one note per question. */
-    onAnswerDeckForm?: ((item: DeckItem, selections: string[][], notes: string[]) => void) | undefined;
+    onAnswerDeckForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
     /** The last refused form answer, said beside that item's Answer button. */
     deckFormRefusal?: { itemId: string; reason: string } | null | undefined;
     /** The action running on one of Genie's own Deck items (Tynn #693). */
@@ -248,6 +251,8 @@ export interface ShellProps {
     activity?: GenieBridge['activity'] | undefined;
     /** Live site panels (beta.35 item 36, step 5); absent = not live in this window. */
     sitePanels?: GenieBridge['sitePanels'] | undefined;
+    /** Tynn #1103: a site panel's "Open in your browser" — this machine's host sets it up when due, then this window's normal browser. */
+    onOpenSiteInYourBrowser?: ((host: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>) | undefined;
     /** The commits in a workspace's repos since a moment (an observed agent's Activity tab); absent = no section. */
     readCommits?: ((workspaceId: string, sinceMs: number) => Promise<readonly RepoCommit[]>) | undefined;
     /** A tool row's whole output, asked of the host when a person opens the row (Tynn story #386); absent = previews only. */
@@ -386,6 +391,10 @@ export type ShellRemote = {
     refusal?: string | null; needsBaton?: boolean; onDismissRefusal?: () => void;
     /** The host badge's Disconnect (Tynn #640). */
     onDisconnect?: () => void;
+    /** The host's menu on the badge (Tynn #1108): its OWNER only. */
+    update?: HostUpdateControl;
+    /** The prompt under the title bar when the host is behind (Tynn #1108); absent/`null` = not shown. */
+    updatePrompt?: { hostBuild: string | null; clientBuild: string | null; step: HostUpdateStep | null; onUpdate: () => void; onDismiss: () => void } | null;
 } | null;
 
 /** The dock's panels, as the notice names them (§4.4). */
@@ -446,6 +455,7 @@ export function Shell({
     terminals = NO_TERMINALS,
     files = NO_FILES,
     sitePanels,
+    onOpenSiteInYourBrowser,
     activity,
     filesPopped = [],
     readCommits,
@@ -711,6 +721,8 @@ export function Shell({
                 paletteKey={bindingsFrom(features.settings.values).commandWindow ?? undefined}
                 update={scoped ? null : updateNotice}
                 version={scoped ? null : features.version ?? null}
+                // "Genie" and the build number open What's New (Tynn #1075): the window Help → What's new opens, over the page.
+                onOpenWhatsNew={scoped ? undefined : () => { void onFeature({ kind: 'whatsNew.show' }); }}
                 onOpenUpdate={() => {
                     // Under the launcher (L6) the pill is its offer: its own Updates window opens, never Genie's download.
                     if (updateNotice?.action === 'launcher-updates') { void updates.openLauncher?.(); return; }
@@ -733,6 +745,10 @@ export function Shell({
             />
             {remoteShown?.onTakeControl ? (
                 <RemoteRefusalBar refusal={remoteShown.refusal ?? null} needsBaton={remoteShown.needsBaton === true && !remoteShown.driving} driver={remoteShown.driver} onTakeControl={remoteShown.onTakeControl} onDismiss={() => remoteShown.onDismissRefusal?.()} />
+            ) : null}
+            {/* AN OUT-OF-DATE HOST (Tynn #1108): offered to its owner on connection, with its update's progress and result. */}
+            {remoteShown?.updatePrompt ? (
+                <HostUpdatePrompt host={remoteShown.host} hostBuild={remoteShown.updatePrompt.hostBuild} clientBuild={remoteShown.updatePrompt.clientBuild} step={remoteShown.updatePrompt.step} onUpdate={remoteShown.updatePrompt.onUpdate} onDismiss={remoteShown.updatePrompt.onDismiss} />
             ) : null}
             {/* WHAT IS IN THIS UPDATE (Genie 1's upgrade window; the owner, 2026-10-19), opened from the header's update button. */}
             {updateOpen && updateNotice && !scoped ? (
@@ -1091,6 +1107,7 @@ export function Shell({
                             files={files}
                             {...(onOpenScratchTerminal && !readOnly ? { onOpenScratchTerminal: () => onOpenScratchTerminal(parsed.workspaceId) } : {})}
                             sitePanels={sitePanels}
+                            onOpenSiteInYourBrowser={onOpenSiteInYourBrowser}
                             feeds={activityFeeds}
                             onStartAgent={readOnly ? undefined : onStartAgent}
                             panel={parsed.panel}

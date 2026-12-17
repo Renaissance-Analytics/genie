@@ -14,6 +14,7 @@ import { WorkspaceSwatch, wsStyle } from '../workspace-colors.js';
 import type { DndHeaderView } from '../../core/dnd-header.js';
 import { FlowPills, type FlowPillsProps } from './FlowPills.js';
 import { RateLimitPills, type RateLimitPillsProps } from './Dashboard.js';
+import { HostUpdateMenu, type HostUpdateControl } from './HostUpdatePrompt.js';
 
 /**
  * THE TITLE BAR — 36px, and the only chrome that is on every surface.
@@ -64,6 +65,11 @@ export interface TitleBarProps {
     /** Opens the update window (what is in it, and its next step). */
     onOpenUpdate?: (() => void) | undefined;
     /**
+     * Opens What's New (Tynn #1075): "Genie" and the build number become their own button for it, and the logo alone goes
+     * to the Dashboard. Absent = the mark is one button to the Dashboard, as before. A workspace-share window never has it.
+     */
+    onOpenWhatsNew?: (() => void) | undefined;
+    /**
      * The platform, for the palette's key hint. Injected so a test can render both branches on
      * one machine; resolved from the browser after mount when it is not.
      */
@@ -85,7 +91,7 @@ export interface TitleBarProps {
      * CONNECT TO ANOTHER MACHINE, among the header's system icons (genie#1278 C1; Genie 1's `HostsButton`,
      * v0.7.0-beta.342 renderer/pages/master.tsx:4803). It opens a menu of your Tynn workstations, each with Open and its
      * progress, a share-link button and the way to Settings → Remote access. Absent = this window cannot connect (it
-     * shows another machine, or this machine is a drone).
+     * shows another machine, or this machine is a host).
      */
     /**
      * THE GAPP STORE (GApps D5, Tynn #468): the GApps icon opens its flyout here, over the window, rather than routing to
@@ -145,13 +151,15 @@ export interface RemoteBadge {
     readonly onTakeControl?: (() => void) | undefined;
     /** End this window's link to the host (Tynn #640: it used to be on Settings → Remote access). Absent = no button. */
     readonly onDisconnect?: (() => void) | undefined;
+    /** The host's menu (Tynn #1108): its version and Update host at any time. Given to the host's OWNER only; absent = no menu. */
+    readonly update?: HostUpdateControl | undefined;
 }
 
 export function TitleBar(props: TitleBarProps) {
     // A workspace window (Tynn #690) carries none of the workstation's controls, whatever it was handed.
     const scopedHome = props.scopedHome;
     const { route, workstation, remote, onNavigate, onOpenPalette, platform, controlsInset = 0, onOpenUpdate, paletteKey, workspace, flows } = props;
-    const { update, version, inbox, connect, gapps, share, dnd, accountPills } = scopedHome ? { update: null, version: null, inbox: undefined, connect: undefined, gapps: undefined, share: undefined, dnd: undefined, accountPills: undefined } : props;
+    const { update, version, inbox, connect, gapps, share, dnd, accountPills, onOpenWhatsNew } = scopedHome ? { update: null, version: null, inbox: undefined, connect: undefined, gapps: undefined, share: undefined, dnd: undefined, accountPills: undefined, onOpenWhatsNew: undefined } : props;
     const [storeOpen, setStoreOpen] = useState(false);
     // The write is in flight until the host's next snapshot redraws the state: the button shows it is working meanwhile.
     const [dndPending, setDndPending] = useState(false);
@@ -184,6 +192,8 @@ export function TitleBar(props: TitleBarProps) {
      */
     const [resolved, setResolved] = useState<FancyPlatform>('generic');
     const [connectOpen, setConnectOpen] = useState(false);
+    // The host's menu on the REMOTE badge (Tynn #1108).
+    const [hostMenuOpen, setHostMenuOpen] = useState(false);
     useEffect(() => {
         if (platform === undefined) setResolved(detectPlatform(browserPlatformHints()));
     }, [platform]);
@@ -205,19 +215,51 @@ export function TitleBar(props: TitleBarProps) {
             data-controls-inset={controlsInset}
             style={{ paddingRight: `calc(${controlsInset}px + 10px)` }}
         >
-            {/* The mark is a button, not an ornament: clicking it lands on the Dashboard. */}
-            <Button variant="ghost" size="xs" labelClassName="contents"
-                type="button"
-                data-nav={scopedHome ?? 'genie://dashboard'}
-                aria-label={scopedHome ? 'Genie — this workspace' : 'Genie — Dashboard'}
-                onClick={() => onNavigate(scopedHome ?? 'genie://dashboard')}
-                className="[-webkit-app-region:no-drag] flex shrink-0 items-center gap-2"
-            >
-                <GenieLogo />
-                <span className="text-[13px] font-semibold">Genie</span>
-                {/* The running version until there is an update to act on — then the chip says what comes next. */}
-                {version && !update ? <span data-running-version={version} className="font-mono text-[10px] text-[var(--fg-4)]">v{version}</span> : null}
-            </Button>
+            {onOpenWhatsNew ? (
+                <>
+                    {/* The mark is a button, not an ornament: clicking it lands on the Dashboard. */}
+                    <Button variant="ghost" size="xs" labelClassName="contents"
+                        type="button"
+                        data-nav="genie://dashboard"
+                        aria-label="Genie — Dashboard"
+                        onClick={() => onNavigate('genie://dashboard')}
+                        className="[-webkit-app-region:no-drag] flex shrink-0 items-center"
+                    >
+                        <GenieLogo />
+                    </Button>
+                    {/*
+                      * "GENIE" AND THE BUILD NUMBER OPEN WHAT'S NEW (Tynn #1075): the latest update's details, the window Help →
+                      * What's new opens. It looks clickable — a pointer, and a hover that lights it — and it is out of the drag
+                      * region, or the OS takes the click as the start of a window drag.
+                      */}
+                    <Tooltip content="What’s new" placement="bottom">
+                        <Button variant="ghost" size="xs" labelClassName="contents"
+                            type="button"
+                            data-action="whats-new"
+                            aria-label={version ? `What’s new in Genie ${version}` : 'What’s new in Genie'}
+                            onClick={onOpenWhatsNew}
+                            className="[-webkit-app-region:no-drag] -ml-1.5 flex shrink-0 cursor-pointer items-baseline gap-2 rounded-md px-1 py-0.5 hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] hover:underline hover:decoration-[var(--fg-4)] hover:underline-offset-4"
+                        >
+                            <span className="text-[13px] font-semibold">Genie</span>
+                            {/* The running version until there is an update to act on — then the chip says what comes next. */}
+                            {version && !update ? <span data-running-version={version} className="font-mono text-[10px] text-[var(--fg-4)]">v{version}</span> : null}
+                        </Button>
+                    </Tooltip>
+                </>
+            ) : (
+                /* The mark is a button, not an ornament: clicking it lands on the Dashboard (or this workspace's page). */
+                <Button variant="ghost" size="xs" labelClassName="contents"
+                    type="button"
+                    data-nav={scopedHome ?? 'genie://dashboard'}
+                    aria-label={scopedHome ? 'Genie — this workspace' : 'Genie — Dashboard'}
+                    onClick={() => onNavigate(scopedHome ?? 'genie://dashboard')}
+                    className="[-webkit-app-region:no-drag] flex shrink-0 items-center gap-2"
+                >
+                    <GenieLogo />
+                    <span className="text-[13px] font-semibold">Genie</span>
+                    {version && !update ? <span data-running-version={version} className="font-mono text-[10px] text-[var(--fg-4)]">v{version}</span> : null}
+                </Button>
+            )}
 
             {/*
              * The four feature icons — GApps, Knowledge Graph, Flows, Genie OSA.
@@ -384,6 +426,21 @@ export function TitleBar(props: TitleBarProps) {
                     className="flex shrink-0 items-center gap-2 rounded-md bg-[var(--warning)]/15 px-2 py-0.5 font-mono text-[11px] text-[var(--warning)]"
                 >
                     <span className="font-semibold">{remoteBadge(remote.host)}</span>
+                    {remote.update ? (
+                        <Popover placement="bottom-end" open={hostMenuOpen} onOpenChange={setHostMenuOpen}>
+                            <Popover.Trigger>
+                                <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="host-menu" data-host-behind={remote.update.behind ? 'true' : 'false'}
+                                    aria-label={`${remote.host}: version and update`}
+                                    // no-drag on the button itself (Tynn #686): in the bar's drag region a click is the OS's.
+                                    className="[-webkit-app-region:no-drag] flex items-center gap-1 rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">
+                                    {remote.update.behind ? <><Icon name="download" size="xs" />Update available</> : <Icon name="chevron-down" size="xs" />}
+                                </Button>
+                            </Popover.Trigger>
+                            <Popover.Content className="[-webkit-app-region:no-drag]">
+                                <HostUpdateMenu host={remote.host} update={remote.update} />
+                            </Popover.Content>
+                        </Popover>
+                    ) : null}
                     <span className="text-[var(--fg-3)]">{remote.viewOnly ? 'view only' : remote.locked ? 'locked' : remote.driving ? 'you are driving' : remote.lostTo && remote.lostTo === remote.driver ? `${remote.lostTo} took control` : remote.driver ? `${remote.driver} is driving` : 'nobody is driving'}</span>
                     {remote.onTakeControl && !remote.driving && !remote.locked && !remote.viewOnly ? (
                         <Button size="xs" type="button" data-action="take-control" onClick={remote.onTakeControl}

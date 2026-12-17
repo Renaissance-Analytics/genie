@@ -17,9 +17,9 @@ import { Shell, type ShellRemote } from '../src/renderer/Shell.js';
 
 type Conn = RemoteSection['connections'][number];
 const conn = (id: string, label: string, driving = false, isOwner = true): Conn => ({ id, label, isOwner, workspaceId: null, driving });
-const PILOT = conn('conn_1', 'Pilot laptop', true);
+const PILOT = conn('conn_1', 'Work laptop', true);
 // A Take Over window from the same Pilot is a second connection with the same label: one person, said once.
-const PILOT_TAKEOVER = conn('conn_2', 'Pilot laptop');
+const PILOT_TAKEOVER = conn('conn_2', 'Work laptop');
 const GUEST = conn('conn_3', 'Guest tablet', false, false);
 
 describe('who is connected, in few words', () => {
@@ -28,17 +28,17 @@ describe('who is connected, in few words', () => {
     });
 
     it('one person with two windows is one name; the driver is named', () => {
-        expect(connectedHere([PILOT, PILOT_TAKEOVER])).toEqual({ labels: ['Pilot laptop'], driver: 'Pilot laptop', viewOnly: [] });
-        expect(connectedWords(connectedHere([PILOT, PILOT_TAKEOVER])!)).toBe('Pilot laptop is connected · driving');
+        expect(connectedHere([PILOT, PILOT_TAKEOVER])).toEqual({ labels: ['Work laptop'], driver: 'Work laptop', viewOnly: [] });
+        expect(connectedWords(connectedHere([PILOT, PILOT_TAKEOVER])!)).toBe('Work laptop is connected · driving');
     });
 
     it('two people: both named, and who drives', () => {
-        expect(connectedWords(connectedHere([GUEST, PILOT])!)).toBe('Guest tablet and Pilot laptop are connected · Pilot laptop driving');
+        expect(connectedWords(connectedHere([GUEST, PILOT])!)).toBe('Guest tablet and Work laptop are connected · Work laptop driving');
         expect(connectedWords(connectedHere([GUEST])!)).toBe('Guest tablet is connected');
     });
 
     it('the notice names who and where', () => {
-        expect(connectNotice('Pilot laptop', 'client-box')).toEqual({ title: 'Pilot laptop connected to client-box', body: 'They can see and use this machine. Lock or manage it in Genie.' });
+        expect(connectNotice('Work laptop', 'client-box')).toEqual({ title: 'Work laptop connected to client-box', body: 'They can see and use this machine. Lock or manage it in Genie.' });
     });
 });
 
@@ -46,16 +46,16 @@ describe('each arrival is noticed once', () => {
     it('a new person is reported; their second window, a status redraw and a drop are not; a reconnect is again', () => {
         const watch = new ConnectWatch();
         expect(watch.next([])).toEqual([]);
-        expect(watch.next([PILOT])).toEqual(['Pilot laptop']);
+        expect(watch.next([PILOT])).toEqual(['Work laptop']);
         expect(watch.next([PILOT])).toEqual([]);
         expect(watch.next([PILOT, PILOT_TAKEOVER])).toEqual([]);
         expect(watch.next([PILOT, PILOT_TAKEOVER, GUEST])).toEqual(['Guest tablet']);
         expect(watch.next([])).toEqual([]);
-        expect(watch.next([conn('conn_9', 'Pilot laptop')])).toEqual(['Pilot laptop']);
+        expect(watch.next([conn('conn_9', 'Work laptop')])).toEqual(['Work laptop']);
     });
 
     it('someone already connected when the window comes up is reported (it is still someone on this machine)', () => {
-        expect(new ConnectWatch().next([PILOT])).toEqual(['Pilot laptop']);
+        expect(new ConnectWatch().next([PILOT])).toEqual(['Work laptop']);
     });
 });
 
@@ -75,7 +75,7 @@ describe('the banner', () => {
         const html = banner([PILOT, GUEST]);
         expect(html).toMatch(/role="status"/);
         expect(html).toMatch(/data-connected-here="2"/);
-        expect(html).toContain('Pilot laptop and Guest tablet are connected · Pilot laptop driving');
+        expect(html).toContain('Work laptop and Guest tablet are connected · Work laptop driving');
         expect(html).toMatch(/data-action="connected-here-lock"[^>]*>[\s\S]*?Lock</);
         expect(html).toMatch(/data-action="connected-here-manage"/);
     });
@@ -122,7 +122,7 @@ describe('composed: on the machine being reached, never on the Pilot', () => {
     });
 
     it('the Pilot’s window reads the host’s list (itself in it) and has its own badge: no banner', () => {
-        const driving: ShellRemote = { host: 'client-box', driver: 'Pilot laptop', driving: true, locked: false };
+        const driving: ShellRemote = { host: 'client-box', driver: 'Work laptop', driving: true, locked: false };
         expect(count(shell({ ...EMPTY_FEATURES, remote: remoteSection([PILOT]) }, driving))).toBe(0);
     });
 });

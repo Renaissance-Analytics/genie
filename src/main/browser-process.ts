@@ -73,7 +73,8 @@ export async function runBrowserProcess(): Promise<void> {
         workspaceOf = facts.workspaceOf;
         siteLabels = facts.siteLabels ?? {};
         if (windows === null) {
-            windows = genieBrowserWindows({ here, preload: join(here, 'browser-preload.cjs'), frontDoorPort: facts.frontDoorPort, caPem: facts.caPem, enabledHosts: () => (locked ? [] : hosts), siteLabels: () => siteLabels, genieHome: home, workspaceOf: (host) => workspaceOf[host] ?? SHARED_STORE, log, onSingleClosed: (panelKey) => { void linkedClient?.browserCall('popBack', [panelKey]).catch(() => {}); } });
+            windows = genieBrowserWindows({ here, preload: join(here, 'browser-preload.cjs'), frontDoorPort: facts.frontDoorPort, caPem: facts.caPem, enabledHosts: () => (locked ? [] : hosts), siteLabels: () => siteLabels, genieHome: home, workspaceOf: (host) => workspaceOf[host] ?? SHARED_STORE, log, onSingleClosed: (panelKey) => { void linkedClient?.browserCall('popBack', [panelKey]).catch(() => {}); },
+                openInYourBrowser: async (host) => { if (!linkedClient) throw new Error('Genie is not running here; start Genie and try again'); return String(await linkedClient.browserCall('openInYourBrowser', [host])); } });
         } else {
             rerouteGenieBrowserSession({ frontDoorPort: facts.frontDoorPort, caPem: facts.caPem, log });
         }

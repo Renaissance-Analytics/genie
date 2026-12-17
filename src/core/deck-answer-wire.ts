@@ -52,11 +52,12 @@ type AnyAction = { readonly kind: string };
  */
 export function deckActionForWire<A extends AnyAction>(action: A): A {
     if (action.kind !== 'deck.answer' && action.kind !== 'deck.answerForm') return action;
-    const a = action as unknown as { item: { id: string; revision?: number }; optionId?: string; note?: string; selections?: string[][]; notes?: string[] };
+    const a = action as unknown as { item: { id: string; revision?: number }; optionId?: string; note?: string; selections?: string[][]; notes?: string[]; images?: unknown };
     const refusal = deckNoteRefusal(deckAnswerNotes(a));
     if (refusal) throw new Error(refusal);
     if (action.kind === 'deck.answer') {
         return { kind: 'deck.answer', item: deckItemRef(a.item), optionId: a.optionId, ...(typeof a.note === 'string' && a.note !== '' ? { note: a.note } : {}) } as unknown as A;
     }
-    return { kind: 'deck.answerForm', item: deckItemRef(a.item), selections: a.selections, notes: a.notes, note: a.note ?? '' } as unknown as A;
+    // A question's images (Tynn #1105) go on with it: the bridge stages their bytes and the action then names the uploads.
+    return { kind: 'deck.answerForm', item: deckItemRef(a.item), selections: a.selections, notes: a.notes, note: a.note ?? '', ...(a.images !== undefined ? { images: a.images } : {}) } as unknown as A;
 }

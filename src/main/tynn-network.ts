@@ -31,8 +31,6 @@ export interface TynnWorkstation {
      * your own machines.
      */
     readonly mine: boolean;
-    /** Its Pilot/Drone role as Tynn holds it (genie#1278): exactly one of the two, else `null`. */
-    readonly role: 'pilot' | 'drone' | null;
     /**
      * Its Genie is connected to its relay right now (genie#1278 presence): Tynn asks the relay as it lists. `null` = not
      * known (the relay could not be asked, or an older Tynn that does not say). `active` above is the RECORD's state.
@@ -82,7 +80,6 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
             local: r.is_local === true,
             source: typeof r.source === 'string' ? r.source : null,
             mine: r.source === 'owner' && r.registered_by_you === true,
-            role: r.role === 'pilot' || r.role === 'drone' ? r.role : null,
             online: typeof r.online === 'boolean' ? r.online : null,
         });
     }
@@ -90,44 +87,6 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
 }
 
 /** `POST /api/v1/workstations/{id}/connect-grant {pop_jwk}`: the grant and the relay to dial. */
-/**
- * CHANGE A WORKSTATION'S ROLE (genie#1278 W6): `PUT /api/v1/workstations/{id}/role {role, code}`. Tynn enforces all of
- * it — the owner only, never from a drone, a fresh authenticator code every time, 5 a minute — so Genie only collects the
- * code and says what Tynn answered. Tynn answers every unauthorized request with 404 and never says which reason, so the
- * 404 is said as what it can mean.
- */
-export async function setWorkstationRole(
-    request: SessionRequest,
-    workstationId: string,
-    role: 'pilot' | 'drone',
-    rawCode: string,
-): Promise<{ ok: true; role: 'pilot' | 'drone' } | { ok: false; reason: string; needsTwoFactor?: true }> {
-    // Spaces and dashes a person types or pastes go; anything else stays, so it fails the six-digit check.
-    const code = rawCode.replace(/[ -]/g, '').trim();
-    if (!/^[0-9]{6}$/.test(code)) return { ok: false, reason: 'Enter the 6-digit code from your authenticator app.' };
-    let res: Awaited<ReturnType<SessionRequest>>;
-    try {
-        res = await request(`/api/v1/workstations/${encodeURIComponent(workstationId)}/role`, { method: 'PUT', body: { role, code } });
-    } catch (error) {
-        return { ok: false, reason: `Tynn could not be reached (${error instanceof Error ? error.message : String(error)})` };
-    }
-    const body = (await res.json().catch(() => null)) as { error?: unknown; message?: unknown; errors?: Record<string, unknown>; workstation?: { role?: unknown } } | null;
-    if (res.status === 401 || res.status === 404 || res.status === 419) {
-        return { ok: false, reason: 'Tynn refused: only the owner can change a role, from a pilot that is signed in. Check you sign in to Tynn as the owner, then retry.' };
-    }
-    if (res.status === 429) return { ok: false, reason: 'Too many tries: wait a minute, then retry with a new code.' };
-    if (res.status === 422 && body?.error === 'two_factor_required') {
-        return { ok: false, reason: typeof body.message === 'string' && body.message !== '' ? body.message : 'Turn on two-factor authentication in your Tynn account to change workstation roles.', needsTwoFactor: true };
-    }
-    if (!res.ok) {
-        const first = (key: string): string | null => { const v = body?.errors?.[key]; return Array.isArray(v) && typeof v[0] === 'string' ? v[0] : null; };
-        return { ok: false, reason: first('code') ?? first('role') ?? (typeof body?.message === 'string' && body.message !== '' ? body.message : `Tynn refused the change (${res.status})`) };
-    }
-    const now = body?.workstation?.role;
-    if (now !== 'pilot' && now !== 'drone') return { ok: false, reason: 'Tynn answered without the workstation’s role' };
-    return { ok: true, role: now };
-}
-
 /**
  * `hostPublicKey` (audit M-a, P9.2): the key the workstation enrolled, as Tynn names it with this grant (SPKI DER,
  * base64). The member checks the host against it and nothing else (relay-e2e.ts); `null` = Tynn named none, and the
@@ -249,7 +208,7 @@ export function startRelayHost(input: {
     };
     set({ state: 'connecting' });
 
-    // A FIRST TICKET THAT FAILS IS ASKED FOR AGAIN (Tynn issue #707): a drone runs with nobody at it, so a Tynn that was
+    // A FIRST TICKET THAT FAILS IS ASKED FOR AGAIN (Tynn issue #707): a host runs with nobody at it, so a Tynn that was
     // unreachable when the link started must not leave it off until someone toggles remote access. Said in the log.
     const retry = input.ticketRetry ?? { minMs: 5_000, maxMs: 5 * 60_000 };
     let retryTimer: ReturnType<typeof setTimeout> | null = null;

@@ -57,27 +57,28 @@ describe('the Tynn row', () => {
  * Remote access draws "Drive another machine" for nobody (test/remote-settings-own-only.test.tsx). Hiding is not the boundary — Tynn refuses a drone's list and grants, and the relay refuses a member without a grant —
  * but a drone offers nothing it would only be refused.
  */
-describe('a drone hides browsing and discovery', () => {
+describe('Tynn\'s restricted role hides browsing and discovery (unchanged by Tynn #893)', () => {
     const connect = { state: null, remembered: [], onConnect: () => {}, onDisconnect: () => {} };
     const tailscale = { installed: true, running: true, state: 'running', self: { hostname: 'box', dnsName: 'box.tail.ts.net', ip: null, online: true, os: 'linux' }, peers: [{ hostname: 'other', ip: '100.64.0.2', online: true, os: 'linux', dnsName: 'other.tail.ts.net' }] } as unknown as NonNullable<RemoteSection['tailscale']>;
     const draw = (role: 'pilot' | 'drone' | null) => renderToStaticMarkup(
         <RemoteAccess remote={{ ...base, tailscale, tynnWorkstation: { registered: true, host: 'https://tynn.example.com', workstationId: 'ws_1', role } }} workspaces={[]} onAction={() => {}} connect={connect} />,
     );
 
-    it('a drone: no "Drive another machine", no tailnet device count, and it says what it is', () => {
+    it('restricted: no "Drive another machine", no tailnet device count, and no role word on the page (Tynn #893)', () => {
         const html = draw('drone');
         expect(html).not.toContain('Drive another machine');
         expect(html).not.toContain('data-form="connect-remote"');
         expect(html).not.toMatch(/devices? on your tailnet/);
-        expect(html).toContain('data-workstation-role="drone"');
+        expect(html).not.toContain('data-workstation-role');
+        expect(html).not.toMatch(/\b(pilot|drone)\b/i);
     });
 
-    it('a pilot (CONTROL): the tailnet device count is drawn; driving another machine is the host picker’s, not this page’s', () => {
+    it('primary (CONTROL): the tailnet device count is drawn; driving another machine is the host picker’s, not this page’s', () => {
         const html = draw('pilot');
         expect(html).not.toContain('Drive another machine');
         expect(html).not.toContain('data-form="connect-remote"');
         expect(html).toMatch(/1 device on your tailnet/);
-        expect(html).toContain('data-workstation-role="pilot"');
+        expect(html).not.toContain('data-workstation-role');
     });
 
     it('not on the Tynn network (signed out): nothing of Tynn to restrict; tailnet pairing stays as it was', () => {

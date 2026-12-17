@@ -712,7 +712,7 @@ export class RemoteHost {
      */
     #batonChanged(except: string | null, by: string | null): void {
         // Who drives is part of the connections (beta.61): genie-host pushes its status on a change, and a status kept from
-        // hello said nobody drove while the Pilot did.
+        // hello said nobody drove while the client did.
         this.#changed();
         const holder = this.#baton.holder();
         // Every ticket, and every Take Over window, of a window that no longer drives stops here (Tynn #529 part A).
@@ -1391,6 +1391,24 @@ export class RemoteHost {
                 files.push({ name: file.name, type, bytes: file.bytes });
             }
             return { ok: true, args: [args[0], args[1], files] };
+        }
+        // AN ANSWER'S IMAGES (Tynn #1105): each names bytes staged on THIS connection (`{ question, staged }`), swapped for
+        // those bytes here and taken once. A path, inline data or an id this connection did not stage is refused, and what
+        // it did stage for this answer is freed. What the bytes are (images only, by content) and their caps are
+        // deck-answer.ts's to decide, with the host's own question.
+        const action = args[0] as { kind?: unknown; images?: unknown } | null | undefined;
+        if (method === 'features.act' && typeof action === 'object' && action !== null && action.kind === 'deck.answerForm' && 'images' in action && action.images !== undefined) {
+            if (!Array.isArray(action.images)) return { ok: false, reason: 'The images of an answer are a list of images.' };
+            const refs = action.images.map((a: unknown) => ({ question: (a as { question?: unknown } | null)?.question, id: stagedId(a) }));
+            const free = () => { for (const r of refs) if (r.id !== null) this.#staging.abort(connection.id, r.id); };
+            if (refs.some((r) => r.id === null)) { free(); return { ok: false, reason: 'an image of this answer was not sent as an upload; paste it again' }; }
+            const images: Array<{ question: unknown; bytes: Uint8Array }> = [];
+            for (const r of refs) {
+                const file = this.#staging.take(connection.id, r.id!);
+                if (!file) { free(); return { ok: false, reason: 'an image of this answer is not finished on this connection; paste it again' }; }
+                images.push({ question: r.question, bytes: file.bytes });
+            }
+            return { ok: true, args: [{ ...action, images }, ...args.slice(1)] };
         }
         return { ok: true, args };
     }

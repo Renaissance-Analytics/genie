@@ -13,7 +13,7 @@ import type { Registry } from './registry.js';
  * AGENT OPERATIONS, ONE WIRING FOR EVERY PROCESS THAT ANSWERS THEM (Tynn #553, host split P5d.5a).
  *
  * The window and genie-host answer the same `agents.*` calls with the same operations (agent-ops-host.ts). What differs is
- * where the registry, the session host and the model list come from, so those are the only things each one passes. A Pilot
+ * where the registry, the session host and the model list come from, so those are the only things each one passes. A client
  * with every window closed gets exactly what a window gives it, because there is no second copy to drift.
  */
 

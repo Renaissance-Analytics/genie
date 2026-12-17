@@ -1,4 +1,4 @@
-import type { WorkstationRole } from '../core/workstation-role.js';
+import type { TynnRole } from '../core/tynn-role.js';
 import type { SystemUpdateOffer } from '../core/pacman.js';
 import type { TailscaleStatus } from '../main/tailscale-cli.js';
 import type { KeyringView } from '../main/linux-keyring.js';
@@ -10,6 +10,7 @@ import type { ServiceInstance } from '../core/services.js';
 import type { ToolStatus } from '../core/toolchain.js';
 import type { RepairFinding } from '../core/toolchain-repair.js';
 import type { DeckItem } from '../core/deck.js';
+import type { QuestionImage, QuestionImageDraft } from '../core/question-images.js';
 import type { DeckItemRef } from '../core/deck-answer-wire.js';
 import type { GenRoute } from '../core/gen-router.js';
 import type { MemoryClass, Scope } from '../main/knowledge-store.js';
@@ -238,8 +239,8 @@ export type TynnRelayState =
 
 /** Whether this machine is registered with Tynn as a workstation, and with which Tynn; or why not. */
 export type TynnWorkstationState =
-    | { readonly registered: true; readonly host: string; readonly workstationId: string; readonly relay?: TynnRelayState | undefined; readonly role?: WorkstationRole | null | undefined }
-    | { readonly registered: false; readonly reason: string; readonly role?: WorkstationRole | null | undefined };
+    | { readonly registered: true; readonly host: string; readonly workstationId: string; readonly relay?: TynnRelayState | undefined; readonly role?: TynnRole | null | undefined }
+    | { readonly registered: false; readonly reason: string; readonly role?: TynnRole | null | undefined };
 
 /** §6.9 as the Settings surface sees it. `lastSync` is the most recent config sync's four results. */
 export interface IntegrationsSection {
@@ -498,6 +499,8 @@ export type FeatureAction =
     | { kind: 'hosting.trustCertificate' }
     /** Try the hosts block again after a declined prompt. */
     | { kind: 'hosting.syncHosts' }
+    /** Tynn #1103: the one setup "Open in your browser" runs (certificate trust + hosts file, one prompt), from Hosting's notice. */
+    | { kind: 'hosting.setUpReach' }
     | { kind: 'hosting.retryFrontDoor' }
     | { kind: 'hosting.startSite'; siteId: string }
     | { kind: 'hosting.stopSite'; siteId: string }
@@ -506,6 +509,13 @@ export type FeatureAction =
     | { kind: 'hosting.restartSite'; siteId: string }
     /** Open it in Genie's browser (the browser surface shows it). */
     | { kind: 'hosting.openSite'; siteId: string }
+    /**
+     * The site in the person's NORMAL browser (Tynn #1103): the #743 setup first when the certificate or the hosts entry is
+     * still due (one prompt), then https://<name>.gen in this window's system browser. By id from a site row; by name from
+     * a site panel's bar.
+     */
+    | { kind: 'hosting.openInYourBrowser'; siteId: string }
+    | { kind: 'hosting.openInYourBrowser'; host: string }
     /** Open the Edit form for a site, prefilled with how it is declared now. `hosting.cancelForm` closes it. */
     | { kind: 'hosting.editSite'; siteId: string }
     /** The Edit form, submitted: the Add form's validation, then written back to the workspace's project.json. */
@@ -608,7 +618,9 @@ export type FeatureAction =
      * A multi-part question answered IN PLACE (§4.5): one array of labels per question and one note per question (a note
      * alone answers its question). `note` is the overall note — '' from the form, which no longer shows one.
      */
-    | { kind: 'deck.answerForm'; item: DeckItemRef; selections: string[][]; notes: string[]; note: string }
+    // `images` (Tynn #1105): bytes pasted into a question's note, each under the question it belongs to. The bridge stages
+    // them and the host takes them from that staging only (remote-host.ts #materialize; deck-answer.ts checks them).
+    | { kind: 'deck.answerForm'; item: DeckItemRef; selections: string[][]; notes: string[]; note: string; images?: readonly QuestionImageDraft[] | readonly QuestionImage[] }
     /**
      * Dismiss an agent's question WITHOUT an answer (Deck or question window): it leaves both, and the agent is told —
      * with the person's notes, one per question as the form holds them ('' where none; absent = no notes).

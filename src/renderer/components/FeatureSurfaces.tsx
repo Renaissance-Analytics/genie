@@ -1,5 +1,5 @@
 import { deviceExpiryText, isExpiringSoon } from '../../core/device-expiry.js';
-import { droneRefusal } from '../../core/workstation-role.js';
+import { TYNN_ROLE_RESTRICTED } from '../../core/tynn-role.js';
 import { useHostPathPicker } from './HostPathPicker.js';
 import { PluginsPage } from './PluginsPage.js';
 import { MarketplacePane } from './MarketplacePane.js';
@@ -36,7 +36,7 @@ import type { RemoteState } from '../remote-bridge.js';
 import type { KnownHost } from '../remote-session.js';
 import { agoText } from '../../core/remote-window.js';
 import type { HostUpgradeStep } from '../../core/host-upgrade.js';
-import type { RoleChange, TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
+import type { TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
 import type { ConnectProgress } from '../../core/connect-machine.js';
 import { TynnWorkstationRows, useOpenProgress } from './ConnectMenu.js';
 import type { Problem, ServiceForm, SiteFormDefaults } from '../../core/forms.js';
@@ -45,6 +45,7 @@ import { mailpitInboxUrl } from '../../core/mailpit-name.js';
 import { deleteDataVerdict, soleHolderOf } from '../../core/service-tenancy.js';
 import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from './AddForms.js';
 import { RowIconButton, RowMenu } from './RowMenu.js';
+import { siteReach, type SiteReach } from '../../core/site-reach.js';
 import { engineChoiceActions, engineName, processActions, scheduledActions, serviceActions, siteActions as siteRowActions, type RowAction } from './hosting-rows.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
 import { flowReach } from '../../core/flow-reach.js';
@@ -384,25 +385,26 @@ export function FlowsSurface({ data, onAction, workspaces = [] }: SurfaceProps) 
  * once, is never sent twice, and ends in success or the reason with Retry. The Hosting tab and a workspace's Sites modal
  * both draw this, so the rule cannot differ between them. The one place the rows hold state; SiteRow stays hook-free.
  */
-export function SiteList({ sites, editing, onAction, workspaces = [] }: { sites: readonly HostedSite[]; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; workspaces?: readonly { id: string; path: string; name?: string | undefined }[] }) {
+export function SiteList({ sites, editing, onAction, workspaces = [], frontDoor }: { sites: readonly HostedSite[]; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; workspaces?: readonly { id: string; path: string; name?: string | undefined }[]; /** Tynn #1103: what each row says about the person's normal browser. */ frontDoor?: FrontDoorStatus | undefined }) {
     const siteActions = useSiteActions(onAction);
     return (
         <ul className="divide-y divide-[var(--border-1)]">
             {sites.map((s) => (
-                <SiteRow key={s.id} site={s} editing={editing?.siteId === s.id ? editing : null} pending={siteActions.pending(s.id)} refusal={siteActions.refusal(s.id)} onAction={(a) => { siteActions.click(a); }} {...(workspaces.length > 0 ? { workspace: workspaceLabel(workspaces, s.workspaceId) } : {})} />
+                <SiteRow key={s.id} site={s} editing={editing?.siteId === s.id ? editing : null} pending={siteActions.pending(s.id)} refusal={siteActions.refusal(s.id)} onAction={(a) => { siteActions.click(a); }} {...(workspaces.length > 0 ? { workspace: workspaceLabel(workspaces, s.workspaceId) } : {})} {...(frontDoor ? { reach: siteReach(frontDoor, s.host) } : {})} />
             ))}
         </ul>
     );
 }
 
 /** The step a site row says (genie#1393): the click in flight first, then main's own progress; `null` when settled. */
-export type SiteRowStep = 'restarting' | 'stopping' | 'starting' | 'answering' | 'slow';
+export type SiteRowStep = 'restarting' | 'stopping' | 'starting' | 'answering' | 'slow' | 'opening';
 
 /** Which action a pending click sent: that control spins, the others are only disabled. */
 const PENDING_ACTION: Readonly<Record<SitePending, FeatureAction['kind']>> = {
     restart: 'hosting.restartSite',
     stop: 'hosting.stopSite',
     start: 'hosting.startSite',
+    open: 'hosting.openInYourBrowser',
 };
 
 const STEP_WORDS: Readonly<Record<SiteRowStep, string>> = {
@@ -411,12 +413,15 @@ const STEP_WORDS: Readonly<Record<SiteRowStep, string>> = {
     starting: 'starting…',
     answering: 'starting…',
     slow: 'still starting…',
+    // Tynn #1103: the setup may be waiting on the computer's administrator prompt.
+    opening: 'opening in your browser…',
 };
 
 function siteStep(s: HostedSite, pending: SitePending | null): SiteRowStep | null {
     if (pending === 'restart') return 'restarting';
     if (pending === 'stop') return 'stopping';
     if (pending === 'start') return 'starting';
+    if (pending === 'open') return 'opening';
     if (s.state === 'starting') return s.step ?? 'answering';
     // The supervisor bringing a crashed process back by itself.
     if (s.state === 'restarting') return 'restarting';
@@ -443,20 +448,20 @@ function siteStep(s: HostedSite, pending: SitePending | null): SiteRowStep | nul
  * starting (slow) past the first window, with Retry. It ends green (running) or red (failed or exited: the reason, and
  * Retry). A refused click says why on the row, with Retry. Icons, not words: each control is an icon named by its label.
  */
-export function SiteRow({ site: s, editing, onAction, pending = null, refusal = null, workspace }: { site: HostedSite; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; pending?: SitePending | null; refusal?: SiteRefusal | null; workspace?: string }) {
+export function SiteRow({ site: s, editing, onAction, pending = null, refusal = null, workspace, reach = null }: { site: HostedSite; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; pending?: SitePending | null; refusal?: SiteRefusal | null; workspace?: string; /** Tynn #1103: the host's real trust + hosts state for this site. */ reach?: SiteReach | null }) {
     const step = siteStep(s, pending);
     const busy = pending !== null;
     const up = s.state === 'running' || s.state === 'restarting' || s.state === 'external';
     // Failed (no answer past the ceiling, or the supervisor gave up) or exited: Retry starts it again on fresh ports.
     const down = (s.state === 'failed' || s.state === 'exited') && s.processIds.length > 0;
-    const rowActions = siteRowActions(s, { editing: editing !== null });
+    const rowActions = siteRowActions(s, { editing: editing !== null, reach });
     const run = (a: RowAction) => { for (const act of a.acts) onAction(act); };
     // A click whose control waits in the menu (Restart) spins the menu's button: progress is never invisible.
     const menuInFlight = busy && !rowActions.primary.some((a) => a.acts.some((x) => x.kind === PENDING_ACTION[pending!])) && rowActions.menu.some((a) => a.acts.some((x) => x.kind === PENDING_ACTION[pending!]));
     const status = step !== null ? 'progress' : up ? 'running' : down ? 'failed' : s.state === 'unservable' ? 'unservable' : 'stopped';
     // Every control is react-fancy's Button (the owner, 2026-11-01): an icon-only circle named by its label. The one whose
     // action is in flight spins (`loading`); every other lifecycle control is disabled until main answers.
-    const control = (action: string, label: string, icon: string, act: FeatureAction, color?: 'red') => (
+    const control = (action: string, label: string, icon: string, act: FeatureAction, color?: 'red', off = false) => (
         <Button
             type="button"
             variant="circle"
@@ -466,7 +471,7 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
             data-site-action={action}
             aria-label={label}
             title={label}
-            disabled={busy}
+            disabled={busy || off}
             loading={busy && PENDING_ACTION[pending!] === act.kind && action !== 'retry-refused'}
             onClick={() => onAction(act)}
         />
@@ -492,6 +497,13 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
             </span>
             <span className="text-sm font-medium">{s.host}</span>
             {workspace ? <Badge variant="soft" size="sm">{workspace}</Badge> : null}
+            {/* Tynn #1103: whether it opens in the person's normal browser, from the host's trust store and hosts file. */}
+            {reach ? (
+                <span data-site-reach={reach.kind} title={reach.why} className={`inline-flex items-center gap-1 text-xs ${reach.kind === 'browser' ? 'text-[var(--success)]' : 'text-[var(--fg-3)]'}`}>
+                    <Icon name={reach.kind === 'browser' ? 'globe' : 'info'} size="xs" />
+                    {reach.words}
+                </span>
+            ) : null}
             {/* The step in words: only while something is happening, and only the words needed. */}
             {step !== null ? <span className={`text-xs ${step === 'slow' ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>{STEP_WORDS[step]}</span> : null}
             {s.port !== null ? <span className="font-mono text-xs text-[var(--fg-4)]">127.0.0.1:{s.port}</span> : null}
@@ -505,7 +517,7 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
             ) : null}
             {rowActions.primary.length + rowActions.menu.length === 0 ? null : (
                 <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                    {rowActions.primary.map((a) => control(a.id, a.label, a.icon, a.acts[0]!))}
+                    {rowActions.primary.map((a) => control(a.id, a.label, a.icon, a.acts[0]!, undefined, a.disabled === true))}
                     <RowMenu items={rowActions.menu} onRun={run} disabled={busy} loading={menuInFlight} />
                 </span>
             )}
@@ -620,7 +632,7 @@ export function HostingSurface({ data, onAction, onNavigate, adding, onCloseForm
                             {hosting.sites.length === 0 ? (
                                 <Empty>No sites yet. Add a site to serve a repo at its own .gen name.</Empty>
                             ) : (
-                                <SiteList sites={hosting.sites} editing={hosting.editing ?? null} onAction={onAction} workspaces={workspaces} />
+                                <SiteList sites={hosting.sites} editing={hosting.editing ?? null} onAction={onAction} workspaces={workspaces} frontDoor={hosting.frontDoor} />
                             )}
                         </Tabs.Panel>
                         <Tabs.Panel value="processes">
@@ -639,9 +651,9 @@ export function HostingSurface({ data, onAction, onNavigate, adding, onCloseForm
 
 /**
  * THE FRONT DOOR'S LINES — each a fact with its fix beside it, shown ONLY when true (§4.5's signal
- * rule): Genie's CA read as untrusted offers the one-click trust (with the last failure's reason; nothing while the
- * store is still being read); a leaf that could not be issued says so; a declined hosts-file prompt shows the
- * error, the block to paste and where, and a retry; a port another process holds says which and offers Try again; no
+ * rule): Genie's CA read as untrusted (nothing while the store is still being read) and a declined hosts-file prompt
+ * are ONE Set up line with the reasons (Tynn #1103), never a paste; a leaf
+ * that could not be issued says so; a port another process holds says which and offers Try again; no
  * bundled Caddy says so. All quiet → nothing.
  */
 function FrontDoorLines({ frontDoor, onAction }: { frontDoor: FrontDoorStatus; onAction: SurfaceProps['onAction'] }) {
@@ -659,33 +671,36 @@ function FrontDoorLines({ frontDoor, onAction }: { frontDoor: FrontDoorStatus; o
         return <p data-frontdoor-line="off" className="px-5 py-2 text-sm text-[var(--fg-3)]">{frontDoor.reason}</p>;
     }
     const hosts = frontDoor.hosts;
+    // ONE notice for opening sites in the person's own browser (Tynn #1103): Set up (runReachSetup) trusts the certificate
+    // AND lists the sites in the hosts file in one prompt, so a due trust and a refused hosts write are the same notice,
+    // never a "Trust certificate" line beside it. The grey lines say which parts are due, in sentence case.
+    const trustDue = frontDoor.trusted === false;
+    const hostsError = hosts && 'error' in hosts ? hosts.error : null;
+    const due = [
+        ...(trustDue ? [`Genie’s certificate is not trusted yet.${frontDoor.trustError ? ` ${sentence(frontDoor.trustError)}` : ''}`] : []),
+        ...(hostsError !== null ? [`Your sites are not in the hosts file yet. ${sentence(hostsError)}`] : []),
+    ];
     return (
         <>
-            {frontDoor.trusted === false ? (
-                <div data-frontdoor-line="trust" className="flex items-center gap-3 border-b border-[var(--border-1)] px-5 py-2 text-sm">
+            {due.length > 0 ? (
+                <div data-frontdoor-line="set-up" className="flex items-center gap-3 border-b border-[var(--border-1)] px-5 py-2 text-sm">
                     <span>
-                        https://&lt;name&gt;.gen in your browser needs Genie’s certificate trusted; your OS will ask for permission once.
-                        {frontDoor.trustError ? <span data-trust-error className="block text-[var(--fg-3)]">{frontDoor.trustError}</span> : null}
+                        Your sites work in Genie’s browser. Set up lets them open in your own browser too: it trusts Genie’s certificate and lists your sites in the hosts file, and your computer asks for permission once.
+                        {due.map((d) => <span key={d} data-setup-due className="block text-[var(--fg-3)]">{d}</span>)}
                     </span>
-                    <Button size="xs" type="button" className={button} onClick={() => onAction({ kind: 'hosting.trustCertificate' })}>Trust certificate</Button>
+                    <Button size="xs" type="button" icon="globe" className={button} title="Trust Genie’s certificate and add your sites to the hosts file, with one prompt" onClick={() => onAction({ kind: 'hosting.setUpReach' })}>Set up</Button>
                 </div>
             ) : null}
             {frontDoor.certificateError ? (
                 <p data-frontdoor-line="certificate" className="border-b border-[var(--border-1)] px-5 py-2 text-sm">{frontDoor.certificateError}</p>
             ) : null}
-            {hosts && 'error' in hosts ? (
-                <div data-frontdoor-line="hosts" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-5 py-2 text-sm">
-                    <div className="flex items-center gap-3">
-                        <span>
-                            Genie could not update the hosts file ({hosts.error}). Paste this block into <span className="font-mono">{frontDoor.hostsPath}</span> yourself, or try again.
-                        </span>
-                        <Button size="xs" type="button" className={button} onClick={() => onAction({ kind: 'hosting.syncHosts' })}>Try again</Button>
-                    </div>
-                    <pre data-manual-block className="overflow-auto rounded-md bg-[var(--bg-1)] p-2 font-mono text-xs">{hosts.manualBlock}</pre>
-                </div>
-            ) : null}
         </>
     );
+}
+
+/** A reason as the notice shows it: sentence case (a reason from the OS or a lower layer may start lower case). */
+function sentence(text: string): string {
+    return text.length > 0 ? text[0]!.toUpperCase() + text.slice(1) : text;
 }
 
 /**
@@ -2586,8 +2601,6 @@ export interface RemoteConnectProps {
     readonly onOpenWorkstation?: ((workstation: TynnWorkstationRow) => void | Promise<unknown>) | undefined;
     /** Paste a share link instead (genie#1278 C1): opens the Command Window's share-link box. */
     readonly onOpenLink?: (() => void) | undefined;
-    /** A pilot only (genie#1278 W6): change a workstation's role with an authenticator code. */
-    readonly onSetRole?: ((workstation: TynnWorkstationRow, role: 'pilot' | 'drone', code: string) => Promise<RoleChange>) | undefined;
     /** Read Tynn's list again, and where that read stands (M0 finding 1; the title bar's menu and ⌘K use them). */
     readonly onRefresh?: (() => void) | undefined;
     readonly refresh?: ConnectProgress | undefined;
@@ -2611,7 +2624,7 @@ function upgradeWords(step: HostUpgradeStep, host: string): string {
  * "DRIVE ANOTHER MACHINE" — a host, a PIN (or a remembered token), a label for this screen. While
  * connected: who you are driving and Disconnect. A refusal from the host is shown where it was caused.
  */
-export function ConnectRemote({ state, remembered, onConnect, onDisconnect, known = [], onOpenHost, onForgetHost, onReconnect, now = Date.now(), onUpgradeHost, upgrade = null, tynnWorkstations = null, onOpenWorkstation, onSetRole }: RemoteConnectProps) {
+export function ConnectRemote({ state, remembered, onConnect, onDisconnect, known = [], onOpenHost, onForgetHost, onReconnect, now = Date.now(), onUpgradeHost, upgrade = null, tynnWorkstations = null, onOpenWorkstation }: RemoteConnectProps) {
     const [opening, openWorkstation] = useOpenProgress(onOpenWorkstation);
     const button = 'rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]';
     // An upgrade in flight is said in place of its button — connected or not: the link DROPS while the host restarts.
@@ -2652,7 +2665,7 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
     const tynnList = tynnWorkstations === null ? null : (
         <div className="flex flex-col gap-1">
             <span className="text-xs font-medium text-[var(--fg-3)]">Your Tynn workstations</span>
-            <TynnWorkstationRows list={tynnWorkstations} onOpenWorkstation={openWorkstation} opening={opening} onSetRole={onSetRole} />
+            <TynnWorkstationRows list={tynnWorkstations} onOpenWorkstation={openWorkstation} opening={opening} />
         </div>
     );
     // Host and PIN over the tailnet is the OTHER way: folded under the Tynn list. Open when it is the only way (Tynn was
@@ -3092,9 +3105,9 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
     // The QR carries the PAGE a phone opens (§6.8), with the PIN in its hash — a socket URL is nothing a phone can scan into.
     const pairUrl = mobilePageUrl(remote?.url ?? null) ?? remote?.url ?? '';
     // What Tynn says this machine is (main reads it from Tynn; genie#1278 W5). It gates no connecting out (Tynn #423);
-    // a drone still does not list its tailnet's devices here.
+    // a machine in Tynn's restricted role still does not list its tailnet's devices here (unchanged by Tynn #893).
     const role = remote?.tynnWorkstation?.role ?? null;
-    const browse = role !== 'drone';
+    const browse = role !== TYNN_ROLE_RESTRICTED;
     return (
         <section data-remote className="flex flex-col gap-3 border-t border-[var(--border-1)] px-5 py-3">
             <h2 className="text-sm font-semibold">Remote access</h2>
@@ -3128,8 +3141,6 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
                     {remote.tynnWorkstation ? (
                         <div data-tynn-workstation={remote.tynnWorkstation.registered ? 'registered' : 'unregistered'} className="flex flex-wrap items-center gap-3 text-sm">
                             <span className="font-medium">Tynn</span>
-                            {role ? <span data-workstation-role={role} className="rounded-full border border-[var(--border-1)] px-2 py-0.5 text-xs">{role === 'pilot' ? 'Pilot' : 'Drone'}</span> : null}
-                            {role === 'drone' ? <span className="basis-full text-xs text-[var(--fg-3)]">{droneRefusal(role)}</span> : null}
                             {remote.tynnWorkstation.registered ? (
                                 <>
                                     <span>This machine is registered with <span className="font-mono">{remote.tynnWorkstation.host.replace(/^https?:\/\//, '')}</span> as workstation <span className="font-mono text-xs">{remote.tynnWorkstation.workstationId}</span></span>

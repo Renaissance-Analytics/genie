@@ -3,10 +3,12 @@ import { approvalNoteText } from '../core/approval-note.js';
 import type { DeckItem } from '../core/deck.js';
 import { DECK_ITEM_GONE, deckAnswerNotes, deckNoteRefusal } from '../core/deck-answer-wire.js';
 import { resolveDeckAnswer, resolveDeckForm } from '../core/deck-resolve.js';
+import { questionImagesOf } from '../core/question-images.js';
 import { HUMAN } from '../core/inbox.js';
 import type { AttentionStore } from './attention-store.js';
 import type { HostsSyncResult } from './hosts-file.js';
 import type { InboxStore } from './inbox-store.js';
+import { runReachSetup } from './site-reach-open.js';
 
 /**
  * THE DECK'S ANSWER (Tynn #551, host split P5d.2): a question answered, an approval resolved (its note delivered), a list
@@ -73,10 +75,19 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
     const command = action.kind === 'deck.answer'
         ? resolveDeckAnswer(item, String(action.optionId), typeof action.note === 'string' ? action.note : '')
         : resolveDeckForm(item, Array.isArray(action.selections) ? action.selections : [], Array.isArray(action.notes) ? action.notes : [], typeof action.note === 'string' ? action.note : '');
+    // Images go only with an agent's question (Tynn #1105): on anything else they would be dropped without a word.
+    const sent = (action as { images?: unknown }).images;
+    if (command.kind !== 'answer-question' && command.kind !== 'refused' && sent !== undefined && sent !== null && (!Array.isArray(sent) || sent.length > 0)) {
+        throw new Error('Images can be sent only with the answer to an agent’s question. Nothing was sent.');
+    }
     switch (command.kind) {
         case 'refused':
             throw new Error(command.reason);
         case 'answer-question': {
+            // IMAGES IN THE NOTES (Tynn #1105): checked before anything is answered — bytes only, images by their bytes,
+            // within the caps, each under one of the host's own questions — so a refusal leaves the question asked.
+            const questionCount = item.answer.kind === 'form' ? (item.answer.questions?.length ?? 0) : 0;
+            const images = questionImagesOf((action as { images?: unknown }).images, questionCount);
             // THE COPY THE PERSON ANSWERED (Tynn #600): its agent may have rewritten the question since (`update`), or it may
             // have left. An answer to an older copy would record labels the agent never offered; it is refused in words,
             // and the Deck then shows the question as it is now.
@@ -86,7 +97,7 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if ((current.revision ?? 0) !== (action.item.revision ?? 0)) {
                 throw new Error(`This question was changed since you opened it (it is on version ${(current.revision ?? 0) + 1} now). Nothing was sent: read it again and answer the current one.`);
             }
-            await ports.attention.answer(command.questionId, { selections: command.selections, notes: command.notes, note: command.note });
+            await ports.attention.answer(command.questionId, { selections: command.selections, notes: command.notes, note: command.note, ...(images.length > 0 ? { images } : {}) });
             break;
         }
         case 'resolve-approval': {
@@ -150,10 +161,8 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             // prompt. Then the hosts sync: a write the Trust carried has landed and asks nothing; otherwise it is the one
             // prompt. A decline stops here with its reason and nothing opens.
             if (!ports.trustCertificate || !ports.syncHosts) throw new Error(NEEDS_WINDOW('opening a site in your browser'));
-            const trusted = await ports.trustCertificate();
-            if (!trusted.ok) throw new Error(trusted.reason);
-            const hosts = await ports.syncHosts();
-            if ('error' in hosts) throw new Error(hosts.error);
+            // The one setup a site row's and the browser bar's "Open in your browser" run too (site-reach-open.ts, Tynn #1103).
+            await runReachSetup({ trustCertificate: ports.trustCertificate, syncHosts: ports.syncHosts });
             // The person's own browser, from the window they clicked in. A Genie with no window to open it from has still
             // done the work: the site is reachable, and the row is gone.
             await ports.openExternal?.(command.url);

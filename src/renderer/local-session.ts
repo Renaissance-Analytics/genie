@@ -305,7 +305,6 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
                 openBrowser: (channel, address, hosts, view) => ownerRead(b => b.tynnNetwork.openBrowser!(channel, address, hosts, view))
                     .catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) })),
                 workstations: () => ownerRead(b => b.tynnNetwork.workstations()),
-                setRole: (id, role, code) => ownerRead(b => b.tynnNetwork.setRole!(id, role, code)),
                 shares: {
                     list: (id) => ownerRead(b => b.tynnNetwork.shares!.list(id)),
                     mint: (input) => ownerRead(b => b.tynnNetwork.shares!.mint(input)),

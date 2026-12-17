@@ -30,6 +30,8 @@ export interface GenieBrowserChromeProps {
     /** The sites row's "»": main's native menu of these hosts at `at`; answers the host picked, or null (Tynn #900). */
     readonly onSitesMenu: (hosts: readonly string[], at: { x: number; y: number }) => Promise<string | null>;
     readonly onRestart?: () => void;
+    /** Tynn #1103: the shown .gen site in the person's normal browser, after genie-host's setup when one is due. */
+    readonly onOpenInYourBrowser?: (host: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>;
     /** The page box — its bounds are reported to main, which places the view over it. */
     readonly pageRef?: RefObject<HTMLDivElement | null>;
     readonly isMac?: boolean;
@@ -108,6 +110,12 @@ export function GenieBrowserChrome(p: GenieBrowserChromeProps) {
                         leading={<span data-browser-lock="" className="text-[var(--success)]"><Icon name="lock" size="xs" /></span>}
                     />
                 </form>
+                {p.onOpenInYourBrowser && onScreenHost && /\.gen$/i.test(onScreenHost) ? (
+                    <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-browser-nav="open-in-your-browser" aria-label="Open in your browser" title={`Open ${onScreenHost} in your normal browser (Genie asks your computer once if it needs to)`} onClick={() => { void p.onOpenInYourBrowser!(onScreenHost); }} className={`${chromeButton} flex items-center gap-1 text-xs`}>
+                        <Icon name="globe" size="xs" />
+                        Open in your browser
+                    </Button>
+                ) : null}
                 <div data-browser-presets="" className="w-36 shrink-0">
                     <Select list={s.presets.map((x) => ({ value: x.id, label: x.label }))} value={s.presetId} onValueChange={p.onPreset} aria-label="Device viewport" />
                 </div>

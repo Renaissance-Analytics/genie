@@ -58,7 +58,7 @@ describe('a drone host admits only the owner, from one of the owner\'s own paire
     it('refuses the owner with no paired machine behind the grant (a browser, an unbound pairing)', () => {
         const r = principalOf(grant({ src: 'owner', aud_role: 'drone' }));
         expect(r.ok).toBe(false);
-        expect((r as { reason: string }).reason).toMatch(/drone/);
+        expect((r as { reason: string }).reason).toMatch(/paired machines/);
     });
 
     it('admits a SHARE LINK guest, as a guest, inside the link\'s scope only (owner 2026-10-28: "links only")', () => {

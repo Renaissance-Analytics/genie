@@ -8,7 +8,7 @@
  * click, and an empty list said what to do on the other machine. Genie 2 had the same list four levels deep in Settings
  * and drew nothing when it was empty.
  */
-import type { WorkstationRole } from './workstation-role.js';
+import type { TynnRole } from './tynn-role.js';
 
 /** What the button and its menu are called. */
 export const CONNECT_LABEL = 'Connect to another machine';
@@ -21,7 +21,7 @@ export const CONNECT_WORKSTATIONS_ACTION = { id: 'connect-workstations', label: 
  * What the Command Window offers: both ways in, on every machine whatever role Tynn gave it (Tynn #423: the role does not
  * gate connecting out; Tynn decides the grant). Signed out, each then says to sign in.
  */
-export function connectPaletteActions(_role: WorkstationRole | null): ReadonlyArray<{ readonly id: string; readonly label: string }> {
+export function connectPaletteActions(_role: TynnRole | null): ReadonlyArray<{ readonly id: string; readonly label: string }> {
     return [OPEN_SHARE_LINK_ACTION, CONNECT_WORKSTATIONS_ACTION];
 }
 

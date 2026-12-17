@@ -9,6 +9,7 @@ import type { ListProviderModels } from '../core/provider-models.js';
 import type { SessionStore } from '@particle-academy/prism-harness';
 import { LiveReadings, planStepsOf } from '../core/live-readings.js';
 import { BackgroundCount, touchesBackground } from '../core/background-count.js';
+import { cutWork, cutWorkWords, resumedWords, type CutWork } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
 import { resetsIn, type Headroom, type ReadingStamp } from '../core/headroom.js';
@@ -644,6 +645,8 @@ export class SessionHost {
     readonly #stoppingIn = new Map<AgentId, string>();
     /** Agents being moved to the active account now (Tynn #1011): one move at a time per agent. */
     readonly #moving = new Set<AgentId>();
+    /** Tynn #1119: a moved run told to resume its background agents, until its next turn ends and Genie says which came back. */
+    readonly #resuming = new Map<AgentId, { readonly run: number; readonly cut: CutWork }>();
     /** Every move scheduled or under way, from the switch to the owed prompts handed to the new run (`moved`, Tynn #794). */
     readonly #moves = new Set<Promise<void>>();
     /** The account each agent was last told it could not move to: told once per account, not on every turn. */
@@ -1426,6 +1429,7 @@ export class SessionHost {
                 const turns = session.turns;
                 if (turns > reportedTurns) {
                     reportedTurns = turns;
+                    this.#reportResumed(record.id, entry);
                     // A REPLY that ended — not a failed, stopped or held turn; and the plan sounds again next turn.
                     if (session.lastTurnEnd === 'replied') {
                         this.#onAction?.(record.id, 'replied');
@@ -1841,7 +1845,10 @@ export class SessionHost {
             inTurn: !force && !session.limitIdle && (session.inTurn || session.starting || !session.quiet), pendingApproval: !force && session.pendingApproval !== null,
             // A question to the person parks as an approval (`pendingApproval`); an answer arrives as queued work.
             pendingQuestion: false,
-            backgroundRunning: !force && (session.runningCall !== null || entry.background.count(entry.rows) > 0),
+            // Its background agents and shells count as work (Tynn #1119): a new process ends them. HELD ON THE LIMIT, its
+            // background AGENTS do not hold the move: they draw on the same refused account, so waiting for them waits out its
+            // reset; they are handed to the new run to resume (`cutWorkWords`). Its shells do hold it: they need no account.
+            backgroundRunning: !force && (session.runningCall !== null || (session.limitIdle ? cutWork(entry.rows, this.#clock()).tasks.length : entry.background.count(entry.rows)) > 0),
             queued: force || session.limitIdle ? 0 : session.queuedPromptIds.length + (session.workWaiting ? 1 : 0), threadId,
         };
         const first = respawnDecision({ ...base, store: 'absent' });
@@ -1865,6 +1872,11 @@ export class SessionHost {
         if (record === null || cwd === undefined) return;
         // The SAME thread, always: the one the provider reported, if the record has not caught up with it yet. FRESH: none.
         const runRecord: AgentRecord = { ...record, threadId: fresh ? null : threadId };
+        // WHAT THIS MOVE ENDS (Tynn #1119), read before the old process is stopped: its background agents and shells, its
+        // session-only scheduled jobs, and the turn a forced move cuts. The new run is told, as its first word from Genie.
+        const cut = cutWork(entry.rows, this.#clock());
+        const turnCut = force && (session.inTurn || session.runningCall !== null);
+        const cutWords = cutWorkWords(cut, { from: from.label, to: active.label, turnCut });
         this.#moving.add(agentId);
         try {
             // What waits goes to the new run (`deliverOwed` below): carried, never "undelivered" meanwhile (Tynn #1089).
@@ -1876,10 +1888,26 @@ export class SessionHost {
             if (!started.ok) { this.#moveBack(runRecord, cwd, from, active); return; }
             this.#toldStayed.delete(agentId);
             if (this.#stayedWhy.delete(agentId)) this.#movesChanged();
-            await this.deliverOwed(agentId);
+            // Which background agents come back is reported after the turn these words open (`#reportResumed`).
+            const moved = this.#running.get(agentId);
+            if (moved && cut.subagents.length > 0) this.#resuming.set(agentId, { run: moved.run, cut });
+            await this.deliverOwed(agentId, cutWords !== null ? { text: cutWords, by: 'genie' } : undefined);
         } finally {
             this.#moving.delete(agentId);
         }
+    }
+
+    /**
+     * WHICH BACKGROUND AGENTS CAME BACK (Tynn #1119). After a move that stopped some, the first turn the new run ends (the one
+     * the resume words opened, or the one they joined) is when Genie looks: each that started again under its own id in this
+     * run came back. Said once, in the agent's chat, so a stall is never silent.
+     */
+    #reportResumed(agentId: AgentId, entry: Running): void {
+        const waiting = this.#resuming.get(agentId);
+        if (!waiting || waiting.run !== entry.run) return;
+        this.#resuming.delete(agentId);
+        const words = resumedWords(waiting.cut, entry.rows);
+        if (words !== null) entry.session.notice(words);
     }
 
     /** A move that did not come up: the agent runs again on the account it came from, on its thread, and is told. */
@@ -2082,7 +2110,7 @@ export class SessionHost {
 
     /**
      * WITHDRAW / EDIT ONE OF YOUR QUEUED MESSAGES (Tynn #843): the host operation behind the chat's buttons, from this
-     * window, the engine and a Pilot window alike (`resolvePrompt`). SYNCHRONOUS on purpose: the session takes it out of
+     * window, the engine and a client window alike (`resolvePrompt`). SYNCHRONOUS on purpose: the session takes it out of
      * the very queue the turn's end drains (`AgentSession.withdrawPrompt`), in one step, so delivery and withdraw cannot
      * interleave; whichever comes first wins. `withdraw` keeps it in the thread marked Withdrawn; `edit` drops it (its
      * words went back to the composer). Lost: the person is told, in words, that the agent already has it.
