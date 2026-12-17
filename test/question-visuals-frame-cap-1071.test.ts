@@ -46,6 +46,8 @@ async function windowOnHost(posts: DisplayPost[]) {
         files: async () => null,
         file: async () => ({ ok: false, reason: 'no such file' }),
         visuals: async (id) => (id === 'q_1071' ? { ok: true, posts } : { ok: false, reason: 'Genie does not know this question' }),
+        // This machine's own window takes the whole answer through a blob, never in slices (Tynn #796's are another machine's).
+        visualPart: async () => ({ ok: false, reason: 'a local window reads no slices' }),
     };
     const api = buildHostApi({ ...protocolContractDeps(dir), questions });
     const ipc = new EventEmitter(), door = localProtocolDoor(ipc);

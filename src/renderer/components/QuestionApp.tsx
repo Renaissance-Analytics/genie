@@ -236,7 +236,7 @@ export function QuestionApp({ view, sending, refusal, onAnswer, onLater, onDismi
                     onSubmit={(selections, notes) => onAnswer(selections, notes, item.id)}
                     {...(draft ? { initial: draft } : {})}
                     onDraft={(d) => onDraft?.(item.id, { ...d, revision: item.revision ?? 0 })}
-                    wide={maximized}
+                    fill
                     {...(item.stale ? { submitLabel: 'Answer anyway' } : {})}
                 />
                 </QuestionVisualsContext.Provider>
