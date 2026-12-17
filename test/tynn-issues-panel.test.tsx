@@ -4,6 +4,7 @@ import { parseIssueQueue, performIssueAction, type IssueOp } from '../src/core/t
 import { TRIAGE_LOOK, TynnIssuesPanel } from '../src/renderer/components/TynnIssuesPanel.js';
 import { ICON_NAMES } from '../src/renderer/icons.js';
 import { ISSUE_TYPE_LOOK } from '../src/core/tynn-issues.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * THE TYNN TAB'S ISSUES LOOK AND BEHAVE LIKE tynn.ai's ISSUES PAGE (genie#1295 row I1).
@@ -147,7 +148,7 @@ describe('an open issue', () => {
             const button = el(html, `data-issue-action="${a}"`);
             expect(button).toMatch(/data-react-fancy-icon/);
             // Visible text, not only an aria-label: the word is the button's own text.
-            expect(button.replace(/<[^>]*>/g, '').trim()).toBe(word);
+            expect(markupText(button).trim()).toBe(word);
             expect(row).toContain(`data-issue-action="${a}"`);
         }
         // Delete is not a triage verb: outside the triage row, in its own danger spot after Save, icon only with a label.
@@ -155,7 +156,7 @@ describe('an open issue', () => {
         const danger = el(html, 'data-issue-danger=""');
         expect(danger).toContain('data-issue-action="delete"');
         expect(tag(html, 'data-issue-action="delete"')).toMatch(/aria-label="Delete this issue"/);
-        expect(el(html, 'data-issue-action="delete"').replace(/<[^>]*>/g, '').trim()).toBe('');
+        expect(markupText(el(html, 'data-issue-action="delete"')).trim()).toBe('');
         expect(html.indexOf('data-issue-action="save"')).toBeLessThan(html.indexOf('data-issue-danger=""'));
         expect(danger).toMatch(/ml-auto/);
     });

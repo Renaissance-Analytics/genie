@@ -4,6 +4,7 @@ import type { ToolStatus } from '../src/core/toolchain.js';
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type FeatureData } from '../src/renderer/features.js';
 import { installNote, plainRefusal } from '../src/renderer/toolchain-view.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * Tynn #1062 — THE TOOLCHAIN, USABLE (the owner's beta.66 screenshot, Windows, a ~1050 px window with the chat open:
@@ -40,7 +41,7 @@ const OWNER: Tc = {
 const render = (toolchain: Tc | null, selected?: string) =>
     renderToStaticMarkup(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain }} onAction={() => {}} onNavigate={() => {}} {...(selected ? { selected } : {})} />);
 /** What a person READS: the markup's text, attributes (titles, data-*) left out. */
-const text = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+const text = (html: string) => markupText(html, ' ').replace(/\s+/g, ' ').trim();
 const card = (html: string, key: string) => {
     const at = html.indexOf(`data-tool-card="${key}"`);
     return at < 0 ? '' : html.slice(at, html.indexOf('</li>', at));

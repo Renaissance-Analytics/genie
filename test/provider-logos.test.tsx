@@ -12,6 +12,7 @@ import { ProvidersBlock } from '../src/renderer/components/FeatureSurfaces.js';
 import { MobileShell } from '../src/renderer/components/MobileShell.js';
 import { NewAgentView } from '../src/renderer/components/NewAgentModal.js';
 import { ProviderLogo, PROVIDER_LOGO_PX } from '../src/renderer/components/ProviderLogo.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * PROVIDER LOGOS, NOT PROVIDER NAMES (genie#1266; the owner, 2026-10-27: "We should be using provider logo icons like genie
@@ -27,7 +28,7 @@ import { ProviderLogo, PROVIDER_LOGO_PX } from '../src/renderer/components/Provi
  */
 
 /** What a person reads: the markup without its tags, so `aria-label` and `title` (hover, screen reader) do not count. */
-const visible = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+const visible = (html: string) => markupText(html, ' ').replace(/\s+/g, ' ').trim();
 /** The first element carrying `attr`, through ITS OWN closing tag (nested elements of the same tag are counted). */
 const element = (html: string, attr: string) => {
     const at = html.indexOf(attr);
