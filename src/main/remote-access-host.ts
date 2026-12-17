@@ -11,7 +11,7 @@ import type { ProtocolOffer } from '../core/protocol-version.js';
 import { HOST_WORKSPACE_READ_METHODS } from './host-alone-api.js';
 
 /**
- * REMOTE ACCESS'S HOST SIDE, IN GENIE-HOST (Tynn #409, host split P5d.1). A phone (over the tailnet) and a Pilot (over the
+ * REMOTE ACCESS'S HOST SIDE, IN GENIE-HOST (Tynn #409, host split P5d.1). A phone (over the tailnet) and a client (over the
  * Tynn relay) reach THIS machine's genie-host, which runs whether a window is open or not. There is ONE of each thing that
  * says who drives: the paired devices (runtime/remote-devices.json, one writer), the PIN, the "Pair this device?" prompts,
  * the baton and the owner's lock. A window reads and drives them through its replica; its own protocol door (local
@@ -35,7 +35,7 @@ export interface HostRemoteApiPorts {
      */
     readonly alone?: HostApi | (() => HostApi | null);
     readonly onAloneReady?: (listener: () => void) => () => void;
-    /** A Pilot's Take Over window closed: the TUI it started goes with it, whoever else is connected. */
+    /** A client's Take Over window closed: the TUI it started goes with it, whoever else is connected. */
     readonly takeOverEnded?: (terminalId: string) => void;
     /** The workspace an agent is in (a guest is held to its own), from the host's roster. */
     readonly workspaceOfAgent?: (agentId: string) => string | null;
@@ -95,7 +95,7 @@ export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
             }
             return owned.invoke(method, args, context);
         },
-        // GENIE-HOST'S OWN EVENTS (Tynn #898): every event comes from its answers, once built; what a Pilot types among them
+        // GENIE-HOST'S OWN EVENTS (Tynn #898): every event comes from its answers, once built; what a client types among them
         // (Tynn #730), published to every client of this host, this machine's window included (it is one, since 2d-4b).
         onEvent: (listener, options) => {
             let offAlone: (() => void) | null = null;

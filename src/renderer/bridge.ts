@@ -36,7 +36,7 @@ export interface LocalOwnerBridge {
     appInbox: AppInboxBridge;
     /** Since 2f-2 (Tynn #941) the whole device link is the window's session's: a channel to another machine is genie-host's. */
     deviceLink: DeviceLinkBridge;
-    tynnNetwork: Pick<TynnNetworkBridge, 'workstations' | 'setRole' | 'shares' | 'open' | 'onOpenStep' | 'send' | 'close' | 'onMessage' | 'onClosed' | 'openBrowser'>;
+    tynnNetwork: Pick<TynnNetworkBridge, 'workstations' | 'shares' | 'open' | 'onOpenStep' | 'send' | 'close' | 'onMessage' | 'onClosed' | 'openBrowser'>;
 }
 import type { LiveSession } from '../core/roster.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
@@ -614,6 +614,8 @@ export interface GenieBridge {
         /** What the buttons were last painted with; `null` before the first paint. */
         current(): Promise<{ color: string; symbolColor: string } | null>;
     } | undefined;
+    /** Ask Tynn again who is signed in (`tynn.recheck`): the way out of "Genie is too old for Tynn" (Tynn #1106). */
+    tynnRecheck?(): Promise<void>;
     updates: {
         state(): Promise<UpdateState>;
         subscribe(onChange: (state: UpdateState) => void): () => void;
@@ -807,7 +809,7 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     const local = localSession(typeof window === 'undefined' ? undefined : window.genieLocalProtocol);
     const views = new AgentDetailViews<Omit<AgentDetail, 'rows'>, TimedEvent>(local.agentWire);
     const bridge: GenieBridge = { ...preload, workspaces: { ...preload.workspaces, ...local.workspaces }, agents: local.agents, localProtocol: local.control,
-        updates: local.updates, activity: local.activity, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
+        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
         accounts: local.accounts, accountsAct: local.accountsAct, dismissSwitchOffer: local.dismissSwitchOffer,
         crashReport: local.crashReport,
         chooseProviderProgram: local.chooseProviderProgram,

@@ -74,8 +74,8 @@ import type { AccountsSnapshot } from '../core/accounts-view.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
 import { AgentWindows, connectRemote, type RemoteClient, type RemoteState } from './remote-bridge.js';
 import { redialer } from './remote-redial.js';
-import { droneReconnect, type DroneHold } from './drone-reconnect.js';
-import { DRONE_MIN_BUILD } from '../core/drone-version.js';
+import { hostReconnect, type HostHold } from './host-reconnect.js';
+import { HOST_MIN_BUILD } from '../core/host-version.js';
 import { pushed, useSnapshot } from './use-snapshot.js';
 import type { AuthRequest } from '../core/remote-protocol.js';
 import type { DeckItem } from '../core/deck.js';
@@ -85,7 +85,7 @@ import { fromBase64 } from '../core/mobile-wire.js';
 import { deviceAuth, knownHosts, moveRememberedTokens, openRemoteHost, relayWorkstationOf, remoteFromSearch, remoteNameFromSearch, remoteUrl, rememberedTokens, type KnownHost } from './remote-session.js';
 import { RelayConnecting } from './components/RelayConnecting.js';
 import { withAsking, type RelayConnect } from '../core/relay-connect.js';
-import { channelTransport, watchTynnSignIn, type RoleChange, type TynnWorkstationList, type TynnWorkstationRow } from './relay-transport.js';
+import { channelTransport, watchTynnSignIn, type TynnWorkstationList, type TynnWorkstationRow } from './relay-transport.js';
 import { ShareWorkspaceModal } from './components/ShareWorkspaceModal.js';
 import { shareDoor } from './share-door.js';
 import { HostPathPicker, HostPathPickerContext, type PickHostPath } from './components/HostPathPicker.js';
@@ -107,6 +107,8 @@ import type { ClaimingEditor } from '../core/plugin-editors.js';
 const NO_PLUGIN_EDITORS: readonly ClaimingEditor[] = [];
 import { ConnectRemote } from './components/FeatureSurfaces.js';
 import { upgradeHost as runHostUpgrade, type HostUpgradeStep } from '../core/host-upgrade.js';
+import { hostBehind, hostUpdateOffered, hostUpdateRunning, runHostUpdate, type HostUpdateStep } from '../core/host-update-offer.js';
+import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
 import { webSocketTransport } from './ws-transport.js';
 import { MOBILE_PATH, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHash, mobilePhase, mobileView, previewKind, previewMime, reconnectDelay, type MobileEntry } from '../core/mobile.js';
 import { offerKeep, phonePlatform } from '../core/pairing-guide.js';
@@ -368,7 +370,7 @@ function ownWindowBridge(): GenieBridge | undefined {
  * DRIVING ANOTHER MACHINE (§6.8). One client at a time; its bridge replaces the local one while
  * connected; the token a PIN pairing mints is remembered per host in this device's own storage.
  */
-function useRemote(): { client: RemoteClient | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; connect: (input: { host: string; pin: string; label: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null } {
+function useRemote(): { client: RemoteClient | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; connect: (input: { host: string; pin: string; label: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null } {
     const [client, setClient] = useState<RemoteClient | null>(null);
     const [state, setState] = useState<RemoteState | null>(null);
     // THE HOST DIALS OTHER MACHINES AND HOLDS THEIR TOKENS (P3.4 cut e): this window has a channel, and the addresses that are paired.
@@ -391,16 +393,16 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
     const [boundName, setBoundName] = useState<string | null>(() => (typeof window === 'undefined' ? null : remoteNameFromSearch(window.location.search)));
     const [relayConnect, setRelayConnect] = useState<RelayConnect>({ kind: 'working', step: 'tynn' });
     /*
-     * A DRONE ON AN OLDER GENIE, AND A DRONE THAT RESTARTS (Tynn #651). `droneHold` is what the connect screen says while
-     * the window dials by itself (drone-reconnect.ts): `restarting` ("aion is restarting, reconnecting…"), or `skew` (the
+     * A HOST ON AN OLDER GENIE, AND A HOST THAT RESTARTS (Tynn #651). `hostHold` is what the connect screen says while
+     * the window dials by itself (host-reconnect.ts): `restarting` ("aion is restarting, reconnecting…"), or `skew` (the
      * update sentence, `skewView`). Each dial's own steps stay underneath, and show again once the hold lifts.
      */
-    const [droneHold, setDroneHold] = useState<DroneHold>(null);
-    const droneHoldNow = useRef<DroneHold>(null);
+    const [hostHold, setHostHold] = useState<HostHold>(null);
+    const hostHoldNow = useRef<HostHold>(null);
     const [skewView, setSkewView] = useState<RelayConnect | null>(null);
-    // This Pilot's own build, the one a skewed drone is told to update to.
-    const pilotBuild = useRef<string | null>(null);
-    useEffect(() => { void local?.features?.snapshot().then((f) => { pilotBuild.current = f.version ?? null; }, () => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    // This client's own build, the one a skewed host is told to update to.
+    const clientBuild = useRef<string | null>(null);
+    useEffect(() => { void local?.features?.snapshot().then((f) => { clientBuild.current = f.version ?? null; }, () => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
     const last = useRef<{ url: string; label: string } | null>(null);
     // A TAKE OVER WINDOW for another machine (Tynn #529 part A): the ticket main handed it, read once; it connects as the
     // driving window's companion with it, and never drives.
@@ -477,14 +479,14 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                     }
                     setRelayConnect({ kind: 'working', step: 'host' });
                     const transport = channelTransport(net, opened.channel);
-                    // A drone older than this Pilot needs is said as such, never as its protocol words (Tynn #651).
-                    const next = connectRemote(transport, { kind: 'relay', label: label || 'another screen' }, label || 'another screen', { ...(companionTicket.current ? { companion: companionTicket.current } : { drive: true }), ...(net.openBrowser ? { browse: (address: string | undefined, hosts: readonly string[]) => net.openBrowser!(opened.channel, address ?? null, hosts, browserView()) } : {}), minBuild: DRONE_MIN_BUILD, elevationPrompt: true });
+                    // A host older than this client needs is said as such, never as its protocol words (Tynn #651).
+                    const next = connectRemote(transport, { kind: 'relay', label: label || 'another screen' }, label || 'another screen', { ...(companionTicket.current ? { companion: companionTicket.current } : { drive: true }), ...(net.openBrowser ? { browse: (address: string | undefined, hosts: readonly string[]) => net.openBrowser!(opened.channel, address ?? null, hosts, browserView()) } : {}), minBuild: HOST_MIN_BUILD, elevationPrompt: true });
                     setClient(next);
                     setState(next.state());
                     return next.ready.then((r) => {
                         if (r.ok && hosts) { hosts.noteConnected(url.url, next.state().host, Date.now()); setKnown(hosts.list()); }
                         if (!r.ok && r.skew) {
-                            droneSkewed(r.skew.build, r.reason);
+                            hostSkewed(r.skew.build, r.reason);
                             return false;
                         }
                         // The relay's or the host's own words beat the protocol's generic close.
@@ -544,6 +546,69 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
             onStep: setUpgrade,
         });
     };
+    /*
+     * AN OUT-OF-DATE HOST (Tynn #1108): offered to its owner on connection, and from the host's menu at any time. `host.update`
+     * starts the host's install (main/launcher-updates.ts); the window then reads `host.version` until the host answers on
+     * another build. The link drops while it restarts: a Tynn workstation's window redials by itself, a tailnet host's is
+     * dialled again here.
+     */
+    const [ownBuild, setOwnBuild] = useState<string | null>(null);
+    useEffect(() => { void local?.features?.snapshot().then((f) => setOwnBuild(f.version ?? null), () => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    const [hostStep, setHostStep] = useState<HostUpdateStep | null>(null);
+    const hostStepNow = useRef<HostUpdateStep | null>(null);
+    const [updateDismissed, setUpdateDismissed] = useState<string[]>([]);
+    const clientNow = useRef<RemoteClient | null>(null);
+    useEffect(() => { clientNow.current = client; }, [client]);
+    const startHostUpdate = (): void => {
+        const c = client;
+        if (!c || hostUpdateRunning(hostStepNow.current)) return;
+        const step = (next: HostUpdateStep): void => { hostStepNow.current = next; setHostStep(next); };
+        /*
+         * WHO DIALS WHILE THE HOST RESTARTS. A link that was up redials by itself when it drops (a tailnet host's window:
+         * remote-redial.ts; a Tynn workstation's: its own reconnect), so the flow only reads: a second dialer would close the
+         * connection the first one had just brought back. Only a link that was UPDATE-ONLY (outside the support window) was
+         * never up, so nothing else redials it: there the flow dials, the window's own Reconnect, one dial at a time.
+         */
+        const updateOnly = c.state().compatible === false;
+        let dialing: Promise<unknown> | null = null;
+        void runHostUpdate({
+            request: () => c.requestHostUpdate(),
+            read: async () => {
+                const now = clientNow.current;
+                if (now) {
+                    const read = await Promise.race([now.checkHost().then((v) => ({ connected: true, build: v.hostBuild })), new Promise<null>((r) => setTimeout(() => r(null), 5_000))]).catch(() => null);
+                    if (read && (now.state().connected || now.state().compatible === false)) return read;
+                }
+                if (updateOnly) {
+                    dialing ??= reconnectHost().catch(() => false).finally(() => { dialing = null; });
+                    await dialing;
+                }
+                return { connected: false, build: null };
+            },
+            sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+            now: () => Date.now(),
+            onStep: step,
+        }, c.state().hostBuild ?? null);
+    };
+    const hostShown = state?.host ?? boundName;
+    // The window's Reconnect (and the update flow's, on an update-only link): a Tynn workstation's starts its reconnect over.
+    const reconnectHost = (): Promise<unknown> => {
+        if (bound !== null && relayWorkstationOf(bound) !== null) { hostRedial.retryNow(); return Promise.resolve(true); }
+        const l = last.current ?? (bound ? { url: bound, label: '' } : null);
+        return l ? connectTo(l.url, l.label) : Promise.resolve(false);
+    };
+    const hostUpdateView: RemoteHostUpdate = {
+        step: hostStep,
+        ownBuild,
+        behind: state ? hostBehind(state, ownBuild) : false,
+        offered: hostStep !== null || (state ? hostUpdateOffered(state, ownBuild, updateDismissed) : false),
+        host: hostShown,
+        start: startHostUpdate,
+        dismiss: () => {
+            if (hostShown) setUpdateDismissed((d) => (d.includes(hostShown) ? d : [...d, hostShown]));
+            if (!hostUpdateRunning(hostStepNow.current)) { hostStepNow.current = null; setHostStep(null); }
+        },
+    };
     // A remote host's window connects on open, with the token this device holds (no PIN: it was paired before).
     // A Take Over window reads its ticket first (Tynn #529 part A).
     useEffect(() => {
@@ -585,27 +650,27 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         redial.dropped();
     }, [state?.connected]); // eslint-disable-line react-hooks/exhaustive-deps
     /*
-     * A TYNN WORKSTATION'S CONNECTION THAT DROPPED AFTER IT WAS UP DIALS AGAIN BY ITSELF (Tynn #651): a drone that upgraded,
+     * A TYNN WORKSTATION'S CONNECTION THAT DROPPED AFTER IT WAS UP DIALS AGAIN BY ITSELF (Tynn #651): a host that upgraded,
      * quit or restarted is reconnected with no click. It says "restarting, reconnecting…" while it dials; past ~5 min it
-     * says the last dial's failure, with Retry. A drone on an older Genie says so, and is dialled until it has been updated.
+     * says the last dial's failure, with Retry. A host on an older Genie says so, and is dialled until it has been updated.
      * Not a Take Over window (its ticket was used), not after Disconnect.
      */
-    const [reconnectDrone] = useState(() => droneReconnect({
+    const [hostRedial] = useState(() => hostReconnect({
         dial: async () => {
             const ok = await dialAgain.current();
-            return ok ? 'connected' : droneHoldNow.current === 'skew' ? 'skew' : 'failed';
+            return ok ? 'connected' : hostHoldNow.current === 'skew' ? 'skew' : 'failed';
         },
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
         now: () => Date.now(),
-        onHold: (hold) => { droneHoldNow.current = hold; setDroneHold(hold); },
+        onHold: (hold) => { hostHoldNow.current = hold; setHostHold(hold); },
     }));
-    useEffect(() => () => reconnectDrone.stop(), [reconnectDrone]);
-    const droneSkewed = (build: string | null, reason: string): void => {
-        const view: RelayConnect = { kind: 'failed', step: 'host', reason, skew: { drone: build, pilot: pilotBuild.current } };
+    useEffect(() => () => hostRedial.stop(), [hostRedial]);
+    const hostSkewed = (build: string | null, reason: string): void => {
+        const view: RelayConnect = { kind: 'failed', step: 'host', reason, skew: { host: build, client: clientBuild.current } };
         setRelayConnect(view);
         setSkewView(view);
         setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: null }));
-        if (companionTicket.current === null) reconnectDrone.skewed();
+        if (companionTicket.current === null) hostRedial.skewed();
     };
     const wasConnected = useRef(false);
     useEffect(() => {
@@ -613,29 +678,27 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         if (!wasConnected.current || !bound || relayWorkstationOf(bound) === null) return;
         wasConnected.current = false;
         // A call it refused as not a bridge method, after the welcome: the same skew (remote-bridge.ts `minBuild`).
-        if (state?.skew) { droneSkewed(state.skew.build, 'that machine runs an older Genie'); return; }
+        if (state?.skew) { hostSkewed(state.skew.build, 'that machine runs an older Genie'); return; }
         setRelayConnect({ kind: 'failed', step: 'host', reason: state?.lastRefusal ?? 'The connection dropped.' });
         if (leaving.current || companionTicket.current !== null) return;
-        reconnectDrone.dropped();
+        hostRedial.dropped();
     }, [state?.connected]); // eslint-disable-line react-hooks/exhaustive-deps
     // A share-link guest waiting for the machine's person to let it in says so (Tynn #731).
-    const shownRelayConnect: RelayConnect = droneHold === 'restarting' ? { kind: 'reconnecting' } : droneHold === 'skew' && skewView ? skewView : withAsking(relayConnect, state?.pairing);
+    const shownRelayConnect: RelayConnect = hostHold === 'restarting' ? { kind: 'reconnecting' } : hostHold === 'skew' && skewView ? skewView : withAsking(relayConnect, state?.pairing);
     return {
         client,
         state,
         remembered,
         connect: connectWith,
-        disconnect: () => { leaving.current = true; reconnectDrone.cancel(); client?.close(); setClient(null); setState(null); },
+        disconnect: () => { leaving.current = true; hostRedial.cancel(); client?.close(); setClient(null); setState(null); },
         known,
         bound,
         // The link dropped (Genie 1's remote.reconnect): the same host again, with the token this device holds.
         // A Tynn workstation's Retry starts its reconnect over (Tynn #651): a skew found then keeps dialling until it is updated.
-        reconnect: () => {
-            if (bound !== null && relayWorkstationOf(bound) !== null) { reconnectDrone.retryNow(); return; }
-            const l = last.current ?? (bound ? { url: bound, label: '' } : null); if (l) void connectTo(l.url, l.label);
-        },
+        reconnect: () => { void reconnectHost(); },
         upgrade,
         upgradeHost: startUpgrade,
+        hostUpdate: hostUpdateView,
         forget: (url: string) => { hosts?.forget(url); setKnown(hosts?.list() ?? []); setRemembered(pairedNow.current); },
         tynnWorkstations,
         reloadTynnWorkstations,
@@ -648,6 +711,19 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         url: last.current?.url ?? bound,
         clearRefusal: () => client?.clearRefusal(),
     };
+}
+
+/** An out-of-date host, as the window offers its update (Tynn #1108). */
+interface RemoteHostUpdate {
+    readonly step: HostUpdateStep | null;
+    /** This window's own Genie build, the one the host is compared with. */
+    readonly ownBuild: string | null;
+    readonly behind: boolean;
+    /** The prompt is shown: offered to the owner on connection, or an update is running or has a result. */
+    readonly offered: boolean;
+    readonly host: string | null;
+    readonly start: () => void;
+    readonly dismiss: () => void;
 }
 
 /** Where the chat's remembered tabs are kept between launches. */
@@ -1376,14 +1452,6 @@ function DesktopApp({ bridge }: AppProps) {
     const [addPreview, setAddPreview] = useState<AddPreviewView | null>(null);
     // The Command Window's two ways to another machine (genie#1278 C1), each in its own window.
     const [connectDialog, setConnectDialog] = useState<'link' | 'workstations' | 'other' | null>(null);
-    // A role change (genie#1278 W6) through main, which asks Tynn; then the list is read again, so it shows Tynn's answer.
-    const setWorkstationRole = async (w: TynnWorkstationRow, role: 'pilot' | 'drone', code: string): Promise<RoleChange> => {
-        const net = ownWindowBridge()?.tynnNetwork;
-        if (!net?.setRole) return { ok: false, reason: 'Roles change from Genie on a desktop' };
-        const result = await net.setRole(w.id, role, code);
-        if (result.ok) remote.reloadTynnWorkstations();
-        return result;
-    };
     // The confirmed add is running (parity row 25), and the ONE controller every non-New confirm goes through: one add at
     // a time, busy for the whole run, and the workspace it added opened, as New opens its own (row 38; add-confirm.ts).
     const [addBusy, setAddBusy] = useState(false);
@@ -2231,7 +2299,7 @@ function DesktopApp({ bridge }: AppProps) {
         { id: 'go-hosting', label: 'Open Hosting', run: () => navigate('genie://hosting') },
         { id: 'go-settings', label: 'Open Settings', run: () => navigate('genie://settings') },
         { id: 'add-workspace', label: 'Add a workspace…', run: () => previewAdd() },
-        // genie#1278 C1: paste a share link, or find my workstations — for the role Tynn gave this machine (none on a drone).
+        // genie#1278 C1: paste a share link, or find my workstations — for the role Tynn gave this machine (the same in either Tynn role).
         ...connectPaletteActions(features.remote?.tynnWorkstation?.role ?? null).map((a) => ({ id: a.id, label: a.label, run: () => setConnectDialog(a.id === OPEN_SHARE_LINK_ACTION.id ? 'link' : 'workstations') })),
     ];
     const paletteItems: CommandItem[] = [
@@ -2252,6 +2320,13 @@ function DesktopApp({ bridge }: AppProps) {
         const tailnetHost = remote.bound.replace(/^wss?:\/\//, '').replace(/\/genie$/, '');
         return (
             <div data-remote-window={remote.bound} className="flex h-full flex-col items-center justify-center gap-4 bg-[var(--bg-0)] p-8 text-[var(--fg-1)]">
+                {/* A host outside the support window keeps its link open for its update (Tynn #894), and a host restarting on
+                    its update drops it: either way the update's prompt, progress and result stay on screen (Tynn #1108). */}
+                {remote.hostUpdate.offered && remote.hostUpdate.host ? (
+                    <div className="w-full max-w-xl overflow-hidden rounded-lg border border-[var(--border-1)]">
+                        <HostUpdatePrompt host={remote.hostUpdate.host} hostBuild={remote.state?.hostBuild ?? null} clientBuild={remote.hostUpdate.ownBuild} step={remote.hostUpdate.step} onUpdate={remote.hostUpdate.start} onDismiss={remote.hostUpdate.dismiss} />
+                    </div>
+                ) : null}
                 {relayWorkstationOf(remote.bound) !== null ? (
                     <RelayConnecting name={remote.boundName} state={remote.relayConnect} onRetry={remote.reconnect} />
                 ) : (
@@ -2331,6 +2406,11 @@ function DesktopApp({ bridge }: AppProps) {
                 lostTo: remote.state.batonLostTo ?? null, onTakeControl: () => { void remote.takeControl(); },
                 // Disconnect is the host badge's (Tynn #640), no longer Settings → Remote access.
                 onDisconnect: remote.disconnect,
+                // The host's menu and the prompt (Tynn #1108): its owner only; the host refuses `host.update` to anyone else.
+                ...(remote.state.isOwner ? {
+                    update: { behind: remote.hostUpdate.behind, hostBuild: remote.state.hostBuild ?? null, step: remote.hostUpdate.step, onUpdate: remote.hostUpdate.start },
+                    updatePrompt: remote.hostUpdate.offered ? { hostBuild: remote.state.hostBuild ?? null, clientBuild: remote.hostUpdate.ownBuild, step: remote.hostUpdate.step, onUpdate: remote.hostUpdate.start, onDismiss: remote.hostUpdate.dismiss } : null,
+                } : {}),
                 refusal: remote.state.lastRefusal, needsBaton: remote.state.needsBaton === true, onDismissRefusal: remote.clearRefusal,
             } : null}
             // The host picker's other ways (Tynn #640): a dialog, never the settings page.
@@ -2347,8 +2427,6 @@ function DesktopApp({ bridge }: AppProps) {
                 onOpenLink: () => setConnectDialog('link'),
                 onRefresh: remote.reloadTynnWorkstations,
                 refresh: remote.tynnRefresh,
-                // genie#1278 W6: only when Tynn says this machine is a pilot; Tynn enforces it again, with the code.
-                onSetRole: features.remote?.tynnWorkstation?.role === 'pilot' ? setWorkstationRole : undefined,
             }}
             agentOps={agentOps}
             workspaceOps={workspaceOps}
@@ -2395,7 +2473,7 @@ function DesktopApp({ bridge }: AppProps) {
             sendAll={chatThread && sendAllState?.agentId === chatThread.agentId ? sendAllState.state : null}
             onSwitchToAccount={(accountId) => { void accountsAct({ kind: 'switch', id: accountId }).then((r) => { if (!r.ok) showAlert({ title: 'Switch account', body: r.reason }); }, () => {}); }}
             onDiscardDraft={discardDraft}
-            // Withdraw / Edit a queued message (Tynn #843): the host takes it back, here and from a Pilot window alike.
+            // Withdraw / Edit a queued message (Tynn #843): the host takes it back, here and from a client window alike.
             onResolveQueued={chatThread && resolvedBridge ? (promptId, action) => resolvedBridge.resolvePrompt(chatThread.agentId, promptId, action) : undefined}
             answeringApproval={answering}
             approvalRefusal={approvalRefusal}
@@ -2487,6 +2565,9 @@ function DesktopApp({ bridge }: AppProps) {
             files={resolvedBridge?.files}
             // Live site panels — this machine's only (a remote bridge has none).
             sitePanels={resolvedBridge?.sitePanels}
+            // Tynn #1103: a site panel's "Open in your browser" goes to this window's host, like a site row's.
+            onOpenSiteInYourBrowser={resolvedBridge?.sitePanels ? (host: string) => resolvedBridge.features.act({ kind: 'hosting.openInYourBrowser', host }).then(
+                () => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error: refusalReason(error) })) : undefined}
             activity={resolvedBridge?.activity}
             tynnBoard={tynnBoardHost}
             tynnIssues={tynnIssuesHost}
@@ -2516,6 +2597,7 @@ function DesktopApp({ bridge }: AppProps) {
             // Attachments (§6.4) are the HOST's files, picked over its disk (Tynn #835).
             pickFiles={pickHostPath ? () => pickHostPath({ mode: 'files', title: 'Attach files', initialPath: pickerStart({ workspacePath: workspaceRow?.path ?? null, primaryWorkspace, home: hostHome }) }).then(async (p) => { const paths = Array.isArray(p) ? p : typeof p === 'string' ? [p] : []; await resolvedBridge?.features?.picked?.(paths); return paths; }) : undefined}
             updates={resolvedBridge?.updates ?? NO_UPDATES}
+            onTynnRecheck={resolvedBridge?.tynnRecheck ? () => { void resolvedBridge.tynnRecheck?.().catch(() => {}); } : undefined}
             windowChrome={windowChromeOf({ local: ownBridge })}
             // A refused Take over is said, never a dead click (Tynn #529): a remote window's bridge keeps it under the title bar.
             onTakeOver={(agentId) => { void resolvedBridge?.takeOver(agentId).then((r) => {
@@ -2692,7 +2774,7 @@ function DesktopApp({ bridge }: AppProps) {
                 workstations={remote.tynnWorkstations}
                 onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name)}
                 onOpenSurface={() => setConnectDialog('other')}
-                other={<ConnectRemote state={remote.state} remembered={remote.remembered} onConnect={(i) => { void remote.connect(i); }} onDisconnect={remote.disconnect} known={remote.known} onForgetHost={remote.forget} onReconnect={remote.reconnect} onOpenHost={(url: string) => openRemoteHost(url, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); })} tynnWorkstations={remote.tynnWorkstations} onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name)} onOpenLink={() => setConnectDialog('link')} onRefresh={remote.reloadTynnWorkstations} refresh={remote.tynnRefresh} onSetRole={features.remote?.tynnWorkstation?.role === 'pilot' ? setWorkstationRole : undefined} />}
+                other={<ConnectRemote state={remote.state} remembered={remote.remembered} onConnect={(i) => { void remote.connect(i); }} onDisconnect={remote.disconnect} known={remote.known} onForgetHost={remote.forget} onReconnect={remote.reconnect} onOpenHost={(url: string) => openRemoteHost(url, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); })} tynnWorkstations={remote.tynnWorkstations} onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name)} onOpenLink={() => setConnectDialog('link')} onRefresh={remote.reloadTynnWorkstations} refresh={remote.tynnRefresh} />}
                 openLink={typeof window === 'undefined' ? undefined : window.genie?.tynnNetwork?.openLink}
                 refresh={remote.tynnRefresh}
                 onRefresh={remote.reloadTynnWorkstations}

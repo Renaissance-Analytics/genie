@@ -41,8 +41,8 @@ SETUP="$OUT/setup"
 ROWS=(
     deps electron-binary
     typecheck unit build bundles sounds
-    seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices chat-long-lines ftq-survives-restart
-    trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain
+    seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles host-update-offer chat-long-lines ftq-survives-restart
+    trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain
     flows zip64 host-plain-node mailpit launcher-unit
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
@@ -544,6 +544,11 @@ row_plan-popover() { need_build && need_display && on_display timeout 420 node s
 row_dashboard-table() { need_build && need_display && on_display timeout 600 node scripts/dashboard-table-cdp.mjs; }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 row_dashboard-notices() { need_build && need_display && on_display timeout 540 node scripts/dashboard-notices-cdp.mjs; }
+# Tynn #893: only host, client and launcher. The connect menu and Settings → Remote access, signed in to a fake Tynn that
+# still sends Pilot/Drone: no role badge, no role change, no role word; screenshots of both. The keyring holds the sign-in.
+row_connect-roles() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/connect-roles-cdp.mjs; }
+# Tynn #1108: a window on an older host offers its owner Update host, says its progress and the result; a guest, nothing.
+row_host-update-offer() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/host-update-offer-cdp.mjs; }
 # Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
 row_chat-long-lines() { need_build && need_display && on_display timeout 420 node scripts/chat-long-lines-cdp.mjs; }
 # An open ForceTheQuestion window survives its agent's restart, and says its agent's removal (Tynn #1085); screenshots.
@@ -571,6 +576,10 @@ row_usage-on-switch() { need_build && need_display && on_display timeout 480 nod
 row_limit-hold() { need_build && need_display && on_display timeout 480 node scripts/limit-hold-cdp.mjs; }
 row_site-panel() { need_app && need_keyring && timeout 280 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/site-panel-cdp.mjs; }
 row_site-panel-locked() { need_app && SITE_PANEL_LOCKED=1 CDP_PORT=9408 timeout 120 node scripts/site-panel-cdp.mjs; }
+# "Open in your browser" on a site row, a panel bar and the Genie browser, and the row's reach word from the real trust store
+# and hosts file (Tynn #1103); screenshots under ci-out/site-open-in-your-browser. With a Caddy beside Electron and :443 bindable
+# it also shows the row after Genie's own certificate install and hosts write; it leaves both as it found them.
+row_site-open-in-your-browser() { need_app && need_keyring && timeout 440 dbus-run-session -- env OPEN_YOURS_OUT="$OUT/site-open-in-your-browser" bash scripts/with-test-keyring.sh node scripts/site-open-in-your-browser-cdp.mjs; }
 row_browser-process() { need_app && need_keyring && timeout 260 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/browser-process-cdp.mjs; }
 # The app opened by need_app wrote this log: the spawn host started, and never fell back.
 row_spawn-host() {
@@ -851,6 +860,8 @@ ceiling() {
         plan-popover|ftq-survives-restart) echo 480 ;;
         dashboard-table) echo 720 ;;
         dashboard-notices) echo 600 ;;
+        connect-roles) echo 540 ;;
+        host-update-offer) echo 540 ;;
         chat-long-lines) echo 480 ;;
         claude-accounts) echo 300 ;;
         sound-picker|sound-cues|question-maximize) echo 300 ;;
@@ -865,6 +876,7 @@ ceiling() {
         site-panel-locked) echo 180 ;;
         host-late-ready) echo 240 ;;
         browser-process) echo 320 ;;
+        site-open-in-your-browser) echo 480 ;;
         safe-mode|hang) echo 600 ;;
         quit-keeps-host) echo 660 ;;
         cli-drain) echo 1560 ;;
@@ -1068,7 +1080,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

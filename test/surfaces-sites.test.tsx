@@ -39,7 +39,7 @@ describe('the Sites tab', () => {
     it('a running site shows its port and offers Open and Stop as icons — Restart, Edit and Remove (behind a confirm) wait in its menu', () => {
         const r = row(html, 'site_shop');
         expect(r).toContain('127.0.0.1:4101');
-        expect(buttons(r)).toEqual(['Open', 'Stop', 'More actions']);
+        expect(buttons(r)).toEqual(['Open', 'Open in your browser', 'Stop', 'More actions']);
         expect(buttons(r)).not.toContain('Start');
     });
 
@@ -97,7 +97,7 @@ describe('S6: the site row’s controls are WIRED — each sends the action host
 
     it('a server you run yourself (external) can be opened and stopped but has no Restart — Genie runs no process for it', () => {
         const r = row(render([site({ id: 'site_ext', host: 'ext.gen', state: 'external', port: 5173 })]), 'site_ext');
-        expect(buttons(r)).toEqual(['Open', 'Stop', 'More actions']);
+        expect(buttons(r)).toEqual(['Open', 'Open in your browser', 'Stop', 'More actions']);
         const items = (elements(SiteRow({ site: site({ id: 'site_ext', host: 'ext.gen', state: 'external', port: 5173 }), editing: null, onAction: () => {} })).find((e) => e.type === RowMenu)!.props.items as { id: string }[]).map((i) => i.id);
         expect(items).toEqual(['edit', 'remove']);
     });

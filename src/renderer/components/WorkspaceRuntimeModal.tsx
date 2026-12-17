@@ -52,7 +52,7 @@ export function WorkspaceRuntimeModal({ kind, workspace, data, onAction, onClose
                                 />
                             ) : null}
                             {sites.length > 0 ? (
-                                <SiteList sites={sites} editing={hosting?.editing ?? null} onAction={onAction} />
+                                <SiteList sites={sites} editing={hosting?.editing ?? null} onAction={onAction} frontDoor={hosting?.frontDoor} />
                             ) : null}
                         </>
                     )}

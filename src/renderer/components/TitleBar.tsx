@@ -14,6 +14,7 @@ import { WorkspaceSwatch, wsStyle } from '../workspace-colors.js';
 import type { DndHeaderView } from '../../core/dnd-header.js';
 import { FlowPills, type FlowPillsProps } from './FlowPills.js';
 import { RateLimitPills, type RateLimitPillsProps } from './Dashboard.js';
+import { HostUpdateMenu, type HostUpdateControl } from './HostUpdatePrompt.js';
 
 /**
  * THE TITLE BAR — 36px, and the only chrome that is on every surface.
@@ -90,7 +91,7 @@ export interface TitleBarProps {
      * CONNECT TO ANOTHER MACHINE, among the header's system icons (genie#1278 C1; Genie 1's `HostsButton`,
      * v0.7.0-beta.342 renderer/pages/master.tsx:4803). It opens a menu of your Tynn workstations, each with Open and its
      * progress, a share-link button and the way to Settings → Remote access. Absent = this window cannot connect (it
-     * shows another machine, or this machine is a drone).
+     * shows another machine, or this machine is a host).
      */
     /**
      * THE GAPP STORE (GApps D5, Tynn #468): the GApps icon opens its flyout here, over the window, rather than routing to
@@ -150,6 +151,8 @@ export interface RemoteBadge {
     readonly onTakeControl?: (() => void) | undefined;
     /** End this window's link to the host (Tynn #640: it used to be on Settings → Remote access). Absent = no button. */
     readonly onDisconnect?: (() => void) | undefined;
+    /** The host's menu (Tynn #1108): its version and Update host at any time. Given to the host's OWNER only; absent = no menu. */
+    readonly update?: HostUpdateControl | undefined;
 }
 
 export function TitleBar(props: TitleBarProps) {
@@ -189,6 +192,8 @@ export function TitleBar(props: TitleBarProps) {
      */
     const [resolved, setResolved] = useState<FancyPlatform>('generic');
     const [connectOpen, setConnectOpen] = useState(false);
+    // The host's menu on the REMOTE badge (Tynn #1108).
+    const [hostMenuOpen, setHostMenuOpen] = useState(false);
     useEffect(() => {
         if (platform === undefined) setResolved(detectPlatform(browserPlatformHints()));
     }, [platform]);
@@ -421,6 +426,21 @@ export function TitleBar(props: TitleBarProps) {
                     className="flex shrink-0 items-center gap-2 rounded-md bg-[var(--warning)]/15 px-2 py-0.5 font-mono text-[11px] text-[var(--warning)]"
                 >
                     <span className="font-semibold">{remoteBadge(remote.host)}</span>
+                    {remote.update ? (
+                        <Popover placement="bottom-end" open={hostMenuOpen} onOpenChange={setHostMenuOpen}>
+                            <Popover.Trigger>
+                                <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="host-menu" data-host-behind={remote.update.behind ? 'true' : 'false'}
+                                    aria-label={`${remote.host}: version and update`}
+                                    // no-drag on the button itself (Tynn #686): in the bar's drag region a click is the OS's.
+                                    className="[-webkit-app-region:no-drag] flex items-center gap-1 rounded border border-[var(--warning)]/40 px-1.5 py-0 font-sans text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/20">
+                                    {remote.update.behind ? <><Icon name="download" size="xs" />Update available</> : <Icon name="chevron-down" size="xs" />}
+                                </Button>
+                            </Popover.Trigger>
+                            <Popover.Content className="[-webkit-app-region:no-drag]">
+                                <HostUpdateMenu host={remote.host} update={remote.update} />
+                            </Popover.Content>
+                        </Popover>
+                    ) : null}
                     <span className="text-[var(--fg-3)]">{remote.viewOnly ? 'view only' : remote.locked ? 'locked' : remote.driving ? 'you are driving' : remote.lostTo && remote.lostTo === remote.driver ? `${remote.lostTo} took control` : remote.driver ? `${remote.driver} is driving` : 'nobody is driving'}</span>
                     {remote.onTakeControl && !remote.driving && !remote.locked && !remote.viewOnly ? (
                         <Button size="xs" type="button" data-action="take-control" onClick={remote.onTakeControl}

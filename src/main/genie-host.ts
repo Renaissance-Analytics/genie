@@ -84,6 +84,7 @@ import { ProcessSupervisor, osPidAlive } from './process-supervisor.js';
 import { endChildTrees } from './end-child-trees.js';
 import { LinkGate } from './linked-stream.js';
 import { composeHosting, type HostingStack } from './hosting-compose.js';
+import { readySiteForYourBrowser } from './site-reach-open.js';
 import { WindowElevation } from './hosting-host.js';
 import type { ElevationOutcome, PrivilegedStep } from './elevate.js';
 import type { RemoteHost } from './remote-host.js';
@@ -1015,7 +1016,9 @@ async function main(): Promise<void> {
         },
         log: (line) => { lifecycleLog(line); },
     });
-    const browserService = new BrowserService({ ...(capabilities.browser ? {} : { unavailable: NO_BROWSER_HERE }), startBrowser: (launch) => { void startBrowserNow(launch); }, startsWithoutLaunch: () => launcherReachable(launcher) });
+    // Tynn #1103: the Genie browser bar's "Open in your browser" — the same setup as a site row's and the Deck's.
+    const openInYourBrowser = hostingStack ? { openInYourBrowser: (host: string) => readySiteForYourBrowser({ hosts: () => hostingStack.sites.list().map((s) => s.host), frontDoor: () => hostingStack.externalFrontDoor, trustCertificate: () => hostingStack.trustCertificate(), syncHosts: () => hostingStack.syncHosts() }, host) } : {};
+    const browserService = new BrowserService({ ...(capabilities.browser ? {} : { unavailable: NO_BROWSER_HERE }), ...openInYourBrowser, startBrowser: (launch) => { void startBrowserNow(launch); }, startsWithoutLaunch: () => launcherReachable(launcher) });
     // WHAT THE GENIE BROWSER NEEDS OF THIS HOST'S FRONT DOOR (Tynn #1046 D2): its port, Genie's CA, the hosts and each site's
     // workspace and label, said by this host from its own hosting, with or without a window, again when the front door
     // changes (frontDoorWatch) or a workspace's name may have (a registry write). A window says only how to start it.
@@ -1301,10 +1304,10 @@ async function main(): Promise<void> {
     });
     /*
      * THIS MACHINE ON THE TYNN RELAY, AS A HOST (Tynn #410, host split P5d.3): registered with Tynn, its role read, and the
-     * link run here, so a Pilot or a share link reaches this machine with every window closed.
+     * link run here, so a client or a share link reaches this machine with every window closed.
      */
     // Its Tynn calls over this host's HTTPS client, adapted in the open (Tynn issue #707: a cast here sent no signal and
-    // read a json() the client does not have, so no 61.x drone reached the relay).
+    // read a json() the client does not have, so no 61.x host reached the relay).
     const relayFetch = async (url: string, init?: RequestInit): Promise<Response> => {
         const memory = await proxyMemory;
         return relayFetchOver(hostHttpsFetch({ proxyRoutes: (target) => memory.routesFor(target), log: say }))(url, init);
@@ -1337,7 +1340,7 @@ async function main(): Promise<void> {
     });
     /*
      * WHAT THIS HOST RUNS, AS THIS MACHINE'S TRAY AND QUIT READ IT (Tynn #953, 2g-2): its live terminals, armed flows and
-     * scheduled tasks, said to main's own client (summary.watch) when any of them changes; and this machine's Pilot/Drone
+     * scheduled tasks, said to main's own client (summary.watch) when any of them changes; and this machine's host/client
      * role and its Tynn account (Tynn #954, 2g-3a), which main's dial refusals and its relay windows read. Read after the
      * replicas above took each change (their listeners come first).
      */
@@ -1720,7 +1723,7 @@ async function main(): Promise<void> {
         send: (owner, event) => { for (const payload of deviceProtocol.events(event)) remoteAccessHost.remote.eventTo(owner, LOCAL_EVENTS.device, payload); },
         log: say,
         /*
-         * A PILOT'S CONNECTION TO ANOTHER TYNN WORKSTATION (Tynn #552, host split P5d.4; audit M-e): the grant is minted
+         * A CLIENT'S CONNECTION TO ANOTHER TYNN WORKSTATION (Tynn #552, host split P5d.4; audit M-e): the grant is minted
          * here with this host's Tynn account, the proof key made and kept here, the relay member opened and renewed
          * here; the window gets a channel. The browser's door to that workstation's sites is here too.
          */
@@ -2673,7 +2676,7 @@ async function main(): Promise<void> {
         shares: shareLinksOver({
             request: (path, init) => (tynnAccountNow ? tynnAccountNow.request(path, init) : Promise.reject(new Error('this Genie has no Tynn account'))),
             workstation: () => { const w = relayHostService.status().workstation; return w?.registered ? w.workstationId : null; },
-            // Tynn's 404 is worded from the role read again (Tynn #963): a drone is told it is one, never "sign in".
+            // Tynn's 404 is worded from the role read again (Tynn #963): a machine in Tynn's restricted role is told so, never "sign in".
             rereadRole: () => rereadRoleForGrant(),
             // A revoked link's live guest session is dropped now, not at the next re-check (audit M-c).
             endSessions: async () => { await relayHostService.call('revalidate', []); },

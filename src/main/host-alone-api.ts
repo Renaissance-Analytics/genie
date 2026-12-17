@@ -49,14 +49,14 @@ export const PHONE_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
 ]);
 
 /**
- * A PILOT'S AGENT OPERATIONS (Tynn #553, P5d.5a): the same set, on the same terms: only while no window is connected,
+ * A CLIENT'S AGENT OPERATIONS (Tynn #553, P5d.5a): the same set, on the same terms: only while no window is connected,
  * after the remote host's own owner, read-only and workspace checks. Later families of P5d.5 join {@link HOST_ALONE_METHODS}.
  */
-export const PILOT_AGENT_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
+export const CLIENT_AGENT_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
     'agents.restart', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope',
     'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions',
     'agents.setModel', 'agents.models', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment',
-    // What someone is typing (Tynn #730): with no window open, a Pilot and a guest still see each other's.
+    // What someone is typing (Tynn #730): with no window open, a client and a guest still see each other's.
     'agents.typing',
 ]);
 
@@ -112,7 +112,7 @@ export const HOST_LAST_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod
 ]);
 
 /** Every method genie-host answers itself, for every remote client: since step 2d-2b no remote method needs a window. */
-export const HOST_ALONE_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([...PHONE_METHODS, ...PILOT_AGENT_METHODS, ...HOST_FEED_METHODS, ...HOST_TERMINAL_METHODS, ...HOST_AGENT_WRITE_METHODS, ...HOST_WORKSPACE_READ_METHODS, ...HOST_WORKSPACE_LIFECYCLE_METHODS, ...HOST_TYNN_TAB_METHODS, ...HOST_LAST_METHODS,
+export const HOST_ALONE_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([...PHONE_METHODS, ...CLIENT_AGENT_METHODS, ...HOST_FEED_METHODS, ...HOST_TERMINAL_METHODS, ...HOST_AGENT_WRITE_METHODS, ...HOST_WORKSPACE_READ_METHODS, ...HOST_WORKSPACE_LIFECYCLE_METHODS, ...HOST_TYNN_TAB_METHODS, ...HOST_LAST_METHODS,
     // The sign-ins (Tynn #896): the provider's own login, started by genie-host for whoever asked.
     ...SIGN_IN_METHODS]);
 
@@ -233,7 +233,7 @@ const NO_APP_KEYS: LocalOwnerDeps['appInbox'] = {
 /** No owner port: its Tynn account and relay role are refused in words; the share links are what is given. */
 const NO_TYNN_NETWORK: Omit<LocalOwnerDeps['tynnNetwork'], 'shares'> = {
     hasAccount: cannot('reach its Tynn network'), signedIn: cannot('reach its Tynn network'), role: cannot('reach its Tynn network'),
-    workstations: cannot('reach its Tynn network'), setRole: cannot('reach its Tynn network'), rereadRole: cannot('reach its Tynn network'),
+    workstations: cannot('reach its Tynn network'),
 };
 
 export function hostAloneApi(ports: HostAlonePorts): HostApi {

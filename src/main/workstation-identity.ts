@@ -109,7 +109,7 @@ export interface LegacyIdentity {
  * Genie 1's genie.db (`v1:main/tynn/workstation-identity.ts` ID_KEY / KEY_ENC_KEY), under the userData Genie 2 shares.
  * The key was encrypted by Genie 1's safeStorage; the same userData means the same OS key, so this Genie can usually
  * decrypt it (measured for the GitHub carry-over). When it cannot, the id alone: Tynn then never hands back more than
- * a Drone for it.
+ * a host for it.
  */
 export function readGenie1Identity(settings: Readonly<Record<string, string>> | null, cipher: IdentityCipher): LegacyIdentity | null {
     const workstationId = settings?.['workstation_id']?.trim() ?? '';
@@ -210,7 +210,7 @@ export function workstationKeyStore(file: string, secrets: WorkstationSecrets): 
         canWrite: async () => (await secrets.probe()).ok,
         /*
          * A MACHINE ON RECORD NEVER READS AS "NO IDENTITY" (beta.61.1). `null` makes the caller register with no proof, and
-         * Tynn treats the same machine registering unproven as untrusted: a drone, its grants revoked (the owner's Pilot).
+         * Tynn treats the same machine registering unproven as untrusted: restricted, its grants revoked (the owner's primary machine).
          * So `null` is only for a machine with nothing on record. A file that is there and cannot be read, or a workstation
          * on record whose key is missing or is not a key, REJECTS, saying which; nothing is sent to Tynn.
          */

@@ -1,4 +1,4 @@
-import type { WorkstationRole } from '../core/workstation-role.js';
+import type { TynnRole } from '../core/tynn-role.js';
 import type { SystemUpdateOffer } from '../core/pacman.js';
 import type { TailscaleStatus } from '../main/tailscale-cli.js';
 import type { KeyringView } from '../main/linux-keyring.js';
@@ -239,14 +239,16 @@ export type TynnRelayState =
 
 /** Whether this machine is registered with Tynn as a workstation, and with which Tynn; or why not. */
 export type TynnWorkstationState =
-    | { readonly registered: true; readonly host: string; readonly workstationId: string; readonly relay?: TynnRelayState | undefined; readonly role?: WorkstationRole | null | undefined }
-    | { readonly registered: false; readonly reason: string; readonly role?: WorkstationRole | null | undefined };
+    | { readonly registered: true; readonly host: string; readonly workstationId: string; readonly relay?: TynnRelayState | undefined; readonly role?: TynnRole | null | undefined }
+    | { readonly registered: false; readonly reason: string; readonly role?: TynnRole | null | undefined };
 
 /** §6.9 as the Settings surface sees it. `lastSync` is the most recent config sync's four results. */
 export interface IntegrationsSection {
     readonly tynnSignedIn: boolean;
     /** This Genie's Tynn account: where, who (null signed out), the sign-in link kept on screen, and Tynn's last word. */
-    readonly tynn: { readonly host: string; readonly user: { readonly name: string; readonly email: string } | null; readonly signInUrl: string | null; readonly message: string | null };
+    readonly tynn: { readonly host: string; readonly user: { readonly name: string; readonly email: string } | null; readonly signInUrl: string | null; readonly message: string | null;
+        /** Genie too old for Tynn (Tynn #1106): Tynn answered 426. Absent from an older host. */
+        readonly tooOld?: import('../core/tynn-too-old.js').TynnTooOld | null };
     /** GitHub as this Genie's sign-in read it from GitHub (main/github-account.ts): never the token. */
     readonly github: GithubView;
     readonly gated: readonly AnnotatedRow[];
@@ -499,6 +501,8 @@ export type FeatureAction =
     | { kind: 'hosting.trustCertificate' }
     /** Try the hosts block again after a declined prompt. */
     | { kind: 'hosting.syncHosts' }
+    /** Tynn #1103: the one setup "Open in your browser" runs (certificate trust + hosts file, one prompt), from Hosting's notice. */
+    | { kind: 'hosting.setUpReach' }
     | { kind: 'hosting.retryFrontDoor' }
     | { kind: 'hosting.startSite'; siteId: string }
     | { kind: 'hosting.stopSite'; siteId: string }
@@ -507,6 +511,13 @@ export type FeatureAction =
     | { kind: 'hosting.restartSite'; siteId: string }
     /** Open it in Genie's browser (the browser surface shows it). */
     | { kind: 'hosting.openSite'; siteId: string }
+    /**
+     * The site in the person's NORMAL browser (Tynn #1103): the #743 setup first when the certificate or the hosts entry is
+     * still due (one prompt), then https://<name>.gen in this window's system browser. By id from a site row; by name from
+     * a site panel's bar.
+     */
+    | { kind: 'hosting.openInYourBrowser'; siteId: string }
+    | { kind: 'hosting.openInYourBrowser'; host: string }
     /** Open the Edit form for a site, prefilled with how it is declared now. `hosting.cancelForm` closes it. */
     | { kind: 'hosting.editSite'; siteId: string }
     /** The Edit form, submitted: the Add form's validation, then written back to the workspace's project.json. */

@@ -12,7 +12,7 @@ import { attachmentKind, type Attachment } from '../core/prompt-content.js';
  * text files pass through untouched, and nothing is written for a message that has none of the others.
  *
  * Called by the host API's `prompt` (main/host-api.ts) on the machine whose workspace it is: this window's, a remote
- * Pilot's and a phone's message alike, since their files are staged on the host before that call.
+ * client's and a phone's message alike, since their files are staged on the host before that call.
  *
  * - The limits first (25 MB per file, no executables, inbox.ts): a refused message writes nothing.
  * - An untrusted or hibernated workspace, or an agent with none, is refused with the reason: nothing is written.
