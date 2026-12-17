@@ -14,6 +14,7 @@
  *   account with its email, plan and a bar per window → the right lists the others in switch-next order (a close call goes
  *   to the earliest reset; a spent one last) → an account with no plan has no "unknown" chip → Use another account is there.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { spawn } from 'node:child_process';
@@ -166,8 +167,10 @@ class Cdp {
             this.#ws.send(JSON.stringify({ id, method, params }));
         });
     }
-    async evaluate(expression) {
-        const f = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    /** Code text, or a function run in the page with `args` as its arguments (scripts/cdp-call.mjs), or [fn, ...args]. */
+    async evaluate(expression, ...args) {
+        if (Array.isArray(expression)) [expression, ...args] = expression;
+        const f = typeof expression === 'function' ? await callFunction((m, p) => this.send(m, p), expression, args) : await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
         if (f.error) throw new Error(`CDP: ${JSON.stringify(f.error)}`);
         if (f.result.exceptionDetails) throw new Error(`page threw: ${f.result.exceptionDetails.exception?.description ?? '?'}`);
         return f.result.result.value;
@@ -184,7 +187,7 @@ async function waitFor(cdp, expression, ms = 30_000) {
 /** A real click, as a person's: the mouse pressed and released at the middle of what the selector finds. */
 async function click(cdp, selector) {
     await closeWhatsNew((expression) => cdp.evaluate(expression));
-    const at = await cdp.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const at = await cdp.evaluate((sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, selector);
     if (!at) return false;
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
         await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
@@ -195,20 +198,25 @@ async function click(cdp, selector) {
 console.log('\nTHE ACCOUNTS POPOVER — what a person sees, in the real app\n');
 const CHIP = '[data-title-bar] [data-account-chip="claude"]';
 const POP = '[data-account-popover="claude"]';
+// Page-side checks as [function, ...arguments] (scripts/cdp-call.mjs): the selectors go in as values, never as code text.
+const present = (sel) => [(s) => Boolean(document.querySelector(s)), sel];
+const textOf = (sel, none) => [(s, d) => document.querySelector(s)?.textContent ?? d, sel, none];
+const reaches = (sel) => [(s) => { const el = document.querySelector(s); if (!el) return false; const r = el.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return Boolean(at && at.closest('[data-account-chip]')); }, sel];
+const onScreenOf = (sel) => [(s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return Boolean(r && r.left >= 0 && r.top >= 0); }, sel];
 let app = launch();
 let cdp = null;
 try {
     cdp = await Cdp.connect();
     check(await waitFor(cdp, `Boolean(document.querySelector('[data-route]'))`, 60_000), '0. the app is up, on a seeded home of its own');
-    check(await waitFor(cdp, `Boolean(document.querySelector(${JSON.stringify(CHIP)}))`, 30_000), '1. the title bar has the Claude account chip');
-    const chipText = await cdp.evaluate(`document.querySelector(${JSON.stringify(CHIP)})?.textContent ?? ''`);
+    check(await waitFor(cdp, present(CHIP), 30_000), '1. the title bar has the Claude account chip');
+    const chipText = await cdp.evaluate(textOf(CHIP, ''));
     check(chipText.includes('Work'), '2. the chip names the signed-in (seeded active) account', chipText);
 
     // What is under the mouse, and which element a click reaches: if the popover does not open, this says why.
     await cdp.evaluate(`(() => { window.__clicks = []; window.addEventListener('click', (e) => { window.__clicks.push((e.target.closest?.('[data-account-chip]') ? 'chip: ' : 'other: ') + (e.target.outerHTML ?? '').slice(0, 120)); }, true); return true; })()`);
     // A fresh home can open with a modal over the window (measured: a backdrop took the first real click). A person closes
     // it first; so does this run, with Escape, saying what it was. The click below is then a real one on the chip.
-    const hitChip = `(() => { const el = document.querySelector(${JSON.stringify(CHIP)}); if (!el) return false; const r = el.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return Boolean(at && at.closest('[data-account-chip]')); })()`;
+    const hitChip = reaches(CHIP);
     for (let i = 0; i < 3 && !(await cdp.evaluate(hitChip)); i++) {
         const modal = await cdp.evaluate(`(() => { const d = document.querySelector('[role="dialog"], [aria-modal="true"]'); return d ? d.innerText.replace(/\\s+/g, ' ').slice(0, 200) : '(no dialog element)'; })()`);
         console.log(`  a modal covers the window: ${modal}; pressing Escape`);
@@ -216,23 +224,23 @@ try {
         await waitFor(cdp, hitChip, 3_000);
     }
     check(await cdp.evaluate(hitChip), '2b. nothing covers the chip: the mouse reaches it');
-    const under = await cdp.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(CHIP)}); const r = el.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return JSON.stringify({ rect: [r.left, r.top, r.width, r.height].map(Math.round), viewport: [innerWidth, innerHeight], under: at ? (at.closest('[data-account-chip]') ? 'the chip' : at.outerHTML.slice(0, 160)) : null }); })()`);
+    const under = await cdp.evaluate((sel) => { const el = document.querySelector(sel); const r = el.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return JSON.stringify({ rect: [r.left, r.top, r.width, r.height].map(Math.round), viewport: [innerWidth, innerHeight], under: at ? (at.closest('[data-account-chip]') ? 'the chip' : at.outerHTML.slice(0, 160)) : null }); }, CHIP);
     console.log(`  under the mouse: ${under}`);
     check(await click(cdp, CHIP), '3. the chip takes a mouse click');
-    let opened = await waitFor(cdp, `Boolean(document.querySelector(${JSON.stringify(POP)}))`, 5_000);
+    let opened = await waitFor(cdp, present(POP), 5_000);
     console.log(`  clicks the page saw: ${await cdp.evaluate('JSON.stringify(window.__clicks)')}`);
     check(opened, '4. a mouse click on the chip opens the popover');
     if (!opened) {
         // CONTROL: the chip's own click handler, so the layout below is still measured and the failure above stays named.
-        await cdp.evaluate(`document.querySelector(${JSON.stringify(CHIP)}).click(); true`);
-        opened = await waitFor(cdp, `Boolean(document.querySelector(${JSON.stringify(POP)}))`, 5_000);
+        await cdp.evaluate((sel) => { document.querySelector(sel).click(); return true; }, CHIP);
+        opened = await waitFor(cdp, present(POP), 5_000);
         console.log(`  control (element.click()): ${opened ? 'the popover opened' : 'it did not open either'}`);
     }
     if (!opened) throw new Error('the popover never opened');
     // The popover is drawn off screen (-9999) until it is positioned under its chip: measure it there, not before.
-    check(await waitFor(cdp, `(() => { const r = document.querySelector(${JSON.stringify(POP)})?.getBoundingClientRect(); return Boolean(r && r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 1); })()`, 5_000), '4b. it is positioned on screen, under the chip');
-    const seen = JSON.parse(await cdp.evaluate(`JSON.stringify((() => {
-        const pop = document.querySelector(${JSON.stringify(POP)});
+    check(await waitFor(cdp, [(s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return Boolean(r && r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 1); }, POP], 5_000), '4b. it is positioned on screen, under the chip');
+    const seen = JSON.parse(await cdp.evaluate((POP, SPARE) => JSON.stringify((() => {
+        const pop = document.querySelector(POP);
         const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
         const left = pop.querySelector('[data-accounts-pane="active"]');
         const right = pop.querySelector('[data-accounts-pane="others"]');
@@ -250,11 +258,11 @@ try {
             rightTops: right ? [...right.querySelectorAll('[data-account]')].map((s) => s.getBoundingClientRect().top) : [],
             switches: right ? [...right.querySelectorAll('[data-account]')].filter((s) => s.querySelectorAll('[data-action="account-switch"], [data-action="account-sign-in"]').length === 1).length : 0,
             plans: [...pop.querySelectorAll('[data-account-plan]')].map((p) => p.textContent),
-            sparePlan: Boolean(pop.querySelector('[data-account="${SPARE}"] [data-account-plan]')),
+            sparePlan: Boolean(pop.querySelector(`[data-account="${SPARE}"] [data-account-plan]`)),
             another: box(another),
             design: Boolean(pop.querySelector('[data-design-auth]')),
         };
-    })())`));
+ })()), POP, SPARE));
     console.log(`  seen: ${JSON.stringify({ ...seen, leftText: seen.leftText.slice(0, 120) })}`);
     check(seen.layout === 'two-pane', '5. the popover is the two-pane layout', String(seen.layout));
     check(seen.pop && seen.pop.width >= Math.min(560, seen.viewport - 32), '6. it is wide (>= 560 px, or the window allows less)', `${seen.pop?.width} of ${seen.viewport}`);
@@ -330,7 +338,7 @@ async function shoot(c, name) {
         if (shot.result?.data) { mkdirSync('ci-out', { recursive: true }); writeFileSync(join('ci-out', name), Buffer.from(shot.result.data, 'base64')); console.log(`  screenshot: ci-out/${name}`); }
     } catch (error) { console.log(`  screenshot ${name}: none (${String(error)})`); }
 }
-const windowsIn = async (c, id) => JSON.parse(await c.evaluate(`JSON.stringify([...document.querySelectorAll(${JSON.stringify(`${POP} [data-account="${id}"] [data-account-window]`)})].map((w) => w.getAttribute('data-account-window')))`));
+const windowsIn = async (c, id) => JSON.parse(await c.evaluate((sel) => JSON.stringify([...document.querySelectorAll(sel)].map((w) => w.getAttribute('data-account-window'))), `${POP} [data-account="${id}"] [data-account-window]`));
 const escape = async (c) => { for (const type of ['keyDown', 'keyUp']) await c.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); };
 async function phase1070(active, tag) {
     console.log(`\n#1070 — ${tag}\n`);
@@ -343,26 +351,26 @@ async function phase1070(active, tag) {
     let c = null;
     try {
         c = await Cdp.connect();
-        check(await waitFor(c, `Boolean(document.querySelector(${JSON.stringify(CHIP)}))`, 60_000), `${tag} 1. the app is up, with the Claude chip`);
-        const reach = `(() => { const el = document.querySelector(${JSON.stringify(CHIP)}); if (!el) return false; const r = el.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return Boolean(at && at.closest('[data-account-chip]')); })()`;
+        check(await waitFor(c, present(CHIP), 60_000), `${tag} 1. the app is up, with the Claude chip`);
+        const reach = reaches(CHIP);
         for (let i = 0; i < 3 && !(await c.evaluate(reach)); i++) { await escape(c); await sleep(500); }
         check(await click(c, CHIP), `${tag} 2. a click on the chip`);
         // Measured (the weekly phase, Linux): a fresh window can take its first click as focus. A person clicks again; so does this.
-        const onScreen = `(() => { const r = document.querySelector(${JSON.stringify(POP)})?.getBoundingClientRect(); return Boolean(r && r.left >= 0 && r.top >= 0); })()`;
+        const onScreen = onScreenOf(POP);
         let shown = await waitFor(c, onScreen, 4_000);
         for (let i = 0; i < 2 && !shown; i++) { console.log(`  the popover is not up after a click: clicking again (${i + 1})`); await click(c, CHIP); shown = await waitFor(c, onScreen, 4_000); }
         check(shown, `${tag} 3. opens the popover, on screen`);
         const main = await windowsIn(c, MAIN), weekly = await windowsIn(c, WEEKLY), never = await windowsIn(c, NEVER);
         check(JSON.stringify(main) === JSON.stringify(['5h', '7d']), `${tag} 4. Main shows ITS windows: 5h and 7d`, JSON.stringify(main));
         check(JSON.stringify(weekly) === JSON.stringify(['7d', '7d fable']), `${tag} 5. Weekly shows its week and its per-model weekly cap, and NO 5h bar`, JSON.stringify(weekly));
-        const pct = JSON.parse(await c.evaluate(`JSON.stringify(Object.fromEntries([...document.querySelectorAll(${JSON.stringify(`${POP} [data-account] [data-account-window]`)})].map((w) => [w.closest('[data-account]').getAttribute('data-account') + ' ' + w.getAttribute('data-account-window'), ((w.textContent || '').match(/\\d+% used|over/) || [''])[0]])))`));
+        const pct = JSON.parse(await c.evaluate((sel) => JSON.stringify(Object.fromEntries([...document.querySelectorAll(sel)].map((w) => [w.closest('[data-account]').getAttribute('data-account') + ' ' + w.getAttribute('data-account-window'), ((w.textContent || '').match(/\d+% used|over/) || [''])[0]]))), `${POP} [data-account] [data-account-window]`));
         // ONE meaning, said on screen, the provider's own (Tynn #1070 review: Claude's page says "95% used"): the share USED.
         check(pct[`${MAIN} 5h`] === '100% used' && pct[`${MAIN} 7d`] === '36% used' && pct[`${WEEKLY} 7d`] === '5% used' && pct[`${WEEKLY} 7d fable`] === '50% used', `${tag} 6. different accounts, different figures, each said as the share used`, JSON.stringify(pct));
-        const pill = await c.evaluate(`document.querySelector(${JSON.stringify(CHIP)})?.textContent ?? ''`);
+        const pill = await c.evaluate(textOf(CHIP, ''));
         check(active === MAIN ? pill.includes('100% used') && pill.includes('5h') : pill.includes('50% used') && pill.includes('7d fable'), `${tag} 6b. the chip headlines the account's TIGHTEST window, as the share used`, pill);
-        const unknown = await c.evaluate(`document.querySelector(${JSON.stringify(`${POP} [data-account="${NEVER}"] [data-account-usage-unknown]`)})?.textContent ?? null`);
+        const unknown = await c.evaluate(textOf(`${POP} [data-account="${NEVER}"] [data-account-usage-unknown]`, null));
         check(never.length === 0 && /unknown/.test(String(unknown)), `${tag} 7. the account never read says unknown, with no bars`, `${JSON.stringify(never)} ${unknown}`);
-        const callout = await c.evaluate(`document.querySelector(${JSON.stringify(`${POP} [data-switch-offer]`)})?.textContent ?? null`);
+        const callout = await c.evaluate(textOf(`${POP} [data-switch-offer]`, null));
         if (active === MAIN) {
             check(String(callout).includes('Main: 100% used in the 5-hour window.') && !/window window|of its/.test(String(callout)), `${tag} 8. the switch offer says the bar's figure, in words that read`, String(callout));
             check(String(callout).includes('Weekly (50% used in the 7d fable window)') && String(callout).includes('Never read (room not known yet)'), `${tag} 9. its suggestions name each account's own tightest window`, String(callout));
@@ -374,12 +382,12 @@ async function phase1070(active, tag) {
         await escape(c);
         await c.evaluate(`window.location.hash = '#genie://settings'; true`);
         if (await waitFor(c, `Boolean(document.querySelector('[data-settings-nav="providers"]'))`, 15_000)) await click(c, '[data-settings-nav="providers"]');
-        const listed = await waitFor(c, `Boolean(document.querySelector('[data-settings-account="${WEEKLY}"]'))`, 15_000);
+        const listed = await waitFor(c, present(`[data-settings-account="${WEEKLY}"]`), 15_000);
         check(listed, `${tag} 10. Settings → Providers lists the accounts`);
         if (listed) {
-            await c.evaluate(`document.querySelector('[data-settings-account="${MAIN}"]').scrollIntoView({ block: 'start' }); true`);
+            await c.evaluate((id) => { document.querySelector(`[data-settings-account="${id}"]`).scrollIntoView({ block: 'start' }); return true; }, MAIN);
             await sleep(300);
-            const rows = await c.evaluate(`JSON.stringify(Object.fromEntries([${JSON.stringify(MAIN)}, ${JSON.stringify(WEEKLY)}, ${JSON.stringify(NEVER)}].map((id) => { const r = document.querySelector('[data-settings-account="' + id + '"]'); return [id, r ?[...r.querySelectorAll('[data-account-usage]')].map((u) => u.getAttribute('data-account-usage')).concat(r.querySelector('[data-account-usage-unknown]') ? ['unknown'] : []) : null]; })))`);
+            const rows = await c.evaluate((ids) => JSON.stringify(Object.fromEntries(ids.map((id) => { const r = document.querySelector('[data-settings-account="' + id + '"]'); return [id, r ?[...r.querySelectorAll('[data-account-usage]')].map((u) => u.getAttribute('data-account-usage')).concat(r.querySelector('[data-account-usage-unknown]') ? ['unknown'] : []) : null]; }))), [MAIN, WEEKLY, NEVER]);
             check(rows === JSON.stringify({ [MAIN]: ['5h', '7d'], [WEEKLY]: ['7d', '7d fable'], [NEVER]: ['unknown'] }), `${tag} 11. there too: Main 5h+7d, Weekly 7d+7d fable, Never read unknown`, rows);
             await shoot(c, `accounts-1070-settings-${tag}.png`);
         }
@@ -442,17 +450,17 @@ async function phase789() {
     let c = null;
     try {
         c = await Cdp.connect();
-        check(await waitFor(c, `Boolean(document.querySelector(${JSON.stringify(CHIP)}))`, 60_000), `${tag} 1. the app is up, with the Claude chip`);
-        await waitFor(c, `/\\d+% used/.test(document.querySelector(${JSON.stringify(CHIP)})?.textContent ?? '')`, 15_000);
+        check(await waitFor(c, present(CHIP), 60_000), `${tag} 1. the app is up, with the Claude chip`);
+        await waitFor(c, [(s) => /\d+% used/.test(document.querySelector(s)?.textContent ?? ''), CHIP], 15_000);
         // THE PILL: the logo, the email and what follows it, each a box of its own, left to right, apart.
-        const pill = JSON.parse(await c.evaluate(`JSON.stringify((() => {
-            const chip = document.querySelector(${JSON.stringify(CHIP)});
+        const pill = JSON.parse(await c.evaluate((CHIP) => JSON.stringify((() => {
+            const chip = document.querySelector(CHIP);
             const label = chip.querySelector('[data-account-chip-label]');
             const logo = chip.querySelector('[data-provider-logo]');
             const after = []; for (let n = label?.nextElementSibling; n; n = n.nextElementSibling) after.push(n);
             const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, text: (el.textContent || '').slice(0, 80) }; };
             return { parts: [logo, label, ...after].filter(Boolean).map(box), chip: box(chip), title: label?.getAttribute('title') ?? null, cut: label ? label.scrollWidth > label.clientWidth : false, text: chip.textContent };
-        })())`));
+        })()), CHIP));
         console.log(`  pill: ${JSON.stringify(pill)}`);
         const gaps = pill.parts.slice(1).map((p, i) => Math.round((p.left - pill.parts[i].right) * 10) / 10);
         check(pill.parts.length >= 4 && gaps.every((g) => g >= 3), `${tag} 2. the pill's parts (logo, email, share used, window) stand apart: no overlap, a gap of 3 px or more`, `gaps ${JSON.stringify(gaps)} for ${JSON.stringify(pill.parts.map((p) => p.text))}`);
@@ -465,25 +473,25 @@ async function phase789() {
         } catch (error) { console.log(`  screenshot accounts-789-pill.png: none (${String(error)})`); }
 
         // THE POPOVER, with Org's read failed.
-        const reach = `(() => { const el = document.querySelector(${JSON.stringify(CHIP)}); if (!el) return false; const r = el.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return Boolean(at && at.closest('[data-account-chip]')); })()`;
+        const reach = reaches(CHIP);
         for (let i = 0; i < 3 && !(await c.evaluate(reach)); i++) { await escape(c); await sleep(500); }
         await click(c, CHIP);
-        const onScreen = `(() => { const r = document.querySelector(${JSON.stringify(POP)})?.getBoundingClientRect(); return Boolean(r && r.left >= 0 && r.top >= 0); })()`;
+        const onScreen = onScreenOf(POP);
         let shown = await waitFor(c, onScreen, 4_000);
         for (let i = 0; i < 2 && !shown; i++) { await click(c, CHIP); shown = await waitFor(c, onScreen, 4_000); }
         check(shown, `${tag} 5. the chip opens the popover, on screen`);
         const ORG_CARD = `${POP} [data-account="${ORG}"]`;
         // Opening the panel asks for readings (Tynn #1084); if Org's read has not run, Check usage now runs it.
-        let failedRead = await waitFor(c, `Boolean(document.querySelector(${JSON.stringify(`${ORG_CARD} [data-account-usage-failed]`)}))`, 20_000);
+        let failedRead = await waitFor(c, present(`${ORG_CARD} [data-account-usage-failed]`), 20_000);
         if (!failedRead) {
-            await c.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(`${ORG_CARD} [data-action="check-usage"]`)}); if (b) b.click(); return true; })()`);
-            failedRead = await waitFor(c, `Boolean(document.querySelector(${JSON.stringify(`${ORG_CARD} [data-account-usage-failed]`)}))`, 30_000);
+            await c.evaluate((sel) => { const b = document.querySelector(sel); if (b) b.click(); return true; }, `${ORG_CARD} [data-action="check-usage"]`);
+            failedRead = await waitFor(c, present(`${ORG_CARD} [data-account-usage-failed]`), 30_000);
         }
         check(failedRead, `${tag} 6. Org's usage read failed (the stand-in's oauth_org_not_allowed), and its card says so`);
         await sleep(300);
-        const measure = `JSON.stringify((() => {
-            const pop = document.querySelector(${JSON.stringify(POP)});
-            const card = document.querySelector(${JSON.stringify(ORG_CARD)});
+        const measure = [(POP, ORG_CARD) => JSON.stringify((() => {
+            const pop = document.querySelector(POP);
+            const card = document.querySelector(ORG_CARD);
             const note = card?.querySelector('[data-account-usage-failed]');
             const sideways = [pop, pop?.querySelector('[data-accounts-others-list]'), pop?.querySelector('[data-accounts-pane="active"]'), pop?.querySelector('[data-accounts-pane="others"]')]
                 .filter(Boolean).map((el) => ({ name: el.getAttribute('data-accounts-pane') ?? (el.hasAttribute('data-accounts-others-list') ? 'others-list' : 'popover'), scroll: el.scrollWidth, client: el.clientWidth }));
@@ -491,7 +499,7 @@ async function phase789() {
             const past = cr ? [...card.querySelectorAll('*')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > cr.right + 1; }).map((el) => el.tagName + ':' + (el.textContent || '').slice(0, 40)).slice(0, 5) : ['no card'];
             const row = card?.querySelector('[data-account-window="7d"]');
             return { sideways, past, seen: note ? note.innerText : null, row: row ? { level: row.getAttribute('data-level'), text: row.textContent } : null, details: Boolean(note?.querySelector('details')) };
-        })())`;
+        })()), POP, ORG_CARD];
         const closed = JSON.parse(await c.evaluate(measure));
         console.log(`  details closed: ${JSON.stringify(closed)}`);
         check(closed.sideways.every((s) => s.scroll <= s.client + 1), `${tag} 7. no part of the popover scrolls sideways`, JSON.stringify(closed.sideways));
@@ -500,7 +508,7 @@ async function phase789() {
         check(closed.row?.level === 'unavailable' && /Usage unavailable/.test(closed.row.text), `${tag} 10. Org's 7d row says "Usage unavailable", not "Refreshed"`, JSON.stringify(closed.row));
         await shoot(c, 'accounts-789-popover.png');
         // The raw detail, opened: it wraps inside the card too.
-        const opened = await c.evaluate(`(() => { const s = document.querySelector(${JSON.stringify(`${ORG_CARD} [data-account-usage-failed] details summary`)}); if (!s) return false; s.scrollIntoView({ block: 'nearest' }); s.click(); return true; })()`);
+        const opened = await c.evaluate((sel) => { const s = document.querySelector(sel); if (!s) return false; s.scrollIntoView({ block: 'nearest' }); s.click(); return true; }, `${ORG_CARD} [data-account-usage-failed] details summary`);
         check(opened, `${tag} 11. the raw detail is behind a "details" disclosure`);
         await sleep(300);
         const open = JSON.parse(await c.evaluate(measure));
