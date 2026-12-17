@@ -20,6 +20,7 @@
  * It launches Electron and uses sudo, so it refuses to run anywhere but CI or a test machine. Exit 0 all passed; 1 a check
  * failed; 2 cannot run here. Every wait has a deadline, and the whole run has one.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { endOwnRun } from './end-own-tree.mjs';
@@ -73,13 +74,20 @@ class Cdp {
         if (frame.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
         return frame.result?.result?.value;
     }
+    /** A fixed function run in the page with its values as arguments, never pasted into code text (scripts/cdp-call.mjs). */
+    async call(fn, ...args) {
+        const frame = await Promise.race([callFunction((method, params) => this.send(method, params), fn, args), sleep(20_000).then(() => { throw new Error(`no answer in 20 s: ${fn.name || 'a page function'}`); })]);
+        if (frame?.error) throw new Error(`page call failed: ${frame.error.message}`);
+        if (frame?.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
+        return frame?.result?.result?.value;
+    }
     async shot(file, selector = null) {
         let clip;
         // The element on screen first: a row under the fold is scrolled to, as a person would.
-        if (selector) await this.evaluate(`(() => { document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: 'center' }); return true; })()`);
+        if (selector) await this.call((sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'center' }); return true; }, selector);
         if (selector) await sleep(300);
         if (selector) {
-            const r = await this.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, width: b.width, height: b.height }; })()`);
+            const r = await this.call((sel) => { const e = document.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, width: b.width, height: b.height }; }, selector);
             if (r && r.width > 0) clip = { x: Math.max(0, r.x - 8), y: Math.max(0, r.y - 8), width: r.width + 16, height: r.height + 16, scale: 2 };
         }
         const frame = await this.send('Page.captureScreenshot', { format: 'png', ...(clip ? { clip } : {}) });
@@ -108,10 +116,11 @@ async function sizeWindow(cdp, page) {
     const inner = await cdp.evaluate('({ w: window.innerWidth, h: window.innerHeight })').catch(() => null);
     if (!inner || inner.w !== WIDTH) await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
     await sleep(300);
-    console.log(`  window: ${JSON.stringify(await cdp.evaluate('({ w: window.innerWidth, h: window.innerHeight })').catch(() => null))} (was ${JSON.stringify(inner)})`);
+    const now = await cdp.evaluate('({ w: window.innerWidth, h: window.innerHeight })').catch(() => null);
+    console.log(`  inner size: ${JSON.stringify(now)} (was ${JSON.stringify(inner)})`);
 }
 /** Where an element is against the window, as it is now (no scroll): inside means the person sees it without scrolling. */
-const inView = (cdp, selector) => cdp.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; const b = e.getBoundingClientRect(); return { left: Math.round(b.left), top: Math.round(b.top), right: Math.round(b.right), bottom: Math.round(b.bottom), w: window.innerWidth, h: window.innerHeight, inside: b.width > 0 && b.left >= 0 && b.top >= 0 && b.right <= window.innerWidth && b.bottom <= window.innerHeight }; })()`);
+const inView = (cdp, selector) => cdp.call((sel) => { const e = document.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); return { left: Math.round(b.left), top: Math.round(b.top), right: Math.round(b.right), bottom: Math.round(b.bottom), w: window.innerWidth, h: window.innerHeight, inside: b.width > 0 && b.left >= 0 && b.top >= 0 && b.right <= window.innerWidth && b.bottom <= window.innerHeight }; }, selector);
 
 const user = mkdtempSync(join(tmpdir(), 'open-yours-user-'));
 const home = join(user, '.genie');
@@ -186,7 +195,7 @@ const end = async (code) => {
 };
 setTimeout(() => { console.log('FAIL the run\'s own deadline, 420 s'); void end(1); }, 420_000).unref?.();
 
-const act = (cdp, action) => cdp.evaluate(`(window.genieTest ?? window.genie).features.act(${JSON.stringify(action)}).then(() => 'ok', (e) => String(e))`);
+const act = (cdp, action) => cdp.call((a) => (window.genieTest ?? window.genie).features.act(a).then(() => 'ok', (e) => String(e)), action);
 const sites = async (cdp) => JSON.parse(await cdp.evaluate(`(window.genieTest ?? window.genie).features.snapshot().then((d) => JSON.stringify({ sites: d.hosting?.sites ?? [], frontDoor: d.hosting?.frontDoor ?? null }))`) ?? '{}');
 
 /** Up, the site served, and the Hosting surface showing its row with a reach word. Answers the CDP and the row's reach. */
@@ -243,8 +252,8 @@ try {
 
     // The site panel's bar: through the product, a workspace tab with the site in it.
     const tabs = { tabs: [{ id: 'sitetab', name: 'Storefront', layout: 'single', cells: [{ kind: 'site', ref: HOST }] }] };
-    await cdp.evaluate(`window.genieTest.workspaces.setSetting(${JSON.stringify(WORKSPACE)}, 'workspace_tabs', ${JSON.stringify(JSON.stringify(tabs))})`);
-    await cdp.evaluate(`window.location.hash = '#genie://workspace/${WORKSPACE}?view=tab:sitetab'; true`);
+    await cdp.call((workspace, value) => window.genieTest.workspaces.setSetting(workspace, 'workspace_tabs', value), WORKSPACE, JSON.stringify(tabs));
+    await cdp.call((workspace) => { window.location.hash = `#genie://workspace/${workspace}?view=tab:sitetab`; return true; }, WORKSPACE);
     const bar = await until('the panel bar', 30_000, () => cdp.evaluate(`!!document.querySelector('[data-site-bar="panel"] [data-site-action="open-in-your-browser"]')`));
     check(bar === true, 'the site panel’s bar offers Open in your browser');
     await sleep(2500);
@@ -254,7 +263,7 @@ try {
     await cdp.shot('2-site-panel-bar-zoom.png', '[data-site-bar="panel"]');
 
     // The Genie browser's own window: its toolbar on the .gen tab.
-    await cdp.evaluate(`window.genie.browserWindow.open(${JSON.stringify(HOST)}).then((r) => JSON.stringify(r))`).then((r) => console.log(`  browser open: ${r}`));
+    await cdp.call((host) => window.genie.browserWindow.open(host).then((r) => JSON.stringify(r)), HOST).then((r) => console.log(`  browser open: ${r}`));
     const chrome = await until('the Genie browser chrome', 60_000, async () => (await targets(BROWSER_PORT)).find((t) => t.type === 'page' && /browser\.html/.test(t.url) && !/single/.test(t.url)) ?? null);
     check(chrome !== null, 'the Genie browser window came up');
     if (chrome) {
