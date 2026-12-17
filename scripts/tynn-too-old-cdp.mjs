@@ -150,6 +150,15 @@ async function call(fn, ...args) {
     if (frame?.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
     return frame?.result?.result?.value;
 }
+/** Polls a fixed page function, its values as arguments, until it answers something truthy or `ms` runs out. */
+async function waitForCall(ms, fn, ...args) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+        try { const v = await call(fn, ...args); if (v) return v; } catch { /* no document yet */ }
+        await sleep(300);
+    }
+    return null;
+}
 /** Opens a workspace route by the hash; the workspace and the query come in as arguments. */
 const openWorkspace = (workspace, query = '') => call((ws, q) => { window.location.hash = '#genie://workspace/' + ws + q; return true; }, workspace, query);
 async function waitFor(label, expression, ms = 30_000) {
@@ -337,7 +346,7 @@ try {
     const checkedBefore = await ev('(window.genieTest ?? window.genie).updates.state().then((s) => s?.checkedAt ?? 0)');
     await sleep(1100);
     await ev(`document.querySelector('[data-tynn-tab] button[data-tynn-update]').click(); true`);
-    const moved = await waitFor('Genie\'s updater to check again', `(window.genieTest ?? window.genie).updates.state().then((s) => s && (s.checkedAt ?? 0) > ${'CHECKED_BEFORE'} ? JSON.stringify({ phase: s.phase, checkedAt: s.checkedAt, error: s.error ?? null }) : null)`.replace('CHECKED_BEFORE', String(checkedBefore ?? 0)), 30_000);
+    const moved = await waitForCall(30_000, (since) => (window.genieTest ?? window.genie).updates.state().then((s) => s && (s.checkedAt ?? 0) > since ? JSON.stringify({ phase: s.phase, checkedAt: s.checkedAt, error: s.error ?? null }) : null), checkedBefore ?? 0);
     const phaseAfter = await ev(`document.querySelector('[data-tynn-tab] button[data-tynn-update]')?.getAttribute('data-update-phase') ?? null`);
     check(Boolean(moved) && links === 0, '6-the-update-button-runs-genies-updater-no-link', `button phase ${before} -> ${phaseAfter}; updater checkedAt ${checkedBefore} -> ${moved}; links in the notice ${links}`);
     await shot('4-after-update-click');
