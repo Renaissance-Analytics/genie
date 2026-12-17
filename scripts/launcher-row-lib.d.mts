@@ -14,3 +14,6 @@ export function notifierState(text: string): { toasts: number; dnd: boolean } | 
 export function firstRunPending(argvs: string[][]): boolean;
 export interface JudgedFrame { off: number; n: number; toasts: number | null }
 export function badFramesCause(frames: (JudgedFrame | null)[], limit: number): { bad: number; underToasts: number; withoutToasts: number; rewatch: boolean };
+// Agents' providers apart from the hosts' own Codex identity reads (beta.68 gate 1217-093159-cf9bd4; test/launcher-row-provider-starts.test.ts).
+export interface SeenProcess { pid: number; ppid: number; key: string; cmd?: string; at?: string }
+export function providerStarts<T extends SeenProcess>(seen: Iterable<T>, hostPids: ReadonlySet<number>): { providers: T[]; identityReads: T[] };
