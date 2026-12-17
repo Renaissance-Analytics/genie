@@ -22,7 +22,7 @@ describe('the rows', () => {
             expect(alertSound(r.kind, { notification_sounds: true, [`sound_${r.kind}`]: 'sparkle' }), r.kind).toEqual({ kind: 'wav', file: 'sparkle.wav' });
         }
         expect(Object.fromEntries(rows.map((r) => [r.kind, r.motif]))).toEqual({ ghissue: 'done', ghpr: 'done', ghsecurity: 'attention', ghci: 'attention' });
-        expect(ALERT_KINDS).toHaveLength(27);
+        expect(ALERT_KINDS).toHaveLength(28);
     });
 });
 
