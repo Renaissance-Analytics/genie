@@ -10,5 +10,10 @@
  * test/cdp-click-when-there.test.ts holds it.
  */
 export async function clickWhenThere(evaluate, clickExpression, ms = 15_000, step = 250) {
-    try { return (await evaluate(clickExpression)) === true; } catch { return false; }
+    const end = Date.now() + ms;
+    for (;;) {
+        try { if ((await evaluate(clickExpression)) === true) return true; } catch { /* the page is navigating: ask again */ }
+        if (Date.now() >= end) return false;
+        await new Promise((r) => setTimeout(r, step));
+    }
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { clickWhenThere } from './cdp-click-when-there.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { writeFileSync } from 'node:fs';
 import { ticksOf } from './crash-cdp-lib.mjs';
@@ -136,9 +137,13 @@ try {
     // Click the door rather than call the bridge: this is the path a person takes.
     await closeWhatsNew((expression) => cdp.evaluate(expression));
     // The header's update button opens what is in the update (UpdateWindow), whose step button downloads it: a person's path.
-    await cdp.evaluate('document.querySelector("[data-update-chip]").click(); true');
-    await new Promise((r) => setTimeout(r, 400));
-    await cdp.evaluate('document.querySelector("[data-update-window] ~ * [data-action=update-download], button[data-action=update-download]").click(); true');
+    // Both buttons are clicked once they are there: the header's button was gone for a moment after What's new closed
+    // (gate 1217-012919-66af55), and a one-shot click threw on null with nothing to say what the page showed.
+    const chipClicked = await clickWhenThere((expression) => cdp.evaluate(expression), '(() => { const b = document.querySelector("[data-update-chip]"); if (!b) return false; b.click(); return true; })()');
+    check(chipClicked, "7b. the header's update button is there to click once What's new has closed");
+    const downloadClicked = chipClicked && await clickWhenThere((expression) => cdp.evaluate(expression), '(() => { const b = document.querySelector("[data-update-window] ~ * [data-action=update-download], button[data-action=update-download]"); if (!b) return false; b.click(); return true; })()');
+    check(downloadClicked, "7c. what is in the update opens, with its download button to click");
+    if (!downloadClicked) await cdp.screenshot(`${process.cwd()}/update-no-button.png`);
     const downloading = await until(cdp, (s) => s.phase === 'downloading' || s.phase === 'downloaded', 10_000, 'download to start');
     check(downloading.phase === 'downloading' || downloading.phase === 'downloaded', '8. clicking the signal starts the download', downloading.phase);
 
