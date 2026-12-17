@@ -8,8 +8,9 @@ import { playAlertSound } from './alert-sound.js';
  * (test/sound-cues-1057.test.tsx holds App.tsx to no `playAlertSound` of its own).
  *
  * The cue is kept when the event's row is set to a sound (`cueWanted`), even when nothing reaches the speakers: the
- * master switch, Do not disturb and the volume are the speakers' business, and the person may have the sound off. The
- * rate-limit alert is the person's own, set with its own sound: it is always cued.
+ * master switch, Do not disturb and the volume are the speakers' business, and the person may have the sound off. What
+ * waits on the person (a security alert, an agent asking, Genie needing him: core/alerts.ts alertWaitsOnYou) is always
+ * cued, its sound None or not (Tynn #1118). The rate-limit alert is the person's own, set with its own sound: always cued.
  */
 export function soundAndCue(input: {
     readonly sound: AlertSound | null;

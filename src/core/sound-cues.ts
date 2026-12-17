@@ -1,4 +1,4 @@
-import { ALERT_KINDS, legacySoundChoice, type AlertKind } from './alerts.js';
+import { ALERT_KINDS, alertWaitsOnYou, legacySoundChoice, type AlertKind } from './alerts.js';
 import { parseRoute } from './route.js';
 import type { SecurityAbout } from './security-notices.js';
 
@@ -160,10 +160,15 @@ export function workspaceLog(cues: SoundCues, workspaceId: string, n = 12): Soun
     return cues.filter((c) => c.workspaceId === workspaceId || (c.workspaceId === null && c.agentId === null)).slice(0, n);
 }
 
-/** Whether an event of `kind` is cued: its row is set to a sound (not None). The master switch, DND and volume are the speakers'. */
+/**
+ * Whether an event of `kind` is cued. What waits on the person always is (alertWaitsOnYou, Tynn #1118: a real security
+ * alert with its sound None left no chip); anything else when its row is set to a sound (not None). The master switch,
+ * DND and volume are the speakers'.
+ */
 export function cueWanted(kind: AlertKind, settings: Readonly<Record<string, boolean | string | undefined>>): boolean {
     const def = ALERT_KINDS.find((k) => k.kind === kind);
     if (!def) return false;
+    if (alertWaitsOnYou(kind)) return true;
     const raw = settings[`sound_${kind}`];
     const value = raw === undefined ? def.sound : legacySoundChoice(`sound_${kind}`, raw);
     return value !== 'off';

@@ -47,6 +47,8 @@ export interface AlertDef {
     /** What the Default chime plays for it (Genie 1's): someone needs you NOW, or something you waited on ended. */
     readonly motif: ChimeMotif;
     readonly verb: string;
+    /** It waits on the person though it is not in the needs-you group (a new security alert): see alertWaitsOnYou. */
+    readonly waitsOnYou?: true;
 }
 
 /**
@@ -152,7 +154,7 @@ export const ALERT_KINDS: readonly AlertDef[] = [
     // What IssueWatch hears from GitHub (Tynn #806, core/issue-watch.ts issueWatchSoundKinds): what needs you knocks.
     { kind: 'ghissue', group: 'github', label: 'A new GitHub issue', sound: 'off', motif: 'done', verb: 'New issue' },
     { kind: 'ghpr', group: 'github', label: 'A new pull request', sound: 'off', motif: 'done', verb: 'New PR' },
-    { kind: 'ghsecurity', group: 'github', label: 'A new security alert', sound: 'off', motif: 'attention', verb: 'Security alert' },
+    { kind: 'ghsecurity', group: 'github', label: 'A new security alert', sound: 'off', motif: 'attention', verb: 'Security alert', waitsOnYou: true },
     { kind: 'ghci', group: 'github', label: 'A CI run fails', sound: 'off', motif: 'attention', verb: 'CI failed' },
 ];
 
@@ -246,6 +248,16 @@ export function previewSound(kind: AlertKind, choice: boolean | string | undefin
     // A value Genie does not ship plays the kind's own sound — never a file that is not there.
     const file = typeof value === 'string' ? soundFile(value) : null;
     return file !== null ? { kind: 'wav', file } : ownSound(def);
+}
+
+/**
+ * WHAT WAITS ON THE PERSON IS NEVER HIDDEN BY ITS SOUND (Tynn #1118; the owner: "anything I need to act on should never be
+ * buried"): an agent asking, an approval, a broken agent, a rate-limit pause, Genie needing him (the needs-you group), and a
+ * new security alert. Its chip and its toast are kept whatever its sound row says; the sound decides only whether it plays.
+ */
+export function alertWaitsOnYou(kind: AlertKind): boolean {
+    const def = ALERT_KINDS.find((k) => k.kind === kind);
+    return def !== undefined && (def.group === 'needs-you' || def.waitsOnYou === true);
 }
 
 /** What to play for an alert, or `null`: the master switch off, or this alert set to None. */
