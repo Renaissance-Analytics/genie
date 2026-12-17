@@ -81,7 +81,7 @@ describe('the scanner finds page code built from values', () => {
             "await waitFor(c, `Boolean(document.querySelector('[data-a=\"${ID}\"]'))`, 5_000);",
             'const reach = `(() => { const el = document.querySelector(${JSON.stringify(CHIP)}); return Boolean(el); })()`;',
         ].join('\n');
-        expect(findSplicedEvaluations(src).map((f) => f.line)).toEqual([1, 2, 3, 4, 5]);
+        expect(findSplicedEvaluations(src).map((f: { line: number }) => f.line)).toEqual([1, 2, 3, 4, 5]);
     });
     it('arguments, fixed code text, labels and logs are not', () => {
         const src = [
@@ -99,7 +99,7 @@ describe('no script builds page code from values (the legacy rows may only go do
     const counts = new Map(walk(SCRIPTS).map((path) => [relative(SCRIPTS, path).replaceAll('\\', '/'), findSplicedEvaluations(readFileSync(path, 'utf8'))]));
     it('every script is at or under its count (zero for any script not listed)', () => {
         const over = [...counts].filter(([name, found]) => found.length > (LEGACY.get(name) ?? 0))
-            .map(([name, found]) => `${name}: ${found.length} (allowed ${LEGACY.get(name) ?? 0}) at ${found.map((f) => `${f.line}: ${f.text}`).join(' | ')}`);
+            .map(([name, found]) => `${name}: ${found.length} (allowed ${LEGACY.get(name) ?? 0}) at ${found.map((f: { line: number; text: string }) => `${f.line}: ${f.text}`).join(' | ')}`);
         expect(over).toEqual([]);
     });
     it('CONTROL: the scanner reads the legacy rows it lists (a scanner that finds nothing would pass everything)', () => {

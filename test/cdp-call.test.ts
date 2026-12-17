@@ -32,6 +32,21 @@ describe('callFunction: a fixed function, the values as arguments', () => {
         expect(() => callFunctionParams('document.title' as unknown as () => unknown)).toThrow(/not code text/);
     });
 
+    it('a page that reloads between the global lookup and the call is looked up again (no stale context)', async () => {
+        // Measured (accounts-popover, Linux, 1216-220518-fab5d4): "Cannot find context with specified id" when the page
+        // navigated between Runtime.evaluate(globalThis) and Runtime.callFunctionOn. One evaluate never had that window.
+        let lookups = 0, calls = 0;
+        const send = async (method: string) => {
+            if (method === 'Runtime.evaluate') { lookups++; return { id: 1, result: { result: { type: 'object', objectId: `global-${lookups}` } } }; }
+            calls++;
+            if (calls === 1) return { id: 2, error: { code: -32000, message: 'Cannot find context with specified id' } };
+            return { id: 3, result: { result: { type: 'number', value: 7 } } };
+        };
+        const frame = await callFunction(send, () => 7);
+        expect(frame.result.result.value).toBe(7);
+        expect([lookups, calls]).toEqual([2, 2]);
+    });
+
     it("a CDP error on the global lookup comes back as the frame, for the row's own unwrap to throw", async () => {
         const frame = await callFunction(async () => ({ id: 1, error: { message: 'Target closed' } }), () => 1);
         expect(frame.error).toEqual({ message: 'Target closed' });
