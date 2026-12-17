@@ -28,6 +28,7 @@
  * 8-security-chip-detail-1050.png, 9-security-chip-cleared-1050.png; proof.json. Exit 0 all proven; 1 a check failed;
  * 2 cannot run here.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -136,8 +137,9 @@ class Cdp {
             this.#socket.send(JSON.stringify({ id, method, params }));
         });
     }
-    async evaluate(expression) {
-        const frame = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
+    /** Code text, or a function run in the page with `args` as its arguments (scripts/cdp-call.mjs). */
+    async evaluate(expression, ...args) {
+        const frame = typeof expression === 'function' ? await callFunction((m, p) => this.send(m, p, 30_000), expression, args) : await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
         if (frame.error) throw new Error(`CDP error: ${JSON.stringify(frame.error)}`);
         if (frame.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
         return frame.result?.result?.value;
@@ -182,7 +184,8 @@ const proof = { checks: [], notes: [], seen: {} };
 const check = (name, ok, detail) => { proof.checks.push({ name, ok: Boolean(ok), detail }); say(`${ok ? 'PASS' : 'FAIL'} ${name}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); return Boolean(ok); };
 
 let cdp;
-const ev = (expression) => cdp.evaluate(expression);
+// Code text, or [fn, ...args]: a function run in the page with its arguments.
+const ev = (expression) => cdp.evaluate(...[].concat(expression));
 async function waitFor(label, expression, ms = 30_000) {
     const until = Date.now() + ms;
     while (Date.now() < until) {
@@ -200,11 +203,19 @@ async function shot(name) {
     writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, 'base64'));
     say(`shot ${name}`);
 }
-const sel = (id) => JSON.stringify(JSON.stringify(id)).slice(1, -1);
-/** The notice's toast, in the bottom-left toast column (Tynn #1068). */
-const toast = (id) => `document.querySelector('[data-toast-column] [data-notice-toast=${sel(id)}]')`;
-const toasted = (id) => `Boolean(${toast(id)})`;
-const onBoard = (id) => `Boolean(document.querySelector('[data-surface="dashboard"] [data-deck-item=${sel(id)}]'))`;
+// A notice's toast, in the bottom-left toast column (Tynn #1068), found in the page by its id: [fn, ...args] for ev and
+// waitFor. Each function runs in the page, so it names the toast itself; nothing of Node's is spliced into page code.
+const toasted = (id) => [(i) => Boolean(document.querySelector(`[data-toast-column] [data-notice-toast="${CSS.escape(i)}"]`)), id];
+const notToasted = (id) => [(i) => !document.querySelector(`[data-toast-column] [data-notice-toast="${CSS.escape(i)}"]`), id];
+const toastClass = (id) => [(i) => document.querySelector(`[data-toast-column] [data-notice-toast="${CSS.escape(i)}"]`)?.getAttribute('data-notice-class') ?? null, id];
+const toastText = (id) => [(i) => document.querySelector(`[data-toast-column] [data-notice-toast="${CSS.escape(i)}"]`)?.textContent ?? '', id];
+const toastHolds = (id, inner) => [(i, s) => Boolean(document.querySelector(`[data-toast-column] [data-notice-toast="${CSS.escape(i)}"]`)?.querySelector(s)), id, inner];
+const toastDismiss = (id) => [(i) => Boolean([...(document.querySelector(`[data-toast-column] [data-notice-toast="${CSS.escape(i)}"]`)?.querySelectorAll('button') ?? [])].find((b) => (b.textContent ?? '').trim() === 'Dismiss')), id];
+const toastCard = (id) => [(i) => {
+    const t = document.querySelector(`[data-toast-column] [data-notice-toast="${CSS.escape(i)}"]`);
+    return t ? { cls: t.getAttribute('data-notice-class'), needs: Boolean(t.querySelector('[data-notice-needs]')), text: t.textContent, buttons: [...t.querySelectorAll('button')].map((b) => (b.textContent ?? '').trim()).filter(Boolean) } : null;
+}, id];
+const onBoard = (id) => [(i) => Boolean(document.querySelector(`[data-surface="dashboard"] [data-deck-item="${CSS.escape(i)}"]`)), id];
 
 let failed = false;
 try {
@@ -225,13 +236,13 @@ try {
     // Measured from the moment it is first drawn: the INFO time runs from there, whatever else the run does meanwhile.
     const live = await waitFor('the live notice’s toast', toasted(LIVE.id), 30_000);
     const seenAt = Date.now();
-    check('1. the live rate-limit notice is a toast in the bottom-left toast column, marked INFO', live && await ev(`${toast(LIVE.id)}?.getAttribute('data-notice-class') === 'info'`));
-    check('1b. with its Dismiss on the toast', await ev(`Boolean([...(${toast(LIVE.id)}?.querySelectorAll('button') ?? [])].find((b) => (b.textContent ?? '').trim() === 'Dismiss'))`));
+    check('1. the live rate-limit notice is a toast in the bottom-left toast column, marked INFO', live && (await ev(toastClass(LIVE.id))) === 'info');
+    check('1b. with its Dismiss on the toast', await ev(toastDismiss(LIVE.id)));
     check('2. no Genie row on the Dashboard, and the notice is not drawn on the board', !(await ev(`Boolean(document.querySelector('[data-surface="dashboard"] [data-waiting-genie]'))`)) && !(await ev(onBoard(LIVE.id))));
-    const text = await ev(`${toast(LIVE.id)}?.textContent ?? ''`);
+    const text = await ev(toastText(LIVE.id));
     proof.seen.toastText = text;
     check('3. no address is drawn in the toast', !/@/.test(text), text);
-    check('3b. the toast carries the provider’s logo', await ev(`Boolean(${toast(LIVE.id)}?.querySelector('[data-deck-provider="claude"]'))`));
+    check('3b. the toast carries the provider’s logo', await ev(toastHolds(LIVE.id, '[data-deck-provider="claude"]')));
     check('4. the notice whose window had already reset is not drawn', !(await ev(toasted(DEAD.id))));
     check('5. CONTROL: the other live notice is a toast too', await ev(toasted(SOON.id)));
     const chip = await ev(`document.querySelector('[data-dashboard-filter="needsYou"]')?.textContent ?? ''`);
@@ -248,7 +259,7 @@ try {
     await ev(`window.location.hash = '#genie://dashboard'; true`);
 
     // INFO TIMES OUT (12 s on screen), with nothing pressed, and is put away: it does not come back after a reload.
-    const leftAt = await waitFor('the INFO toast to time out', `!${toasted(LIVE.id)}`, 30_000) ? Date.now() : null;
+    const leftAt = await waitFor('the INFO toast to time out', notToasted(LIVE.id), 30_000) ? Date.now() : null;
     check('7. the INFO toast leaves by itself, about 12 s after it was drawn', leftAt !== null && leftAt - seenAt >= 9_000, { onScreenMs: leftAt === null ? null : leftAt - seenAt });
     await shot('3-after-timeout');
     await ev(`location.reload(); true`);
@@ -260,8 +271,8 @@ try {
 
     // The agents running (after the INFO checks, so its 12 s are not spent starting them), so their rows are on the board under the default filters.
     for (const a of AGENTS) {
-        await ev(`window.genieTest.agents.restart(${JSON.stringify(a.id)}, 'graceful').then((r) => JSON.stringify(r))`);
-        await waitFor(`${a.name}'s session`, `window.genieTest.agentDetail(${JSON.stringify(a.id)}).then((d) => d?.session?.running === true)`, 60_000);
+        await ev([(id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), a.id]);
+        await waitFor(`${a.name}'s session`, [(id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), a.id], 60_000);
     }
     await waitFor('the three agent rows', `document.querySelectorAll('[data-surface="dashboard"] [role="row"][data-agent]').length >= 3`, 30_000);
     check('0c. CONTROL: three agent rows are on the board', await ev(`document.querySelectorAll('[data-surface="dashboard"] [role="row"][data-agent]').length`) >= AGENTS.length);
@@ -271,33 +282,34 @@ try {
     // agent's terminal tab in a workspace, at 1050 wide), and the rail's Dashboard badge rises with it.
     const SHOP = AGENTS.find((a) => a.ws === 'storefront');
     const badge = `document.querySelector('[data-nav="genie://dashboard"] [data-deck-badge]')?.getAttribute('data-deck-badge') ?? null`;
-    const reach = `[...document.querySelectorAll('[data-toast-column] [data-notice-toast^="genie:open-in-browser:"]')]`;
+    const badgeIs = (want) => [(w) => document.querySelector('[data-nav="genie://dashboard"] [data-deck-badge]')?.getAttribute('data-deck-badge') === w, want];
+    const reachCount = `document.querySelectorAll('[data-toast-column] [data-notice-toast^="genie:open-in-browser:"]').length`;
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1050, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
     await ev(`window.location.hash = '#genie://workspace/storefront'; true`);
     await waitFor('the storefront workspace', `Boolean(document.querySelector('[data-workspace-tabs]'))`, 20_000);
     // A terminal in storefront, opened as the person does: the rail's agent list, the terminal button on its agent's row.
     await ev(`document.querySelector('[data-rail-view="agents"]')?.click(); true`);
-    await waitFor('the agent rail', `Boolean(document.querySelector('[data-agent-open-terminal=${sel(SHOP.id)}]'))`, 10_000);
-    await ev(`document.querySelector('[data-agent-open-terminal=${sel(SHOP.id)}]')?.click(); true`);
+    await waitFor('the agent rail', [(id) => Boolean(document.querySelector(`[data-agent-open-terminal="${CSS.escape(id)}"]`)), SHOP.id], 10_000);
+    await ev([(id) => { document.querySelector(`[data-agent-open-terminal="${CSS.escape(id)}"]`)?.click(); return true; }, SHOP.id]);
     const onTerminal = await waitFor('a terminal in storefront', `Boolean(document.querySelector('.xterm'))`, 30_000);
     const before = await ev(badge);
     proof.seen.badgeBefore = before;
-    check('10. CONTROL: on a terminal in a workspace, no Reach toast yet; the rail badge counts the two open security alerts', onTerminal && before === '2' && (await ev(`${reach}.length`)) === 0, { before });
+    check('10. CONTROL: on a terminal in a workspace, no Reach toast yet; the rail badge counts the two open security alerts', onTerminal && before === '2' && (await ev(reachCount)) === 0, { before });
     await shot('4-before-action-1050');
-    const made = await ev(`(window.genieTest ?? window.genie).features.act({ kind: 'hosting.createSite', workspaceId: 'storefront', repoPath: ${JSON.stringify(wsPaths.storefront)}, form: { name: 'storefront', mode: 'proxy', devServer: null, hostPort: ${SITE_PORT}, root: null, spa: false } }).then((r) => JSON.stringify(r ?? null), (e) => 'threw: ' + e)`);
+    const made = await ev([(repoPath, hostPort) => (window.genieTest ?? window.genie).features.act({ kind: 'hosting.createSite', workspaceId: 'storefront', repoPath, form: { name: 'storefront', mode: 'proxy', devServer: null, hostPort, root: null, spa: false } }).then((r) => JSON.stringify(r ?? null), (e) => 'threw: ' + e), wsPaths.storefront, SITE_PORT]);
     proof.seen.createSite = made;
-    const shown = await waitFor('the Open-in-your-browser toast', `${reach}.length > 0`, 45_000);
+    const shown = await waitFor('the Open-in-your-browser toast', `document.querySelectorAll('[data-toast-column] [data-notice-toast^="genie:open-in-browser:"]').length > 0`, 45_000);
     if (!shown) proof.seen.deckIds = await ev(`(window.genieTest ?? window.genie).features.snapshot().then((d) => JSON.stringify((d.deckItems ?? d.deck?.items ?? []).map((i) => i.id)))`).catch((e) => String(e));
-    const card = shown ? await ev(`(() => { const t = ${reach}[0]; return { id: t.getAttribute('data-notice-toast'), cls: t.getAttribute('data-notice-class'), needs: Boolean(t.querySelector('[data-notice-needs]')), text: t.textContent, buttons: [...t.querySelectorAll('button')].map((b) => (b.textContent ?? '').trim()).filter(Boolean) }; })()`) : null;
+    const card = shown ? await ev(`(() => { const t = document.querySelector('[data-toast-column] [data-notice-toast^="genie:open-in-browser:"]'); return { id: t.getAttribute('data-notice-toast'), cls: t.getAttribute('data-notice-class'), needs: Boolean(t.querySelector('[data-notice-needs]')), text: t.textContent, buttons: [...t.querySelectorAll('button')].map((b) => (b.textContent ?? '').trim()).filter(Boolean) }; })()`) : null;
     proof.seen.actionToast = card;
     check('11. the site’s "Open … in your browser" ask is a toast over the workspace terminal, marked ACTION and "Needs you"', card !== null && card.cls === 'action' && card.needs && /Open .+ in your browser/.test(card.text) && await ev(`Boolean(document.querySelector('.xterm'))`), card);
     check('11b. with its own buttons on the toast (Open in browser, Not now)', card !== null && card.buttons.includes('Open in browser') && card.buttons.includes('Not now'), card?.buttons);
-    const after = await waitFor('the rail badge to rise', `(${badge}) === '3'`, 10_000) ? await ev(badge) : await ev(badge);
+    const after = await waitFor('the rail badge to rise', badgeIs('3'), 10_000) ? await ev(badge) : await ev(badge);
     proof.seen.badgeAfter = after;
     check('12. the rail’s Dashboard badge rose with it (by one: 2 before, 3 now)', before === '2' && after === '3', { before, after });
     await shot('5-action-toast-terminal-1050');
     await sleep(15_000);
-    check('13. an ACTION toast does not time out: still there after the INFO time and more', await ev(`${reach}.length > 0`));
+    check('13. an ACTION toast does not time out: still there after the INFO time and more', (await ev(reachCount)) > 0);
     await shot('6-action-toast-still-there-1050');
     await ev(`window.location.hash = '#genie://dashboard'; true`);
     await waitFor('the Dashboard', `Boolean(document.querySelector('[data-surface="dashboard"]'))`, 10_000);
@@ -306,31 +318,31 @@ try {
     await shot('7-action-dashboard-1050');
 
     // ---- A SECURITY ALERT (Tynn #1118; the owner: the red-shield chip cleared on a click and showed nothing) ----
-    const secToast = (a) => `document.querySelector('[data-toast-column] [data-notice-toast=${sel(`${SEC}${a.key}`)}]')`;
-    const secCard = await ev(`(() => { const t = ${secToast(SEC_A)}; return t ? { cls: t.getAttribute('data-notice-class'), needs: Boolean(t.querySelector('[data-notice-needs]')), text: t.textContent, buttons: [...t.querySelectorAll('button')].map((b) => (b.textContent ?? '').trim()).filter(Boolean) } : null; })()`);
+    const secId = (a) => SEC + a.key;
+    const secCard = await ev(toastCard(secId(SEC_A)));
     proof.seen.securityToast = secCard;
     check('15. a security alert nobody handled is an ACTION toast: Needs you, its title and severity, Open on GitHub and Dismiss', secCard !== null && secCard.cls === 'action' && secCard.needs && secCard.text.includes(SEC_A.title) && /High severity/.test(secCard.text) && secCard.buttons.includes('Open on GitHub') && secCard.buttons.includes('Dismiss'), secCard);
     // THE OWNER'S RULE (Tynn #1118): an agent's word alone never stops a real alert asking; it shows beside it.
-    const markedCard = await ev(`(() => { const t = ${secToast(SEC_C)}; return t ? { cls: t.getAttribute('data-notice-class'), needs: Boolean(t.querySelector('[data-notice-needs]')), text: t.textContent } : null; })()`);
+    const markedCard = await ev(toastCard(secId(SEC_C)));
     proof.seen.markedToast = markedCard;
     check('15b. an alert an agent marked handled but GitHub still has open is STILL an ACTION toast, and says "tynn says: … (still open on GitHub)"', markedCard !== null && markedCard.cls === 'action' && markedCard.needs && markedCard.text.includes('tynn says: rotated the token (still open on GitHub)'), markedCard);
-    check('15c. CONTROL: the alert GitHub says is closed asks nothing: no ACTION toast for it', (await ev(`${secToast(SEC_B)}?.getAttribute('data-notice-class') ?? null`)) !== 'action');
+    check('15c. CONTROL: the alert GitHub says is closed asks nothing: no ACTION toast for it', (await ev(toastClass(secId(SEC_B)))) !== 'action');
     await shot('8a-security-marked-still-open-1050');
     // The probe's door into the window's own handler (as main's `genie:action`): the security sound with its two alerts.
-    await ev(`window.genieSoundProbe({ agentId: null, kind: 'ghsecurity', alerts: ${JSON.stringify([about(SEC_A), about(SEC_B), about(SEC_C)])} }); true`);
+    await ev([(alerts) => { window.genieSoundProbe({ agentId: null, kind: 'ghsecurity', alerts }); return true; }, [about(SEC_A), about(SEC_B), about(SEC_C)]]);
     const chipSel = `[data-sound-activity="dashboard"] [data-cue-kind="ghsecurity"]`;
-    const chipUp = await waitFor('the security chip', `Boolean(document.querySelector('${chipSel}'))`, 10_000);
-    const handledChip = await ev(`(() => { const c = document.querySelector('${chipSel} [data-cue-handled-chip]'); return c ? { text: c.textContent, closed: c.getAttribute('data-cue-closed') } : null; })()`);
+    const chipUp = await waitFor('the security chip', [(s) => Boolean(document.querySelector(s)), chipSel], 10_000);
+    const handledChip = await ev([(s) => { const c = document.querySelector(s + ' [data-cue-handled-chip]'); return c ? { text: c.textContent, closed: c.getAttribute('data-cue-closed') } : null; }, chipSel]);
     check('16. the red-shield chip is on the Dashboard, and says what GitHub closed and the agent’s note', chipUp && handledChip?.text === 'Closed on GitHub (dismissed) · tynn: test-only false positive' && handledChip.closed === 'true', { handledChip });
-    await ev(`document.querySelector('${chipSel} [data-cue-open]')?.click(); true`);
+    await ev([(s) => { document.querySelector(s + ' [data-cue-open]')?.click(); return true; }, chipSel]);
     const opened = await waitFor('the chip’s detail', `Boolean(document.querySelector('[data-sound-activity="dashboard"] [data-cue-detail]'))`, 5_000);
     const detail = opened ? await ev(`(() => { const d = document.querySelector('[data-sound-activity="dashboard"] [data-cue-detail]'); return { text: d.textContent, links: [...d.querySelectorAll('[data-cue-link]')].map((l) => l.getAttribute('data-cue-link')), handled: [...d.querySelectorAll('[data-cue-handled]')].map((h) => ({ text: h.textContent, closed: h.getAttribute('data-cue-closed') })) }; })()`) : null;
     proof.seen.chipDetail = detail;
     check('17. a click OPENS it: each alert’s title, severity, repo and GitHub link; GitHub’s closed state with the agent’s note, and the agent’s word on the still-open one', detail !== null && [SEC_A, SEC_B, SEC_C].every((a) => detail.text.includes(a.title) && detail.links.includes(a.url)) && /High severity · acme\/storefront/.test(detail.text) && detail.handled.length === 2 && detail.handled.some((h) => h.closed === 'true' && h.text.includes('Closed on GitHub (dismissed) · tynn: test-only false positive')) && detail.handled.some((h) => h.closed === 'false' && h.text.includes('tynn says: rotated the token (still open on GitHub)')), detail);
-    check('18. and the click cleared NOTHING: the chip is still there, unseen', await ev(`document.querySelector('${chipSel}')?.getAttribute('data-cue-seen') === 'false'`));
+    check('18. and the click cleared NOTHING: the chip is still there, unseen', await ev([(s) => document.querySelector(s)?.getAttribute('data-cue-seen') === 'false', chipSel]));
     await shot('8-security-chip-detail-1050');
-    await ev(`document.querySelector('${chipSel} [data-cue-see]')?.click(); true`);
-    check('19. only its × clears it', await waitFor('the chip to go', `!document.querySelector('${chipSel}')`, 5_000));
+    await ev([(s) => { document.querySelector(s + ' [data-cue-see]')?.click(); return true; }, chipSel]);
+    check('19. only its × clears it', await waitFor('the chip to go', [(s) => !document.querySelector(s), chipSel], 5_000));
     await shot('9-security-chip-cleared-1050');
 } catch (error) {
     failed = true;

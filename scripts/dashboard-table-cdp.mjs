@@ -22,6 +22,7 @@
  * drawn). Out: A-1-window.png, A-2-table.png, B-1-window.png, B-2-table.png, proof.json. Exit 0 all proven; 1 a check failed;
  * 2 cannot run here.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -119,8 +120,9 @@ class Cdp {
             this.#socket.send(JSON.stringify({ id, method, params }));
         });
     }
-    async evaluate(expression) {
-        const frame = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
+    /** Code text, or a function run in the page with `args` as its arguments (scripts/cdp-call.mjs). */
+    async evaluate(expression, ...args) {
+        const frame = typeof expression === 'function' ? await callFunction((m, p) => this.send(m, p, 30_000), expression, args) : await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
         if (frame.error) throw new Error(`CDP error: ${JSON.stringify(frame.error)}`);
         if (frame.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
         return frame.result?.result?.value;
@@ -165,7 +167,8 @@ const proof = { width: WIDTH, checks: [], notes: [], seen: {} };
 const check = (name, ok, detail) => { proof.checks.push({ name, ok: Boolean(ok), detail }); say(`${ok ? 'PASS' : 'FAIL'} ${name}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); return Boolean(ok); };
 
 let cdp;
-const ev = (expression) => cdp.evaluate(expression);
+// Code text, or [fn, ...args]: a function run in the page with its arguments.
+const ev = (expression) => cdp.evaluate(...[].concat(expression));
 async function waitFor(label, expression, ms = 30_000) {
     const until = Date.now() + ms;
     while (Date.now() < until) {
@@ -293,10 +296,10 @@ try {
     // rows. Waited on the session, not the board: a board too narrow for Current target does not draw it (Tynn #769).
     for (const [i, a] of AGENTS.entries()) {
         writeFileSync(PLAN_MARKER, JSON.stringify({ owner: process.pid, steps: planOf(a, i) }));
-        await ev(`window.genieTest.agents.restart(${JSON.stringify(a.id)}, 'graceful').then((r) => JSON.stringify(r))`);
-        await waitFor(`${a.name}'s session`, `window.genieTest.agentDetail(${JSON.stringify(a.id)}).then((d) => d?.session?.running === true)`, 60_000);
-        await ev(`window.genieTest.prompt(${JSON.stringify(a.id)}, 'keep going with the plan').then((r) => JSON.stringify(r))`);
-        await waitFor(`${a.name} working`, `window.genieTest.agentDetail(${JSON.stringify(a.id)}).then((d) => d?.session?.turnState === 'working')`, 20_000);
+        await ev([(id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), a.id]);
+        await waitFor(`${a.name}'s session`, [(id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), a.id], 60_000);
+        await ev([(id) => window.genieTest.prompt(id, 'keep going with the plan').then((r) => JSON.stringify(r)), a.id]);
+        await waitFor(`${a.name} working`, [(id) => window.genieTest.agentDetail(id).then((d) => d?.session?.turnState === 'working'), a.id], 20_000);
     }
     await sleep(4000);
 
@@ -321,7 +324,7 @@ try {
         const planMissing = [];
         for (const one of m.planCut.slice(0, 6)) {
             const sel = `[data-surface="dashboard"] [data-agent="${one.agent}"] [data-plan-hover]`;
-            const at = await ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + Math.min(40, r.width / 2), y: r.top + r.height / 2 }; })()`);
+            const at = await ev([(s) => { const el = document.querySelector(s); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + Math.min(40, r.width / 2), y: r.top + r.height / 2 }; }, sel]);
             if (!at) { planMissing.push({ ...one, why: 'no plan cell' }); continue; }
             await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y, button: 'none' });
             const open = await waitFor(`${one.agent}'s plan hover`, `Boolean(document.querySelector('[data-plan-full]'))`, 5_000);

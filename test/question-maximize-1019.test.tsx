@@ -123,14 +123,18 @@ describe('the question window', () => {
         expect(button()!.getAttribute('aria-pressed')).toBe('true');
         expect(button()!.getAttribute('title')).toBe('Restore (Esc)');
         expect(host.querySelector('[data-question-window]')!.getAttribute('data-question-maximized')).toBe('on');
-        // The question uses the room: the form is no longer held to its reading column.
-        expect(host.querySelector('[data-deck-form]')!.className).not.toContain('max-w-[72ch]');
+        // The question uses the room. Since Tynn #1104 it does at every size, maximized or not: as wide as the window.
+        const formClasses = () => host.querySelector('[data-deck-form]')!.className.split(/\s+/);
+        expect(formClasses()).toContain('w-full');
+        expect(formClasses().filter((c) => c.startsWith('max-w-'))).toEqual([]);
 
         esc();
         expect(onMaximize).toHaveBeenLastCalledWith(false);
         expect(onLater).not.toHaveBeenCalled();
         expect(button()!.getAttribute('aria-pressed')).toBe('false');
-        expect(host.querySelector('[data-deck-form]')!.className).toContain('max-w-[72ch]');
+        // Restored, the form still fills the (smaller) window: no reading column comes back (Tynn #1104).
+        expect(formClasses()).toContain('w-full');
+        expect(formClasses().filter((c) => c.startsWith('max-w-'))).toEqual([]);
 
         esc();
         expect(onLater).toHaveBeenCalledTimes(1);

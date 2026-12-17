@@ -58,7 +58,8 @@ describe('another machine’s question: its IPC carries one note per question', 
         // Main's handler, given what the preload sent: the notes reach the controller, in order; a non-string is no note.
         await ipc.handlers.get('question:remote')!({}, { kind: 'answer', id: 'remote:1:q', selections: [['A'], []], notes: ['', 'neither — use C'] });
         await ipc.handlers.get('question:remote')!({}, { kind: 'answer', id: 'remote:1:q', selections: [['A']], notes: [42] });
-        expect(answered).toEqual([[[['A'], []], ['', 'neither — use C'], 'remote:1:q'], [[['A']], [''], 'remote:1:q']]);
+        // ...and the images pasted into the notes (Tynn #1105), none here.
+        expect(answered).toEqual([[[['A'], []], ['', 'neither — use C'], 'remote:1:q', []], [[['A']], [''], 'remote:1:q', []]]);
     });
 });
 
@@ -68,7 +69,8 @@ describe('main and the renderers pass notes, never drop them', () => {
         const main = strip('../src/main/main.ts');
         // Another machine's question (Tynn #726) is answered on that machine, with the same notes. This machine's is the page's
         // features.act over the one protocol (Tynn #912, 2f-1): main answers none, and no engine route is left for it.
-        expect(main.match(/answer:\s*\(item,\s*selections,\s*notes\)\s*=>\s*remoteQuestions\.act\(item,\s*\{\s*kind:\s*'deck\.answerForm',\s*selections,\s*notes\s*\}\)/g) ?? []).toHaveLength(1);
+        // With the images pasted into the notes (Tynn #1105).
+        expect(main.match(/answer:\s*\(item,\s*selections,\s*notes,\s*images\)\s*=>\s*remoteQuestions\.act\(item,\s*\{\s*kind:\s*'deck\.answerForm',\s*selections,\s*notes,\s*images\s*\}\)/g) ?? []).toHaveLength(1);
         expect(main).not.toContain('engine.featureQuestion');
         expect(strip('../src/main/session-engine-server.ts')).not.toContain('engine.featureQuestion');
         // The page's answer: the Deck's own action, with the notes and no overall note (question-bridge.ts).
@@ -76,14 +78,16 @@ describe('main and the renderers pass notes, never drop them', () => {
     });
     it('App.tsx: the Deck’s form, and the phone’s (Tynn #652), become deck.answerForm WITH the notes — one call, in renderer/deck-answer.ts', () => {
         const app = strip('../src/renderer/App.tsx');
-        expect(app.match(/answerDeckForm\([^)]*item,\s*selections,\s*notes\)/g) ?? []).toHaveLength(2);
+        expect(app.match(/answerDeckForm\([^)]*item,\s*selections,\s*notes,\s*images\)/g) ?? []).toHaveLength(2);
         const answer = strip('../src/renderer/deck-answer.ts');
-        expect(answer.match(/act\(\{\s*kind:\s*'deck\.answerForm',\s*item,\s*selections,\s*notes,\s*note:\s*''\s*\}\)/g) ?? []).toHaveLength(1);
+        // The images pasted into the notes (Tynn #1105) go with it, only when there are some.
+        expect(answer.match(/act\(\{\s*kind:\s*'deck\.answerForm',\s*item,\s*selections,\s*notes,\s*note:\s*'',\s*\.\.\.\(images && images\.length > 0 \? \{ images \} : \{\}\)\s*\}\)/g) ?? []).toHaveLength(1);
     });
     it('question-main.tsx: the window’s page sends the notes over the bridge — for the question they were written in', () => {
         const page = strip('../src/renderer/question-main.tsx');
         // The window holds a queue (ftq-queue.test.tsx): an answer names its question, so any of them can be answered.
-        expect(page.match(/bridge\.answer\(selections,\s*notes,\s*id\)/g) ?? []).toHaveLength(1);
+        // ...with the images pasted into its notes (Tynn #1105).
+        expect(page.match(/bridge\.answer\(selections,\s*notes,\s*id,\s*images\)/g) ?? []).toHaveLength(1);
     });
 });
 

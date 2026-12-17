@@ -1,4 +1,5 @@
 import { Button, Icon, Input, Tabs } from '@particle-academy/react-fancy';
+import type { QuestionImageDraft } from '../../core/question-images.js';
 import { useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { composerKey } from '../../core/send-key.js';
 import { sendKeyNow } from '../send-key-store.js';
@@ -67,7 +68,7 @@ export interface MobileShellProps {
     answering: string | null;
     onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
     /** A question with options, multi-select or free text, answered on the phone: the desktop's own form and call. */
-    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[]) => void) | undefined;
+    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
     onDisconnect: () => void;
     /** The agents (dashboard); absent when the app does not offer it. */
     agents?: MobileAgentsSection | undefined;
@@ -189,7 +190,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
 }
 
 /** One thing waiting on you: an inline question as the Deck's own card; a form or a forwarded one names where to answer. */
-function NeedsYou({ item, host, answering, onAnswer, onAnswerForm, label, workspace }: { item: DeckItem; host: string; answering: string | null; onAnswer: (item: DeckItem, optionId: string, note?: string) => void; onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[]) => void) | undefined; label: string | null; workspace: string | null }) {
+function NeedsYou({ item, host, answering, onAnswer, onAnswerForm, label, workspace }: { item: DeckItem; host: string; answering: string | null; onAnswer: (item: DeckItem, optionId: string, note?: string) => void; onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined; label: string | null; workspace: string | null }) {
     // A form the phone can draw (it carries its questions) is answered here, with the desktop's own form (Tynn #652).
     const questions = item.answer.kind === 'form' && onAnswerForm ? item.answer.questions ?? null : null;
     return (
@@ -207,7 +208,7 @@ function NeedsYou({ item, host, answering, onAnswer, onAnswerForm, label, worksp
             )}
             {questions ? (
                 <div data-mobile-question={item.id} className={`mt-2 ${QUESTION_TOUCH}`}>
-                    <QuestionForm key={`${item.id}:${item.revision ?? 0}`} item={item} answering={answering} onSubmit={(selections, notes) => onAnswerForm?.(item, selections, notes)} showHeaders={questions.length > 1} />
+                    <QuestionForm key={`${item.id}:${item.revision ?? 0}`} item={item} answering={answering} onSubmit={(selections, notes, images) => (images ? onAnswerForm?.(item, selections, notes, images) : onAnswerForm?.(item, selections, notes))} showHeaders={questions.length > 1} />
                 </div>
             ) : item.answer.kind === 'form' ? (
                 <p data-mobile-elsewhere={host} className="mt-2 flex items-center gap-1.5 text-xs text-[var(--fg-3)]">
@@ -326,7 +327,7 @@ export interface MobileAgentProps {
     sendRefusal?: string | null | undefined;
     reconnecting?: boolean | undefined;
     /** A question form answered here (the desktop's QuestionForm and call). */
-    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[]) => void) | undefined;
+    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
     /** The agent list, the first panel. */
     agents?: MobileAgentsSection | undefined;
     workspaces?: readonly Workspace[] | null | undefined;

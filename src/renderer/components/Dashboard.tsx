@@ -1,4 +1,5 @@
 import { trayOf } from '../../core/row-tray.js';
+import type { QuestionImageDraft } from '../../core/question-images.js';
 import { ageLabel, revealOf, type Reveal } from '../../core/reveal.js';
 import { ARC_WINDOW_SECONDS, arcsFor, type Point, type Rect } from '../../core/flight-arcs.js';
 import { FlightPaths } from './FlightPaths.js';
@@ -583,7 +584,7 @@ export interface DashboardWaiting {
     onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
     /** Open the item's agent (its chat). */
     onOpenItem: (item: DeckItem) => void;
-    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[]) => void) | undefined;
+    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
     /** The last refused action, said beside THAT item (or under the header for the two bulk dismissals). */
     formRefusal?: { itemId: string; reason: string } | null | undefined;
     /** Items the host answered as no longer waiting (core/waiting.ts `rememberGone`, Tynn issue #770): not drawn. */
