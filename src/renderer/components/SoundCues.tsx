@@ -1,4 +1,4 @@
-import { Button, Icon } from '@particle-academy/react-fancy';
+import { Button, Icon, Popover } from '@particle-academy/react-fancy';
 import { useEffect, useState } from 'react';
 import { severityWords } from '../../core/security-notices.js';
 import { CUE_LOOK, cueAge, cueVerb, groupCues, unseenCues, workspaceLog, type CueTone, type SoundCue } from '../../core/sound-cues.js';
@@ -83,7 +83,6 @@ export function SoundActivity({ scope }: { scope: 'dashboard' | { workspaceId: s
     const list = scope === 'dashboard' ? unseenCues(cues) : workspaceLog(cues, scope.workspaceId, LOG_MAX);
     if (list.length === 0) return null;
     const groups = groupCues(list, names);
-    const detail = detailId === null ? null : list.find((c) => c.id === detailId) ?? null;
     const handledLines = (cue: SoundCue): CueHandled[] => (cue.about ?? []).map((a) => handledOf?.(a.deckId) ?? null).filter((l): l is CueHandled => l !== null);
     const unseen = list.filter((c) => !c.seen).length;
     const label = scope === 'dashboard' ? `${unseen} unseen event${unseen === 1 ? '' : 's'}` : 'Recent events';
@@ -104,16 +103,33 @@ export function SoundActivity({ scope }: { scope: 'dashboard' | { workspaceId: s
                 return (
                     <span key={group.key} role="listitem" data-cue-group={group.key} data-cue-id={group.newest.id} data-cue-kind={group.kind} data-cue-count={group.count} data-cue-seen={String(seen)}
                         className={`group flex h-6 min-w-0 items-center rounded-md border ${seen ? 'border-transparent opacity-55' : 'border-[var(--border-1)] bg-[var(--bg-2)]'}`}>
-                        <Button type="button" variant="ghost" size="xs" labelClassName="contents" data-cue-open={group.newest.id} title={`${spoken}\n${cueWords(group.newest)}`} aria-label={spoken}
-                            aria-expanded={inPlace(group.newest) ? detailId === group.newest.id : undefined}
-                            onClick={() => (inPlace(group.newest) ? setDetailId((d) => (d === group.newest.id ? null : group.newest.id)) : onOpen?.(group.newest, group.ids))} className="flex h-6 min-w-0 items-center gap-1 px-1.5">
-                            <CueIcon cue={group.newest} />
-                            <span data-cue-subject="" className="max-w-[10rem] truncate text-[11px] font-medium text-[var(--fg-1)]">{group.subject}</span>
-                            <span data-cue-event="" className="truncate text-[11px] text-[var(--fg-3)]">{group.event}</span>
-                            {handledLines(group.newest)[0] ? <HandledChip handled={handledLines(group.newest)[0]!} /> : null}
-                            {group.count > 1 ? <span data-cue-count={group.count} className="rounded bg-[var(--bg-3,var(--bg-1))] px-1 font-mono text-[10px] tabular-nums text-[var(--fg-2)]">{group.count}</span> : null}
-                            <span className="font-mono text-[10px] text-[var(--fg-4)]">{age}</span>
-                        </Button>
+                        {(() => {
+                            const here = inPlace(group.newest);
+                            const open = (
+                                <Button type="button" variant="ghost" size="xs" labelClassName="contents" data-cue-open={group.newest.id} title={`${spoken}\n${cueWords(group.newest)}`} aria-label={spoken}
+                                    aria-expanded={here ? detailId === group.newest.id : undefined}
+                                    // In place, the Popover's trigger opens and closes it; a second toggle here would undo the click.
+                                    {...(here ? {} : { onClick: () => onOpen?.(group.newest, group.ids) })} className="flex h-6 min-w-0 items-center gap-1 px-1.5">
+                                    <CueIcon cue={group.newest} />
+                                    <span data-cue-subject="" className="max-w-[10rem] truncate text-[11px] font-medium text-[var(--fg-1)]">{group.subject}</span>
+                                    <span data-cue-event="" className="truncate text-[11px] text-[var(--fg-3)]">{group.event}</span>
+                                    {handledLines(group.newest)[0] ? <HandledChip handled={handledLines(group.newest)[0]!} /> : null}
+                                    {group.count > 1 ? <span data-cue-count={group.count} className="rounded bg-[var(--bg-3,var(--bg-1))] px-1 font-mono text-[10px] tabular-nums text-[var(--fg-2)]">{group.count}</span> : null}
+                                    <span className="font-mono text-[10px] text-[var(--fg-4)]">{age}</span>
+                                </Button>
+                            );
+                            if (!here) return open;
+                            // THE DETAIL IS A POPOVER (Tynn #1118): portaled out of the strip, so the board's width (it scrolls
+                            // sideways at 1050) never cuts it off, and drawn above the toast column. Closing it clears nothing.
+                            return (
+                                <Popover placement="bottom-start" open={detailId === group.newest.id} onOpenChange={(on) => setDetailId(on ? group.newest.id : null)}>
+                                    <Popover.Trigger>{open}</Popover.Trigger>
+                                    <Popover.Content className="border-[var(--border-1)] bg-[var(--surface-raised)] p-0 text-[var(--fg-1)]">
+                                        <CueDetail cue={group.newest} handled={handledOf} onOpenLink={onOpenLink} onClose={() => setDetailId(null)} />
+                                    </Popover.Content>
+                                </Popover>
+                            );
+                        })()}
                         {!seen && onSee ? (
                             <Button type="button" variant="ghost" size="xs" labelClassName="contents" data-cue-see={group.newest.id} title="Clear" aria-label={`Clear: ${named}`}
                                 onClick={() => onSee(group.ids)} className="flex size-5 items-center justify-center p-0 text-[var(--fg-4)] hover:text-[var(--fg-1)]">
@@ -123,7 +139,6 @@ export function SoundActivity({ scope }: { scope: 'dashboard' | { workspaceId: s
                     </span>
                 );
             })}
-            {detail ? <CueDetail cue={detail} handled={handledOf} onOpenLink={onOpenLink} onClose={() => setDetailId(null)} /> : null}
             {unseen > 0 && onSeeAll && scope === 'dashboard' ? (
                 <Button type="button" variant="ghost" size="xs" labelClassName="contents" data-cue-see-all="" title="Clear all" aria-label="Clear all"
                     onClick={onSeeAll} className="ml-auto flex h-6 items-center gap-1 px-2 text-[11px] text-[var(--fg-3)] hover:text-[var(--fg-1)]">
@@ -133,6 +148,12 @@ export function SoundActivity({ scope }: { scope: 'dashboard' | { workspaceId: s
             ) : null}
         </div>
     );
+}
+
+/** The detail's heading: the event, said once, and how many alerts it lists under it; a cue about nothing listed says its words. */
+function detailHeading(cue: SoundCue): string {
+    const n = cue.about?.length ?? 0;
+    return n === 0 ? cueWords(cue) : `${cueVerb(cue.kind)}${n > 1 ? ` · ${n} alerts` : ''}`;
 }
 
 /** A chip opens its detail in place when it has nowhere to go, or is about a security alert (Tynn #1118). */
@@ -152,10 +173,10 @@ function HandledChip({ handled }: { handled: CueHandled }) {
 
 function CueDetail({ cue, handled, onOpenLink, onClose }: { cue: SoundCue; handled: ((deckId: string) => CueHandled | null) | undefined; onOpenLink: ((url: string) => void) | undefined; onClose: () => void }) {
     return (
-        <div data-cue-detail={cue.id} role="group" aria-label={cueWords(cue)} className="relative z-40 basis-full rounded-md border border-[var(--border-1)] bg-[var(--bg-2)] px-3 py-2 text-[12px]">
+        <div data-cue-detail={cue.id} role="group" aria-label={cueWords(cue)} className="w-[26rem] max-w-[calc(100vw-2rem)] px-3 py-2 text-[12px]">
             <div className="flex items-center gap-1.5">
                 <CueIcon cue={cue} size="sm" />
-                <span className="min-w-0 flex-1 truncate font-medium text-[var(--fg-1)]">{cueWords(cue)}</span>
+                <span data-cue-detail-heading="" className="min-w-0 flex-1 break-words font-medium text-[var(--fg-1)]">{detailHeading(cue)}</span>
                 <Button type="button" variant="ghost" size="xs" labelClassName="contents" data-cue-detail-close="" title="Close" aria-label="Close the detail" onClick={onClose}
                     className="flex size-5 items-center justify-center p-0 text-[var(--fg-4)] hover:text-[var(--fg-1)]">
                     <Icon name="chevron-up" size="xs" />

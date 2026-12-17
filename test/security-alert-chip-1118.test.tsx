@@ -269,8 +269,12 @@ describe('clicking a chip opens what it is about; only its × clears it (the own
         const { onSee, onOpenLink } = draw({});
         click(host.querySelector('[data-cue-open="cue-sec"]'));
         expect(onSee).not.toHaveBeenCalled();
-        const detail = host.querySelector('[data-cue-detail="cue-sec"]');
+        const detail = document.querySelector('[data-cue-detail="cue-sec"]');
         expect(detail).not.toBeNull();
+        // A popover, portaled out of the chip strip: the board's width (it scrolls sideways at 1050) never clips it.
+        expect(detail!.closest('[data-sound-activity]')).toBeNull();
+        // Said once: the event, then each alert under it (not "Security alert — Security alert: …").
+        expect(detail!.querySelector('[data-cue-detail-heading]')?.textContent).toBe('Security alert');
         expect(detail!.textContent).toContain(SEC7.title);
         expect(detail!.textContent).toContain('acme/app');
         expect(detail!.textContent).toMatch(/high/i);
@@ -292,7 +296,7 @@ describe('clicking a chip opens what it is about; only its × clears it (the own
         expect(host.querySelector('[data-cue-handled-chip]')?.textContent).toContain('tynn says: test-only false positive (still open on GitHub)');
         expect(host.querySelector('[data-cue-handled-chip]')?.getAttribute('data-cue-closed')).toBe('false');
         click(host.querySelector('[data-cue-open="cue-sec"]'));
-        expect(host.querySelector('[data-cue-detail="cue-sec"] [data-cue-handled]')?.textContent).toContain('(still open on GitHub)');
+        expect(document.querySelector('[data-cue-detail="cue-sec"] [data-cue-handled]')?.textContent).toContain('(still open on GitHub)');
         // Closed on GitHub: said as closed.
         draw({ handledOf: () => ({ line: 'Closed on GitHub (dismissed) · tynn: test-only false positive', closed: true }) });
         expect(host.querySelector('[data-cue-handled-chip]')?.getAttribute('data-cue-closed')).toBe('true');
@@ -304,7 +308,7 @@ describe('clicking a chip opens what it is about; only its × clears it (the own
         click(host.querySelector('[data-cue-open="cue-tool"]'));
         expect(onSee).not.toHaveBeenCalled();
         expect(onOpen).not.toHaveBeenCalled();
-        expect(host.querySelector('[data-cue-detail="cue-tool"]')?.textContent).toContain('node is under its security floor');
+        expect(document.querySelector('[data-cue-detail="cue-tool"]')?.textContent).toContain('node is under its security floor');
     });
 
     it('a chip about an agent still goes to it, and the click alone clears nothing (App\'s onOpen sees nothing)', () => {

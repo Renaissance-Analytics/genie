@@ -12,8 +12,9 @@ import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
  * A TOAST CARD IS READ, NOT CRUSHED (Tynn #1068/#1118; seen on the 1050-wide shots of run 1217-035748-f817de). A toast is
  * 372 px wide: the Deck row's buttons beside its title crushed a security alert's title to a word a line, and covered the
  * "Open … in your browser" title outright. On a toast card the title and why come first, the buttons on a row of their own
- * under them. And the detail a chip opens is drawn ABOVE the toast column (z-30), or an ACTION toast hides what the person
- * just asked to see.
+ * under them. And the detail a chip opens is a popover out of the chip strip: in the strip the Dashboard's width (it scrolls
+ * sideways at 1050) cut its lines off, and the ACTION toasts covered it. Portaled, above the toast column, its width the
+ * window's.
  */
 const NOW = 1_800_000_000_000;
 const ALERT = { key: 'acme/app:code-scanning:7', kind: 'code-scanning' as const, number: 7, ref: 'acme/app#7', title: 'Uncontrolled data used in path expression', repo: 'acme/app', severity: 'high', url: 'https://github.com/acme/app/security/code-scanning/7', at: NOW, handled: null, github: null };
@@ -41,17 +42,20 @@ describe('a toast card', () => {
 });
 
 describe('the detail a chip opens', () => {
-    it('is drawn above the toast column (z-30), so an ACTION toast never hides it', () => {
-        const cues = addCue(NO_CUES, cueOfAction({ agentId: null, kind: 'ghsecurity', alerts: [{ ref: ALERT.ref, title: ALERT.title, repo: ALERT.repo, severity: ALERT.severity, url: ALERT.url, deckId: `genie:security:${ALERT.key}` }] }, [], NOW, 'cue-sec')!);
+    it('is a popover out of the chip strip, sized by the window, and says its event once', () => {
+        const about = (n: number) => ({ ref: `acme/app#${n}`, title: `${ALERT.title} ${n}`, repo: ALERT.repo, severity: ALERT.severity, url: `https://github.com/acme/app/security/code-scanning/${n}`, deckId: `genie:security:acme/app:code-scanning:${n}` });
+        const cues = addCue(NO_CUES, cueOfAction({ agentId: null, kind: 'ghsecurity', alerts: [about(7), about(8), about(9)] }, [], NOW, 'cue-sec')!);
         host = document.createElement('div');
         document.body.appendChild(host);
         root = createRoot(host);
         act(() => root!.render(<SoundCuesContext.Provider value={{ cues, osAgentId: null }}><SoundActivity scope="dashboard" /></SoundCuesContext.Provider>));
         act(() => { (host!.querySelector('[data-cue-open]') as HTMLButtonElement).click(); });
-        const detail = host.querySelector('[data-cue-detail]');
+        const detail = document.querySelector('[data-cue-detail="cue-sec"]');
         expect(detail).not.toBeNull();
-        const classes = (detail!.getAttribute('class') ?? '').split(/\s+/);
-        expect(classes).toContain('relative');
-        expect(classes).toContain('z-40');
+        expect(host.querySelector('[data-cue-detail]')).toBeNull();
+        expect(detail!.closest('[data-sound-activity]')).toBeNull();
+        expect((detail!.getAttribute('class') ?? '').split(/\s+/)).toContain('max-w-[calc(100vw-2rem)]');
+        expect(detail!.querySelector('[data-cue-detail-heading]')?.textContent).toBe('Security alert · 3 alerts');
+        expect(detail!.querySelectorAll('[data-cue-about]')).toHaveLength(3);
     });
 });
