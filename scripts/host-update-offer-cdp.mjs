@@ -20,6 +20,7 @@
  * Out: 1-prompt.png, 2-host-menu.png, 3-updating.png, 4-restarting.png, 5-done.png, 6-guest.png, proof.json.
  * Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -142,8 +143,11 @@ class Cdp {
             this.#socket.send(JSON.stringify({ id, method, params }));
         });
     }
-    async evaluate(expression) {
-        const frame = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
+    /** Fixed code text, or a fixed function whose values come in as arguments (scripts/cdp-call.mjs): never code built from values. */
+    async evaluate(expression, ...args) {
+        const frame = typeof expression === 'function'
+            ? await callFunction((m, p) => this.send(m, p, 30_000), expression, args)
+            : await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
         if (frame.error) throw new Error(`CDP error: ${JSON.stringify(frame.error)}`);
         if (frame.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
         return frame.result?.result?.value;
@@ -207,10 +211,11 @@ async function attach(pick, label, ms = 60_000) {
     }
     throw new Error(`${label} never appeared on the debugger port`);
 }
-async function waitFor(cdp, label, expression, ms = 30_000) {
+/** `probe` is fixed code text, or [function, ...its arguments]. */
+async function waitFor(cdp, label, probe, ms = 30_000) {
     const until = Date.now() + ms;
     while (Date.now() < until) {
-        try { if (await cdp.evaluate(expression)) return true; } catch { /* no document yet */ }
+        try { if (await cdp.evaluate(...[].concat(probe))) return true; } catch { /* no document yet */ }
         await sleep(300);
     }
     proof.notes.push(`timed out waiting for ${label}`);
@@ -225,28 +230,28 @@ async function shot(cdp, name) {
     say(`shot ${name}`);
 }
 /** The remote window's own PIN form (FeatureSurfaces ConnectRemote): the PIN typed, and sent as a person does. */
-const PAIR = (url) => `(() => {
-  const form = [...document.querySelectorAll('form')].find((f) => f.querySelector('input[name="pin"]'));
-  if (!form) return false;
-  const set = (name, value) => {
-    const input = form.querySelector('input[name="' + name + '"]');
-    if (!input) return;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  };
-  // The address as written (a bare host would be dialled as wss://, and these test hosts speak ws://).
-  set('host', ${JSON.stringify(url)});
-  set('pin', ${JSON.stringify(PIN)});
-  form.requestSubmit();
-  return true;
-})()`;
+const PAIR = (url, pin) => {
+    const form = [...document.querySelectorAll('form')].find((f) => f.querySelector('input[name="pin"]'));
+    if (!form) return false;
+    const set = (name, value) => {
+        const input = form.querySelector('input[name="' + name + '"]');
+        if (!input) return;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    // The address as written (a bare host would be dialled as wss://, and these test hosts speak ws://).
+    set('host', url);
+    set('pin', pin);
+    form.requestSubmit();
+    return true;
+};
 /** Pair until `done` holds; the host refuses a dial until it has heard Tynn once (fail closed), so the PIN may be sent twice. */
 async function pairUntil(cdp, url, label, done, ms = 90_000) {
     const until = Date.now() + ms;
     while (Date.now() < until) {
         if (await cdp.evaluate(done).catch(() => false)) return true;
         // One attempt at a time: a second PIN sent while the first still dials closes the first connection.
-        if (await cdp.evaluate(PAIR(url)).catch(() => false)) {
+        if (await cdp.evaluate(PAIR, url, PIN).catch(() => false)) {
             const settled = Date.now() + 10_000;
             while (Date.now() < settled && !(await cdp.evaluate(`Boolean(document.querySelector('[data-remote-badge]'))`).catch(() => false))) await sleep(300);
         }
@@ -255,13 +260,15 @@ async function pairUntil(cdp, url, label, done, ms = 90_000) {
     proof.notes.push(`timed out pairing: ${label}`);
     return false;
 }
-const text = (selector) => `(document.querySelector(${JSON.stringify(selector)})?.textContent ?? '').replace(/\\s+/g, ' ').trim()`;
+const TEXT = (selector) => (document.querySelector(selector)?.textContent ?? '').replace(/\s+/g, ' ').trim();
+const EXISTS = (selector) => Boolean(document.querySelector(selector));
+const OPEN_REMOTE = (url, name) => window.genie.remoteWindows.open(url, name).then(() => true);
 /** A click as a person makes it, What's new out of the way first (scripts/cdp-whats-new.mjs). */
 async function press(cdp, selector) {
     await closeWhatsNew((e) => cdp.evaluate(e), { log: say });
-    return cdp.evaluate(click(selector));
+    return cdp.evaluate(CLICK, selector);
 }
-const click = (selector) => `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true; })()`;
+const CLICK = (selector) => { const el = document.querySelector(selector); if (!el) return false; el.click(); return true; };
 const PROMPT = '[data-host-update-prompt]';
 
 let code = 0;
@@ -271,15 +278,15 @@ try {
     await waitForPageProbe(main);
 
     say(`opening studio (${STUDIO_URL}) the real way`);
-    await main.evaluate(`window.genie.remoteWindows.open(${JSON.stringify(STUDIO_URL)}, 'studio').then(() => true)`);
+    await main.evaluate(OPEN_REMOTE, STUDIO_URL, 'studio');
     const studioPort = STUDIO_URL.split(':')[2].split('/')[0];
     const win = await attach((t) => t.type === 'page' && String(t.url).includes('remote=') && String(t.url).includes(studioPort), 'studio\'s window');
     const connected = await pairUntil(win, STUDIO_URL, 'studio', `Boolean(document.querySelector('[data-remote-badge]'))`);
     check('0-CONTROL-the-window-connected-to-studio', connected, { hellos: studio.heard.hellos });
 
     // (1) The prompt on connection.
-    await waitFor(win, 'the prompt', `Boolean(document.querySelector(${JSON.stringify(PROMPT)}))`, 20_000);
-    const promptText = await win.evaluate(text(PROMPT));
+    await waitFor(win, 'the prompt', [EXISTS, PROMPT], 20_000);
+    const promptText = await win.evaluate(TEXT, PROMPT);
     proof.seen.prompt = promptText;
     check('1-the-owner-is-offered-the-update-naming-both-builds', promptText.includes(`studio runs Genie 2.0.0-beta.61, older than this Genie (${VERSION}).`) && promptText.includes('Update host') && !promptText.includes('0123abcd'), promptText);
     await shot(win, '1-prompt');
@@ -288,7 +295,7 @@ try {
     const behind = await win.evaluate(`document.querySelector('[data-action="host-menu"]')?.getAttribute('data-host-behind') ?? null`);
     await press(win, '[data-action="host-menu"]');
     const menuOpen = await waitFor(win, 'the host menu', `Boolean(document.querySelector('[data-host-menu] [data-action="update-host"]'))`, 10_000);
-    proof.seen.menu = await win.evaluate(text('[data-host-menu]'));
+    proof.seen.menu = await win.evaluate(TEXT, '[data-host-menu]');
     check('2-the-badge-has-the-hosts-menu-with-update-host', behind === 'true' && menuOpen && proof.seen.menu.includes('older than this Genie'), { behind, menu: proof.seen.menu });
     await shot(win, '2-host-menu');
     await press(win, '[data-action="host-menu"]');
@@ -296,8 +303,8 @@ try {
 
     // (3) Update host, from the prompt.
     await press(win, `${PROMPT} [data-action="update-host"]`);
-    const updating = await waitFor(win, 'updating', `Boolean(document.querySelector('${PROMPT} [data-host-update="updating"]'))`, 15_000);
-    proof.seen.updating = await win.evaluate(text(PROMPT));
+    const updating = await waitFor(win, 'updating', [EXISTS, `${PROMPT} [data-host-update="updating"]`], 15_000);
+    proof.seen.updating = await win.evaluate(TEXT, PROMPT);
     check('3-update-host-asks-the-host-and-says-its-words', updating && studio.heard.updates === 1 && proof.seen.updating.includes(`studio is updating to ${VERSION}`), { updates: studio.heard.updates, said: proof.seen.updating });
     await shot(win, '3-updating');
 
@@ -344,12 +351,12 @@ try {
     check('6-host-update-was-asked-exactly-once', studio.heard.updates === 1, { updates: studio.heard.updates, hellos: studio.heard.hellos, calls: studio.heard.calls.filter((m) => m.startsWith('host.')) });
 
     // (7) CONTROL: a guest on an older host is offered nothing, and asks nothing.
-    await main.evaluate(`window.genie.remoteWindows.open(${JSON.stringify(GUEST_URL)}, 'guestbox').then(() => true)`);
+    await main.evaluate(OPEN_REMOTE, GUEST_URL, 'guestbox');
     const guestPort = GUEST_URL.split(':')[2].split('/')[0];
     const gwin = await attach((t) => t.type === 'page' && String(t.url).includes('remote=') && String(t.url).includes(guestPort), 'guestbox\'s window');
     const gConnected = await pairUntil(gwin, GUEST_URL, 'guestbox', `Boolean(document.querySelector('[data-remote-badge]'))`);
     await sleep(2_000);
-    const gSeen = await gwin.evaluate(`JSON.stringify({ prompt: Boolean(document.querySelector(${JSON.stringify(PROMPT)})), menu: Boolean(document.querySelector('[data-action="host-menu"]')), badge: (document.querySelector('[data-remote-badge]')?.textContent ?? '').trim() })`);
+    const gSeen = await gwin.evaluate((prompt) => JSON.stringify({ prompt: Boolean(document.querySelector(prompt)), menu: Boolean(document.querySelector('[data-action="host-menu"]')), badge: (document.querySelector('[data-remote-badge]')?.textContent ?? '').trim() }), PROMPT);
     proof.seen.guest = JSON.parse(gSeen);
     check('7-CONTROL-a-guest-is-offered-nothing-and-asks-nothing', gConnected && !proof.seen.guest.prompt && !proof.seen.guest.menu && guest.heard.updates === 0 && !guest.heard.calls.includes('host.update'), proof.seen.guest);
     await shot(gwin, '6-guest');
