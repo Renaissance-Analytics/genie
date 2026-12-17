@@ -51,7 +51,8 @@ const adding = (names: string[]): HostsAsk => ({ added: names, removed: [], manu
 
 function reachItem(over: Partial<DeckItem> = {}): DeckItem {
     return {
-        id: `${SITE_REACH_DECK_PREFIX}shop.gen`, source: 'genie', agentId: null, agentName: null, workspaceId: null,
+        // ACTION NEEDED (Tynn #1068): it waits on the person, so it is a persistent toast, counted in Needs you.
+        id: `${SITE_REACH_DECK_PREFIX}shop.gen`, source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId: null,
         title: 'Open shop.gen in your browser', blocking: false, priority: 'normal', at: 7,
         answer: { kind: 'inline', options: OPTIONS_WITH_BLOCK as never }, forwardedFrom: null, why: WHY_BOTH, detail: SHOP_BLOCK, ...over,
     };

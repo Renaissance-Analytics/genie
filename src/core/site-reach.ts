@@ -54,6 +54,7 @@ export function reachDeckItems(input: ReachInput): DeckItem[] {
     return [{
         id: `${SITE_REACH_DECK_PREFIX}${names[0]}`,
         source: 'genie',
+        notice: 'action',
         agentId: null,
         agentName: null,
         workspaceId: null,

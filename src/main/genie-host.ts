@@ -2,6 +2,7 @@ import './process-start.js';
 import './close-inherited-fds.js';
 // ^ FIRST but for process-start, which opens nothing: close inherited handles before a contributor opens its own.
 import { BUILT_IN_MCP_SERVERS } from '../core/agent-mcp.js';
+import { SecurityNoticeBook } from '../core/security-notices.js';
 import { featureDownload } from './feature-download.js';
 import { HostFeatures } from './features-host.js';
 import { launcherToolchain } from './launcher-toolchain.js';
@@ -534,6 +535,12 @@ async function main(): Promise<void> {
     // before the start's updates, so a security patch installed there is on the Deck too (no site runs yet: none restarts,
     // no agent is mailed).
     const phpPatchNotices = new PhpPatchNotices(() => Date.now());
+    // A NEW SECURITY ALERT IS A NOTICE TO ACT ON (Tynn #1118): fed by IssueWatch below; an agent's `checkIssues` handled says so.
+    const securityNoticesFile = join(home, 'security-notices.json');
+    const securityNotices = new SecurityNoticeBook({
+        load: () => { try { return JSON.parse(readFileSync(securityNoticesFile, 'utf8')); } catch { return null; } },
+        save: (file) => { try { writeFileSync(securityNoticesFile, JSON.stringify(file)); } catch (error) { say(`security alerts: could not save the notices: ${error instanceof Error ? error.message : String(error)}`); } },
+    });
     {
         const startupHealth = new ProviderHealthBook(async (provider) => {
             if (!isAcpProvider(provider)) throw new Error('Unknown provider account');
@@ -1926,6 +1933,15 @@ async function main(): Promise<void> {
     // A BATCH OF ISSUEWATCH PLAYS ITS SOUNDS IN THE WINDOWS OPEN NOW (Tynn #806; a tool signal since Tynn #934 task #1474): one
     // per kind, agentless, as the mail and the things are said. With no window nothing plays, and nothing is kept for later.
     sayIssueWatchSounds(issueWatch, (signal) => { engine.callback({ name: 'toolSignal', signal }); });
+    // GITHUB SAYS WHEN AN ALERT IS CLOSED (Tynn #1118), never an agent: each alert is re-read from GitHub on the sign-in
+    // when it arrives, when an agent says it handled it, and every ten minutes while it is not closed. Not read = still asks.
+    const readSecurityAlert = (path: string): Promise<unknown> => (githubAccountNow ? githubAccountNow.securityAlert(path) : Promise.reject(new Error('not signed in to GitHub')));
+    let securityRecheck: Promise<void> | null = null;
+    const recheckSecurity = (): void => { securityRecheck ??= securityNotices.recheck(readSecurityAlert).finally(() => { securityRecheck = null; }); };
+    issueWatch.onEvent((event) => { if (event.kind === 'sound' && event.alerts && securityNotices.add(event.alerts)) recheckSecurity(); });
+    const securityTimer = setInterval(recheckSecurity, 10 * 60_000);
+    securityTimer.unref?.();
+    recheckSecurity();
     // EACH ACCOUNT'S LAST READINGS SURVIVE A RESTART (Tynn #485): how an idle account's room is known. Read here, written as they change.
     const headroomBoardFile = join(home, 'headroom-board.json');
     headroomFeed.restore(((): unknown => { try { return JSON.parse(readFileSync(headroomBoardFile, 'utf8')); } catch { return []; } })());
@@ -2231,7 +2247,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...stalledTurns.items()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...stalledTurns.items(), ...securityNotices.items()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
@@ -2240,6 +2256,8 @@ async function main(): Promise<void> {
     phoneRegistry.setDeckSource(featureDeckItems);
     // A PHP security patch Genie installed by itself (Tynn #1066) is on the Deck at once, not at the next estate change.
     phpPatchNotices.onChange(() => phoneRegistry.touch());
+    // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.
+    securityNotices.onChange(() => phoneRegistry.touch());
     // What this host can measure itself: mail agents have not collected, the OS agent working, and GitHub blocking (its own
     // GitHub account, Tynn #959). Flows in flight are the window's to say (Tynn #551 notes it); with no window they read none.
     phoneRegistry.setSignals(() => ({
@@ -2458,7 +2476,7 @@ async function main(): Promise<void> {
         featureChanges.add(listener);
         const offs = [featureTynn.onEvent(listener), featureGithub.onEvent(listener), featureKeyring.onEvent(listener),
             pluginsService.onEvent(listener), catalogService.onEvent(listener), remoteAccessHost.onChange(listener),
-            own.attention.onChange(listener), limitNotices.onChange(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
+            own.attention.onChange(listener), limitNotices.onChange(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), securityNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
         return () => { featureChanges.delete(listener); for (const off of offs) off(); };
     };
     hostFeatures = new HostFeatures({ lifecycleLog, signIn: (provider, context) => signIns.loginFor(provider, context), elevation: hostElevation, slowPart: { ms: 1_000, log: (part, ms) => lifecycleLog(`features slow part=${part} ms=${ms}`) }, settings, knowledge: own.knowledge, inbox: own.inbox, attention: own.attention, flows: hostFlows,
@@ -2494,6 +2512,7 @@ async function main(): Promise<void> {
             attach: attachHost,
             playwrightNotices: { retry: (id) => playwrightInstaller.retry(id), dismiss: (id) => playwrightInstaller.dismiss(id) },
             phpPatchNotices: { dismiss: (id) => phpPatchNotices.dismiss(id) },
+            securityNotices: { dismiss: (id) => securityNotices.dismiss(id) },
             // A stalled turn's Stop / Restart / Dismiss (Tynn #855): on this host's session host; Restart is the one Restart.
             stalledTurns: { act: async (agentId, action) => {
                 if (!stalledTurns.has(agentId)) return false;
@@ -3022,6 +3041,9 @@ async function main(): Promise<void> {
         },
         // `checkIssues` and imDone's count line (Tynn #934 task #1474): this host's own IssueWatch, a window open or not.
         issueWatch: hostIssueWatchTools({ issueWatch, projectFor: workspaceTynnProject, recheckSignIn: () => { void recheckTynn(); } }),
+        // An agent says it handled a security alert (Tynn #1118): its word is shown, GitHub is asked again at once, and
+        // only GitHub closing it stops the asking.
+        securityNotices: { handled: (_workspaceId, ref, mark) => { const known = securityNotices.handled(ref, { ...mark, at: Date.now() }); if (known) recheckSecurity(); return known; } },
         forwardedCalls,
         // THE AGENTS' `playwright` (Tynn #846): what Genie has, and asking it for a version.
         playwright: playwrightToolPort({ toolchainDir: playwrightToolchain, fs: nodePhpVersionsFs(), installer: playwrightInstaller, workspacePath: (id) => hostRegistry.workspace(id)?.path ?? null }),

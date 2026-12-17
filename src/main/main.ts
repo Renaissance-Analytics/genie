@@ -38,7 +38,7 @@ import { windowFrontDoor } from './window-front-door.js';
 import { EMPTY_FRONT_DOOR_WATCH, type FrontDoorWatchView } from '../core/front-door-watch.js';
 import { windowApprovals } from './approvals-gate-protocol.js';
 import { readThingSignal } from '../core/thing-sounds.js';
-import { readIssueWatchSound } from '../core/issue-watch-signal.js';
+import { readIssueWatchSignal } from '../core/issue-watch-signal.js';
 import { installQuit, leaveForInstall, quitAnswer, quitPlan, quitSequence, runQuit, type QuitPorts, quitThroughLauncher } from '../core/quit.js';
 import { windowLaunchFlags } from '../core/launch-flags.js';
 import { hostHashOf } from '../core/update-kind.js';
@@ -1241,7 +1241,8 @@ async function boot(): Promise<void> {
             else if (signal.kind === 'thing') { const thing = readThingSignal((raw as { thing?: unknown }).thing); if (thing) broadcast('genie:action', thing); }
             // A batch of IssueWatch (Tynn #806; a tool signal since Tynn #934 task #1474): genie-host hears Tynn and says each sound;
             // only one of its four sound rows goes on, played by its row like any action.
-            else if (signal.kind === 'issuewatch') { const sound = readIssueWatchSound(raw); if (sound) broadcast('genie:action', { agentId: null, kind: sound }); }
+            // A security sound carries its alerts (Tynn #1118), read strictly: what its chip shows and opens.
+            else if (signal.kind === 'issuewatch') { const read = readIssueWatchSignal(raw); if (read) broadcast('genie:action', { agentId: null, kind: read.sound, ...(read.alerts.length > 0 ? { alerts: read.alerts } : {}) }); }
             // An agent's `sites open` in genie-host's browser (Tynn #1046 D2): the site's workspace pulses for the person (genie#1265).
             else if (signal.kind === 'site-opened' && typeof signal.workspaceId === 'string') showToPerson({ activation: 'background', workspaceId: signal.workspaceId, reason: 'sites open' });
             else if (signal.kind === 'action' && typeof signal.agentId === 'string') broadcast('genie:action', { agentId: signal.agentId, kind: signal.action, ...(signal.tool ? { tool: signal.tool } : {}), ...(signal.reason ? { reason: signal.reason } : {}) });

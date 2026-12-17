@@ -1,6 +1,7 @@
 import type { BoardLiveSignal } from '../core/tynn-board.js';
-import { issueWatchSoundKinds, PANEL_RECENT, type IssueWatchSummary, type IwEntry, type IwEvent, type WatchedReposView } from '../core/issue-watch.js';
+import { issueWatchSecurityAlerts, issueWatchSoundKinds, PANEL_RECENT, type IssueWatchSummary, type IwEntry, type IwEvent, type WatchedReposView } from '../core/issue-watch.js';
 import type { IssueWatchSoundKind } from '../core/issue-watch-signal.js';
+import { securityAlertOf, type SecurityAlert } from '../core/security-notices.js';
 import { IssueWatchDelivery, type IssueWatchDeliveryPorts } from './issue-watch-delivery.js';
 import { IssueWatchClient, type SocketLike } from './issue-watch-client.js';
 import { TynnBoardLive, type TynnLiveFeed } from './tynn-board-live.js';
@@ -55,7 +56,8 @@ export type IssueWatchSound = IssueWatchSoundKind;
 /** What the service says: the state changed (whole), or a sound to play now (never kept for later). */
 export type IssueWatchHostEvent =
     | { readonly kind: 'dump'; readonly dump: IssueWatchDump }
-    | { readonly kind: 'sound'; readonly sound: IssueWatchSound };
+    /** `alerts`: a `ghsecurity` sound's NEW security alerts (Tynn #1118): its notice and what its chip shows. */
+    | { readonly kind: 'sound'; readonly sound: IssueWatchSound; readonly alerts?: readonly SecurityAlert[] };
 
 export interface IssueWatchServicePorts {
     /** The host's Tynn account, once it is open; null = not open yet, or signed out. */
@@ -101,7 +103,9 @@ export class IssueWatchService {
                 this.#delivery.onEvents(projectId, events);
                 this.#changed();
                 // The person's GitHub sound rows (core/alerts.ts): one per kind per batch, for a window open NOW to play.
-                for (const sound of issueWatchSoundKinds(events)) this.#emit({ kind: 'sound', sound });
+                // A security sound carries the alerts it is for (Tynn #1118), so they are a notice to act on, not only a sound.
+                const alerts = issueWatchSecurityAlerts(events).map((item) => securityAlertOf(item, this.#now()));
+                for (const sound of issueWatchSoundKinds(events)) this.#emit(sound === 'ghsecurity' && alerts.length > 0 ? { kind: 'sound', sound, alerts } : { kind: 'sound', sound });
             },
             onEntry: (entry) => {
                 this.#latest.set(entry.projectId, entry);

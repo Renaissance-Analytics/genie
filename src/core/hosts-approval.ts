@@ -23,6 +23,7 @@ export function hostsApprovalDeckItem(input: { added: readonly string[]; removed
     return {
         id: HOSTS_APPROVAL_DECK_ID,
         source: 'genie',
+        notice: 'action',
         agentId: null,
         agentName: null,
         workspaceId: null,

@@ -700,9 +700,6 @@ function useFlightPaths(shown: readonly AgentRow[], colorOf: (row: AgentRow) => 
 }
 
 
-/** The Genie row's key: items that belong to no agent, or whose agent has no row on screen. */
-export const GENIE_ROW = 'genie:';
-
 const HEADER_BUTTON = 'rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]';
 
 export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth }: DashboardProps) {
@@ -720,12 +717,10 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const groups = groupWaiting(items, new Set(shown.map((row) => row.id)));
     // Which rows are open: a click on a badge opens one; the item the reader was sent to is open; under "Needs you" all are.
     const focusItem = waiting?.focusItemId ?? null;
-    const focusKey = focusItem === null ? null : ([...groups.byAgent].find(([, list]) => list.some((i) => i.id === focusItem))?.[0] ?? (groups.genie.some((i) => i.id === focusItem) ? GENIE_ROW : null));
+    const focusKey = focusItem === null ? null : ([...groups.byAgent].find(([, list]) => list.some((i) => i.id === focusItem))?.[0] ?? null);
     const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set(waiting?.initiallyOpen ?? []));
     const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
-    // THE GENIE ROW IS OPEN until the person folds it (Tynn issue #770): what it holds needs the person, and one more click
-    // to see it is a click too many on the page he lives on.
-    const isOpen = (key: string): boolean => !closed.has(key) && (key === GENIE_ROW || opened.has(key) || key === focusKey || (needsYou.on && waiting !== undefined));
+    const isOpen = (key: string): boolean => !closed.has(key) && (opened.has(key) || key === focusKey || (needsYou.on && waiting !== undefined));
     const toggleOpen = (key: string): void => {
         const wasOpen = isOpen(key);
         setOpened((prev) => { const next = new Set(prev); if (wasOpen) next.delete(key); else next.add(key); return next; });
@@ -912,21 +907,10 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full border-[1.5px] border-dashed border-[var(--fg-3)]" />Remote — presence only</span>
             </div> : null}
             {/*
-             * THE GENIE ROW, AT THE TOP (Tynn issue #770; the owner, 2026-11-29: "WHY ARE THESE STUPID NOTIFICATIONS STILL AT THE
-             * BOTTOM OF THE DASHBOARD"): what belongs to no agent (a flow signal, a workstation item, Genie's own asks), and what
-             * waits on an agent with no row on screen. Above the agent table, open, where the person looks first.
+             * NO GENIE ROW (Tynn #1068; it was at the top since Tynn issue #770, and before that at the bottom): what belongs to no
+             * agent, or to an agent with no row here, is a toast in the bottom-left column on every page (core/genie-notices.ts) -
+             * ACTION NEEDED until he acts, INFO until it times out - never an item folded into a row he has to find.
              */}
-            {rowProps && groups.genie.length > 0 ? (
-                <div data-waiting-genie="" className="shrink-0 border-b border-[var(--border-1)]">
-                    <div className="flex h-8 items-center gap-3 border-b border-[var(--border-1)] pl-7 pr-5 text-[13px]">
-                        <Icon name="sparkles" size="sm" className="shrink-0 text-[var(--fg-3)]" />
-                        <span className="font-medium">Genie</span>
-                        <span className="text-xs text-[var(--fg-3)]">items that belong to no agent</span>
-                        <WaitingBadges owner={GENIE_ROW} badges={waitingBadges(groups.genie)} open={isOpen(GENIE_ROW)} onToggle={() => toggleOpen(GENIE_ROW)} />
-                    </div>
-                    {isOpen(GENIE_ROW) ? <WaitingItems owner={GENIE_ROW} items={groups.genie} row={rowProps} /> : null}
-                </div>
-            ) : null}
             <div ref={setTableEl} data-dashboard-table="" className="grid gap-x-4" style={{ gridTemplateColumns: dashboardGridTemplate(columns) }}>
             <div data-dashboard-columns="" className={`${SUBGRID} ${ROW_EDGE} h-7 items-center border-b border-[var(--border-1)] border-l-transparent text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]`}>
                 {columns.map((column) => column === 'windows'
@@ -943,7 +927,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             </div>
             </div>
             {workspaces.length === 0 ? <p data-dashboard-no-active-workspaces="" role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">No active workspaces. Redock a hibernated workspace from the sidebar to see it here.</p>
-                : waiting && needsYou.on && shown.length === 0 && groups.genie.length === 0 ? <p data-needs-you="empty" role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">Nothing needs you.</p>
+                : waiting && needsYou.on && shown.length === 0 ? <p data-needs-you="empty" role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">Nothing needs you.</p>
                 : shown.length === 0 && !(waiting && needsYou.on) ? <p role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">No agents shown. Use Sleeping or Stopped to include those agents.</p> : null}
             {workspaces.filter((workspace) => !rows.some((row) => row.workspaceId === workspace.id)).map((workspace) => <div key={workspace.id} data-empty-workspace={workspace.id} data-workspace={workspace.id} {...(pulsing?.has(workspace.id) ? { 'data-workspace-pulse': 'true' } : {})} className={`@container flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[var(--border-1)] px-7 py-3 text-xs text-[var(--fg-3)]${pulsing?.has(workspace.id) ? ` ${WORKSPACE_PULSE}` : ''}`}>
                 {workspace.color ? <WorkspaceSwatch color={workspace.color} /> : null}

@@ -43,6 +43,8 @@ export interface DeckAnswerPorts {
     readonly playwrightNotices?: { retry(id: string): Promise<boolean>; dismiss(id: string): boolean };
     /** A PHP security patch Genie installed by itself, or could not (Tynn #1066): Dismiss puts it away. */
     readonly phpPatchNotices?: { dismiss(id: string): boolean };
+    /** A security alert Genie raised (Tynn #1118): Dismiss puts it away. Its Open uses `openExternal`. */
+    readonly securityNotices?: { dismiss(id: string): boolean };
     /** What this host could not restore (Tynn #419; attach-host.ts): the item's action or Dismiss; a refusal is thrown in words. */
     readonly attach?: { answer(id: string, optionId: string): Promise<void> };
     /** A turn Genie ended as stalled (Tynn #855): Stop or Restart the agent, or Dismiss; `false` when there is no such item. */
@@ -177,6 +179,14 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             // A Playwright install Genie could not finish (Tynn #846). Retry runs it again: when it fails again the item stays, with why.
             if (!ports.playwrightNotices) throw new Error('Genie’s Playwright installer is not running here; nothing was done');
             if (command.retry ? !(await ports.playwrightNotices.retry(command.id)) : !ports.playwrightNotices.dismiss(command.id)) throw new Error(`no Playwright install item ${command.id}`);
+            break;
+        case 'open-security-alert':
+            // Its GitHub page, in the person's browser, from the window they clicked in; the alert stays until dealt with.
+            if (!ports.openExternal) throw new Error(NEEDS_WINDOW('opening the alert on GitHub'));
+            await ports.openExternal(command.url);
+            break;
+        case 'dismiss-security-alert':
+            if (!ports.securityNotices?.dismiss(command.id)) throw new Error(`no security alert ${command.id}`);
             break;
         case 'dismiss-php-patch':
             if (!ports.phpPatchNotices?.dismiss(command.id)) throw new Error(`no PHP update item ${command.id}`);

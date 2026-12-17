@@ -65,6 +65,7 @@ import type { ToolStatus } from '../core/toolchain.js';
 import { setCustomSoundLoader } from './alert-sound.js';
 import { soundAndCue } from './sound-and-cue.js';
 import { addCue, cueOfAction, cueOfAlert, NO_CUES, seeAgent, seeAll, seeCues, seeRoute, type NewCue, type SoundCue, type SoundCues } from '../core/sound-cues.js';
+import { isAlertUrl } from '../core/security-notices.js';
 import { SoundCuesContext, type SoundCuesView } from './sound-cues-context.js';
 import { alertVolume } from '../core/sound-volume.js';
 import { clientSoundValues } from './client-sound-settings.js';
@@ -744,7 +745,7 @@ const nextCueId = (): string => `cue_${Date.now().toString(36)}_${(cueCounter +=
  * the master switch are on) and raises a toast naming the WORKSPACE and the AGENT. The first
  * snapshot after boot alerts nobody.
  */
-function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<string, boolean | string>> | null, show: (toast: { title: string; body: string; color?: string }) => void, cue: (cue: NewCue) => void): void {
+function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<string, boolean | string>> | null, show: (toast: { title: string; body: string; color?: string; osOnly?: boolean }) => void, cue: (cue: NewCue) => void): void {
     const prev = useRef<AlertSnapshot | null>(null);
     // The last handoff time seen per agent (Tynn #658): a finish alerts once, however its row comes and goes.
     const handoffsSeen = useRef<ReadonlyMap<string, number | null>>(new Map());
@@ -755,7 +756,8 @@ function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<string, bo
         soundAndCue({ sound: alertSound(alert.kind, settings ?? {}), volume: alertVolume(alert.kind, clientSoundValues()), cue: cueOfAlert(alert, Date.now(), nextCueId()), settings: settings ?? {}, add: cue });
         // The agent's workspace colour beside its address (genie#1300).
         const color = snapshot.workspaces?.find((w) => w.id === alert.workspace)?.color;
-        show({ ...toastFor(alert, slugsFor(snapshot.workspaces ?? [])), ...(color ? { color } : {}) });
+        // A notice of Genie's own that needs the person is its own toast already (Tynn #1068): in front, only its sound.
+        show({ ...toastFor(alert, slugsFor(snapshot.workspaces ?? [])), ...(color ? { color } : {}), ...(alert.kind === 'genieneeds' ? { osOnly: true } : {}) });
     };
     useEffect(() => {
         const next: AlertSnapshot = { deckItems: snapshot.deckItems, agents: snapshot.agents.map((a) => ({ id: a.id, name: a.name, workspaceId: a.workspaceId, state: a.state, reason: a.reason, handoff: a.handoff ?? null })) };
@@ -1281,11 +1283,15 @@ function DesktopApp({ bridge }: AppProps) {
     // An alert's toast (genie#1211): Genie in front → its own, bottom-left, clear of the chat; behind → the OS notification.
     const [alertToasts, setAlertToasts] = useState<readonly AlertToast[]>([]);
     const dismissAlert = useCallback((id: string) => setAlertToasts((prev) => prev.filter((t) => t.id !== id)), []);
-    const showAlert = useCallback((toast: { title: string; body: string; color?: string; action?: AlertToast['action'] }) => {
-        if (alertDelivery(typeof document !== 'undefined' && document.hasFocus()) === 'in-app') {
+    const showAlert = useCallback((toast: { title: string; body: string; color?: string; action?: AlertToast['action']; osOnly?: boolean }) => {
+        // `osOnly` (Tynn #1068): what the alert is about already has its own toast here (a notice), so only the OS notification.
+        const { osOnly, ...shown } = toast;
+        const delivery = alertDelivery(typeof document !== 'undefined' && document.hasFocus(), { osOnly: osOnly === true });
+        if (delivery === 'none') return;
+        if (delivery === 'in-app') {
             const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            setAlertToasts((prev) => [...prev.slice(-7), { id, ...toast }]);
-            setTimeout(() => dismissAlert(id), toast.action ? ALERT_ACTION_TOAST_MS : ALERT_TOAST_MS);
+            setAlertToasts((prev) => [...prev.slice(-7), { id, ...shown }]);
+            setTimeout(() => dismissAlert(id), shown.action ? ALERT_ACTION_TOAST_MS : ALERT_TOAST_MS);
         } else if (typeof Notification !== 'undefined' && Notification.permission !== 'denied') {
             try { new Notification(toast.title, { body: toast.body }); } catch { /* no notification surface here */ }
         }
@@ -1295,6 +1301,8 @@ function DesktopApp({ bridge }: AppProps) {
      * drawn on the sidebar's rows, the Dashboard's activity and each workspace dashboard's.
      */
     const [soundCues, setSoundCues] = useState<SoundCues>(NO_CUES);
+    /** Who handled a security alert, by its notice's id, as this window saw it (Tynn #1118): kept after the notice is put away. */
+    const handledSeen = useRef(new Map<string, { line: string; closed: boolean }>());
     const keepCue = useCallback((cue: NewCue) => setSoundCues((s) => addCue(s, cue)), []);
     // Going to it sees it: a workspace's page what happened there, an agent's page that agent's (the pulse's rule).
     useEffect(() => { setSoundCues((s) => seeRoute(s, route)); }, [route]);
@@ -1355,7 +1363,8 @@ function DesktopApp({ bridge }: AppProps) {
             // A RATE-LIMIT ALERT the person set (Tynn #748): its own sound, held by Do not disturb, and a notice naming the account.
             if (action.kind === 'limit-alert' && action.title && action.body) {
                 soundAndCue({ sound: limitAlertSound(action.sound ?? 'synth', soundSettings.current ?? {}), volume: alertVolume(null, clientSoundValues()), cue: cueOfAction(action, cueAgents.current, Date.now(), nextCueId()), settings: soundSettings.current ?? {}, add: keepCue });
-                showAlert({ title: action.title, body: action.body });
+                // Its notice is a toast of its own (Tynn #1068): with Genie in front, no second, passing one.
+                showAlert({ title: action.title, body: action.body, osOnly: true });
                 return;
             }
             // HOW A CLAUDE SIGN-IN OR SIGN-OUT CAME OUT (Tynn #1011).
@@ -2343,6 +2352,7 @@ function DesktopApp({ bridge }: AppProps) {
      * would: an agent's opens its chat beside the page (the Dashboard row's click), a workspace's opens the workspace; either
      * sees it. One of the whole machine has nowhere to go, and is seen where it is.
      */
+    for (const i of snapshot.deckItems ?? []) if (i.handled) handledSeen.current.set(i.id, { line: i.handled, closed: i.closedOnGitHub === true });
     const soundCuesView: SoundCuesView = {
         cues: soundCues,
         osAgentId: snapshot.osAgent?.id ?? null,
@@ -2351,11 +2361,17 @@ function DesktopApp({ bridge }: AppProps) {
             agents: Object.fromEntries((snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents).map((a) => [a.id, a.name])),
             workspaces: Object.fromEntries((snapshot.workspaces ?? []).map((w) => [w.id, w.name ?? w.path.split(/[\\/]/).filter(Boolean).pop() ?? w.id])),
         },
-        onOpen: (cue: SoundCue, ids: readonly string[]) => {
-            setSoundCues((s) => seeCues(cue.agentId ? seeAgent(s, cue.agentId) : s, ids));
+        // Opening a chip goes to what it is about and clears NOTHING (Tynn #1118, the owner: a click that cleared the red shield
+        // and showed nothing). Only its × clears it; arriving at a workspace still sees what happened there (seeRoute).
+        onOpen: (cue: SoundCue, _ids: readonly string[]) => {
             if (cue.agentId) setChatPick(cue.agentId);
             else if (cue.workspaceId && snapshot.workspaces?.some((w) => w.id === cue.workspaceId)) navigate(`genie://workspace/${cue.workspaceId}`);
         },
+        // A security alert's GitHub page, in the person's browser (the window opens https links outside, as a terminal's do).
+        onOpenLink: (url: string) => { if (isAlertUrl(url) && typeof window !== 'undefined') window.open(url, '_blank', 'noopener'); },
+        // Who handled it, as its notice says (core/security-notices.ts): an agent's `checkIssues` handled. Remembered by the
+        // window once seen, so the chip still says it after the INFO notice timed out and was put away (Tynn #1068).
+        handledOf: (deckId: string) => { const item = (snapshot.deckItems ?? []).find((i) => i.id === deckId); return item?.handled ? { line: item.handled, closed: item.closedOnGitHub === true } : handledSeen.current.get(deckId) ?? null; },
         onSee: (ids: readonly string[]) => setSoundCues((s) => seeCues(s, ids)),
         onSeeAll: () => setSoundCues((s) => seeAll(s)),
     };
