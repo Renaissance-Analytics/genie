@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { budgetVerdict, capVerdict, createGapGauge, floodEnded, heldVerdict, firstSampleWith, indexProfile, pagingVerdict, pageVerdict, pushVerdict, sliceVerdict, summarize, throughputVerdict, traceSummary, windowProfile, worstGaps, type CpuProfile } from '../scripts/perf-lag/ui-lag-analyze.mjs';
+import { budgetVerdict, capVerdict, hostBudgetVerdict, hostGapCause, createGapGauge, floodEnded, heldVerdict, firstSampleWith, indexProfile, pagingVerdict, pageVerdict, pushVerdict, sliceVerdict, summarize, throughputVerdict, traceSummary, windowProfile, worstGaps, type CpuProfile } from '../scripts/perf-lag/ui-lag-analyze.mjs';
 
 /*
  * THE UI-LAG ROW'S GAUGES READ WHAT THEY CLAIM (Tynn #274 / #429). The row in scripts/ui-lag-cdp.mjs decides on these
@@ -56,6 +56,89 @@ describe('the worst gaps and the budget', () => {
         expect(budgetVerdict(gaps, 50)).toEqual({ ok: false, budgetMs: 50, over: 1, worstMs: 80 });
         expect(budgetVerdict([gaps[0]!], 50)).toEqual({ ok: true, budgetMs: 50, over: 0, worstMs: 50 });
         expect(budgetVerdict([], 50).ok).toBe(true);
+    });
+});
+
+describe('whose lateness a genie-host gap is: Genie\'s, or the machine\'s (beta.68 gate 1218-033444-49154e)', () => {
+    /*
+     * The gate's red: genie-host's gauge read two gaps over 100 ms during the build, and its own profile over each said
+     * it was NOT running: {js 36.9, idle 164.1} over 8 samples where 1 ms sampling takes ~200, and {idle 145.2} over 7.
+     * A thread that is idle in its event loop with a timer due is a thread the machine did not run. A gap counts against
+     * Genie's budget when the host's profile shows it busy (JS, native or GC) for most of it; one where it was idle, or
+     * where the sampler itself took no sample, is a MACHINE STALL, said apart and never dropped; too many is INFRA.
+     */
+    const nodes: CpuProfile['nodes'] = [
+        { id: 1, callFrame: { functionName: '(root)', url: '', lineNumber: -1 }, children: [2, 3, 4, 5, 6] },
+        { id: 2, callFrame: { functionName: '(idle)', url: '', lineNumber: -1 } },
+        { id: 3, callFrame: { functionName: 'uiLagControlBusyHost', url: '', lineNumber: 0 } },
+        { id: 4, callFrame: { functionName: 'beat', url: '', lineNumber: 0 } },
+        { id: 5, callFrame: { functionName: 'state', url: 'file:///app/dist/main/host.js', lineNumber: 41 } },
+        { id: 6, callFrame: { functionName: '(garbage collector)', url: '', lineNumber: -1 } },
+    ];
+    const IDLE = 2, CONTROL = 3, BEAT = 4, OWN = 5, GC = 6;
+    const at: Array<[number, number]> = [];
+    const dense = (from: number, to: number, id: number) => { for (let t = from; t < to; t += 1) at.push([t, id]); };
+    dense(0, 100, IDLE);
+    dense(100, 220, CONTROL); // the row's deliberate 120 ms block
+    dense(220, 300, IDLE);
+    at.push([300, BEAT]); // the gate's first gap: one beat sample, then the sampler itself barely ran
+    for (let t = 337; t <= 462; t += 25) at.push([t, IDLE]);
+    dense(487, 601, IDLE);
+    at.push([750, IDLE]); // a whole stall with no sample at all: the process was not run
+    dense(751, 800, IDLE);
+    dense(800, 930, OWN); // Genie's own code held the host
+    dense(930, 960, GC);
+    dense(960, 1000, IDLE);
+    const profile: CpuProfile = { nodes, startTime: 0, endTime: 1_000_000, samples: at.map(([, id]) => id), timeDeltas: at.map(([t], i) => (t - (i ? at[i - 1]![0] : 0)) * 1000) };
+    const index = indexProfile(profile);
+    const control = { startedMs: 100, endedMs: 230, ms: 120 };
+    const stallSparse = { startedMs: 300, endedMs: 466, ms: 156 };
+    const stallFrozen = { startedMs: 605, endedMs: 745, ms: 130 };
+    const genie = { startedMs: 800, endedMs: 970, ms: 160 };
+    const outside = { startedMs: 2000, endedMs: 2150, ms: 140 };
+    const cause = (g: { startedMs: number; endedMs: number }) => hostGapCause(index, g.startedMs, g.endedMs);
+
+    it('counts the deliberate busy block and Genie\'s own code (GC included) as Genie\'s', () => {
+        expect(cause(control).cause).toBe('genie');
+        expect(cause(genie).cause).toBe('genie');
+        expect(cause(genie).busyMs).toBeGreaterThanOrEqual(155);
+    });
+
+    it('reads a gap the host spent idle, or with its sampler starved, as the machine\'s, with its numbers', () => {
+        const sparse = cause(stallSparse);
+        expect(sparse).toMatchObject({ cause: 'machine', samples: 7, busyMs: 37, idleMs: 150 });
+        expect(sparse.why).toMatch(/idle/);
+        const frozen = cause(stallFrozen);
+        expect(frozen).toMatchObject({ cause: 'machine', samples: 0 });
+        expect(frozen.why).toMatch(/no sample/);
+    });
+
+    it('counts a gap no profile covers as Genie\'s: no evidence is never an excuse', () => {
+        expect(cause(outside)).toMatchObject({ cause: 'genie', why: 'no profile covers it' });
+    });
+
+    it('fails the budget on Genie\'s gap, not on the machine\'s, and lists every machine stall over it', () => {
+        const all = [stallSparse, stallFrozen].map((g) => ({ ...g, cause: cause(g) }));
+        const v = hostBudgetVerdict(all, 100);
+        expect(v).toMatchObject({ ok: true, infra: false, over: 0, worstMs: 0, budgetMs: 100 });
+        expect(v.stalls.map((s) => s.ms)).toEqual([156, 130]);
+        expect(v.stallMs).toBe(286);
+        const red = hostBudgetVerdict([...all, { ...genie, cause: cause(genie) }], 100);
+        expect(red).toMatchObject({ ok: false, infra: false, over: 1, worstMs: 160 });
+        expect(red.stalls).toHaveLength(2);
+    });
+
+    it('still fails the budget on the row\'s 120 ms positive control', () => {
+        expect(hostBudgetVerdict([{ ...control, cause: cause(control) }], 100)).toMatchObject({ ok: false, over: 1, worstMs: 120, stalls: [] });
+    });
+
+    it('says INFRA, not a pass, when the machine stalled too often or too long to measure Genie', () => {
+        const stall = (i: number, ms: number) => ({ startedMs: i * 1000, endedMs: i * 1000 + ms + 10, ms, cause: { cause: 'machine' as const, busyMs: 0, idleMs: ms, samples: 0, why: 'stub' } });
+        expect(hostBudgetVerdict([1, 2, 3, 4, 5].map((i) => stall(i, 150)), 100, { maxStalls: 5, maxStallMs: 1000 })).toMatchObject({ ok: true, infra: false });
+        expect(hostBudgetVerdict([1, 2, 3, 4, 5, 6].map((i) => stall(i, 150)), 100, { maxStalls: 5, maxStallMs: 1000 })).toMatchObject({ ok: false, infra: true });
+        expect(hostBudgetVerdict([stall(1, 1200)], 100, { maxStalls: 5, maxStallMs: 1000 })).toMatchObject({ ok: false, infra: true });
+        // a stall under the budget is not one
+        expect(hostBudgetVerdict([1, 2, 3, 4, 5, 6, 7].map((i) => stall(i, 90)), 100, { maxStalls: 5, maxStallMs: 1000 })).toMatchObject({ ok: true, infra: false, stalls: [] });
     });
 });
 

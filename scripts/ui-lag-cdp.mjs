@@ -32,7 +32,7 @@ import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { initFixtureRepo } from './fixture-git-repo.mjs';
 import { builtFramePath } from './built-frame-path.mjs';
 import { installUiLagHostLaunch } from './perf-lag/ui-lag-host-launch.mjs';
-import { budgetVerdict, capVerdict, createGapGauge, floodEnded, heldVerdict, firstSampleWith, indexProfile, pagingVerdict, pushVerdict, sliceVerdict, summarize, throughputVerdict, traceSummary, windowProfile, worstGaps } from './perf-lag/ui-lag-analyze.mjs';
+import { budgetVerdict, capVerdict, createGapGauge, floodEnded, heldVerdict, firstSampleWith, hostBudgetVerdict, hostGapCause, indexProfile, pagingVerdict, pushVerdict, sliceVerdict, summarize, throughputVerdict, traceSummary, windowProfile, worstGaps } from './perf-lag/ui-lag-analyze.mjs';
 
 const WIN = process.platform === 'win32', OUT = resolve('smoke-out'), PORT = 9362, INSPECT = 9363, HOST_INSPECT = 9364, started = Date.now(), sessions = [];
 // Ten pairs (the coordinator's (b), Tynn #536): a stable median of paired differences on the Linux runner.
@@ -534,6 +534,8 @@ try {
         const pageOffset = pageIdx ? (firstSampleWith(pageIdx, 'uiLagControlBusyPage') ?? NaN) - ctl.pageCtl.start : null;
         const hostOffset = hostIdx ? (firstSampleWith(hostIdx, 'uiLagControlBusyHost') ?? NaN) - ctl.hostCtl.start : null;
         pass.alignment = { mainOffsetMs: mainOffset, pageOffsetMs: pageOffset, hostOffsetMs: hostOffset };
+        // What genie-host's own profile shows over one of its gaps (gauge clock): Genie's work, or a machine stall.
+        pass.hostCause = (g) => (hostIdx && Number.isFinite(hostOffset) ? hostGapCause(hostIdx, g.startedMs + hostOffset, g.endedMs + hostOffset) : hostGapCause(null, 0, 0));
         pass.rows = pass.phases.map((ph) => {
             const inMain = (x) => x >= ph.mainMs && x <= ph.end.mainMs, inPage = (x) => x >= ph.pageMs && x <= ph.end.pageMs;
             const mainGaps = worstGaps(pass.mainState.gauge.gaps, ph.mainMs, ph.end.mainMs, 8);
@@ -601,6 +603,10 @@ try {
         demand(ctl.main.worstMs >= CONTROL_MS * 0.8, `${pass.label}: window main's gauge saw the deliberate ${CONTROL_MS} ms block (${ctl.main.worstMs} ms)`);
         demand(ctl.host.spawns.count >= 1, `${pass.label}: the spawn gauge counted the process genie-host was made to create on its own thread (${JSON.stringify(ctl.host.spawns)})`);
         demand(ctl.host.worstMs >= CONTROL_MS * 0.8, `${pass.label}: genie-host's gauge saw the deliberate ${CONTROL_MS} ms block (${ctl.host.worstMs} ms)`);
+        // The budget judges a host gap by what the host's profile shows in it: the deliberate block is the host busy, so it
+        // must read as Genie's and fail the budget, never as a machine stall (the classification's positive control).
+        const ctlHost = hostBudgetVerdict(ctl.host.gaps.map((g) => ({ ...g, cause: pass.hostCause(g) })), CONTROL_MS * 0.8);
+        demand(!ctlHost.ok && ctlHost.over >= 1 && ctlHost.stalls.length === 0, `${pass.label}: the host budget, judged by cause, fails on the deliberate ${CONTROL_MS} ms block (${JSON.stringify(ctlHost)})`);
         demand(ctl.page.worstMs >= CONTROL_MS * 0.8, `${pass.label}: the page's gauge saw the deliberate ${CONTROL_MS} ms block (${ctl.page.worstMs} ms)`);
         if (pageGauge.longtasks) demand(ctl.page.longtasks.worst[0]?.ms >= CONTROL_MS * 0.8, `${pass.label}: the long-task observer saw the deliberate block`);
         for (const row of pass.rows.slice(1)) {
@@ -652,7 +658,11 @@ try {
     const spawnsOk = hostSpawns.every((h) => h.count === 0);
     // THE HOST BUDGET (Tynn #524): genie-host late by no more than 100 ms during the build. It runs the agents, the
     // terminals and the watcher: a stall there is every window's, even when window main is idle.
-    const hostBudget = budgetVerdict(passes[0].hostState.gauge.gaps.filter((g) => build.some((ph) => g.endedMs >= ph.hostMs && g.startedMs <= ph.end.hostMs)), HOST_BUDGET_MS + over.hostMs);
+    // BY CAUSE (the beta.68 gate 1218-033444-49154e): a gap over the budget counts when genie-host's own profile shows it
+    // busy in it; one it spent idle in its event loop with a timer due, or with its own sampler not run, is the machine
+    // not scheduling the process. Each such MACHINE STALL is printed with its numbers; too many of them is INFRA, not a pass.
+    const hostOverBudget = HOST_BUDGET_MS + over.hostMs;
+    const hostBudget = hostBudgetVerdict(passes[0].hostState.gauge.gaps.filter((g) => build.some((ph) => g.endedMs >= ph.hostMs && g.startedMs <= ph.end.hostMs)).map((g) => (g.ms > hostOverBudget ? { ...g, cause: passes[0].hostCause(g) } : g)), hostOverBudget);
     // THE PAGE WHILE A TERMINAL STREAMS (Tynn #525): the mouse's delay to a frame against this run's idle, and no long frame gap.
     // THE PAGE BUDGET (Tynn #525, from a distribution since #536): the terminal on screen against off, the same build.
     const termSlices = passes[0].rows.find((r) => r.phase === 'build-terminal')?.slices ?? [];
@@ -672,7 +682,11 @@ try {
     const heldBudget = result.takeoverHeld ?? { ok: false, reasons: ['the Take Over window was not measured'] };
     result.budget = { ok: mainBudget.ok && paging.ok && pushes.ok && spawnsOk && hostBudget.ok && pageBudget.ok && throughput.ok && capBudget.ok && takeoverBudget.ok && heldBudget.ok, main: mainBudget, paging, pushes, hostSpawns, host: hostBudget, page: pageBudget, throughput, cap: capBudget, takeover: takeoverBudget, held: heldBudget };
     code = BUDGET && !result.budget.ok ? 1 : 0;
-    if (code) failure = `BUDGET: ${[...(mainBudget.ok ? [] : [`window main was late ${mainBudget.worstMs} ms during the build (${mainBudget.over} gaps over ${mainBudget.budgetMs} ms)`]), ...(hostBudget.ok ? [] : [`genie-host was late ${hostBudget.worstMs} ms during the build (${hostBudget.over} gaps over ${hostBudget.budgetMs} ms)`]), ...pageBudget.reasons, ...throughput.reasons, ...capBudget.reasons, ...takeoverBudget.reasons.map((r) => `Take Over window: ${r}`), ...heldBudget.reasons.map((r) => `Take Over window: ${r}`), ...paging.reasons, ...pushes.reasons, ...hostSpawns.filter((h) => h.count > 0).map((h) => `${h.pass}: genie-host created ${h.count} processes on its own thread (${JSON.stringify(h.by)})`)].join('; ')}`;
+    const hostInfra = hostBudget.infra ? `INFRA: the machine stalled genie-host ${hostBudget.stalls.length} times (${hostBudget.stallMs} ms in all) during the build, past ${hostBudget.maxStalls} stalls or ${hostBudget.maxStallMs} ms: Genie could not be measured on this machine` : null;
+    // INFRA alone, when the machine's stalls are the only thing over: Genie was not measured, and nothing else failed.
+    const othersOk = mainBudget.ok && paging.ok && pushes.ok && spawnsOk && pageBudget.ok && throughput.ok && capBudget.ok && takeoverBudget.ok && heldBudget.ok;
+    if (code && hostInfra && hostBudget.over === 0 && othersOk) failure = hostInfra;
+    else if (code) failure = `BUDGET: ${[...(mainBudget.ok ? [] : [`window main was late ${mainBudget.worstMs} ms during the build (${mainBudget.over} gaps over ${mainBudget.budgetMs} ms)`]), ...(hostBudget.over === 0 ? [] : [`genie-host was late ${hostBudget.worstMs} ms during the build (${hostBudget.over} gaps over ${hostBudget.budgetMs} ms)`]), ...(hostInfra ? [hostInfra] : []), ...pageBudget.reasons, ...throughput.reasons, ...capBudget.reasons, ...takeoverBudget.reasons.map((r) => `Take Over window: ${r}`), ...heldBudget.reasons.map((r) => `Take Over window: ${r}`), ...paging.reasons, ...pushes.reasons, ...hostSpawns.filter((h) => h.count > 0).map((h) => `${h.pass}: genie-host created ${h.count} processes on its own thread (${JSON.stringify(h.by)})`)].join('; ')}`;
 } catch (e) { failure = e.stack ?? String(e); console.error(failure); code = 1; }
 finally {
     try { await hostCdp?.evaluate('globalThis.__uiLagHost?.stop(); true'); } catch {}
@@ -705,6 +719,8 @@ finally {
         for (const l of r.pageLongtaskStacks ?? []) console.log(`UI_LAG_STACK page ${r.phase} longtask=${l.longtaskMs}ms ${JSON.stringify(l)}`.slice(0, 4000));
     }
     try { const tail = logTail(join(root, '.genie', 'runtime', 'lifecycle.log')); writeFileSync(join(OUT, 'ui-lag-lifecycle-tail.log'), tail); console.log(`UI_LAG_LIFECYCLE_STALLS ${JSON.stringify(tail.split(/\r?\n/).filter((l) => /stall|slow|waiting|unresponsive/.test(l)).slice(-30))}`); } catch {}
+    // Every gap over the host budget that was the machine's, not Genie's: said, with what the host's profile showed.
+    for (const st of out.budget?.host?.stalls ?? []) console.log(`UI_LAG MACHINE STALL genie-host late ${st.ms} ms during the build, not counted against Genie: ${st.why} (busy ${st.busyMs} ms, idle ${st.idleMs} ms, ${st.samples} samples${st.top ? `, top ${st.top}` : ''})`.slice(0, 1200));
     console.log(`UI_LAG_RESULT ${JSON.stringify({ code, failure, budget: out.budget, controls: out.controls })}`);
     process.exitCode = code;
 }

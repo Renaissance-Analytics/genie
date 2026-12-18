@@ -28,6 +28,11 @@ export function worstGaps(gaps: Gap[], fromMs: number, toMs: number, n?: number)
 export function indexProfile(profile: CpuProfile, resolve?: (frame: CallFrame) => string | null): ProfileIndex;
 export function firstSampleWith(index: ProfileIndex, fn: string): number | null;
 export function windowProfile(index: ProfileIndex, fromMs: number, toMs: number, options?: { top?: number; depth?: number; isOwn?: (frame: string) => boolean }): WindowProfile;
+export interface HostGapCause { cause: 'genie' | 'machine'; busyMs: number | null; idleMs: number | null; samples: number; why: string; top?: string | null }
+export function hostGapCause(index: ProfileIndex | null, fromMs: number, toMs: number, options?: { busyShare?: number }): HostGapCause;
+export function hostBudgetVerdict(gaps: Array<Gap & { cause?: HostGapCause }>, budgetMs: number, options?: { maxStalls?: number; maxStallMs?: number }): {
+    ok: boolean; infra: boolean; budgetMs: number; over: number; worstMs: number; stalls: Array<HostGapCause & { ms: number; startedMs: number }>; stallMs: number; maxStalls: number; maxStallMs: number;
+};
 export function budgetVerdict(gaps: Gap[], budgetMs: number): { ok: boolean; budgetMs: number; over: number; worstMs: number };
 export interface PagingPass { pass: string; states: number; pageNext: number }
 export function pagingVerdict(passes: PagingPass[], options?: { maxPerState?: number; growth?: number; slack?: number }): {
