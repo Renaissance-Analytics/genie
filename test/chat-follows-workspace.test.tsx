@@ -4,6 +4,7 @@ import { carryChat, parseRoute } from '../src/core/route.js';
 import type { AgentRow } from '../src/core/dashboard-view.js';
 import { Shell } from '../src/renderer/Shell.js';
 import { EMPTY_SNAPSHOT, NO_FILES, type GenieSnapshot } from '../src/renderer/bridge.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * THE CHAT NEVER QUIETLY KEEPS ANOTHER WORKSPACE'S AGENT (the owner, beta.26: "I sent a chat to the wrong agent because
@@ -126,7 +127,7 @@ describe('the composer on screen', () => {
         expect(chip.startsWith('<button')).toBe(true);
         expect(chip).toContain('data-chat-scope-workspace="ws_beta"');
         expect(chip).not.toMatch(/\stitle=/);
-        expect(chip.replace(/<[^>]+>/g, '')).toBe('Agent from beta.example');
+        expect(markupText(chip)).toBe('Agent from beta.example');
         expect(away).not.toContain('not the workspace on screen');
     });
 

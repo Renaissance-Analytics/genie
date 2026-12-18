@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { connectableWorkstations } from '../src/main/tynn-network.js';
 import { ConnectMenu, TynnWorkstationRows } from '../src/renderer/components/ConnectMenu.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * IS IT ONLINE? (genie#1278 "Agent: add presence"; the owner approved 2026-10-29, q_d50d850f.)
@@ -35,7 +36,7 @@ const LIST = { ok: true as const, workstations: [
 ] };
 const row = (html: string, id: string) => { const at = html.slice(html.indexOf(`data-tynn-workstation-row="${id}"`)); return at.slice(0, at.indexOf('</li>')); };
 /** The visible words of a fragment: tags (and their attributes) removed. */
-const visibleText = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+const visibleText = (html: string) => markupText(html, ' ').replace(/\s+/g, ' ').trim();
 
 describe('each row shows whether the machine is online: a dot, its words on hover', () => {
     const html = renderToStaticMarkup(<ConnectMenu workstations={LIST} onOpenWorkstation={() => {}} onOpenSurface={() => {}} onRefresh={() => {}} />);

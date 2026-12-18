@@ -10,6 +10,7 @@ import { FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface } from 
 import { MobileShell } from '../src/renderer/components/MobileShell.js';
 import { Workspace, type WorkspaceOpsProps } from '../src/renderer/components/Workspace.js';
 import { EMPTY_FEATURES, type FeatureData } from '../src/renderer/features.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * A WORKSPACE IS DRAWN BY ITS NAME, NEVER ITS ID.
@@ -30,7 +31,7 @@ const workspaces = [
 ];
 
 /** What a person reads: the markup with every tag (and so every attribute) removed. */
-const textOf = (html: string): string => html.replace(/<[^>]*>/g, ' ');
+const textOf = (html: string): string => markupText(html, ' ');
 const noIdsShown = (html: string) => {
     const text = textOf(html);
     expect(text).not.toContain(ID);

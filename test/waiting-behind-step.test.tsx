@@ -7,6 +7,7 @@ import type { StreamEvent } from '../src/core/stream-event.js';
 import type { TimedEvent } from '../src/core/stream-view.js';
 import { GENIE_SKILLS } from '../src/main/agent-skills.js';
 import { ChatWaiting } from '../src/renderer/components/ChatFlyout.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * A MESSAGE SENT WHILE THE AGENT IS IN A LONG STEP SAYS SO (beta.33 item 21). The owner (2026-10-20, screenshot): moic was
@@ -71,7 +72,7 @@ describe('on screen', () => {
     /** The owner's screenshot (2026-11-01): moic in a Playwright MCP call. */
     const mcp = { step: 'mcp__plugin_playwright_playwright__browser_run_code_unsafe', since: T, kind: 'other' as const };
     /** What a person reads: the markup with the hover text (title, aria-label) taken out — those are not on screen. */
-    const visible = (html: string) => html.replace(/ (title|aria-label)="[^"]*"/g, '').replace(/<[^>]+>/g, ' ');
+    const visible = (html: string) => markupText(html, ' ');
 
     it('behind an MCP call: no raw mcp__ id on screen — a clock, the step as its server, and Interrupt and send', () => {
         const html = renderToStaticMarkup(ChatWaiting({ id: 'm1', agentName: 'moic', waiting: mcp, now: T + 5_000, onInterruptAndSend: () => {} }));
