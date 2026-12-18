@@ -917,22 +917,32 @@ fn answers_as(roots: &Roots, pid: u32) -> bool {
     serde_json::from_str::<Value>(&line).map_or(false, |v| v["kind"] == "welcome" && v["pid"].as_u64() == Some(pid as u64))
 }
 
-/// The launcher's own update, kept until the host update in flight has ended (checked every second), then run.
+/// The launcher's own update, kept until the host update in flight has ended (checked every second), then run; past
+/// SELF_UPDATE_WAITS it runs anyway, and says so.
 fn self_update_after_the_host(ctx: &Arc<Context>, build: &str) {
     eprintln!("genie: the launcher's update to {build} waits for the host's update to end");
     if !ctx.updates.defer_launcher(build) {
         return;
     }
     let ctx = Arc::clone(ctx);
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(1));
-        if crate::updates::host_update_in_flight(&ctx.updates, &ctx.roots) {
-            continue;
+    std::thread::spawn(move || {
+        let since = std::time::Instant::now();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let waited_enough = since.elapsed() >= crate::updates::SELF_UPDATE_WAITS;
+            if !waited_enough && crate::updates::host_update_in_flight(&ctx.updates, &ctx.roots) {
+                continue;
+            }
+            if let Some(build) = ctx.updates.take_deferred_launcher() {
+                if waited_enough {
+                    eprintln!("genie: the host's update has not ended after {} s; the launcher updates to {build} now", since.elapsed().as_secs());
+                    self_update_now(&ctx, &build);
+                } else {
+                    self_update(&ctx, &build);
+                }
+            }
+            return;
         }
-        if let Some(build) = ctx.updates.take_deferred_launcher() {
-            self_update(&ctx, &build);
-        }
-        return;
     });
 }
 
@@ -943,14 +953,19 @@ fn self_update_after_the_host(ctx: &Arc<Context>, build: &str) {
 /// is ended, everything is put back as it was (the program, the link, `previous`), and this launcher serves again. The
 /// client and the host are not touched either way.
 pub fn self_update(ctx: &Arc<Context>, build: &str) {
-    let roots = &ctx.roots;
     // NEVER IN THE MIDDLE OF A HOST UPDATE (Tynn #1129). "Update all" asks for the launcher right after the host, whose
     // drain has only started; the background check may too. Handing over then lost the host's swap with the old launcher,
     // or left the host's question after its drain to a new launcher that had not checked: the host stayed on the old
     // build while everything else moved on. The hand-over waits until the host update has ended, then runs.
-    if crate::updates::host_update_in_flight(&ctx.updates, roots) {
+    if crate::updates::host_update_in_flight(&ctx.updates, &ctx.roots) {
         return self_update_after_the_host(ctx, build);
     }
+    self_update_now(ctx, build);
+}
+
+/// The hand-over itself (self_update, once no host update is in flight).
+fn self_update_now(ctx: &Arc<Context>, build: &str) {
+    let roots = &ctx.roots;
     let guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
     // A swap accepted while this waited for the lock: it runs first (it waits for this lock too).
     if ctx.updates.swap_pending.load(Ordering::SeqCst) {

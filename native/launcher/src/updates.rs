@@ -366,9 +366,11 @@ fn host_updater(roots: &Roots) -> Option<Value> {
 }
 
 /// A HOST UPDATE IN FLIGHT (Tynn #1129): its swap accepted and not ended, a step of the swap under way, or the host
-/// draining for its install (the launcher's or one a window asked of the host itself: the host's updater says
-/// `installing`). The launcher's own update waits for it: handing over in the middle lost the swap, or left the host's
-/// question after its drain to a launcher that had not checked yet.
+/// draining for its own install (the launcher's or one a window asked of the host itself: the host's updater says
+/// `installing` an update that is not the window's alone). The launcher's own update waits for it: handing over in the
+/// middle lost the swap, or left the host's question after its drain to a launcher that had not checked yet. A
+/// client-only install never drains, and the host's updater may still read `installing` after it (src/main/updater.ts
+/// cancelDrain has no state to go back to), so it is not one.
 pub fn host_update_in_flight(shared: &Shared, roots: &Roots) -> bool {
     if shared.swap_pending.load(Ordering::SeqCst) {
         return true;
@@ -376,8 +378,13 @@ pub fn host_update_in_flight(shared: &Shared, roots: &Roots) -> bool {
     if matches!(shared.host_update()["phase"].as_str(), Some("stopping" | "swapping" | "starting" | "rolling-back")) {
         return true;
     }
-    host_updater(roots).map_or(false, |u| u["phase"] == "installing")
+    host_updater(roots).map_or(false, |u| u["phase"] == "installing" && u["scope"]["kind"] != "client-only")
 }
+
+/// The longest the launcher's own update waits for a host update to end. The host's drain is bounded (a 120 s safe-point
+/// wait, then the stops) and its swap by the new host's start; past this, something else holds the host, and the launcher
+/// updates as it always did rather than never.
+pub const SELF_UPDATE_WAITS: Duration = Duration::from_secs(10 * 60);
 
 /// A drain the launcher asked for that the host gave up (Tynn #1129): the host found, after its drain, that it could not
 /// go on, stopped nothing and kept running. It never calls back, so the window would say "Updating the host" for good.

@@ -501,6 +501,22 @@ fn a_launcher_update_asked_while_the_host_drains_waits_for_the_hosts_swap_and_bo
 }
 
 #[test]
+fn a_window_only_install_the_hosts_updater_still_reads_as_installing_does_not_hold_the_launchers_update() {
+    // genie-host's updater can read `installing` after a client-only install (it never drained): no host update is in
+    // flight, so the launcher's own update hands over at once, as it always did.
+    let _one = one_at_a_time();
+    let me = std::fs::read(env!("CARGO_BIN_EXE_genie")).unwrap();
+    let (_base, r, _exe, _feed, mut l, old) = self_update_ready("u-self-client-only", me, &[]);
+    std::fs::write(r.data.join(format!("fake-host-mode-{OLD}.txt")), "client-only-installing").unwrap();
+    ok(&Wire::hello(&r).call("launcher.ensureHost", json!([])));
+    let applied = Wire::hello(&r).call("launcher.apply", json!([{"track": "launcher"}]));
+    assert_eq!(ok(&applied)["handingOver"], true, "{applied}");
+    wait_for("a new launcher answers in launcher.json", 30, || launcher_pid(&r).map_or(false, |p| p != old && pid_alive(p)));
+    wait_for("the old launcher exited", 30, || matches!(l.child.try_wait(), Ok(Some(_))));
+    assert_eq!(current(&r, "launcher"), NEW);
+}
+
+#[test]
 fn a_host_that_gives_up_after_its_drain_is_said_on_the_host_row_and_can_be_asked_again() {
     let _one = one_at_a_time();
     let (_base, r, _key, _feed, _l, mut w, old) = host_update_ready("u-host-gives-up", &[], None);

@@ -28,6 +28,8 @@
 //! prepareInstall); if not, it journals `not-ready <pid>`, stops nothing and keeps running, its updater in `error`.
 //! `engine.updates state` answers `{phase: installing}` while it drains, `{phase: error, error}` after such a failure,
 //! else `{phase: idle}`. Mode `slow-drain`: the drain takes 4 s. Mode `refuse-after-drain`: the re-check always fails.
+//! Mode `client-only-installing`: `state` answers `{phase: installing, scope: {kind: client-only}}`, as genie-host's
+//! updater can read after a window-only install (it has no drain to go back from).
 //!
 //! L7 (the host's tools): `engine.toolchain` as genie-host answers the launcher (src/main/launcher-toolchain.ts): `state`
 //! and `check` answer the rows in `<GENIE_HOME>/fake-host-tools.json` (else one Node row, 24.10.0 → 24.11.1), and write
@@ -198,7 +200,10 @@ fn main() {
                     }
                     Some("engine.updates") if frame["args"][0] == "state" => {
                         let failed = FAILED.lock().unwrap().clone();
-                        let state = if DRAINING.load(Ordering::SeqCst) {
+                        let now = std::fs::read_to_string(home.join(format!("fake-host-mode-{build}.txt"))).map(|m| m.trim().to_string()).unwrap_or_else(|_| mode.clone());
+                        let state = if now == "client-only-installing" {
+                            json!({"phase": "installing", "error": null, "scope": {"kind": "client-only"}})
+                        } else if DRAINING.load(Ordering::SeqCst) {
                             json!({"phase": "installing", "error": null})
                         } else if let Some(why) = failed {
                             json!({"phase": "error", "error": why})
