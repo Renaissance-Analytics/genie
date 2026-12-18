@@ -237,7 +237,7 @@ function ReleaseChip({ release, onPick }: { release: BoardRelease; onPick: () =>
             onClick={(e) => { e.stopPropagation(); onPick(); }}
             className="rounded-full p-0"
         >
-            <Badge size="sm" color={tokenOf(colour)} variant={hotfix ? 'solid' : 'soft'}>
+            <Badge size="sm" color={tokenOf(colour)} variant={hotfix ? 'solid' : 'outline'}>
                 {release.number}
                 {hotfix ? <span className="font-semibold"> Hotfix</span> : null}
             </Badge>
