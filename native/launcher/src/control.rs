@@ -453,6 +453,21 @@ fn started_window(ctx: &Context, v: &Value) {
 
 /// `launcher.apply {track}`: what is ready on that track, applied as its kind is (`updates`).
 fn apply(ctx: &Context, conn: &mut Connection, a: Value) -> Result<Value, String> {
+    // WHY IT DID NOT HAPPEN, ON ITS ROW (Tynn #1129): an update asked for and refused is said where it was asked, until it
+    // is asked again; the host's own swap call (`afterPid`) is the host's step, not a person's ask.
+    let what = a["track"].as_str().map(str::to_string).or_else(|| a["tool"].as_str().map(|t| format!("tool:{t}")));
+    let persons = what.filter(|_| a.get("afterPid").is_none());
+    if let Some(w) = &persons {
+        ctx.updates.apply_asked(w);
+    }
+    let answer = apply_as_asked(ctx, conn, a);
+    if let (Err(why), Some(w)) = (&answer, &persons) {
+        ctx.updates.apply_failed(w, why);
+    }
+    answer
+}
+
+fn apply_as_asked(ctx: &Context, conn: &mut Connection, a: Value) -> Result<Value, String> {
     let roots = &ctx.roots;
     let track = match a["track"].as_str() {
         // A host's tool (L7): its own installer, asked; nothing is installed here.
@@ -476,6 +491,8 @@ fn apply(ctx: &Context, conn: &mut Connection, a: Value) -> Result<Value, String
             Some(pid) => {
                 // An install a window asked of the host itself: its windows are still attached as the host goes.
                 ctx.updates.windows_at_update.fetch_max(attached_pids(ctx).len(), Ordering::SeqCst);
+                // Pending from this answer on (Tynn #1129): the launcher's own update waits until the swap has ended.
+                ctx.updates.swap_pending.store(true, Ordering::SeqCst);
                 conn.host_swap = Some(pid);
                 Ok(json!({"accepted": true}))
             }
@@ -491,6 +508,10 @@ fn apply(ctx: &Context, conn: &mut Connection, a: Value) -> Result<Value, String
             let current = st.track(Track::Launcher.as_str()).and_then(|t| t.current.clone());
             let (build, _) = crate::updates::ready_build(roots, &keys, Track::Launcher, current.as_deref()).ok_or("There is no launcher update ready to apply.")?;
             conn.self_update = Some(build.clone());
+            // With a host update in flight the hand-over waits for it (self_update): said, so the caller knows.
+            if crate::updates::host_update_in_flight(&ctx.updates, roots) {
+                return Ok(json!({"handingOver": false, "waitsForHost": true, "build": build}));
+            }
             Ok(json!({"handingOver": true, "build": build}))
         }
     }
@@ -664,7 +685,9 @@ fn serve_connection(ctx: &Arc<Context>, stream: LocalStream) {
             std::thread::spawn(move || {
                 let told = {
                     let _g = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
-                    crate::updates::swap_host(&ctx.updates, &ctx.roots, pid)
+                    let told = crate::updates::swap_host(&ctx.updates, &ctx.roots, pid);
+                    ctx.updates.swap_pending.store(false, Ordering::SeqCst);
+                    told
                 };
                 if let Some(event) = told {
                     tell_clients(&ctx, &event);
@@ -894,6 +917,35 @@ fn answers_as(roots: &Roots, pid: u32) -> bool {
     serde_json::from_str::<Value>(&line).map_or(false, |v| v["kind"] == "welcome" && v["pid"].as_u64() == Some(pid as u64))
 }
 
+/// The launcher's own update, kept until the host update in flight has ended (checked every second), then run; past
+/// SELF_UPDATE_WAITS it runs anyway, and says so.
+fn self_update_after_the_host(ctx: &Arc<Context>, build: &str) {
+    eprintln!("genie: the launcher's update to {build} waits for the host's update to end");
+    if !ctx.updates.defer_launcher(build) {
+        return;
+    }
+    let ctx = Arc::clone(ctx);
+    std::thread::spawn(move || {
+        let since = std::time::Instant::now();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let waited_enough = since.elapsed() >= crate::updates::SELF_UPDATE_WAITS;
+            if !waited_enough && crate::updates::host_update_in_flight(&ctx.updates, &ctx.roots) {
+                continue;
+            }
+            if let Some(build) = ctx.updates.take_deferred_launcher() {
+                if waited_enough {
+                    eprintln!("genie: the host's update has not ended after {} s; the launcher updates to {build} now", since.elapsed().as_secs());
+                    self_update_now(&ctx, &build);
+                } else {
+                    self_update(&ctx, &build);
+                }
+            }
+            return;
+        }
+    });
+}
+
 /// THE LAUNCHER'S OWN UPDATE (the spec): the new build put where the launcher runs from (Windows: the running Genie.exe
 /// renamed `Genie.exe.old`, which Windows allows, and the new one moved in; Linux: `~/.local/bin/genie` pointed at the
 /// new build's folder), `current` pointed, this launcher's endpoint, lock and tray let go, and the new launcher started
@@ -901,8 +953,25 @@ fn answers_as(roots: &Roots, pid: u32) -> bool {
 /// is ended, everything is put back as it was (the program, the link, `previous`), and this launcher serves again. The
 /// client and the host are not touched either way.
 pub fn self_update(ctx: &Arc<Context>, build: &str) {
+    // NEVER IN THE MIDDLE OF A HOST UPDATE (Tynn #1129). "Update all" asks for the launcher right after the host, whose
+    // drain has only started; the background check may too. Handing over then lost the host's swap with the old launcher,
+    // or left the host's question after its drain to a new launcher that had not checked: the host stayed on the old
+    // build while everything else moved on. The hand-over waits until the host update has ended, then runs.
+    if crate::updates::host_update_in_flight(&ctx.updates, &ctx.roots) {
+        return self_update_after_the_host(ctx, build);
+    }
+    self_update_now(ctx, build);
+}
+
+/// The hand-over itself (self_update, once no host update is in flight).
+fn self_update_now(ctx: &Arc<Context>, build: &str) {
     let roots = &ctx.roots;
     let guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
+    // A swap accepted while this waited for the lock: it runs first (it waits for this lock too).
+    if ctx.updates.swap_pending.load(Ordering::SeqCst) {
+        drop(guard);
+        return self_update_after_the_host(ctx, build);
+    }
     let before = state::read(&roots.state_file()).ok().and_then(|st| st.track(Track::Launcher.as_str()).cloned());
     let undo_why = |why: String| {
         eprintln!("genie: the launcher's update to {build} did not happen: {why}");
