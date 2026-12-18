@@ -40,7 +40,8 @@ describe('the version-skew row', () => {
         const tags = [...row().matchAll(/await skewTurn\([^\n]*, '([a-z0-9-]+)'\);/g)].map((m) => m[1]!);
         expect(tags).toEqual(['newclient', 'oldclient']);
         for (const tag of tags) expect(`skew-${tag}-${4_194_304}`).toMatch(/^[a-z][a-z0-9-]{0,39}$/);
-        expect(row()).toMatch(/descends\(pid, host, parents\(\)\) && \/stub-codex\/\.test\(commandLine\(pid\)\)/);
+        // Under the host AND stub-codex, judged on ONE read of the process table, its words saying which part said no.
+        expect(row()).toMatch(/const judged = providerUnderHost\(readProcesses\(\), pid, host\);\n\s+check\(judged\.ok, `\$\{id\}\.5 \$\{label\}: the turn streamed back, from ONE provider under the host \$\{host\}`/);
         expect(row()).toMatch(/const gap = contiguous\(t\.ticks, 1, t\.max\);/);
         // The reverse pairing comes only after the host really is NEW, through its own drain and the launcher's swap.
         expect(row().indexOf("action: 'installHostUpdate'", row().indexOf('async function versionSkew'))).toBeLessThan(row().indexOf("label: 'client-old-host-new'"));

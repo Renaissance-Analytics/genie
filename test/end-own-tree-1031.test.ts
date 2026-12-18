@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { endOwnTree, parseProcessTable, treeOf, type EndPorts, type ProcessRow } from '../scripts/end-own-tree.mjs';
+import { endOwnTree, parseProcessRead, parseProcessTable, tableScript, TABLE_END, treeOf, type EndPorts, type ProcessRow } from '../scripts/end-own-tree.mjs';
 
 /**
  * A ROW ENDS WHAT IT STARTED, AND SAYS SO (Tynn #1031, genie#2147). Two Windows gates failed `local-door` with every check
@@ -195,6 +195,72 @@ describe('the cleanup ends the run and waits for it, within a bound', () => {
         // The app's tree is still ended the old way, so an unreadable table costs the verdict, not the cleanup.
         expect(w.taskkilled).toEqual([10]);
         expect(w.killed).toContain(20);
+    });
+});
+
+
+describe('A PID THE MACHINE HANDED OUT AGAIN IS NEVER OURS (beta.68 gate 1218-000822-3cac1b, Windows version-skew)', () => {
+    /*
+     * Pid 1168 was ticker-2's stub-codex provider (checks 4-14t). After the host update Windows gave 1168 to a new
+     * svchost.exe under services.exe (668), created AFTER the run began. The cleanup took a root by its pid plus "created
+     * after `since`", so it adopted the service, could not end it (EPERM reads as alive) and failed at the 15 s bound:
+     * "LEFT RUNNING by this run's own cleanup: svchost.exe 1168 (parent 668)". A root is the process the run SAW: its pid
+     * AND the creation time it had when the run first saw it.
+     */
+    const PROVIDER_CREATED = SINCE + 40_000;
+    const reused = (): ProcessRow[] => [
+        ...run(),
+        row(668, 4, 'services.exe', 'services.exe', 5),
+        // The provider has gone; its pid now names a Windows service, started later in the run.
+        row(1168, 668, 'svchost.exe', 'C:\\Windows\\system32\\svchost.exe -k netsvcs', SINCE + 200_000),
+        row(1169, 1168, 'dllhost.exe', 'dllhost.exe /Processid:{X}', SINCE + 200_500),
+    ];
+
+    it('treeOf: a root whose pid now names ANOTHER process (another creation time) is not taken, nor anything under it', () => {
+        const own = treeOf(reused(), [{ pid: 10, created: SINCE + 10 }, { pid: 20, created: SINCE + 20 }, { pid: 1168, created: PROVIDER_CREATED }], SINCE);
+        expect(own.has(1168)).toBe(false);
+        expect(own.has(1169)).toBe(false);
+        expect([...own.keys()].sort((a, b) => a - b)).toEqual([10, 11, 12, 20, 21, 22]);
+    });
+
+    it('treeOf: a root seen with the creation time it still has IS taken, with its children', () => {
+        const rows = [row(1168, 20, 'genie-host.exe', 'genie-host.exe stub-codex.mjs', PROVIDER_CREATED), row(1170, 1168, 'conhost.exe', 'conhost.exe', PROVIDER_CREATED + 5)];
+        expect([...treeOf(rows, [{ pid: 1168, created: PROVIDER_CREATED }], SINCE).keys()].sort((a, b) => a - b)).toEqual([1168, 1170]);
+    });
+
+    it('treeOf: a root that had already gone when the run first saw it (created null) is never taken by its pid', () => {
+        expect(treeOf(reused(), [{ pid: 1168, created: null }], SINCE).has(1168)).toBe(false);
+    });
+
+    it("endOwnTree: the reused pid among the roots is left alone; the run's own are ended and the answer is ok", async () => {
+        const { w, ports } = world(reused(), { immortal: [1168, 668] });
+        const r = await endOwnTree({ roots: [...roots, { pid: 1168, created: PROVIDER_CREATED, what: 'started by the row' }], treeRoot: 10, since: SINCE, ports });
+        expect(r.words).toBe('');
+        expect(r.ok).toBe(true);
+        expect(w.killed).not.toContain(1168);
+        expect(w.killed).not.toContain(1169);
+        expect(w.lines.join('\n')).not.toMatch(/svchost/);
+        expect(w.rows.has(1168)).toBe(true);
+    });
+});
+
+describe('a process-table read that did not finish is not an empty table', () => {
+    it('the script ends with a mark and stops on a CIM error, so a broken read never looks like "no process"', () => {
+        expect(tableScript()).toMatch(/^\$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process \| /);
+        expect(tableScript().endsWith(`; '${TABLE_END}'`)).toBe(true);
+        expect(tableScript([1168, 20])).toContain('Get-CimInstance Win32_Process -Filter "ProcessId=1168 OR ProcessId=20" | ');
+        expect(() => tableScript([Number.NaN])).toThrow();
+        expect(() => tableScript([])).toThrow();
+    });
+
+    it('rows with the mark are a read; the mark missing is a failed read; the whole table empty is a failed read', () => {
+        const text = `10|1|1700000000123|electron.exe|electron.exe .\r\n${TABLE_END}\r\n`;
+        expect(parseProcessRead(text, { whole: true })).toEqual({ ok: true, rows: [{ pid: 10, ppid: 1, created: 1700000000123, name: 'electron.exe', cmd: 'electron.exe .' }], error: null });
+        expect(parseProcessRead('10|1|1700000000123|electron.exe|electron.exe .\r\n', { whole: true })).toMatchObject({ ok: false, error: expect.stringMatching(/did not finish/) });
+        expect(parseProcessRead('', { whole: false })).toMatchObject({ ok: false, error: expect.stringMatching(/did not finish/) });
+        expect(parseProcessRead(`${TABLE_END}\r\n`, { whole: true })).toMatchObject({ ok: false, error: expect.stringMatching(/no process/) });
+        // Only some pids asked for, none of them alive: a read that says "no such process", which is a real answer.
+        expect(parseProcessRead(`${TABLE_END}\r\n`, { whole: false })).toEqual({ ok: true, rows: [], error: null });
     });
 });
 
