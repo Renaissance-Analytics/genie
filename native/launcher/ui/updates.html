@@ -130,13 +130,49 @@ html,body{height:100%;overflow:hidden;user-select:none}
 
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
   function icon(id) { var ns = 'http://www.w3.org/2000/svg'; var s = document.createElementNS(ns, 'svg'); var u = document.createElementNS(ns, 'use'); u.setAttribute('href', '#' + id); s.appendChild(u); return s; }
-  function firstLine(t) { return (t || '').split('\n').map(function (l) { return l.trim(); }).filter(Boolean)[0] || ''; }
+  // The notes' first line of words (Tynn #1129): a release's notes start with a Markdown heading naming the build, which the
+  // row already says. Headings are passed over; a list's marker, a quote's mark and emphasis are left out of the line.
+  function firstLine(t) {
+    var lines = (t || '').split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i].trim();
+      if (!l || /^#{1,6}(\s|$)/.test(l) || /^(-{3,}|\*{3,}|_{3,}|={3,})$/.test(l)) continue;
+      l = l.replace(/^>\s*/, '').replace(/^([-*+]|\d+[.)])\s+/, '').replace(/(\*\*|__|`)/g, '').replace(/(^|\s)[*_](\S[^*_]*)[*_](?=\s|$|[.,;:!?])/g, '$1$2').trim();
+      if (l) return l;
+    }
+    return '';
+  }
   function agentNames(h) { var a = h && h.agents; if (a && Array.isArray(a.names)) return a.names; return []; }
   function initial(n) { return (n || '?').trim().charAt(0).toUpperCase(); }
-  function show(id, title) { ['s-list', 's-host', 's-error', 's-back'].forEach(function (s) { $(s).hidden = s !== id; }); $('tb-title').textContent = title; }
+  function setText(e, t) { t = t == null ? '' : String(t); if (e.textContent !== t) e.textContent = t; }
+  function setAttr(e, k, v) { if (e.getAttribute(k) !== v) e.setAttribute(k, v); }
+  function show(id, title) { ['s-list', 's-host', 's-error', 's-back'].forEach(function (s) { if ($(s).hidden !== (s !== id)) $(s).hidden = s !== id; }); setText($('tb-title'), title); }
+
+  // A CLICKED UPDATE SAYS SO UNTIL THE VIEW SAYS OTHERWISE (Tynn #1129). `held` is each row clicked, by its key (track or
+  // tool, and the build it offered), with that row's view at the click. The button reads "Updating…" and is disabled while
+  // the view of that row is the same; any change to it (the build applied, the host's update started, a tool's step, the
+  // launcher's `applyFailed` saying why it did not happen) lets it go. A row no longer offering that build is forgotten.
+  var held = {};
+  function holding(key, t) { var now = JSON.stringify(t); if (held.hasOwnProperty(key) && held[key] !== now) delete held[key]; return held.hasOwnProperty(key); }
+  function updateButton(key, t, cls, label, kind, extra) {
+    var busy = holding(key, t);
+    var b = el('button', cls, busy ? 'Updating…' : t.applyFailed ? 'Retry' : label);
+    b.disabled = busy;
+    b.onclick = function () {
+      if (held.hasOwnProperty(key)) return;
+      held[key] = JSON.stringify(t);
+      say(kind, extra);
+      redraw();
+    };
+    return b;
+  }
+
+  function trackKey(t) { return 'track:' + t.track + '@' + ((t.offer && t.offer.build) || ''); }
+  function toolKey(t) { return 'tool:' + t.tool + '@' + (t.to || ''); }
 
   function row(t) {
     var r = el('div', 'urow' + (t.track === 'host' && t.state === 'ready' ? ' hostrow' : '') + (t.state === 'ready' ? '' : ' quiet'));
+    r.setAttribute('data-track', t.track);
     var ico = el('div', 'ico'); ico.appendChild(icon(ICONS[t.track])); r.appendChild(ico);
     var g = el('div', 'grow');
     var title = el('div', 'row-title', NAMES[t.track] + ' ');
@@ -150,14 +186,13 @@ html,body{height:100%;overflow:hidden;user-select:none}
       else g.appendChild(el('div', 'note', 'No restart of your host'));
       var notes = firstLine(t.offer && t.offer.notes);
       if (notes) g.appendChild(el('div', 'muted tiny', notes));
+      if (t.applyFailed && !holding(trackKey(t), t)) g.appendChild(el('div', 'why', t.applyFailed.why || 'This update did not happen.'));
     } else if (t.state === 'refused' || t.state === 'failed') {
       g.appendChild(el('div', 'why', t.why || 'This update could not be made ready.'));
     }
     r.appendChild(g);
     if (t.state === 'ready') {
-      var b = el('button', 'btn sm' + (t.track === 'host' ? ' primary' : ''), 'Update');
-      b.onclick = function () { b.disabled = true; b.textContent = 'Updating…'; say('apply', { track: t.track }); };
-      r.appendChild(b);
+      r.appendChild(updateButton(trackKey(t), t, 'btn sm' + (t.track === 'host' ? ' primary' : ''), 'Update', 'apply', { track: t.track }));
     } else if (t.state === 'up-to-date') {
       var ok = el('span', 'st-ok'); ok.appendChild(icon('i-check')); r.appendChild(ok);
     }
@@ -177,6 +212,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
     var rows = tools.rows || [];
     if (rows.length === 0) {
       var q = quietRow('i-tools', 'Tools', tools.why ? '' : (tools.checking ? 'checking…' : 'up to date · installed by your host'), null);
+      q.setAttribute('data-key', 'tools');
       if (tools.why) q.querySelector('.grow').appendChild(el('div', 'why', tools.why));
       return [q];
     }
@@ -191,6 +227,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
       g.appendChild(title);
       if (busy) g.appendChild(el('div', 'note', t.updating + '…'));
       else if (t.refused) g.appendChild(el('div', 'why', t.refused));
+      else if (t.applyFailed && !holding(toolKey(t), t)) g.appendChild(el('div', 'why', t.applyFailed.why || 'This update did not happen.'));
       else if (t.warning) g.appendChild(el('div', 'why', t.warning));
       else if (t.tone === 'security-update') g.appendChild(el('div', 'why', t.advisory || 'A security fix'));
       else g.appendChild(el('div', 'note', 'Installed by your host · no restart'));
@@ -198,29 +235,73 @@ html,body{height:100%;overflow:hidden;user-select:none}
       if (t.updated) {
         var ok = el('span', 'st-ok'); ok.appendChild(icon('i-check')); r.appendChild(ok);
       } else if (!busy) {
-        var b = el('button', 'btn sm' + (t.tone === 'security-update' ? ' primary' : ''), t.warning ? 'Update anyway' : 'Update');
         var ask = { tool: t.tool, version: t.to || '' };
         if (t.warning) ask.confirmed = true;
-        b.onclick = function () { b.disabled = true; b.textContent = 'Updating…'; say('applyTool', ask); };
-        r.appendChild(b);
+        r.appendChild(updateButton(toolKey(t), t, 'btn sm' + (t.tone === 'security-update' ? ' primary' : ''), t.warning ? 'Update anyway' : 'Update', 'applyTool', ask));
       }
       return r;
     });
   }
 
+  // IN PLACE, NEVER REBUILT (Tynn #1129, as the tray panel and the pad do it since #788). The view comes once a second and
+  // after every button's work. Emptying the list and building it again replaced every button each time, so a click pressed
+  // on one button and released on its replacement went to the list, not to the button: the host's Update did nothing. Each
+  // row is keyed (its track, its tool, or what it is), a fresh one is built off the page and the drawn one made to match it
+  // (text, attributes, disabled, its click), a row that went is removed, a new one put in its place, and the list itself is
+  // never emptied: the element under the pointer stays the element under the pointer.
+  function sameKind(a, b) { return a.nodeType === b.nodeType && a.nodeName === b.nodeName; }
+  function morph(a, b) {
+    if (a.nodeType === 3) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
+    var i, at;
+    for (i = a.attributes.length - 1; i >= 0; i--) { at = a.attributes[i].name; if (!b.hasAttribute(at)) a.removeAttribute(at); }
+    for (i = 0; i < b.attributes.length; i++) setAttr(a, b.attributes[i].name, b.attributes[i].value);
+    if (a.nodeName === 'BUTTON' && a.disabled !== b.disabled) a.disabled = b.disabled;
+    a.onclick = b.onclick || null;
+    var want = Array.prototype.slice.call(b.childNodes);
+    for (i = 0; i < want.length; i++) {
+      var x = a.childNodes[i];
+      if (x && sameKind(x, want[i])) morph(x, want[i]);
+      else if (x) a.replaceChild(want[i], x);
+      else a.appendChild(want[i]);
+    }
+    while (a.childNodes.length > want.length) a.removeChild(a.lastChild);
+  }
+  var drawnRows = {};
+  function keyOf(r) { return r.getAttribute('data-key') || (r.getAttribute('data-track') ? 'track:' + r.getAttribute('data-track') : r.getAttribute('data-tool') ? 'tool:' + r.getAttribute('data-tool') : ''); }
   function renderList(d) {
-    var list = $('ulist'); list.textContent = '';
+    var list = $('ulist');
     var tracks = d.tracks || [];
     var byTrack = {}; tracks.forEach(function (t) { byTrack[t.track] = t; });
-    ['host', 'client', 'browser'].forEach(function (k) { if (byTrack[k]) list.appendChild(row(byTrack[k])); });
+    var fresh = [];
+    ['host', 'client', 'browser'].forEach(function (k) { if (byTrack[k]) fresh.push(row(byTrack[k])); });
     // The host's tools (Tynn #716, L7): read from the host, each updated by the host's own installer, no restart.
-    if (byTrack.host) toolRows(d.tools || {}).forEach(function (r) { list.appendChild(r); });
-    list.appendChild(quietRow('i-apps', 'Genie Apps', 'each app on its own · no restart of your host', 'Coming soon'));
-    if (byTrack.launcher) list.appendChild(row(byTrack.launcher));
+    if (byTrack.host) toolRows(d.tools || {}).forEach(function (r) { fresh.push(r); });
+    var apps = quietRow('i-apps', 'Genie Apps', 'each app on its own · no restart of your host', 'Coming soon');
+    apps.setAttribute('data-key', 'apps');
+    fresh.push(apps);
+    if (byTrack.launcher) fresh.push(row(byTrack.launcher));
+    // What is still offered keeps its hold; a row that no longer offers what was clicked is forgotten.
+    var offered = {};
+    tracks.forEach(function (t) { if (t.state === 'ready') offered[trackKey(t)] = true; });
+    ((d.tools && d.tools.rows) || []).forEach(function (t) { offered[toolKey(t)] = true; });
+    Object.keys(held).forEach(function (k) { if (!offered[k]) delete held[k]; });
+    var keys = fresh.map(keyOf);
+    var next = {};
+    keys.forEach(function (k) { next[k] = true; });
+    Object.keys(drawnRows).forEach(function (k) { if (!next[k] && drawnRows[k].parentNode === list) list.removeChild(drawnRows[k]); });
+    var now = {};
+    fresh.forEach(function (f, i) {
+      var node = drawnRows[keys[i]];
+      if (node && sameKind(node, f)) morph(node, f); else node = f;
+      now[keys[i]] = node;
+      if (list.childNodes[i] !== node) list.insertBefore(node, list.childNodes[i] || null);
+    });
+    while (list.childNodes.length > fresh.length) list.removeChild(list.lastChild);
+    drawnRows = now;
     var ready = tracks.filter(function (t) { return t.state === 'ready'; }).length;
-    $('ready-pill').textContent = ready > 0 ? ready + ' ready' : 'up to date';
-    $('all').disabled = ready === 0;
-    $('check').textContent = d.checking ? 'Checking…' : 'Check now';
+    setText($('ready-pill'), ready > 0 ? ready + ' ready' : 'up to date');
+    if ($('all').disabled !== (ready === 0)) $('all').disabled = ready === 0;
+    setText($('check'), d.checking ? 'Checking…' : 'Check now');
   }
 
   function renderHost(h) {
@@ -261,7 +342,10 @@ html,body{height:100%;overflow:hidden;user-select:none}
     });
   }
 
+  function redraw() { if (data) window.render(data); }
+
   window.render = function (d) {
+    if (!d) return;
     data = d;
     var h = d.hostUpdate || {};
     var busy = ['draining', 'stopping', 'swapping', 'starting', 'rolling-back'].indexOf(h.phase) >= 0;

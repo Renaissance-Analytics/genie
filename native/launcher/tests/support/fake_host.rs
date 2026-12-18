@@ -23,6 +23,12 @@
 //! `launcher.updateReady` it is told to `<GENIE_HOME>/client-update-ready-<pid>.txt`. `--handover <pid>` is a new launcher
 //! that never takes the pipe: it writes `<GENIE_HOME>/handover-pid.txt` and waits.
 //!
+//! Tynn #1129: as genie-host's UpdateHost does (src/main/updater.ts finishInstall), after the drain the host asks the
+//! launcher again whether its update is still ready (`launcher.updates {tools: false}`, src/main/launcher-updates.ts
+//! prepareInstall); if not, it journals `not-ready <pid>`, stops nothing and keeps running, its updater in `error`.
+//! `engine.updates state` answers `{phase: installing}` while it drains, `{phase: error, error}` after such a failure,
+//! else `{phase: idle}`. Mode `slow-drain`: the drain takes 4 s. Mode `refuse-after-drain`: the re-check always fails.
+//!
 //! L7 (the host's tools): `engine.toolchain` as genie-host answers the launcher (src/main/launcher-toolchain.ts): `state`
 //! and `check` answer the rows in `<GENIE_HOME>/fake-host-tools.json` (else one Node row, 24.10.0 → 24.11.1), and write
 //! `toolchain-state` / `toolchain-check` to `<GENIE_HOME>/toolchain.txt` (not the lifecycle journal); `update [{tool, version,
@@ -33,6 +39,13 @@ use genie_launcher::local::LocalListener;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+/// The drain is under way (`engine.updates state` answers `installing`).
+static DRAINING: AtomicBool = AtomicBool::new(false);
+/// Why the last install did not happen (`engine.updates state` answers `error`).
+static FAILED: Mutex<Option<String>> = Mutex::new(None);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -121,7 +134,24 @@ fn main() {
                         let _ = writeln!(out, "{}", json!({"kind": "result", "id": id, "ok": true, "value": {"installing": true}}));
                         let _ = out.flush();
                         let me = std::process::id();
+                        DRAINING.store(true, Ordering::SeqCst);
+                        *FAILED.lock().unwrap() = None;
                         journal(&home, &format!("drain {me}"));
+                        // The mode as it is now (a test may set this build's after the host booted).
+                        let mode = std::fs::read_to_string(home.join(format!("fake-host-mode-{build}.txt"))).map(|m| m.trim().to_string()).unwrap_or_else(|_| mode.clone());
+                        if mode == "slow-drain" {
+                            std::thread::sleep(std::time::Duration::from_secs(4));
+                        }
+                        // STILL THERE? As genie-host asks after its drain: the update is still ready at the launcher's.
+                        let still = ask_launcher_value(&home, "launcher.updates", json!([{"tools": false}]));
+                        let ready = mode != "refuse-after-drain"
+                            && still.as_ref().and_then(|v| v["tracks"].as_array().cloned()).map_or(false, |rows| rows.iter().any(|r| r["track"] == "host" && r["state"] == "ready"));
+                        if !ready {
+                            journal(&home, &format!("not-ready {me}"));
+                            *FAILED.lock().unwrap() = Some("That update is no longer ready here; check for updates again".to_string());
+                            DRAINING.store(false, Ordering::SeqCst);
+                            continue;
+                        }
                         let _ = std::fs::write(runtime.join("running-at-quit.json"), r#"{"agents":["Researcher","Builder","Reviewer"]}"#);
                         journal(&home, &format!("stop {me}"));
                         let asked = ask_launcher(&home, "launcher.apply", json!([{"track": "host", "afterPid": me}]));
@@ -165,6 +195,17 @@ fn main() {
                         let args = frame["args"].get(1).cloned().unwrap_or(json!([]));
                         browser_journal(&home, &format!("browser-{method} {} {args}", std::process::id()));
                         let _ = writeln!(out, "{}", json!({"kind": "result", "id": id, "ok": true, "value": {"browserUp": false}}));
+                    }
+                    Some("engine.updates") if frame["args"][0] == "state" => {
+                        let failed = FAILED.lock().unwrap().clone();
+                        let state = if DRAINING.load(Ordering::SeqCst) {
+                            json!({"phase": "installing", "error": null})
+                        } else if let Some(why) = failed {
+                            json!({"phase": "error", "error": why})
+                        } else {
+                            json!({"phase": "idle", "error": null})
+                        };
+                        let _ = writeln!(out, "{}", json!({"kind": "result", "id": id, "ok": true, "value": state}));
                     }
                     Some("engine.ping") => { let _ = writeln!(out, "{}", json!({"kind": "result", "id": id, "ok": true, "value": "pong"})); }
                     Some("engine.shutdown") => {
@@ -278,8 +319,22 @@ fn state_host_current() -> String {
 
 /// One call to this user's launcher, as genie-host makes it: `ok`, or why not.
 fn ask_launcher(home: &std::path::Path, method: &str, args: Value) -> String {
+    match launcher_result(home, method, args) {
+        Some(v) if v["ok"] == true => "ok".to_string(),
+        Some(v) => format!("refused: {}", v["reason"]),
+        None => "no-launcher".to_string(),
+    }
+}
+
+/// One call to this user's launcher: its answer's value, or None (refused, or no launcher answered).
+fn ask_launcher_value(home: &std::path::Path, method: &str, args: Value) -> Option<Value> {
+    launcher_result(home, method, args).filter(|v| v["ok"] == true).map(|v| v["value"].clone())
+}
+
+/// One call to this user's launcher: its result frame.
+fn launcher_result(home: &std::path::Path, method: &str, args: Value) -> Option<Value> {
     let runtime = home.join("runtime");
-    let run = || -> Option<String> {
+    let run = || -> Option<Value> {
         let rec: Value = serde_json::from_str(&std::fs::read_to_string(runtime.join("launcher.json")).ok()?).ok()?;
         let token = std::fs::read_to_string(runtime.join("launcher.token")).ok()?;
         let stream = genie_launcher::local::LocalStream::connect(rec["endpoint"].as_str()?, std::time::Duration::from_secs(5)).ok()?;
@@ -300,9 +355,9 @@ fn ask_launcher(home: &std::path::Path, method: &str, args: Value) -> String {
             }
             let v: Value = serde_json::from_str(&line).ok()?;
             if v["kind"] == "result" {
-                return Some(if v["ok"] == true { "ok".to_string() } else { format!("refused: {}", v["reason"]) });
+                return Some(v);
             }
         }
     };
-    run().unwrap_or_else(|| "no-launcher".to_string())
+    run()
 }

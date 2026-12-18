@@ -242,7 +242,8 @@ describe('a clicked Update says so until the view says otherwise (#1129)', () =>
         p.render(VIEW);
         (buttonOf(p, 'host') as El).click();
         const why = 'The host did not answer: Genie’s agent host is not connected. Nothing was changed; the host is still 2026.11.28-1.';
-        p.render(changed((v) => { (v.tracks[0] as Record<string, unknown>).applyWhy = why; }));
+        const failed = (at: number) => changed((v) => { (v.tracks[0] as Record<string, unknown>).applyFailed = { why, at }; });
+        p.render(failed(1));
         const b = buttonOf(p, 'host') as El;
         expect(rowOf(p, 'host')?.textContent).toContain(why);
         expect(b.textContent).toBe('Retry');
@@ -250,6 +251,27 @@ describe('a clicked Update says so until the view says otherwise (#1129)', () =>
         b.click();
         expect(applies(p, 'host')).toHaveLength(2);
         expect(b.textContent).toBe('Updating…');
+        // The same failure, still in the view, is the one already answered: the retry is still running.
+        p.render(failed(1));
+        expect(b.textContent).toBe('Updating…');
+        expect(rowOf(p, 'host')?.textContent).not.toContain(why);
+        // The retry failed too (the launcher stamps each failure): Retry again, the same button.
+        p.render(failed(2));
+        expect(buttonOf(p, 'host')).toBe(b);
+        expect(b.textContent).toBe('Retry');
+        expect(rowOf(p, 'host')?.textContent).toContain(why);
+    });
+    it('a tool the launcher could not ask the host to update says why, and reads Retry', () => {
+        const p = load();
+        p.render(VIEW);
+        const toolRow = () => p.byId('ulist').children.find((r) => r.getAttribute('data-tool') === 'php-worker-2') as El;
+        (toolRow().querySelector('BUTTON') as El).click();
+        expect(toolRow().querySelector('BUTTON')?.textContent).toBe('Updating…');
+        p.render(copy(VIEW));
+        expect(toolRow().querySelector('BUTTON')?.textContent).toBe('Updating…');
+        p.render(changed((v) => { (v.tools.rows[1] as Record<string, unknown>).applyFailed = { why: 'Start the host to check its tools.', at: 3 }; }));
+        expect(toolRow().textContent).toContain('Start the host to check its tools.');
+        expect(toolRow().querySelector('BUTTON')?.textContent).toBe('Retry');
     });
 });
 

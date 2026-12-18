@@ -34,7 +34,8 @@ use crate::version::compare_track_builds;
 use crate::{host, install, keys, state, LAUNCHER_BUILD};
 use ed25519_dalek::VerifyingKey;
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -75,6 +76,16 @@ pub struct Shared {
     /// L7: the host's tools as last read, and when (the Updates window redraws every second; the host is asked at most
     /// every TOOLS_FRESH).
     tools: Mutex<Option<(Instant, Value)>>,
+    /// Tynn #1129: why an update a person (or a window) asked for did not happen, by what was asked (`host`, `client`,
+    /// `browser`, `launcher`, `tool:<name>`): `{why, at}`, `at` counting up so the Updates window tells a second failure
+    /// from the first it already answered with Retry. An update asked again clears it.
+    apply_failed: Mutex<BTreeMap<String, Value>>,
+    failures: AtomicU64,
+    /// The host's swap was accepted (`launcher.apply {track: host, afterPid}`) and has not ended yet: the host has drained
+    /// and is going, and only this launcher will point and start the new one.
+    pub swap_pending: AtomicBool,
+    /// The launcher's own update, asked for while a host update was in flight: it runs once that has ended.
+    deferred_launcher: Mutex<Option<String>>,
 }
 
 fn now() -> u64 {
@@ -85,10 +96,33 @@ impl Shared {
     pub fn host_update(&self) -> Value {
         self.host_update.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
+    /// Why `what` was not updated, said on its row until it is asked again.
+    pub fn apply_failed(&self, what: &str, why: &str) {
+        let at = self.failures.fetch_add(1, Ordering::SeqCst) + 1;
+        self.apply_failed.lock().unwrap_or_else(|p| p.into_inner()).insert(what.to_string(), json!({"why": why, "at": at}));
+    }
+    /// `what` is asked again: its last failure is no longer the news.
+    pub fn apply_asked(&self, what: &str) {
+        self.apply_failed.lock().unwrap_or_else(|p| p.into_inner()).remove(what);
+    }
+    fn failure_of(&self, what: &str) -> Option<Value> {
+        self.apply_failed.lock().unwrap_or_else(|p| p.into_inner()).get(what).cloned()
+    }
+    /// The launcher's own update, kept for when the host update in flight has ended (the newest asked wins).
+    pub fn defer_launcher(&self, build: &str) -> bool {
+        self.deferred_launcher.lock().unwrap_or_else(|p| p.into_inner()).replace(build.to_string()).is_none()
+    }
+    pub fn take_deferred_launcher(&self) -> Option<String> {
+        self.deferred_launcher.lock().unwrap_or_else(|p| p.into_inner()).take()
+    }
     fn set_host_update(&self, v: Value) {
         *self.host_update.lock().unwrap_or_else(|p| p.into_inner()) = v;
     }
     fn host_phase(&self, phase: &str, from: Option<&str>, to: &str, said: Option<String>) {
+        if phase == "failed" {
+            let why = said.clone().unwrap_or_else(|| "The host's update did not happen.".to_string());
+            self.apply_failed("host", &why);
+        }
         let mut h = self.host_update.lock().unwrap_or_else(|p| p.into_inner());
         let agents = h.get("agents").cloned().unwrap_or(Value::Null);
         // Every step of this update, in order: a step can last less than a second (a new host that exits at once), so what
@@ -305,6 +339,7 @@ pub const TOOLS_FRESH: Duration = Duration::from_secs(3);
 
 /// `launcher.updates` with the host's tools (read, never checked; at most every TOOLS_FRESH).
 pub fn view(shared: &Shared, roots: &Roots) -> Value {
+    host_gave_up(shared, roots);
     let mut v = view_tracks(shared, roots);
     let fresh = shared.tools.lock().unwrap_or_else(|p| p.into_inner()).as_ref().filter(|(at, _)| at.elapsed() < TOOLS_FRESH).map(|(_, t)| t.clone());
     v["tools"] = fresh.unwrap_or_else(|| {
@@ -312,7 +347,55 @@ pub fn view(shared: &Shared, roots: &Roots) -> Value {
         *shared.tools.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), t.clone()));
         t
     });
+    if let Some(rows) = v["tools"]["rows"].as_array_mut() {
+        for r in rows.iter_mut() {
+            if let Some(f) = r["tool"].as_str().and_then(|t| shared.failure_of(&format!("tool:{t}"))) {
+                r["applyFailed"] = f;
+            }
+        }
+    }
     v
+}
+
+/// What the running host's updater says it is doing (`engine.updates state`): its phase and error, or None.
+fn host_updater(roots: &Roots) -> Option<Value> {
+    if !host_running(roots) {
+        return None;
+    }
+    host::call(roots, "engine.updates", json!(["state", []]), Duration::from_secs(3)).ok()
+}
+
+/// A HOST UPDATE IN FLIGHT (Tynn #1129): its swap accepted and not ended, a step of the swap under way, or the host
+/// draining for its install (the launcher's or one a window asked of the host itself: the host's updater says
+/// `installing`). The launcher's own update waits for it: handing over in the middle lost the swap, or left the host's
+/// question after its drain to a launcher that had not checked yet.
+pub fn host_update_in_flight(shared: &Shared, roots: &Roots) -> bool {
+    if shared.swap_pending.load(Ordering::SeqCst) {
+        return true;
+    }
+    if matches!(shared.host_update()["phase"].as_str(), Some("stopping" | "swapping" | "starting" | "rolling-back")) {
+        return true;
+    }
+    host_updater(roots).map_or(false, |u| u["phase"] == "installing")
+}
+
+/// A drain the launcher asked for that the host gave up (Tynn #1129): the host found, after its drain, that it could not
+/// go on, stopped nothing and kept running. It never calls back, so the window would say "Updating the host" for good.
+/// The host's own words are said on the host row, with which part did not happen, and the update can be asked again.
+fn host_gave_up(shared: &Shared, roots: &Roots) {
+    let h = shared.host_update();
+    if h["phase"] != "draining" || shared.swap_pending.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(u) = host_updater(roots) else { return };
+    if u["phase"] != "error" {
+        return;
+    }
+    let from = h["from"].as_str().map(str::to_string);
+    let to = h["to"].as_str().unwrap_or("").to_string();
+    let why = u["error"].as_str().filter(|e| !e.is_empty()).unwrap_or("it stopped");
+    let still = from.as_deref().map(|f| format!("Nothing was stopped; the host is still on {f}.")).unwrap_or_else(|| "Nothing was stopped.".to_string());
+    shared.host_phase("failed", from.as_deref(), &to, Some(format!("The host did not finish its update to {to}: {why}. {still}")));
 }
 
 /// What was read of the host's tools is old once one is asked to update (its step is read at the next draw).
@@ -337,6 +420,18 @@ pub fn view_tracks(shared: &Shared, roots: &Roots) -> Value {
         });
         row["current"] = json!(current);
         row["channel"] = json!(channel_of(&st, track));
+        // A build this launcher verified and made ready before is ready now, checked yet or not (Tynn #1129): a launcher
+        // that has just taken over has no rows until its first check, and the host asks it, after its drain, whether its
+        // update is still ready. "Unchecked" there left the host on the old build.
+        if row["state"] == "unchecked" {
+            if let Some((build, m)) = ready_build(roots, &keys, track, current.as_deref()) {
+                row["state"] = json!("ready");
+                row["offer"] = json!({"build": build, "notes": null, "prerelease": null});
+                if let Some(c) = m.with_client {
+                    row["withClient"] = json!(c);
+                }
+            }
+        }
         // What was applied since the check is no longer on offer.
         if row["state"] == "ready" && ready_build(roots, &keys, track, current.as_deref()).is_none() {
             row["state"] = json!("up-to-date");
@@ -345,6 +440,11 @@ pub fn view_tracks(shared: &Shared, roots: &Roots) -> Value {
         if track == Track::Launcher {
             if let Some(why) = shared.launcher_why.lock().unwrap_or_else(|p| p.into_inner()).clone() {
                 row["why"] = json!(why);
+            }
+        }
+        if row["state"] == "ready" {
+            if let Some(f) = shared.failure_of(track.as_str()) {
+                row["applyFailed"] = f;
             }
         }
         rows.push(row);

@@ -441,6 +441,105 @@ fn a_new_launcher_that_does_not_take_the_pipe_is_ended_and_the_old_one_kept() {
     }
 }
 
+// --- Tynn #1129: a host update is never left half done ------------------------------------------------------------
+//
+// On the owner's Windows machine "Update all" left the client, the browser and the launcher on the new round and the host
+// on the old one. The launcher's own update handed over while the host was still draining: the old launcher went, and
+// with it the host's swap; the new launcher had not checked yet, so the host's question after its drain ("is my update
+// still ready?") was answered no, and the host stayed old with nothing said.
+
+/// A host update and a launcher update ready at once: the launcher as installed, the old host draining slowly.
+fn host_and_launcher_ready(name: &str, host_mode: &str) -> (PathBuf, Roots, Feed, Launcher, Wire, u32, u32) {
+    let (base, r, key) = setup(name);
+    if cfg!(windows) {
+        install_fakes(&r, &key, &base);
+    }
+    let exe = installed_launcher(&base, &r, &key);
+    std::fs::write(r.data.join(format!("fake-host-mode-{OLD}.txt")), host_mode).unwrap();
+    let feed = Feed::start(&base.join("feed"));
+    let me = std::fs::read(env!("CARGO_BIN_EXE_genie")).unwrap();
+    write_package(&feed.dir, &key, &Package::new("launcher", NEW, vec![(launcher_executable_name().into(), me)]));
+    feed.publish("launcher", NEW, false);
+    write_package(&feed.dir, &key, &fake_host_package(NEW));
+    feed.publish("host", NEW, false);
+    write_package(&feed.dir, &key, &fake_client_package(NEW));
+    feed.publish("client", NEW, false);
+    let mut c = launcher_reading(&r, &key, &feed, Some(&exe), &[]);
+    c.env("HOME", base.join("home")).env_remove("XDG_DATA_HOME");
+    let l = start_with(&r, &key, c);
+    let old_launcher = l.child.id();
+    let mut w = Wire::hello(&r);
+    let old_host = ok(&w.call("launcher.ensureHost", json!([])))["pid"].as_u64().unwrap() as u32;
+    let check = w.call("launcher.check", json!([]));
+    assert_eq!(row(ok(&check), "host")["state"], "ready", "{check}");
+    assert_eq!(row(ok(&check), "launcher")["state"], "ready", "{check}");
+    assert_eq!(current(&r, "host"), OLD);
+    (base, r, feed, l, w, old_launcher, old_host)
+}
+
+#[test]
+fn a_launcher_update_asked_while_the_host_drains_waits_for_the_hosts_swap_and_both_end_new() {
+    let _one = one_at_a_time();
+    let (_base, r, _feed, mut l, mut w, old_launcher, old_host) = host_and_launcher_ready("u-host-then-self", "slow-drain");
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    wait_for("the host drains", 15, || verbs(&r).iter().any(|v| v == "drain"));
+    // "Update all" asks for the launcher next, at once (src/ui.rs updates_act): the host is still draining.
+    let asked = w.call("launcher.apply", json!([{"track": "launcher"}]));
+    ok(&asked);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(launcher_pid(&r), Some(old_launcher), "the launcher did not hand over in the middle of the host's update: {asked}");
+    assert!(matches!(l.child.try_wait(), Ok(None)), "the launcher that is swapping the host is still running");
+    wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
+    wait_for("then the launcher handed over", 60, || launcher_pid(&r).map_or(false, |p| p != old_launcher && pid_alive(p)));
+    let j = journal(&r);
+    let got: Vec<&str> = j.iter().map(|(v, _, _)| v.as_str()).collect();
+    assert!(!got.contains(&"not-ready"), "the host's update was still ready after its drain: {j:?}");
+    assert!(j.iter().any(|(v, pid, rest)| v == "apply-asked" && *pid == old_host && rest.ends_with("ok")), "the launcher took the host's swap: {j:?}");
+    assert_eq!(current(&r, "host"), NEW, "the host is on the new build");
+    assert_eq!(current(&r, "client"), NEW, "with its client");
+    assert_eq!(current(&r, "launcher"), NEW, "and the launcher after it");
+}
+
+#[test]
+fn a_host_that_gives_up_after_its_drain_is_said_on_the_host_row_and_can_be_asked_again() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, old) = host_update_ready("u-host-gives-up", &[], None);
+    // The old host, asked to install, drains and then finds its update no longer ready (read when its install starts).
+    std::fs::write(r.data.join(format!("fake-host-mode-{OLD}.txt")), "refuse-after-drain").unwrap();
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    wait_for("the host gave up after its drain", 20, || verbs(&r).iter().any(|v| v == "not-ready"));
+    // The Updates window's view (`launcher.updates` with the host's tools, as the window reads it).
+    wait_for("the update is no longer said to be in progress", 20, || {
+        let v = ok(&w.call("launcher.updates", json!([]))).clone();
+        v["hostUpdate"]["phase"] == "failed"
+    });
+    let v = ok(&w.call("launcher.updates", json!([]))).clone();
+    let host = row(&v, "host");
+    assert_eq!(host["state"], "ready", "the update is still there to try again: {v}");
+    let why = host["applyFailed"]["why"].as_str().unwrap_or("");
+    assert!(why.contains("no longer ready"), "the host's own words: {v}");
+    assert!(why.contains(OLD), "which part failed: the host is still on {OLD}: {v}");
+    assert!(host["applyFailed"]["at"].as_u64().unwrap_or(0) > 0, "each failure is stamped: {v}");
+    assert_eq!(current(&r, "host"), OLD);
+    assert_eq!(host_pid(&r), Some(old), "the old host is still running, nothing was stopped");
+}
+
+#[test]
+fn a_launcher_that_has_not_checked_yet_lists_a_host_build_already_made_ready_as_ready() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, mut l, _w, _old) = host_update_ready("u-host-new-launcher", &[], None);
+    // A launcher started again (a hand-over, a restart): its rows are empty until its first check, 90 s on.
+    let _ = l.child.kill();
+    let _ = l.child.wait();
+    wait_for("the launcher is gone", 15, || launcher_pid(&r).map_or(true, |p| !pid_alive(p)));
+    let _l2 = start_with(&r, &key, launcher_reading(&r, &key, &feed, None, &[]));
+    let mut w = Wire::hello(&r);
+    let v = ok(&w.call("launcher.updates", json!([{"tools": false}]))).clone();
+    let host = row(&v, "host");
+    assert_eq!(host["state"], "ready", "the host build it verified and made ready is ready: {v}");
+    assert_eq!(host["offer"]["build"], NEW, "{v}");
+}
+
 #[test]
 fn a_host_update_opens_genie_again_when_a_window_was_open_on_the_new_client() {
     // Under the launcher a window leaves when the host installs (src/core/quit.ts installQuit): the launcher swaps the

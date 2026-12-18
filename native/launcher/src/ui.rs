@@ -551,7 +551,7 @@ fn updates_act(ctx: std::sync::Arc<crate::control::Context>, msg: Value, proxy: 
     use std::sync::atomic::Ordering;
     std::thread::spawn(move || {
         let kind = msg["kind"].as_str().unwrap_or("");
-        ui_say!("genie: updates window: {kind} {}", msg["track"].as_str().unwrap_or(""));
+        ui_say!("genie: updates window: {kind} {}", msg["track"].as_str().or(msg["tool"].as_str()).unwrap_or(""));
         match kind {
             "check" => {
                 CHECKING.store(true, Ordering::SeqCst);
@@ -570,8 +570,16 @@ fn updates_act(ctx: std::sync::Arc<crate::control::Context>, msg: Value, proxy: 
             }
             // A host's tool (L7): the host's installer asked; the window redraws from the host's rows as it moves.
             "applyTool" => {
+                // Why it did not start is said on the tool's row, with Retry (Tynn #1129), until it is asked again.
+                let what = msg["tool"].as_str().map(|t| format!("tool:{t}"));
+                if let Some(w) = &what {
+                    ctx.updates.apply_asked(w);
+                }
                 if let Err(why) = crate::updates::apply_tool(&ctx.roots, &msg) {
                     ui_say!("genie: updates window: {why}");
+                    if let Some(w) = &what {
+                        ctx.updates.apply_failed(w, &why);
+                    }
                 }
                 crate::updates::tools_changed(&ctx.updates);
             }
