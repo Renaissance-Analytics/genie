@@ -145,13 +145,15 @@ function clickAcross(p: ReturnType<typeof load>, pressed: El, between: () => voi
 
 const notes = '# Genie host 2026.12.18-1\n\nAgents keep their place across a host restart.\n\n## Fixed\n- a slow start\n';
 const TOOLS = Array.from({ length: 40 }, (_, i) => ({ tool: `php-worker-${i + 1}`, label: `PHP worker ${i + 1}`, installed: '8.4.1', to: '8.4.2', tone: 'update-available' }));
+/** A track's row as `launcher.updates` has it (src/updates.rs view_tracks). */
+type TrackRow = { track: string; current: string; channel: string; state: string; offer: { build: string; notes: string | null; prerelease: boolean | null } | null; restartsHost?: boolean; applyFailed?: { why: string; at: number } };
 const VIEW = {
     tracks: [
         { track: 'host', current: '2026.11.28-1', channel: 'stable', state: 'ready', offer: { build: '2026.12.18-1', notes, prerelease: false }, restartsHost: true },
         { track: 'client', current: '2026.12.18-1', channel: 'stable', state: 'up-to-date', offer: null },
         { track: 'browser', current: '2026.12.18-1', channel: 'stable', state: 'up-to-date', offer: null },
         { track: 'launcher', current: '2026.12.18-1', channel: 'stable', state: 'up-to-date', offer: null },
-    ],
+    ] as TrackRow[],
     tools: { host: true, rows: TOOLS, checkedAt: 1, checking: false },
     hostUpdate: {},
     checking: false,
@@ -242,7 +244,7 @@ describe('a clicked Update says so until the view says otherwise (#1129)', () =>
         p.render(VIEW);
         (buttonOf(p, 'host') as El).click();
         const why = 'The host did not answer: Genie’s agent host is not connected. Nothing was changed; the host is still 2026.11.28-1.';
-        const failed = (at: number) => changed((v) => { (v.tracks[0] as Record<string, unknown>).applyFailed = { why, at }; });
+        const failed = (at: number) => changed((v) => { v.tracks[0]!.applyFailed = { why, at }; });
         p.render(failed(1));
         const b = buttonOf(p, 'host') as El;
         expect(rowOf(p, 'host')?.textContent).toContain(why);
