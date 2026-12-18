@@ -122,6 +122,41 @@ export function budgetVerdict(gaps, budgetMs) {
 }
 
 /**
+ * WHOSE LATENESS A genie-host GAP IS (the beta.68 gate 1218-033444-49154e, its one red row): what the host's own CPU
+ * profile shows over the gap. The gauge is a 10 ms timer; a beat late by 156 ms says only that the thread did not run its
+ * timers. Busy (JS, native "(program)" or GC) for at least `busyShare` of the sampled time: the host was held by work,
+ * and the gap is Genie's. Idle for most of it, or no sample taken inside it at all where the profile covers it: the host
+ * sat in its event loop with a timer due, or its own sampler (another thread of the same process, at 1 ms) did not run
+ * either. That is a process the machine did not schedule, a MACHINE STALL. A gap no profile covers is Genie's: missing
+ * evidence never excuses a gap. Returns the numbers the verdict is made on, for the MACHINE STALL line.
+ */
+export function hostGapCause(index, fromMs, toMs, { busyShare = 0.5 } = {}) {
+    const first = index?.samples[0]?.t, last = index?.samples.at(-1)?.t;
+    if (!index || !(first <= fromMs) || !(last >= toMs)) return { cause: 'genie', busyMs: null, idleMs: null, samples: 0, why: 'no profile covers it' };
+    const w = windowProfile(index, fromMs, toMs, { top: 1 });
+    const busyMs = Math.round((w.ms.js + w.ms.program + w.ms.gc) * 10) / 10, idleMs = w.ms.idle;
+    const base = { busyMs, idleMs, samples: w.samples, top: w.stacks[0]?.stack ?? null };
+    if (w.samples === 0) return { cause: 'machine', ...base, why: 'no sample inside it: the profiler thread was not run either' };
+    if (busyMs >= busyShare * (busyMs + idleMs)) return { cause: 'genie', ...base, why: `busy ${busyMs} of ${Math.round((busyMs + idleMs) * 10) / 10} sampled ms` };
+    return { cause: 'machine', ...base, why: `idle ${idleMs} of ${Math.round((busyMs + idleMs) * 10) / 10} sampled ms, over ${w.samples} samples` };
+}
+
+/**
+ * THE HOST BUDGET, by cause: gaps (each with its `cause` from hostGapCause) over `budgetMs` that were Genie's fail it; the
+ * machine's are listed as `stalls`, never dropped. More than `maxStalls` of them, or more than `maxStallMs` stalled in
+ * all, and the machine was too busy elsewhere to measure Genie on: `infra`, which is not a pass.
+ */
+export function hostBudgetVerdict(gaps, budgetMs, { maxStalls = 5, maxStallMs = 1000 } = {}) {
+    const overs = gaps.filter((g) => g.ms > budgetMs);
+    const genie = overs.filter((g) => g.cause?.cause !== 'machine');
+    const stalls = overs.filter((g) => g.cause?.cause === 'machine').map((g) => ({ ms: Math.round(g.ms * 10) / 10, startedMs: g.startedMs, ...g.cause }));
+    const stallMs = Math.round(stalls.reduce((a, g) => a + g.ms, 0) * 10) / 10;
+    const infra = stalls.length > maxStalls || stallMs > maxStallMs;
+    const worstMs = Math.round(Math.max(0, ...genie.map((g) => g.ms)) * 10) / 10;
+    return { ok: genie.length === 0 && !infra, infra, budgetMs, over: genie.length, worstMs, stalls, stallMs, maxStalls, maxStallMs };
+}
+
+/**
  * THE FILES STATE BUDGET (Tynn #522, L2): per `files.state` call, how many metadata pages main served, in each pass's
  * build. Within `maxPerState`, and a later pass (a longer session: more paths changed before it) no costlier than
  * `growth`× the first plus `slack`. A pass with no `files.state` call fails: the Files panel never read, nothing measured.
