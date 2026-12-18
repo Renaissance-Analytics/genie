@@ -90,9 +90,9 @@
  * Exit: 0 every check passed; 1 a check failed (or a deadline was missed); 2 cannot run here.
  */
 import {
-    OS, OwnPids, SYNC_MS, WIN, alive, check, commandLine, contiguous, descends, executableOf, freePort, openClient, openLinuxTrayMenu, ownHome, parents,
-    pressKey, processesNamed, providerStarts, providerUnderHost, readJson, readOr, readProcesses, refuse, run, since, shot, sleep, step, testMachineOrRefuse,
-    ticksOf, until, wireAttach, wireCall, wireHello,
+    OS, OwnPids, SYNC_MS, WIN, alive, check, commandLine, contiguous, descends, executableOf, freePort, identityOf, openClient, openLinuxTrayMenu, ownHome,
+    parents, pressKey, processesNamed, providerStarts, providerUnderHost, readJson, readOr, readProcesses, refuse, restoredStream, run, since, shot, sleep, step,
+    testMachineOrRefuse, ticksOf, until, wireAttach, wireCall, wireHello,
 } from './launcher-row-lib.mjs';
 import { ARCH, PLATFORM, startFeed } from './ci/local-track-feed.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -848,8 +848,13 @@ async function versionSkew() {
     check(hostCmd.includes(join(CODE_ROOT, 'host', NEW)) || (WIN && hostCmd.toLowerCase().includes(join(CODE_ROOT, 'host', NEW).toLowerCase())), `14e. against the INSTALLED host ${NEW}, run from its own folder`, hostCmd.slice(0, 240));
     await skewTurn(oldNew, '14', `client-${OLD}-host-${NEW}`, 'oldclient');
     for (const ag of agents) {
-        const t = await until(async () => { const x = await ticksOf(oldNew.cdp, ag.id).catch(() => null); return x && x.running && x.pids.some((p) => p !== ag.pid) ? x : null; }, 90_000);
-        check(t !== null, `14t. ${ag.name}, restored under the host ${NEW}, streams into the client ${OLD}`, t ? `pids ${JSON.stringify(t.pids)}` : 'no new provider in its ledger');
+        // A NEW provider by its identity, not its pid alone: Windows can hand the restored provider its agent's old pid
+        // back (restoredStream). The ledger must grow from here on: the old provider went with the old host.
+        const seen = { pid: ag.pid, created: agentPids.created(ag.pid) };
+        const base = await ticksOf(oldNew.cdp, ag.id).catch(() => null);
+        let last = { ok: false, why: 'its ledger could not be read' };
+        const t = await until(async () => { const x = await ticksOf(oldNew.cdp, ag.id).catch(() => null); last = restoredStream(base, x, seen, identityOf); return last.ok ? x : null; }, 90_000);
+        check(t !== null, `14t. ${ag.name}, restored under the host ${NEW}, streams into the client ${OLD}`, last.why);
         for (const p of t?.pids ?? []) restoredPids.add(p);
     }
     shot(`version-skew-client-old-host-new-${OS}.png`);

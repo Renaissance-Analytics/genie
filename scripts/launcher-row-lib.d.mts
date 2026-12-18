@@ -33,3 +33,4 @@ export class OwnPids implements Iterable<number> {
     [Symbol.iterator](): Iterator<number>;
     roots(): Array<{ pid: number; created: number | null | undefined }>;
 }
+export function restoredStream(before: { size: number } | null, x: { running: boolean | null; pids: number[]; max: number; size: number } | null, seen: { pid: number; created: number | null | undefined }, identityNow: (pid: number) => number | null | undefined): { ok: boolean; why: string };

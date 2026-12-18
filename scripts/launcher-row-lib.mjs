@@ -781,6 +781,28 @@ export async function ticksOf(cdp, agentId) {
     const max = ticks.size === 0 ? 0 : Math.max(...ticks.keys());
     return { running: detail.running, ticks, pids, max, size: text.length };
 }
+/**
+ * CHECK 14t: an agent restored under the new host streams from a NEW provider (item 1218-015619-710676, run 1). Its ledger
+ * grew since `before` (read after the host update, when the old provider had gone), and it shows a provider other than
+ * the one `seen` at check 4: another pid, or the SAME pid naming another process (`identityNow` gives its creation time;
+ * Windows hands a freed pid out again within seconds: ticker-3's old provider pid 2704 became the new host's spawn host).
+ * `before` null: the ledger could not be read before the wait, so growth is not asked for.
+ * @returns {{ ok: boolean, why: string }}
+ */
+export function restoredStream(before, x, seen, identityNow) {
+    if (!x) return { ok: false, why: 'its ledger could not be read' };
+    const said = `ticks to ${x.max}, pids ${JSON.stringify(x.pids)}, ledger ${before?.size ?? '(unread)'} → ${x.size} chars`;
+    if (!x.running) return { ok: false, why: `its session is not running (${said})` };
+    if (before && x.size <= before.size) return { ok: false, why: `its ledger did not grow (${said})` };
+    if (x.pids.some((p) => p !== seen.pid)) return { ok: true, why: said };
+    if (!x.pids.includes(seen.pid)) return { ok: false, why: `no provider in its ledger (${said})` };
+    const now = identityNow(seen.pid);
+    if (typeof seen.created === 'number' && typeof now === 'number' && now !== seen.created) {
+        return { ok: true, why: `${said}; pid ${seen.pid} is a NEW process (created ${now}; the provider before the update was created ${seen.created}): the pid was handed out again` };
+    }
+    const what = now === null ? 'has gone' : typeof now !== 'number' || typeof seen.created !== 'number' ? 'could not be told apart from the provider before the update (its creation time unread)' : 'is still the provider from before the update';
+    return { ok: false, why: `no new provider in its ledger (${said}; pid ${seen.pid} ${what})` };
+}
 /** The first tick missing from `from` to `to`, or null when every one is there. */
 export const contiguous = (ticks, from, to) => { for (let n = from; n <= to; n++) if (!ticks.has(n)) return n; return null; };
 
