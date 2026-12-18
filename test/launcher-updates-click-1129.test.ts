@@ -91,17 +91,19 @@ class El extends Nd {
 }
 /** The page's <body> markup, up to its script, as nodes (its comments left out). */
 function parse(html: string, into: El) {
-    const body = html.slice(html.indexOf('>', html.indexOf('<body')) + 1, html.lastIndexOf('<script>')).replace(/<!--[\s\S]*?-->/g, '');
+    const body = html.slice(html.indexOf('>', html.indexOf('<body')) + 1, html.lastIndexOf('<script>'));
     const stack: El[] = [into];
-    for (const m of body.matchAll(/<(\/?)([a-zA-Z0-9]+)((?:\s+[^\s=>/]+(?:="[^"]*")?)*)\s*(\/?)>|([^<]+)/g)) {
+    // A comment is its own token and is passed over (never a replace over the markup: CodeQL reads that as sanitizing).
+    for (const m of body.matchAll(/(<!--[\s\S]*?-->)|<(\/?)([a-zA-Z0-9]+)((?:\s+[^\s=>/]+(?:="[^"]*")?)*)\s*(\/?)>|([^<]+)/g)) {
+        if (m[1] !== undefined) continue;
         const top = stack[stack.length - 1] as El;
-        if (m[5] !== undefined) { if (m[5].trim()) top.childNodes.push(Object.assign(new Tx(m[5]), { parentNode: top })); continue; }
-        if (m[1]) { stack.pop(); continue; }
-        const e = new El(m[2] as string);
-        for (const a of (m[3] ?? '').matchAll(/([^\s=]+)(?:="([^"]*)")?/g)) e.attrs.set(a[1] as string, a[2] ?? '');
+        if (m[6] !== undefined) { if (m[6].trim()) top.childNodes.push(Object.assign(new Tx(m[6]), { parentNode: top })); continue; }
+        if (m[2]) { stack.pop(); continue; }
+        const e = new El(m[3] as string);
+        for (const a of (m[4] ?? '').matchAll(/([^\s=]+)(?:="([^"]*)")?/g)) e.attrs.set(a[1] as string, a[2] ?? '');
         e.parentNode = top;
         top.childNodes.push(e);
-        if (!m[4]) stack.push(e);
+        if (!m[5]) stack.push(e);
     }
 }
 function load() {
