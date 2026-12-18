@@ -26,6 +26,12 @@
  * the run began (`since`): a pid the machine handed out again to something older is never ours. Never by a name or a
  * pattern, so another Genie on the machine is not touched.
  *
+ * A ROOT IS THE PROCESS THE RUN SAW, not its pid (beta.68 gate 1218-000822-3cac1b, Windows version-skew): pid 1168 was a
+ * test agent's provider; after the host update Windows handed 1168 to a new svchost.exe, created AFTER the run began, and
+ * the cleanup took it for its own, could not end it and failed at the bound. A root given as `{ pid, created }` (the
+ * creation time the run read when it first saw the pid) is taken only while that pid still names a process created then;
+ * `created: null` (it had gone when first seen) is never taken by its pid. A bare pid keeps the `since` rule alone.
+ *
  * From a .ps1 row:  node scripts/end-own-tree.mjs --since <unix ms> --tree <app pid> [--root <pid> ...] [--bound <ms>]
  * exits 0 when nothing of the run is left, 1 when something is (named), 2 on a bad call.
  */
@@ -34,8 +40,19 @@ import { pathToFileURL } from 'node:url';
 
 /** @typedef {{ pid: number, ppid: number, created: number, name: string, cmd: string }} ProcessRow */
 
-/** How the table is asked for: one line per process, the command line last because it may hold any character. */
-export const TABLE_SCRIPT = 'Get-CimInstance Win32_Process | ForEach-Object { $c = 0; if ($_.CreationDate) { $c = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }; "$($_.ProcessId)|$($_.ParentProcessId)|$c|$($_.Name)|$($_.CommandLine)" }';
+/** The last line of every read: output without it did not finish, and is never read as "no such process". */
+export const TABLE_END = 'END-OF-PROCESS-TABLE';
+/**
+ * How the table is asked for (every process, or only `pids`): one line per process, the command line last because it may
+ * hold any character, then TABLE_END. A CIM error stops the read before the mark (`$ErrorActionPreference = 'Stop'`).
+ * @param {ReadonlyArray<number> | null} [pids]
+ */
+export function tableScript(pids = null) {
+    if (pids !== null && (pids.length === 0 || pids.some((pid) => !Number.isSafeInteger(pid) || pid < 0))) throw new Error(`tableScript: not a list of pids: ${JSON.stringify(pids)}`);
+    const filter = pids === null ? '' : ` -Filter "${pids.map((pid) => `ProcessId=${pid}`).join(' OR ')}"`;
+    return `$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process${filter} | ForEach-Object { $c = 0; if ($_.CreationDate) { $c = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }; "$($_.ProcessId)|$($_.ParentProcessId)|$c|$($_.Name)|$($_.CommandLine)" }; '${TABLE_END}'`;
+}
+export const TABLE_SCRIPT = tableScript();
 
 /** @param {string} text @returns {ProcessRow[]} */
 export function parseProcessTable(text) {
@@ -48,24 +65,53 @@ export function parseProcessTable(text) {
 }
 
 /**
+ * One read's output: its rows, or why it is not a read. `whole`: the full table, which is never empty; only some pids
+ * asked for, none alive, is a real answer ("no such process").
+ * @param {string} text @param {{ whole: boolean }} opts
+ * @returns {{ ok: boolean, rows: ProcessRow[], error: string | null }}
+ */
+export function parseProcessRead(text, { whole }) {
+    const out = String(text ?? '');
+    if (!out.split(/\r?\n/).some((line) => line.trim() === TABLE_END)) return { ok: false, rows: [], error: 'the read did not finish (no end mark in its output)' };
+    const rows = parseProcessTable(out);
+    if (whole && rows.length === 0) return { ok: false, rows, error: 'PowerShell printed no process' };
+    return { ok: true, rows, error: null };
+}
+
+/** @typedef {number | { pid: number | null | undefined, created?: number | null }} Root */
+
+/**
  * This run's processes in a table: the roots, and everything started by one of them, created after the run began.
- * `roots` may name pids that are no longer in the table: their children are still theirs.
- * @param {ReadonlyArray<ProcessRow>} rows @param {ReadonlyArray<number>} roots @param {number} since
+ * `roots` may name pids that are no longer in the table: their children are still theirs. A root with `created` is the
+ * process the run saw: its pid now naming a process created at another time (the pid handed out again) is not ours, and
+ * neither is anything under it.
+ * @param {ReadonlyArray<ProcessRow>} rows @param {ReadonlyArray<Root>} roots @param {number} since
  * @returns {Map<number, ProcessRow>}
  */
 export function treeOf(rows, roots, since) {
+    /** pid -> the creation times it was seen with (undefined: not known, so any created after `since`). */
+    const seen = new Map();
+    for (const root of roots) {
+        const pid = typeof root === 'number' ? root : root?.pid;
+        if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+        if (!seen.has(pid)) seen.set(pid, new Set());
+        seen.get(pid).add(typeof root === 'number' ? undefined : root.created);
+    }
     const ours = (r) => r.created >= since;
-    const parents = new Set(roots);
+    const isRoot = (r) => ours(r) && (seen.get(r.pid).has(undefined) || seen.get(r.pid).has(r.created));
+    // A child of a root that has left the table: started no earlier than the root it was seen as.
+    const bornUnder = (r, pid) => { const c = seen.get(pid); return !c || c.has(undefined) || c.has(null) || [...c].some((t) => t <= r.created); };
+    const parents = new Set(seen.keys());
     const own = new Map();
-    for (const r of rows) if (parents.has(r.pid) && ours(r)) own.set(r.pid, r);
-    // A root pid now held by something older than the run is not a parent of ours either.
-    for (const r of rows) if (parents.has(r.pid) && !ours(r)) parents.delete(r.pid);
+    for (const r of rows) if (seen.has(r.pid) && isRoot(r)) own.set(r.pid, r);
+    // A root pid now held by another process (older than the run, or not the one the run saw) is not a parent of ours either.
+    for (const r of rows) if (seen.has(r.pid) && !isRoot(r)) parents.delete(r.pid);
     for (let grew = true; grew;) {
         grew = false;
         for (const r of rows) {
             if (own.has(r.pid) || !parents.has(r.ppid) || !ours(r)) continue;
             const parent = own.get(r.ppid);
-            if (parent && parent.created > r.created) continue;
+            if (parent ? parent.created > r.created : !bornUnder(r, r.ppid)) continue;
             own.set(r.pid, r); parents.add(r.pid); grew = true;
         }
     }
@@ -76,12 +122,16 @@ const brief = (p) => `${p.name} ${p.pid} (parent ${p.ppid}) ${p.cmd.length > 260
 const lines = (s) => String(s ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 
 /**
- * @param {{ roots: ReadonlyArray<{ pid: number | null | undefined, what: string }>, treeRoot?: number | null, since: number, boundMs?: number, ports: import('./end-own-tree.d.mts').EndPorts }} input
+ * @param {{ roots: ReadonlyArray<{ pid: number | null | undefined, created?: number | null, what: string }>, treeRoot?: Root | null, since: number, boundMs?: number, ports: import('./end-own-tree.d.mts').EndPorts }} input
  * @returns {Promise<{ ok: boolean, left: ProcessRow[], ended: number, ms: number, words: string }>} words: what is left, for the row's own failure line
  */
-export async function endOwnTree({ roots, treeRoot = null, since, boundMs = 15_000, ports }) {
+export async function endOwnTree({ roots, treeRoot: treeRootGiven = null, since, boundMs = 15_000, ports }) {
     const began = ports.now();
-    const rootPids = roots.map((r) => r.pid).filter((pid) => Number.isSafeInteger(pid) && pid > 0);
+    const valid = (pid) => Number.isSafeInteger(pid) && pid > 0;
+    const rootIds = roots.filter((r) => valid(r.pid)).map((r) => ({ pid: r.pid, created: r.created }));
+    const rootPids = rootIds.map((r) => r.pid);
+    const treeRootId = typeof treeRootGiven === 'number' ? { pid: treeRootGiven, created: undefined } : treeRootGiven && valid(treeRootGiven.pid) ? treeRootGiven : null;
+    const treeRoot = treeRootId?.pid ?? null;
     /** Every process of this run ever seen, by pid. */
     const own = new Map();
     let reads = 0;
@@ -89,7 +139,7 @@ export async function endOwnTree({ roots, treeRoot = null, since, boundMs = 15_0
     const read = async () => {
         try {
             const rows = await ports.table(); reads += 1; unread = null;
-            for (const [pid, r] of treeOf(rows, [...rootPids, ...own.keys()], since)) if (!own.has(pid)) own.set(pid, r);
+            for (const [pid, r] of treeOf(rows, [...rootIds, ...[...own.values()].map((p) => ({ pid: p.pid, created: p.created }))], since)) if (!own.has(pid)) own.set(pid, r);
             // In the table now, and the same process (not its pid handed out again).
             return rows.filter((r) => own.get(r.pid)?.created === r.created);
         } catch (error) {
@@ -112,7 +162,7 @@ export async function endOwnTree({ roots, treeRoot = null, since, boundMs = 15_0
     }
 
     // The app's tree, the way the rows always ended it; its answer kept.
-    const appTree = treeRoot && running !== null ? new Set(treeOf(running, [treeRoot], since).keys()) : new Set();
+    const appTree = treeRoot && running !== null ? new Set(treeOf(running, [treeRootId], since).keys()) : new Set();
     if (treeRoot && (running === null || appTree.size > 0)) {
         const r = ports.taskkillTree(treeRoot);
         const ended = lines(r.out).map((l) => /PID (\d+)/.exec(l)?.[1]).filter(Boolean);
@@ -161,8 +211,8 @@ export function windowsPorts(log) {
         table: () => new Promise((resolve, reject) => {
             execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', TABLE_SCRIPT], { encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
                 if (error) { reject(new Error(error.killed ? 'PowerShell took over 60 s' : String(error.message).split(/\r?\n/)[0].slice(0, 200))); return; }
-                const rows = parseProcessTable(stdout);
-                if (rows.length === 0) reject(new Error('PowerShell printed no process')); else resolve(rows);
+                const read = parseProcessRead(stdout, { whole: true });
+                if (!read.ok) reject(new Error(read.error)); else resolve(read.rows);
             });
         }),
         taskkillTree: (pid) => {
@@ -180,13 +230,16 @@ export function windowsPorts(log) {
 
 /**
  * A row's whole cleanup on Windows: its app (with its tree), its host by the pid in the run's own record, and any other
- * pid the row itself started. `since` is when the row script began.
- * @param {{ app?: { pid?: number } | null, hostPid?: number | null, others?: ReadonlyArray<number>, since: number, boundMs?: number, log?: (line: string) => void }} input
+ * pid the row itself started. `since` is when the row script began. Each pid may come with the creation time the row read
+ * when it first saw it (`{ pid, created }`): then only that process is taken for it, never one the pid was handed to later.
+ * @param {{ app?: { pid?: number, created?: number | null } | null, hostPid?: Root | null, others?: ReadonlyArray<Root>, since: number, boundMs?: number, log?: (line: string) => void }} input
  */
 export async function endOwnRun({ app = null, hostPid = null, others = [], since, boundMs, log = (line) => { console.log(line); } }) {
     if (process.platform !== 'win32') throw new Error('endOwnRun is the Windows cleanup; elsewhere a row ends its process group');
-    const roots = [{ pid: app?.pid ?? null, what: 'the app' }, { pid: hostPid, what: 'genie-host' }, ...others.map((pid) => ({ pid, what: 'started by the row' }))];
-    return endOwnTree({ roots, treeRoot: app?.pid ?? null, since, ...(boundMs === undefined ? {} : { boundMs }), ports: windowsPorts(log) });
+    const id = (root) => (root !== null && typeof root === 'object' ? { pid: root.pid ?? null, created: root.created } : { pid: root ?? null, created: undefined });
+    const appId = id(app);
+    const roots = [{ ...appId, what: 'the app' }, { ...id(hostPid), what: 'genie-host' }, ...others.map((root) => ({ ...id(root), what: 'started by the row' }))];
+    return endOwnTree({ roots, treeRoot: appId.pid === null ? null : appId, since, ...(boundMs === undefined ? {} : { boundMs }), ports: windowsPorts(log) });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

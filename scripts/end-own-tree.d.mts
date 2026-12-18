@@ -10,6 +10,12 @@ export interface EndPorts {
 }
 export interface EndResult { ok: boolean; left: ProcessRow[]; ended: number; ms: number; words: string }
 export function parseProcessTable(text: string): ProcessRow[];
-export function treeOf(rows: readonly ProcessRow[], roots: readonly number[], since: number): Map<number, ProcessRow>;
-export function endOwnTree(input: { roots: ReadonlyArray<{ pid: number | null | undefined; what: string }>; treeRoot?: number | null; since: number; boundMs?: number; ports: EndPorts }): Promise<EndResult>;
-export function endOwnRun(input: { app?: { pid?: number } | null; hostPid?: number | null; others?: readonly number[]; since: number; boundMs?: number; log?: (line: string) => void }): Promise<EndResult>;
+export const TABLE_END: string;
+export const TABLE_SCRIPT: string;
+export function tableScript(pids?: readonly number[] | null): string;
+export function parseProcessRead(text: string, opts: { whole: boolean }): { ok: boolean; rows: ProcessRow[]; error: string | null };
+/** A pid, or the process the run saw: its pid and the creation time it had then (null: it had gone when first seen). */
+export type Root = number | { pid: number | null | undefined; created?: number | null };
+export function treeOf(rows: readonly ProcessRow[], roots: readonly Root[], since: number): Map<number, ProcessRow>;
+export function endOwnTree(input: { roots: ReadonlyArray<{ pid: number | null | undefined; created?: number | null; what: string }>; treeRoot?: Root | null; since: number; boundMs?: number; ports: EndPorts }): Promise<EndResult>;
+export function endOwnRun(input: { app?: { pid?: number; created?: number | null } | null; hostPid?: Root | null; others?: readonly Root[]; since: number; boundMs?: number; log?: (line: string) => void }): Promise<EndResult>;

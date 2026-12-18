@@ -9,6 +9,7 @@
  * machine (`testMachineOrRefuse`).
  */
 import { mainWindow } from './cdp-main-window.mjs';
+import { parseProcessRead, tableScript } from './end-own-tree.mjs';
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -100,28 +101,102 @@ export function alive(pid) {
     if (!Number.isInteger(pid) || pid <= 0) return false;
     try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
-let table = null;
-/** ONE read of every process's command line on Windows, kept for a minute (a single read has taken over 30 s on a loaded VM). */
-function readTable() {
-    const started = Date.now();
-    const script = 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)|$($_.CommandLine)" }';
-    try {
-        const out = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', timeout: 120_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
-        const lines = new Map();
-        for (const line of out.split(/\r?\n/)) { const i = line.indexOf('|'); if (i > 0 && line.slice(i + 1).trim()) lines.set(Number(line.slice(0, i)), line.slice(i + 1).trim()); }
-        console.log(`  (the process table: ${lines.size} command lines in ${Math.round((Date.now() - started) / 1000)} s)`);
-        return { at: Date.now(), lines, error: null };
-    } catch (error) {
-        return { at: Date.now(), lines: new Map(), error: error.code === 'ETIMEDOUT' ? 'PowerShell took over 120 s' : String(error.message).slice(0, 120) };
+/**
+ * A READ OF THE PROCESS TABLE THAT FAILED IS SAID AS ONE (beta.68 gate 1218-011938-54c7a3, Windows version-skew 14.5).
+ * These helpers used to answer an EMPTY parent map when PowerShell's read failed, and a command line from a minute-old
+ * copy of the table keyed by pid alone (a pid handed out again since read as another program), so a check failed as "not
+ * under the host" with the chain intact. Now every read is fresh, a failed or unfinished read is retried a bounded number
+ * of times (`readWithRetries`), and one that still fails is a failure of the READ, in those words.
+ */
+const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+/**
+ * Up to `tries` reads, `pause` ms apart, until one IS a read; each failed one said in the log.
+ * @param {() => { ok: boolean, rows: any[], error: string | null }} readOnce
+ */
+export function readWithRetries(readOnce, { tries = 3, pause = 1_000, log = (line) => { console.log(line); }, wait = sleepSync, what = 'the process table' } = {}) {
+    let last = { ok: false, rows: [], error: 'not read' };
+    for (let i = 1; i <= tries; i++) {
+        last = readOnce();
+        if (last.ok) return { ...last, tries: i };
+        log(`  (${what}: read ${i} of ${tries} failed: ${last.error})`);
+        if (i < tries) wait(pause);
     }
+    return { ...last, ok: false, tries };
+}
+/** One read on Windows: every process (`pids` null) or only those, as scripts/end-own-tree.mjs reads them. */
+function readOnceWindows(pids) {
+    try {
+        const out = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', tableScript(pids)], { encoding: 'utf8', timeout: 120_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+        return parseProcessRead(out, { whole: pids === null });
+    } catch (error) {
+        return { ok: false, rows: [], error: error.code === 'ETIMEDOUT' ? 'PowerShell took over 120 s' : String(error.message).split(/\r?\n/)[0].slice(0, 160) };
+    }
+}
+/** One read on Linux, from /proc: `created` is the start time in clock ticks since boot (its identity, like Windows'). */
+function readOnceLinux(pids) {
+    let names;
+    try { names = pids === null ? readdirSync('/proc').filter((n) => /^\d+$/.test(n)) : pids.map(String); } catch (error) { return { ok: false, rows: [], error: `/proc: ${error.code ?? error.message}` }; }
+    const rows = [];
+    for (const name of names) {
+        const stat = readOr(`/proc/${name}/stat`);
+        const rest = stat.slice(stat.lastIndexOf(') ') + 2).split(' ');
+        if (rest.length < 20) continue;
+        let cmd = '';
+        try { cmd = readFileSync(`/proc/${name}/cmdline`, 'utf8').split('\0').filter(Boolean).join(' '); } catch { /* gone meanwhile */ }
+        rows.push({ pid: Number(name), ppid: Number(rest[1]), created: Number(rest[19]), name: stat.slice(stat.indexOf('(') + 1, stat.lastIndexOf(')')), cmd });
+    }
+    if (pids === null && rows.length === 0) return { ok: false, rows, error: '/proc listed no process' };
+    return { ok: true, rows, error: null };
+}
+/**
+ * The process table now (`pids` null), or only `pids`: `{ ok, rows, error, tries }`. A read that failed, did not finish
+ * or (whole) printed nothing is NOT an empty table: `ok` is false and `error` says why, after up to 3 tries.
+ * @param {ReadonlyArray<number> | null} [pids]
+ */
+export function readProcesses(pids = null) {
+    if (pids !== null && pids.length === 0) return { ok: true, rows: [], error: null, tries: 0 };
+    return readWithRetries(() => (WIN ? readOnceWindows(pids) : readOnceLinux(pids)));
 }
 /** A process's command line, or why it could not be read: never an empty string that reads as "not that program". */
 export function commandLine(pid) {
     if (!WIN) {
         try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').join(' ').trim(); } catch (error) { return `(unread: ${error.code ?? error.message})`; }
     }
-    if (!table || Date.now() - table.at > 60_000 || !table.lines.has(Number(pid))) table = readTable();
-    return table.lines.get(Number(pid)) ?? `(unread: ${table.error ?? 'not in the process table'})`;
+    if (!Number.isSafeInteger(Number(pid)) || Number(pid) <= 0) return `(unread: not a pid: ${pid})`;
+    const read = readProcesses([Number(pid)]);
+    if (!read.ok) return `(unread: the process table could not be read (${read.tries} tries): ${read.error})`;
+    const row = read.rows.find((r) => r.pid === Number(pid));
+    if (!row) return '(unread: no such process)';
+    return row.cmd || '(unread: it has no command line)';
+}
+/**
+ * WHICH process a pid names now, by its creation time (Windows: CIM's CreationDate in ms, as end-own-tree.mjs reads it):
+ * a number; null when no process has that pid; undefined when the table could not be read.
+ */
+export function identityOf(pid) {
+    if (!WIN) return undefined;
+    const read = readProcesses([pid]);
+    if (!read.ok) { console.log(`  (pid ${pid}: which process it is was not read: ${read.error})`); return undefined; }
+    return read.rows.find((r) => r.pid === pid)?.created ?? null;
+}
+/**
+ * THE PIDS A RUN LEARNED, EACH AS THE PROCESS IT WAS WHEN FIRST SEEN (beta.68 gate 1218-000822-3cac1b): a provider's pid,
+ * handed by Windows to a new svchost.exe after the provider had gone, was taken by the cleanup for the run's own. The
+ * identity is read ONCE, at first sight (or given, when the caller has it); adding the pid again never reads it again,
+ * because by then the pid may name something else. `roots()` is what scripts/end-own-tree.mjs takes. Iterates as pids.
+ */
+export class OwnPids {
+    constructor(identify = identityOf) { this.identify = identify; this.first = new Map(); }
+    add(pid, created) {
+        if (!Number.isSafeInteger(pid) || pid <= 0 || this.first.has(pid)) return this;
+        this.first.set(pid, created !== undefined ? created : this.identify(pid));
+        return this;
+    }
+    has(pid) { return this.first.has(pid); }
+    created(pid) { return this.first.get(pid); }
+    get size() { return this.first.size; }
+    [Symbol.iterator]() { return this.first.keys(); }
+    roots() { return [...this.first].map(([pid, created]) => ({ pid, created })); }
 }
 /** The program a process runs, by its path (Linux: /proc/<pid>/exe; Windows: its ExecutablePath), or why it is unread. */
 export function executableOf(pid) {
@@ -158,7 +233,7 @@ export async function processesNamed(needle) {
     // The command line last, and whole: it may hold a `|` of its own.
     return r.stdout.split(/\r?\n/).map((l) => l.trim().split('|')).filter((p) => p.length >= 4 && /^\d+$/.test(p[0])).map(([pid, ppid, start, ...cmd]) => ({ pid: Number(pid), ppid: Number(ppid), key: `${pid}@${start}`, cmd: cmd.join('|') }));
 }
-/** Every process's parent, now: pid -> ppid (Linux /proc; Windows one CIM read without command lines). */
+/** Every process's parent, now: pid -> ppid (Linux /proc; Windows one CIM read). Throws when the table cannot be read. */
 export function parents() {
     const map = new Map();
     if (!WIN) {
@@ -170,10 +245,10 @@ export function parents() {
         }
         return map;
     }
-    try {
-        const out = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId | ForEach-Object { "$($_.ProcessId)|$($_.ParentProcessId)" }'], { encoding: 'utf8', timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
-        for (const line of out.split(/\r?\n/)) { const [p, pp] = line.trim().split('|'); if (/^\d+$/.test(p ?? '') && /^\d+$/.test(pp ?? '')) map.set(Number(p), Number(pp)); }
-    } catch { /* an empty map: nothing descends, and the check says so */ }
+    // A table that could not be read is not a table where nothing descends: the read's failure, in its words.
+    const read = readProcesses();
+    if (!read.ok) throw new Error(`the process table could not be read (${read.tries} tries): ${read.error}`);
+    for (const r of read.rows) map.set(r.pid, r.ppid);
     return map;
 }
 /** Whether `pid` is `ancestor` or started under it, by the parent pids (bounded: a chain is never this long). */
@@ -184,6 +259,27 @@ export function descends(pid, ancestor, map) {
         at = map.get(at);
     }
     return false;
+}
+/**
+ * Whether `pid` is a stub-codex provider under `host`, judged on ONE read (its parents and its command line from the same
+ * table), and when it is not, WHICH part said no: the read, the pid missing, the chain, or the program.
+ * @param {{ ok: boolean, rows: Array<{ pid: number, ppid: number, name: string, cmd: string }>, error: string | null, tries?: number }} read
+ * @param {number | null} pid @param {number} host @returns {{ ok: boolean, why: string }}
+ */
+export function providerUnderHost(read, pid, host) {
+    if (!Number.isInteger(pid)) return { ok: false, why: 'no single provider pid' };
+    if (!read.ok) return { ok: false, why: `the process table could not be read (${read.tries ?? 1} tries): ${read.error}` };
+    const byPid = new Map(read.rows.map((r) => [r.pid, r]));
+    const self = byPid.get(pid);
+    if (!self) return { ok: false, why: `pid ${pid} is not in the process table (${read.rows.length} processes read)` };
+    const map = new Map(read.rows.map((r) => [r.pid, r.ppid]));
+    const under = descends(pid, host, map);
+    const path = [];
+    for (let at = pid, i = 0; i < 16 && Number.isInteger(at) && at > 1; i++, at = map.get(at)) { path.push(at); if (at === host) break; }
+    const chain = path.map((p) => (byPid.has(p) ? `${byPid.get(p).name} ${p}` : String(p))).join(' → ');
+    const stub = /stub-codex/.test(self.cmd);
+    const parts = [under ? `under the host: ${chain}` : `NOT under the host ${host}: ${chain}`, stub ? 'runs stub-codex' : `does NOT run stub-codex: ${self.cmd.slice(0, 160) || '(no command line)'}`];
+    return { ok: under && stub, why: parts.join('; ') };
 }
 /** How every Codex App Server is started, agents' and reads alike (prism-acp's codex transport; src/main/account-identity.ts). */
 const CODEX_APP_SERVER = / app-server --listen stdio:\/\/$/;
@@ -684,6 +780,28 @@ export async function ticksOf(cdp, agentId) {
     const pids = [...new Set(ticks.values())];
     const max = ticks.size === 0 ? 0 : Math.max(...ticks.keys());
     return { running: detail.running, ticks, pids, max, size: text.length };
+}
+/**
+ * CHECK 14t: an agent restored under the new host streams from a NEW provider (item 1218-015619-710676, run 1). Its ledger
+ * grew since `before` (read after the host update, when the old provider had gone), and it shows a provider other than
+ * the one `seen` at check 4: another pid, or the SAME pid naming another process (`identityNow` gives its creation time;
+ * Windows hands a freed pid out again within seconds: ticker-3's old provider pid 2704 became the new host's spawn host).
+ * `before` null: the ledger could not be read before the wait, so growth is not asked for.
+ * @returns {{ ok: boolean, why: string }}
+ */
+export function restoredStream(before, x, seen, identityNow) {
+    if (!x) return { ok: false, why: 'its ledger could not be read' };
+    const said = `ticks to ${x.max}, pids ${JSON.stringify(x.pids)}, ledger ${before?.size ?? '(unread)'} → ${x.size} chars`;
+    if (!x.running) return { ok: false, why: `its session is not running (${said})` };
+    if (before && x.size <= before.size) return { ok: false, why: `its ledger did not grow (${said})` };
+    if (x.pids.some((p) => p !== seen.pid)) return { ok: true, why: said };
+    if (!x.pids.includes(seen.pid)) return { ok: false, why: `no provider in its ledger (${said})` };
+    const now = identityNow(seen.pid);
+    if (typeof seen.created === 'number' && typeof now === 'number' && now !== seen.created) {
+        return { ok: true, why: `${said}; pid ${seen.pid} is a NEW process (created ${now}; the provider before the update was created ${seen.created}): the pid was handed out again` };
+    }
+    const what = now === null ? 'has gone' : typeof now !== 'number' || typeof seen.created !== 'number' ? 'could not be told apart from the provider before the update (its creation time unread)' : 'is still the provider from before the update';
+    return { ok: false, why: `no new provider in its ledger (${said}; pid ${seen.pid} ${what})` };
 }
 /** The first tick missing from `from` to `to`, or null when every one is there. */
 export const contiguous = (ticks, from, to) => { for (let n = from; n <= to; n++) if (!ticks.has(n)) return n; return null; };

@@ -90,9 +90,9 @@
  * Exit: 0 every check passed; 1 a check failed (or a deadline was missed); 2 cannot run here.
  */
 import {
-    OS, SYNC_MS, WIN, alive, check, commandLine, contiguous, descends, executableOf, freePort, openClient, openLinuxTrayMenu, ownHome, parents,
-    pressKey, processesNamed, providerStarts, readJson, readOr, refuse, run, since, shot, sleep, step, testMachineOrRefuse, ticksOf, until, wireAttach, wireCall,
-    wireHello,
+    OS, OwnPids, SYNC_MS, WIN, alive, check, commandLine, contiguous, descends, executableOf, freePort, identityOf, openClient, openLinuxTrayMenu, ownHome,
+    parents, pressKey, processesNamed, providerStarts, providerUnderHost, readJson, readOr, readProcesses, refuse, restoredStream, run, since, shot, sleep, step,
+    testMachineOrRefuse, ticksOf, until, wireAttach, wireCall, wireHello,
 } from './launcher-row-lib.mjs';
 import { ARCH, PLATFORM, startFeed } from './ci/local-track-feed.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -234,13 +234,21 @@ async function newLauncherPackage() {
 }
 
 // ---------------------------------------------------------------- what this run starts, for its cleanup
-const launcherPids = new Set();
-const hostPids = new Set();
-const installedClientPids = new Set();
+// Each pid as the process it was when this run first saw it (OwnPids): Windows hands a pid out again once its process has
+// gone, and the cleanup must never take the new holder for its own (beta.68 gate 1218-000822-3cac1b: svchost.exe 1168).
+const launcherPids = new OwnPids();
+const hostPids = new OwnPids();
+const installedClientPids = new OwnPids();
 /** The providers the new host restored (host-update rows): ended with the rest. */
-const restoredPids = new Set();
+const restoredPids = new OwnPids();
+/** The ticker agents' own providers, as each streamed at check 4. */
+const agentPids = new OwnPids();
+/** Every client window this row opened through openClient (its sessions). */
+const clientPids = new OwnPids();
 const agents = [];
 const sessions = [];
+/** A client window this row opened: kept for its checks, and its pid for the cleanup. */
+const keep = (session) => { sessions.push(session); clientPids.add(session.app.pid); return session; };
 let feed = null;
 let observer = null;
 let LAUNCHER = null;
@@ -278,9 +286,11 @@ async function cleanup(why) {
         let endOwnRun = null;
         try { ({ endOwnRun } = await import('./end-own-tree.mjs')); } catch (error) { check(false, 'the Windows cleanup: scripts/end-own-tree.mjs (Tynn #1031) is not in this tree', String(error?.message ?? error).slice(0, 160)); }
         if (endOwnRun) {
-            const app = sessions[sessions.length - 1]?.app ?? null;
-            const others = [...agents.map((ag) => ag.pid), ...restoredPids, ...launcherPids, ...installedClientPids, ...hostPids, ...sessions.slice(0, -1).map((s) => s.app.pid)].filter((pid) => Number.isInteger(pid) && pid > 0);
-            const ended = await endOwnRun({ app, hostPid: Number.isInteger(rec?.pid) ? rec.pid : null, others, since: run.t0, log: (line) => { console.log(`  ${line}`); } });
+            const last = sessions[sessions.length - 1]?.app ?? null;
+            const app = last && Number.isInteger(last.pid) ? { pid: last.pid, created: clientPids.created(last.pid) } : null;
+            const others = [...agentPids.roots(), ...restoredPids.roots(), ...launcherPids.roots(), ...installedClientPids.roots(), ...hostPids.roots(), ...clientPids.roots()];
+            const hostPid = Number.isInteger(rec?.pid) ? { pid: rec.pid, created: hostPids.created(rec.pid) } : null;
+            const ended = await endOwnRun({ app, hostPid, others, since: run.t0, log: (line) => { console.log(`  ${line}`); } });
             check(ended.ok, 'nothing of this run is left running by its own cleanup', ended.ok ? '' : `LEFT RUNNING by this run's own cleanup: ${ended.words}`);
         } else {
             for (const s of sessions) s.app.kill();
@@ -469,6 +479,7 @@ async function startAgents(session) {
         const t = await until(async () => { const x = await ticksOf(session.cdp, ag.id); return x.max >= 8 ? x : null; }, 30_000);
         ag.before = t ?? await ticksOf(session.cdp, ag.id);
         ag.pid = ag.before.pids.length === 1 ? ag.before.pids[0] : null;
+        if (ag.pid !== null) agentPids.add(ag.pid);
         check(ag.pid !== null, `4. ${ag.name}'s ledger is streaming, from ONE provider pid`, `ticks to ${ag.before.max}, pids ${JSON.stringify(ag.before.pids)}`);
     }
 }
@@ -727,7 +738,7 @@ async function hostUpdate(broken) {
     step('16', `each agent's session runs again, read in a new client linked to the host ${expectBuild}`);
     await endClient(a);
     const b = await openClient({ label: 'after', id: 16, port: PORT, launcherExe: LAUNCHER, hostBuild: rec?.build ?? expectBuild });
-    sessions.push(b);
+    keep(b);
     for (const ag of agents) {
         const running = await until(() => b.cdp.evaluate(`window.genieTest.agentDetail(${JSON.stringify(ag.id)}).then((d) => d?.session?.running === true)`, 5_000), 60_000);
         check(running === true, `16a. ${ag.name} is running again under the new host`);
@@ -772,7 +783,10 @@ async function skewTurn(session, id, label, tag) {
     const host = hostRecord()?.pid ?? -1;
     const pid = t.pids.length === 1 ? t.pids[0] : null;
     if (Number.isInteger(pid)) restoredPids.add(pid);
-    check(pid !== null && descends(pid, host, parents()) && /stub-codex/.test(commandLine(pid)), `${id}.5 ${label}: the turn streamed back, from ONE provider under the host ${host}`, `ticks to ${t.max}, pids ${JSON.stringify(t.pids)}`);
+    // Under the host AND stub-codex, judged on ONE fresh read of the table; its words say which part said no, a read that
+    // failed included (beta.68 gate 1218-011938-54c7a3 failed here with the chain intact, and no word of why).
+    const judged = providerUnderHost(readProcesses(), pid, host);
+    check(judged.ok, `${id}.5 ${label}: the turn streamed back, from ONE provider under the host ${host}`, `ticks to ${t.max}, pids ${JSON.stringify(t.pids)}; ${judged.why}`);
     const gap = contiguous(t.ticks, 1, t.max);
     check(gap === null, `${id}.6 ${label}: every tick of the turn is in this client's ledger, in order`, gap === null ? `1..${t.max}` : `tick ${gap} missing`);
 }
@@ -796,7 +810,7 @@ async function versionSkew() {
     check(state().host?.current === OLD && hostRecord()?.build === OLD && hostRecord()?.pid === hostPid, `11b. the host is still ${OLD}, the same pid ${hostPid}`, JSON.stringify(hostRecord()));
     await endClient(a);
     const newOld = await openClient({ label: 'client-new-host-old', id: 12, port: PORT, launcherExe: LAUNCHER, hostBuild: OLD, program: clientProgram(NEW) });
-    sessions.push(newOld);
+    keep(newOld);
     if (Number.isInteger(newOld.app.pid)) installedClientPids.add(newOld.app.pid);
     check(under(executableOf(newOld.app.pid), join(CODE_ROOT, 'client', NEW)), `12d. the client is the INSTALLED ${NEW}, run from its own folder`, executableOf(newOld.app.pid));
     const oldHostCmd = commandLine(hostPid);
@@ -827,15 +841,20 @@ async function versionSkew() {
 
     step('14', `the client ${OLD} against the host ${NEW}`);
     const oldNew = await openClient({ label: 'client-old-host-new', id: 14, port: PORT, launcherExe: LAUNCHER, hostBuild: NEW, program: clientProgram(OLD) });
-    sessions.push(oldNew);
+    keep(oldNew);
     if (Number.isInteger(oldNew.app.pid)) installedClientPids.add(oldNew.app.pid);
     check(under(executableOf(oldNew.app.pid), join(CODE_ROOT, 'client', OLD)), `14d. the client is the INSTALLED ${OLD}, run from its own folder`, executableOf(oldNew.app.pid));
     const hostCmd = Number.isInteger(rec?.pid) ? commandLine(rec.pid) : '';
     check(hostCmd.includes(join(CODE_ROOT, 'host', NEW)) || (WIN && hostCmd.toLowerCase().includes(join(CODE_ROOT, 'host', NEW).toLowerCase())), `14e. against the INSTALLED host ${NEW}, run from its own folder`, hostCmd.slice(0, 240));
     await skewTurn(oldNew, '14', `client-${OLD}-host-${NEW}`, 'oldclient');
     for (const ag of agents) {
-        const t = await until(async () => { const x = await ticksOf(oldNew.cdp, ag.id).catch(() => null); return x && x.running && x.pids.some((p) => p !== ag.pid) ? x : null; }, 90_000);
-        check(t !== null, `14t. ${ag.name}, restored under the host ${NEW}, streams into the client ${OLD}`, t ? `pids ${JSON.stringify(t.pids)}` : 'no new provider in its ledger');
+        // A NEW provider by its identity, not its pid alone: Windows can hand the restored provider its agent's old pid
+        // back (restoredStream). The ledger must grow from here on: the old provider went with the old host.
+        const seen = { pid: ag.pid, created: agentPids.created(ag.pid) };
+        const base = await ticksOf(oldNew.cdp, ag.id).catch(() => null);
+        let last = { ok: false, why: 'its ledger could not be read' };
+        const t = await until(async () => { const x = await ticksOf(oldNew.cdp, ag.id).catch(() => null); last = restoredStream(base, x, seen, identityOf); return last.ok ? x : null; }, 90_000);
+        check(t !== null, `14t. ${ag.name}, restored under the host ${NEW}, streams into the client ${OLD}`, last.why);
         for (const p of t?.pids ?? []) restoredPids.add(p);
     }
     shot(`version-skew-client-old-host-new-${OS}.png`);
@@ -890,7 +909,7 @@ async function launcherSelfUpdate() {
 
 try {
     a = await openClient({ label: 'first', id: 1, port: PORT, launcherExe: LAUNCHER, hostBuild: OLD });
-    sessions.push(a);
+    keep(a);
     const before = run.failures.length;
     await startAgents(a);
     controls(a);
