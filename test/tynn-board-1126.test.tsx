@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { parseBoard, parseDetail, type BoardView, type TynnBoardState } from '../src/core/tynn-board.js';
 import { TynnBoardPanel } from '../src/renderer/components/TynnBoardPanel.js';
 import { ADA, boardJson, card, sliceJson } from './tynn-board-fixture.js';
+import { markupRoot, nodeText } from './helpers/markup-text.js';
 
 /**
  * THE PULL BOARD'S LAYOUT (Tynn Slice #1126, issue #810). The owner, on Tynn's board of a release with four Proposed
@@ -93,9 +94,18 @@ describe('a card', () => {
         const html = render(ready(MIXED));
         expect(html).not.toMatch(/data-tynn-state-label=/);
         for (const [key, id, label] of [['ready', 'r1', 'Ready'], ['running', 'u1', 'Running'], ['awaiting_review', 'w1', 'Awaiting review']] as const) {
-            const body = columnOf(html, key).slice(columnOf(html, key).indexOf(`data-tynn-card="${id}"`)).replace(/<[^>]+>/g, ' ');
+            const el = markupRoot(columnOf(html, key).slice(columnOf(html, key).indexOf(`<`))).querySelector(`[data-tynn-card="${id}"]`);
+            expect(el, id).not.toBeNull();
+            const body = nodeText(el!, ' ');
             expect(body, id).not.toMatch(new RegExp(`\\b${label}\\b`));
         }
+    });
+
+    it('its release chip is a visible pill, so its padding reads as the pill and not as a stray indent (outline, not a soft fill that vanishes on the dark card)', () => {
+        const html = render(ready(MIXED));
+        const badge = classOf(tagAt(html.slice(html.indexOf('data-tynn-card="u1"')), 'data-react-fancy-badge'));
+        expect(badge).toContain('border');
+        expect(badge.filter((c) => /^(?:dark:)?bg-/.test(c))).toEqual([]);
     });
 
     it('its title clamped to two lines', () => {
