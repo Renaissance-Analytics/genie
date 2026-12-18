@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
+import { markupRoot } from './helpers/markup-text.js';
 
 /*
  * THE UPDATES WINDOW KEEPS ITS BUTTONS (Tynn #1129). The launcher sends the Updates window its view once a second (src/ui.rs,
@@ -89,22 +90,27 @@ class El extends Nd {
     }
     querySelector(sel: string) { return this.querySelectorAll(sel)[0] ?? null; }
 }
-/** The page's <body> markup, up to its script, as nodes (its comments left out). */
+/**
+ * The page's <body> markup, up to its script, as this file's nodes: read with a real HTML parser (test/helpers/markup-text,
+ * happy-dom), never with a regex over tags; comments are left out by their node type.
+ */
 function parse(html: string, into: El) {
     const body = html.slice(html.indexOf('>', html.indexOf('<body')) + 1, html.lastIndexOf('<script>'));
-    const stack: El[] = [into];
-    // A comment is its own token and is passed over (never a replace over the markup: CodeQL reads that as sanitizing).
-    for (const m of body.matchAll(/(<!--[\s\S]*?-->)|<(\/?)([a-zA-Z0-9]+)((?:\s+[^\s=>/]+(?:="[^"]*")?)*)\s*(\/?)>|([^<]+)/g)) {
-        if (m[1] !== undefined) continue;
-        const top = stack[stack.length - 1] as El;
-        if (m[6] !== undefined) { if (m[6].trim()) top.childNodes.push(Object.assign(new Tx(m[6]), { parentNode: top })); continue; }
-        if (m[2]) { stack.pop(); continue; }
-        const e = new El(m[3] as string);
-        for (const a of (m[4] ?? '').matchAll(/([^\s=]+)(?:="([^"]*)")?/g)) e.attrs.set(a[1] as string, a[2] ?? '');
-        e.parentNode = top;
-        top.childNodes.push(e);
-        if (!m[5]) stack.push(e);
-    }
+    const copy = (from: Node, to: El) => {
+        for (const n of Array.from(from.childNodes)) {
+            if (n.nodeType === 3) {
+                if ((n.nodeValue ?? '').trim()) to.childNodes.push(Object.assign(new Tx(n.nodeValue ?? ''), { parentNode: to }));
+            } else if (n.nodeType === 1) {
+                const src = n as Element;
+                const e = new El(src.tagName);
+                for (const a of Array.from(src.attributes)) e.attrs.set(a.name, a.value);
+                e.parentNode = to;
+                to.childNodes.push(e);
+                copy(src, e);
+            }
+        }
+    };
+    copy(markupRoot(body), into);
 }
 function load() {
     const html = readFileSync('native/launcher/ui/updates.html', 'utf8').replace(/\r\n/g, '\n');
