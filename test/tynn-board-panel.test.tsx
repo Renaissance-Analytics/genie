@@ -10,7 +10,7 @@ import { markupText } from './helpers/markup-text.js';
 
 /**
  * THE TYNN TAB'S PULL BOARD (workspace-ux 0.15.0, PM GC-1 Tynn #1099): five columns with their counts, proposed
- * collapsed apart, the WIP counter against the limit, each card's number, title, Tynn's state label, its release chip
+ * a rail before them (a lane while it is all the board has, Tynn #1126), the WIP counter against the limit, each card's number, title (no state chip: its column says it), its release chip
  * (a hotfix in its colour, said in words), who holds it and how long it has run; lenses; Pull next; the verbs a card's
  * state has an edge for, as buttons. Nothing is dragged: a card moves only by its verbs. Titles are Tynn's text, drawn as
  * text, never as markup.
@@ -57,9 +57,9 @@ describe('the tab', () => {
 describe('the columns', () => {
     const html = render(ready(VIEW));
 
-    it('draws the five columns in order, each heading its label and count; no drag surface', () => {
+    it('draws the five columns in order after Proposed (Tynn #1126), each heading its label and count; no drag surface', () => {
         const order = [...html.matchAll(/data-tynn-column="([^"]+)"/g)].map((m) => m[1]);
-        expect(order).toEqual(['ready', 'running', 'awaiting_review', 'blocked', 'accepted']);
+        expect(order).toEqual(['proposed', 'ready', 'running', 'awaiting_review', 'blocked', 'accepted']);
         expect(columnOf(html, 'running')).toMatch(/<h3[^>]*>.*Running.*data-tynn-column-count="2"[^>]*>2</s);
         expect(columnOf(html, 'ready')).toMatch(/data-tynn-column-count="1"/);
         expect(html).not.toMatch(/data-react-fancy-kanban|draggable="true"/);
@@ -74,8 +74,8 @@ describe('the columns', () => {
         expect(columnOf(html, 'ready')).not.toMatch(/data-tynn-counted=/);
     });
 
-    it('proposed is a count, collapsed apart: its cards are not drawn until it is opened', () => {
-        expect(html).toMatch(/data-tynn-proposed-toggle=""[^>]*aria-expanded="false"[^>]*>.*Proposed.*2/s);
+    it('proposed, with work in the flow, is a collapsed rail with its count: its cards are not drawn until it is opened', () => {
+        expect(columnOf(html, 'proposed')).toMatch(/data-tynn-proposed-toggle=""[^>]*aria-expanded="false"[\s\S]*?data-tynn-column-count="2"[\s\S]*?>Proposed</);
         expect(html).not.toMatch(/data-tynn-card="p1"/);
     });
 });
@@ -139,8 +139,9 @@ describe('a card', () => {
         expect(html).not.toContain('<the>');
     });
 
-    it('Tynn\'s label for its state', () => {
-        expect(cardOf(html, 'w1')).toMatch(/data-tynn-state-label="awaiting_review"[^>]*>Awaiting review</);
+    it('no chip for its state: the column it sits in says it (Tynn #1126); the state rides on the card for tests and tools', () => {
+        expect(cardOf(html, 'w1')).not.toMatch(/data-tynn-state-label=|>Awaiting review</);
+        expect(cardOf(html, 'w1')).toMatch(/data-tynn-card-state="awaiting_review"/);
     });
 
     it('its release chip: a roadmap release in its colour; a hotfix in its colour, said in words', () => {

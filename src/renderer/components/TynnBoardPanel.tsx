@@ -1,6 +1,6 @@
 import { Badge, Button, Dropdown, Icon } from '@particle-academy/react-fancy';
 import { RELEASE_COLOURS, type ReleaseColour } from '../../core/release-kind.js';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Flash } from './Flash.js';
 import { ProposeForm, ReleaseForm, WordButton } from './TynnBoardForms.js';
 import { TynnSlicePanel } from './TynnSlicePanel.js';
@@ -42,9 +42,10 @@ export type { BoardActionInput, TynnBoardHost };
  * THE TYNN TAB'S BOARD: Tynn's PULL board, natively (genie#1295; workspace-ux 0.15.0, PM GC-1 Tynn #1099).
  *
  * Five columns (ready, running, awaiting review, blocked, accepted), each heading its label and count, a counted column
- * showing the WIP count against the repository's limit (it turns at the limit and again over it); proposed collapsed
- * apart, a count that opens in place. A card: its number on its own line, its title as text, Tynn's word for its state,
- * its release chip (a hotfix in its colour, said in words), who holds it, how long it has run, why it is blocked, its
+ * showing the WIP count against the repository's limit (it turns at the limit and again over it); Proposed before them, a
+ * lane while it is all the board has and else a slim rail that opens in place (Tynn #1126). Each column's header (icon,
+ * name, count) is sticky; cards stack from the top at their natural height. A card: its number on its own line, its
+ * title as text (two lines at most), no state chip (its column says it), the open Slice's card marked, its release chip (a hotfix in its colour, said in words), who holds it, how long it has run, why it is blocked, its
  * evidence while it waits for review, and the verbs its state has an edge for, as buttons. Nothing is dragged: a card
  * moves only by its verbs. Lenses (mine, needs attention, blocked) narrow the board; Pull next runs the oldest ready Slice
  * as the person; New proposes a Slice. A read-only board offers none of these. A refused verb is said in Tynn's words.
@@ -236,7 +237,7 @@ function ReleaseChip({ release, onPick }: { release: BoardRelease; onPick: () =>
             onClick={(e) => { e.stopPropagation(); onPick(); }}
             className="rounded-full p-0"
         >
-            <Badge size="sm" color={tokenOf(colour)} variant={hotfix ? 'solid' : 'soft'}>
+            <Badge size="sm" color={tokenOf(colour)} variant={hotfix ? 'solid' : 'outline'}>
                 {release.number}
                 {hotfix ? <span className="font-semibold"> Hotfix</span> : null}
             </Badge>
@@ -339,7 +340,7 @@ function AssignControl({ card, claimants, onLoadClaimants, onAction }: { card: B
 interface ClaimProps { readonly claims: BoardView['claims']; readonly claimants: TynnBoardPanelProps['claimants']; readonly onLoadClaimants?: (() => void) | undefined }
 /** A step Tynn refused on this card: its words and the rule, drawn on the card where it was pressed (PM GC-2). */
 interface CardRefusal { readonly words: string; readonly rule: string | null }
-type CardProps = { card: BoardCard; scope: BoardScope; readOnly: boolean; onScope: TynnBoardPanelProps['onScope']; onAction: TynnBoardPanelProps['onAction']; claim: ClaimProps; refusal?: CardRefusal | null | undefined };
+type CardProps = { card: BoardCard; scope: BoardScope; readOnly: boolean; onScope: TynnBoardPanelProps['onScope']; onAction: TynnBoardPanelProps['onAction']; claim: ClaimProps; refusal?: CardRefusal | null | undefined; selected?: boolean };
 
 /**
  * A card redraws when ITS card changed (a live update keeps every other card's object), or the scope or the claim settings
@@ -347,25 +348,33 @@ type CardProps = { card: BoardCard; scope: BoardScope; readOnly: boolean; onScop
  */
 const Card = memo(CardView, (a: CardProps, b: CardProps) => a.card === b.card && a.readOnly === b.readOnly && a.scope.focus === b.scope.focus
     && a.scope.release === b.scope.release && a.scope.lens === b.scope.lens && a.scope.repo === b.scope.repo
-    && a.claim.claims === b.claim.claims && a.claim.claimants === b.claim.claimants && a.refusal === b.refusal);
+    && a.claim.claims === b.claim.claims && a.claim.claimants === b.claim.claimants && a.refusal === b.refusal && a.selected === b.selected);
 
-function CardView({ card, scope, readOnly, onScope, onAction, claim, refusal = null }: CardProps) {
+function CardView({ card, scope, readOnly, onScope, onAction, claim, refusal = null, selected = false }: CardProps) {
     const [asking, setAsking] = useState<BoardStep | null>(null);
     const act = (step: BoardStep) => (step.needsReason ? setAsking(step) : onAction({ action: step.actionId, ids: idsOf(card) }));
     const showEvidence = card.state === 'awaiting_review' || card.state === 'accepted';
+    // Narrowed to one release, every card would repeat it: the chip shows when the board shows several (a hotfix always).
+    const showRelease = card.release !== null && (scope.release === undefined || card.release.kind === 'hotfix');
+    const meta = showRelease || card.holder !== null || card.ageHours !== null || card.attempts > 1 || showEvidence;
+    // No state chip (Tynn #1126): a card's state is the column it sits in.
     return (
-        <div data-tynn-card={card.id} data-tynn-card-state={card.state} className="flex flex-col gap-1 rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] p-2 text-[12px]">
+        <div data-tynn-card={card.id} data-tynn-card-state={card.state} {...(selected ? { 'aria-current': 'true' as const } : {})}
+            className={`flex flex-col gap-1 rounded-md border bg-[var(--bg-1)] px-2.5 py-2 text-[12px] shadow-sm transition-colors ${selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : 'border-[var(--border-1)] hover:border-[var(--fg-4)]'}`}>
             {/* THE NUMBER ON ITS OWN LINE (Tynn #676): beside the title it never shrank, so the title wrapped every word or two. */}
             {card.number !== null ? <span data-tynn-card-label="" title={card.number} className="truncate font-mono text-[11px] text-[var(--fg-3)]">{card.number}</span> : null}
-            <Button variant="ghost" size="xs" type="button" data-tynn-open={card.id} onClick={() => onScope({ ...scope, focus: `slice:${card.id}` })} className="h-auto min-w-0 justify-start rounded-none p-0 text-left text-[12px] font-normal text-[var(--fg-1)] hover:bg-transparent hover:underline">{card.title}</Button>
-            <div className="flex flex-wrap items-center gap-1 text-[11px] text-[var(--fg-3)]">
-                <span data-tynn-state-label={card.state} className="rounded-full bg-[var(--bg-2)] px-1.5 text-[10px] font-medium text-[var(--fg-2)]">{card.stateLabel}</span>
-                {card.release !== null ? <ReleaseChip release={card.release} onPick={() => onScope({ ...without(scope, 'focus'), release: card.release!.id })} /> : null}
-                {card.holder !== null ? <Avatar who={card.holder} /> : null}
-                {card.ageHours !== null ? <span data-tynn-age={String(card.ageHours)} title={`Running for ${card.ageHours} hours`}>{ageText(card.ageHours)}</span> : null}
-                {card.attempts > 1 ? <span data-tynn-attempts={String(card.attempts)} title={`${card.attempts} run attempts`}>×{card.attempts}</span> : null}
-                {showEvidence ? <Evidence card={card} /> : null}
-            </div>
+            <Button variant="ghost" size="xs" type="button" data-tynn-open={card.id} title={card.title} onClick={() => onScope({ ...scope, focus: `slice:${card.id}` })} labelClassName="contents" className="h-auto min-w-0 justify-start rounded-none p-0 text-left text-[12px] font-medium text-[var(--fg-1)] hover:bg-transparent hover:underline">
+                <span data-tynn-card-title={card.id} className="line-clamp-2 min-w-0 whitespace-normal break-words leading-snug">{card.title}</span>
+            </Button>
+            {meta ? (
+                <div className="flex flex-wrap items-center gap-1 text-[11px] text-[var(--fg-3)]">
+                    {showRelease ? <ReleaseChip release={card.release!} onPick={() => onScope({ ...without(scope, 'focus'), release: card.release!.id })} /> : null}
+                    {card.holder !== null ? <Avatar who={card.holder} /> : null}
+                    {card.ageHours !== null ? <span data-tynn-age={String(card.ageHours)} title={`Running for ${card.ageHours} hours`}>{ageText(card.ageHours)}</span> : null}
+                    {card.attempts > 1 ? <span data-tynn-attempts={String(card.attempts)} title={`${card.attempts} run attempts`}>×{card.attempts}</span> : null}
+                    {showEvidence ? <Evidence card={card} /> : null}
+                </div>
+            ) : null}
             {card.blockedReason !== null ? <p data-tynn-blocked-reason="" className="flex items-start gap-1 text-[11px] text-[var(--warning)]"><Icon name="ban" size="xs" className="mt-0.5 shrink-0" /> <span>{card.blockedReason}</span></p> : null}
             {asking !== null ? (
                 <ReasonForm step={asking} onClose={() => setAsking(null)} onSend={(reason) => { setAsking(null); onAction({ action: asking.actionId, ids: idsOf(card), body: { reason } }); }} />
@@ -411,23 +420,55 @@ function WipMeter({ view }: { view: BoardView }) {
     return <span data-tynn-wip-meter={level} title={title} className={`text-[11px] font-medium tabular-nums ${WIP_LOOK[level]}`}>{`WIP ${view.wip.count}/${view.wip.limit}`}</span>;
 }
 
-function Column({ column, view, scope, onScope, onAction, claim, lane, refusal }: {
-    column: BoardColumnView; view: BoardView; scope: BoardScope; onScope: TynnBoardPanelProps['onScope']; onAction: TynnBoardPanelProps['onAction']; claim: ClaimProps;
+/** A lane: one of the board's state columns, or Proposed drawn as one (Tynn #1126). */
+type LaneView = Omit<BoardColumnView, 'key'> & { readonly key: BoardColumnView['key'] | 'proposed' };
+
+/** Each state's icon, as tynn.ai's board draws it (Board.jsx COLUMN_ICONS). */
+const COLUMN_ICON: Readonly<Record<string, string>> = {
+    proposed: 'lightbulb', ready: 'circle-dot', running: 'circle-play', awaiting_review: 'eye', blocked: 'octagon-alert', accepted: 'circle-check',
+};
+
+function Column({ column, view, scope, onScope, onAction, claim, lane, refusal, selected, action = null }: {
+    column: LaneView; view: BoardView; scope: BoardScope; onScope: TynnBoardPanelProps['onScope']; onAction: TynnBoardPanelProps['onAction']; claim: ClaimProps;
     /** The lane's width when the row is measured (laneFit): every lane the same, whole lanes only. */
     lane: number | null; refusal: { readonly on: string; readonly shown: CardRefusal } | null;
+    /** The open Slice's id (its card is marked). */
+    selected: string | null;
+    /** A control at the header's end (Proposed's collapse). */
+    action?: ReactNode;
 }) {
     return (
         <section data-tynn-column={column.key} {...(column.counted ? { 'data-tynn-counted': '' } : {})}
             style={lane !== null ? { flex: `0 0 ${lane}px`, minWidth: 0 } : undefined}
-            className="flex min-h-0 min-w-[200px] flex-1 basis-0 snap-start flex-col gap-2 rounded-md bg-[var(--bg-2)] p-2">
-            <h3 className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--fg-2)]">
-                {column.label}
-                <span data-tynn-column-count={String(column.count)} className="text-[var(--fg-3)]">{column.count}</span>
+            className="flex min-w-[200px] flex-1 basis-0 snap-start flex-col rounded-md bg-[var(--bg-2)]">
+            {/* THE HEADER STAYS while the cards scroll under it (Tynn #1126): icon, name, count. */}
+            <h3 className="sticky top-0 z-10 flex items-center gap-1.5 rounded-t-md bg-[var(--bg-2)] px-2 pb-1.5 pt-2 text-[12px] font-medium text-[var(--fg-2)]">
+                <span data-tynn-column-glyph={column.key} className="inline-flex shrink-0 text-[var(--fg-3)]"><Icon name={COLUMN_ICON[column.key] ?? 'circle-dot'} size="xs" /></span>
+                <span className="min-w-0 truncate">{column.label}</span>
+                <span data-tynn-column-count={String(column.count)} className="shrink-0 rounded bg-[var(--bg-1)] px-1.5 text-[11px] tabular-nums text-[var(--fg-3)]">{column.count}</span>
                 {column.counted ? <span title="Counts toward WIP" className="text-[var(--fg-4)]"><Icon name="gauge" size="xs" /></span> : null}
+                {action !== null ? <span className="ml-auto inline-flex">{action}</span> : null}
             </h3>
-            {column.cards.length === 0
-                ? <p data-tynn-empty={column.key} className="py-2 text-center text-[11px] text-[var(--fg-4)]">No Slices</p>
-                : column.cards.map((c) => <Card key={c.id} card={c} scope={scope} readOnly={view.readOnly} onScope={onScope} onAction={onAction} claim={claim} refusal={refusal?.on === c.id ? refusal.shown : null} />)}
+            <div className="flex flex-col justify-start gap-1.5 px-2 pb-2">
+                {column.cards.length === 0
+                    ? <p data-tynn-empty={column.key} className="py-2 text-center text-[11px] text-[var(--fg-4)]">No Slices</p>
+                    : column.cards.map((c) => <Card key={c.id} card={c} scope={scope} readOnly={view.readOnly} onScope={onScope} onAction={onAction} claim={claim} selected={selected === c.id} refusal={refusal?.on === c.id ? refusal.shown : null} />)}
+            </div>
+        </section>
+    );
+}
+
+/** Proposed, collapsed: a slim rail before the lanes (its icon, its count, its name) that opens it as a lane. */
+function ProposedRail({ count, onOpen }: { count: number; onOpen: () => void }) {
+    const label = `Show the ${count} proposed Slice${count === 1 ? '' : 's'}`;
+    return (
+        <section data-tynn-column="proposed" className="flex w-9 shrink-0 flex-col items-center self-start rounded-md bg-[var(--bg-2)]">
+            <Button variant="ghost" size="xs" type="button" data-tynn-proposed-toggle="" aria-expanded="false" aria-label={label} title={label} onClick={onOpen}
+                labelClassName="contents" className="flex h-auto w-full flex-col items-center justify-start gap-2 rounded-md px-0 py-2 text-[12px] font-medium text-[var(--fg-2)] hover:bg-[var(--bg-1)]">
+                <span data-tynn-column-glyph="proposed" className="inline-flex text-[var(--fg-3)]"><Icon name={COLUMN_ICON.proposed!} size="xs" /></span>
+                <span data-tynn-column-count={String(count)} className="rounded bg-[var(--bg-1)] px-1 text-[11px] tabular-nums text-[var(--fg-3)]">{count}</span>
+                <span className="whitespace-nowrap [writing-mode:vertical-rl] rotate-180">Proposed</span>
+            </Button>
         </section>
     );
 }
@@ -475,11 +516,31 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
         ro.observe(el);
         return () => ro.disconnect();
     }, []);
-    const fit = laneFit(lanesWidth, view.columns.length);
+    // PROPOSED IS A LANE (Tynn #1126): open while it is all the board has (nothing in the flow), else a slim rail before
+    // the lanes that opens it in place. The person's own open or close holds until the board is another one (repository,
+    // release or lens); until then the board's contents decide.
+    const flowEmpty = view.columns.every((c) => c.cards.length === 0);
+    const boardKey = `${scope.repo ?? ''}|${scope.release ?? ''}|${scope.lens ?? ''}`;
+    const [proposedChoice, setProposedChoice] = useState<{ readonly board: string; readonly open: boolean } | null>(null);
+    const proposedOpen = proposedChoice !== null && proposedChoice.board === boardKey ? proposedChoice.open : flowEmpty;
+    const setProposedOpen = (open: boolean) => setProposedChoice({ board: boardKey, open });
+    const lanes = useMemo<readonly LaneView[]>(
+        () => (proposedOpen ? [{ key: 'proposed', label: 'Proposed', count: view.proposed.count, counted: false, cards: view.proposed.cards }, ...view.columns] : view.columns),
+        [proposedOpen, view.proposed, view.columns],
+    );
+    const fit = laneFit(lanesWidth, lanes.length);
+    // Proposed just opened (by the rail, or a board whose flow emptied): the row comes back to its start, where the lane
+    // now is. Scroll snapping would otherwise hold the lane it was on, leaving the new one out of view (the first shots).
+    const wasOpen = useRef(proposedOpen);
+    useLayoutEffect(() => {
+        const opened = proposedOpen && !wasOpen.current;
+        wasOpen.current = proposedOpen;
+        if (opened && lanesRef.current) lanesRef.current.scrollLeft = 0;
+    }, [proposedOpen]);
     // A card's lane is brought into view whole, moving as little as it can: the open card's when it opens (or the lanes are
     // refitted), and the card a step was refused on, so its refusal is read. A re-read or a live update moves nothing.
-    const columnsRef = useRef(view.columns);
-    columnsRef.current = view.columns;
+    const columnsRef = useRef(lanes);
+    columnsRef.current = lanes;
     const bringIntoView = useCallback((cardId: string | null) => {
         const el = lanesRef.current;
         const f = laneFit(el?.clientWidth ?? 0, columnsRef.current.length);
@@ -502,7 +563,6 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
     const claimOp = op !== null && CLAIM_OP.test(op.action) ? op : null;
     const proposeOp = op !== null && op.action === 'slice.propose' ? op : null;
     const [composing, setComposing] = useState(proposeOp !== null && proposeOp.phase !== 'done');
-    const [proposedOpen, setProposedOpen] = useState(false);
     // A release's form: a new one, or the one the board is narrowed to (PM GC-2).
     const releaseOp = op !== null && (op.action === 'release.create' || op.action === 'release.edit') ? op : null;
     const [releaseForm, setReleaseForm] = useState<'new' | 'edit' | null>(null);
@@ -580,20 +640,17 @@ function Board({ state, scope, onScope, onAction, onRefresh, onRetry, claimants,
                 {detailRefused ? <p data-tynn-detail-refused="" role="alert" className="rounded bg-[var(--warning)]/10 px-2 py-1 text-[12px] text-[var(--warning)]">{detailRefused}</p> : null}
                 {composing ? <ProposeForm release={scope.release} releases={releases} op={proposeOp} onAction={onAction} onClose={() => setComposing(false)} /> : null}
                 {releaseForm !== null ? <ReleaseForm key={releaseForm} editing={releaseForm === 'edit' ? editingRelease : null} op={releaseOp} onAction={onAction} onClose={() => setReleaseForm(null)} /> : null}
-                <section data-tynn-proposed="" className="flex flex-col gap-2">
-                    <Button variant="ghost" size="sm" type="button" icon={proposedOpen ? 'chevron-down' : 'chevron-right'} data-tynn-proposed-toggle="" aria-expanded={proposedOpen} onClick={() => setProposedOpen((o) => !o)} className="w-fit text-[12px] text-[var(--fg-2)] hover:text-[var(--fg-1)]">
-                        Proposed {view.proposed.count}
-                    </Button>
-                    {proposedOpen ? (
-                        <div className="flex flex-wrap gap-2">
-                            {view.proposed.cards.length === 0
-                                ? <p data-tynn-empty="proposed" className="text-[11px] text-[var(--fg-4)]">No Slices</p>
-                                : view.proposed.cards.map((c) => <div key={c.id} className="w-[220px]"><Card card={c} scope={scope} readOnly={view.readOnly} onScope={onScope} onAction={onAction} claim={claim} refusal={cardRefusal?.on === c.id ? cardRefusal.shown : null} /></div>)}
-                        </div>
-                    ) : null}
-                </section>
-                <div ref={lanesRef} data-tynn-lanes="" className="flex min-h-0 flex-1 snap-x snap-mandatory items-start gap-2 overflow-x-auto">
-                    {view.columns.map((col) => <Column key={col.key} column={col} view={view} scope={scope} onScope={onScope} onAction={onAction} claim={claim} lane={fit?.lane ?? null} refusal={cardRefusal} />)}
+                <div className="flex min-h-0 min-w-0 flex-1 items-start gap-2">
+                    {/* Proposed, collapsed, is a rail before the lanes: it is not one of the lanes the row fits and snaps. */}
+                    {!proposedOpen ? <ProposedRail count={view.proposed.count} onOpen={() => setProposedOpen(true)} /> : null}
+                    <div ref={lanesRef} data-tynn-lanes="" className="flex min-h-0 min-w-0 flex-1 snap-x snap-mandatory items-start gap-2 self-stretch overflow-x-auto overflow-y-auto">
+                        {lanes.map((col) => (
+                            <Column key={col.key} column={col} view={view} scope={scope} onScope={onScope} onAction={onAction} claim={claim} lane={fit?.lane ?? null} refusal={cardRefusal} selected={detail?.id ?? null}
+                                action={col.key === 'proposed'
+                                    ? <IconButton icon="chevrons-left" label="Collapse Proposed" onClick={() => setProposedOpen(false)} data={{ 'data-tynn-proposed-toggle': '', 'aria-expanded': 'true' }} />
+                                    : null} />
+                        ))}
+                    </div>
                 </div>
             </div>
             {detail ? <TynnSlicePanel key={detail.id} detail={detail} op={op} releases={releases} onLoadReleases={onLoadReleases} onAction={onAction} onClose={() => onScope(without(scope, 'focus'))} /> : null}

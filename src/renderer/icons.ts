@@ -53,6 +53,8 @@ export const ICON_NAMES: readonly string[] = [
     'layout-grid', 'puzzle', 'folder-git-2', 'code', 'database',
     // Its VIP lane (row V1): the nav's flame, a story's one-click move on.
     'flame', 'chevrons-right',
+    // The board's Proposed lane collapses back to its rail (Tynn #1126) (the state icons are listed elsewhere here).
+    'chevrons-left',
     // Its claims (row B3): Claim + Start and Assign to.
     'hand', 'user-plus',
     // A Claude account's Sign in, and Sign out and remove (Tynn #1011).
