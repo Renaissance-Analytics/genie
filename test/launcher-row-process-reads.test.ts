@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { OwnPids, providerUnderHost, readWithRetries, type ProcessRead } from '../scripts/launcher-row-lib.mjs';
+import { OwnPids, providerUnderHost, readWithRetries, restoredStream, type ProcessRead } from '../scripts/launcher-row-lib.mjs';
 
 /*
  * THE LAUNCHER ROWS READ THE PROCESS TABLE, AND A READ THAT FAILED IS SAID AS ONE (beta.68 gate, Windows version-skew).
@@ -75,6 +75,53 @@ describe('check 14.5: a provider under the host, judged on ONE read, and which p
 
     it('no single provider pid: no, and says that', () => {
         expect(providerUnderHost(read(CHAIN), null, 4276)).toEqual({ ok: false, why: 'no single provider pid' });
+    });
+});
+
+describe('check 14t: a restored agent streams from a NEW provider, told by its identity, not its pid alone', () => {
+    /*
+     * Item 1218-015619-710676, run 1: "14t. ticker-2, restored under the host NEW, streams into the client OLD — no new
+     * provider in its ledger". 14t took "a pid other than the one seen at check 4" for "a new provider". In the same run
+     * Windows handed ticker-3's old provider pid (2704) to the new host's spawn host within seconds of the update: a
+     * restored provider given its agent's old pid back could never pass.
+     */
+    const ledger = (size: number, pids: number[], running: boolean | null = true) => ({ running, pids, max: 40, size });
+    const seen = { pid: 3340, created: 1_000 };
+    const never = (): number | null | undefined => { throw new Error('the identity is read only when the pid is the same'); };
+
+    it('another pid in a ledger that grew: a new provider (as before)', () => {
+        expect(restoredStream(ledger(100, []), ledger(180, [8936, 3340]), seen, never)).toMatchObject({ ok: true });
+    });
+
+    it('THE SAME PID, handed out again (another creation time), in a ledger that grew: a new provider, and it says so', () => {
+        const j = restoredStream(ledger(100, [3340]), ledger(180, [3340]), seen, () => 2_000);
+        expect(j.ok).toBe(true);
+        expect(j.why).toMatch(/pid 3340 is a NEW process \(created 2000; the provider before the update was created 1000\)/);
+    });
+
+    it('the same pid, the same process: the provider from before the update, not a restored one', () => {
+        const j = restoredStream(ledger(100, [3340]), ledger(180, [3340]), seen, () => 1_000);
+        expect(j.ok).toBe(false);
+        expect(j.why).toMatch(/no new provider in its ledger \(.*pid 3340 is still the provider from before the update\)/);
+    });
+
+    it('a ledger that did not grow is not a stream, whatever its pids (another process holding the old pid included)', () => {
+        const j = restoredStream(ledger(180, [3340]), ledger(180, [3340]), seen, () => 2_000);
+        expect(j.ok).toBe(false);
+        expect(j.why).toMatch(/its ledger did not grow \(ticks to 40, pids \[3340\], ledger 180 → 180 chars\)/);
+    });
+
+    it('not running, or unread: no, and says which', () => {
+        expect(restoredStream(ledger(100, []), ledger(180, [8936], false), seen, never).why).toMatch(/^its session is not running/);
+        expect(restoredStream(ledger(100, []), null, seen, never)).toEqual({ ok: false, why: 'its ledger could not be read' });
+    });
+
+    it('WIRED: 14t judges each agent with restoredStream, from a ledger read before its wait, and the identity seen at check 4', () => {
+        const row = readFileSync('scripts/launcher-updates-row.mjs', 'utf8').replace(/\r\n/g, '\n');
+        expect(row).toMatch(/const seen = \{ pid: ag\.pid, created: agentPids\.created\(ag\.pid\) \};/);
+        expect(row).toMatch(/last = restoredStream\(base, x, seen, identityOf\);/);
+        expect(row).toMatch(/check\(t !== null, `14t\. \$\{ag\.name\}, restored under the host \$\{NEW\}, streams into the client \$\{OLD\}`, last\.why\);/);
+        expect(row).not.toMatch(/x\.pids\.some\(\(p\) => p !== ag\.pid\)/);
     });
 });
 
