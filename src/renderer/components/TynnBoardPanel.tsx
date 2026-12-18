@@ -464,7 +464,7 @@ function ProposedRail({ count, onOpen }: { count: number; onOpen: () => void }) 
     return (
         <section data-tynn-column="proposed" className="flex w-9 shrink-0 flex-col items-center self-start rounded-md bg-[var(--bg-2)]">
             <Button variant="ghost" size="xs" type="button" data-tynn-proposed-toggle="" aria-expanded="false" aria-label={label} title={label} onClick={onOpen}
-                labelClassName="contents" className="flex h-auto w-full flex-col items-center gap-2 rounded-md px-0 py-2 text-[12px] font-medium text-[var(--fg-2)] hover:bg-[var(--bg-1)]">
+                labelClassName="contents" className="flex h-auto w-full flex-col items-center justify-start gap-2 rounded-md px-0 py-2 text-[12px] font-medium text-[var(--fg-2)] hover:bg-[var(--bg-1)]">
                 <span data-tynn-column-glyph="proposed" className="inline-flex text-[var(--fg-3)]"><Icon name={COLUMN_ICON.proposed!} size="xs" /></span>
                 <span data-tynn-column-count={String(count)} className="rounded bg-[var(--bg-1)] px-1 text-[11px] tabular-nums text-[var(--fg-3)]">{count}</span>
                 <span className="whitespace-nowrap [writing-mode:vertical-rl] rotate-180">Proposed</span>
