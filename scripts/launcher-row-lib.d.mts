@@ -17,3 +17,19 @@ export function badFramesCause(frames: (JudgedFrame | null)[], limit: number): {
 // Agents' providers apart from the hosts' own Codex identity reads (beta.68 gate 1217-093159-cf9bd4; test/launcher-row-provider-starts.test.ts).
 export interface SeenProcess { pid: number; ppid: number; key: string; cmd?: string; at?: string }
 export function providerStarts<T extends SeenProcess>(seen: Iterable<T>, hostPids: ReadonlySet<number>): { providers: T[]; identityReads: T[] };
+// The process table, read fresh, a failed read said as one; the pids a run learned, as the processes they were (beta.68 gate,
+// Windows version-skew; test/launcher-row-process-reads.test.ts).
+export interface ProcessRead { ok: boolean; rows: Array<{ pid: number; ppid: number; created: number; name: string; cmd: string }>; error: string | null; tries: number }
+export function readWithRetries(readOnce: () => Omit<ProcessRead, 'tries'> | ProcessRead, opts?: { tries?: number; pause?: number; log?: (line: string) => void; wait?: (ms: number) => void; what?: string }): ProcessRead;
+export function readProcesses(pids?: readonly number[] | null): ProcessRead;
+export function providerUnderHost(read: Pick<ProcessRead, 'ok' | 'rows' | 'error'> & { tries?: number }, pid: number | null, host: number): { ok: boolean; why: string };
+export function identityOf(pid: number): number | null | undefined;
+export class OwnPids implements Iterable<number> {
+    constructor(identify?: (pid: number) => number | null | undefined);
+    add(pid: number, created?: number | null): this;
+    has(pid: number): boolean;
+    created(pid: number): number | null | undefined;
+    get size(): number;
+    [Symbol.iterator](): Iterator<number>;
+    roots(): Array<{ pid: number; created: number | null | undefined }>;
+}
