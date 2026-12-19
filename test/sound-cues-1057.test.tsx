@@ -237,8 +237,8 @@ describe('what makes a cue: the same events that play a sound', () => {
         expect(said).toEqual([
             { agentId: null, kind: 'exits', workspaceId: 'tynn' },
             { agentId: null, kind: 'sitedown', workspaceId: 'fancy' },
-            { agentId: null, kind: 'flowdone', workspaceId: 'tynn' },
-            { agentId: null, kind: 'flowdone' },
+            { agentId: null, kind: 'flowdone', workspaceId: 'tynn', context: 'Ran' },
+            { agentId: null, kind: 'flowdone', context: 'Ran' },
         ]);
         expect(readThingSignal({ agentId: null, kind: 'exits', workspaceId: 'tynn', sound: 'x' })).toEqual({ agentId: null, kind: 'exits', workspaceId: 'tynn' });
         expect(readThingSignal({ agentId: null, kind: 'exits', workspaceId: 7 })).toEqual({ agentId: null, kind: 'exits' });
