@@ -424,6 +424,22 @@ export class HostFeatures {
     setToolchainPhp(view: NonNullable<FeatureState['toolchainPhp']>): void {
         this.#sharedPhp = view;
         this.#changed();
+        void this.#reprobePhp();
+    }
+
+    /**
+     * Tynn #1130: …and the PHP ROW is read again. A background patch moves the default (8.4.28 → 8.4.29), and the row kept
+     * the last full scan: the launcher's Updates read "PHP 8.4.28" with 8.4.29 installed.
+     */
+    async #reprobePhp(): Promise<void> {
+        const tc = this.ports.machine?.effects.toolchain;
+        if (!tc?.probeTool || !this.#toolFacts.toolStatuses?.some((t) => t.tool === 'php')) return;
+        let fresh: Awaited<ReturnType<NonNullable<typeof tc.probeTool>>>;
+        try { fresh = await tc.probeTool('php'); } catch { return; }
+        const now = this.#toolFacts.toolStatuses;
+        if (this.#closed || !now) return;
+        this.#toolFacts = { ...this.#toolFacts, toolStatuses: now.map((t) => (t.tool === 'php' ? fresh : t)) };
+        this.#changed();
     }
 
     #changed(): void { if (!this.#closed && this.#listeners.size > 0) this.#push.request(); }

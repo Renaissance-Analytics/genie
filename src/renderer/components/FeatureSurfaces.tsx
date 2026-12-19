@@ -17,6 +17,7 @@ import { browserRoute, classifyNavigation } from '../../core/browser-policy.js';
 import { mobilePageUrl } from '../../core/mobile.js';
 import { PairGuide } from './PairGuide.js';
 import { toneLabel, type ToolStatus } from '../../core/toolchain.js';
+import { isLineBound, type LineBoundTool } from '../../core/toolchain-update.js';
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
 import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
 import { ToolLogo } from './ToolLogo.js';
@@ -1123,6 +1124,13 @@ export function CliRepairAction({ t, busy, updating, onAction }: { t: ToolStatus
     );
 }
 
+/** Tynn #1130: another line of a line-bound language is installed side by side by its own Install, never by an update. */
+const INSTALL_LINE: Readonly<Record<LineBoundTool, (version: string) => FeatureAction>> = {
+    php: (version) => ({ kind: 'toolchain.installPhp', version, consent: true }),
+    node: (version) => ({ kind: 'toolchain.installNode', version, consent: true }),
+    python: (version) => ({ kind: 'toolchain.installPython', version, consent: true }),
+};
+
 export function ToolUpdateActions({ t, busy, updating, updated, refusal, onAction }: { t: ToolStatus; busy: boolean; updating?: ToolchainData['updating'] | null; updated?: ToolchainData['updated'] | null; refusal?: ToolchainRefusal | null; onAction: SurfaceProps['onAction'] }) {
     const update = (version?: string) => onAction({ kind: 'toolchain.update', tool: t.tool, ...(version ? { version } : {}) });
     if (updating && updating.tool === t.tool) {
@@ -1134,9 +1142,13 @@ export function ToolUpdateActions({ t, busy, updating, updated, refusal, onActio
     }
     const off = busy || (updating ?? null) !== null;
     // A language Genie installs itself: its patch, then another line. Anything else: what its own updater knows of.
+    // Tynn #1130: for PHP, Node and Python the update is ONLY the patch in the installed line; another line is an Install
+    // beside it (8.4 and 8.6 side by side), so `php` and every site and worker on it never move line by an Update.
     const language = t.patch !== undefined || t.upgrade !== undefined;
-    const primary = language ? (t.patch ?? t.upgrade) : (t.tone === 'update-available' || t.tone === 'security-update') && t.latest ? t.latest : undefined;
-    const secondary = language && t.patch !== undefined ? t.upgrade : undefined;
+    const lineBound = isLineBound(t.tool);
+    const primary = language ? (lineBound ? t.patch : t.patch ?? t.upgrade) : (t.tone === 'update-available' || t.tone === 'security-update') && t.latest ? t.latest : undefined;
+    const secondary = language && (lineBound || t.patch !== undefined) ? t.upgrade : undefined;
+    const installLine = lineBound && secondary !== undefined ? INSTALL_LINE[t.tool as LineBoundTool](secondary) : null;
     const bare = !language && primary === undefined && t.tone === 'unknown' && t.installed !== null;
     return (
         <>
@@ -1150,7 +1162,11 @@ export function ToolUpdateActions({ t, busy, updating, updated, refusal, onActio
             ) : bare ? (
                 <Button type="button" size="sm" color="blue" className="ml-auto" disabled={off} data-action="toolchain-update" onClick={() => update()}>Update</Button>
             ) : null}
-            {secondary !== undefined ? (
+            {installLine && secondary !== undefined ? (
+                <Button type="button" size="sm" variant="ghost" disabled={off} data-action="toolchain-install-line" data-version={secondary} onClick={() => onAction(installLine)}>
+                    Install {secondary}
+                </Button>
+            ) : secondary !== undefined ? (
                 <Button type="button" size="sm" variant="ghost" disabled={off} data-action="toolchain-upgrade" data-version={secondary} onClick={() => update(secondary)}>
                     {secondary}
                 </Button>

@@ -45,6 +45,18 @@ export function phpLatestFromReleases(releases: unknown, options: { major?: numb
     return versions.length > 0 ? { version: versions[0]!, source: 'php.net releases' } : null;
 }
 
+/**
+ * php.net's releases of ONE line (`?json&version=8.4&max=10`, keyed by version) → that line's newest (Tynn #1130): what an
+ * installed 8.4 is compared with. `null` when the answer holds none of that line.
+ */
+export function phpLatestFromLine(releases: unknown, line: string): Latest | null {
+    if (typeof releases !== 'object' || releases === null || Array.isArray(releases)) return null;
+    const versions = Object.keys(releases)
+        .filter((v) => /^\d+\.\d+\.\d+$/.test(v) && v.split('.').slice(0, 2).join('.') === line)
+        .sort((a, b) => compareVersions(b, a));
+    return versions.length > 0 ? { version: versions[0]!, source: 'php.net releases' } : null;
+}
+
 /** `winget upgrade` prints a fixed-width table; the id and the Available column are what we read. */
 export function latestFromWingetUpgrade(output: string, packageId: string): Latest | null {
     for (const line of output.split(/\r?\n/)) {

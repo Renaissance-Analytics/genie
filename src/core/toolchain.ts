@@ -14,6 +14,7 @@ import { findBatchFile, type LookupPorts } from './program-lookup.js';
 import { phpAdvisoryText } from './php-advisories.js';
 import type { ElevatedStep } from './elevation.js';
 import { dockerServiceSteps, type DockerAccount, type DockerDaemon } from './docker-engine.js';
+import { onInstalledLine } from './toolchain-update.js';
 
 export type Platform = 'win32' | 'darwin' | 'linux';
 export type PackageManager = 'winget' | 'brew' | 'apt' | 'dnf' | 'pacman';
@@ -209,13 +210,21 @@ function advisoryFor(tool: string, installed: string): string | null {
  */
 export function toolStatus(p: ToolProbe): ToolStatus {
     const choices = p.installed === null ? {} : { ...(p.choices?.patch ? { patch: p.choices.patch } : {}), ...(p.choices?.upgrade ? { upgrade: p.choices.upgrade } : {}) };
+    // Tynn #1130: a tool whose lines are separate products (PHP, Node, Python) is only ever compared within its installed
+    // line. A source that names another line (php.net's newest 8.6.0 for an 8.4, brew's python 3.14 for a 3.13) says
+    // nothing about this line, so it is no "latest" here; that line is offered apart, as `upgrade`.
+    const otherLine = p.installed !== null && p.latest !== null && !onInstalledLine(p.tool, p.installed, p.latest);
+    const latest = otherLine ? null : p.latest;
+    const source = otherLine ? null : p.source;
     const advisory = p.installed === null ? null : advisoryFor(p.tool, p.installed);
-    if (advisory !== null) return { tool: p.tool, installed: p.installed, latest: p.latest, tone: 'security-update', source: p.source, advisory, ...choices };
+    if (advisory !== null) return { tool: p.tool, installed: p.installed, latest, tone: 'security-update', source, advisory, ...choices };
     let tone: Tone;
     if (p.installed === null) tone = 'not-installed';
-    else if (p.latest === null) tone = 'unknown';
-    else tone = compareVersions(p.latest, p.installed) > 0 ? 'update-available' : 'up-to-date';
-    return { tool: p.tool, installed: p.installed, latest: p.latest, tone, source: p.source, ...choices };
+    // The patch Genie can install in this line is an update whatever the index said.
+    else if (p.choices?.patch) tone = 'update-available';
+    else if (latest === null) tone = 'unknown';
+    else tone = compareVersions(latest, p.installed) > 0 ? 'update-available' : 'up-to-date';
+    return { tool: p.tool, installed: p.installed, latest, tone, source, ...choices };
 }
 
 /**
