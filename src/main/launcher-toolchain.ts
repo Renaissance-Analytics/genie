@@ -1,5 +1,6 @@
 import type { CallContext } from '../core/remote-protocol.js';
-import type { ToolStatus } from '../core/toolchain.js';
+import { compareVersions, type ToolStatus } from '../core/toolchain.js';
+import { onInstalledLine } from '../core/toolchain-update.js';
 import type { FeatureAction, FeatureData, ToolchainSection } from '../renderer/features.js';
 
 /**
@@ -56,12 +57,21 @@ const LABELS: Readonly<Record<string, string>> = {
 
 const HAS_UPDATE = (t: ToolStatus): t is ToolStatus & { tone: LauncherToolRow['tone'] } => t.tone === 'update-available' || t.tone === 'security-update';
 
-/** What a tool updates to: the patch in its line first (a security notice's fix), else the newest (as the Toolchain page). */
-const target = (t: ToolStatus): string | null => t.patch ?? t.latest ?? null;
+/**
+ * What a tool updates to: the patch in its line first (a security notice's fix), else the newest it knows — and for a tool
+ * whose lines are separate products (PHP, Node, Python; Tynn #1130) only ever a newer version ON THE INSTALLED LINE. PHP
+ * 8.4.28 → 8.6.0 is no update: 8.6 is another release, offered on the Toolchain page as an Install of its own.
+ */
+function target(t: ToolStatus): string | null {
+    const to = t.patch ?? t.latest ?? null;
+    if (to === null || t.installed === null) return to;
+    return onInstalledLine(t.tool, t.installed, to) && compareVersions(to, t.installed) > 0 ? to : null;
+}
 
 export function launcherRows(section: ToolchainSection | null): LauncherToolsAnswer {
     if (!section) return { rows: [], checkedAt: null, checking: false };
-    const rows = section.tools.filter(HAS_UPDATE).map((t): LauncherToolRow => {
+    // A row is an update with somewhere to go; a security notice stays even with none (its words say what to do).
+    const rows = section.tools.filter(HAS_UPDATE).filter((t) => t.tone === 'security-update' || target(t) !== null).map((t): LauncherToolRow => {
         const refusal = section.refusals?.find((r) => r.tool === t.tool && r.version === undefined);
         return {
             tool: t.tool, label: LABELS[t.tool] ?? t.tool, installed: t.installed, to: target(t), tone: t.tone,

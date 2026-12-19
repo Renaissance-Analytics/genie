@@ -1,8 +1,9 @@
 import { pacmanCheck, type PacmanPending, type PacmanSync } from './pacman.js';
 import { kernelRestartNote, systemUpdateItem, type SystemUpdateOffer } from '../core/pacman.js';
 import { HOST_TOOLS, pacmanInstalls, pacmanSystemUpdateSteps, parseVersionOutput, planUpdate, platformArgv, repairOutcome, toolStatus, type PackageManager, type Platform, type RepairOutcome, type ToolStatus } from '../core/toolchain.js';
-import { LANGUAGE_LABEL, genieUpdates, installableVersions, updateChoices, type LanguageTool } from '../core/toolchain-update.js';
-import { latestFromBrewOutdated, latestFromNodeIndex, latestFromNpmOutdated, latestFromWingetUpgrade, phpLatestFromReleases } from '../core/toolchain-indexes.js';
+import { LANGUAGE_LABEL, genieUpdates, installableVersions, isLineBound, languageLine, updateChoices, type LanguageTool } from '../core/toolchain-update.js';
+import { latestFromBrewOutdated, latestFromNodeIndex, latestFromNpmOutdated, latestFromWingetUpgrade, phpLatestFromLine, phpLatestFromReleases } from '../core/toolchain-indexes.js';
+import { phpNetLineJson } from '../core/php-releases.js';
 import type { Elevate } from '../core/elevation.js';
 
 /**
@@ -23,7 +24,12 @@ import type { Elevate } from '../core/elevation.js';
  * (rustup's homes, TC6b-2) — Genie's own environment is not changed.
  */
 export type CommandRunner = (binary: string, args: readonly string[], options?: { readonly env?: Readonly<Record<string, string>> }) => Promise<{ stdout: string; exitCode: number }>;
-export type LatestIndex = (tool: string) => Promise<{ version: string; source: string } | null>;
+/**
+ * The newest version of `tool` a source knows. `installed`, when there is one, is asked for (Tynn #1130): a tool whose
+ * lines are separate products (core/toolchain-update.ts LINE_BOUND_TOOLS) is read for THAT line — PHP 8.4's newest patch,
+ * not php.net's newest 8.6.
+ */
+export type LatestIndex = (tool: string, installed?: string | null) => Promise<{ version: string; source: string } | null>;
 
 /** The version one tool reports here, or `null` (absent, broken, or silent). Windows `.cmd` shims go through `cmd.exe`. */
 export async function probeInstalled(tool: (typeof HOST_TOOLS)[number], run: CommandRunner, platform: Platform = process.platform as Platform): Promise<string | null> {
@@ -53,7 +59,7 @@ async function probeOneTool(tool: (typeof HOST_TOOLS)[number], run: CommandRunne
     const installed = await probeInstalled(tool, run, platform);
     let idx: { version: string; source: string } | null = null;
     try {
-        idx = await latest(tool.name);
+        idx = await latest(tool.name, installed);
     } catch {
         idx = null;
     }
@@ -81,9 +87,11 @@ export function latestIndex(ports: LatestIndexPorts): LatestIndex {
         const [b, a] = platformArgv(binary, args, ports.platform);
         return ports.run(b, a);
     };
-    return async (tool) => {
+    return async (tool, installed) => {
         try {
-            if (tool === 'node') return latestFromNodeIndex(await ports.fetchJson('https://nodejs.org/dist/index.json'));
+            // Tynn #1130: an installed Node is read for its LTS major, an installed PHP for its line (php.net's per-line list).
+            if (tool === 'node') return latestFromNodeIndex(await ports.fetchJson('https://nodejs.org/dist/index.json'), installed ? { major: Number(languageLine('node', installed)) } : {});
+            if (tool === 'php' && installed) return phpLatestFromLine(await ports.fetchJson(phpNetLineJson(languageLine('php', installed))), languageLine('php', installed));
             if (tool === 'php') return phpLatestFromReleases(await ports.fetchJson('https://www.php.net/releases/index.php?json'));
             const def = HOST_TOOLS.find((t) => t.name === tool);
             if (!def) return null;
@@ -207,8 +215,14 @@ async function updateLanguage(tool: LanguageTool, platform: Platform, run: Comma
     if (wanted !== null && !offered.includes(wanted)) return { kind: 'refused', reason: `Genie has no installer for ${label} ${wanted}; this release installs ${offered.join(', ')}` };
     const before = await probeInstalled(def, run, platform);
     const choices = before === null ? null : updateChoices(tool, before);
-    const target = wanted ?? choices?.patch ?? choices?.upgrade ?? null;
-    if (target === null) return { kind: 'refused', reason: `${label} ${before} is the newest Genie installs; there is nothing to update to` };
+    // Tynn #1130: a line-bound language's update is the patch in its line, never another line: installing 8.6 and making
+    // it what `php` means moves every site and worker on 8.4 to a different release. Another line is an Install beside it.
+    const line = before !== null && isLineBound(tool) ? languageLine(tool, before) : null;
+    if (line !== null && wanted !== null && languageLine(tool, wanted) !== line) {
+        return { kind: 'refused', reason: `${label} ${wanted} is another line, not an update of ${label} ${line}; install it beside ${before} from ${label}'s versions, and move a site to it when it is ready` };
+    }
+    const target = wanted ?? choices?.patch ?? (line !== null ? null : choices?.upgrade ?? null);
+    if (target === null) return { kind: 'refused', reason: `${label} ${before} is the newest ${line !== null ? `${label} ${line} ` : ''}Genie installs; there is nothing to update to` };
     const say = (step: string | null) => ports.progress?.(step);
     try {
         say(`Downloading and verifying ${label} ${target}`);

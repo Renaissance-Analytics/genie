@@ -114,6 +114,38 @@ export async function rescanToolchain(next: FeatureState, tc: ToolchainPort, pin
     }
 }
 
+/**
+ * THE ROWS AN ACTION CHANGED THE INSTALLED VERSION OF (Tynn #1130): a version installed or removed beside the others, or
+ * another made the default, changes what `<lang>` answers, so its row is read again. Without it the row kept the last full
+ * scan: the launcher read "PHP 8.4.28" with 8.4.29 installed and the default moved to it.
+ */
+const ROWS_OF_LANG: Readonly<Record<string, readonly string[]>> = { php: ['php'], node: ['node', 'npm'], python: ['python'], go: ['go'], rust: ['rustc', 'cargo'] };
+function rowsChangedBy(action: FeatureAction): readonly string[] {
+    switch (action.kind) {
+        case 'toolchain.setDefault': return ROWS_OF_LANG[action.lang] ?? [];
+        case 'toolchain.installPhp': case 'toolchain.removePhp': case 'toolchain.installVcRuntime': return ROWS_OF_LANG['php']!;
+        case 'toolchain.installNode': case 'toolchain.removeNode': return ROWS_OF_LANG['node']!;
+        case 'toolchain.installPython': case 'toolchain.removePython': return ROWS_OF_LANG['python']!;
+        case 'toolchain.installGo': case 'toolchain.removeGo': return ROWS_OF_LANG['go']!;
+        case 'toolchain.installRust': case 'toolchain.removeRust': return ROWS_OF_LANG['rust']!;
+        default: return [];
+    }
+}
+
+/** Read these rows again, one tool at a time (`probeTool`), into the scan the snapshot shows. A row never scanned stays so. */
+export async function reprobeRows(next: FeatureState, tc: ToolchainPort | undefined, tools: readonly string[]): Promise<void> {
+    if (!tc?.probeTool || next.toolStatuses === null) return;
+    for (const tool of tools) {
+        if (!next.toolStatuses.some((t) => t.tool === tool)) continue;
+        try {
+            const fresh = await tc.probeTool(tool);
+            next.toolStatuses = next.toolStatuses.map((t) => (t.tool === tool ? fresh : t));
+        } catch {
+            // That tool's row keeps its last reading; the next scan reads it.
+        }
+    }
+}
+
 const sameRow = (r: ToolchainRefusal, tool: string, version: string | undefined): boolean => r.tool === tool && r.version === version;
 
 /** A row's next action starts clean: its old refusal goes; every other row's stays. */
@@ -887,5 +919,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
         }
         default: return false;
     }
+    const changed = rowsChangedBy(action);
+    if (changed.length > 0) await reprobeRows(next, ports.toolchain, changed);
     return true;
 }

@@ -55,6 +55,27 @@ export function languageLine(tool: LanguageTool, version: string): string {
     return tool === 'node' ? parts[0]! : parts.slice(0, 2).join('.');
 }
 
+/**
+ * THE TOOLS WHOSE LINES ARE SEPARATE PRODUCTS (Tynn #1130). PHP 8.4 gets 8.4.x and nothing else: 8.6 is another release,
+ * not in 8.4's chain, and moving `php` (and every site and worker on it) to it silently breaks them (the owner,
+ * 2026-12-18). Node's LTS major and Python's minor are the same. For these an UPDATE is the newest patch in the installed
+ * line; a newer line is only ever offered beside it, as an Install of its own, side by side.
+ *
+ * Go is not one: the Go 1 compatibility promise makes a newer minor a drop-in update, and only the two newest are
+ * supported, so its update may be another line (genie#1306's 1.25 → 1.27).
+ */
+export const LINE_BOUND_TOOLS = ['php', 'node', 'python'] as const;
+export type LineBoundTool = (typeof LINE_BOUND_TOOLS)[number];
+
+export function isLineBound(tool: string): tool is LineBoundTool {
+    return (LINE_BOUND_TOOLS as readonly string[]).includes(tool);
+}
+
+/** Whether `version` is on `installed`'s line, for a line-bound tool; always true for any other tool. */
+export function onInstalledLine(tool: string, installed: string, version: string): boolean {
+    return !isLineBound(tool) || languageLine(tool, version) === languageLine(tool, installed);
+}
+
 export interface UpdateChoices {
     /** The newest installable version in the installed line, newer than it — the primary action. */
     readonly patch: string | null;

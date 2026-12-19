@@ -74,16 +74,16 @@ export const pacmanDbPath = (dataDir: string): string => `${dataDir.replace(/[\\
  * and every other platform, asks `base` as before.
  */
 export function withPacmanLatest(base: LatestIndex, ports: { packageManager: () => Promise<PackageManager | null>; sync: PacmanSync }): LatestIndex {
-    return async (tool) => {
+    return async (tool, installed) => {
         const pkg = HOST_TOOLS.find((t) => t.name === tool)?.packages.pacman;
-        if (!pkg || (await ports.packageManager()) !== 'pacman') return base(tool);
+        if (!pkg || (await ports.packageManager()) !== 'pacman') return base(tool, installed);
         try {
             const hit = (await ports.sync.info([pkg]))?.get(pkg);
             if (hit && OFFICIAL_REPOSITORIES.includes(hit.repository)) return { version: pacmanVersion(hit.version), source: `pacman (${hit.repository})` };
         } catch {
             // the honest unknown, below
         }
-        return base(tool);
+        return base(tool, installed);
     };
 }
 
