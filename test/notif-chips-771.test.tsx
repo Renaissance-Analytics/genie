@@ -5,10 +5,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addCue, CUE_KINDS, cueEvent, cueSubject, groupCues, NO_CUES, seeCues, type CueKind, type NewCue, type SoundCue, type SoundCues } from '../src/core/sound-cues.js';
-import { SoundActivity } from '../src/renderer/components/SoundCues.js';
+import { ActivityTab } from '../src/renderer/components/ActivityTab.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { SoundCuesContext, type SoundCuesView } from '../src/renderer/sound-cues-context.js';
-import { markupText } from './helpers/markup-text.js';
+import { markupRoot, markupText } from './helpers/markup-text.js';
 
 /**
  * THE DASHBOARD'S CHIP ROW SAYS WHAT EACH CHIP IS (Tynn issue #771; the owner, 2026-11-30, of a row of a bell "60", fourteen
@@ -79,46 +79,54 @@ describe('events of one kind on one subject are one chip with a count', () => {
 const within = (view: SoundCuesView, el: ReactElement) => renderToStaticMarkup(<SoundCuesContext.Provider value={view}>{el}</SoundCuesContext.Provider>);
 const textOf = (html: string) => markupText(html, ' ').replace(/\s+/g, ' ');
 
-describe('the Dashboard row, drawn', () => {
-    it('one chip per group, each saying its subject and its event, with its count', () => {
-        const html = within({ cues: SIXTY(), osAgentId: null, names: NAMES }, <SoundActivity scope="dashboard" />);
-        expect(html.match(/data-cue-group=/g)).toHaveLength(5);
+/** A row's cells, by column: what the Activity tab says of one event (Tynn #1134: the chip row became these rows). */
+const rowsOf = (html: string) => [...markupRoot(html).querySelectorAll('[data-activity-row]')].map((r) => ({
+    kind: r.getAttribute('data-cue-kind'),
+    count: r.getAttribute('data-cue-count'),
+    agent: textOf(r.querySelector('[data-activity-col="agent"]')?.outerHTML ?? '').trim(),
+    what: textOf(r.querySelector('[data-activity-col="what"]')?.outerHTML ?? '').trim(),
+}));
+
+describe('the Dashboard\'s Activity, drawn (Tynn #1134: the chips are rows now, each saying what it is)', () => {
+    it('sixty events of five kinds, each run back to back, are five rows, each saying its subject and its event, with its count', () => {
+        const html = within({ cues: SIXTY(), osAgentId: null, names: NAMES }, <ActivityTab />);
+        expect(rowsOf(html)).toEqual([
+            { kind: 'ratelimit', count: '2', agent: 'Accounts', what: `${cueEvent('ratelimit')} 2` },
+            { kind: 'ghci', count: '4', agent: 'GitHub', what: `${cueEvent('ghci')} 4` },
+            { kind: 'started', count: '6', agent: 'wren', what: `${cueEvent('started')} 6` },
+            { kind: 'replied', count: '8', agent: 'atlas', what: `${cueEvent('replied')} 8` },
+            { kind: 'flowdone', count: '40', agent: 'Fancy', what: `${cueEvent('flowdone')} 40` },
+        ]);
         expect(html).not.toContain('data-sound-more');
-        const text = textOf(html);
-        expect(text).toContain(`Fancy ${cueEvent('flowdone')}`);
-        expect(text).toContain(`atlas ${cueEvent('replied')}`);
-        expect(text).toContain(`wren ${cueEvent('started')}`);
-        expect(text).toContain(`GitHub ${cueEvent('ghci')}`);
-        expect(html).toMatch(/data-cue-count="40"[^>]*>[^<]*40/);
         expect(html).toContain('aria-label="Fancy · ' + cueEvent('flowdone') + ', 40 times');
     });
     it('one "Clear all", in words', () => {
-        const html = within({ cues: SIXTY(), osAgentId: null, names: NAMES, onSeeAll: () => {} }, <SoundActivity scope="dashboard" />);
+        const html = within({ cues: SIXTY(), osAgentId: null, names: NAMES, onSeeAll: () => {} }, <ActivityTab />);
         expect(html.match(/data-cue-see-all/g)).toHaveLength(1);
         expect(textOf(html)).toContain('Clear all');
     });
 });
 
-describe('a click goes to what the chip is about, and clears the chip', () => {
+describe('Open goes to what the row is about; its × clears the whole row', () => {
     let host: HTMLDivElement;
     let root: Root;
     beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
     afterEach(() => { act(() => root.unmount()); host.remove(); });
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-    it('opening hands over the newest cue and every id in the group; × clears every id in it', () => {
+    it('opening hands over the newest cue and every id in the row; × clears every id in it', () => {
         const cues = SIXTY();
         const onOpen = vi.fn<(cue: SoundCue, ids: readonly string[]) => void>();
         const onSee = vi.fn<(ids: readonly string[]) => void>();
-        act(() => root.render(<SoundCuesContext.Provider value={{ cues, osAgentId: null, names: NAMES, onOpen, onSee }}><SoundActivity scope="dashboard" /></SoundCuesContext.Provider>));
-        const chip = host.querySelector('[data-cue-group][data-cue-kind="flowdone"]')!;
-        act(() => { (chip.querySelector('[data-cue-open]') as HTMLElement).click(); });
+        act(() => root.render(<SoundCuesContext.Provider value={{ cues, osAgentId: null, names: NAMES, onOpen, onSee }}><ActivityTab /></SoundCuesContext.Provider>));
+        const row = host.querySelector('[data-activity-row][data-cue-kind="flowdone"]')!;
+        act(() => { (row.querySelector('[data-cue-open]') as HTMLElement).click(); });
         expect(onOpen).toHaveBeenCalledTimes(1);
         const [opened, ids] = onOpen.mock.calls[0]!;
         expect(opened.kind).toBe('flowdone');
         expect(opened.workspaceId).toBe('fancy');
         expect(ids).toHaveLength(40);
-        act(() => { (chip.querySelector('[data-cue-see]') as HTMLElement).click(); });
+        act(() => { (row.querySelector('[data-cue-see]') as HTMLElement).click(); });
         expect(onSee).toHaveBeenCalledWith(ids);
     });
 });
@@ -127,11 +135,11 @@ describe('a click goes to what the chip is about, and clears the chip', () => {
  * THE SECOND SCREENSHOT (the owner, 2026-11-30: "what is this nonsense at the top of the dashboard?"): chips of a chat icon,
  * an agent and an age ("tynn now", "tynn 1m", "stoic 4m"…) — each one reply of an agent — mixed with icon-only chips, and
  * above them "3 messages not collected". A reply is in that agent's chat already: the row says WHO replied and how many
- * times, and the chip opens that chat. The mail line is a different thing — mail between agents that the receiving agent
- * has not read — and says so.
+ * times, and opens that chat. The mail line is a different thing — mail between agents that the receiving agent has not
+ * read — and says so.
  */
-describe('the second screenshot: replies, one chip per agent', () => {
-    it('twenty replies from two agents and four nameless events are four chips that each name what they are about', () => {
+describe('the second screenshot: replies, one row per agent', () => {
+    it('twenty replies from two agents and four nameless events are four rows that each name what they are about', () => {
         const NAMED = { agents: { t: 'tynn', s: 'stoic' }, workspaces: { w: 'Tynn' } };
         const cues = cuesOf(
             ...Array.from({ length: 12 }, () => cue('replied', { agentId: 't', workspaceId: 'w', who: 'tynn' })),
@@ -139,13 +147,8 @@ describe('the second screenshot: replies, one chip per agent', () => {
             ...Array.from({ length: 2 }, () => cue('flowdone', { workspaceId: 'w' })),
             ...Array.from({ length: 2 }, () => cue('ghpr')),
         );
-        const html = within({ cues, osAgentId: null, names: NAMED }, <SoundActivity scope="dashboard" />);
-        expect(html.match(/data-cue-group=/g)).toHaveLength(4);
-        const text = textOf(html);
-        expect(text).toContain('tynn Replied 12');
-        expect(text).toContain('stoic Replied 8');
-        expect(text).toContain('Tynn Flow ran 2');
-        expect(text).toContain('GitHub New PR 2');
+        const html = within({ cues, osAgentId: null, names: NAMED }, <ActivityTab />);
+        expect(rowsOf(html).map((r) => [r.agent, r.what])).toEqual([['GitHub', 'New PR 2'], ['Tynn', 'Flow ran 2'], ['stoic', 'Replied 8'], ['tynn', 'Replied 12']]);
     });
 });
 

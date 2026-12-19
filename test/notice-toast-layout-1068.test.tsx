@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SecurityNoticeBook } from '../src/core/security-notices.js';
 import { addCue, cueOfAction, NO_CUES } from '../src/core/sound-cues.js';
-import { SoundActivity } from '../src/renderer/components/SoundCues.js';
+import { ActivityTab } from '../src/renderer/components/ActivityTab.js';
 import { SoundCuesContext } from '../src/renderer/sound-cues-context.js';
 import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
 
@@ -41,19 +41,19 @@ describe('a toast card', () => {
     });
 });
 
-describe('the detail a chip opens', () => {
-    it('is a popover out of the chip strip, sized by the window, and says its event once', () => {
+describe('the detail an alert\'s Activity row opens (Tynn #1134; was its chip)', () => {
+    it('is a popover out of the row, sized by the window, and says its event once', () => {
         const about = (n: number) => ({ ref: `acme/app#${n}`, title: `${ALERT.title} ${n}`, repo: ALERT.repo, severity: ALERT.severity, url: `https://github.com/acme/app/security/code-scanning/${n}`, deckId: `genie:security:acme/app:code-scanning:${n}` });
         const cues = addCue(NO_CUES, cueOfAction({ agentId: null, kind: 'ghsecurity', alerts: [about(7), about(8), about(9)] }, [], NOW, 'cue-sec')!);
         host = document.createElement('div');
         document.body.appendChild(host);
         root = createRoot(host);
-        act(() => root!.render(<SoundCuesContext.Provider value={{ cues, osAgentId: null }}><SoundActivity scope="dashboard" /></SoundCuesContext.Provider>));
+        act(() => root!.render(<SoundCuesContext.Provider value={{ cues, osAgentId: null }}><ActivityTab /></SoundCuesContext.Provider>));
         act(() => { (host!.querySelector('[data-cue-open]') as HTMLButtonElement).click(); });
         const detail = document.querySelector('[data-cue-detail="cue-sec"]');
         expect(detail).not.toBeNull();
         expect(host.querySelector('[data-cue-detail]')).toBeNull();
-        expect(detail!.closest('[data-sound-activity]')).toBeNull();
+        expect(detail!.closest('[data-activity-row]')).toBeNull();
         expect((detail!.getAttribute('class') ?? '').split(/\s+/)).toContain('max-w-[calc(100vw-2rem)]');
         expect(detail!.querySelector('[data-cue-detail-heading]')?.textContent).toBe('Security alert · 3 alerts');
         expect(detail!.querySelectorAll('[data-cue-about]')).toHaveLength(3);

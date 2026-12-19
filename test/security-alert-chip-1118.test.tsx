@@ -19,7 +19,7 @@ import { answerDeck } from '../src/main/deck-answer.js';
 import { AttentionStore } from '../src/main/attention-store.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { genieTools, type Caller } from '../src/main/mcp-tools.js';
-import { SoundActivity } from '../src/renderer/components/SoundCues.js';
+import { ActivityTab } from '../src/renderer/components/ActivityTab.js';
 import { SoundCuesContext, type SoundCuesView } from '../src/renderer/sound-cues-context.js';
 import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
 
@@ -246,7 +246,7 @@ describe('the chip carries the alert', () => {
     });
 });
 
-describe('clicking a chip opens what it is about; only its × clears it (the owner\'s report)', () => {
+describe('opening an alert\'s row (the Dashboard\'s Activity, Tynn #1134; was its chip) shows what it is about; only its × clears it (the owner\'s report)', () => {
     const g = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     let host: HTMLDivElement;
     let root: Root;
@@ -260,7 +260,7 @@ describe('clicking a chip opens what it is about; only its × clears it (the own
         const onOpen = vi.fn();
         const onOpenLink = vi.fn();
         act(() => {
-            root.render(<SoundCuesContext.Provider value={{ cues: CUES, osAgentId: null, onSee, onOpen, onOpenLink, ...view }}><SoundActivity scope="dashboard" /></SoundCuesContext.Provider>);
+            root.render(<SoundCuesContext.Provider value={{ cues: CUES, osAgentId: null, onSee, onOpen, onOpenLink, ...view }}><ActivityTab /></SoundCuesContext.Provider>);
         });
         return { onSee, onOpen, onOpenLink };
     }
@@ -271,14 +271,14 @@ describe('clicking a chip opens what it is about; only its × clears it (the own
         expect(onSee).not.toHaveBeenCalled();
         const detail = document.querySelector('[data-cue-detail="cue-sec"]');
         expect(detail).not.toBeNull();
-        // A popover, portaled out of the chip strip: the board's width (it scrolls sideways at 1050) never clips it.
-        expect(detail!.closest('[data-sound-activity]')).toBeNull();
+        // A popover, portaled out of the row: the board's width (it scrolls sideways at 1050) never clips it.
+        expect(detail!.closest('[data-activity-row]')).toBeNull();
         // Said once: the event, then each alert under it (not "Security alert — Security alert: …").
         expect(detail!.querySelector('[data-cue-detail-heading]')?.textContent).toBe('Security alert');
         expect(detail!.textContent).toContain(SEC7.title);
         expect(detail!.textContent).toContain('acme/app');
         expect(detail!.textContent).toMatch(/high/i);
-        expect(host.querySelector('[data-cue-group]')?.getAttribute('data-cue-seen')).toBe('false');
+        expect(host.querySelector('[data-activity-row]')?.getAttribute('data-cue-seen')).toBe('false');
         click(detail!.querySelector(`[data-cue-link="${SEC7.url}"]`));
         expect(onOpenLink).toHaveBeenCalledWith(SEC7.url);
         expect(onSee).not.toHaveBeenCalled();
