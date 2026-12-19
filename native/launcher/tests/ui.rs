@@ -116,3 +116,29 @@ fn every_window_loop_in_the_launcher_uses_one_user_event_type() {
     kinds.dedup();
     assert_eq!(kinds.len(), 1, "every tao event loop in the process takes the same user-event type: {kinds:?}");
 }
+
+// --- Tynn #1131: the Updates window never grows past the screen ---------------------------------------------------------
+
+/// THE UPDATES WINDOW FITS THE SCREEN IT OPENS ON (Tynn #1131; the owner on beta.68: "the launcher has UI issues when content
+/// grows"). Its page scrolls its own list; the window itself is never taller or wider than the screen's room, a margin left
+/// for the taskbar: 1080p at 175% is 1097 x 617 logical, where a 640-high window ran off the bottom with its Update all.
+#[test]
+fn the_updates_window_fits_the_screen_it_opens_on() {
+    use genie_launcher::ui::updates_window_size;
+    assert_eq!(updates_window_size(Some((1920.0, 1080.0))), (520.0, 640.0), "room to spare: the mockup's own size");
+    assert_eq!(updates_window_size(None), (520.0, 640.0), "no screen known: the mockup's own size");
+    assert_eq!(updates_window_size(Some((1097.0, 617.0))), (520.0, 569.0), "1080p at 175%: 48 px under the screen's height");
+    assert_eq!(updates_window_size(Some((480.0, 400.0))), (432.0, 360.0), "a tiny screen: as small as the page can be, never past it");
+    let (w, h) = updates_window_size(Some((300.0, 300.0)));
+    assert!(w <= 300.0 && h <= 300.0, "never larger than the screen itself: {w} x {h}");
+}
+
+/// The Updates window is made at that size, from the screen it opens on, never at a fixed 520 x 640.
+#[test]
+fn the_updates_window_is_made_at_the_size_that_fits() {
+    let src = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui.rs")).unwrap().replace("\r\n", "\n");
+    let at = src.find("Event::UserEvent(Resident::ShowUpdates(ctx))").expect("the ShowUpdates arm");
+    let arm = &src[at..at + src[at..].find("match made").expect("its window is made")];
+    assert!(arm.contains("updates_window_size("), "the size comes from updates_window_size");
+    assert!(!arm.contains("LogicalSize::new(520.0, 640.0)"), "no fixed size in the arm");
+}

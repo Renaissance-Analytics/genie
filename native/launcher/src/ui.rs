@@ -523,6 +523,11 @@ fn eval_model(webview: &wry::WebView, call: &str, arg: &Value) {
 
 // --- L6 (Tynn #1058): the Updates window -----------------------------------------------------------------------------
 
+/// The Updates window's size on a screen of that logical size (Tynn #1131). Stub: the mockup's size.
+pub fn updates_window_size(_screen: Option<(f64, f64)>) -> (f64, f64) {
+    (520.0, 640.0)
+}
+
 /// The Updates page with the mockup's CSS and what it shows first in place.
 pub fn updates_html(first: &Value) -> String {
     let css = format!("{}\n{}", include_str!("../ui/base.css"), include_str!("../ui/theme-c.css"));

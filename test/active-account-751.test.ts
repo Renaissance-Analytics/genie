@@ -172,9 +172,11 @@ describe('R1: the host resolves the ACTIVE account for launches, probes, Take Ov
     it('Take Over opens the provider’s active account, not an agent’s', () => {
         expect(source('src/main/genie-host.ts')).toContain('accountFor: record => accounts.activeFor(record.provider)');
     });
-    it('Resume now names the provider; the account is the active one, never an agent’s', () => {
-        expect(source('src/main/host-api.ts')).toContain('deps.host.resumeLimit(r.provider);');
-        expect(source('src/main/genie-host.ts')).toContain('host.resumeLimit(record.provider);');
+    // Tynn #1131: an agent can stay on its old account (Tynn #1084), so an agent's Resume now opens the hold of the account
+    // its session is ON, which is the active one whenever it has moved (test/resume-on-account-1131.test.ts).
+    it('an agent’s Resume now names the account its session is on', () => {
+        expect(source('src/main/host-api.ts')).toContain('deps.host.resumeLimit(r.provider, deps.detailFor(r.id)?.session?.account?.id);');
+        expect(source('src/main/genie-host.ts')).toContain('host.resumeLimit(record.provider, host.probe(id as AgentId)?.account?.id);');
     });
     it('the window’s sign-in names the provider, and signs in the active account', () => {
         expect(source('src/main/host-sign-ins.ts')).toContain('return loginFor(provider, context);');

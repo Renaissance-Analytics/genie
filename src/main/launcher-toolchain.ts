@@ -38,6 +38,8 @@ export interface LauncherToolRow {
     readonly advisory?: string;
     readonly updating?: string;
     readonly warning?: string;
+    /** What the warning is about, by name (Tynn #1131): the launcher counts them and lists them on asking. */
+    readonly affected?: readonly string[];
     readonly refused?: string;
     readonly updated?: string;
 }

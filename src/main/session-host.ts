@@ -826,6 +826,8 @@ export class SessionHost {
          * by default. Asked before an agent is moved to a new active account; anything but `present` keeps it where it is.
          */
         threadInAccount?: (threadId: string, configDir: string | null) => 'present' | 'absent' | 'indeterminate';
+        /** The provider's accounts in the book (Tynn #1131): where a start looks for the conversation the active one lacks. */
+        accountsOf?: (provider: string) => readonly AccountRecord[];
         /** Why nothing may launch in that account's folder now (a sign-in is running there, Tynn #1011), or `null`. */
         launchBlocked?: (account: AccountRecord) => string | null;
         /** An agent launched on this account (Tynn #1084): its first use, so its usage can be read (the probe's own rules apply). */
