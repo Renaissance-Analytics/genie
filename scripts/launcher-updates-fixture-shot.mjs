@@ -65,7 +65,8 @@ app.whenReady().then(async () => {
     const measured = [];
     for (const s of shots) {
         const w = new BrowserWindow({ width: s.width, height: s.height, useContentSize: true, frame: false, resizable: false, show: true, backgroundColor: '#140a1f' });
-        await w.loadFile(path.join(work, 'updates.html'));
+        // As the launcher hands it to its webview (wry's with_html): the page itself, not a file (loadFile ended ERR_FAILED, run 1219-085743-312419).
+        await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(fs.readFileSync(path.join(work, 'updates.html'), 'utf8')));
         await sleep(600);
         if (s.open) {
             // A person's click: on the Show all link's middle.
