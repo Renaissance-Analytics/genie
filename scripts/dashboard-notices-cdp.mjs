@@ -23,10 +23,10 @@
  * wide with its buttons, raise the rail badge by one, outlast the INFO time, and count in Needs you: 4-before-action-1050.png,
  * 5-action-toast-terminal-1050.png, 6-action-toast-still-there-1050.png, 7-action-dashboard-1050.png; then a security alert
  * (Tynn #1118, 15-19): its ACTION toast; one an agent marked handled that GitHub still has open, still an ACTION toast
- * saying "tynn says: … (still open on GitHub)"; its red-shield chip saying what GitHub closed with the agent's note, a click
- * that opens its detail and clears nothing, and the × that clears it: 8a-security-marked-still-open-1050.png,
- * 8-security-chip-detail-1050.png, 9-security-chip-cleared-1050.png; proof.json. Exit 0 all proven; 1 a check failed;
- * 2 cannot run here.
+ * saying "tynn says: … (still open on GitHub)"; no strip over the Agents table (Tynn #1134); its red row on the Dashboard's
+ * Activity tab saying what GitHub closed with the agent's note, an Open that shows its detail and clears nothing, and the ×
+ * that marks it seen while its toast stays: 8a-security-marked-still-open-1050.png, 8-security-row-detail-1050.png,
+ * 9-security-row-cleared-1050.png; proof.json. Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
@@ -353,22 +353,31 @@ try {
     await shot('8a-security-marked-still-open-1050');
     // The probe's door into the window's own handler (as main's `genie:action`): the security sound with its two alerts.
     await ev([(alerts) => { window.genieSoundProbe({ agentId: null, kind: 'ghsecurity', alerts }); return true; }, [about(SEC_A), about(SEC_B), about(SEC_C)]]);
-    const chipSel = `[data-sound-activity="dashboard"] [data-cue-kind="ghsecurity"]`;
-    const chipUp = await waitFor('the security chip', [(s) => Boolean(document.querySelector(s)), chipSel], 10_000);
-    const handledChip = await ev([(s) => { const c = document.querySelector(s + ' [data-cue-handled-chip]'); return c ? { text: c.textContent, closed: c.getAttribute('data-cue-closed') } : null; }, chipSel]);
-    check('16. the red-shield chip is on the Dashboard, and says what GitHub closed and the agent’s note', chipUp && handledChip?.text === 'Closed on GitHub (dismissed) · tynn: test-only false positive' && handledChip.closed === 'true', { handledChip });
-    await ev([(s) => { document.querySelector(s + ' [data-cue-open]')?.click(); return true; }, chipSel]);
+    // THE DASHBOARD HAS NO STRIP (Tynn #1134; the owner, 2026-12-18: "I don't need this in the dashboard"): the alert is a
+    // row on its Activity tab, red, with its own Review; the Agents tab shows nothing of it.
+    check('16a. the main view (the Agents tab) has no notice strip over the table, with the alert just raised', !(await ev(`Boolean(document.querySelector('[data-surface="dashboard"] [data-sound-activity], [data-surface="dashboard"] [data-cue-group]'))`)) && await ev(`Boolean(document.querySelector('[data-surface="dashboard"] [data-dashboard-table]'))`));
+    const tabNeeds = await ev(`document.querySelector('[data-dashboard-tab="activity"] [data-activity-needs]')?.getAttribute('data-activity-needs') ?? null`);
+    check('16b. the Activity tab says it needs him', Number(tabNeeds) >= 1, { tabNeeds });
+    await ev(`(() => { document.querySelector('[data-dashboard-tab="activity"]')?.click(); return true; })()`);
+    const rowSel = `[data-activity] [data-activity-row][data-cue-kind="ghsecurity"]`;
+    const rowUp = await waitFor('the security row', [(s) => Boolean(document.querySelector(s)), rowSel], 10_000);
+    const row = await ev([(s) => { const r = document.querySelector(s); const c = r?.querySelector('[data-cue-handled-chip]'); return r ? { needs: r.getAttribute('data-activity-needs'), badge: r.querySelector('[data-activity-badge]')?.textContent ?? null, review: Boolean(r.querySelector('[data-activity-act="review"]')), handled: c ? { text: c.textContent, closed: c.getAttribute('data-cue-closed') } : null } : null; }, rowSel]);
+    proof.seen.securityRow = row;
+    check('16. the alert is a red row on the Activity tab ("Needs review", its Review), and says what GitHub closed with the agent’s note', rowUp && row?.needs === 'bad' && row.badge === 'Needs review' && row.review && row.handled?.text === 'Closed on GitHub (dismissed) · tynn: test-only false positive' && row.handled.closed === 'true', row);
+    await ev([(s) => { document.querySelector(s + ' [data-cue-open]')?.click(); return true; }, rowSel]);
     // Fancy draws a popover invisible at -9999 until its first position pass, then scales it in: wait for it to be PLACED.
-    const opened = await waitFor('the chip’s detail, placed', [() => { const d = document.querySelector('[data-cue-detail]'); const f = d?.closest('[data-react-fancy-popover]'); return Boolean(d && f && !f.classList.contains('invisible') && f.getAnimations().every((a) => a.playState !== 'running')); }], 5_000);
-    const detail = opened ? await ev([() => { const d = document.querySelector('[data-cue-detail]'); const r = d.getBoundingClientRect(); return { inStrip: d.closest('[data-sound-activity]') !== null, inView: r.left >= 0 && r.right <= window.innerWidth, heading: d.querySelector('[data-cue-detail-heading]')?.textContent ?? null, text: d.textContent, links: [...d.querySelectorAll('[data-cue-link]')].map((l) => l.getAttribute('data-cue-link')), handled: [...d.querySelectorAll('[data-cue-handled]')].map((h) => ({ text: h.textContent, closed: h.getAttribute('data-cue-closed') })) }; }]) : null;
-    proof.seen.chipDetail = detail;
-    check('17. a click OPENS it: each alert’s title, severity, repo and GitHub link; GitHub’s closed state with the agent’s note, and the agent’s word on the still-open one', detail !== null && [SEC_A, SEC_B, SEC_C].every((a) => detail.text.includes(a.title) && detail.links.includes(a.url)) && /High severity · acme\/storefront/.test(detail.text) && detail.handled.length === 2 && detail.handled.some((h) => h.closed === 'true' && h.text.includes('Closed on GitHub (dismissed) · tynn: test-only false positive')) && detail.handled.some((h) => h.closed === 'false' && h.text.includes('tynn says: rotated the token (still open on GitHub)')), detail);
-    check('17b. the detail floats over the page (not inside the scrolling strip), fully in view at 1050, with one heading', detail !== null && !detail.inStrip && detail.inView && detail.heading === 'Security alert · 3 alerts', { inStrip: detail?.inStrip, inView: detail?.inView, heading: detail?.heading });
-    check('18. and the click cleared NOTHING: the chip is still there, unseen', await ev([(s) => document.querySelector(s)?.getAttribute('data-cue-seen') === 'false', chipSel]));
-    await shot('8-security-chip-detail-1050');
-    await ev([(s) => { document.querySelector(s + ' [data-cue-see]')?.click(); return true; }, chipSel]);
-    check('19. only its × clears it', await waitFor('the chip to go', [(s) => !document.querySelector(s), chipSel], 5_000));
-    await shot('9-security-chip-cleared-1050');
+    const opened = await waitFor('the row’s detail, placed', [() => { const d = document.querySelector('[data-cue-detail]'); const f = d?.closest('[data-react-fancy-popover]'); return Boolean(d && f && !f.classList.contains('invisible') && f.getAnimations().every((a) => a.playState !== 'running')); }], 5_000);
+    const detail = opened ? await ev([() => { const d = document.querySelector('[data-cue-detail]'); const r = d.getBoundingClientRect(); return { inRow: d.closest('[data-activity-row]') !== null, inView: r.left >= 0 && r.right <= window.innerWidth, heading: d.querySelector('[data-cue-detail-heading]')?.textContent ?? null, text: d.textContent, links: [...d.querySelectorAll('[data-cue-link]')].map((l) => l.getAttribute('data-cue-link')), handled: [...d.querySelectorAll('[data-cue-handled]')].map((h) => ({ text: h.textContent, closed: h.getAttribute('data-cue-closed') })) }; }]) : null;
+    proof.seen.rowDetail = detail;
+    check('17. Open shows it: each alert’s title, severity, repo and GitHub link; GitHub’s closed state with the agent’s note, and the agent’s word on the still-open one', detail !== null && [SEC_A, SEC_B, SEC_C].every((a) => detail.text.includes(a.title) && detail.links.includes(a.url)) && /High severity · acme\/storefront/.test(detail.text) && detail.handled.length === 2 && detail.handled.some((h) => h.closed === 'true' && h.text.includes('Closed on GitHub (dismissed) · tynn: test-only false positive')) && detail.handled.some((h) => h.closed === 'false' && h.text.includes('tynn says: rotated the token (still open on GitHub)')), detail);
+    check('17b. the detail floats over the page (not inside the row), fully in view at 1050, with one heading', detail !== null && !detail.inRow && detail.inView && detail.heading === 'Security alert · 3 alerts', { inRow: detail?.inRow, inView: detail?.inView, heading: detail?.heading });
+    check('18. and opening it cleared NOTHING: the row is still unseen', await ev([(s) => document.querySelector(s)?.getAttribute('data-cue-seen') === 'false', rowSel]));
+    await shot('8-security-row-detail-1050');
+    await ev(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; })()`);
+    await ev([(s) => { document.querySelector(s + ' [data-cue-see]')?.click(); return true; }, rowSel]);
+    check('19. only its × clears it: the row stays in the history, seen (dimmed), no longer red', await waitFor('the row to be seen', [(s) => { const r = document.querySelector(s); return Boolean(r && r.getAttribute('data-cue-seen') === 'true' && !r.hasAttribute('data-activity-needs')); }, rowSel], 5_000));
+    check('19b. and its ACTION toast is still there: Activity is the history, never the only place (Tynn #1068)', (await ev(toastClass(secId(SEC_A)))) === 'action');
+    await shot('9-security-row-cleared-1050');
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);

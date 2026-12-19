@@ -1,16 +1,218 @@
-import type { ActivityFilter } from '../../core/activity.js';
+import { Button, Icon, Popover, Select } from '@particle-academy/react-fancy';
+import { useState } from 'react';
+import { ACTIVITY_KINDS, activityContext, activityView, MACHINE_NAME, type ActivityEvent, type ActivityFilter, type ActivityKind, type ActivityNeeds, type Waiting } from '../../core/activity.js';
+import { shortDateTime } from '../../core/clock-words.js';
 import type { AgentRow } from '../../core/dashboard-view.js';
 import type { DeckItem } from '../../core/deck.js';
+import { cueAge, type SoundCue } from '../../core/sound-cues.js';
+import { withoutGone } from '../../core/waiting.js';
+import { agentStatusStyle } from '../agent-status-color.js';
+import { useSoundCues, type CueHandled } from '../sound-cues-context.js';
+import { useNow } from '../use-now.js';
+import { WorkspaceSwatch } from '../workspace-colors.js';
+import { ProviderLogo } from './ProviderLogo.js';
+import { CueDetail, CueIcon, HandledChip, inPlace } from './SoundCues.js';
 
-/** STUB (Tynn #1134): the Dashboard's Activity tab lands in the next commit. */
+/**
+ * THE DASHBOARD'S ACTIVITY TAB (Tynn #1134; the owner, 2026-12-18: "Add an Activity tab to the dashboard that shows these with
+ * better context and in rows, not a little box at the top of the main dashboard view"). Mockup A, the one he picked: one
+ * 32 px row per event, in the Agents table's row height — unseen dot, When, Agent, Workspace, What happened, Context, Actions
+ * (Open, Clear) — under day lines, seen rows dimmed; kind chips with counts, a workspace filter and Clear all above, the
+ * totals below. What needs the person has a coloured edge, a tint and a badge, and its one action in the row.
+ *
+ * The rows are the window's one record of what sounded (SoundCuesContext, core/sound-cues.ts) and every rule is
+ * core/activity.ts; this file only draws. It is the HISTORY: what needs the person keeps its toast and its attention count
+ * (Tynn #1068), whatever is done here.
+ */
+
+/** What the tab reads of the Deck: what still waits, and the doors to answer it (the Dashboard's own `waiting`). */
+export interface ActivityWaiting {
+    readonly items: readonly DeckItem[];
+    readonly gone?: ReadonlySet<string> | undefined;
+    readonly onOpenItem: (item: DeckItem) => void;
+    readonly onAnswer: (item: DeckItem, optionId: string) => void;
+}
+
 export interface ActivityTabProps {
+    /** The agents' rows (Genie's own included): a row's status dot and provider logo. Absent = names only. */
     rows?: readonly AgentRow[] | undefined;
+    /** The workspaces, for their swatch colour. */
     workspaces?: readonly { id: string; path: string; name?: string | undefined; color?: string | undefined }[] | undefined;
-    waiting?: { items: readonly DeckItem[]; gone?: ReadonlySet<string> | undefined; onOpenItem: (item: DeckItem) => void; onAnswer: (item: DeckItem, optionId: string) => void } | undefined;
+    /** What waits on the person; absent = not known here (each cue's own word stands). */
+    waiting?: ActivityWaiting | undefined;
+    /** The clock ages and day lines are read against; now by default, re-read each minute. */
     now?: number | undefined;
+    /** The filter it opens with: All, every workspace, unless said. */
     initialFilter?: Partial<ActivityFilter> | undefined;
 }
 
-export function ActivityTab(_props: ActivityTabProps) {
-    return <div data-activity="" />;
+/** The grid every row shares, header and day lines included: mockup A's columns. */
+const GRID = 'grid grid-cols-[8px_46px_150px_128px_210px_minmax(0,1fr)_168px] gap-x-[14px]';
+const SUBGRID = 'col-span-full grid grid-cols-subgrid';
+const EDGE = 'border-l-2 pl-[18px] pr-5';
+const NEEDS_ROW: Readonly<Record<ActivityNeeds['tone'], string>> = {
+    warn: 'border-l-[var(--warning)] bg-[color-mix(in_srgb,var(--warning)_8%,transparent)]',
+    bad: 'border-l-[var(--danger)] bg-[color-mix(in_srgb,var(--danger)_8%,transparent)]',
+};
+const NEEDS_BADGE: Readonly<Record<ActivityNeeds['tone'], string>> = {
+    warn: 'bg-[color-mix(in_srgb,var(--warning)_16%,transparent)] text-[var(--warning)]',
+    bad: 'bg-[color-mix(in_srgb,var(--danger)_16%,transparent)] text-[var(--danger)]',
+};
+const ACTION_LABEL: Readonly<Record<ActivityNeeds['action'], string>> = { answer: 'Answer', review: 'Review', retry: 'Retry' };
+const ACTION_ICON: Readonly<Record<ActivityNeeds['action'], string>> = { answer: 'message-circle-question', review: 'shield-alert', retry: 'rotate-ccw' };
+const COLUMNS = ['', 'When', 'Agent', 'Workspace', 'What happened', 'Context', 'Actions'] as const;
+const COLUMN_KEY = ['dot', 'when', 'agent', 'workspace', 'what', 'context', 'actions'] as const;
+
+export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, initialFilter }: ActivityTabProps) {
+    const { cues, names, onOpen, onSee, onSeeAll, onOpenLink, handledOf } = useSoundCues();
+    const now = useNow(true, pinned, 60_000);
+    const [filter, setFilter] = useState<ActivityFilter>(() => ({ kind: initialFilter?.kind ?? 'all', workspace: initialFilter?.workspace ?? 'all' }));
+    // The row whose detail is open in place (a security alert's, or one with nowhere to go).
+    const [detailId, setDetailId] = useState<string | null>(null);
+    const items = waiting ? withoutGone(waiting.items, waiting.gone) : null;
+    const still: Waiting = items ? new Map(items.map((i) => [i.id, i])) : null;
+    const view = activityView(cues, filter, { now, names, waiting: still });
+    const shownUnseen = view.items.flatMap((i) => (i.type === 'event' ? i.ids : [])).filter((id) => cues.some((c) => c.id === id && !c.seen));
+    const filtered = filter.kind !== 'all' || filter.workspace !== 'all';
+    const rowOf = (id: string | null) => (id === null ? undefined : rows.find((r) => r.id === id));
+    const colorOf = (id: string | null) => (id === null ? undefined : workspaces.find((w) => w.id === id)?.color);
+    const handledLines = (cue: SoundCue): CueHandled[] => (cue.about ?? []).map((a) => handledOf?.(a.deckId) ?? null).filter((l): l is CueHandled => l !== null);
+
+    // A needs-you row's one action: Retry answers the notice with its own Retry; Answer and Review open the item where it is
+    // answered (its agent's chat, Genie's notice), else what the row is about. A security alert's Review is its detail.
+    const act = (row: ActivityEvent, needs: ActivityNeeds): void => {
+        const item = row.newest.deckId !== undefined ? still?.get(row.newest.deckId) : undefined;
+        if (needs.action === 'retry' && item) waiting?.onAnswer(item, 'retry');
+        else if (item) waiting?.onOpenItem(item);
+        else if (inPlace(row.newest)) setDetailId(row.newest.id);
+        else onOpen?.(row.newest, row.ids);
+    };
+    /** The action's button; `clicks` false when it sits in the detail's trigger, which opens the detail on its click. */
+    const cta = (row: ActivityEvent, needs: ActivityNeeds, clicks: boolean) => (
+        <Button type="button" size="xs" icon={ACTION_ICON[needs.action]} data-activity-act={needs.action}
+            {...(clicks ? { onClick: () => act(row, needs) } : {})}
+            className={`h-[22px] px-[7px] text-[11.5px] ${needs.action === 'answer' ? 'border-[var(--primary)] bg-[var(--primary)] font-medium text-[var(--bg-0)]' : ''}`}>
+            {ACTION_LABEL[needs.action]}
+        </Button>
+    );
+
+    return (
+        <div data-activity="" className="flex min-h-0 flex-col">
+            <div data-activity-filters="" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-1)] px-5 py-2.5">
+                <div role="group" aria-label="Kind" className="flex items-center overflow-hidden rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)]">
+                    {ACTIVITY_KINDS.map((k) => {
+                        const on = filter.kind === k.kind;
+                        return (
+                            <Button key={k.kind} type="button" size="xs" variant="ghost" data-activity-kind={k.kind} aria-pressed={on}
+                                onClick={() => setFilter((f) => ({ ...f, kind: k.kind as ActivityKind }))}
+                                className={`h-[26px] gap-1.5 rounded-none border-r border-[var(--border-1)] px-2.5 text-xs last:border-r-0 ${on ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'text-[var(--fg-3)]'}`}>
+                                {k.icon ? <Icon name={k.icon} size="xs" className={k.kind === 'questions' ? 'text-[var(--warning)]' : k.kind === 'alerts' ? 'text-[var(--danger)]' : 'text-[var(--fg-3)]'} /> : null}
+                                {k.label}{' '}<span className="font-mono text-[10.5px] text-[var(--fg-4)]">{view.counts[k.kind]}</span>
+                            </Button>
+                        );
+                    })}
+                </div>
+                <span data-activity-workspace={filter.workspace} className="min-w-[11rem]">
+                    <Select
+                        aria-label="Workspace"
+                        value={filter.workspace}
+                        onValueChange={(v) => setFilter((f) => ({ ...f, workspace: v }))}
+                        list={[{ value: 'all', label: 'All workspaces' }, ...view.workspaces.map((w) => ({ value: w.id, label: `${w.name} · ${w.count}` }))]}
+                    />
+                </span>
+                <span className="flex-1" />
+                {shownUnseen.length > 0 && (filtered ? onSee : onSeeAll) ? (
+                    <Button type="button" size="xs" variant="ghost" icon="check-check" data-activity-clear-all="" data-cue-see-all=""
+                        title={filtered ? 'Mark every row shown seen' : 'Mark every event seen'}
+                        onClick={() => (filtered ? onSee?.(shownUnseen) : onSeeAll?.())} className="text-xs text-[var(--fg-3)] hover:text-[var(--fg-1)]">
+                        Clear all <span className="ml-1 font-mono text-[11px] text-[var(--fg-4)]">{shownUnseen.length}</span>
+                    </Button>
+                ) : null}
+            </div>
+            <div role="table" aria-label="Activity" className={`${GRID} min-h-0 flex-1 content-start overflow-auto`}>
+                <div role="row" data-activity-columns="" className={`${SUBGRID} ${EDGE} h-7 items-center border-b border-[var(--border-1)] border-l-transparent text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]`}>
+                    {COLUMNS.map((label, i) => <span key={COLUMN_KEY[i]} role="columnheader" data-activity-col={COLUMN_KEY[i]} className={`truncate ${label === 'Actions' ? 'text-right' : ''}`}>{label}</span>)}
+                </div>
+                {view.items.map((item) => {
+                    if (item.type === 'day') {
+                        return <div key={item.key} role="row" data-activity-day={item.label} className="col-span-full flex h-[22px] items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-5 text-[11px] text-[var(--fg-4)]">{item.label}</div>;
+                    }
+                    const cue = item.newest;
+                    const needs = item.needs;
+                    const agent = rowOf(cue.agentId);
+                    const context = activityContext(cue);
+                    const age = cueAge(cue.at, now);
+                    const spoken = `${item.subject} · ${item.event}${item.count > 1 ? `, ${item.count} times, latest ${age}` : `, ${age}`}`;
+                    const handled = handledLines(cue)[0];
+                    const here = inPlace(cue);
+                    // A security alert's Review IS its detail: it sits in the detail's trigger with Open.
+                    const reviewHere = here && needs?.action === 'review' && (cue.about?.length ?? 0) > 0;
+                    const open = (
+                        <Button type="button" size="xs" variant="ghost" icon="arrow-up-right" data-activity-open={cue.id} data-cue-open={cue.id} aria-label={spoken} title={`Open · ${spoken}`}
+                            aria-expanded={here ? detailId === cue.id : undefined}
+                            // In place, the Popover's trigger opens and closes it; a second toggle here would undo the click.
+                            {...(here ? {} : { onClick: () => onOpen?.(cue, item.ids) })}
+                            className="w-6 justify-center px-0 text-[var(--fg-3)] opacity-60 group-hover:opacity-100 hover:text-[var(--fg-1)]" />
+                    );
+                    return (
+                        <div key={item.key} role="row" data-activity-row={cue.id} data-cue-id={cue.id} data-cue-kind={cue.kind} data-cue-count={item.count} data-cue-seen={String(!item.unseen)}
+                            data-activity-seen={String(!item.unseen)} {...(needs ? { 'data-activity-needs': needs.tone } : {})}
+                            className={`group ${SUBGRID} ${EDGE} h-8 items-center border-b border-[var(--border-1)] text-[13px] ${needs ? NEEDS_ROW[needs.tone] : 'border-l-transparent hover:bg-[var(--bg-1)]'} ${item.unseen ? '' : 'opacity-55'}`}>
+                            <span data-activity-col="dot" className="flex items-center">{item.unseen ? <span data-activity-unseen="" title="New" className="size-1.5 rounded-full bg-[var(--primary)]" /> : null}</span>
+                            <span data-activity-col="when" title={shortDateTime(cue.at)} className="truncate font-mono text-[11px] text-[var(--fg-3)]">{age}</span>
+                            <span data-activity-col="agent" className="flex min-w-0 items-center gap-[7px]">
+                                {agent ? <span data-activity-state={agent.state} style={agentStatusStyle(agent.state)} className="size-2 shrink-0 rounded-full bg-[var(--agent-status)]" /> : null}
+                                {agent ? <ProviderLogo provider={agent.provider} /> : null}
+                                <span title={item.subject} className="truncate font-medium">{item.subject}</span>
+                            </span>
+                            <span data-activity-col="workspace" className="flex min-w-0 items-center gap-[7px] text-xs text-[var(--fg-2)]">
+                                {colorOf(item.workspaceId) ? <WorkspaceSwatch color={colorOf(item.workspaceId)!} /> : null}
+                                <span className="truncate">{item.workspaceId === null ? MACHINE_NAME : names?.workspaces?.[item.workspaceId] ?? item.workspaceId}</span>
+                            </span>
+                            <span data-activity-col="what" className="flex min-w-0 items-center gap-[7px]">
+                                <CueIcon cue={cue} size="sm" />
+                                <span className="truncate text-[var(--fg-1)]">{item.event}{cue.what ? <span className="text-[var(--fg-2)]">{` · ${cue.what}`}</span> : null}</span>
+                                {item.count > 1 ? <span data-activity-count={item.count} className="shrink-0 rounded bg-[var(--bg-3)] px-1 font-mono text-[10px] leading-[15px] text-[var(--fg-2)]">{item.count}</span> : null}
+                            </span>
+                            <span data-activity-col="context" className="flex min-w-0 items-center gap-2 text-[var(--fg-2)]">
+                                <span className="truncate" title={context.text || undefined}>
+                                    {context.step ? <><span className="font-mono text-[11px] text-[var(--fg-4)]">{context.step}</span>{' '}</> : null}
+                                    {context.text}
+                                </span>
+                                {handled ? <HandledChip handled={handled} /> : null}
+                                {needs ? <span data-activity-badge={needs.tone} className={`inline-flex h-[18px] shrink-0 items-center rounded-full px-1.5 text-[10.5px] font-medium ${NEEDS_BADGE[needs.tone]}`}>{needs.badge}</span> : null}
+                            </span>
+                            <span data-activity-col="actions" className="flex items-center justify-end gap-0.5">
+                                {needs && !reviewHere ? cta(item, needs, true) : null}
+                                {here ? (
+                                    // THE DETAIL IS A POPOVER (Tynn #1118): portaled out of the row, so the board's width never cuts it
+                                    // off. A security alert's Review opens it too: its trigger holds both, so either click is one toggle.
+                                    <Popover placement="bottom-end" open={detailId === cue.id} onOpenChange={(on) => setDetailId(on ? cue.id : null)}>
+                                        <Popover.Trigger>{reviewHere && needs ? <span className="flex items-center gap-0.5">{cta(item, needs, false)}{open}</span> : open}</Popover.Trigger>
+                                        <Popover.Content className="border-[var(--border-1)] bg-[var(--surface-raised)] p-0 text-[var(--fg-1)]">
+                                            <CueDetail cue={cue} handled={handledOf} onOpenLink={onOpenLink} onClose={() => setDetailId(null)} />
+                                        </Popover.Content>
+                                    </Popover>
+                                ) : null}
+                                {here ? null : open}
+                                {item.unseen && onSee ? (
+                                    <Button type="button" size="xs" variant="ghost" icon="x" data-activity-clear={cue.id} data-cue-see={cue.id} title="Clear" aria-label={`Clear: ${item.subject} · ${item.event}`}
+                                        onClick={() => onSee(item.ids)} className="w-6 justify-center px-0 text-[var(--fg-4)] opacity-60 group-hover:opacity-100 hover:text-[var(--fg-1)]" />
+                                ) : null}
+                            </span>
+                        </div>
+                    );
+                })}
+            </div>
+            {cues.length === 0 ? <p data-activity-empty="" role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">Nothing has happened yet.</p>
+                : view.items.length === 0 ? <p data-activity-empty="" role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">Nothing here with this filter.</p> : null}
+            <div data-activity-footer="" className="flex h-[30px] shrink-0 items-center gap-3 border-t border-[var(--border-1)] px-5 text-[11.5px] text-[var(--fg-4)]">
+                <span>{`${view.total} event${view.total === 1 ? '' : 's'} · newest first`}</span>
+                <span>·</span>
+                <span>{`${view.fresh} new · ${view.needs} need you`}</span>
+                <span className="flex-1" />
+                <span className="truncate">Clear marks a row seen. What needs you keeps its notice and count until it is handled.</span>
+            </div>
+        </div>
+    );
 }

@@ -11,7 +11,7 @@
  * window is sized to 1130 px and the table is measured from the DOM. It reads the columns by GEOMETRY (each header cell's
  * x-range, whatever the markup calls it), so the same script measures the board before the fix and after it.
  *
- * Checks: (1) twenty agent rows (the control); (2) every agent name is whole (its box is not narrower than its text);
+ * Checks: (0c) it opens on the Agents tab beside Activity, no notice strip (Tynn #1134); (1) twenty agent rows (the control); (2) every agent name is whole (its box is not narrower than its text);
  * (3) no column is empty on every row; (4) no Comms cell reads "0"; (5) every text cut with an ellipsis carries its whole
  * text as a tooltip; (6) the header's columns line up with every row's cells (the control for 2-3); (7) no blank width at
  * the right: the last column ends at the table's edge; (8) nothing scrolls sideways (genie's chat sits beside the board on every
@@ -291,6 +291,10 @@ try {
     const seen = JSON.parse(await ev(`window.genieTest.snapshot().then((s) => JSON.stringify({ agents: (s.agents ?? []).filter((a) => a.name !== 'genie').length }))`));
     if (seen.agents < AGENTS.length) throw new Error(`the seed was not read: ${JSON.stringify(seen)}`);
     await ev(`window.location.hash = '#genie://dashboard'; true`);
+    // Tynn #1134: the Dashboard opens on its Agents tab, beside an Activity tab, and the notice strip is not over the table.
+    await waitFor('the Dashboard tabs', `Boolean(document.querySelector('[data-dashboard-tab="agents"]') && document.querySelector('[data-dashboard-table]'))`, 15_000);
+    const tabs = JSON.parse(await ev(`JSON.stringify({ tabs: [...document.querySelectorAll('[data-dashboard-tab]')].map((t) => [t.getAttribute('data-dashboard-tab'), t.getAttribute('data-selected')]), strip: Boolean(document.querySelector('[data-surface="dashboard"] [data-sound-activity], [data-surface="dashboard"] [data-cue-group]')), table: Boolean(document.querySelector('[data-dashboard-table]')) })`));
+    check('0c. the Dashboard opens on its Agents tab, with an Activity tab beside it and no notice strip over the table', JSON.stringify(tabs.tabs) === JSON.stringify([['agents', 'true'], ['activity', 'false']]) && !tabs.strip && tabs.table, tabs);
 
     // Each agent's turn publishes ITS plan (the marker is rewritten before each prompt) and keeps streaming: twenty working
     // rows. Waited on the session, not the board: a board too narrow for Current target does not draw it (Tynn #769).

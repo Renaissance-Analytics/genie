@@ -89,7 +89,9 @@ export interface ThingSources {
 /** Each change a person would want to hear, said once: ONE ThingSounds, whose baseline is the sites as they are now. */
 export function sayThings(sources: ThingSources, say: (signal: ThingActionSignal) => void): void {
     const things = new ThingSounds();
-    const heard = (kind: ThingKind | null, workspaceId?: string | null): void => { if (kind) say({ agentId: null, kind, ...(workspaceId ? { workspaceId } : {}) }); };
+    const heard = (kind: ThingKind | null, workspaceId?: string | null, about: { title?: string | null; context?: string } = {}): void => {
+        if (kind) say({ agentId: null, kind, ...(workspaceId ? { workspaceId } : {}), ...(about.title ? { title: about.title } : {}), ...(about.context ? { context: about.context } : {}) });
+    };
     const sites = sources.sites;
     if (sites) {
         things.sites(sites.list());
@@ -103,14 +105,31 @@ export function sayThings(sources: ThingSources, say: (signal: ThingActionSignal
     // A site's own server is the site's row, not a process's.
     sources.supervisor.onChange((status) => heard(things.process(status, sites?.list().some((s) => s.processIds.includes(status.id)) ?? false), status.workspaceId));
     sources.engines?.onStarted(() => heard('serviceup'));
-    sources.flows.onRun((id, run) => heard(flowRunSound(run), sources.flows.workspaceOf?.(id)));
+    // A flow's run says its name and how it came out (Tynn #1134: the Activity row's "Flow ran · Nightly suite", "Ran").
+    sources.flows.onRun((id, run) => heard(flowRunSound(run), sources.flows.workspaceOf?.(id), { title: sources.flows.nameOf?.(id) ?? null, context: flowRunWords(run) }));
 }
+
+/** How a flow's run came out, in words: `Ran`, or `Failed` with its reason. */
+export function flowRunWords(run: { readonly outcome: 'ran' | 'failed' | 'held' | 'stopped'; readonly reason?: string }): string {
+    if (run.outcome === 'ran') return 'Ran';
+    if (run.outcome === 'failed') return run.reason ? `Failed: ${run.reason}` : 'Failed';
+    return run.outcome === 'held' ? 'Held back' : 'Stopped';
+}
+
+/** The longest name or result a thing signal carries: one line of a row, never a log. */
+const THING_WORDS_MAX = 200;
+const words = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim().slice(0, THING_WORDS_MAX) : null);
 
 const THING_KINDS: readonly string[] = ['exits', 'siteup', 'sitedown', 'serviceup', 'flowdone'] satisfies readonly ThingKind[];
 
-/** What genie-host sent, or null when it does not read as one: agentless, one of the five kinds, and the workspace when it names one. Nothing else goes on. */
+/**
+ * What genie-host sent, or null when it does not read as one: agentless, one of the five kinds, the workspace when it names
+ * one, and what it was and how it came out when they are words (Tynn #1134). Nothing else goes on.
+ */
 export function readThingSignal(raw: unknown): ThingActionSignal | null {
-    const r = raw as { agentId?: unknown; kind?: unknown; workspaceId?: unknown } | null;
+    const r = raw as { agentId?: unknown; kind?: unknown; workspaceId?: unknown; title?: unknown; context?: unknown } | null;
     if (!r || typeof r !== 'object' || r.agentId !== null || typeof r.kind !== 'string' || !THING_KINDS.includes(r.kind)) return null;
-    return { agentId: null, kind: r.kind as ThingKind, ...(typeof r.workspaceId === 'string' && r.workspaceId !== '' ? { workspaceId: r.workspaceId } : {}) };
+    const title = words(r.title);
+    const context = words(r.context);
+    return { agentId: null, kind: r.kind as ThingKind, ...(typeof r.workspaceId === 'string' && r.workspaceId !== '' ? { workspaceId: r.workspaceId } : {}), ...(title ? { title } : {}), ...(context ? { context } : {}) };
 }

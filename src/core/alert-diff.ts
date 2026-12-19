@@ -45,7 +45,7 @@ export function alertsBetween(prev: AlertSnapshot | null, next: AlertSnapshot): 
         if (!kind) continue;
         // Genie's own ask with no agent behind it is said as Genie's (its workspace is Genie's own, `__genie__`), never "—@—".
         const genies = kind === 'genieneeds' && item.agentId === null;
-        alerts.push({ kind, workspace: genies ? '__genie__' : item.workspaceId ?? '—', agent: genies ? 'Genie' : item.agentName ?? item.agentId ?? '—', agentId: item.agentId, detail: item.title });
+        alerts.push({ kind, workspace: genies ? '__genie__' : item.workspaceId ?? '—', agent: genies ? 'Genie' : item.agentName ?? item.agentId ?? '—', agentId: item.agentId, detail: item.title, deckId: item.id });
     }
     const wasBroken = new Set(prev.agents.filter((a) => a.state === 'broken').map((a) => a.id));
     for (const a of next.agents) {

@@ -113,8 +113,11 @@ export type SoundCues = readonly SoundCue[];
 export type NewCue = Omit<SoundCue, 'seen'>;
 export const NO_CUES: SoundCues = Object.freeze([]);
 
-/** How many the window keeps: the newest, seen or not. A workspace dashboard's log is cut from these. */
-export const CUE_LOG = 60;
+/**
+ * How many the window keeps: the newest, seen or not. The Dashboard's Activity tab lists them all (Tynn #1134: it is the
+ * history); a workspace dashboard's log is cut from these.
+ */
+export const CUE_LOG = 200;
 
 /** A cue's place: a workspace (its agents' included), one agent, or the machine (no workspace, no agent). */
 export type CueWhere = { readonly workspaceId: string } | { readonly agentId: string } | 'machine';
@@ -210,9 +213,27 @@ export interface CueAgent {
     readonly plan?: { readonly step: string | null; readonly text: string } | undefined;
 }
 
-/** STUB (Tynn #1134): what a cue reads of an agent's Dashboard row. */
-export function cueAgentOf(row: { readonly id: string; readonly name: string; readonly workspaceId: string }): CueAgent {
-    return { id: row.id, name: row.name, workspaceId: row.workspaceId };
+/** What a cue reads of an agent's Dashboard row (Tynn #1134): who it is, its last answer's first line, its plan's step. */
+export function cueAgentOf(row: {
+    readonly id: string; readonly name: string; readonly workspaceId: string;
+    readonly delivery?: { readonly kind: string; readonly main: string } | null | undefined;
+    readonly step?: string | null | undefined;
+    readonly target?: string | null | undefined;
+}): CueAgent {
+    const reply = row.delivery?.kind === 'answer' ? row.delivery.main.split('\n').map((l) => l.trim()).find((l) => l !== '') : undefined;
+    return {
+        id: row.id, name: row.name, workspaceId: row.workspaceId,
+        ...(reply ? { reply } : {}),
+        ...(row.target ? { plan: { step: row.step ?? null, text: row.target } } : {}),
+    };
+}
+
+/** What a cue of `kind` says of `agent` beyond its event (Tynn #1134): a reply's first line; a plan update's step and target. */
+function agentContext(kind: string, agent: CueAgent | undefined): { context?: string; step?: string } {
+    if (!agent) return {};
+    if ((kind === 'replied' || kind === 'finished') && agent.reply) return { context: agent.reply };
+    if (kind === 'plans' && agent.plan) return { context: agent.plan.text, ...(agent.plan.step ? { step: agent.plan.step } : {}) };
+    return {};
 }
 
 const isAlertKind = (kind: string): kind is AlertKind => ALERT_KINDS.some((k) => k.kind === kind);
@@ -239,6 +260,9 @@ export function cueOfAction(action: CueAction, agents: readonly CueAgent[], at: 
         detail: said ? `${cueVerb(action.kind)}: ${said}` : action.alerts?.length ? `${cueVerb(action.kind)}: ${action.alerts[0]!.title}${action.alerts.length > 1 ? ` (+${action.alerts.length - 1} more)` : ''}` : cueVerb(action.kind),
         at,
         ...(action.alerts?.length ? { about: action.alerts } : {}),
+        // What the host said it was (a flow's name and result), else what the agent's row says now (Tynn #1134).
+        ...(typeof action.title === 'string' && action.title !== '' ? { what: action.title } : {}),
+        ...(typeof action.context === 'string' && action.context !== '' ? { context: action.context } : agentContext(action.kind, agent)),
     };
 }
 
@@ -246,7 +270,7 @@ export function cueOfAction(action: CueAction, agents: readonly CueAgent[], at: 
 const NO_WORKSPACE = new Set(['—', '']);
 
 /** The cue of a Deck or board alert (core/alert-diff.ts) or the toolchain's: on the agent that raised it, if any. */
-export function cueOfAlert(alert: { kind: AlertKind; workspace: string; agent: string; detail: string; agentId?: string | null | undefined }, at: number, id: string): NewCue {
+export function cueOfAlert(alert: { kind: AlertKind; workspace: string; agent: string; detail: string; agentId?: string | null | undefined; deckId?: string | undefined }, at: number, id: string): NewCue {
     return {
         id,
         kind: alert.kind,
@@ -255,6 +279,7 @@ export function cueOfAlert(alert: { kind: AlertKind; workspace: string; agent: s
         who: alert.agent === '—' ? null : alert.agent,
         detail: alert.detail,
         at,
+        ...(alert.deckId ? { deckId: alert.deckId } : {}),
     };
 }
 

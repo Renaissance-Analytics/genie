@@ -6,6 +6,7 @@ import { KIND_COPY } from './components/AddWorkspaceWizard.js';
 import { ORDER_ICON } from '../core/inbox-view.js';
 import { BUILT_IN_TAB } from './components/WorkspaceTabs.js';
 import { CUE_LOOK } from '../core/sound-cues.js';
+import { ACTIVITY_KINDS } from '../core/activity.js';
 
 /**
  * ICON REGISTRATION — and the reason it has its own file and its own test.
@@ -190,6 +191,9 @@ export const ICON_NAMES: readonly string[] = [
     // activity's "all seen".
     ...Object.values(CUE_LOOK).map((l) => l.icon),
     'check-check',
+    // The Dashboard's Activity tab (Tynn #1134): its tab, a row's Open, and its kind chips (named in data, `ACTIVITY_KINDS`).
+    'activity', 'arrow-up-right',
+    ...ACTIVITY_KINDS.flatMap((k) => (k.icon ? [k.icon] : [])),
 ];
 
 /** Lucide exports components in PascalCase; `registerIcons` kebab-cases the keys itself. */
