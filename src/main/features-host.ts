@@ -29,6 +29,7 @@ import { trustSteps } from './hosting-trust.js';
 import { applyMachineFeatureAction, machineFeatureSnapshot, type MachineFeaturePorts, type MachineFeatureServices } from './feature-machine.js';
 import { applyToolchainCoreFeatureAction, toolchainSection, type ToolchainCheckControl } from './feature-toolchain.js';
 import type { Elevate } from '../core/elevation.js';
+import type { PersonMailPort } from './feature-mail.js';
 
 /** Owned machine contributors. Supplying these ports never constructs another service graph. */
 export interface HostFeatureMachinePorts {
@@ -108,6 +109,8 @@ export interface HostFeaturesPorts {
      * which a toolchain install or update runs its elevated plan through; the answer to its password prompt; and a
      * connection that left. Absent = this host elevates nothing (an elevated plan is refused with why).
      */
+    /** GENIE MAIL for the sidebar Inbox (Tynn #1135): the shared Mailpit, every workspace's inboxes. Absent = no Genie Mail here. */
+    readonly mail?: PersonMailPort;
     readonly elevation?: {
         elevateFor(context: CallContext): Elevate | undefined;
         answer(connectionId: string, id: unknown, password: unknown): boolean;

@@ -149,3 +149,27 @@ export function PersonInbox(p: PersonInboxProps) {
         </Drawer>
     );
 }
+
+// RED STUB (Tynn #1135): inert, so the tests fail on their assertions. Replaced by the implementation.
+export interface GenieMailInboxViewProps {
+    list: import('../../core/genie-mail-inbox.js').GenieMailList | null;
+    openId: string | null;
+    message: import('../../core/genie-mail-inbox.js').GenieMailMessage | null;
+    now: number;
+    onOpen: (id: string | null) => void;
+    onClose: () => void;
+}
+export function GenieMailInboxView(_p: GenieMailInboxViewProps) {
+    return null;
+}
+export interface GenieMailInboxProps {
+    open: boolean;
+    changed: number;
+    list: () => Promise<import('../../core/genie-mail-inbox.js').GenieMailList>;
+    read: (id: string) => Promise<import('../../core/genie-mail-inbox.js').GenieMailMessage>;
+    onClose: () => void;
+    now?: number | undefined;
+}
+export function GenieMailInbox(_p: GenieMailInboxProps) {
+    return null;
+}

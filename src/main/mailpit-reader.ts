@@ -53,7 +53,7 @@ export interface MailpitReader {
     /** Where these messages were read: Genie's shared Mailpit, whose send API is closed (G2), so a Username is SMTP's. */
     readonly source: MailSource;
     /** A page of summaries, newest first; with `search`, Mailpit's own search. */
-    page(options: { start: number; limit: number; search?: string }): Promise<{ messages: MailpitSummary[]; total: number }>;
+    page(options: { start: number; limit: number; search?: string }): Promise<{ messages: MailpitSummary[]; total: number; /** Mailpit's unread count, when it reports one. */ unread?: number }>;
     message(id: string): Promise<MailpitMessage>;
     headers(id: string): Promise<Record<string, string[]>>;
     remove(ids: readonly string[]): Promise<void>;
