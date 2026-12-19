@@ -267,8 +267,8 @@ describe('genie-host as its own process', () => {
         expect(issues.isError).toBe(false);
         expect(JSON.parse(issues.text)).toEqual({ ok: false, reason: 'this workspace is not linked to a Tynn project (project.json tynn.projectId)' });
 
-        // The next window, over the protocol: the question waits on the Deck genie-host says (deck.watch), the mail is in
-        // its inbox (the features snapshot), the knowledge is found (knowledge.search), the endpoint is the one agents have.
+        // The next window, over the protocol: the question waits on the Deck genie-host says (deck.watch), the refused mail
+        // reached nobody (Tynn #1135), the knowledge is found (knowledge.search), the endpoint is the one agents have.
         const second = await window();
         const secondOwn = ownOver(second.client);
         let deck: readonly { id: string }[] = [];
@@ -277,7 +277,7 @@ describe('genie-host as its own process', () => {
             await until('the question on the Deck the next window hears', () => deck.some((item) => item.id === questionId), 30_000);
             const snapshot = await ask(secondOwn.own, 'features.snapshot', []);
             expect(snapshot).toMatchObject({ ok: true });
-            expect(((snapshot as { value: FeatureData }).value.inbox?.unread ?? []).map((m) => m.text)).toContain('shipped while you were away');
+            expect(((snapshot as { value: FeatureData }).value.inbox?.unread ?? []).map((m) => m.text)).not.toContain('shipped while you were away');
             const found = await ask(secondOwn.own, 'features.act', [{ kind: 'knowledge.search', query: 'no window' }]);
             expect(found).toMatchObject({ ok: true });
             expect(((found as { value: FeatureData }).value.knowledge.hits ?? []).map((h) => h.title)).toContain('After');
