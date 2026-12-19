@@ -39,6 +39,8 @@ export interface LauncherToolRow {
     readonly advisory?: string;
     readonly updating?: string;
     readonly warning?: string;
+    /** What the warning is about, by name (Tynn #1131): the launcher counts them and lists them on asking. */
+    readonly affected?: readonly string[];
     readonly refused?: string;
     readonly updated?: string;
 }
@@ -77,7 +79,8 @@ export function launcherRows(section: ToolchainSection | null): LauncherToolsAns
             tool: t.tool, label: LABELS[t.tool] ?? t.tool, installed: t.installed, to: target(t), tone: t.tone,
             ...(t.advisory ? { advisory: t.advisory } : {}),
             ...(section.updating?.tool === t.tool ? { updating: section.updating.step } : {}),
-            ...(section.warning?.tool === t.tool ? { warning: section.warning.reason } : {}),
+            // The names beside the sentence (Tynn #1131): the launcher's row counts them and lists them on asking.
+            ...(section.warning?.tool === t.tool ? { warning: section.warning.reason, ...(section.warning.affected.length > 0 ? { affected: [...section.warning.affected] } : {}) } : {}),
             ...(refusal ? { refused: refusal.reason } : {}),
             ...(section.updated?.tool === t.tool ? { updated: section.updated.version } : {}),
         };

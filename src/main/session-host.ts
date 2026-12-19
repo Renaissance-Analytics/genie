@@ -541,6 +541,9 @@ export function claudeLaunchConfigDir(account: { readonly configDir?: string }, 
     return account.configDir ?? (env.CLAUDE_CONFIG_DIR || null);
 }
 
+/** A Claude Code session id: the only kind of id whose absence from a store is a fact (prism-acp's probe reports others absent unread). */
+const SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** prism-acp's own answer to "is this thread in that account's store" (it looks for the file; it reads none). */
 export function realThreadInAccount(threadId: string, configDir: string | null): 'present' | 'absent' | 'indeterminate' {
     return probeSessionStore(threadId, { configDir: configDir ?? join(userHome(), '.claude') }).existence;
@@ -644,6 +647,7 @@ export class SessionHost {
     readonly #driverFor: DriverFor;
     readonly #activeAccount: ((provider: string) => AccountRecord | null) | undefined;
     readonly #threadInAccount: (threadId: string, configDir: string | null) => 'present' | 'absent' | 'indeterminate';
+    readonly #accountsOf: ((provider: string) => readonly AccountRecord[]) | undefined;
     readonly #launchBlocked: ((account: AccountRecord) => string | null) | undefined;
     readonly #onAccountUsed: ((account: AccountRecord) => void) | undefined;
     readonly #onMovesChanged: (() => void) | undefined;
@@ -826,6 +830,8 @@ export class SessionHost {
          * by default. Asked before an agent is moved to a new active account; anything but `present` keeps it where it is.
          */
         threadInAccount?: (threadId: string, configDir: string | null) => 'present' | 'absent' | 'indeterminate';
+        /** The provider's accounts in the book (Tynn #1131): where a start looks for the conversation the active one lacks. */
+        accountsOf?: (provider: string) => readonly AccountRecord[];
         /** Why nothing may launch in that account's folder now (a sign-in is running there, Tynn #1011), or `null`. */
         launchBlocked?: (account: AccountRecord) => string | null;
         /** An agent launched on this account (Tynn #1084): its first use, so its usage can be read (the probe's own rules apply). */
@@ -887,6 +893,7 @@ export class SessionHost {
         this.#driverFor = options.driverFor ?? realDriverFor;
         this.#activeAccount = options.activeAccount;
         this.#threadInAccount = options.threadInAccount ?? realThreadInAccount;
+        this.#accountsOf = options.accountsOf;
         this.#launchBlocked = options.launchBlocked;
         this.#onAccountUsed = options.onAccountUsed;
         this.#onMovesChanged = options.onMovesChanged;
@@ -1248,6 +1255,20 @@ export class SessionHost {
             if (found && reason === null) account = found;
             if (reason !== null) { this.refusals.set(record.id, reason); this.#emit(record.id); return { ok: false, reason }; }
         }
+        // THE CONVERSATION IS ON THE ACCOUNT IT RESUMES ON (Tynn #1131). A start that names no account takes the active one;
+        // one that would resume a Claude conversation asks that account's history first (`#threadInAccount`, by its folder).
+        // Absent there and present on another account: it runs on THAT one and says it stays (the header's Restart on <new>
+        // now starts it fresh, asked first). Absent everywhere: refused, said, nothing spawned. `--resume` on an account that
+        // lacks the conversation ends the run with Claude Code's "No conversation found" before anything of Genie's is up.
+        // A start that names its account is a move whose store was asked just before it, or a move back where it ran.
+        const stayed = how.account === undefined && account ? this.#resumeAccount(record, account) : null;
+        if (stayed !== null && 'refused' in stayed) {
+            this.refusals.set(record.id, stayed.refused);
+            this.#emit(record.id);
+            return { ok: false, reason: stayed.refused };
+        }
+        const staysFrom = stayed?.from ?? null;
+        if (stayed !== null) account = stayed.on;
         // Never a launch in a folder a sign-in is running in (prism-acp: one process per folder at a time; Tynn #1011).
         const blocked = account ? this.#launchBlocked?.(account) ?? null : null;
         if (blocked !== null) {
@@ -1529,6 +1550,11 @@ export class SessionHost {
 
         entry.session = session;
         this.#running.set(record.id, entry);
+        // On the account that has its conversation, not the active one (Tynn #1131): it stays, and says why.
+        if (staysFrom !== null) {
+            this.#stayedWhy.set(record.id, { to: staysFrom.id, why: staysWhy('absent', staysFrom.label) });
+            this.#movesChanged();
+        }
         this.#lifecycle?.starting?.(record.id, entry.run, how.why ?? 'start');
         // An account's first use (Tynn #1084): its usage is read now if it has none of its own (the probe's rules decide).
         if (account) { try { this.#onAccountUsed?.(account); } catch { /* a reader's failure is not the launch's */ } }
@@ -1694,6 +1720,22 @@ export class SessionHost {
             count += 1;
         }
         return count;
+    }
+
+    /**
+     * WHERE A RESUME CAN RUN (Tynn #1131): `null` when the start goes ahead on `account` as it is (not Claude, no conversation
+     * yet, an id the store cannot be asked about, or its history has it or cannot tell); `{ on, from }` when `account`'s
+     * history lacks it and another account's has it (it runs `on` that one, staying `from` the active); `{ refused }` when no
+     * account's history has it. Only a UUID's absence is a fact: the store reports any other id absent without looking.
+     */
+    #resumeAccount(record: AgentRecord, account: AccountRecord): { on: AccountRecord; from: AccountRecord } | { refused: string } | null {
+        const thread = record.threadId;
+        if (record.provider !== 'claude' || thread === null || !threadIdIsResumable(thread) || !SESSION_UUID.test(thread)) return null;
+        const dir = claudeLaunchConfigDir(account);
+        if (this.#threadInAccount(thread, dir) !== 'absent') return null;
+        const holder = (this.#accountsOf?.(record.provider) ?? []).find((a) => a.provider === record.provider && a.id !== account.id && claudeLaunchConfigDir(a) !== dir && this.#threadInAccount(thread, claudeLaunchConfigDir(a)) === 'present');
+        if (holder) return { on: holder, from: account };
+        return { refused: `Genie will not resume "${record.name}" on ${account.label}: its conversation is not in that account's history, nor in any other Claude account's here, so Claude Code would refuse it. Use Restart fresh to start a new conversation on ${account.label}.` };
     }
 
     /** The account a run is on now: the active one when it runs in the active account's folder, else the one it launched on. */

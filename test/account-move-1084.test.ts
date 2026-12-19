@@ -68,7 +68,8 @@ function makeWorld(dir: string, hosts: SessionHost[], store: 'present' | 'absent
     const host = new SessionHost({
         userData: dir, driverFor, processTree: tree, stopGraceMs: 0,
         activeAccount: () => active,
-        threadInAccount: () => store,
+        // The conversation is in A's history (it started there); `store` is what any other account's says (Tynn #1131: a start asks too).
+        threadInAccount: (_thread, configDir) => (configDir === A.configDir ? 'present' : store),
         onAccountUsed: (account: AccountRecord) => { used.push(account.id); },
         ...(onMovesChanged ? { onMovesChanged } : {}),
     });

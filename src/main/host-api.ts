@@ -463,8 +463,9 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'resumeLimit': {
                 const r = agent(args[0]);
                 if (!r) return { ok: false, reason: 'unknown agent' };
-                // Every agent of a provider is on its active account (Tynn #751): Resume now opens that account's hold.
-                deps.host.resumeLimit(r.provider);
+                // The hold of the account its session is ON (Tynn #1131): the active one once it has moved, the old one while it
+                // stays there (Tynn #1084). Opening the active account's hold left an agent held on its old account held.
+                deps.host.resumeLimit(r.provider, deps.detailFor(r.id)?.session?.account?.id);
                 return { ok: true };
             }
             case 'cancelTurn': {

@@ -16,6 +16,8 @@
  *   U6 Restart on Main now moves atlas to Main, on its thread: the banner goes, the header says On Main (shot 05)
  *   U7 Switch back to Aux, whose history does not hold atlas's conversation: atlas STAYS on Main and says why, in its header,
  *      its chat line and the panel (shots 06, 07), never "moves at next idle"
+ *   U9 (Tynn #1131) at 1000 and 760 px wide the header's account line and its buttons stay inside the page (shots 10)
+ *   U10 (Tynn #1131) Restart while it stays: it comes back on Main, its own thread; never --resume in Aux's folder (shot 11)
  *   U8 Restart on Aux now asks first: a new conversation (shot 08); Confirm starts atlas fresh on Aux, no --resume (shot 09)
  */
 import { mainWindow } from './cdp-main-window.mjs';
@@ -25,6 +27,7 @@ import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { callFunction } from './cdp-call.mjs';
 
 const WIN = process.platform === 'win32', OUT = resolve('ci-out/usage-on-switch-1084'), PORT = 9391, INSPECT = 9392, sessions = [], checks = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -214,6 +217,50 @@ try {
     const staysChat = await maybe('the stays chat line', () => text(`${CHAT} [data-chat-account]`), 15_000);
     check('U7d', (staysChat ?? '').includes(`stays on Main: ${WHY}`), 'the chat line says it stays, and why', staysChat);
     await shot('07-stays-header-and-chat');
+
+    // U9 (Tynn #1131): in a narrow window the header's account line stays on screen. Its words truncate (all of them in its
+    // tooltip) and its buttons wrap whole onto the next line: nothing ends past the agent page's right edge. The page code
+    // runs as a fixed function with its values as arguments (scripts/cdp-call.mjs).
+    const call = async (fn, ...args) => {
+        const frame = await callFunction(async (m, p) => { try { return { result: await page.send(m, p) }; } catch (e) { return { error: { message: e.message } }; } }, fn, args);
+        if (frame?.error) throw new Error(frame.error.message);
+        if (frame?.result?.exceptionDetails) throw new Error(frame.result.exceptionDetails.exception?.description ?? 'page exception');
+        return frame?.result?.result?.value;
+    };
+    const measureBar = (runsOn) => {
+        const box = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { left: Math.round(b.left), right: Math.round(b.right), top: Math.round(b.top), width: Math.round(b.width) }; };
+        return { page: box('[data-surface="agent"]'), words: box(`[data-agent-runs-on="${runsOn}"]`), restart: box('[data-surface="agent"] [data-action="move-now"]'), more: box('[data-surface="agent"] [data-action="agent-more"]') };
+    };
+    const focusOn = (field) => { const f = document.querySelector(field); f?.focus(); return Boolean(f) && document.activeElement === f; };
+    const pressSend = (button) => { const b = document.querySelector(button); if (!b || b.disabled) return false; b.click(); return true; };
+    for (const width of [1000, 760]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 760, deviceScaleFactor: 1, mobile: false });
+        await sleep(800);
+        const fit = await call(measureBar, MAIN);
+        const inside = (b) => Boolean(b && fit.page && b.left >= fit.page.left - 1 && b.right <= fit.page.right + 1);
+        check(`U9a-${width}`, inside(fit.restart), `at ${width} px, Restart on Aux now is inside the agent page`, fit);
+        check(`U9b-${width}`, inside(fit.words), `at ${width} px, the account words end inside the agent page (truncated if they must)`, fit.words);
+        check(`U9c-${width}`, inside(fit.more), `at ${width} px, the bar's More is inside the agent page`, fit.more);
+        await shot(`10-stays-header-${width}`);
+    }
+    await page.send('Emulation.clearDeviceMetricsOverride');
+    await sleep(500);
+
+    // U10 (Tynn #1131): Restart while it stays. The start asks Aux's history first: it lacks the conversation, Main has it,
+    // so atlas comes back on Main on its own thread. Never `--resume` in Aux's folder (the owner's "No conversation found").
+    const beforeRestart = calls().filter((c) => !c.probe && c.args.includes('--print')).length;
+    check('U10a', await press('[data-surface="agent"] [data-action="restart"]'), 'the header\'s Restart takes a click');
+    await sleep(1500);
+    await until('the composer after Restart', () => call(focusOn, FIELD), 30_000).catch(() => null);
+    await page.send('Input.insertText', { text: 'U1131 after the restart' });
+    check('U10a2', await call(pressSend, `${BOX} [data-react-fancy-prompt-input-send]`), 'a message to atlas after the Restart');
+    const relaunched = await maybe('atlas relaunched after Restart', async () => calls().filter((c) => !c.probe && c.args.includes('--print')).slice(beforeRestart)[0] ?? null, 60_000);
+    const afterRestart = calls().filter((c) => !c.probe && c.args.includes('--print')).slice(beforeRestart);
+    check('U10b', Boolean(relaunched) && relaunched.dir === null && relaunched.args.includes('--resume') && relaunched.args[relaunched.args.indexOf('--resume') + 1] === SESSION, 'it came back in Main\'s home (the default), on its own thread', relaunched ? `${relaunched.dir} ${relaunched.args.join(' ')}` : null);
+    check('U10c', !afterRestart.some((c) => c.dir === auxDir && c.args.includes('--resume')), 'never --resume in Aux\'s folder, whose history lacks it', afterRestart.map((c) => [c.dir, c.args.slice(0, 6).join(' ')]));
+    const staysAgain = await maybe('the stays header after Restart', () => text(`[data-agent-runs-on="${MAIN}"][data-stays="true"]`), 30_000);
+    check('U10d', staysAgain === `Stays on Main: ${WHY}`, 'the header still says it stays on Main, and why, with Restart on Aux now', staysAgain);
+    await shot('11-after-restart-still-on-main');
 
     // U8: Restart on Aux now asks first, then starts atlas FRESH on Aux.
     check('U8a', await press('[data-surface="agent"] [data-action="move-now"][data-fresh="true"], [data-action="move-now"][data-fresh="true"]'), 'the header offers Restart on Aux now');

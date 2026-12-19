@@ -67,7 +67,8 @@ describe('SessionHost: the active Claude account changes under a running agent',
             userData: dir, driverFor, processTree: tree, stopGraceMs: 0,
             activeAccount: () => active,
             onAction: (_id, kind) => { actions.push(kind); },
-            threadInAccount: (threadId, configDir) => { probed.push({ threadId, configDir }); return opts.store ?? 'present'; },
+            // The conversation is in A's history (it started there); `store` is what B's says. A start asks too (Tynn #1131).
+            threadInAccount: (threadId, configDir) => { probed.push({ threadId, configDir }); return configDir === (B.configDir ?? null) ? opts.store ?? 'present' : 'present'; },
         });
         hosts.push(host);
         const record: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'claude', name: 'atlas' }), threadId: THREAD };
@@ -88,8 +89,9 @@ describe('SessionHost: the active Claude account changes under a running agent',
         expect(w.drivers[0]!.killed).toBe(true);
         expect(w.drivers[1]!.account?.id).toBe(B.id);
         expect(w.drivers[1]!.resume).toBe(THREAD);
-        // It looked for the thread under B's directory before it stopped anything.
-        expect(w.probed).toEqual([{ threadId: THREAD, configDir: B.configDir }]);
+        // Its start looked under A's directory (Tynn #1131), and the move under B's before it stopped anything; the move's own
+        // start, on the account it had just asked, asks nothing again.
+        expect(w.probed).toEqual([{ threadId: THREAD, configDir: null }, { threadId: THREAD, configDir: B.configDir }]);
         expect(w.actions).not.toContain('started');
         // No "Run started" row for the move. The positive control is the test above it: the run it moved from showed one.
         await vi.waitFor(() => expect(w.host.historyPending(w.record.id)).toBe(false));
