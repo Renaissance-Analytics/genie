@@ -100,7 +100,8 @@ Workspace rules are in \`RULES.md\`; they may be stricter than this.
         body: `# AgentInbox
 
 - \`agentinbox\` with action \`list\` shows the other agents: \`reachable\` says whether you may write to each, and \`state\` whether it is working, idle, failed or stopped. Listing never starts anyone.
-- \`send\` writes to an address. Address an agent as \`name@workspace\`, exactly as \`list\` shows it (the OS agent is \`genie@system\`); a bare name works when it is unique; \`human\` is the person. You can always answer the \`from\` of mail you received.
+- \`send\` writes to an address. Address an agent as \`name@workspace\`, exactly as \`list\` shows it (the OS agent is \`genie@system\`); a bare name works when it is unique. You can always answer the \`from\` of mail you received.
+- The person is not an address. They read your chat: answer them in your own reply. For a decision only they can make, ask with \`ForceTheQuestion\`; its answer arrives in your inbox.
 - Attachments are files of your own workspace. They are copied, not referenced; executables are refused.
 - Mail is delivered directly into the other agent's session and marked read when its provider accepts it. A stopped agent is started for it, except in safe mode, in a hibernating workspace, or past the workspace's “Running agents cap”. An agent paused by its provider gets an automatic reply from Genie; your mail stays unread until it is delivered.
 - \`receive\` reads waiting mail or history. To wait for a reply, make ONE receive with \`wait: true\`; never poll in a loop. \`acknowledge: false\` leaves waiting mail unread; \`cursor: 0\` revisits delivered mail.
@@ -306,7 +307,7 @@ How a site, a background process or a script reports to an agent. It is an HTTP 
 1. Write the check as a script in the repository. Have it print what it found, and exit with a code other than 0 when it fails.
 2. \`processes\` with action \`add\`: a name, \`schedule: "0 3 * * *"\`, \`scheduleKind: agent-nudge\`, the agent's address, and a prompt that says what to run and what to report.
 3. The person approves it once and sees the recurrence.
-4. At each due the agent is started if it is stopped, runs the check, and sends its report to \`human\` with \`agentinbox\`.
+4. At each due the agent is started if it is stopped, runs the check, and reports what it found in its chat reply; when a finding needs the person's decision, it asks with \`ForceTheQuestion\`.
 5. Try it with \`run-now\`, then read \`schedule.runs\` in \`list\`.
 
 With no agent in the loop: schedule the command itself (\`add\` with a \`schedule\` and a command), and have the script post its result to the app inbox. The default agent gets it as an app's message, and is started for it only if it is automated.

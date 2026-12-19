@@ -74,8 +74,9 @@ export function mailpitReader(baseUrl: string, fetchImpl: typeof fetch = fetch):
         source: SHARED_MAIL_SOURCE,
         page: async ({ start, limit, search }) => {
             const query = new URLSearchParams({ start: String(start), limit: String(limit), ...(search ? { query: search } : {}) });
-            const r = await json<{ messages?: MailpitSummary[] | null; total?: number; messages_count?: number }>(`/api/v1/${search ? 'search' : 'messages'}?${query}`);
-            return { messages: r.messages ?? [], total: r.messages_count ?? r.total ?? 0 };
+            const r = await json<{ messages?: MailpitSummary[] | null; total?: number; messages_count?: number; unread?: number }>(`/api/v1/${search ? 'search' : 'messages'}?${query}`);
+            // `unread`: the whole mailbox's unread count, as Mailpit reports it (the Inbox's count, Tynn #1135).
+            return { messages: r.messages ?? [], total: r.messages_count ?? r.total ?? 0, ...(typeof r.unread === 'number' ? { unread: r.unread } : {}) };
         },
         message: (messageId) => json<MailpitMessage>(`/api/v1/message/${id(messageId)}`),
         headers: (messageId) => json<Record<string, string[]>>(`/api/v1/message/${id(messageId)}/headers`),

@@ -223,8 +223,8 @@ function BrowserDoor({ onOpen, compact = false }: { onOpen: () => void; compact?
 }
 
 /**
- * THE PERSON'S INBOX ROW (Tynn #742): opens the mail addressed to the person, over the page (never a navigation away from
- * it). Its unread count beside the label, and as Sidebar's dot with its words when collapsed. Not a route the rail
+ * THE INBOX ROW (Tynn #742; Genie Mail since Tynn #1135): opens what Genie's hosted Mailpit caught, over the page (never a
+ * navigation away from it). Mailpit's unread count beside the label, and as Sidebar's dot with its words when collapsed. Not a route the rail
  * highlights: the page under it is still the current one.
  */
 function InboxRow({ inbox, compact = false }: { inbox: NonNullable<SidebarProps['personInbox']>; compact?: boolean }) {
