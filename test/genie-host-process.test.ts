@@ -231,8 +231,9 @@ describe('genie-host as its own process', () => {
         first.transport.close(); // the window goes
         await sleep(500);
 
+        // The host's agentinbox answers with no window: here its refusal of mail to the person (Tynn #1135), in its words.
         const sent = await call('agentinbox', { action: 'send', to: 'human', text: 'shipped while you were away' });
-        expect(sent).toMatchObject({ isError: false });
+        expect(sent).toMatchObject({ isError: true, text: expect.stringMatching(/ForceTheQuestion/) });
         const asked = await call('ForceTheQuestion', { questions: [{ header: 'Ship', question: 'Ship it?', options: [{ label: 'Yes' }, { label: 'No' }] }] });
         expect(asked.isError).toBe(false);
         const questionId = (JSON.parse(asked.text) as { questionId: string }).questionId;

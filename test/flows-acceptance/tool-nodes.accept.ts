@@ -66,11 +66,11 @@ describe('tools that act at once', () => {
         expect(g.services.attention.finished().at(-1)).toMatchObject({ agentName: 'flow "nightly"', handoff: 'report written' });
     });
 
-    kindCase('@genie/agentinbox', 'agentinbox: a message to the PERSON and one to an AGENT are both delivered, from the flow', genie, async () => {
+    kindCase('@genie/agentinbox', 'agentinbox: a message to an AGENT is delivered, from the flow; one to the PERSON is refused (Tynn #1135: the person is not an address)', genie, async () => {
         const g = genie();
         const toPerson = await one(g, 'nightly', tool('s', 'agentinbox', { action: 'send', to: 'human', text: 'the report is ready' }));
-        expect(await runNow(g, toPerson)).toMatchObject({ outcome: 'ran', nodes: { s: 'ran' } });
-        expect(g.services.inbox.involving(HUMAN).map((m) => m.text)).toContain('flow "nightly": the report is ready');
+        expect(await runNow(g, toPerson)).toMatchObject({ outcome: 'failed', reason: expect.stringMatching(/ForceTheQuestion/), nodes: { s: 'failed' } });
+        expect(g.services.inbox.involving(HUMAN).map((m) => m.text)).not.toContain('flow "nightly": the report is ready');
         const toAgent = await one(g, 'handoff', tool('s', 'agentinbox', { action: 'send', to: 'atlas', text: 'review it' }));
         expect(await runNow(g, toAgent)).toMatchObject({ outcome: 'ran', nodes: { s: 'ran' } });
         const mail = g.services.inbox.involving('agent_atlas' as never).filter((m) => m.to === 'agent_atlas');
