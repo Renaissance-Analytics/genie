@@ -53,7 +53,9 @@ describe('#1306 — the update actions are real, obvious buttons', () => {
         expect(patch).toBeGreaterThan(0);
         expect(upgrade).toBeGreaterThan(patch);
         expect(html).toMatch(/<button[^>]*data-action="toolchain-update"[^>]*data-version="8\.4\.27"/);
-        expect(html).toMatch(/<button[^>]*data-action="toolchain-upgrade"[^>]*data-version="8\.5\.12"/);
+        // Tynn #1130: another line is an Install of its own, side by side — never the row's update.
+        expect(html).toMatch(/<button[^>]*data-action="toolchain-install-line"[^>]*data-version="8\.5\.12"/);
+        expect(html).toContain('Install 8.5.12');
         expect(html).toContain('Update to 8.4.27');
         expect(html).not.toMatch(/<button[^>]*class="[^"]*underline/);
     });
@@ -63,12 +65,12 @@ describe('#1306 — the update actions are real, obvious buttons', () => {
         expect(html).toMatch(/<button[^>]*data-action="toolchain-update"[^>]*data-version="1\.27\.3"/);
     });
 
-    it('pressing them sends the update FOR THAT VERSION', () => {
+    it('pressing them sends the update FOR THAT VERSION, and the other line’s Install (Tynn #1130)', () => {
         const sent: FeatureAction[] = [];
         const tree = <ToolUpdateActions t={PHP} busy={false} onAction={(a) => sent.push(a)} />;
         press(tree, 'data-version', '8.4.27');
         press(tree, 'data-version', '8.5.12');
-        expect(sent).toEqual([{ kind: 'toolchain.update', tool: 'php', version: '8.4.27' }, { kind: 'toolchain.update', tool: 'php', version: '8.5.12' }]);
+        expect(sent).toEqual([{ kind: 'toolchain.update', tool: 'php', version: '8.4.27' }, { kind: 'toolchain.installPhp', version: '8.5.12', consent: true }]);
     });
 });
 
@@ -77,7 +79,7 @@ describe('#1306 — it is obvious something is happening, and how it ended', () 
         const html = row(render({ tools: [PHP], checkedAt: 1, updating: { tool: 'php', version: '8.4.27', step: 'Verifying the checksum' } }), 'php');
         expect(html).toContain('data-tool-updating="php"');
         expect(html).toContain('Verifying the checksum');
-        expect(html).not.toMatch(/<button(?![^>]*disabled)[^>]*data-action="toolchain-(update|upgrade)"/);
+        expect(html).not.toMatch(/<button(?![^>]*disabled)[^>]*data-action="toolchain-(update|install-line)"/);
     });
 
     it('updated: the row says so with the new version', () => {
