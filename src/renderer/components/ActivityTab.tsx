@@ -46,8 +46,12 @@ export interface ActivityTabProps {
     initialFilter?: Partial<ActivityFilter> | undefined;
 }
 
-/** The grid every row shares, header and day lines included: mockup A's columns. */
-const GRID = 'grid grid-cols-[8px_46px_150px_128px_210px_minmax(0,1fr)_168px] gap-x-[14px]';
+/**
+ * The grid every row shares, header and day lines included: mockup A's columns, in its proportions (150 : 128 : 210 : the
+ * rest) rather than its pixels. Genie's chat sits beside the board on every page, so the board is often ~870 px, where
+ * fixed widths left Context a few pixels; Actions is as wide as the widest row's buttons (one grid, so they line up).
+ */
+const GRID = 'grid grid-cols-[8px_40px_minmax(0,3fr)_minmax(0,2.5fr)_minmax(0,4fr)_minmax(0,6fr)_auto] gap-x-3';
 const SUBGRID = 'col-span-full grid grid-cols-subgrid';
 const EDGE = 'border-l-2 pl-[18px] pr-5';
 const NEEDS_ROW: Readonly<Record<ActivityNeeds['tone'], string>> = {
@@ -105,15 +109,16 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                         return (
                             <Button key={k.kind} type="button" size="xs" variant="ghost" data-activity-kind={k.kind} aria-pressed={on}
                                 onClick={() => setFilter((f) => ({ ...f, kind: k.kind as ActivityKind }))}
-                                className={`h-[26px] gap-1.5 rounded-none border-r border-[var(--border-1)] px-2.5 text-xs last:border-r-0 ${on ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'text-[var(--fg-3)]'}`}>
-                                {k.icon ? <Icon name={k.icon} size="xs" className={k.kind === 'questions' ? 'text-[var(--warning)]' : k.kind === 'alerts' ? 'text-[var(--danger)]' : 'text-[var(--fg-3)]'} /> : null}
+                                className={`h-[26px] gap-1 rounded-none border-r border-[var(--border-1)] px-2.5 text-xs last:border-r-0 ${on ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'text-[var(--fg-3)]'}`}>
+                                {k.icon ? <Icon name={k.icon} size="xs" className={`mr-1 ${k.kind === 'questions' ? 'text-[var(--warning)]' : k.kind === 'alerts' ? 'text-[var(--danger)]' : 'text-[var(--fg-3)]'}`} /> : null}
                                 {k.label}{' '}<span className="font-mono text-[10.5px] text-[var(--fg-4)]">{view.counts[k.kind]}</span>
                             </Button>
                         );
                     })}
                 </div>
-                <span data-activity-workspace={filter.workspace} className="min-w-[11rem]">
+                <span data-activity-workspace={filter.workspace} className="w-44">
                     <Select
+                        size="xs"
                         aria-label="Workspace"
                         value={filter.workspace}
                         onValueChange={(v) => setFilter((f) => ({ ...f, workspace: v }))}
