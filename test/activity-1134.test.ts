@@ -236,13 +236,13 @@ describe('the context is captured when the cue is made, from what the window kno
 
     it('a flow: its name beside the event, its result as the context — from the host, through main, to the cue', () => {
         const said: ThingActionSignal[] = [];
-        let run: ((id: string, r: { outcome: 'ran' | 'failed' | 'held' | 'stopped'; reason?: string }) => void) | null = null;
+        const hook: { run?: (id: string, r: { outcome: 'ran' | 'failed' | 'held' | 'stopped'; reason?: string }) => void } = {};
         sayThings({
             supervisor: { onChange: () => undefined }, sites: null, engines: null,
-            flows: { onRun: (l) => { run = l; }, workspaceOf: () => 'ledger', nameOf: (id) => (id === 'f1' ? 'Nightly suite' : null) },
+            flows: { onRun: (l) => { hook.run = l; }, workspaceOf: () => 'ledger', nameOf: (id) => (id === 'f1' ? 'Nightly suite' : null) },
         }, (s) => said.push(s));
-        run!('f1', { outcome: 'ran' });
-        run!('f1', { outcome: 'failed', reason: 'step "smoke" failed' });
+        hook.run!('f1', { outcome: 'ran' });
+        hook.run!('f1', { outcome: 'failed', reason: 'step "smoke" failed' });
         expect(said).toEqual([
             { agentId: null, kind: 'flowdone', workspaceId: 'ledger', title: 'Nightly suite', context: 'Ran' },
             { agentId: null, kind: 'flowdone', workspaceId: 'ledger', title: 'Nightly suite', context: 'Failed: step "smoke" failed' },
