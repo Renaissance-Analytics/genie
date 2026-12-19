@@ -25,6 +25,7 @@ import { DAY_MS, deckBand, dismissableOlderThan, dismissableStale, signalStrip, 
 import type { ApprovalAnswering } from '../../core/approval-answering.js';
 import { groupWaiting, needsYouChipCount, needsYouRows, waitingBadges, withoutGone, type WaitingBadge, type WaitingKind } from '../../core/waiting.js';
 import { DeckRow, type RowProps } from './DeckRow.js';
+import type { ActivityFilter } from '../../core/activity.js';
 import { dashboardAction, isTypingTarget, stepFocus } from '../../core/keys.js';
 import {
     accountWords,
@@ -572,7 +573,15 @@ export interface DashboardProps {
     scopeWorkspaceId?: string | null | undefined;
     /** The board's width, controlled - for server-side tests (Tynn #769). Otherwise the table measures its own. */
     boardWidth?: number | undefined;
+    /** The tab it opens on (Tynn #1134): Agents unless said. */
+    initialTab?: DashboardTab | undefined;
+    /** The clock the Activity tab reads its ages and days against; now by default (tests pass a fixed one). */
+    activityNow?: number | undefined;
+    /** The Activity tab's filter it opens with: All, every workspace, unless said. */
+    activityFilter?: Partial<ActivityFilter> | undefined;
 }
+
+export type DashboardTab = 'agents' | 'activity';
 
 export interface DashboardWaiting {
     /** The Deck's items. */

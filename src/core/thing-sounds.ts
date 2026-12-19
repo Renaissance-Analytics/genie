@@ -66,6 +66,10 @@ export interface ThingActionSignal {
     readonly kind: ThingKind;
     /** The workspace it happened in (Tynn #1057: its sidebar row shows it); absent = none known (a shared service). */
     readonly workspaceId?: string;
+    /** What it was, by name (a flow's, Tynn #1134). */
+    readonly title?: string;
+    /** How it came out, in words (a flow's run: `Ran`, `Failed: …`, Tynn #1134). */
+    readonly context?: string;
 }
 
 /** What genie-host hears the changes from. A host whose hosting could not start has no sites and no engines. */
@@ -74,9 +78,11 @@ export interface ThingSources {
     readonly sites: { list(): readonly { readonly id: string; readonly state: string; readonly processIds: readonly string[]; readonly workspaceId?: string }[]; onChange(listener: () => void): unknown } | null;
     readonly engines: { onStarted(listener: (id: string) => void): unknown } | null;
     readonly flows: {
-        onRun(listener: (flowId: string, run: { readonly outcome: 'ran' | 'failed' | 'held' | 'stopped' }) => void): unknown;
+        onRun(listener: (flowId: string, run: { readonly outcome: 'ran' | 'failed' | 'held' | 'stopped'; readonly reason?: string }) => void): unknown;
         /** The flow's workspace; absent or `null` = not known. */
         workspaceOf?(flowId: string): string | null;
+        /** The flow's name; absent or `null` = not known (Tynn #1134). */
+        nameOf?(flowId: string): string | null;
     };
 }
 

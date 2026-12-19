@@ -93,6 +93,17 @@ export interface SoundCue {
     readonly seen: boolean;
     /** What it is about, to show when its chip is opened (Tynn #1118): a security alert's title, repo, severity and link. */
     readonly about?: readonly CueAbout[] | undefined;
+    /**
+     * WHAT IT WAS ABOUT, IN WORDS (Tynn #1134, the Activity tab's Context column), captured when the cue is made from what the
+     * window knew then: a reply's first line, a plan's step, a flow's result. Absent = nothing more than its detail is known.
+     */
+    readonly context?: string | undefined;
+    /** A plan's step (`3/6`), drawn before its context. */
+    readonly step?: string | undefined;
+    /** What it was, by name, beside the event ("Flow ran · Nightly suite"): a flow's name. */
+    readonly what?: string | undefined;
+    /** The Deck item it came from (a question, an approval, Genie's own ask): the Activity row asks whether it still waits. */
+    readonly deckId?: string | undefined;
 }
 
 /** A thing a cue is about, said and linked (Tynn #1118): today a security alert (core/security-notices.ts). */
@@ -185,9 +196,24 @@ export interface CueAction {
     readonly tool?: string | undefined;
     /** A security sound's alerts (Tynn #1118; read strictly in main, core/issue-watch-signal.ts). */
     readonly alerts?: readonly CueAbout[] | undefined;
+    /** What it was about, in words, when the host said it (a flow's result, Tynn #1134). */
+    readonly context?: string | undefined;
 }
 
-export interface CueAgent { readonly id: string; readonly name: string; readonly workspaceId: string }
+export interface CueAgent {
+    readonly id: string;
+    readonly name: string;
+    readonly workspaceId: string;
+    /** The first line of its last answer, as its row shows it now (Tynn #1134); absent = none. */
+    readonly reply?: string | undefined;
+    /** Its plan's current step and what it is, as its row shows it now (Tynn #1134); absent = none. */
+    readonly plan?: { readonly step: string | null; readonly text: string } | undefined;
+}
+
+/** STUB (Tynn #1134): what a cue reads of an agent's Dashboard row. */
+export function cueAgentOf(row: { readonly id: string; readonly name: string; readonly workspaceId: string }): CueAgent {
+    return { id: row.id, name: row.name, workspaceId: row.workspaceId };
+}
 
 const isAlertKind = (kind: string): kind is AlertKind => ALERT_KINDS.some((k) => k.kind === kind);
 

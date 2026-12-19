@@ -17,6 +17,8 @@ export interface Alert {
     readonly detail: string;
     /** The agent it was, when it was one (Tynn #1057: its cue is seen when that agent is opened). */
     readonly agentId?: string | null;
+    /** The Deck item it is (Tynn #1134): its Activity row knows whether it still waits. */
+    readonly deckId?: string | undefined;
 }
 
 export interface AlertSnapshot {
