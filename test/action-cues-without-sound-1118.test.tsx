@@ -49,7 +49,7 @@ describe('a kind that waits on the person is cued whatever its sound', () => {
 });
 
 describe('a REAL security alert with DEFAULT settings (sound None): its chip and its toast', () => {
-    it('the window’s one path (soundAndCue) keeps its chip, plays nothing, and the Dashboard's Activity draws its row and the ACTION toast', () => {
+    it('the window’s one path (soundAndCue) keeps its chip, plays nothing, and the Dashboard’s Activity draws its row and the ACTION toast', () => {
         const settings = {};
         const added: NewCue[] = [];
         soundAndCue({ sound: alertSound('ghsecurity', settings), volume: 1, cue: cueOfAction({ agentId: null, kind: 'ghsecurity', alerts: [ABOUT] }, [], NOW, 'cue-sec'), settings, add: (c) => { added.push(c); } });
