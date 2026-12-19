@@ -200,10 +200,11 @@ describe('agentinbox', () => {
         expect(nobody.text).toMatch(/claude:ghost/);
     });
 
-    it('the human is addressable, and the human’s mail comes from `human`', async () => {
+    it('the person is not an address (Tynn #1135): mail to `human` is refused, and nothing reaches the person', async () => {
         const r = await call('agentinbox', { terminalId: 't-atlas', action: 'send', to: 'human', text: 'for you' });
-        expect(r.isError).toBe(false);
-        expect((await inbox.receive({ participant: HUMAN })).messages.map((m) => m.text)).toEqual(['for you']);
+        expect(r.isError).toBe(true);
+        expect(r.text).toMatch(/ForceTheQuestion/);
+        expect((await inbox.receive({ participant: HUMAN })).messages).toEqual([]);
     });
 
     it('receive long-polls and is woken by a send; acknowledge:false leaves it unread; cursor rewinds', async () => {

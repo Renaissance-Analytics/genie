@@ -5,6 +5,7 @@ import { BUILT_IN_MCP_SERVERS } from '../core/agent-mcp.js';
 import { SecurityNoticeBook } from '../core/security-notices.js';
 import { featureDownload } from './feature-download.js';
 import { HostFeatures } from './features-host.js';
+import { personMailPort } from './feature-mail.js';
 import { launcherToolchain } from './launcher-toolchain.js';
 import { FeatureCallers } from './feature-callers.js';
 import { nativeFeatureToolchain, adoptFeatureEnvironment, restoreHostEnvironment } from './feature-native-toolchain.js';
@@ -2488,6 +2489,8 @@ async function main(): Promise<void> {
         roster: () => hostRegistry.listAgents(), workspaceSlugs: () => hostRegistry.workspaceSlugs(), resolveAddress: address => resolveOnRoster(address, hostRegistry.listAgents(), hostRegistry.workspaceSlugs()),
         mailRefusal: address => hostRegistry.mailRefusal(address), workspaceIds: () => hostRegistry.listWorkspaces().map(w => w.id),
         runFlow: id => hostFlows.runNow(id), stopFlow: id => hostFlows.stopRun(id), resumeAgentLimit: id => { const record = hostRegistry.find(id); if (record) host.resumeLimit(record.provider); }, refreshPlugins: async () => { await pluginsService.call('refresh', []); }, applyRemote: () => remoteSwitch.apply(),
+        // THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135): the `mail` tool's own port — the shared Mailpit, every workspace's inboxes.
+        ...(hostingStack?.mail ? { mail: personMailPort(hostingStack.mail, () => hostRegistry.listWorkspaces().map((w) => ({ id: w.id, name: workspaceNameFor(w.path) }))) } : {}),
         ...(hostingStack ? { hosting: { api: hostingStack, supervisor: processSupervisor, processes: hostBook,
             processScheduler: { runNow: id => hostBook.runNow(id) }, workspaceVisible: id => !hiddenWorkspaces().includes(id) } } : {}),
         machine: {

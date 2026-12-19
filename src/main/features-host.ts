@@ -29,6 +29,7 @@ import { trustSteps } from './hosting-trust.js';
 import { applyMachineFeatureAction, machineFeatureSnapshot, type MachineFeaturePorts, type MachineFeatureServices } from './feature-machine.js';
 import { applyToolchainCoreFeatureAction, toolchainSection, type ToolchainCheckControl } from './feature-toolchain.js';
 import type { Elevate } from '../core/elevation.js';
+import { PersonMail, type PersonMailPort } from './feature-mail.js';
 
 /** Owned machine contributors. Supplying these ports never constructs another service graph. */
 export interface HostFeatureMachinePorts {
@@ -108,6 +109,8 @@ export interface HostFeaturesPorts {
      * which a toolchain install or update runs its elevated plan through; the answer to its password prompt; and a
      * connection that left. Absent = this host elevates nothing (an elevated plan is refused with why).
      */
+    /** GENIE MAIL for the sidebar Inbox (Tynn #1135): the shared Mailpit, every workspace's inboxes. Absent = no Genie Mail here. */
+    readonly mail?: PersonMailPort;
     readonly elevation?: {
         elevateFor(context: CallContext): Elevate | undefined;
         answer(connectionId: string, id: unknown, password: unknown): boolean;
@@ -156,6 +159,9 @@ export class HostFeatures {
     readonly #busy = new Map<symbol, string>();
     readonly #activeWork = new Set<symbol>();
     readonly #progressContext = new AsyncLocalStorage<symbol>();
+    /** The sidebar Inbox's Genie Mail (Tynn #1135); null = no Genie Mail here. Watched while a window listens. */
+    readonly #mail: PersonMail | null;
+    #mailUnwatch: (() => void) | null = null;
 
     constructor(readonly ports: HostFeaturesPorts) {
         this.#services = {
@@ -191,6 +197,7 @@ export class HostFeatures {
             if (!this.#closed) for (const listener of this.#listeners) listener(data);
         } });
         const changed = () => this.#changed();
+        this.#mail = ports.mail ? new PersonMail(ports.mail, changed) : null;
         this.#offs = [ports.settings.onChange(changed), ports.flows.onChange(changed), ports.inbox.onSend(changed), ports.inbox.onRead(changed)];
         if (h) this.#offs.push(h.api.engines.onChange(changed), h.api.sites.onChange(changed), h.processes.onChange(changed),
             h.supervisor.onChange(changed), h.supervisor.onOutput(changed), h.api.onFrontDoorChange(changed), h.api.trust.onVerdict(changed));
@@ -280,7 +287,7 @@ export class HostFeatures {
         } } : {}) };
         const deck = this.ports.deck;
         try {
-            const handled = await applyPersonalFeatureAction(this.#services, action, state, next,
+            const handled = await this.#applyMail(action, next) || await applyPersonalFeatureAction(this.#services, action, state, next,
                 { remoteAccess: { apply: () => this.ports.applyRemote() }, ...(ui?.openFlowEditor ? { openFlowEditor: route => ui.openFlowEditor!(route) } : {}) },
                 featureOriginOf(context, caller.picks))
                 || (this.#hosting ? await applyHostingFeatureAction(this.#hosting, action, state, next,
@@ -318,12 +325,21 @@ export class HostFeatures {
         this.#check(context);
         // These are replies to the action that requested them, never the next read or a broadcast.
         const { inboxThread: _thread, inboxSearch: _search, servedAttachment: _attachment,
-            servedQuestion: _question, flowSaved: _saved, ...retained } = next;
+            servedQuestion: _question, flowSaved: _saved, mailList: _mailList, mailMessage: _mailMessage, ...retained } = next;
         // A completed business operation may answer, but can never recreate a view released while it waited.
         if (caller.live) caller.state = retained;
         // Knowledge and the file-health report have no store change signal. Other owned stores invalidate themselves.
         if (action.kind === 'knowledge.add' || action.kind === 'knowledge.create' || action.kind === 'workspace.syncAgentFiles' || action.kind === 'workspace.trust') this.#changed();
         return answer;
+    }
+
+    /** THE SIDEBAR INBOX (Tynn #1135): Genie Mail's list and one message, answered to the action that asked. */
+    async #applyMail(action: FeatureAction, next: FeatureState): Promise<boolean> {
+        if (action.kind !== 'mail.list' && action.kind !== 'mail.read') return false;
+        if (!this.#mail) throw new Error('this Genie has no Genie Mail (doctor mode runs none); nothing was read');
+        if (action.kind === 'mail.list') next.mailList = await this.#mail.list(typeof action.limit === 'number' && Number.isFinite(action.limit) ? action.limit : undefined);
+        else next.mailMessage = await this.#mail.read(action.id);
+        return true;
     }
 
     soundData(key: string): Promise<string | null> { return customSoundData(this.ports.settings, key); }
@@ -355,12 +371,18 @@ export class HostFeatures {
     onChange(listener: (data: FeatureData) => void): () => void {
         if (this.#closed) throw new Error('the host feature service is closed');
         this.#listeners.add(listener);
-        return () => { this.#listeners.delete(listener); };
+        // Mailpit's websocket is held only while a window listens (one socket for every listener).
+        if (this.#mail && this.#mailUnwatch === null) this.#mailUnwatch = this.#mail.watch();
+        return () => {
+            this.#listeners.delete(listener);
+            if (this.#listeners.size === 0 && this.#mailUnwatch) { this.#mailUnwatch(); this.#mailUnwatch = null; }
+        };
     }
 
     close(): void {
         this.#closed = true;
         for (const off of this.#offs.splice(0)) off();
+        this.#mailUnwatch?.(); this.#mailUnwatch = null; this.#mail?.close();
         for (const connectionId of this.#callers.keys()) this.#release(connectionId);
         this.#listeners.clear(); this.#callers.clear();
         this.#work.clear(); this.#checkRuns.clear(); this.#busy.clear(); this.#activeWork.clear(); this.#repairingCli.clear();
@@ -437,7 +459,8 @@ export class HostFeatures {
             toolchainUpdating: [...this.#work.values()].at(-1) ?? null,
             toolchainCheckRun: [...this.#checkRuns.values()].at(-1) ?? state.toolchainCheckRun ?? null });
         const browser = context ? this.#presentation(context)?.browser?.snapshot() : undefined;
-        return { seq, ...personal, ...hosting, ...machine, ...(browser ? { browser: { ...hosting.browser, ...browser } } : {}), toolchain };
+        const mail = this.#mail ? { ...this.#mail.section(), ...(state.mailList ? { list: state.mailList } : {}), ...(state.mailMessage ? { message: state.mailMessage } : {}) } : null;
+        return { seq, ...personal, ...hosting, ...machine, ...(browser ? { browser: { ...hosting.browser, ...browser } } : {}), toolchain, mail };
     }
 }
 

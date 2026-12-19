@@ -1,4 +1,5 @@
 import type { TynnRole } from '../core/tynn-role.js';
+import type { GenieMailSection } from '../core/genie-mail-inbox.js';
 import type { SystemUpdateOffer } from '../core/pacman.js';
 import type { TailscaleStatus } from '../main/tailscale-cli.js';
 import type { KeyringView } from '../main/linux-keyring.js';
@@ -388,6 +389,8 @@ export interface FeatureData {
     readonly whatsNew?: { version: string; notes: string } | null;
     /** The running version (Tynn #763: the header shows it); absent/`null` = not known yet. */
     readonly version?: string | null;
+    /** GENIE MAIL, the sidebar Inbox (Tynn #1135): Mailpit's unread count; `list`/`message` answer `mail.list`/`mail.read`. Absent/`null` = no Genie Mail here. */
+    readonly mail?: GenieMailSection | null;
 }
 
 /**
@@ -448,6 +451,9 @@ export const EMPTY_FEATURES: FeatureData = {
 
 /** The actions a feature surface can ask the main process for. Each is a request, never a mutation of renderer state. */
 export type FeatureAction =
+    /** THE SIDEBAR INBOX (Tynn #1135): what Genie's hosted Mailpit caught, newest first; one message, as text (Mailpit marks it read). */
+    | { kind: 'mail.list'; limit?: number }
+    | { kind: 'mail.read'; id: string }
     /** The GitHub panel's Refresh: Tynn reads this workspace's repos now. */
     | { kind: 'issueWatch.refresh'; workspaceId: string }
     /** STORAGE (Tynn #697): measure a workspace; move one item to its .trash; put one back; empty .trash with the person's approval. Ids only, never paths. */
