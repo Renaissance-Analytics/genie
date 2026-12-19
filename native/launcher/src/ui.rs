@@ -523,9 +523,16 @@ fn eval_model(webview: &wry::WebView, call: &str, arg: &Value) {
 
 // --- L6 (Tynn #1058): the Updates window -----------------------------------------------------------------------------
 
-/// The Updates window's size on a screen of that logical size (Tynn #1131). Stub: the mockup's size.
-pub fn updates_window_size(_screen: Option<(f64, f64)>) -> (f64, f64) {
-    (520.0, 640.0)
+/// THE UPDATES WINDOW FITS ITS SCREEN (Tynn #1131): the mockup's 520 x 640, or less where the screen (its logical size,
+/// `None` when unknown) has less room, 48 px left for the taskbar; never under the page's smallest (320 x 360) unless the
+/// screen itself is, and never larger than the screen. The page scrolls its own list, so the window never has to grow.
+pub fn updates_window_size(screen: Option<(f64, f64)>) -> (f64, f64) {
+    const WANT: (f64, f64) = (520.0, 640.0);
+    const LEAST: (f64, f64) = (320.0, 360.0);
+    const MARGIN: f64 = 48.0;
+    let Some((w, h)) = screen.filter(|(w, h)| *w > 0.0 && *h > 0.0) else { return WANT };
+    let fit = |want: f64, least: f64, room: f64| want.min(room - MARGIN).max(least.min(room)).min(room);
+    (fit(WANT.0, LEAST.0, w), fit(WANT.1, LEAST.1, h))
 }
 
 /// The Updates page with the mockup's CSS and what it shows first in place.
@@ -828,10 +835,16 @@ pub fn run_resident(data_dir: PathBuf) -> Result<(), String> {
                     return;
                 }
                 let first = updates_data(&ctx, false);
+                // Its size from the screen it opens on (Tynn #1131): never taller than the room there.
+                let screen = target.primary_monitor().map(|m| {
+                    let s = m.size().to_logical::<f64>(m.scale_factor());
+                    (s.width, s.height)
+                });
+                let (w, h) = updates_window_size(screen);
                 let made = (|| -> Result<(tao::window::Window, wry::WebView), String> {
                     let window = WindowBuilder::new()
                         .with_title("Updates")
-                        .with_inner_size(LogicalSize::new(520.0, 640.0))
+                        .with_inner_size(LogicalSize::new(w, h))
                         .with_resizable(false)
                         .with_decorations(false)
                         .build(target)

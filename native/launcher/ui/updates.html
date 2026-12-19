@@ -13,11 +13,24 @@
 <style>/*GENIE_CSS*/
 html,body{height:100%;overflow:hidden;user-select:none}
 [hidden]{display:none!important}
+/* NOTHING GROWS PAST THE WINDOW (Tynn #1131): the board and the window are the viewport's height, the list scrolls between
+   the head and the foot, and every line a host or a feed writes is bounded. */
+.board{height:100%}
 .win{width:100%;height:100%}
 .tb-ctl i{cursor:pointer}
 .body{position:relative;z-index:3;box-sizing:border-box;width:100%;max-width:520px;margin:0 auto}
+#s-list .ulist{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0 -6px;padding:0 6px}
+.foot{flex:none}
+.body .agents{flex:0 1 auto;min-height:0;overflow-y:auto}
 .u-head .check{margin-left:auto;font-size:13px}
-.urow .why{color:#ff9aae;font-size:12.5px}
+.urow{flex:none}
+.urow .grow{min-width:0}
+.urow .why{color:#ff9aae;font-size:12.5px;overflow-wrap:anywhere}
+.urow .why.bounded{max-height:4.2em;overflow-y:auto}
+.urow .used{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.urow .used .link{font-size:12px;cursor:pointer}
+.urow .affected{max-height:132px;overflow-y:auto;margin-top:4px;padding:4px 8px;border-radius:8px;background:rgba(0,0,0,.18);font-size:12px;line-height:1.5;color:var(--muted)}
+.urow .affected div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .urow .busy{font-size:12.5px;color:var(--muted)}
 </style>
 </head>
@@ -186,9 +199,9 @@ html,body{height:100%;overflow:hidden;user-select:none}
       else g.appendChild(el('div', 'note', 'No restart of your host'));
       var notes = firstLine(t.offer && t.offer.notes);
       if (notes) g.appendChild(el('div', 'muted tiny', notes));
-      if (t.applyFailed && !holding(trackKey(t), t)) g.appendChild(el('div', 'why', t.applyFailed.why || 'This update did not happen.'));
+      if (t.applyFailed && !holding(trackKey(t), t)) g.appendChild(el('div', 'why bounded', t.applyFailed.why || 'This update did not happen.'));
     } else if (t.state === 'refused' || t.state === 'failed') {
-      g.appendChild(el('div', 'why', t.why || 'This update could not be made ready.'));
+      g.appendChild(el('div', 'why bounded', t.why || 'This update could not be made ready.'));
     }
     r.appendChild(g);
     if (t.state === 'ready') {
@@ -207,13 +220,42 @@ html,body{height:100%;overflow:hidden;user-select:none}
     return r;
   }
 
+  // WHAT A WARNING IS ABOUT, COUNTED (Tynn #1131). A tool's warning named every process still running on it, inline, and a
+  // PHP used by 38 workers and sites swallowed the panel. With the names (`affected`, from the host) the row says how many,
+  // the full sentence its tooltip, and Show all opens the names in a list of their own that scrolls. Open is the page's own
+  // state, by the row's key: the view is drawn again every second and the row is morphed, so it stays open until Hide.
+  var NOUNS = { docker: ['Stops', 'service', 'services'], 'claude-code': ['Used by', 'agent', 'agents'], codex: ['Used by', 'agent', 'agents'] };
+  var opened = {};
+  function warningLines(t) {
+    var names = Array.isArray(t.affected) ? t.affected : [];
+    if (names.length === 0) return [el('div', 'why bounded', t.warning)];
+    var key = 'tool:' + t.tool;
+    var noun = NOUNS[t.tool] || ['Used by', 'process', 'processes'];
+    var line = el('div', 'why used');
+    line.setAttribute('title', t.warning);
+    line.appendChild(el('span', '', noun[0] + ' ' + names.length + ' ' + (names.length === 1 ? noun[1] : noun[2])));
+    var open = opened[key] === true;
+    var more = el('a', 'link', open ? 'Hide' : 'Show all ' + names.length);
+    more.setAttribute('data-act-affected', '');
+    more.onclick = function (e) { if (e && e.stopPropagation) e.stopPropagation(); if (opened[key]) delete opened[key]; else opened[key] = true; redraw(); };
+    line.appendChild(more);
+    var out = [line];
+    if (open) {
+      var list = el('div', 'affected');
+      list.setAttribute('data-affected', '');
+      names.forEach(function (n) { list.appendChild(el('div', '', n)); });
+      out.push(list);
+    }
+    return out;
+  }
+
   // THE HOST'S TOOLS (L7): one row per tool with an update; with no host (or none to update) one quiet row saying so.
   function toolRows(tools) {
     var rows = tools.rows || [];
     if (rows.length === 0) {
       var q = quietRow('i-tools', 'Tools', tools.why ? '' : (tools.checking ? 'checking…' : 'up to date · installed by your host'), null);
       q.setAttribute('data-key', 'tools');
-      if (tools.why) q.querySelector('.grow').appendChild(el('div', 'why', tools.why));
+      if (tools.why) q.querySelector('.grow').appendChild(el('div', 'why bounded', tools.why));
       return [q];
     }
     return rows.map(function (t) {
@@ -226,9 +268,9 @@ html,body{height:100%;overflow:hidden;user-select:none}
       title.appendChild(el('span', 'ver', t.updated ? 'updated to ' + t.updated : (t.installed || '') + ' → ' + (t.to || 'newer')));
       g.appendChild(title);
       if (busy) g.appendChild(el('div', 'note', t.updating + '…'));
-      else if (t.refused) g.appendChild(el('div', 'why', t.refused));
-      else if (t.applyFailed && !holding(toolKey(t), t)) g.appendChild(el('div', 'why', t.applyFailed.why || 'This update did not happen.'));
-      else if (t.warning) g.appendChild(el('div', 'why', t.warning));
+      else if (t.refused) g.appendChild(el('div', 'why bounded', t.refused));
+      else if (t.applyFailed && !holding(toolKey(t), t)) g.appendChild(el('div', 'why bounded', t.applyFailed.why || 'This update did not happen.'));
+      else if (t.warning) warningLines(t).forEach(function (l) { g.appendChild(l); });
       else if (t.tone === 'security-update') g.appendChild(el('div', 'why', t.advisory || 'A security fix'));
       else g.appendChild(el('div', 'note', 'Installed by your host · no restart'));
       r.appendChild(g);

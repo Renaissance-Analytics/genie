@@ -761,7 +761,8 @@ function AgentViewBody({
                                 </Tabs.List>
                             </Tabs>
                         </span>
-                        <span data-bar-actions="" className="flex shrink-0 items-center">
+                        {/* THE ACTIONS MAY SHRINK AND WRAP (Tynn #1131): with the account line among them, a shrink-0 group ran past the edge. */}
+                        <span data-bar-actions="" className="flex min-w-0 max-w-full flex-wrap items-center justify-end">
                             {actions.start && onStart ? (
                                 <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="start" aria-label="Start" title="Start: the agent's session begins; its conversation resumes when it has one" onClick={() => onStart(agent.id)} className={BAR_ACTION}>
                                     <Icon name="play" size="xs" />
@@ -807,59 +808,65 @@ function AgentViewBody({
                             Log in to Claude Design
                         </Button>
                     ) : null}
-                    {session?.account ? (
-                        // THE ACCOUNT IT IS REALLY ON (Tynn #1084): where it moves at its next idle, or that it STAYS and why.
-                        <span data-agent-runs-on={session.account.id} data-moves-to={session.account.movesTo?.id} data-stays={session.account.stays ? 'true' : undefined}
-                            title={session.account.stays
-                                ? `It cannot move to ${session.account.stays.label}: ${session.account.stays.why}. Restart on ${session.account.stays.label} starts a new conversation there.`
-                                : session.account.movesTo ? `Still running on ${session.account.label} until its current work is idle; then it continues on ${session.account.movesTo.label}` : `Running on ${session.account.label}`}
-                            className={`shrink-0 truncate text-xs ${session.account.movesTo || session.account.stays ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>
-                            {session.account.stays
-                                ? `Stays on ${session.account.label}: ${session.account.stays.why}`
-                                : session.account.movesTo ? `On ${session.account.label} · moves to ${session.account.movesTo.label} at next idle` : `On ${session.account.label}`}
-                        </span>
-                    ) : null}
-                    {actions.moveNow && onMoveNow && session?.account?.movesTo ? (
-                        <Button size="xs"
-                            type="button"
-                            data-action="move-now"
-                            title={`Stop what it is doing and continue on ${session.account.movesTo.label} now, on this same conversation`}
-                            onClick={() => onMoveNow(agent.id)}
-                            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
-                        >
-                            {`Restart on ${session.account.movesTo.label} now`}
-                        </Button>
-                    ) : null}
-                    {actions.moveNow && onMoveNow && session?.account?.stays ? (
-                        // It cannot carry its conversation: Restart starts it FRESH there, asked first (MoveFreshConfirm).
-                        <span className="relative shrink-0">
+                    {session?.account || (actions.resumeLimit && onResumeLimit) ? (
+                        // THE ACCOUNT LINE (Tynn #1131): its words and its buttons, a group that may shrink and wrap. The words
+                        // truncate (every word in their tooltip); the buttons never shrink, so they wrap whole and stay on screen.
+                        <span data-account-line="" className="flex min-w-0 max-w-full shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5">
+                        {session?.account ? (
+                            // THE ACCOUNT IT IS REALLY ON (Tynn #1084): where it moves at its next idle, or that it STAYS and why.
+                            <span data-agent-runs-on={session.account.id} data-moves-to={session.account.movesTo?.id} data-stays={session.account.stays ? 'true' : undefined}
+                                title={session.account.stays
+                                    ? `It cannot move to ${session.account.stays.label}: ${session.account.stays.why}. Restart on ${session.account.stays.label} starts a new conversation there.`
+                                    : session.account.movesTo ? `Still running on ${session.account.label} until its current work is idle; then it continues on ${session.account.movesTo.label}` : `Running on ${session.account.label}`}
+                                className={`min-w-0 max-w-full shrink truncate text-xs ${session.account.movesTo || session.account.stays ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>
+                                {session.account.stays
+                                    ? `Stays on ${session.account.label}: ${session.account.stays.why}`
+                                    : session.account.movesTo ? `On ${session.account.label} · moves to ${session.account.movesTo.label} at next idle` : `On ${session.account.label}`}
+                            </span>
+                        ) : null}
+                        {actions.moveNow && onMoveNow && session?.account?.movesTo ? (
                             <Button size="xs"
                                 type="button"
                                 data-action="move-now"
-                                data-fresh="true"
-                                title={`Start it on ${session.account.stays.label} as a new conversation (asked first)`}
-                                onClick={() => setAskFresh(true)}
+                                title={`Stop what it is doing and continue on ${session.account.movesTo.label} now, on this same conversation`}
+                                onClick={() => onMoveNow(agent.id)}
                                 className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
                             >
-                                {`Restart on ${session.account.stays.label} now`}
+                                {`Restart on ${session.account.movesTo.label} now`}
                             </Button>
-                            {askFresh ? (
-                                <span className="absolute right-0 top-full z-50 mt-1 block w-72">
-                                    <MoveFreshConfirm to={session.account.stays.label} onConfirm={() => { setAskFresh(false); onMoveNow(agent.id, { fresh: true }); }} onCancel={() => setAskFresh(false)} />
-                                </span>
-                            ) : null}
+                        ) : null}
+                        {actions.moveNow && onMoveNow && session?.account?.stays ? (
+                            // It cannot carry its conversation: Restart starts it FRESH there, asked first (MoveFreshConfirm).
+                            <span className="relative shrink-0">
+                                <Button size="xs"
+                                    type="button"
+                                    data-action="move-now"
+                                    data-fresh="true"
+                                    title={`Start it on ${session.account.stays.label} as a new conversation (asked first)`}
+                                    onClick={() => setAskFresh(true)}
+                                    className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
+                                >
+                                    {`Restart on ${session.account.stays.label} now`}
+                                </Button>
+                                {askFresh ? (
+                                    <span className="absolute right-0 top-full z-50 mt-1 block w-72">
+                                        <MoveFreshConfirm to={session.account.stays.label} onConfirm={() => { setAskFresh(false); onMoveNow(agent.id, { fresh: true }); }} onCancel={() => setAskFresh(false)} />
+                                    </span>
+                                ) : null}
+                            </span>
+                        ) : null}
+                        {actions.resumeLimit && onResumeLimit ? (
+                            <Button size="xs"
+                                type="button"
+                                data-action="resume-limit"
+                                title={session?.account ? `Resume now: every agent on ${session.account.label} waiting for its rate limit goes on` : `Resume now — every ${agent.provider} agent waiting for the rate limit goes on`}
+                                onClick={() => onResumeLimit(agent.id)}
+                                className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--bg-2)]"
+                            >
+                                Resume now
+                            </Button>
+                        ) : null}
                         </span>
-                    ) : null}
-                    {actions.resumeLimit && onResumeLimit ? (
-                        <Button size="xs"
-                            type="button"
-                            data-action="resume-limit"
-                            title={`Resume now — every ${agent.provider} agent waiting for the rate limit goes on`}
-                            onClick={() => onResumeLimit(agent.id)}
-                            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--bg-2)]"
-                        >
-                            Resume now
-                        </Button>
                     ) : null}
                             {/* CHAT: the way to talk to this agent (the flyout); its destination rides data-nav. Not drawn when the chat is on the page. */}
                             {chatInView ? null : (
