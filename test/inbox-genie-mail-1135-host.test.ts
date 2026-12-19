@@ -15,7 +15,7 @@ import { InboxStore } from '../src/main/inbox-store.js';
 import { KnowledgeStore } from '../src/main/knowledge-store.js';
 import { AGENTINBOX_TOOL, genieTools, type Caller, type GenieToolsDeps, type Registration } from '../src/main/mcp-tools.js';
 import { SettingsStore } from '../src/main/settings-store.js';
-import { fullMessage, fakeMailpit, INBOXES, NAMES, SUMMARIES, summary, who } from './inbox-genie-mail-1135.fixtures.js';
+import { fullMessage, fakeMailpit, INBOXES, NAMES, settle, SUMMARIES, summary, who } from './inbox-genie-mail-1135.fixtures.js';
 
 /**
  * THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135). The owner, 2026-12-18: "The fucking Inbox is for the genie hosted
