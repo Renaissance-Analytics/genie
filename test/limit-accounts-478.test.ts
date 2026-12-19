@@ -165,12 +165,14 @@ describe('Resume now opens the provider’s ACTIVE account (Tynn #478, #751)', (
         expect(host.probe(a1.id)?.limit).toEqual({ state: 'open' });
     });
 
-    it('host-api passes the provider only; the client sends it and the server hands it to the host', () => {
+    // Tynn #1131: an agent may stay on its old account (Tynn #1084), so its Resume now names the account its session is ON
+    // (the active one once it has moved); test/resume-on-account-1131.test.ts holds the behaviour.
+    it('host-api passes the provider and the account the agent is on; the client sends it and the server hands it to the host', () => {
         const read = (path: string) => readFileSync(join(__dirname, '..', path), 'utf8').replace(/\r\n/g, '\n');
-        expect(read('src/main/host-api.ts')).toContain('deps.host.resumeLimit(r.provider);');
+        expect(read('src/main/host-api.ts')).toContain('deps.host.resumeLimit(r.provider, deps.detailFor(r.id)?.session?.account?.id);');
         expect(read('src/main/session-engine-client.ts')).toContain("this.call('engine.resumeLimit', accountId === undefined ? [provider] : [provider, accountId])");
-        // A flow paused at a limit: Resume now lifts the provider's active account's hold (Tynn #749 + #751).
-        expect(read('src/main/genie-host.ts')).toContain('host.resumeLimit(record.provider);');
+        // A flow paused at a limit: Resume now lifts the hold of the account the agent is on (Tynn #749 + #751 + #1131).
+        expect(read('src/main/genie-host.ts')).toContain('host.resumeLimit(record.provider, host.probe(id as AgentId)?.account?.id);');
         expect(read('src/main/session-engine-server.ts')).toContain("host.resumeLimit(str(0), typeof args[1] === 'string' ? args[1] : undefined);");
     });
 });
