@@ -61,11 +61,14 @@ const fs = require('fs'), path = require('path');
 const [work, out] = process.argv.slice(-2);
 const shots = JSON.parse(fs.readFileSync(path.join(work, 'shots.json'), 'utf8'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// One window per shot: closing one must not quit the app (Electron's default once every window is closed; the second
+// shot's load ended ERR_FAILED, runs 1219-093655-a8b46f and 1219-093659-0bde7d).
+app.on('window-all-closed', () => {});
 app.whenReady().then(async () => {
     const measured = [];
     for (const s of shots) {
         const w = new BrowserWindow({ width: s.width, height: s.height, useContentSize: true, frame: false, resizable: false, show: true, backgroundColor: '#140a1f' });
-        // As the launcher hands it to its webview (wry's with_html): the page itself, not a file (loadFile ended ERR_FAILED, run 1219-085743-312419).
+        // As the launcher hands it to its webview (wry's with_html): the page itself.
         await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(fs.readFileSync(path.join(work, 'updates.html'), 'utf8')));
         await sleep(600);
         if (s.open) {
