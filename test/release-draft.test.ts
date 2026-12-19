@@ -250,7 +250,7 @@ describe('the release workflow publishes each TRACK as its own draft', () => {
     });
 
     it('the manifest is signed ONLY in the protected job: one job names the key, and it is tracks-release', () => {
-        const jobs = [...code().matchAll(/\n {2}([a-z][a-z0-9_-]*):\n/g)].map((m) => m[1]!);
+        const jobs = [...code().slice(code().indexOf('\njobs:\n')).matchAll(/\n {2}([a-z][a-z0-9_-]*):\n/g)].map((m) => m[1]!);
         expect(jobs).toEqual(['v-tag', 'tracks-guard', 'tracks-linux', 'tracks-release', 'tracks-verify', 'bridge-linux', 'bridge-verify']);
         const naming = jobs.filter((id) => /GENIE_MANIFEST_SIGNING_KEY/.test(job(id)));
         expect(naming).toEqual(['tracks-release']);

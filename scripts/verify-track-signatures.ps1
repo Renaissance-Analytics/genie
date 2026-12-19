@@ -1,5 +1,5 @@
 # THE WINDOWS TRACK PACKAGES' SIGNATURES, BEFORE THEIR MANIFESTS ARE SIGNED (Tynn #1058 L8; the spec's "Signed executables").
-# release.yml's tracks-windows job runs it on the trees scripts/build-track-packages.mjs laid out and packed
+# release.yml's tracks-release job runs it on the trees scripts/build-track-packages.mjs laid out and packed
 # (release/tracks/trees/<track>), after the launcher was signed (scripts/sign-windows-files.mjs) and the client built with
 # --signed. A package's manifest hashes these exact bytes, so a program signed after this point would not match it.
 #
