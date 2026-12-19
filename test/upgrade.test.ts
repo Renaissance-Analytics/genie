@@ -30,7 +30,7 @@ describe('the updater can see the channel it publishes to', () => {
         const yaml = readFileSync('electron-builder.yml', 'utf8');
         expect(yaml).toMatch(/releaseType:\s*draft/);
         const wf = readFileSync('.github/workflows/release.yml', 'utf8');
-        expect(wf).toMatch(/gh release create "\$GITHUB_REF_NAME"[^\n]*--draft[^\n]*\$prerelease/);
+        expect(wf).toMatch(/gh release create "v\$bridge"[^\n]*--draft[^\n]*\$prerelease/);
     });
 
     it('and the DEV channel allows prereleases in the updater', () => {

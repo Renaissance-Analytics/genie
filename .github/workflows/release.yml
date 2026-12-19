@@ -2,74 +2,76 @@ name: release
 
 # THE ONE DOOR OUT OF THIS REPOSITORY — and it only ever opens onto a DRAFT.
 #
-# Runs for a `v*` tag and nothing else. A push to `main` builds in ci.yml and publishes
-# nothing; a tag is the owner's deliberate, approved act, and this workflow is what that act
-# triggers. `test/release-workflow.test.ts` and `test/release-draft.test.ts` hold every rule below.
+# Runs for a release tag and nothing else. A push to `main` builds in the local CI and publishes nothing; a tag is the
+# owner's deliberate, approved act, and this workflow is what that act triggers. test/release-workflow.test.ts,
+# test/release-draft.test.ts, test/release-bridge-l9.test.ts and test/release-one-approval-1132.test.ts hold every rule below.
 #
-# DRAFT FIRST (the owner, 2026-10-22: "why the fuck was beta 38 published with no release notes and how was this able
-# to get past our CI?"). Until then each platform job published straight into a PUBLIC prerelease and the notes came
-# after: beta.38 was public with an empty body for ~7 minutes, and beta.35 and beta.37 — whose Windows job failed, so
-# the notes job never ran — are public with empty bodies and Linux-only assets. Now:
+# ONE TAG, ONE APPROVAL CLICK (Tynn #1132). GitHub asks the `release` environment's reviewers once per JOB, when that job
+# becomes ready; jobs waiting at the same moment share a click, and an approval never carries over to a later job. Until
+# #1132 a release took three clicks (tracks-linux + tracks-windows, then tracks-sign, then publish-windows in the separate
+# run of the bridge's `v*` tag). Now exactly ONE job is in the environment, `tracks-release`, and the round builds its
+# bridge in the same run. Windows Authenticode signs through azure/login over OIDC, whose federated credential is bound to
+# the environment, and the manifest signing key is an environment secret: both are in that one job. Everything else needs
+# no environment. Re-running a failed job other than tracks-release asks no one.
 #
-#   1. guard    the tag names package.json's version and docs/releases/<tag>.md exists; then it creates the ONE draft
-#               for the tag (prerelease flag by the tag, body = that file), or reuses a draft a previous run made, and
-#               REFUSES if the tag's release is already public.
-#   2. publish  each platform (matrix) builds and uploads into that draft. electron-publish's GitHubPublisher
-#               (getOrCreateRelease) returns an existing DRAFT for the tag whatever the publish type, and EP_DRAFT —
-#               read first, before EP_PRE_RELEASE and the config's releaseType — makes any release it would CREATE a
-#               draft too. electron-builder.yml says `releaseType: draft` as well.
-#   3. verify   runs only when EVERY platform job succeeded (`needs: publish` covers every matrix leg). It writes the
-#               notes from docs/releases/<tag>.md again and reads the draft back: still a draft, notes non-empty with
-#               "## What's new", every updater file present (Windows setup.exe + .blockmap + latest.yml; Linux
-#               AppImage + latest-linux.yml), prerelease flag as the tag says (src/core/release-check.ts).
-#
-# If any platform fails, nothing is public: the draft is invisible to every installed Genie (electron-updater reads the
-# public releases.atom feed and /releases/latest, and a draft's assets are not downloadable without a token).
-#
-# PUBLISHING IS THE OWNER'S STEP, NEVER THIS WORKFLOW'S. After `verify` is green and the owner has approved this exact
-# version, he publishes it with his own gh:
-#
-#     gh release edit <tag> -R Renaissance-Analytics/genie --draft=false
-#
-# That `release: published` event runs release-published.yml, which closes the issues the release ships.
-#
-# WHERE IT PUBLISHES: THIS repository, `Renaissance-Analytics/genie` — the owner/repo inside every
-# installed Genie's `app-update.yml` (0.7.0-beta.342 and 2.0.0-beta.4 alike), where an installed
-# copy looks and nowhere else. Genie 2's code moved here from genie2 (the owner, 2026-10-16), so
-# the publish uses this repository's own `GITHUB_TOKEN`, with `contents: write` on the jobs that
-# write the release. There is no cross-repo token.
-#
-# The publish target itself (owner, repo) is electron-builder.yml's `publish` block — one place,
-# held by test/upgrade.test.ts. The PRERELEASE FLAG follows the tag (the owner, 2026-10-12: "stable
-# and dev update channels"): `v2.0.0-beta.20` is a prerelease, which only the dev channel sees; a
-# plain `v2.0.0` is a full release, which stable (and dev) see. test/update-channels.test.ts holds
-# the `case` in guard to `releaseTypeForTag`.
-#
-# EACH TRACK ITS OWN DRAFT (Tynn #1058 L8; the envelope's .ai/plans/genie-2-host-split-2026-10-31.md, slice 8; docs/track-releases.md).
-# The launcher reads the client, browser, host and launcher each from its own release, `<track>-v<build>`. One approved
-# ROUND tag builds them all: `tracks-v<build>` for the stable channel, `tracks-dev-v<build>` for dev (prereleases). The
-# app jobs above run for `v*` only (their guard's `if`), the track jobs below for a round only (theirs), and every other
-# job hangs off one of the two guards.
+# A ROUND: `tracks-v<build>` (stable) or `tracks-dev-v<build>` (dev, prereleases). docs/track-releases.md is the operator's
+# page. The launcher reads the client, browser, host and launcher each from its own release, `<track>-v<build>`.
 #
 #   1. tracks-guard    builds dist/ and fingerprints each track (scripts/track-release-plan.ts, src/core/track-release-plan.ts);
 #                      a track is drafted only when its fingerprint differs from its last PUBLISHED release's (a host brings
 #                      its client, a client its browser). Each such track needs docs/releases/<track>-v<build>.md with
 #                      "## What's new"; then its draft is made at this commit (the track's tag is made when the owner publishes).
-#   2. tracks-linux    the Linux packages (scripts/build-track-packages.mjs) and launcher, no secret; artifacts only.
-#      tracks-windows  Authenticode FIRST: the launcher signed (scripts/sign-windows-files.mjs), the client built --signed, the
-#                      trees verified (scripts/verify-track-signatures.ps1), and only then are those bytes in the packages.
-#                      Both build the launcher trusting the release environment's GENIE_MANIFEST_PUBLIC_KEY (beside the
-#                      release key native/launcher/src/keys.rs builds in), and refuse to build with none.
-#   3. tracks-sign     THE ONLY JOB THAT SEES GENIE_MANIFEST_SIGNING_KEY (environment `release`): it refuses, before it signs
-#                      or uploads anything, when the key or the public key is missing or the public key is not the one
-#                      built into the launcher; then signs each planned track's manifests (scripts/sign-manifest.mjs) and
-#                      uploads that track's own files into that track's draft, after checking it is still a draft.
-#   4. tracks-verify   each draft's notes written again and the draft read back (release-check: still a draft, notes, every
+#                      THE BRIDGE: when docs/releases/v<package.json version>.bridge names THIS build, the round carries
+#                      the bridge too: all four tracks must be in it, docs/releases/v<version>.md must have its notes, the
+#                      v release must not be public and its tag, if any, must be at this commit; then its draft is made.
+#   2. tracks-linux    the Linux packages (scripts/build-track-packages.mjs) and launcher; no secret and no environment. The
+#                      launcher trusts the REPOSITORY variable GENIE_MANIFEST_PUBLIC_KEY (the same public value as the
+#                      environment's) and refuses to build without it, or with one that is not the key built into it.
+#   3. tracks-release  THE ONLY JOB IN THE `release` ENVIRONMENT, on Windows. Authenticode FIRST: the launcher signed
+#                      (scripts/sign-windows-files.mjs), the client built --signed, the trees verified
+#                      (scripts/verify-track-signatures.ps1), and only then are those bytes in the packages. Then, the only
+#                      step that sees GENIE_MANIFEST_SIGNING_KEY: it refuses, before it signs or uploads anything, when the
+#                      key or the public key is missing or the public key is not the one built into the launcher, or a
+#                      planned track lacks any platform's package; then it signs every planned manifest, Linux's included
+#                      (scripts/sign-manifest.mjs). With a bridge it builds the installer from those packages and that
+#                      launcher (--signed), verifies its signatures and updater files. Only then does it upload each
+#                      track's own files into that track's draft; with a bridge, it makes the bridge's tag `v<version>` at
+#                      this commit over the API with GITHUB_TOKEN (a tag made with that token starts no workflow run) and
+#                      uploads the installer into the bridge's draft. Each upload first checks its release is still a draft.
+#   4. tracks-verify   each track's notes written again and its draft read back (release-check: still a draft, notes, every
 #                      package with its manifest and signature, nothing else, prerelease as the channel says).
+#      bridge-linux    (a bridge only; no environment) the AppImage built from the round's own Linux artifact and the
+#                      signatures tracks-release made: the launcher it carries is the launcher package's `genie`, and
+#                      latest-linux.yml names the round's host. Uploaded into the bridge's draft.
+#   5. bridge-verify   the bridge's notes written again and its draft read back (still a draft, its notes, every updater
+#                      file: Windows setup.exe + .blockmap + latest.yml, Linux AppImage + latest-linux.yml, prerelease as
+#                      its version says).
 #
-# Nothing here un-drafts a track's release either: each is published by the owner, after his approval of that round, with
-#     gh release edit <track>-v<build> -R Renaissance-Analytics/genie --draft=false
-# (the host's after its client's: the launcher refuses a host whose client is not in the feed).
+# A `v*` TAG PUSHED BY HAND builds nothing: one read-only job with no environment refuses and names the way (tag the round).
+# The bridge's own tag is made by tracks-release, and that starts no run.
+#
+# DRAFT FIRST (the owner, 2026-10-22: "why the fuck was beta 38 published with no release notes and how was this able
+# to get past our CI?"). Every draft is made with its notes before any build, uploads go only into a draft, and if any job
+# fails nothing is public: a draft is invisible to every installed Genie (electron-updater reads the public releases.atom
+# feed and /releases/latest, and a draft's assets are not downloadable without a token).
+#
+# PUBLISHING IS THE OWNER'S STEP, NEVER THIS WORKFLOW'S. After the verify jobs are green and the owner has approved this
+# exact round, each draft is published with gh, the tracks first (the host's after its client's: the launcher refuses a host
+# whose client is not in the feed), then the bridge:
+#
+#     gh release edit <tag> -R Renaissance-Analytics/genie --draft=false
+#
+# That `release: published` event runs release-published.yml, which closes the issues the release ships.
+#
+# WHERE IT PUBLISHES: THIS repository, `Renaissance-Analytics/genie` — the owner/repo inside every installed Genie's
+# `app-update.yml`, where an installed copy looks and nowhere else. The publish uses this repository's own `GITHUB_TOKEN`,
+# with `contents: write` on the jobs that write a release. There is no cross-repo token.
+#
+# The publish target itself (owner, repo) is electron-builder.yml's `publish` block — one place, held by
+# test/upgrade.test.ts. The bridge's PRERELEASE FLAG follows its version (the owner, 2026-10-12: "stable and dev update
+# channels"): `2.0.0-beta.20` is a prerelease, which only the dev channel sees; a plain `2.0.0` is a full release, which
+# stable (and dev) see, and it may carry only a stable round. test/update-channels.test.ts holds the `case` in tracks-guard
+# to `releaseTypeForTag`.
 
 on:
   push:
@@ -82,235 +84,19 @@ permissions:
   contents: read
 
 jobs:
-  guard:
-    name: the tag names the version in package.json, and its draft exists
+  v-tag:
+    name: a v* tag builds nothing (the round builds its bridge)
     if: startsWith(github.ref_name, 'v')
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    outputs:
-      round: ${{ steps.compare.outputs.round }}
     steps:
-      - uses: actions/checkout@v4
-      - name: compare
-        id: compare
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: refuse
         run: |
-          pkg="$(node -p "require('./package.json').version")"
-          tag="${GITHUB_REF_NAME#v}"
-          echo "package.json: $pkg  tag: $tag"
-          if [ "$pkg" != "$tag" ]; then
-            echo "::error::tag v$tag does not match package.json $pkg — bump the version in a commit first; a tag is a claim about a version"
-            exit 1
-          fi
-          # No notes, no release: the owner attached the known limitations to the go, and a
-          # release body that says nothing is a version number. docs/releases/v<version>.md.
-          if [ ! -s "docs/releases/v$tag.md" ]; then
-            echo "::error::docs/releases/v$tag.md is missing or empty — write the release notes (what is in, known limitations, how it was verified) before tagging"
-            exit 1
-          fi
-          # THE BRIDGE (Tynn #1058 L9): a v* release carries the launcher and the packages of an approved track round, whose
-          # manifests the protected tracks-sign job signed. docs/releases/v<version>.bridge names that round's build, and
-          # each of its four track releases (a draft or published) must be there to download from.
-          if [ ! -s "docs/releases/v$tag.bridge" ]; then
-            echo "::error::docs/releases/v$tag.bridge is missing — write the track build of the approved round this bridge carries (tracks-v<build> ran first)"
-            exit 1
-          fi
-          round="$(tr -d ' \r\n' < "docs/releases/v$tag.bridge")"
-          if ! [[ "$round" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]+(\.[0-9]+)?$ ]]; then
-            echo "::error::docs/releases/v$tag.bridge says '$round', which is not a track build (2026.11.28-1)"
-            exit 1
-          fi
-          for track in client browser host launcher; do
-            if ! gh release view "$track-v$round" --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
-              echo "::error::the round $round has no $track release ($track-v$round) — run and approve the round first"
-              exit 1
-            fi
-          done
-          echo "the bridge carries the round $round"
-          echo "round=$round" >> "$GITHUB_OUTPUT"
-      # The ONE draft every platform uploads into. Created here, once, before any build: two platform jobs that each
-      # created their own would make two drafts for the same tag (drafts do not collide on a tag name).
-      - name: create the draft
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          case "$tag" in *-*) prerelease=--prerelease ;; *) prerelease= ;; esac
-          # gh finds a draft by its pending tag name too (cli/cli pkg/cmd/release/shared/fetch.go, fetchDraftRelease).
-          existing="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || true)"
-          if [ "$existing" = "false" ]; then
-            echo "::error::$GITHUB_REF_NAME already has a release and it is already public — this workflow only builds drafts; nothing was changed"
-            exit 1
-          elif [ "$existing" = "true" ]; then
-            echo "reusing the draft for $GITHUB_REF_NAME (a previous run made it)"
-            gh release edit "$GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
-          else
-            gh release create "$GITHUB_REF_NAME" --draft --verify-tag $prerelease --title "$tag" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
-          fi
+          echo "::error::$GITHUB_REF_NAME was pushed by hand, and since Tynn #1132 a v* tag builds nothing: commit docs/releases/v<version>.bridge naming the round's build, then tag the round, tracks-v<build>, which builds the bridge in the same run and makes this tag itself at the round's commit (docs/track-releases.md; delete this tag first if it is at any other commit, or the round refuses). This run asked for no approval, and nothing was built, signed or uploaded"
+          exit 1
 
-  publish:
-    name: build and upload into the draft (${{ matrix.os }})
-    needs: guard
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]   # Windows has its own protected signing job below; no macOS.
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      # NO TESTS HERE (the owner, 2026-11-11: GitHub builds, signs and publishes, and tests nothing). The gate before a tag
-      # is scripts/ci/linux.sh on omarchy-test and scripts/ci/windows.ps1 on an Azure Windows VM (docs/ci.md).
-      # THE BRIDGE (Tynn #1058 L9): the round's four Linux packages (signed manifests, from their own releases), and the
-      # bridge AppImage built from them: the launcher (genie, the round's own) and those packages, under today's name,
-      # latest-linux.yml naming the round's host. The single app is not built again.
-      - name: publish
-        # bash on EVERY runner: the script below is bash, and Windows' default run shell is PowerShell (the 2.0.0-beta.20
-        # release run died there with a ParserError and built no installer). test/release-step-shells.test.ts holds it.
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # electron-publish reads EP_DRAFT before anything else: whatever it creates is a draft. It never un-drafts
-          # the draft it finds. test/release-draft.test.ts refuses EP_PRE_RELEASE and any public releaseType here.
-          EP_DRAFT: 'true'
-          round: ${{ needs.guard.outputs.round }}
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          mkdir -p bridge-packages bridge-launcher bridge-host
-          for track in client browser host launcher; do
-            gh release download "$track-v$round" --repo "$GITHUB_REPOSITORY" --dir bridge-packages --pattern "$track-$round-linux-x64.*"
-          done
-          tar --zstd -xf "bridge-packages/launcher-$round-linux-x64.tar.zst" -C bridge-launcher genie
-          tar --zstd -xf "bridge-packages/host-$round-linux-x64.tar.zst" -C bridge-host app/dist/main/host.js
-          node scripts/build-track-packages.mjs bridge --version "$tag" --launcher bridge-launcher/genie --from bridge-packages --host-script bridge-host/app/dist/main/host.js
-          if [ "$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != true ]; then
-            echo "::error::Linux upload requires an existing draft release"
-            exit 1
-          fi
-          echo "uploading the bridge v$tag (round $round) into its draft"
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "release/tracks/bridge/Genie-$tag.AppImage" release/tracks/bridge/latest-linux.yml --clobber
-
-  # Separate job: environment and id-token permission are job-scoped, so putting them on
-  # the old matrix would grant Linux the Windows signing identity as well.
-  publish-windows:
-    name: sign, verify and upload Windows into the draft
-    needs: guard
-    runs-on: windows-latest
-    environment: release
-    permissions:
-      contents: write
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - uses: azure/login@v2
-        env:
-          AZURE_CORE_OUTPUT: none
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      # THE BRIDGE (Tynn #1058 L9): the round's Windows packages and its launcher (Genie.exe, Authenticode-signed in
-      # tracks-windows), from their own releases; the bridge installer built from them under today's name and signed here
-      # (--signed: the installer and its uninstaller), latest.yml naming the round's host. The single app is not built again.
-      - name: the round's packages and its signed launcher
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          round: ${{ needs.guard.outputs.round }}
-        run: |
-          mkdir -p bridge-packages
-          for track in client browser host launcher; do
-            gh release download "$track-v$round" --repo "$GITHUB_REPOSITORY" --dir bridge-packages --pattern "$track-$round-win32-x64.*"
-          done
-      - name: unpack the launcher and the host's script
-        shell: pwsh
-        run: |
-          Expand-Archive "bridge-packages/launcher-${{ needs.guard.outputs.round }}-win32-x64.zip" bridge-launcher
-          Expand-Archive "bridge-packages/host-${{ needs.guard.outputs.round }}-win32-x64.zip" bridge-host
-      - name: build and sign the bridge installer without uploading
-        shell: bash
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          node scripts/build-track-packages.mjs bridge --version "$tag" --launcher bridge-launcher/Genie.exe --from bridge-packages --host-script bridge-host/app/dist/main/host.js --signed
-      - name: verify the installer's and the launcher's signatures before upload
-        shell: pwsh
-        run: |
-          $files = @(Get-ChildItem 'release/tracks/bridge/Genie-*-setup.exe') + @(Get-Item 'bridge-launcher/Genie.exe')
-          foreach ($f in $files) {
-            $sig = Get-AuthenticodeSignature $f.FullName
-            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Renaissance Analytics') { throw "$($f.Name): $($sig.Status), $($sig.SignerCertificate.Subject) (not Renaissance Analytics' valid signature)" }
-            Write-Output "$($f.Name): $($sig.Status), $($sig.SignerCertificate.Subject)"
-          }
-      - name: read the beta.59 reference release asset names
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          mkdir -p release/signature-evidence
-          gh release view v2.0.0-beta.59 --repo "$GITHUB_REPOSITORY" --json tagName,assets --jq '{tagName,assets:[.assets[]|{name,size}]}' > release/signature-evidence/beta59-release-assets.json
-      - name: prove the signed installer's updater metadata and asset names
-        run: node scripts/verify-windows-update.cjs release/tracks/bridge release/signature-evidence/beta59-release-assets.json
-      - name: publish
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # Upload the exact verified bytes; invoking builder again would rebuild the installer.
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          # Recheck after the environment approval/build: do not upload if someone published
-          # the draft while Windows was signing. A lookup failure also refuses the upload.
-          if [ "$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != true ]; then
-            echo "::error::Windows upload requires an existing draft release"
-            exit 1
-          fi
-          echo "uploading the verified Windows bridge v$tag into its draft"
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            "release/tracks/bridge/Genie-$tag-setup.exe" "release/tracks/bridge/Genie-$tag-setup.exe.blockmap" release/tracks/bridge/latest.yml --clobber
-
-  verify:
-    name: write the notes and verify the draft (it stays a draft)
-    # Every platform leg of `publish` must succeed; a failed or cancelled leg skips this job, and the draft stays a draft.
-    needs: [publish, publish-windows]
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      # The body comes from docs/releases/v<version>.md (written by guard already; again here so the file at this
-      # commit is what the draft says), then the draft is read back and checked (src/core/release-check.ts).
-      - name: write the notes
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "${{ github.ref_name }}" --repo "${{ github.repository }}" --notes-file "docs/releases/${{ github.ref_name }}.md"
-      - name: verify notes, assets and flags
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release view "${{ github.ref_name }}" --repo "${{ github.repository }}" --json tagName,isDraft,isPrerelease,body,assets > release.json
-          npx --yes tsx@4.23.15 scripts/verify-release-draft.ts "${{ github.ref_name }}" release.json
-
-  # ── EACH TRACK ITS OWN DRAFT (Tynn #1058 L8): see the header. ─────────────────────────────────────────────────────
+  # ── THE ROUND (Tynn #1058 L8) and its bridge (L9, #1132): see the header. ─────────────────────────────────────────────
   tracks-guard:
-    name: the round's tracks that changed, their notes, and their drafts
+    name: the round's tracks that changed, its bridge, their notes, and their drafts
     if: startsWith(github.ref_name, 'tracks-')
     runs-on: ubuntu-latest
     permissions:
@@ -319,6 +105,7 @@ jobs:
       tracks: ${{ steps.plan.outputs.tracks }}
       build: ${{ steps.plan.outputs.build }}
       channel: ${{ steps.plan.outputs.channel }}
+      bridge: ${{ steps.bridge.outputs.bridge }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -360,7 +147,64 @@ jobs:
             fi
           done
           exit $missing
-      # One draft per changed track, at this commit. Made here, once, before any build, as the app's guard does.
+      # THE BRIDGE (Tynn #1058 L9, #1132): the v* release every installed single-app Genie reads, carrying this round's
+      # launcher and packages. The round carries it when docs/releases/v<package.json version>.bridge names this build;
+      # every refusal comes here, before anyone is asked to approve.
+      - name: the bridge this round carries
+        id: bridge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          tracks: ${{ steps.plan.outputs.tracks }}
+          build: ${{ steps.plan.outputs.build }}
+          channel: ${{ steps.plan.outputs.channel }}
+        run: |
+          ver="$(node -p "require('./package.json').version")"
+          bridge=
+          if [ -f "docs/releases/v$ver.bridge" ]; then
+            named="$(tr -d ' \r\n' < "docs/releases/v$ver.bridge")"
+            if [ "$named" = "$build" ]; then
+              bridge="$ver"
+            else
+              echo "docs/releases/v$ver.bridge names the round '$named', not this one ($build): this round carries no bridge"
+            fi
+          else
+            echo "no docs/releases/v$ver.bridge: this round carries no bridge"
+          fi
+          if [ -n "$bridge" ]; then
+            bad=0
+            for track in client browser host launcher; do
+              case " $tracks " in
+                *" $track "*) ;;
+                *) echo "::error::the bridge v$ver carries every track of its round, and this round has no $track release (it did not change since its last published one): a bridge needs a round with all four"; bad=1 ;;
+              esac
+            done
+            if [ ! -s "docs/releases/v$ver.md" ]; then
+              echo "::error::docs/releases/v$ver.md is missing or empty — write the bridge's release notes before tagging the round"
+              bad=1
+            elif ! grep -q "^## What's new" "docs/releases/v$ver.md"; then
+              echo "::error::docs/releases/v$ver.md has no \"## What's new\" section — the update window would show nothing"
+              bad=1
+            fi
+            case "$ver" in
+              *-*) ;;
+              *) if [ "$channel" = dev ]; then echo "::error::v$ver is a stable version, which every install sees, and this is a dev round: a stable bridge carries a stable round (tracks-v$build)"; bad=1; fi ;;
+            esac
+            existing="$(gh release view "v$ver" --json isDraft --jq .isDraft 2>/dev/null || true)"
+            if [ "$existing" = "false" ]; then
+              echo "::error::v$ver already has a release and it is already public — this workflow only builds drafts; nothing was changed"
+              bad=1
+            fi
+            at="$(gh api "repos/$GITHUB_REPOSITORY/commits/v$ver" --jq .sha 2>/dev/null || true)"
+            if [ -n "$at" ] && [ "$at" != "$GITHUB_SHA" ]; then
+              echo "::error::the tag v$ver already exists at $at, not at this round's commit $GITHUB_SHA — the bridge is built at its round's commit; nothing was changed"
+              bad=1
+            fi
+            if [ "$bad" != 0 ]; then exit 1; fi
+            echo "the round $build carries the bridge v$ver"
+          fi
+          echo "bridge=$bridge" >> "$GITHUB_OUTPUT"
+      # One draft per changed track, at this commit. Made here, once, before any build.
       - name: create the drafts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -383,14 +227,30 @@ jobs:
               gh release create "$tag" --draft --target "$GITHUB_SHA" $prerelease --title "Genie $track $build" --notes-file "docs/releases/$tag.md"
             fi
           done
+      # The bridge's ONE draft, which both of its halves upload into. Made here, once: two jobs that each created their own
+      # would make two drafts for the same tag (drafts do not collide on a tag name). Its tag is made by tracks-release.
+      - name: create the bridge's draft
+        if: steps.bridge.outputs.bridge != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          bridge: ${{ steps.bridge.outputs.bridge }}
+        run: |
+          case "$bridge" in *-*) prerelease=--prerelease ;; *) prerelease= ;; esac
+          # gh finds a draft by its pending tag name too (cli/cli pkg/cmd/release/shared/fetch.go, fetchDraftRelease).
+          existing="$(gh release view "v$bridge" --json isDraft --jq .isDraft 2>/dev/null || true)"
+          if [ "$existing" = "true" ]; then
+            echo "reusing the draft for v$bridge (a previous run made it)"
+            gh release edit "v$bridge" --notes-file "docs/releases/v$bridge.md"
+          else
+            gh release create "v$bridge" --draft --target "$GITHUB_SHA" $prerelease --title "$bridge" --notes-file "docs/releases/v$bridge.md"
+          fi
 
   tracks-linux:
-    name: the Linux packages of the round (no secret)
+    name: the Linux packages of the round (no secret, no environment)
     needs: tracks-guard
     if: needs.tracks-guard.outputs.tracks != ''
     runs-on: ubuntu-latest
-    # For the release environment's public key only (a variable, not a secret): the launcher is built trusting it.
-    environment: release
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -401,19 +261,29 @@ jobs:
       - run: npm run build
       - name: fetch the pinned Caddy runtime
         run: npx tsx scripts/fetch-caddy.ts
+      # The public key is the REPOSITORY variable (Tynn #1132): public, the same value as the release environment's, and
+      # readable with no environment, so this job asks no one.
       - name: build the launcher
         env:
           GENIE_TRACK_BUILD: ${{ needs.tracks-guard.outputs.build }}
           GENIE_MANIFEST_PUBLIC_KEYS: ${{ vars.GENIE_MANIFEST_PUBLIC_KEY }}
         run: |
           if [ -z "$GENIE_MANIFEST_PUBLIC_KEYS" ]; then
-            echo "::error::the release environment has no variable GENIE_MANIFEST_PUBLIC_KEY — the launcher would be built without the round's key; nothing was built"
+            echo "::error::the repository has no variable GENIE_MANIFEST_PUBLIC_KEY — the launcher would be built without the round's key; nothing was built"
+            exit 1
+          fi
+          # RELEASE_PUBLIC_KEY as native/launcher/src/keys.rs builds it in: the repository's copy must be that key.
+          built_in="$(tr -d '\r' < native/launcher/src/keys.rs | sed -n 's/^pub const RELEASE_PUBLIC_KEY: &str = "\(.*\)";$/\1/p')"
+          if [ "$GENIE_MANIFEST_PUBLIC_KEYS" != "$built_in" ]; then
+            echo "::error::the repository variable GENIE_MANIFEST_PUBLIC_KEY is not the key built into the launcher (RELEASE_PUBLIC_KEY in native/launcher/src/keys.rs); nothing was built"
             exit 1
           fi
           sudo apt-get update -q && sudo apt-get install -y -q libwebkit2gtk-4.1-dev libgtk-3-dev
           cd native/launcher && cargo build --locked --release --bin genie
       - name: the packages and their unsigned manifests
         run: node scripts/build-track-packages.mjs packages --build "${{ needs.tracks-guard.outputs.build }}" --channel "${{ needs.tracks-guard.outputs.channel }}" --launcher native/launcher/target/release/genie
+      # The packages alone, so the artifact is rooted at release/tracks/packages and lands flat in tracks-release's
+      # packages/ (round tracks-v2026.11.28-1: a second directory in this list moves the root to their common ancestor).
       - uses: actions/upload-artifact@v4
         with:
           name: tracks-linux
@@ -422,14 +292,16 @@ jobs:
             release/tracks/packages/*.manifest.json
           if-no-files-found: error
 
-  tracks-windows:
-    name: sign, verify and pack the Windows packages of the round
-    needs: tracks-guard
+  # THE ONE JOB IN THE RELEASE ENVIRONMENT (Tynn #1132): the round's one approval. Environment and id-token are job-scoped,
+  # so no other job can obtain the signing identity or the manifest key.
+  tracks-release:
+    name: sign the Windows programs and every manifest, build the bridge installer, upload (the one approved job)
+    needs: [tracks-guard, tracks-linux]
     if: needs.tracks-guard.outputs.tracks != ''
     runs-on: windows-latest
     environment: release
     permissions:
-      contents: read
+      contents: write
       id-token: write
     steps:
       - uses: actions/checkout@v4
@@ -468,43 +340,23 @@ jobs:
       - name: verify every Windows signature in the packages
         shell: pwsh
         run: ./scripts/verify-track-signatures.ps1
-      # The packages alone, so the artifact is rooted at release/tracks/packages and lands flat in tracks-sign's packages/.
-      # A second directory in this list moves the root to their common ancestor (release/), and tracks-sign then finds no
-      # Windows file (round tracks-v2026.11.28-1). The evidence goes as its own artifact, which tracks-sign never downloads.
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tracks-windows
-          path: |
-            release/tracks/packages/*.zip
-            release/tracks/packages/*.manifest.json
-          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: signature-evidence-windows
           path: release/signature-evidence/track-signatures.json
           if-no-files-found: error
-
-  tracks-sign:
-    name: sign the manifests and upload each track into its draft (the only job with the signing key)
-    needs: [tracks-guard, tracks-linux, tracks-windows]
-    if: needs.tracks-guard.outputs.tracks != ''
-    runs-on: ubuntu-latest
-    environment: release
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
+      # The round's Linux half (tracks-linux) and its plan, merged flat into packages/; the Windows packages beside them.
       - uses: actions/download-artifact@v4
         with:
           pattern: tracks-*
           path: packages
           merge-multiple: true
-      - name: sign and upload
+      - name: the Windows packages beside the Linux ones
+        shell: bash
+        run: cp release/tracks/packages/*.zip release/tracks/packages/*.manifest.json packages/
+      - name: sign every manifest
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GENIE_MANIFEST_SIGNING_KEY: ${{ secrets.GENIE_MANIFEST_SIGNING_KEY }}
           GENIE_MANIFEST_PUBLIC_KEY: ${{ vars.GENIE_MANIFEST_PUBLIC_KEY }}
           tracks: ${{ needs.tracks-guard.outputs.tracks }}
@@ -518,8 +370,9 @@ jobs:
             echo "::error::the release environment has no variable GENIE_MANIFEST_PUBLIC_KEY — the owner adds it (docs/track-releases.md); nothing was signed or uploaded"
             exit 1
           fi
-          # RELEASE_PUBLIC_KEY as native/launcher/src/keys.rs builds it in: the job signs only with the key every launcher trusts.
-          built_in="$(sed -n 's/^pub const RELEASE_PUBLIC_KEY: &str = "\(.*\)";$/\1/p' native/launcher/src/keys.rs)"
+          # RELEASE_PUBLIC_KEY as native/launcher/src/keys.rs builds it in: the job signs only with the key every launcher
+          # trusts. The Windows checkout is CRLF, so the line ending is taken off first.
+          built_in="$(tr -d '\r' < native/launcher/src/keys.rs | sed -n 's/^pub const RELEASE_PUBLIC_KEY: &str = "\(.*\)";$/\1/p')"
           if [ "$GENIE_MANIFEST_PUBLIC_KEY" != "$built_in" ]; then
             echo "::error::GENIE_MANIFEST_PUBLIC_KEY is not the key built into the launcher (RELEASE_PUBLIC_KEY in native/launcher/src/keys.rs) — no launcher would trust what this job signs; nothing was signed or uploaded"
             exit 1
@@ -545,6 +398,65 @@ jobs:
             exit 1
           fi
           node scripts/sign-manifest.mjs "${files[@]}"
+          for f in "${files[@]}"; do
+            if [ ! -s "$f.sig" ]; then
+              echo "::error::$f has no signature after signing — nothing was uploaded"
+              exit 1
+            fi
+          done
+      # THE BRIDGE'S WINDOWS HALF (a round that carries one): the installer of the launcher and the packages signed above,
+      # built under the bridge's version and Authenticode-signed (--signed: the installer and its uninstaller), latest.yml
+      # naming the round's host. The single app is not built again. Azure is signed in again first: the first sign-in is
+      # a launcher, a client and four packages old.
+      - uses: azure/login@v2
+        if: needs.tracks-guard.outputs.bridge != ''
+        env:
+          AZURE_CORE_OUTPUT: none
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: unpack the launcher and the host's script
+        if: needs.tracks-guard.outputs.bridge != ''
+        shell: pwsh
+        run: |
+          Expand-Archive "packages/launcher-${{ needs.tracks-guard.outputs.build }}-win32-x64.zip" bridge-launcher
+          Expand-Archive "packages/host-${{ needs.tracks-guard.outputs.build }}-win32-x64.zip" bridge-host
+      - name: build and sign the bridge installer without uploading
+        if: needs.tracks-guard.outputs.bridge != ''
+        shell: bash
+        env:
+          bridge: ${{ needs.tracks-guard.outputs.bridge }}
+        run: node scripts/build-track-packages.mjs bridge --version "$bridge" --launcher bridge-launcher/Genie.exe --from packages --host-script bridge-host/app/dist/main/host.js --signed
+      - name: verify the installer's and the launcher's signatures before upload
+        if: needs.tracks-guard.outputs.bridge != ''
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem 'release/tracks/bridge/Genie-*-setup.exe') + @(Get-Item 'bridge-launcher/Genie.exe')
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Renaissance Analytics') { throw "$($f.Name): $($sig.Status), $($sig.SignerCertificate.Subject) (not Renaissance Analytics' valid signature)" }
+            Write-Output "$($f.Name): $($sig.Status), $($sig.SignerCertificate.Subject)"
+          }
+      - name: read the beta.59 reference release asset names
+        if: needs.tracks-guard.outputs.bridge != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p release/signature-evidence
+          gh release view v2.0.0-beta.59 --repo "$GITHUB_REPOSITORY" --json tagName,assets --jq '{tagName,assets:[.assets[]|{name,size}]}' > release/signature-evidence/beta59-release-assets.json
+      - name: prove the signed installer's updater metadata and asset names
+        if: needs.tracks-guard.outputs.bridge != ''
+        run: node scripts/verify-windows-update.cjs release/tracks/bridge release/signature-evidence/beta59-release-assets.json
+      # Everything is built, signed and verified; now the uploads, each into a release that is still a draft.
+      - name: upload each track into its draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          tracks: ${{ needs.tracks-guard.outputs.tracks }}
+          build: ${{ needs.tracks-guard.outputs.build }}
+        run: |
           for track in $tracks; do
             tag="${track}-v${build}"
             node -e 'const p=require("./packages/plan.json");const [t,b]=process.argv.slice(1);process.stdout.write(JSON.stringify({track:t,build:b,fingerprint:p.fingerprints[t],commit:process.env.GITHUB_SHA})+"\n")' "$track" "$build" > "packages/${track}-${build}.fingerprint.json"
@@ -556,10 +468,56 @@ jobs:
             echo "uploading $track $build into its draft"
             gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber "packages/${track}-${build}-"* "packages/${track}-${build}.fingerprint.json"
           done
+      # The bridge's tag, at the round's commit, over the API with the repository's token: a tag made with GITHUB_TOKEN
+      # starts no workflow run (so no v* run and no second approval), and the owner's publish later finds it there instead
+      # of creating it.
+      - name: the bridge's tag, at this commit
+        if: needs.tracks-guard.outputs.bridge != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          bridge: ${{ needs.tracks-guard.outputs.bridge }}
+          build: ${{ needs.tracks-guard.outputs.build }}
+        run: |
+          at="$(gh api "repos/$GITHUB_REPOSITORY/commits/v$bridge" --jq .sha 2>/dev/null || true)"
+          if [ "$at" = "$GITHUB_SHA" ]; then
+            echo "the tag v$bridge is already at this commit (a previous run made it)"
+          elif [ -n "$at" ]; then
+            echo "::error::the tag v$bridge is at another commit ($at), not this round's $GITHUB_SHA — the bridge was not uploaded"
+            exit 1
+          else
+            obj="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f tag="v$bridge" -f message="Genie $bridge: the bridge of the round $build" -f object="$GITHUB_SHA" -f type=commit --jq .sha)"
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$bridge" -f sha="$obj" --silent
+            echo "made the tag v$bridge at $GITHUB_SHA"
+          fi
+      - name: upload the bridge installer into its draft
+        if: needs.tracks-guard.outputs.bridge != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          bridge: ${{ needs.tracks-guard.outputs.bridge }}
+        # Upload the exact verified bytes; invoking builder again would rebuild the installer.
+        run: |
+          # Recheck before the upload: do not upload if someone published the draft while Windows was signing. A lookup
+          # failure also refuses the upload.
+          if [ "$(gh release view "v$bridge" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != true ]; then
+            echo "::error::Windows upload requires an existing draft release"
+            exit 1
+          fi
+          echo "uploading the verified Windows bridge v$bridge into its draft"
+          gh release upload "v$bridge" --repo "$GITHUB_REPOSITORY" \
+            "release/tracks/bridge/Genie-$bridge-setup.exe" "release/tracks/bridge/Genie-$bridge-setup.exe.blockmap" release/tracks/bridge/latest.yml --clobber
+      # The Linux half needs the Linux manifests' signatures, made above; the packages it has from tracks-linux itself.
+      - uses: actions/upload-artifact@v4
+        if: needs.tracks-guard.outputs.bridge != ''
+        with:
+          name: bridge-signatures
+          path: packages/*-linux-x64.manifest.json.sig
+          if-no-files-found: error
 
   tracks-verify:
     name: write each track's notes and verify its draft (each stays a draft)
-    needs: [tracks-guard, tracks-sign]
+    needs: [tracks-guard, tracks-release]
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -585,3 +543,75 @@ jobs:
             npx tsx scripts/verify-release-draft.ts "$tag" release.json --channel "$channel" || bad=1
           done
           exit $bad
+
+  # THE BRIDGE'S LINUX HALF: no secret, so no environment. The round's four Linux packages (tracks-linux's artifact, the same
+  # bytes tracks-release uploaded) with the signatures tracks-release made, and the AppImage built from them: the launcher
+  # (the launcher package's `genie`) and those packages, under the bridge's name, latest-linux.yml naming the round's host.
+  bridge-linux:
+    name: build the bridge AppImage and upload it into the bridge's draft (no environment)
+    needs: [tracks-guard, tracks-release]
+    if: needs.tracks-guard.outputs.bridge != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - uses: actions/download-artifact@v4
+        with:
+          name: tracks-linux
+          path: bridge-packages
+      - uses: actions/download-artifact@v4
+        with:
+          name: bridge-signatures
+          path: bridge-packages
+      # NO TESTS HERE (the owner, 2026-11-11: GitHub builds, signs and publishes, and tests nothing). The gate before a tag
+      # is the local CI (docs/ci.md).
+      - name: publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # electron-publish reads EP_DRAFT before anything else: whatever it creates is a draft. It never un-drafts
+          # the draft it finds. test/release-draft.test.ts refuses EP_PRE_RELEASE and any public releaseType here.
+          EP_DRAFT: 'true'
+          bridge: ${{ needs.tracks-guard.outputs.bridge }}
+          build: ${{ needs.tracks-guard.outputs.build }}
+        run: |
+          mkdir -p bridge-launcher bridge-host
+          tar --zstd -xf "bridge-packages/launcher-$build-linux-x64.tar.zst" -C bridge-launcher genie
+          tar --zstd -xf "bridge-packages/host-$build-linux-x64.tar.zst" -C bridge-host app/dist/main/host.js
+          node scripts/build-track-packages.mjs bridge --version "$bridge" --launcher bridge-launcher/genie --from bridge-packages --host-script bridge-host/app/dist/main/host.js
+          if [ "$(gh release view "v$bridge" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != true ]; then
+            echo "::error::Linux upload requires an existing draft release"
+            exit 1
+          fi
+          echo "uploading the bridge v$bridge (round $build) into its draft"
+          gh release upload "v$bridge" --repo "$GITHUB_REPOSITORY" "release/tracks/bridge/Genie-$bridge.AppImage" release/tracks/bridge/latest-linux.yml --clobber
+
+  bridge-verify:
+    name: write the bridge's notes and verify its draft (it stays a draft)
+    # Both halves must succeed; a failed or skipped one skips this job, and the draft stays a draft.
+    needs: [tracks-guard, tracks-release, bridge-linux]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # The body comes from docs/releases/v<version>.md (written by tracks-guard already; again here so the file at this
+      # commit is what the draft says), then the draft is read back and checked (src/core/release-check.ts).
+      - name: notes, assets and flags
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          bridge: ${{ needs.tracks-guard.outputs.bridge }}
+        run: |
+          gh release edit "v$bridge" --repo "${{ github.repository }}" --notes-file "docs/releases/v$bridge.md"
+          gh release view "v$bridge" --repo "${{ github.repository }}" --json tagName,isDraft,isPrerelease,body,assets > release.json
+          npx --yes tsx@4.23.15 scripts/verify-release-draft.ts "v$bridge" release.json

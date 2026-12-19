@@ -1,5 +1,5 @@
 /**
- * The last step of .github/workflows/release.yml (`verify` for the app, `tracks-verify` for each track's draft): read the
+ * The last step of .github/workflows/release.yml (`bridge-verify` for the bridge, `tracks-verify` for each track's draft): read the
  * draft back and refuse it unless it is complete (src/core/release-check.ts). Exit 1 names every problem as a workflow
  * error; the draft stays a draft either way.
  *

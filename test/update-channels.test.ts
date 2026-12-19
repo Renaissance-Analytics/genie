@@ -169,12 +169,13 @@ describe('the publish half', () => {
     const builder = () => readFileSync('electron-builder.yml', 'utf8').replace(/\r\n/g, '\n');
 
     // Since 2026-10-22 every release is a DRAFT until the owner publishes it (test/release-draft.test.ts). The channel's
-    // half moved with it: the draft `guard` creates carries the prerelease flag the tag decides, and `verify` refuses a
-    // draft whose flag disagrees with releaseTypeForTag (src/core/release-check.ts).
-    it('the workflow decides the prerelease flag from the tag when it creates the draft', () => {
-        expect(workflow()).toContain('tag="${GITHUB_REF_NAME#v}"');
-        expect(workflow()).toContain('case "$tag" in *-*) prerelease=--prerelease ;; *) prerelease= ;; esac');
-        expect(workflow()).toMatch(/gh release create "\$GITHUB_REF_NAME"[^\n]*--draft[^\n]*\$prerelease/);
+    // half moved with it: the bridge's draft (made by its round's tracks-guard since Tynn #1132) carries the prerelease flag
+    // its version decides, and `bridge-verify` refuses a draft whose flag disagrees with releaseTypeForTag
+    // (src/core/release-check.ts).
+    it('the workflow decides the prerelease flag from the version when it creates the draft', () => {
+        expect(workflow()).toContain('ver="$(node -p "require(\'./package.json\').version")"');
+        expect(workflow()).toContain('case "$bridge" in *-*) prerelease=--prerelease ;; *) prerelease= ;; esac');
+        expect(workflow()).toMatch(/gh release create "v\$bridge"[^\n]*--draft[^\n]*\$prerelease/);
     });
 
     it('electron-builder.yml DEFAULTS to a draft — never public by itself — and names this test as its pair', () => {

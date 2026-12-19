@@ -4,15 +4,17 @@ import { describe, expect, it } from 'vitest';
 /*
  * THE BRIDGE RELEASE (Tynn #1058 L9; the envelope's .ai/plans/genie-2-host-split-2026-10-31.md, "the migration"). Every
  * installed single-app Genie reads latest.yml / latest-linux.yml through electron-updater, so the bridge is published that
- * way: a `v*` tag, its one draft, the same asset names. What it carries is no longer the single app: the launcher and the
- * packages of an approved track round (`tracks-v<build>`, L8), whose manifests were signed in the protected job, never
- * here. docs/releases/v<version>.bridge names that round's build.
+ * way: a `v*` release, its one draft, the same asset names. What it carries is no longer the single app: the launcher and the
+ * packages of an approved track round (`tracks-v<build>`, L8), whose manifests were signed in the protected job.
+ * docs/releases/v<version>.bridge names that round's build.
  *
- *   guard           the round's file is there and names a track build, and its four track releases exist
- *   publish         (Linux) the round's four Linux packages downloaded from their releases, the bridge AppImage built from
- *                   them (scripts/build-track-packages.mjs bridge), its feed naming the round's host; uploaded to the draft
- *   publish-windows the round's Windows packages and its signed launcher, the bridge installer built and Authenticode-signed
- *                   (--signed), every signature verified, the updater files checked, uploaded to the draft
+ * Since Tynn #1132 the round BUILDS its bridge, in the same run, when its commit names it (one approval for both):
+ *
+ *   tracks-guard    package.json's version, its .bridge naming this build, all four tracks in the round, the notes; the draft
+ *   tracks-release  (Windows, the one protected job) the bridge installer built from the packages and launcher it just
+ *                   signed (--signed), every signature verified, the updater files checked, its tag made, uploaded
+ *   bridge-linux    (no environment) the round's Linux artifact and the signatures tracks-release made, the AppImage built
+ *                   from them (scripts/build-track-packages.mjs bridge), its feed naming the round's host; uploaded
  *
  * The single app is not built again by either job.
  */
@@ -27,53 +29,49 @@ function job(id: string, text = code()): string {
 }
 const TRACKS = /for track in client browser host launcher; do/;
 
-describe('the bridge release (Tynn #1058 L9): the v* tag builds the bridge from an approved round\'s signed packages', () => {
-    it('guard reads the round the bridge carries, refuses a missing or wrong one, and every track release of it must exist', () => {
-        const guard = job('guard');
-        expect(guard).toMatch(/round="\$\(tr -d '[^']*' < "docs\/releases\/v\$tag\.bridge"\)"/);
-        expect(guard).toMatch(/::error::docs\/releases\/v\$tag\.bridge is missing/);
-        expect(guard).toMatch(/\^\[0-9\]\{4\}\\\.\[0-9\]\{2\}\\\.\[0-9\]\{2\}-\[0-9\]\+/);
+describe('the bridge release (Tynn #1058 L9, #1132): the round builds its bridge from the packages it signed', () => {
+    it('tracks-guard reads the bridge the round carries: package.json\'s version, whose .bridge names this build', () => {
+        const guard = job('tracks-guard');
+        expect(guard).toMatch(/named="\$\(tr -d '[^']*' < "docs\/releases\/v\$ver\.bridge"\)"/);
+        expect(guard).toMatch(/if \[ "\$named" = "\$build" \]/);
         expect(guard).toMatch(TRACKS);
-        expect(guard).toMatch(/gh release view "\$track-v\$round"[^\n]*--json tagName/);
-        expect(guard).toMatch(/::error::the round \$round has no \$track release/);
-        expect(guard).toMatch(/round=\$round" >> "\$GITHUB_OUTPUT"/);
-        expect(guard).toMatch(/outputs:\s*\n\s*round: \$\{\{ steps\.compare\.outputs\.round \}\}/);
+        expect(guard).toMatch(/::error::[^\n]*carries every track/);
+        expect(guard).toMatch(/bridge=\$bridge" >> "\$GITHUB_OUTPUT"/);
+        expect(guard).toMatch(/outputs:[\s\S]*\n\s*bridge: \$\{\{ steps\.bridge\.outputs\.bridge \}\}/);
     });
 
-    it('publish (Linux) downloads the round\'s four Linux packages, builds the bridge AppImage from them, and uploads it with its feed', () => {
-        const publish = job('publish');
-        expect(publish).toMatch(TRACKS);
-        expect(publish).toMatch(/gh release download "\$track-v\$round" --repo "\$GITHUB_REPOSITORY" --dir bridge-packages --pattern "\$track-\$round-linux-x64\.\*"/);
-        expect(publish).toMatch(/tar --zstd -xf "bridge-packages\/launcher-\$round-linux-x64\.tar\.zst" -C bridge-launcher genie/);
-        expect(publish).toMatch(/tar --zstd -xf "bridge-packages\/host-\$round-linux-x64\.tar\.zst" -C bridge-host app\/dist\/main\/host\.js/);
-        expect(publish).toMatch(/node scripts\/build-track-packages\.mjs bridge --version "\$tag" --launcher bridge-launcher\/genie --from bridge-packages --host-script bridge-host\/app\/dist\/main\/host\.js/);
-        expect(publish).toMatch(/gh release upload "\$GITHUB_REF_NAME" --repo "\$GITHUB_REPOSITORY" "release\/tracks\/bridge\/Genie-\$tag\.AppImage" release\/tracks\/bridge\/latest-linux\.yml --clobber/);
-        expect(publish).toMatch(/round: \$\{\{ needs\.guard\.outputs\.round \}\}/);
+    it('bridge-linux builds the AppImage from the round\'s own Linux artifact and signatures, and uploads it with its feed', () => {
+        const linux = job('bridge-linux');
+        expect(linux).toMatch(/name: tracks-linux\n\s+path: bridge-packages/);
+        expect(linux).toMatch(/name: bridge-signatures\n\s+path: bridge-packages/);
+        expect(linux).toMatch(/tar --zstd -xf "bridge-packages\/launcher-\$build-linux-x64\.tar\.zst" -C bridge-launcher genie/);
+        expect(linux).toMatch(/tar --zstd -xf "bridge-packages\/host-\$build-linux-x64\.tar\.zst" -C bridge-host app\/dist\/main\/host\.js/);
+        expect(linux).toMatch(/node scripts\/build-track-packages\.mjs bridge --version "\$bridge" --launcher bridge-launcher\/genie --from bridge-packages --host-script bridge-host\/app\/dist\/main\/host\.js\n/);
+        expect(linux).toMatch(/gh release upload "v\$bridge" --repo "\$GITHUB_REPOSITORY" "release\/tracks\/bridge\/Genie-\$bridge\.AppImage" release\/tracks\/bridge\/latest-linux\.yml --clobber/);
+        expect(linux).toMatch(/bridge: \$\{\{ needs\.tracks-guard\.outputs\.bridge \}\}/);
+        expect(linux).not.toMatch(/gh release download/);
     });
 
-    it('publish-windows builds the bridge installer from the round\'s signed launcher and packages, signs and verifies it, then uploads', () => {
-        const windows = job('publish-windows');
-        expect(windows).toMatch(TRACKS);
-        expect(windows).toMatch(/gh release download "\$track-v\$round" --repo "\$GITHUB_REPOSITORY" --dir bridge-packages --pattern "\$track-\$round-win32-x64\.\*"/);
-        expect(windows).toMatch(/Expand-Archive "bridge-packages\/launcher-\$\{\{ needs\.guard\.outputs\.round \}\}-win32-x64\.zip" bridge-launcher/);
-        expect(windows).toMatch(/node scripts\/build-track-packages\.mjs bridge --version "\$tag" --launcher bridge-launcher\/Genie\.exe --from bridge-packages --host-script bridge-host\/app\/dist\/main\/host\.js --signed/);
+    it('tracks-release builds the bridge installer from the launcher and packages it signed, signs and verifies it, then uploads', () => {
+        const windows = job('tracks-release');
+        expect(windows).toMatch(/Expand-Archive "packages\/launcher-\$\{\{ needs\.tracks-guard\.outputs\.build \}\}-win32-x64\.zip" bridge-launcher/);
+        expect(windows).toMatch(/Expand-Archive "packages\/host-\$\{\{ needs\.tracks-guard\.outputs\.build \}\}-win32-x64\.zip" bridge-host/);
+        expect(windows).toMatch(/node scripts\/build-track-packages\.mjs bridge --version "\$bridge" --launcher bridge-launcher\/Genie\.exe --from packages --host-script bridge-host\/app\/dist\/main\/host\.js --signed/);
         // The installer and the launcher it carries, each Renaissance Analytics' and valid, before anything is uploaded.
-        // Both files listed (the installer, then the launcher), then each one's signature read.
         expect(windows).toMatch(/Genie-\*-setup\.exe[\s\S]*bridge-launcher\/Genie\.exe[\s\S]*Get-AuthenticodeSignature \$f\.FullName/);
         expect(windows).toMatch(/Status -ne 'Valid'[\s\S]*Renaissance Analytics/);
         expect(windows).toMatch(/node scripts\/verify-windows-update\.cjs release\/tracks\/bridge release\/signature-evidence\/beta59-release-assets\.json/);
-        expect(windows).toMatch(/"release\/tracks\/bridge\/Genie-\$tag-setup\.exe" "release\/tracks\/bridge\/Genie-\$tag-setup\.exe\.blockmap" release\/tracks\/bridge\/latest\.yml --clobber/);
+        expect(windows).toMatch(/"release\/tracks\/bridge\/Genie-\$bridge-setup\.exe" "release\/tracks\/bridge\/Genie-\$bridge-setup\.exe\.blockmap" release\/tracks\/bridge\/latest\.yml --clobber/);
         // The order: built, signatures verified, updater files checked, then uploaded.
         const at = (re: RegExp) => windows.search(re);
         expect(at(/build-track-packages\.mjs bridge/)).toBeLessThan(at(/Get-AuthenticodeSignature/));
         expect(at(/Get-AuthenticodeSignature/)).toBeLessThan(at(/verify-windows-update\.cjs/));
-        expect(at(/verify-windows-update\.cjs/)).toBeLessThan(at(/gh release upload/));
+        expect(at(/verify-windows-update\.cjs/)).toBeLessThan(at(/gh release upload "v\$bridge"/));
     });
 
-    it('the single app is not built again, and no bridge job sees the manifest signing key', () => {
-        for (const id of ['publish', 'publish-windows']) {
-            expect(job(id)).not.toMatch(/npx electron-builder --publish never/);
-            expect(job(id)).not.toMatch(/GENIE_MANIFEST_SIGNING_KEY/);
-        }
+    it('the single app is not built again, and the Linux bridge job never sees the manifest signing key', () => {
+        for (const id of ['bridge-linux', 'tracks-release']) expect(job(id)).not.toMatch(/npx electron-builder --publish never/);
+        expect(job('bridge-linux')).not.toMatch(/GENIE_MANIFEST_SIGNING_KEY/);
+        expect(job('bridge-verify')).not.toMatch(/GENIE_MANIFEST_SIGNING_KEY/);
     });
 });

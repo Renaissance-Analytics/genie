@@ -101,26 +101,33 @@ describe('Windows release signing', () => {
 
     it('gives only the Windows release job the release environment and OIDC, and verifies before uploading', () => {
         const jobs = yaml('.github/workflows/release.yml').jobs;
-        const win = jobs['publish-windows'];
+        // Tynn #1132: ONE job in the release environment (one approval per release), and it is the Windows one.
+        const win = jobs['tracks-release'];
         expect(win, 'separate Windows job so Linux cannot obtain a signing token').toBeDefined();
         expect(win.environment).toBe('release');
+        expect(win['runs-on']).toBe('windows-latest');
         expect(win.permissions).toEqual({ contents: 'write', 'id-token': 'write' });
-        expect(jobs.publish.permissions).toEqual({ contents: 'write' });
-        expect(jobs.publish.environment).toBeUndefined();
+        for (const id of ['tracks-linux', 'bridge-linux']) {
+            expect(jobs[id].environment, id).toBeUndefined();
+            expect(jobs[id].permissions?.['id-token'], id).toBeUndefined();
+        }
+        expect(jobs['bridge-linux'].permissions).toEqual({ contents: 'write' });
         const steps = win.steps;
         const login = steps.findIndex((s: any) => s.uses === 'azure/login@v2');
         expect(login).toBeGreaterThan(-1);
-        for (const [input, variable] of [['client-id', 'AZURE_CLIENT_ID'], ['tenant-id', 'AZURE_TENANT_ID'], ['subscription-id', 'AZURE_SUBSCRIPTION_ID']]) {
-            expect(steps[login].with[input!]).toBe('${{ vars.' + variable + ' }}');
+        for (const s of steps.filter((s: any) => s.uses === 'azure/login@v2')) {
+            for (const [input, variable] of [['client-id', 'AZURE_CLIENT_ID'], ['tenant-id', 'AZURE_TENANT_ID'], ['subscription-id', 'AZURE_SUBSCRIPTION_ID']]) {
+                expect(s.with[input!]).toBe('${{ vars.' + variable + ' }}');
+            }
         }
         // The bridge (Tynn #1058 L9): built and signed from the round's signed packages, its signatures read before upload.
         const build = steps.findIndex((s: any) => /build-track-packages\.mjs bridge[^\n]*--signed/.test(s.run ?? ''));
         const verify = steps.findIndex((s: any) => /Get-AuthenticodeSignature/.test(s.run ?? ''));
-        const upload = steps.findIndex((s: any) => /gh release upload/.test(s.run ?? ''));
+        const upload = steps.findIndex((s: any) => /gh release upload "v\$bridge"/.test(s.run ?? ''));
         expect(build).toBeGreaterThan(login);
         expect(verify).toBeGreaterThan(build);
         expect(upload).toBeGreaterThan(verify);
-        expect(jobs.verify.needs).toEqual(['publish', 'publish-windows']);
+        expect(jobs['bridge-verify'].needs).toEqual(['tracks-guard', 'tracks-release', 'bridge-linux']);
         expect(read('.github/workflows/release.yml')).not.toMatch(/AZURE_(?:CLIENT_SECRET|PASSWORD)|CSC_LINK|CSC_KEY_PASSWORD/);
         expect(steps.some((s: any) => /patch-azure-signing.cjs/.test(s.run ?? ''))).toBe(false);
         expect(existsSync('scripts/patch-azure-signing.cjs')).toBe(false);
@@ -152,21 +159,21 @@ describe('Windows release signing', () => {
     });
 
     it('release also verifies the updater after signing and before uploading the three updater assets', () => {
-        const steps = yaml('.github/workflows/release.yml').jobs['publish-windows'].steps;
+        const steps = yaml('.github/workflows/release.yml').jobs['tracks-release'].steps;
         const verify = steps.findIndex((s: any) => /Get-AuthenticodeSignature/.test(s.run ?? ''));
         const updater = steps.findIndex((s: any) => /verify-windows-update.cjs/.test(s.run ?? ''));
-        const upload = steps.findIndex((s: any) => /gh release upload/.test(s.run ?? ''));
+        const upload = steps.findIndex((s: any) => /gh release upload "v\$bridge"/.test(s.run ?? ''));
         expect(updater).toBeGreaterThan(verify);
         expect(upload).toBeGreaterThan(updater);
-        for (const name of ['release/tracks/bridge/Genie-$tag-setup.exe', 'release/tracks/bridge/Genie-$tag-setup.exe.blockmap', 'release/tracks/bridge/latest.yml']) expect(steps[upload].run).toContain(name);
+        for (const name of ['release/tracks/bridge/Genie-$bridge-setup.exe', 'release/tracks/bridge/Genie-$bridge-setup.exe.blockmap', 'release/tracks/bridge/latest.yml']) expect(steps[upload].run).toContain(name);
     });
 
     // The step's script is POSIX shell logic (view, then refuse or upload): proven on Linux's native bash in linux/unit, the
     // same file and the same verdicts. Not on the Windows unit row, where only Git Bash (MSYS2) can run it and its runtime
     // has crashed under this spawn with 0x80000004 and no output, a crash no retry would make honest (see above).
     it.skipIf(process.platform === 'win32')('the actual Windows upload script refuses a public or unreadable release at upload time', () => {
-        const steps = yaml('.github/workflows/release.yml').jobs['publish-windows'].steps;
-        const script = steps.find((step: any) => /gh release upload/.test(step.run ?? '')).run;
+        const steps = yaml('.github/workflows/release.yml').jobs['tracks-release'].steps;
+        const script = steps.find((step: any) => /gh release upload "v\$bridge"/.test(step.run ?? '')).run;
         // Replace only gh with a local shell function: exercise the actual workflow script,
         // with no token/network/upload. A release may change while the signing job runs.
         const stub = `gh() { if [ "$2" = view ]; then
@@ -175,7 +182,7 @@ describe('Windows release signing', () => {
         elif [ "$2" = upload ]; then echo UPLOAD_CALLED; else return 1; fi; };\n`;
         for (const state of ['true', 'false', 'error']) {
             const run = spawnSync('bash', ['-e', '-c', stub + script], { encoding: 'utf8', env: { ...process.env,
-                RELEASE_STATE: state, GITHUB_REF_NAME: 'v0.0.0', GITHUB_REPOSITORY: 'fixture/genie' } });
+                RELEASE_STATE: state, bridge: '0.0.0', GITHUB_REPOSITORY: 'fixture/genie' } });
             expectUploadRun(state, run);
         }
     });

@@ -6,7 +6,7 @@ import { releaseTypeForTag, type UpdateChannel } from './update-channel.js';
  * WHAT A RELEASE MUST BE BEFORE THE OWNER IS ASKED TO PUBLISH IT (the owner, 2026-10-22, on beta.38's update window:
  * "why the fuck was beta 38 published with no release notes and how was this able to get past our CI?").
  *
- * `.github/workflows/release.yml` builds every platform into ONE DRAFT; its last job, `verify`, writes the notes and
+ * `.github/workflows/release.yml` builds every platform into ONE DRAFT; its job `bridge-verify` writes the notes and
  * then reads the draft back (`gh release view --json tagName,isDraft,isPrerelease,body,assets`) and refuses it unless
  * every check below holds. `scripts/verify-release-draft.ts` is the step; `test/release-draft.test.ts` holds both.
  *
