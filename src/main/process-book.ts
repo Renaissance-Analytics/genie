@@ -411,6 +411,11 @@ export class ProcessBook {
         return this.#data.processes.filter((p) => !this.#deps.asleep(p.workspaceId));
     }
 
+    /** Move workspace (Tynn #1133). Stub: the tests come first. */
+    async rebaseWorkspace(_workspaceId: string, _from: string, _to: string, _caseInsensitive = process.platform === 'win32'): Promise<number> {
+        return 0;
+    }
+
     /** Refresh connected views after row visibility or a restore explanation changes, without touching kept specs. */
     visibilityChanged(): void { for (const listener of this.#listeners) listener(); }
 
