@@ -52,10 +52,12 @@ function ops(script: { preview?: MovePreview; start?: { ok: true } | { ok: false
     const calls: string[] = [];
     const queue = [...(script.statuses ?? [])];
     let last: MoveStatus | null = null;
+    // No move runs before Move is pressed: the host answers no status until then.
+    let started = false;
     const o: MoveWorkspaceOps = {
         preview: async (d) => { calls.push(`preview ${d}`); return script.preview ?? PREVIEW; },
-        start: async (d) => { calls.push(`start ${d}`); return script.start ?? { ok: true }; },
-        status: async () => { if (queue.length > 0) last = queue.shift()!; return last; },
+        start: async (d) => { calls.push(`start ${d}`); const r = script.start ?? { ok: true as const }; started = r.ok; return r; },
+        status: async () => { if (!started) return null; if (queue.length > 0) last = queue.shift()!; return last; },
     };
     return { o, calls };
 }

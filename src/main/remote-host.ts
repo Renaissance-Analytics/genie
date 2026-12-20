@@ -167,6 +167,9 @@ const OWNER_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspaces.conf
     // Where a workspace's folder is (host split P7): it points the workspace at any folder of the host's disk, so it is the
     // owner's alone, as adding a folder is. Never a share link's, the shared workspace's own included.
     'workspaces.relocate',
+    // Moving a workspace (Tynn #1133) copies its folder across the host's disk and trashes the original: the owner's alone,
+    // its preview (the host's free space) and its progress too.
+    'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus',
     // An agent's app wake cap (Tynn #1053): how often an app may spend the owner's turns; only the owner's own devices set it.
     'agents.setAppWakeCap'];
 /** One of the sign-ins (Tynn #896), checked in one place: #signInRefusal. */

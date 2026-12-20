@@ -62,6 +62,7 @@ import { WorkspaceDashboard } from './WorkspaceDashboard.js';
 import { AgentRosterView, type AgentRosterViewProps } from './ImportedAgents.js';
 import { WorkspaceColorPicker } from './WorkspaceColorPicker.js';
 import { AppInboxCard, type AppInboxCardProps } from './AppInboxCard.js';
+import { MoveWorkspaceCard, type MoveWorkspaceOps } from './MoveWorkspaceCard.js';
 import { useWorkspaceColor } from '../workspace-colors.js';
 
 /**
@@ -94,6 +95,8 @@ export interface WorkspaceOpsProps {
     readonly lastOutcome: string | null;
     readonly onHibernate: () => void;
     readonly onWake: () => void;
+    /** Move the whole workspace to a new folder or disk (Tynn #1133); absent = this Genie's host cannot. */
+    readonly move?: MoveWorkspaceOps | undefined;
     readonly onPreviewRemove: () => void;
     readonly onConfirmRemove: () => void;
     readonly onCancelRemove: () => void;
@@ -881,6 +884,7 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                 </section>
             ) : null}
             {onScreen === 'settings' && ops ? <HibernateCard asleep={ops.asleep} onHibernate={ops.onHibernate} onWake={ops.onWake} /> : null}
+            {onScreen === 'settings' && ops?.move ? <MoveWorkspaceCard workspaceName={workspace.name ?? workspace.id} path={workspace.path} ops={ops.move} /> : null}
             {onScreen === 'settings' && onUntrust && !trustStep ? <UntrustCard workspaceId={workspace.id} onUntrust={onUntrust} /> : null}
             {onScreen === 'settings' && ops?.agentFiles ? (
                 <section data-ws-agent-files="" data-ws-card="agent-files" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">

@@ -5,7 +5,7 @@ import { localTransport } from './local-transport.js';
 import { connectRemote, type RemoteClient } from './remote-bridge.js';
 import type { LocalFilesBridge } from './local-files-client.js';
 
-export type WorkspaceProtocolKey = 'listRepos' | 'addRepo' | 'removeRepo' | 'removeRepoLock' | 'locateRepo' | 'relocate' | 'commitsSince'
+export type WorkspaceProtocolKey = 'listRepos' | 'addRepo' | 'removeRepo' | 'removeRepoLock' | 'locateRepo' | 'relocate' | 'movePreview' | 'move' | 'moveStatus' | 'commitsSince'
     | 'settings' | 'setSetting' | 'resetSetting' | 'setGoverns' | 'setDefaultAgent' | 'setColor' | 'savePreview' | 'save' | 'cloneOffers' | 'applyOffer' | 'setMcpServer' | 'onSettingsChanged'
     | 'previewAdd' | 'confirmAdd' | 'create' | 'previewAddFromGit' | 'confirmAddFromGit' | 'readSource'
     | 'stageFromGit' | 'registerExisting' | 'buildEnvelope' | 'discardStaged' | 'githubRepos' | 'tynnProjects'
@@ -403,6 +403,9 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             removeRepoLock: (id, slug) => request((ws) => ws.removeRepoLock(id, slug)),
             locateRepo: (id, slug, path) => request((ws) => ws.locateRepo(id, slug, path)),
             relocate: (id, path) => request((ws) => ws.relocate!(id, path)),
+            movePreview: (id, destination) => request((ws) => ws.movePreview!(id, destination)),
+            move: (id, destination) => request((ws) => ws.move!(id, destination)),
+            moveStatus: (id) => request((ws) => ws.moveStatus!(id)),
             commitsSince: (id, since) => request((ws) => ws.commitsSince(id, since)),
             settings: (id) => request((ws) => ws.settings(id)),
             setSetting: (id, key, value) => request((ws) => ws.setSetting(id, key, value)),

@@ -429,6 +429,12 @@ export interface GenieBridge {
         locateRepo(workspaceId: string, slug: string, path: string): Promise<{ ok: true; path: string } | { ok: false; reason: string }>;
         /** "Locate folder" on a workspace whose folder is not there (host split P7): the host's registry is told where it is. Optional: an older host has none. */
         relocate?(workspaceId: string, path: string): Promise<{ ok: true; path: string } | { ok: false; reason: string }>;
+        /** Move workspace (Tynn #1133), on the host: what the dialog shows before Move. Optional: an older host has none. */
+        movePreview?(workspaceId: string, destination: string): Promise<import('../core/workspace-move.js').MovePreview>;
+        /** Start the move on the host; it answers once it has started. */
+        move?(workspaceId: string, destination: string): Promise<{ ok: true } | { ok: false; reason: string }>;
+        /** The workspace's last move, running or ended; `status: null` when none since the host started. */
+        moveStatus?(workspaceId: string): Promise<{ ok: true; status: import('../core/workspace-move.js').MoveStatus | null } | { ok: false; reason: string }>;
         /** The commits in the workspace's repos since a moment, newest first — git's own account (an observed agent's index). */
         commitsSince(workspaceId: string, sinceMs: number): Promise<{ ok: true; commits: readonly RepoCommit[] } | { ok: false; reason: string; gitDidNotAnswer?: boolean }>;
         /** "Remove stale lock" on a red repo chip: unlinks `index.lock` only when it is stale; refuses with the reason otherwise. */
