@@ -98,6 +98,13 @@ export interface MovePlanInput {
     readonly caseInsensitive?: boolean;
     /** The destination is on the same disk (Tynn #1140): a rename, which needs no room for a copy. */
     readonly sameVolume?: boolean;
+    /**
+     * The REAL paths (Tynn #1143): the source, and the destination's deepest existing folder, with every link (a symlink, a
+     * junction) followed and the part that does not exist yet appended. A destination that only LOOKS outside the workspace
+     * but leads into it would make the copy recurse into itself. Absent (or `null`): only the text is compared.
+     */
+    readonly realSource?: string | null;
+    readonly realDestination?: string | null;
 }
 
 export type MovePlan = { readonly ok: true; readonly target: string; readonly needBytes: number } | { readonly ok: false; readonly target: string | null; readonly reason: string };
@@ -149,7 +156,19 @@ export function planMove(input: MovePlanInput): MovePlan {
     const target = moveTarget(input.source, destination);
     if (isSameOrInside(target, input.source, ci) && isSameOrInside(input.source, target, ci)) return { ok: false, target, reason: `This workspace is already in ${trimEnd(destination)}. Pick another folder or disk.` };
     if (isSameOrInside(destination, input.source, ci)) return { ok: false, target, reason: `${trimEnd(destination)} is inside the workspace itself. Pick a folder outside it.` };
+    const realSource = input.realSource ?? null;
+    const realDestination = input.realDestination ?? null;
+    if (realSource !== null && realDestination !== null) {
+        const realTarget = moveTarget(input.source, realDestination);
+        if (isSameOrInside(realTarget, realSource, ci) && isSameOrInside(realSource, realTarget, ci)) {
+            return { ok: false, target, reason: `This workspace is already in ${trimEnd(destination)}: through a link, it is ${trimEnd(realDestination)}. Pick another folder or disk.` };
+        }
+        if (isSameOrInside(realDestination, realSource, ci)) {
+            return { ok: false, target, reason: `${trimEnd(destination)} leads through a link to ${trimEnd(realDestination)}, which is inside the workspace itself. Pick a folder outside it.` };
+        }
+    }
     for (const other of input.otherWorkspaces) {
+        if (isSameOrInside(other.path, input.source, ci)) return { ok: false, target, reason: `The workspace ${other.id} (${other.path}) is inside this workspace, and Genie would lose track of it. Move or remove ${other.id} first.` };
         if (isSameOrInside(target, other.path, ci)) return { ok: false, target, reason: `${target} is inside the workspace ${other.id} (${other.path}). Pick another folder.` };
         if (isSameOrInside(other.path, target, ci)) return { ok: false, target, reason: `${target} holds the workspace ${other.id} (${other.path}). Pick another folder.` };
     }

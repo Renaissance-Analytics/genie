@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, readdir, realpath, rename, rmdir, stat, statfs, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { CANCELLABLE_PHASES, cancelledWords, isSameOrInside, moveTarget, planMove, type HeldTerminal, type MoveMethod, type MovePreview, type MoveStatus } from '../core/workspace-move.js';
+import { bytesWords, CANCELLABLE_PHASES, cancelledWords, isSameOrInside, moveNeedBytes, moveTarget, planMove, type HeldTerminal, type MoveMethod, type MovePreview, type MoveStatus } from '../core/workspace-move.js';
 import { sizeOf } from './dir-size.js';
 import { TRASH_PAYLOAD, TRASH_RECORD, trashFolder } from './trash-entry.js';
 import { copyTree, removeTreeNoFollow, scanTree, verifyTree, type CopyTreeOptions, type TreeManifest } from './workspace-move-copy.js';
@@ -44,6 +44,14 @@ import { undoAll, type Undo } from './workspace-move-fixups.js';
  *  - TERMINALS: what the hibernation closes is held (RuntimeHeld.terminals), and `resume` reopens it, told both paths.
  *  - CANCEL: while it drains, copies or checks (core CANCELLABLE_PHASES). A cancel stops the copy (its AbortSignal) and rolls
  *    back exactly as a failure does, ending `cancelled`. A rename, once begun, and anything from fixing paths on, refuses it.
+ *
+ * THE SAFETY GAPS (Tynn #1143, issue #830):
+ *  - LINKS: the plan compares the REAL paths too (disk.real: the destination's deepest existing folder and the source, links
+ *    followed), so a destination that is, or passes through, a link into the workspace is refused before anything stops.
+ *  - SPACE: a same-disk move skips the plan's free-space check (a rename needs none). Whenever such a move copies after all (the
+ *    disk refused the rename, or has no rename), the space is checked again first, and a copy that would not fit fails in words
+ *    with nothing written.
+ *  - CANCEL DURING THE DRAIN ends the wait for safe points at once (its AbortSignal), not after the drain's 120 s bound.
  */
 
 export interface MoveAgent { readonly id: string; readonly name: string; readonly running: boolean; readonly inTurn: boolean }
@@ -56,6 +64,8 @@ export interface WorkspaceMoveDisk {
     free(path: string): Promise<number | null>;
     exists(path: string): Promise<boolean>;
     isEmptyDir(path: string): Promise<boolean>;
+    /** The path with every link followed (realThroughLinks); `null` when it cannot be read. Absent: only the text is compared (Tynn #1143). */
+    real?(path: string): Promise<string | null>;
     /** The destination is on the source's own disk, so the move may be a rename (Tynn #1140). Absent: always a copy. */
     sameVolume?(source: string, destination: string): Promise<boolean>;
     /** Rename the workspace's folder to the target on the same disk; rejects (with its `code`) when the disk refuses. */
@@ -77,8 +87,11 @@ export interface WorkspaceMovePorts {
     };
     readonly agents: {
         list(workspaceId: string): readonly MoveAgent[];
-        /** The host update's drain, for these agents: resolves at their safe points (or the bound), with who was still mid-turn. */
-        waitForSafe(ids: readonly string[]): Promise<{ readonly interrupted: readonly string[] }>;
+        /**
+         * The host update's drain, for these agents: resolves at their safe points (or the bound), with who was still mid-turn.
+         * `signal` aborts on a Cancel (Tynn #1143): the drain ends at once, still naming who was mid-turn.
+         */
+        waitForSafe(ids: readonly string[], signal?: AbortSignal): Promise<{ readonly interrupted: readonly string[] }>;
         stop(id: string): Promise<Step>;
         /** Start on its own conversation, in the folder the registry names now; `resume`: it was cut mid-turn and is told to carry on. */
         start(id: string, resume: boolean): Promise<Step>;
@@ -151,11 +164,16 @@ export class WorkspaceMoves {
         ]);
         const targetEmpty = targetExists ? await p.disk.isEmptyDir(target).catch(() => false) : true;
         const sameDisk = absolute && destinationExists && p.disk.sameVolume ? await p.disk.sameVolume(ws.path, dest).catch(() => false) : null;
+        const real = p.disk.real;
+        const [realSource, realDestination] = absolute && real
+            ? await Promise.all([real(ws.path).catch(() => null), real(dest).catch(() => null)])
+            : [null, null];
         const plan = planMove({
             workspaceId, source: ws.path, destination: dest, asleep: ws.asleep,
             otherWorkspaces: p.registry.list().filter((w) => w.id !== workspaceId),
             destinationExists, targetExists, targetEmpty,
             sizeBytes: size?.bytes ?? null, freeBytes: free, caseInsensitive: p.caseInsensitive === true, sameVolume: sameDisk === true,
+            realSource, realDestination,
         });
         const problem = plan.ok ? null : plan.reason;
         return { ok: true, source: ws.path, target: plan.target ?? target, sizeBytes: size?.bytes ?? null, files: size?.files ?? null, truncated: size?.truncated === true, freeBytes: free, problem, sameDisk };
@@ -173,7 +191,7 @@ export class WorkspaceMoves {
         }
         const control: MoveControl = { abort: new AbortController(), cancellable: true, cancelled: false, refresh: () => {} };
         this.#control.set(workspaceId, control);
-        const run = this.#move(workspaceId, preview.source, preview.target, preview.sizeBytes, preview.files, preview.sameDisk === true, control)
+        const run = this.#move(workspaceId, preview.source, preview.target, preview.sizeBytes, preview.files, preview.sameDisk === true, destination.trim(), control)
             .finally(() => { this.#busy.delete(workspaceId); this.#running.delete(workspaceId); this.#control.delete(workspaceId); });
         this.#running.set(workspaceId, run);
         return { ok: true };
@@ -212,7 +230,7 @@ export class WorkspaceMoves {
         return (await this.settled(workspaceId))!;
     }
 
-    async #move(workspaceId: string, source: string, target: string, sizeBytes: number | null, files: number | null, sameDisk: boolean, control: MoveControl): Promise<MoveStatus> {
+    async #move(workspaceId: string, source: string, target: string, sizeBytes: number | null, files: number | null, sameDisk: boolean, destination: string, control: MoveControl): Promise<MoveStatus> {
         const p = this.#ports;
         const now = p.now ?? Date.now;
         const log = (line: string) => { try { p.log?.(`workspace move ${workspaceId}: ${line}`); } catch { /* a log never stops a move */ } };
@@ -235,7 +253,7 @@ export class WorkspaceMoves {
         const running = p.agents.list(workspaceId).filter((a) => a.running);
         let interrupted: ReadonlySet<string> = new Set();
         if (running.length > 0) {
-            try { interrupted = new Set((await p.agents.waitForSafe(running.map((a) => a.id))).interrupted); } catch { /* the stop still comes */ }
+            try { interrupted = new Set((await p.agents.waitForSafe(running.map((a) => a.id), control.abort.signal)).interrupted); } catch { /* the stop still comes */ }
         }
         const stopped: MoveAgent[] = [];
         let refusal: string | null = null;
@@ -312,8 +330,20 @@ export class WorkspaceMoves {
 
         // 2. The files: a rename on the same disk, else a copy and its verify. A target that filled since the preview is never written into, nor removed.
         const targetHasFiles = async () => (await p.disk.exists(target).catch(() => false)) && !(await p.disk.isEmptyDir(target).catch(() => false));
+        /**
+         * A same-disk move that copies after all (Tynn #1143): the plan did not check the space (a rename needs none), so it is
+         * checked here, before anything is written. `null`: there is room, or the disk would not say (as the plan reads it).
+         */
+        const noRoomForCopy = async (why: string): Promise<string | null> => {
+            if (!sameDisk) return null;
+            const free = await p.disk.free(destination).catch(() => null);
+            const need = moveNeedBytes(sizeBytes ?? 0);
+            if (sizeBytes === null || free === null || free >= need) return null;
+            return `${why}, and a copy needs ${bytesWords(need)} where ${destination} has ${bytesWords(free)} free, so nothing was copied`;
+        };
         if (await targetHasFiles()) return rollback(`${target} has files in it now`, [], 'none');
         if (control.cancelled) return rollback('Cancelled', [], 'none', true);
+        let spaceChecked = false;
         set({ phase: 'copying' });
         if (method === 'rename') {
             // Atomic: once it begins there is nothing to cancel.
@@ -324,6 +354,9 @@ export class WorkspaceMoves {
                 log(`renamed ${source} to ${target}`);
             } catch (error) {
                 log(`the rename was refused (${codeOf(error) || reasonOf(error)}); copying instead`);
+                const noRoom = await noRoomForCopy(`The same-disk rename was refused (${reasonOf(error)})`);
+                if (noRoom !== null) return rollback(noRoom, [], 'none');
+                spaceChecked = true;
                 notes.push(`The same-disk rename was refused (${reasonOf(error)}), so the workspace was copied instead.`);
                 method = 'copy';
                 control.cancellable = true;
@@ -339,6 +372,10 @@ export class WorkspaceMoves {
             }
             set({ total: { files: manifest.files, bytes: manifest.bytes }, copied: { files: manifest.files, bytes: manifest.bytes } });
         } else {
+            if (!spaceChecked) {
+                const noRoom = await noRoomForCopy('This disk cannot rename the folder');
+                if (noRoom !== null) return rollback(noRoom, [], 'none');
+            }
             try {
                 manifest = await p.disk.copy(source, target, (progress) => { set({ copied: { files: progress.files, bytes: progress.bytes } }); }, control.abort.signal);
             } catch (error) {
@@ -473,6 +510,29 @@ export async function volumeCheck(source: string, destination: string, ports: { 
     }
 }
 
+/**
+ * A PATH WITH EVERY LINK FOLLOWED (Tynn #1143), for the plan's inside-the-workspace check: the deepest folder of it that
+ * exists, real (a symlink, a junction or a substed drive followed to what it names), with the part that does not exist yet
+ * appended. `null` when no folder of it can be read (the plan then compares only the text).
+ */
+export async function realThroughLinks(path: string, realpathOf: (p: string) => Promise<string> = (p) => realpath(p)): Promise<string | null> {
+    let at = path;
+    const rest: string[] = [];
+    for (let depth = 0; depth < 256; depth += 1) {
+        try {
+            const real = (await realpathOf(at)).replace(/^\\\\\?\\/, '');
+            return rest.length === 0 ? real : join(real, ...rest.reverse());
+        } catch (error) {
+            if (code(error) !== 'ENOENT' && code(error) !== 'ENOTDIR') return null;
+            const { parent, name } = splitLast(at);
+            if (name === '' || parent === '.' || parent === at) return null;
+            rest.push(name);
+            at = parent;
+        }
+    }
+    return null;
+}
+
 const realVolumePorts = (ci: boolean) => ({ caseInsensitive: ci, realpath: (p: string) => realpath(p), dev: async (p: string) => (await stat(p)).dev });
 
 /**
@@ -498,6 +558,7 @@ export function nodeMoveDisk(options: Pick<CopyTreeOptions, 'beforeFile' | 'case
     const ci = options.caseInsensitive ?? process.platform === 'win32';
     return {
         sameVolume: async (source, destination) => (await volumeCheck(source, destination, realVolumePorts(ci))).same,
+        real: (path) => realThroughLinks(path),
         rename: (source, target) => renameFolder(source, target),
         scan: (target) => scanTree(target),
         size: async (path) => { try { const s = await sizeOf(path); return { bytes: s.bytes, files: s.files, truncated: s.truncated }; } catch { return null; } },
