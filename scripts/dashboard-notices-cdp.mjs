@@ -278,8 +278,12 @@ const activityLayout = [() => {
     if (!area || !t) return null;
     const width = (col) => Math.round(t.querySelector(`[role="columnheader"][data-activity-col="${col}"]`)?.getBoundingClientRect().width ?? 0);
     const words = [area.innerText, ...[...area.querySelectorAll('[title],[aria-label]')].map((e) => `${e.getAttribute('title') ?? ''} ${e.getAttribute('aria-label') ?? ''}`)].join('\n');
-    const genieRows = [...t.querySelectorAll('[data-activity-row]')].filter((r) => (r.querySelector('[data-activity-workspace-name]')?.textContent ?? '').trim() === 'Genie').length;
-    return { board: Math.round(t.getBoundingClientRect().width), columns: [...t.querySelectorAll('[role="columnheader"]')].map((h) => h.getAttribute('data-activity-col')), folded: t.getAttribute('data-activity-folded') ?? '', what: width('what'), context: width('context'), agent: width('agent'), genieRows, internal: words.includes('__gen') };
+    // Genie's own Deck items (row ids `deck:genie:…`): each must say "Genie" (its Agent cell; wide, its Workspace cell too).
+    const deck = [...t.querySelectorAll('[data-activity-row]')].filter((r) => (r.getAttribute('data-cue-id') ?? '').startsWith('deck:genie:'));
+    const says = (r, sel) => (r.querySelector(sel)?.textContent ?? '').trim() === 'Genie';
+    const deckRows = deck.length;
+    const genieRows = deck.filter((r) => says(r, '[data-activity-col="agent"]') && (!r.querySelector('[data-activity-col="workspace"]') || says(r, '[data-activity-workspace-name]'))).length;
+    return { board: Math.round(t.getBoundingClientRect().width), columns: [...t.querySelectorAll('[role="columnheader"]')].map((h) => h.getAttribute('data-activity-col')), folded: t.getAttribute('data-activity-folded') ?? '', what: width('what'), context: width('context'), agent: width('agent'), deckRows, genieRows, internal: words.includes('__gen') };
 }];
 // Pictures of the Activity rows themselves, at 1280x800 with Genie's chat open (the board at its narrowest) and at 1920x1000
 // (wide): the ACTION toasts (proven above, and still there) would cover them, so the toast column is hidden for these
@@ -292,7 +296,7 @@ async function shotRows(name, wideName, n) {
         const m = await ev(activityLayout);
         proof.seen[`${file}`] = m;
         check(`${n}${label === 'narrow' ? 'a' : 'b'}. Activity at ${width} px (${label}): Genie's Deck rows say "Genie", no "__gen" readable anywhere, the event text ≥140 px${label === 'wide' ? ', every column with Context ≥100 px' : ', whatever folded is under it'}`,
-            m !== null && m.genieRows >= 1 && !m.internal && m.what >= 140 && (label === 'wide' ? m.columns.length === 7 && m.context >= 100 : !m.columns.includes('context') || m.context >= 100), m);
+            m !== null && m.deckRows >= 1 && m.genieRows === m.deckRows && !m.internal && m.what >= 140 && (label === 'wide' ? m.columns.length === 7 && m.context >= 100 : !m.columns.includes('context') || m.context >= 100), m);
         await shot(file);
     }
     await ev(`(() => { const c = document.querySelector('[data-toast-column]'); if (c) c.style.visibility = ''; return true; })()`);
