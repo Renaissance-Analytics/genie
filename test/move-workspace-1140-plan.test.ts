@@ -113,6 +113,17 @@ describe('terminals reopen where they were, in the new folder', () => {
         expect(plan.reopen).toEqual([{ from: 'w1', cwd: 'D:\\Projects\\orbit\\src', personal: true, limited: true }]);
     });
 
+    it('Windows: a Git Bash shell reports its folder the MSYS way (/c/...); it is read as the drive path it names', () => {
+        // fancy-term-host's bash hook reports "$PWD", which Git for Windows writes as /c/Work/orbit/src.
+        const plan = reopenTerminalsPlan([
+            { id: 'g1', cwd: '/c/Work/orbit/src', spec: { cwd: 'C:\\Work\\orbit', personal: true, limited: true } },
+            { id: 'g2', cwd: '/d', spec: { cwd: 'C:\\Work\\orbit', personal: true, limited: true } },
+        ], 'C:\\Work\\orbit', 'D:\\Projects\\orbit', true);
+        expect(plan.reopen.map((r) => r.cwd)).toEqual(['D:\\Projects\\orbit\\src', 'D:\\']);
+        // Not on Linux, where /c is a folder like any other.
+        expect(reopenTerminalsPlan([{ id: 'l1', cwd: '/c/x', spec: null }], '/srv/orbit', '/mnt/orbit').reopen[0]!.cwd).toBe('/c/x');
+    });
+
     it('a designed tab that showed a terminal shows the reopened one in the same cell; nothing else in the tabs changes', () => {
         const raw = serializeTabs({ tabs: [
             { id: 'dev', name: 'Dev', layout: 'columns-2', cells: [{ kind: 'terminal', ref: 't1' }, { kind: 'files', ref: 't1' }] },
