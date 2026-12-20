@@ -54,7 +54,8 @@ describe('Genie\'s Deck rows say "Genie", never its internal workspace id', () =
             const genie = root.querySelector('[data-activity-row="g1"]');
             expect(genie).not.toBeNull();
             expect(readable(root.querySelector('[data-activity]')!)).not.toContain('__gen');
-            expect(text(genie!.querySelector('[data-activity-workspace-name]'))).toBe('Genie');
+            // Wide, its Workspace cell says Genie; narrow, the second line leaves out what the Agent cell already says (below).
+            if (width === 1180) expect(text(genie!.querySelector('[data-activity-workspace-name]'))).toBe('Genie');
         });
     }
 });
@@ -77,6 +78,16 @@ describe('at ~552 px (a 1280 px window with the chat open) the table stays reada
         expect(text(second?.querySelector('[data-activity-workspace-name]'))).toBe('orbit-api');
         const genie = root.querySelector('[data-activity-row="g1"] [data-activity-secondary]');
         expect(genie?.querySelector('[data-activity-badge]')).not.toBeNull();
+    });
+
+    it('the second line does not repeat the agent: Genie\'s own row says "Genie" once, then what it asks', () => {
+        const genie = root.querySelector('[data-activity-row="g1"]');
+        expect(text(genie?.querySelector('[data-activity-col="agent"]'))).toBe('Genie');
+        const second = genie?.querySelector('[data-activity-secondary]');
+        expect(second?.querySelector('[data-activity-workspace-name]')).toBeNull();
+        expect(text(second)).toContain('Open storefront.gen in your browser');
+        // CONTROL: a row whose agent is not its workspace keeps the workspace on its second line.
+        expect(text(root.querySelector('[data-activity-row="r1"] [data-activity-secondary] [data-activity-workspace-name]'))).toBe('orbit-api');
     });
 
     it('the grid gives the event text a floor, so it is never cut to a few letters', () => {

@@ -117,4 +117,15 @@ describe('the columns that fit the board: lower-value ones fold under the event 
         // CONTROL: every column in order, each track its own.
         expect(activityGridTemplate(ALL).split(' ')).toHaveLength(7);
     });
+
+    it('THE #1141 1280 PICTURE: once Context folds under the event, the event column takes Context\'s share too (its second line carries it)', () => {
+        const fr = (template: string, i: number) => Number(/,(\d+(?:\.\d+)?)fr\)$/.exec(template.split(' ')[i] ?? '')?.[1] ?? 0);
+        const wide = activityGridTemplate(ALL);
+        const folded = activityGridTemplate(['dot', 'when', 'agent', 'what', 'actions']);
+        // Wide: agent 3, what 4, context 6 (mockup A's proportions, as they were).
+        expect([fr(wide, 2), fr(wide, 4), fr(wide, 5)]).toEqual([3, 4, 6]);
+        // Folded: the event column is what + context, so at ~552 px its second line is not cut to a word.
+        expect(fr(folded, 3)).toBe(10);
+        expect(fr(folded, 2)).toBe(3);
+    });
 });
