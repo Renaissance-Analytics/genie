@@ -1,7 +1,7 @@
 import { Button, Icon, Popover } from '@particle-academy/react-fancy';
 import { useEffect, useState } from 'react';
 import { severityWords } from '../../core/security-notices.js';
-import { CUE_LOOK, cueAge, cueVerb, groupCues, unseenCues, workspaceLog, type CueTone, type SoundCue } from '../../core/sound-cues.js';
+import { CUE_LOOK, cueAge, cueVerb, groupCues, workspaceLog, type CueTone, type SoundCue } from '../../core/sound-cues.js';
 import { useSoundCues, type CueHandled } from '../sound-cues-context.js';
 
 /**
@@ -66,31 +66,31 @@ function useMinute(): number {
 const LOG_MAX = 60;
 
 /**
- * THE ACTIVITY: what sounded, as chips that each SAY what they are (Tynn issue #771; the owner, 2026-11-30, of fourteen
- * chips each only the same icon and an age, and "+46": "this is not helpful at all"). A chip is one kind of event on one
- * subject — an agent, else a workspace, else what raised it — with how many times, newest first: its subject and the
- * event in a few words, the icon and the age beside them. Opening it goes to what it is about and sees the whole chip; its
- * × sees it in place (the Deck's rule: dealt with where it is shown). The Dashboard's shows what is UNSEEN, everywhere,
- * and is not drawn when nothing is (the signal strip's rule: silent unless something is true), with one "Clear all". A
- * workspace dashboard's shows what happened there and to the whole machine, seen ones too, dimmed — arriving at the
- * workspace is what sees them.
+ * A WORKSPACE DASHBOARD'S ACTIVITY: what sounded there and to the whole machine, as chips that each SAY what they are (Tynn
+ * issue #771; the owner, 2026-11-30, of fourteen chips each only the same icon and an age, and "+46": "this is not helpful
+ * at all"). A chip is one kind of event on one subject — an agent, else a workspace, else what raised it — with how many
+ * times, newest first: its subject and the event in a few words, the icon and the age beside them. Opening it goes to what
+ * it is about; its × sees it in place (the Deck's rule: dealt with where it is shown). Seen ones stay, dimmed — arriving at
+ * the workspace is what sees them.
+ *
+ * The Dashboard has no strip any more (Tynn #1134; the owner, 2026-12-18: "I don't need this in the dashboard"): its
+ * Activity tab lists the same cues as rows (components/ActivityTab.tsx).
  */
-export function SoundActivity({ scope }: { scope: 'dashboard' | { workspaceId: string } }) {
-    const { cues, names, onOpen, onSee, onSeeAll, onOpenLink, handledOf } = useSoundCues();
+export function SoundActivity({ scope }: { scope: { workspaceId: string } }) {
+    const { cues, names, onOpen, onSee, onOpenLink, handledOf } = useSoundCues();
     const now = useMinute();
     // THE CHIP'S DETAIL (Tynn #1118): opened in place for a chip with nowhere to go or one about a security alert.
     const [detailId, setDetailId] = useState<string | null>(null);
-    const list = scope === 'dashboard' ? unseenCues(cues) : workspaceLog(cues, scope.workspaceId, LOG_MAX);
+    const list = workspaceLog(cues, scope.workspaceId, LOG_MAX);
     if (list.length === 0) return null;
     const groups = groupCues(list, names);
     const handledLines = (cue: SoundCue): CueHandled[] => (cue.about ?? []).map((a) => handledOf?.(a.deckId) ?? null).filter((l): l is CueHandled => l !== null);
     const unseen = list.filter((c) => !c.seen).length;
-    const label = scope === 'dashboard' ? `${unseen} unseen event${unseen === 1 ? '' : 's'}` : 'Recent events';
+    const label = 'Recent events';
     return (
-        <div data-sound-activity={scope === 'dashboard' ? 'dashboard' : scope.workspaceId} role="list" aria-label={label}
-            // The Dashboard's is a band under its header, edge to edge like its signal strip; a workspace dashboard's is a card
-            // in its column, like the lanes under it.
-            className={`flex shrink-0 flex-wrap items-center gap-1.5 ${scope === 'dashboard' ? 'border-b border-[var(--border-1)] px-7 py-1.5' : 'rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2'}`}>
+        // A card in the workspace dashboard's column, like the lanes under it.
+        <div data-sound-activity={scope.workspaceId} role="list" aria-label={label}
+            className="flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2">
             <span title={label} className="flex shrink-0 items-center gap-1 text-[var(--fg-3)]">
                 <Icon name="bell" size="xs" />
                 {unseen > 0 ? <span data-sound-unseen={unseen} className="font-mono text-[11px] tabular-nums">{unseen}</span> : null}
@@ -139,13 +139,6 @@ export function SoundActivity({ scope }: { scope: 'dashboard' | { workspaceId: s
                     </span>
                 );
             })}
-            {unseen > 0 && onSeeAll && scope === 'dashboard' ? (
-                <Button type="button" variant="ghost" size="xs" labelClassName="contents" data-cue-see-all="" title="Clear all" aria-label="Clear all"
-                    onClick={onSeeAll} className="ml-auto flex h-6 items-center gap-1 px-2 text-[11px] text-[var(--fg-3)] hover:text-[var(--fg-1)]">
-                    <Icon name="check-check" size="xs" />
-                    Clear all
-                </Button>
-            ) : null}
         </div>
     );
 }
@@ -156,8 +149,8 @@ function detailHeading(cue: SoundCue): string {
     return n === 0 ? cueWords(cue) : `${cueVerb(cue.kind)}${n > 1 ? ` · ${n} alerts` : ''}`;
 }
 
-/** A chip opens its detail in place when it has nowhere to go, or is about a security alert (Tynn #1118). */
-function inPlace(cue: SoundCue): boolean {
+/** A chip (or an Activity row) opens its detail in place when it has nowhere to go, or is about a security alert (Tynn #1118). */
+export function inPlace(cue: SoundCue): boolean {
     return (cue.about?.length ?? 0) > 0 || (cue.agentId === null && cue.workspaceId === null);
 }
 
@@ -167,11 +160,11 @@ function inPlace(cue: SoundCue): boolean {
  * handled it if an agent did. Closing it clears nothing: only the chip's × does.
  */
 /** The chip's handled line: green only when GitHub says the alert is closed; an agent's word alone stays a warning. */
-function HandledChip({ handled }: { handled: CueHandled }) {
+export function HandledChip({ handled }: { handled: CueHandled }) {
     return <span data-cue-handled-chip="" data-cue-closed={String(handled.closed)} className={`max-w-[14rem] truncate text-[11px] ${handled.closed ? 'text-[var(--success)]' : 'text-[var(--warning)]'}`}>{handled.line}</span>;
 }
 
-function CueDetail({ cue, handled, onOpenLink, onClose }: { cue: SoundCue; handled: ((deckId: string) => CueHandled | null) | undefined; onOpenLink: ((url: string) => void) | undefined; onClose: () => void }) {
+export function CueDetail({ cue, handled, onOpenLink, onClose }: { cue: SoundCue; handled: ((deckId: string) => CueHandled | null) | undefined; onOpenLink: ((url: string) => void) | undefined; onClose: () => void }) {
     return (
         <div data-cue-detail={cue.id} role="group" aria-label={cueWords(cue)} className="w-[26rem] max-w-[calc(100vw-2rem)] px-3 py-2 text-[12px]">
             <div className="flex items-center gap-1.5">

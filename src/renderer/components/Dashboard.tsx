@@ -3,7 +3,7 @@ import type { QuestionImageDraft } from '../../core/question-images.js';
 import { ageLabel, revealOf, type Reveal } from '../../core/reveal.js';
 import { ARC_WINDOW_SECONDS, arcsFor, type Point, type Rect } from '../../core/flight-arcs.js';
 import { FlightPaths } from './FlightPaths.js';
-import { ActivityLight, Button, Dropdown, Icon, Popover } from '@particle-academy/react-fancy';
+import { ActivityLight, Button, Dropdown, Icon, Popover, Tabs } from '@particle-academy/react-fancy';
 import { PlanHover } from './PlanHover.js';
 import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import { useNow } from '../use-now.js';
@@ -12,7 +12,8 @@ import { shortDateTime } from '../../core/clock-words.js';
 import type { MailSignal } from '../../core/mail-signals.js';
 import { MailSignalLayer } from './MailSignalLayer.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
-import { SoundActivity } from './SoundCues.js';
+import { ActivityTab } from './ActivityTab.js';
+import { useSoundCues } from '../sound-cues-context.js';
 import { AccountsChip } from './AccountsChip.js';
 import type { AccountsSnapshot } from '../../core/accounts-view.js';
 import type { AccountsAction, AccountsActResult } from '../../core/account-settings.js';
@@ -25,6 +26,7 @@ import { DAY_MS, deckBand, dismissableOlderThan, dismissableStale, signalStrip, 
 import type { ApprovalAnswering } from '../../core/approval-answering.js';
 import { groupWaiting, needsYouChipCount, needsYouRows, waitingBadges, withoutGone, type WaitingBadge, type WaitingKind } from '../../core/waiting.js';
 import { DeckRow, type RowProps } from './DeckRow.js';
+import { activityTabCounts, type ActivityFilter } from '../../core/activity.js';
 import { dashboardAction, isTypingTarget, stepFocus } from '../../core/keys.js';
 import {
     accountWords,
@@ -572,7 +574,15 @@ export interface DashboardProps {
     scopeWorkspaceId?: string | null | undefined;
     /** The board's width, controlled - for server-side tests (Tynn #769). Otherwise the table measures its own. */
     boardWidth?: number | undefined;
+    /** The tab it opens on (Tynn #1134): Agents unless said. */
+    initialTab?: DashboardTab | undefined;
+    /** The clock the Activity tab reads its ages and days against; now by default (tests pass a fixed one). */
+    activityNow?: number | undefined;
+    /** The Activity tab's filter it opens with: All, every workspace, unless said. */
+    activityFilter?: Partial<ActivityFilter> | undefined;
 }
+
+export type DashboardTab = 'agents' | 'activity';
 
 export interface DashboardWaiting {
     /** The Deck's items. */
@@ -701,8 +711,11 @@ function useFlightPaths(shown: readonly AgentRow[], colorOf: (row: AgentRow) => 
 
 
 const HEADER_BUTTON = 'rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]';
+/** A tab: 38 px, a 2 px underline when it is the one shown (mockup A). */
+const TAB_BUTTON = (on: boolean) => `-mb-px flex h-[38px] items-center gap-[7px] rounded-none border-b-2 px-3 text-[13px] shadow-none ${on ? 'border-[var(--accent)] font-medium text-[var(--fg-1)] dark:text-[var(--fg-1)]' : 'border-transparent font-normal text-[var(--fg-3)] dark:text-[var(--fg-3)]'}`;
+const TAB_PILL = 'rounded-full bg-[var(--bg-2)] px-1.5 font-mono text-[11px] leading-[17px] text-[var(--fg-2)]';
 
-export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth }: DashboardProps) {
+export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth, initialTab = 'agents', activityNow, activityFilter }: DashboardProps) {
     const workspaces = knownWorkspaces?.filter((workspace) => workspace.asleep !== true) ?? null;
     const hibernatedIds = new Set((knownWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
     const rows = reportedRows.filter((row) => !hibernatedIds.has(row.workspaceId));
@@ -712,6 +725,11 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const needsYou = useNeedsYouFilter();
     // What the host said is gone is not drawn (Tynn issue #770): the window's copy of it is the stale one.
     const items = withoutGone(waiting?.items ?? NO_ITEMS, waiting?.gone);
+    // AGENTS | ACTIVITY (Tynn #1134): the table, or what sounded as rows. The Activity tab says how many are new and how many
+    // need the person, read from the window's one record of what sounded and what still waits.
+    const [tab, setTab] = useState<DashboardTab>(initialTab);
+    const { cues } = useSoundCues();
+    const tabCounts = activityTabCounts(cues, waiting ? new Map(items.map((item) => [item.id, item])) : null);
     // "Needs you": only the agents with something waiting - the Sleeping / Stopped filters do not hide one that needs the person.
     const shown = waiting && needsYou.on ? dashboardRows(needsYouRows(all, items), { sleeping: true, stopped: true }) : dashboardRows(all, filter);
     const groups = groupWaiting(items, new Set(shown.map((row) => row.id)));
@@ -762,6 +780,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const visibleIds = shown.map((row) => row.id);
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
+            // J / K / Enter move through the AGENTS table; the Activity tab has none of it (Tynn #1134).
+            if (tab !== 'agents') return;
             if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('button,a,select,summary,[role="button"],[role="menuitem"],[role="radio"]'))) return;
             const action = dashboardAction({ key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, shiftKey: event.shiftKey, typing: isTypingTarget(event.target as never) });
             if (action === null) return;
@@ -774,7 +794,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [visibleIds, focused, onOpenAgent]);
+    }, [visibleIds, focused, onOpenAgent, tab]);
     const band = deckBand(items);
     const staleItems = dismissableStale(band);
     const olderItems = dismissableOlderThan(band, waiting?.now ?? Date.now(), DAY_MS);
@@ -852,6 +872,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                     ))}
                 </div>
                 <span className="flex-1" />
+                {/* The table's own controls are the Agents tab's (Tynn #1134): the Activity tab has its own filters. */}
+                {tab === 'agents' ? <>
                 {/* The questions nobody waits for any more: exactly the ones on screen, put aside in one go (the Deck's, kept). */}
                 {waiting?.onDismissStale && staleItems.length > 0 ? (
                     <Button size="xs" type="button" data-action="deck-dismiss-stale" data-deck-stale={staleItems.length} onClick={() => waiting.onDismissStale?.(staleItems.map((i) => i.id))} title="Every question whose agent no longer waits; each agent is told" className={HEADER_BUTTON}>
@@ -879,9 +901,29 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 <span data-key-hints="" className="flex items-center gap-1 text-[10px] text-[var(--fg-4)]" title="J / K move the cursor · ↵ opens the agent">
                     {['J', 'K', '↵'].map((key) => <kbd key={key} className="rounded border border-[var(--border-1)] px-1 font-mono">{key}</kbd>)}
                 </span>
+                </> : null}
                 {/* The account pills are in Genie's title bar, on every view (Tynn #949), not here. */}
                 <Button type="button" size="xs" icon="message-square" data-action="chat-genie" onClick={() => onChat?.()} title="Chat with genie">Chat <span className="ml-1.5 font-mono text-[11px] text-[var(--fg-4)]">⌘J</span></Button>
             </div>
+            {/*
+             * THE TABS (Tynn #1134, mockup A; the owner, 2026-12-18: "Add an Activity tab to the dashboard that shows these with
+             * better context and in rows, not a little box at the top of the main dashboard view"). What sounded is no longer a
+             * strip over the table: it is the Activity tab's rows, and the tab says how many are new and how many need him. What
+             * needs him keeps its toast and its attention count (Tynn #1068): Activity is the history, never the only place.
+             */}
+            <Tabs activeTab={tab} onTabChange={(next) => setTab(next === 'activity' ? 'activity' : 'agents')}>
+                <Tabs.List data-dashboard-tabs="" className="flex h-[38px] shrink-0 items-end gap-0.5 border-b border-[var(--border-1)] bg-transparent px-5 dark:bg-transparent">
+                    <Tabs.Tab value="agents" data-dashboard-tab="agents" data-selected={String(tab === 'agents')} className={TAB_BUTTON(tab === 'agents')}>
+                        <Icon name="users" size="sm" />Agents<span data-agents-count={all.length} className={TAB_PILL}>{all.length}</span>
+                    </Tabs.Tab>
+                    <Tabs.Tab value="activity" data-dashboard-tab="activity" data-selected={String(tab === 'activity')} className={TAB_BUTTON(tab === 'activity')}>
+                        <Icon name="activity" size="sm" />Activity
+                        {tabCounts.fresh > 0 ? <span data-activity-new={tabCounts.fresh} className={TAB_PILL}>{`${tabCounts.fresh} new`}</span> : null}
+                        {tabCounts.needs > 0 ? <span data-activity-needs={tabCounts.needs} className={`${TAB_PILL} bg-[color-mix(in_srgb,var(--warning)_18%,transparent)] text-[var(--warning)]`}>{`${tabCounts.needs} need you`}</span> : null}
+                    </Tabs.Tab>
+                </Tabs.List>
+            </Tabs>
+            {tab === 'activity' ? <ActivityTab rows={all} workspaces={workspaces} waiting={waiting} now={activityNow} initialFilter={activityFilter} /> : <>
             {/* "Dismiss all stale" or "Dismiss all older" refused: said under the header (Tynn #600). */}
             {waiting?.formRefusal && (waiting.formRefusal.itemId === 'deck:stale' || waiting.formRefusal.itemId === 'deck:older') ? (
                 <p data-deck-refusal={waiting.formRefusal.itemId} role="alert" className="px-7 pb-2 text-xs text-[var(--danger)]">{waiting.formRefusal.reason}</p>
@@ -896,11 +938,6 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                     ))}
                 </div>
             ) : null}
-            {/*
-             * WHAT SOUNDED, NOT SEEN YET (Tynn #1057): every event that played a sound, on any workspace or none, each a door to
-             * what it is about and cleared in place. Its own strip, apart from Genie's notices (toasts, Tynn #1068).
-             */}
-            <SoundActivity scope="dashboard" />
             {legend ? <div data-legend="" className="flex shrink-0 flex-wrap gap-5 border-b border-[var(--border-1)] px-7 py-2 text-xs text-[var(--fg-3)]">
                 <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full bg-[var(--fg-3)]" />Declared — reports plan, deliveries, comms, usage</span>
                 <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full border-[1.5px] border-[var(--fg-3)]" />Observed — terminal activity, commits and file writes only</span>
@@ -946,6 +983,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             </div>)}
             <MailSignalLayer signals={mailSignals ?? []} />
             {arcs.paths ? <FlightPaths arcs={arcs.paths.arcs} size={arcs.paths.size} pointer={arcs.paths.pointer} reducedMotion={arcs.paths.reducedMotion} /> : null}
+            </>}
         </div>
     );
 }

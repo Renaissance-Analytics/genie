@@ -19,9 +19,10 @@ describe('alertsBetween', () => {
         const prev = { deckItems: [item('q_old', 'agent-question')], agents: [] };
         const next = { deckItems: [item('q_old', 'agent-question'), item('q_1', 'agent-question'), item('appr_1', 'agent-question', { title: 'Run tests?' }), item('msg_1', 'unread-dm', { agentName: 'wren', title: 'wren: ping' })], agents: [] };
         expect(alertsBetween(prev, next)).toEqual([
-            { kind: 'question', workspace: 'tynn', agent: 'atlas', agentId: 'agent_a', detail: 'Ship now?' },
-            { kind: 'approval', workspace: 'tynn', agent: 'atlas', agentId: 'agent_a', detail: 'Run tests?' },
-            { kind: 'mail', workspace: 'tynn', agent: 'wren', agentId: 'agent_a', detail: 'wren: ping' },
+            // ...and the Deck item it is (Tynn #1134: its Activity row knows whether it still waits).
+            { kind: 'question', workspace: 'tynn', agent: 'atlas', agentId: 'agent_a', detail: 'Ship now?', deckId: 'q_1' },
+            { kind: 'approval', workspace: 'tynn', agent: 'atlas', agentId: 'agent_a', detail: 'Run tests?', deckId: 'appr_1' },
+            { kind: 'mail', workspace: 'tynn', agent: 'wren', agentId: 'agent_a', detail: 'wren: ping', deckId: 'msg_1' },
         ]);
     });
 

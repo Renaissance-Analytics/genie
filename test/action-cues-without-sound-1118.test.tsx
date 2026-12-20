@@ -6,7 +6,7 @@ import { alertSound, type AlertKind } from '../src/core/alerts.js';
 import { SecurityNoticeBook } from '../src/core/security-notices.js';
 import { addCue, cueOfAction, cueWanted, NO_CUES, type NewCue, type SoundCues } from '../src/core/sound-cues.js';
 import { playAlertSound } from '../src/renderer/alert-sound.js';
-import { SoundActivity } from '../src/renderer/components/SoundCues.js';
+import { ActivityTab } from '../src/renderer/components/ActivityTab.js';
 import { soundAndCue } from '../src/renderer/sound-and-cue.js';
 import { SoundCuesContext } from '../src/renderer/sound-cues-context.js';
 import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
@@ -49,7 +49,7 @@ describe('a kind that waits on the person is cued whatever its sound', () => {
 });
 
 describe('a REAL security alert with DEFAULT settings (sound None): its chip and its toast', () => {
-    it('the window’s one path (soundAndCue) keeps its chip, plays nothing, and the Dashboard draws the chip and the ACTION toast', () => {
+    it('the window’s one path (soundAndCue) keeps its chip, plays nothing, and the Dashboard’s Activity draws its row and the ACTION toast', () => {
         const settings = {};
         const added: NewCue[] = [];
         soundAndCue({ sound: alertSound('ghsecurity', settings), volume: 1, cue: cueOfAction({ agentId: null, kind: 'ghsecurity', alerts: [ABOUT] }, [], NOW, 'cue-sec'), settings, add: (c) => { added.push(c); } });
@@ -61,8 +61,8 @@ describe('a REAL security alert with DEFAULT settings (sound None): its chip and
         host = document.createElement('div');
         document.body.appendChild(host);
         root = createRoot(host);
-        act(() => root!.render(<SoundCuesContext.Provider value={{ cues, osAgentId: null }}><SoundActivity scope="dashboard" /></SoundCuesContext.Provider>));
-        expect(host.querySelector('[data-sound-activity="dashboard"] [data-cue-kind="ghsecurity"]')).not.toBeNull();
+        act(() => root!.render(<SoundCuesContext.Provider value={{ cues, osAgentId: null }}><ActivityTab /></SoundCuesContext.Provider>));
+        expect(host.querySelector('[data-activity] [data-activity-row][data-cue-kind="ghsecurity"]')).not.toBeNull();
 
         const book = new SecurityNoticeBook();
         book.add([{ key: 'acme/app:code-scanning:7', kind: 'code-scanning', number: 7, ref: ABOUT.ref, title: ABOUT.title, repo: ABOUT.repo, severity: 'high', url: ABOUT.url, at: NOW, handled: null, github: null }]);

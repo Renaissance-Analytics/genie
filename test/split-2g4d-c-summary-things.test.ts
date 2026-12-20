@@ -247,9 +247,10 @@ describe('ACTIVITY SOUNDS ARE A CLIENT SETTING (the owner): genie-host only says
         sites = [{ id: 'site_a', state: 'running', processIds: ['site_a'] }]; fire.sites();
         fire.started('engine_1');
         fire.run('flow_1', { outcome: 'ran' });
-        expect(said).toEqual([{ agentId: null, kind: 'exits' }, { agentId: null, kind: 'sitedown' }, { agentId: null, kind: 'siteup' }, { agentId: null, kind: 'serviceup' }, { agentId: null, kind: 'flowdone' }]);
+        // A flow's run says how it came out (Tynn #1134: the Activity row's context).
+        expect(said).toEqual([{ agentId: null, kind: 'exits' }, { agentId: null, kind: 'sitedown' }, { agentId: null, kind: 'siteup' }, { agentId: null, kind: 'serviceup' }, { agentId: null, kind: 'flowdone', context: 'Ran' }]);
         // The signal says what happened and nothing about a sound: no file, no volume, no mute.
-        for (const signal of said) expect(Object.keys(signal).sort()).toEqual(['agentId', 'kind']);
+        for (const signal of said) expect(Object.keys(signal).sort()).toEqual(signal.kind === 'flowdone' ? ['agentId', 'context', 'kind'] : ['agentId', 'kind']);
         // THE CLIENT DECIDES, from its own settings: the same five signals are silence in one window...
         expect(said.map((signal) => alertSound(signal.kind, SILENT))).toEqual([null, null, null, null, null]);
         // ...and, CONTROL, sounds in another (so the silence above is the setting's, not a kind nobody plays).

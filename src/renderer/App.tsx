@@ -64,7 +64,7 @@ import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
 import type { ToolStatus } from '../core/toolchain.js';
 import { setCustomSoundLoader } from './alert-sound.js';
 import { soundAndCue } from './sound-and-cue.js';
-import { addCue, cueOfAction, cueOfAlert, NO_CUES, seeAgent, seeAll, seeCues, seeRoute, type NewCue, type SoundCue, type SoundCues } from '../core/sound-cues.js';
+import { addCue, cueAgentOf, cueOfAction, cueOfAlert, NO_CUES, seeAgent, seeAll, seeCues, seeRoute, type CueAgent, type NewCue, type SoundCue, type SoundCues } from '../core/sound-cues.js';
 import { isAlertUrl } from '../core/security-notices.js';
 import { SoundCuesContext, type SoundCuesView } from './sound-cues-context.js';
 import { alertVolume } from '../core/sound-volume.js';
@@ -1316,8 +1316,9 @@ function DesktopApp({ bridge }: AppProps) {
     }), [resolvedBridge, showAlert]);
     useToolchainSecurityAlerts(features.toolchain?.tools ?? null, features.settings.values, showAlert, keepCue);
     // Who an action was (its cue's agent and workspace): the roster as it is now, Genie's own agent included.
-    const cueAgents = useRef<readonly { id: string; name: string; workspaceId: string }[]>([]);
-    cueAgents.current = snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents;
+    // ...and what its row says now (Tynn #1134): a reply's first line and a plan's step, kept as the Activity row's context.
+    const cueAgents = useRef<readonly CueAgent[]>([]);
+    cueAgents.current = (snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents).map(cueAgentOf);
     // EVERY KIND OF ACTION (Tynn #766 C): what an agent just did, pushed by main; the sound chosen for it, if any.
     // The send key, to every open composer, the moment the setting changes (Tynn issue #697).
     useEffect(() => { setSendKey(sendKeyFrom(features.settings.values)); }, [features.settings.values]);

@@ -55,8 +55,9 @@ const rowOf = (html: string, attr: string): string => {
     const open = html.lastIndexOf('<button', at);
     return html.slice(open, html.indexOf('</button>', at) + '</button>'.length);
 };
-const dashboard = (cues: SoundCues) => within({ cues, osAgentId: 'genie' },
-    <Dashboard rows={AGENTS} workspaces={WORKSPACES.map((w) => ({ id: w.id, path: w.path, name: w.id }))} onOpenAgent={() => {}} onAddAgent={() => {}} />);
+/** The Dashboard on a tab: Agents (where it opens) or Activity, where what sounded is kept as rows (Tynn #1134). */
+const dashboard = (cues: SoundCues, tab: 'agents' | 'activity' = 'activity') => within({ cues, osAgentId: 'genie' },
+    <Dashboard rows={AGENTS} workspaces={WORKSPACES.map((w) => ({ id: w.id, path: w.path, name: w.id }))} onOpenAgent={() => {}} onAddAgent={() => {}} initialTab={tab} />);
 const VIEW: WorkspaceDashboardView = { strip: [], lanes: [], waiting: [], noAgents: true };
 const workspaceDashboard = (cues: SoundCues, workspaceId = 'tynn') => within({ cues, osAgentId: 'genie' },
     <WorkspaceDashboard name={workspaceId} workspaceId={workspaceId} view={VIEW} onOpenAgent={() => {}} onOpenDeckItem={() => {}} onAddAgent={() => {}} />);
@@ -99,12 +100,17 @@ describe('THE GUARD: every sound event key has a visual in the sidebar, the Dash
         expect(marks(rowOf(html, 'data-nav="genie://agent/genie"'), kind)).toBe(1);
     });
 
-    it.each(KINDS)('%s: an entry in the Dashboard’s activity, unseen', (kind) => {
+    it.each(KINDS)('%s: a row in the Dashboard’s Activity tab, unseen — and nothing of it on the Agents tab (Tynn #1134)', (kind) => {
         const html = dashboard(cuesOf(cue(kind)));
-        const strip = html.slice(html.indexOf('data-sound-activity'));
-        expect(html).toContain('data-sound-activity');
-        expect(strip).toContain(`data-cue-kind="${kind}"`);
-        expect(marks(strip, kind)).toBeGreaterThanOrEqual(1);
+        const rows = html.slice(html.indexOf('data-activity-row'));
+        expect(html).toContain('data-activity-row');
+        expect(rows).toMatch(new RegExp(`data-cue-kind="${kind}"[^>]*data-cue-seen="false"|data-cue-seen="false"[^>]*data-cue-kind="${kind}"`));
+        expect(marks(rows, kind)).toBeGreaterThanOrEqual(1);
+        const agents = dashboard(cuesOf(cue(kind)), 'agents');
+        expect(agents).not.toContain('data-sound-activity');
+        expect(agents).not.toContain(`data-cue-kind="${kind}"`);
+        // CONTROL: the Agents tab is drawn, and counts it as new on its Activity tab.
+        expect(agents).toContain('data-activity-new="1"');
     });
 
     it.each(KINDS)('%s: an entry in its workspace dashboard’s activity — and one of no workspace in every workspace’s', (kind) => {
@@ -176,11 +182,11 @@ describe('a cue stays until seen — the Deck’s rule: dealt with where it is s
         expect(workspaceLog(seeAll(s), 'tynn').map((c) => [c.id, c.seen])).toEqual([['c3', true], ['c1', true]]);
     });
 
-    it('the Dashboard’s activity shows only what is unseen; the workspace dashboard’s shows what was seen too, marked', () => {
+    it('the Dashboard’s Activity keeps what was seen too, marked (Tynn #1134: it is the history); so does the workspace dashboard’s', () => {
         const seen = seeCue(two(), 'c1');
         const dash = dashboard(seen);
-        expect(dash).toContain('data-cue-id="c3"');
-        expect(dash).not.toContain('data-cue-id="c1"');
+        expect(dash).toMatch(/data-cue-id="c3"[^>]*data-cue-seen="false"|data-cue-seen="false"[^>]*data-cue-id="c3"/);
+        expect(dash).toMatch(/data-cue-id="c1"[^>]*data-cue-seen="true"|data-cue-seen="true"[^>]*data-cue-id="c1"/);
         const own = workspaceDashboard(seen);
         expect(own).toMatch(/data-cue-id="c1"[^>]*data-cue-seen="true"|data-cue-seen="true"[^>]*data-cue-id="c1"/);
         expect(own).toMatch(/data-cue-id="c3"[^>]*data-cue-seen="false"|data-cue-seen="false"[^>]*data-cue-id="c3"/);
@@ -231,8 +237,8 @@ describe('what makes a cue: the same events that play a sound', () => {
         expect(said).toEqual([
             { agentId: null, kind: 'exits', workspaceId: 'tynn' },
             { agentId: null, kind: 'sitedown', workspaceId: 'fancy' },
-            { agentId: null, kind: 'flowdone', workspaceId: 'tynn' },
-            { agentId: null, kind: 'flowdone' },
+            { agentId: null, kind: 'flowdone', workspaceId: 'tynn', context: 'Ran' },
+            { agentId: null, kind: 'flowdone', context: 'Ran' },
         ]);
         expect(readThingSignal({ agentId: null, kind: 'exits', workspaceId: 'tynn', sound: 'x' })).toEqual({ agentId: null, kind: 'exits', workspaceId: 'tynn' });
         expect(readThingSignal({ agentId: null, kind: 'exits', workspaceId: 7 })).toEqual({ agentId: null, kind: 'exits' });

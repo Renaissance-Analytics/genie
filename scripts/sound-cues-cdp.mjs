@@ -13,9 +13,9 @@
  *   The sidebar before anything sounds (on a tree from before #1057, its folder icons) → the sounds OFF (the master switch:
  *   the person may have them off) → eleven events of nine kinds, raised through the window's own handlers (the alerts'
  *   path, main's `genie:action` path; GENIE_PAGE_PROBE's door) → each workspace row's slot is the icon of its newest
- *   unseen event, no folder; each agent row has its own; the Dashboard row has the machine's → the Dashboard's activity
- *   lists every one → a workspace dashboard lists its own and the machine's, seen ones dimmed and a new one not → "All
- *   seen" clears the strip and the slots. Pictures at 1280x800: ci-out/sound-cues-1057-*-<platform>.png.
+ *   unseen event, no folder; each agent row has its own; the Dashboard row has the machine's → no strip over the Agents
+ *   table, the Dashboard's Activity tab lists every one as a row (Tynn #1134) → a workspace dashboard lists its own and the
+ *   machine's, seen ones dimmed and a new one not → "Clear all" sees every row and clears the slots. Pictures at 1280x800: ci-out/sound-cues-1057-*-<platform>.png.
  */
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
@@ -245,25 +245,31 @@ try {
         for (let i = 0; i < 8; i++) await action(cdp, { agentId: ATLAS.id, kind: 'replied' });
         for (let i = 0; i < 40; i++) await action(cdp, { agentId: null, kind: 'flowdone', workspaceId: 'fancy' });
         await sleep(9000);
-        const unseen = await cdp.evaluate(`document.querySelector('[data-sound-unseen]')?.getAttribute('data-sound-unseen') ?? null`);
-        check(unseen === '60', 'F3. the bell counts sixty unseen (the positive control: all sixty reached the row)', String(unseen));
+        // The Dashboard has no strip (Tynn #1134): its Activity tab counts them, and lists them as rows.
+        const unseen = await cdp.evaluate(`document.querySelector('[data-dashboard-tab="activity"] [data-activity-new]')?.getAttribute('data-activity-new') ?? null`);
+        check(unseen === '60', 'F3. the Activity tab counts sixty new (the positive control: all sixty reached the window)', String(unseen));
+        check(!(await cdp.evaluate(`Boolean(document.querySelector('[data-surface="dashboard"] [data-sound-activity], [data-surface="dashboard"] [data-cue-group]'))`)), 'F3b. and no strip over the agents table');
         await shot(cdp, 'dashboard');
-        await shot(cdp, 'strip', '[data-sound-activity="dashboard"]', 2);
-        const chips = JSON.parse(await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('[data-sound-activity="dashboard"] [role="listitem"]')].map((e) => [e.getAttribute('data-cue-kind'), e.getAttribute('data-cue-count'), e.textContent.replace(/\\s+/g, ' ').trim()]))`));
-        console.log(`  chips: ${JSON.stringify(chips)}`);
-        check(chips.length === 5, 'F4. sixty events are five chips: one per kind and subject', String(chips.length));
+        check(await click(cdp, '[data-dashboard-tab="activity"]'), 'F3c. the Activity tab takes a click');
+        await sleep(800);
+        await shot(cdp, 'activity');
+        const chips = JSON.parse(await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('[data-activity] [data-activity-row]')].map((e) => [e.getAttribute('data-cue-kind'), e.getAttribute('data-cue-count'), e.textContent.replace(/\\s+/g, ' ').trim()]))`));
+        console.log(`  rows: ${JSON.stringify(chips)}`);
+        check(chips.length === 5, 'F4. sixty events, each kind back to back, are five rows: one per run of a kind on a subject', String(chips.length));
         const said = (kind, count, words) => chips.some(([k, c, t]) => k === kind && c === count && words.every((w) => t.includes(w)));
-        check(said('flowdone', '40', ['fancy', 'Flow ran']) && said('replied', '8', ['atlas', 'Replied']) && said('started', '6', ['wren', 'Started']) && said('ghci', '4', ['GitHub', 'CI failed']) && said('ratelimit', '2', ['Accounts']), 'F5. each chip says its subject and its event, with its count', JSON.stringify(chips));
+        check(said('flowdone', '40', ['fancy', 'Flow ran']) && said('replied', '8', ['atlas', 'Replied']) && said('started', '6', ['wren', 'Started']) && said('ghci', '4', ['GitHub', 'CI failed']) && said('ratelimit', '2', ['Accounts']), 'F5. each row says its subject and its event, with its count', JSON.stringify(chips));
         check(!(await cdp.evaluate(`Boolean(document.querySelector('[data-sound-more]'))`)), 'F6. no "+N": nothing is hidden');
-        check(await click(cdp, '[data-cue-group][data-cue-kind="flowdone"] [data-cue-open]'), 'F7. the Fancy flow-run chip takes a click');
+        check(await click(cdp, '[data-activity-row][data-cue-kind="flowdone"] [data-cue-open]'), 'F7. the Fancy flow-run row\'s Open takes a click');
         check(await waitFor(cdp, `location.hash.endsWith('/fancy/dashboard')`, 10_000), 'F8. it opens the workspace it is about: genie://<host>/fancy/dashboard', await cdp.evaluate('location.hash'));
         await go(cdp, 'genie://dashboard');
         await sleep(800);
-        check(await cdp.evaluate(`!document.querySelector('[data-sound-activity="dashboard"] [data-cue-kind="flowdone"]')`), 'F9. back on the Dashboard, all forty of that chip are cleared');
+        if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-activity]'))`))) await click(cdp, '[data-dashboard-tab="activity"]');
+        await sleep(500);
+        check(await cdp.evaluate(`document.querySelector('[data-activity-row][data-cue-kind="flowdone"]')?.getAttribute('data-cue-seen') === 'true'`), 'F9. back on the Activity tab, that row of forty is seen (arriving at the workspace saw them), and kept');
         await shot(cdp, 'after-open');
         check(await click(cdp, '[data-cue-see-all]'), 'F10. "Clear all" takes a click');
         await sleep(800);
-        check(!(await cdp.evaluate(`Boolean(document.querySelector('[data-sound-activity="dashboard"]'))`)), 'F11. the row is gone');
+        check(await cdp.evaluate(`[...document.querySelectorAll('[data-activity-row]')].every((r) => r.getAttribute('data-cue-seen') === 'true') && !document.querySelector('[data-dashboard-tab="activity"] [data-activity-new]')`), 'F11. every row is seen, and the tab counts none new');
     } else if (BASE) {
         // A tree from before #1057: what the owner sees today. Its rows draw a folder; there is no probe's door to raise events.
         check(before.folders === 3, 'B1. (before #1057) every workspace row draws a folder icon', JSON.stringify(before));
@@ -303,10 +309,17 @@ try {
         await sleep(9000);
         await shot(cdp, 'sidebar', '[data-rail]');
         await shot(cdp, 'row', '[data-rail="expanded"] [data-workspace="tynn"]', 3);
-        const strip = JSON.parse(await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('[data-sound-activity="dashboard"] [data-cue-kind]')].map((e) => [e.getAttribute('data-cue-kind'), e.getAttribute('data-cue-seen')]))`));
-        check(strip.length === 11 && strip.every(([, seen]) => seen === 'false'), '10. the Dashboard’s activity lists all eleven, unseen', JSON.stringify(strip));
-        check(['finished', 'edits', 'thumbsup', 'exits', 'ghpr', 'sitedown', 'ratelimit', 'ghsecurity', 'broken', 'question', 'mail'].every((k) => strip.some(([kind]) => kind === k)), '11. every kind raised is in it', JSON.stringify(strip.map(([k]) => k)));
+        // NO STRIP ON THE MAIN VIEW (Tynn #1134): the Agents tab draws none of it; the Activity tab lists every one as a row.
+        check(!(await cdp.evaluate(`Boolean(document.querySelector('[data-surface="dashboard"] [data-sound-activity], [data-surface="dashboard"] [data-cue-group]'))`)) && await cdp.evaluate(`Boolean(document.querySelector('[data-dashboard-table]'))`), '10a. the Agents tab has no notice strip over its table');
         await shot(cdp, 'dashboard');
+        check(await click(cdp, '[data-dashboard-tab="activity"]'), '10b. the Activity tab takes a click');
+        await sleep(800);
+        const strip = JSON.parse(await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('[data-activity] [data-activity-row]')].map((e) => [e.getAttribute('data-cue-kind'), e.getAttribute('data-cue-seen')]))`));
+        check(strip.length === 11 && strip.every(([, seen]) => seen === 'false'), '10. the Dashboard’s Activity lists all eleven, unseen', JSON.stringify(strip));
+        check(['finished', 'edits', 'thumbsup', 'exits', 'ghpr', 'sitedown', 'ratelimit', 'ghsecurity', 'broken', 'question', 'mail'].every((k) => strip.some(([kind]) => kind === k)), '11. every kind raised is in it', JSON.stringify(strip.map(([k]) => k)));
+        await shot(cdp, 'activity');
+        check(await click(cdp, '[data-dashboard-tab="agents"]'), '11b. back to the Agents tab');
+        await sleep(500);
 
         // THE AGENTS VIEW: each agent's row has its own.
         check(await click(cdp, '[data-rail-view="agents"]'), '12. the sidebar’s Agents view takes a click');
@@ -328,12 +341,14 @@ try {
         await sleep(8000);
         await shot(cdp, 'workspace-dashboard');
 
-        // ALL SEEN: one click on the Dashboard, and the strip and every slot are clear.
+        // ALL SEEN: one click on the Dashboard's Activity tab, and every row and every slot are seen.
         await go(cdp, 'genie://dashboard');
-        check(await click(cdp, '[data-cue-see-all]'), '17. "All seen" takes a click');
+        if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-activity]'))`))) await click(cdp, '[data-dashboard-tab="activity"]');
+        await sleep(500);
+        check(await click(cdp, '[data-cue-see-all]'), '17. "Clear all" takes a click');
         await sleep(800);
         const cleared = JSON.parse(await cdp.evaluate(ROWS));
-        check(!(await cdp.evaluate(`Boolean(document.querySelector('[data-sound-activity="dashboard"]'))`)) && Object.values(cleared.slots).every((s) => s === ''), '18. seen: the Dashboard’s strip is gone and every slot is empty again', JSON.stringify(cleared.slots));
+        check(await cdp.evaluate(`[...document.querySelectorAll('[data-activity-row]')].length > 0 && [...document.querySelectorAll('[data-activity-row]')].every((r) => r.getAttribute('data-cue-seen') === 'true')`) && Object.values(cleared.slots).every((s) => s === ''), '18. seen: every Activity row is seen (kept, dimmed) and every slot is empty again', JSON.stringify(cleared.slots));
         await shot(cdp, 'all-seen');
     }
 } catch (error) {
