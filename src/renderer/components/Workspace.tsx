@@ -884,7 +884,7 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                 </section>
             ) : null}
             {onScreen === 'settings' && ops ? <HibernateCard asleep={ops.asleep} onHibernate={ops.onHibernate} onWake={ops.onWake} /> : null}
-            {onScreen === 'settings' && ops?.move ? <MoveWorkspaceCard workspaceName={workspace.name ?? workspace.id} path={workspace.path} ops={ops.move} /> : null}
+            {onScreen === 'settings' && ops?.move ? <MoveWorkspaceCard workspaceId={workspace.id} workspaceName={workspace.name ?? workspace.id} path={workspace.path} ops={ops.move} /> : null}
             {onScreen === 'settings' && onUntrust && !trustStep ? <UntrustCard workspaceId={workspace.id} onUntrust={onUntrust} /> : null}
             {onScreen === 'settings' && ops?.agentFiles ? (
                 <section data-ws-agent-files="" data-ws-card="agent-files" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">

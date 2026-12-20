@@ -119,6 +119,7 @@ import { MobileAgent, MobileConnecting, MobileFileView, MobileFiles, MobilePair,
 import type { ChatThread } from './components/ChatFlyout.js';
 import type { AgentOpsProps } from './components/AgentView.js';
 import type { WorkspaceOpsProps } from './components/Workspace.js';
+import { MoveWorkspaceFollowers } from './components/MoveWorkspaceCard.js';
 import type { AddPreviewView } from './components/AddWorkspacePreview.js';
 import { addConfirmer } from './add-confirm.js';
 import { mcpRows, workspaceMcpRows } from '../core/agent-mcp.js';
@@ -2771,6 +2772,8 @@ function DesktopApp({ bridge }: AppProps) {
                 onCancel={() => { pickerAsk.resolve(null); setPickerAsk(null); }}
             />
         ) : null}
+        {/* A move this window started, while its workspace is hibernated for the copy and so in no page (Tynn #1133). */}
+        <MoveWorkspaceFollowers />
         {share && shares && windowScope.kind === 'workstation' ? (
             <ShareWorkspaceModal
                 workspaceName={share.name}

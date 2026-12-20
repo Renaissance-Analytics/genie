@@ -1,5 +1,5 @@
 import { Button, Modal } from '@particle-academy/react-fancy';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { parentOf } from '../../core/host-path.js';
 import { MOVE_STEPS, bytesWords, movePhaseWords, type MovePreview, type MoveStatus } from '../../core/workspace-move.js';
 import { useHostPathPicker } from './HostPathPicker.js';
@@ -22,6 +22,8 @@ export interface MoveWorkspaceOps {
 }
 
 export interface MoveWorkspaceCardProps {
+    /** The workspace's id: the window follows a move by it. Absent: its name stands in. */
+    readonly workspaceId?: string | undefined;
     readonly workspaceName: string;
     readonly path: string;
     readonly ops: MoveWorkspaceOps;
@@ -31,24 +33,95 @@ export interface MoveWorkspaceCardProps {
 const ENDED = new Set<MoveStatus['phase']>(['done', 'failed']);
 const count = (n: number) => n.toLocaleString('en-US');
 
-export function MoveWorkspaceCard({ workspaceName, path, ops, pollMs = 700 }: MoveWorkspaceCardProps) {
-    const pick = useHostPathPicker();
+/*
+ * THE MOVES THIS WINDOW FOLLOWS. A move hibernates its workspace while the files copy, and a hibernated workspace is in no
+ * page — its Settings card included — so the card that started a move is gone for as long as the copy takes. The window
+ * follows the move instead: a started move is kept here until the person closes its dialog, the card draws it while it is
+ * on screen, and MoveWorkspaceFollowers (mounted once, at the window's root) draws it whenever no card does.
+ */
+interface Follow { readonly workspaceName: string; readonly path: string; readonly ops: MoveWorkspaceOps }
+const follows = new Map<string, Follow>();
+const cardsOnScreen = new Map<string, number>();
+let version = 0;
+const listeners = new Set<() => void>();
+const changed = (): void => { version += 1; for (const l of listeners) l(); };
+const subscribe = (l: () => void): (() => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
+const useFollowsVersion = (): number => useSyncExternalStore(subscribe, () => version, () => version);
+const follow = (key: string, f: Follow): void => { follows.set(key, f); changed(); };
+const unfollow = (key: string): void => { if (follows.delete(key)) changed(); };
+/** Tests only: the window's follows, emptied. */
+export function forgetMoveFollows(): void { follows.clear(); cardsOnScreen.clear(); changed(); }
+
+export function MoveWorkspaceCard({ workspaceId, workspaceName, path, ops, pollMs = 700 }: MoveWorkspaceCardProps) {
+    const key = workspaceId ?? workspaceName;
     const [open, setOpen] = useState(false);
+    useFollowsVersion();
+    const followed = follows.get(key);
+    // On screen: the follower leaves this workspace's move to the card. A newer ops (the window redraws) is kept.
+    useEffect(() => {
+        cardsOnScreen.set(key, (cardsOnScreen.get(key) ?? 0) + 1);
+        changed();
+        return () => { const n = (cardsOnScreen.get(key) ?? 1) - 1; if (n <= 0) cardsOnScreen.delete(key); else cardsOnScreen.set(key, n); changed(); };
+    }, [key]);
+    useEffect(() => { if (followed && followed.ops !== ops) follows.set(key, { workspaceName, path, ops }); }, [followed, key, ops, path, workspaceName]);
+    const close = (): void => { setOpen(false); unfollow(key); };
+    return (
+        <section data-ws-card="move" className="flex items-center gap-3 border-b border-[var(--border-1)] px-6 py-4 text-sm">
+            <h2 className="text-sm font-semibold">Move workspace</h2>
+            <span className="text-[var(--fg-4)]">Move {workspaceName}, with every file (untracked and ignored ones too), to another folder or disk on this machine. Its agents stop at a safe point and come back with their conversations.</span>
+            <span className="ml-auto" />
+            <Button data-action="ws-move-open" size="sm" icon="folder-open" onClick={() => setOpen(true)}>Move workspace…</Button>
+            {open || followed ? (
+                <MoveDialog workspaceName={workspaceName} path={path} ops={ops} pollMs={pollMs} following={Boolean(followed)}
+                    onStarted={() => follow(key, { workspaceName, path, ops })} onClose={close} />
+            ) : null}
+        </section>
+    );
+}
+
+/** The window's own: each move it follows whose Settings card is not on screen (mount once, at the root). */
+export function MoveWorkspaceFollowers({ pollMs = 700 }: { readonly pollMs?: number }) {
+    useFollowsVersion();
+    return (
+        <>
+            {[...follows].filter(([key]) => !cardsOnScreen.has(key)).map(([key, f]) => (
+                <MoveDialog key={key} workspaceName={f.workspaceName} path={f.path} ops={f.ops} pollMs={pollMs} following onStarted={() => {}} onClose={() => unfollow(key)} />
+            ))}
+        </>
+    );
+}
+
+interface MoveDialogProps {
+    readonly workspaceName: string;
+    readonly path: string;
+    readonly ops: MoveWorkspaceOps;
+    readonly pollMs: number;
+    /** A move this window started: follow the host's status from the start. */
+    readonly following: boolean;
+    readonly onStarted: () => void;
+    readonly onClose: () => void;
+}
+
+function MoveDialog({ workspaceName, path, ops, pollMs, following: followAtOpen, onStarted, onClose }: MoveDialogProps) {
+    const pick = useHostPathPicker();
     const [destination, setDestination] = useState('');
     const [preview, setPreview] = useState<MovePreview | null>(null);
     const [checking, setChecking] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
     const [status, setStatus] = useState<MoveStatus | null>(null);
-    const [following, setFollowing] = useState(false);
+    const [following, setFollowing] = useState(followAtOpen);
     const asked = useRef(0);
+    // The ops of the latest render: the window redraws with a new object, and a poll must not restart for it.
+    const opsNow = useRef(ops);
+    opsNow.current = ops;
 
     // A move already running (started from another window, or before this one opened) is shown when the dialog opens.
     useEffect(() => {
-        if (!open) return;
+        if (followAtOpen) return;
         let gone = false;
-        void ops.status().then((s) => { if (!gone && s && !ENDED.has(s.phase)) { setStatus(s); setFollowing(true); } }, () => {});
+        void opsNow.current.status().then((s) => { if (!gone && s && !ENDED.has(s.phase)) { setStatus(s); setFollowing(true); } }, () => {});
         return () => { gone = true; };
-    }, [open, ops]);
+    }, [followAtOpen]);
 
     // Follow the host's status until the move ends.
     useEffect(() => {
@@ -56,7 +129,7 @@ export function MoveWorkspaceCard({ workspaceName, path, ops, pollMs = 700 }: Mo
         let gone = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
         const tick = (): void => {
-            void ops.status().then((s) => {
+            void opsNow.current.status().then((s) => {
                 if (gone) return;
                 if (s) setStatus(s);
                 if (s && ENDED.has(s.phase)) { setFollowing(false); return; }
@@ -65,7 +138,7 @@ export function MoveWorkspaceCard({ workspaceName, path, ops, pollMs = 700 }: Mo
         };
         tick();
         return () => { gone = true; if (timer) clearTimeout(timer); };
-    }, [following, ops, pollMs]);
+    }, [following, pollMs]);
 
     const check = (d: string): void => {
         const dest = d.trim();
@@ -88,7 +161,7 @@ export function MoveWorkspaceCard({ workspaceName, path, ops, pollMs = 700 }: Mo
         if (!preview || !preview.ok || preview.problem !== null) return;
         setProblem(null);
         void ops.start(destination).then(
-            (r) => { if (r.ok) { setStatus(null); setFollowing(true); } else setProblem(r.reason); },
+            (r) => { if (r.ok) { setStatus(null); setFollowing(true); onStarted(); } else setProblem(r.reason); },
             (e: unknown) => setProblem(e instanceof Error ? e.message : String(e)),
         );
     };
@@ -98,72 +171,66 @@ export function MoveWorkspaceCard({ workspaceName, path, ops, pollMs = 700 }: Mo
     const canMove = !moving && preview !== null && preview.ok && preview.problem === null && !checking;
 
     return (
-        <section data-ws-card="move" className="flex items-center gap-3 border-b border-[var(--border-1)] px-6 py-4 text-sm">
-            <h2 className="text-sm font-semibold">Move workspace</h2>
-            <span className="text-[var(--fg-4)]">Move {workspaceName}, with every file (untracked and ignored ones too), to another folder or disk on this machine. Its agents stop at a safe point and come back with their conversations.</span>
-            <span className="ml-auto" />
-            <Button data-action="ws-move-open" size="sm" icon="folder-open" onClick={() => setOpen(true)}>Move workspace…</Button>
-            {open ? (
-                <Modal open onClose={() => setOpen(false)} size="lg">
-                    <Modal.Header>Move {workspaceName}</Modal.Header>
-                    <Modal.Body>
-                        <div data-move-dialog="" className="flex flex-col gap-3 text-sm">
-                            <div className="flex flex-col gap-0.5">
-                                <span className="text-[var(--fg-3)]">Now in</span>
-                                <span data-move-source="" className="font-mono text-[12px]">{status?.source ?? path}</span>
-                            </div>
-                            {status === null ? (
-                                <>
-                                    <label className="flex flex-col gap-1">
-                                        <span className="text-[var(--fg-3)]">Move into (a folder on this machine; any disk)</span>
-                                        <div className="flex items-center gap-2">
-                                            <input
-                                                data-move-destination=""
-                                                value={destination}
-                                                placeholder={parentOf(path) ?? '/'}
-                                                onChange={(e) => { setDestination(e.target.value); setPreview(null); setProblem(null); }}
-                                                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); check(destination); } }}
-                                                className="min-w-0 flex-1 rounded-md border border-[var(--border-1)] bg-transparent px-2 py-1 font-mono text-[12px]"
-                                            />
-                                            {pick ? <Button size="xs" type="button" data-action="move-browse" onClick={browse}>Browse…</Button> : null}
-                                            <Button size="xs" type="button" data-action="move-check" disabled={destination.trim() === '' || checking} onClick={() => check(destination)}>Check</Button>
-                                        </div>
-                                    </label>
-                                    {checking ? <p data-move-checking="" className="text-[var(--fg-3)]">Measuring the workspace and the destination…</p> : null}
-                                    {preview && preview.ok ? (
-                                        <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
-                                            <dt className="text-[var(--fg-3)]">Lands in</dt>
-                                            <dd data-move-target="" className="font-mono text-[12px]">{preview.target}</dd>
-                                            <dt className="text-[var(--fg-3)]">Workspace size</dt>
-                                            <dd data-move-size="">{preview.sizeBytes === null ? 'could not be measured' : `${preview.truncated ? 'at least ' : ''}${bytesWords(preview.sizeBytes)}${preview.files !== null ? ` · ${count(preview.files)} files` : ''}`}</dd>
-                                            <dt className="text-[var(--fg-3)]">Free on the destination</dt>
-                                            <dd data-move-free="">{preview.freeBytes === null ? 'the disk did not say' : bytesWords(preview.freeBytes)}</dd>
-                                        </dl>
-                                    ) : null}
-                                    {problem ? <p data-move-problem="" className="text-[var(--danger)]">{problem}</p> : null}
-                                    <p className="text-[var(--fg-4)]">The old folder is kept until the copy is checked file by file and Genie runs from the new one; then it goes to a .trash folder beside it, never deleted. If anything fails, the workspace stays where it is.</p>
-                                </>
-                            ) : (
-                                <MoveProgress status={status} />
-                            )}
-                        </div>
-                    </Modal.Body>
-                    <Modal.Footer>
-                        {status && ENDED.has(status.phase) ? (
-                            <>
-                                {status.phase === 'failed' ? <Button size="sm" type="button" data-action="move-again" onClick={reset}>Try again</Button> : null}
-                                <Button size="sm" type="button" data-action="move-close" onClick={() => setOpen(false)}>Close</Button>
-                            </>
-                        ) : (
-                            <>
-                                <Button size="sm" type="button" data-action="move-cancel" onClick={() => setOpen(false)}>{moving ? 'Hide' : 'Cancel'}</Button>
-                                {moving ? null : <Button size="sm" color="blue" type="button" data-action="move-confirm" disabled={!canMove} onClick={confirm}>Move</Button>}
-                            </>
-                        )}
-                    </Modal.Footer>
-                </Modal>
-            ) : null}
-        </section>
+        <Modal open onClose={onClose} size="lg">
+            <Modal.Header>Move {workspaceName}</Modal.Header>
+            <Modal.Body>
+                <div data-move-dialog="" className="flex flex-col gap-3 text-sm">
+                    <div className="flex flex-col gap-0.5">
+                        <span className="text-[var(--fg-3)]">Now in</span>
+                        <span data-move-source="" className="font-mono text-[12px]">{status?.source ?? path}</span>
+                    </div>
+                    {status === null && !following ? (
+                        <>
+                            <label className="flex flex-col gap-1">
+                                <span className="text-[var(--fg-3)]">Move into (a folder on this machine; any disk)</span>
+                                <div className="flex items-center gap-2">
+                                    <input
+                                        data-move-destination=""
+                                        value={destination}
+                                        placeholder={parentOf(path) ?? '/'}
+                                        onChange={(e) => { setDestination(e.target.value); setPreview(null); setProblem(null); }}
+                                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); check(destination); } }}
+                                        className="min-w-0 flex-1 rounded-md border border-[var(--border-1)] bg-transparent px-2 py-1 font-mono text-[12px]"
+                                    />
+                                    {pick ? <Button size="xs" type="button" data-action="move-browse" onClick={browse}>Browse…</Button> : null}
+                                    <Button size="xs" type="button" data-action="move-check" disabled={destination.trim() === '' || checking} onClick={() => check(destination)}>Check</Button>
+                                </div>
+                            </label>
+                            {checking ? <p data-move-checking="" className="text-[var(--fg-3)]">Measuring the workspace and the destination…</p> : null}
+                            {preview && preview.ok ? (
+                                <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
+                                    <dt className="text-[var(--fg-3)]">Lands in</dt>
+                                    <dd data-move-target="" className="font-mono text-[12px]">{preview.target}</dd>
+                                    <dt className="text-[var(--fg-3)]">Workspace size</dt>
+                                    <dd data-move-size="">{preview.sizeBytes === null ? 'could not be measured' : `${preview.truncated ? 'at least ' : ''}${bytesWords(preview.sizeBytes)}${preview.files !== null ? ` · ${count(preview.files)} files` : ''}`}</dd>
+                                    <dt className="text-[var(--fg-3)]">Free on the destination</dt>
+                                    <dd data-move-free="">{preview.freeBytes === null ? 'the disk did not say' : bytesWords(preview.freeBytes)}</dd>
+                                </dl>
+                            ) : null}
+                            {problem ? <p data-move-problem="" className="text-[var(--danger)]">{problem}</p> : null}
+                            <p className="text-[var(--fg-4)]">The old folder is kept until the copy is checked file by file and Genie runs from the new one; then it goes to a .trash folder beside it, never deleted. If anything fails, the workspace stays where it is.</p>
+                        </>
+                    ) : status === null ? (
+                        <p className="text-[var(--fg-3)]">Starting…</p>
+                    ) : (
+                        <MoveProgress status={status} />
+                    )}
+                </div>
+            </Modal.Body>
+            <Modal.Footer>
+                {status && ENDED.has(status.phase) ? (
+                    <>
+                        {status.phase === 'failed' ? <Button size="sm" type="button" data-action="move-again" onClick={reset}>Try again</Button> : null}
+                        <Button size="sm" type="button" data-action="move-close" onClick={onClose}>Close</Button>
+                    </>
+                ) : (
+                    <>
+                        <Button size="sm" type="button" data-action="move-cancel" onClick={onClose}>{moving ? 'Hide' : 'Cancel'}</Button>
+                        {moving ? null : <Button size="sm" color="blue" type="button" data-action="move-confirm" disabled={!canMove} onClick={confirm}>Move</Button>}
+                    </>
+                )}
+            </Modal.Footer>
+        </Modal>
     );
 }
 

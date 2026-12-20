@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MovePreview, MoveStatus } from '../src/core/workspace-move.js';
 import { HostPathPickerContext } from '../src/renderer/components/HostPathPicker.js';
-import { MoveWorkspaceCard, type MoveWorkspaceOps } from '../src/renderer/components/MoveWorkspaceCard.js';
+import { MoveWorkspaceCard, forgetMoveFollows, type MoveWorkspaceOps } from '../src/renderer/components/MoveWorkspaceCard.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 
 /**
@@ -27,7 +27,8 @@ const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
-afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+// A started move is followed by the window until its dialog is closed (MoveWorkspaceFollowers); each test starts with none.
+afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; forgetMoveFollows(); });
 
 const q = (selector: string): HTMLElement | null => document.querySelector(selector);
 const click = async (selector: string) => { const el = q(selector); if (!el) throw new Error(`no ${selector}`); await act(async () => { el.click(); }); };
