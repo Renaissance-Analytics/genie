@@ -144,8 +144,10 @@ async function run() {
     await call(cdp, (id) => { window.genieTest.agents.restart(id, 'graceful'); return true; }, AGENT);
     const started = await until(async () => { const d = await detail(cdp); return d.running && d.starting === false ? d : null; }, 90_000);
     const asked = await prompt(cdp, 'Remember the word lantern, then keep working.');
-    const turning = await until(() => events().some((l) => / turn 1 /.test(l)), 60_000);
-    const config = / config=(.+?) args=/.exec(events().find((l) => / session start /.test(l)) ?? '')?.[1] ?? null;
+    // The AGENT's turn, by its folder's key: Genie's usage probe runs the same CLI in a folder of its own, and its turn can come
+    // first (run 1220-144636-b146a5 read the probe's and looked for the agent's conversation before it was written).
+    const turning = await until(() => events().find((l) => / turn \d+ key=/.test(l) && l.includes(`key=${keyOf(source)} `)) ?? null, 60_000);
+    const config = / config=(.+?) args=/.exec(events().find((l) => / session start /.test(l) && l.includes(`cwd=${source}`)) ?? '')?.[1] ?? null;
     const oldConversation = config ? join(config, 'projects', keyOf(source), `${SESSION}.jsonl`) : null;
     if (!check(Boolean(started) && Boolean(turning) && oldConversation !== null && existsSync(oldConversation), 'M0. CONTROL: the agent runs, mid-turn, and its conversation is on disk under the old folder’s key', `${oldConversation ?? 'no config dir read'}; prompt ${asked}`)) {
         console.log(`  agent: ${await whyOf(cdp, AGENT)}`);
