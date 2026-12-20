@@ -1,4 +1,4 @@
-import { lstat, mkdir, open, readdir, readFile, realpath, writeFile, copyFile, rmdir, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, realpath, copyFile, rmdir, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { claudeProjectKey, isSameOrInside, rewriteGitConfigWorktree, rewriteGitPointer } from '../core/workspace-move.js';
 import { removeTreeNoFollow } from './workspace-move-copy.js';
@@ -34,15 +34,30 @@ const readText = async (path: string): Promise<string | null> => { try { return 
 const isDir = async (path: string): Promise<boolean> => { try { const s = await lstat(path); return s.isDirectory() && !s.isSymbolicLink(); } catch { return false; } };
 const isFile = async (path: string): Promise<boolean> => { try { return (await lstat(path)).isFile(); } catch { return false; } };
 
+/**
+ * Write `text` over a file IN PLACE (opened `r+`, then truncated), never recreated: Git for Windows marks a worktree's `.git`
+ * file hidden, and Windows refuses to open a hidden file for CREATE_ALWAYS (what writeFile does) with EPERM (measured on the
+ * Windows unit row, run 1220-144628-80a3a3). In place, it keeps its attributes too.
+ */
+async function writeInPlace(path: string, text: string): Promise<void> {
+    const fh = await open(path, 'r+');
+    try {
+        await fh.truncate(0);
+        await fh.write(text, 0, 'utf8');
+    } finally {
+        await fh.close();
+    }
+}
+
 /** Rewrite one file if `change` returns new text; the undo writes the old text back. */
 async function rewrite(path: string, change: (text: string) => string | null, undo: Undo[] | null, changed: string[]): Promise<void> {
     const text = await readText(path);
     if (text === null) return;
     const next = change(text);
     if (next === null || next === text) return;
-    await writeFile(path, next, 'utf8');
+    await writeInPlace(path, next);
     changed.push(path);
-    if (undo) undo.push({ what: `put back ${path}`, run: async () => { await writeFile(path, text, 'utf8'); } });
+    if (undo) undo.push({ what: `put back ${path}`, run: async () => { await writeInPlace(path, text); } });
 }
 
 type GitFixInput = { target: string; from: string; to: string; gitMarkers: readonly string[]; caseInsensitive?: boolean; git?: (args: string[], cwd: string) => Promise<void> };
