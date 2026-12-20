@@ -1,5 +1,5 @@
 import type { DeckItem } from './deck.js';
-import { cueEvent, cueSubject, cueVerb, type CueKind, type CueNames, type SoundCue, type SoundCues } from './sound-cues.js';
+import { cueEvent, cueSubject, cueVerb, cueWorkspaceName, type CueKind, type CueNames, type SoundCue, type SoundCues } from './sound-cues.js';
 
 /**
  * THE DASHBOARD'S ACTIVITY TAB, ITS RULES (Tynn #1134; the owner, 2026-12-18: "why am I still seeing all these notices piling
@@ -126,6 +126,11 @@ export interface ActivityEvent {
     readonly subject: string;
     readonly event: string;
     readonly workspaceId: string | null;
+    /**
+     * Where it happened, in words (Tynn #1141): the workspace's name, "Genie" for Genie's own internal workspace (never its
+     * `__genie__` id), {@link MACHINE_NAME} for what belongs to none. Resolved here, so nothing that draws a row reads an id.
+     */
+    readonly workspace: string;
     readonly needs: ActivityNeeds | null;
 }
 
@@ -169,7 +174,7 @@ export function activityView(cues: SoundCues, filter: ActivityFilter, ctx: { now
         if (!run) return;
         const newest = run.cues[0]!;
         const needs = run.cues.map((c) => activityNeeds(c, waiting)).find((n) => n !== null) ?? null;
-        items.push({ type: 'event', key: `${newest.id}`, kind: newest.kind, newest, ids: run.cues.map((c) => c.id), count: run.cues.length, unseen: run.cues.some((c) => !c.seen), subject: run.subject, event: cueEvent(newest.kind), workspaceId: newest.workspaceId, needs });
+        items.push({ type: 'event', key: `${newest.id}`, kind: newest.kind, newest, ids: run.cues.map((c) => c.id), count: run.cues.length, unseen: run.cues.some((c) => !c.seen), subject: run.subject, event: cueEvent(newest.kind), workspaceId: newest.workspaceId, workspace: newest.workspaceId === null ? MACHINE_NAME : cueWorkspaceName(newest.workspaceId, names), needs });
         run = null;
     };
     for (const cue of shown) {
@@ -191,7 +196,7 @@ export function activityView(cues: SoundCues, filter: ActivityFilter, ctx: { now
 
     const byPlace = new Map<string, number>();
     for (const c of [...cues].sort((a, b) => b.at - a.at)) byPlace.set(placeOf(c), (byPlace.get(placeOf(c)) ?? 0) + 1);
-    const workspaces = [...byPlace].filter(([id]) => id !== MACHINE).map(([id, count]) => ({ id, name: names.workspaces?.[id] ?? id, count }));
+    const workspaces = [...byPlace].filter(([id]) => id !== MACHINE).map(([id, count]) => ({ id, name: cueWorkspaceName(id, names), count }));
     if (byPlace.has(MACHINE)) workspaces.push({ id: MACHINE, name: MACHINE_NAME, count: byPlace.get(MACHINE)! });
 
     return {
@@ -205,4 +210,69 @@ export function activityView(cues: SoundCues, filter: ActivityFilter, ctx: { now
 /** The Activity tab's own words: how many events are new, and how many need the person, over everything kept. */
 export function activityTabCounts(cues: SoundCues, waiting: Waiting): { fresh: number; needs: number } {
     return { fresh: cues.filter((c) => !c.seen).length, needs: cues.filter((c) => activityNeeds(c, waiting) !== null).length };
+}
+
+/** The Activity table's columns, in mockup A's order: unseen dot, When, Agent, Workspace, What happened, Context, Actions. */
+export type ActivityColumn = 'dot' | 'when' | 'agent' | 'workspace' | 'what' | 'context' | 'actions';
+export const ACTIVITY_COLUMNS: readonly ActivityColumn[] = ['dot', 'when', 'agent', 'workspace', 'what', 'context', 'actions'];
+
+/**
+ * Least needed first: what folds into the second line under the event text as the board narrows (Tynn #1141). The event,
+ * its time, its unseen dot and its actions never fold: they are the row.
+ */
+export const FOLD_ORDER: readonly ActivityColumn[] = ['workspace', 'context', 'agent'];
+
+/**
+ * EACH COLUMN'S FLOOR, in px, for fitting: the width under which its words are cut to a few letters (the #2282 picture).
+ * The dot's track holds the row's left edge too (2 px border, 18 px padding: a subgrid row's padding is taken out of its
+ * first track). Actions is as wide as the widest row's buttons: Answer/Review/Retry with Open and Clear, else the two icons.
+ */
+const FLOOR_PX: Readonly<Record<Exclude<ActivityColumn, 'actions'>, number>> = { dot: 28, when: 40, agent: 96, workspace: 96, what: 160, context: 120 };
+const ACTIONS_PX = { withAction: 132, iconsOnly: 52 } as const;
+/** The table's column gap (`gap-x-3`) and the row's right padding (`pr-5`, added to the last track). */
+const GAP_PX = 12;
+const RIGHT_EDGE_PX = 20;
+
+/** The narrowest these columns can be laid out: their floors, the gaps between, the row's right edge. */
+export function activityColumnsMinPx(columns: readonly ActivityColumn[], actions: boolean): number {
+    const tracks = columns.reduce((sum, c) => sum + (c === 'actions' ? (actions ? ACTIONS_PX.withAction : ACTIONS_PX.iconsOnly) : FLOOR_PX[c]), 0);
+    return tracks + GAP_PX * Math.max(0, columns.length - 1) + RIGHT_EDGE_PX;
+}
+
+/**
+ * THE COLUMNS THAT FIT THE BOARD (Tynn #1141, issue #828). Genie's chat sits beside the Dashboard on every page, so in a
+ * 1280 px window the board is ~550 px; mockup A's seven columns at that width cut What happened and Context to a few
+ * letters. Columns fold in {@link FOLD_ORDER} — into a second line under the event text, never dropped — until what is left
+ * fits `width` (the table's measured width). `actions`: whether any row shown has its Answer/Review/Retry. `width: null`
+ * (not measured: a server render, a test with no layout) keeps every column, as mockup A drew them.
+ */
+export function fitActivityColumns({ width, actions }: { width: number | null; actions: boolean }): { columns: readonly ActivityColumn[]; folded: readonly ActivityColumn[] } {
+    if (width === null) return { columns: ACTIVITY_COLUMNS, folded: [] };
+    let columns = [...ACTIVITY_COLUMNS];
+    const folded: ActivityColumn[] = [];
+    for (const fold of FOLD_ORDER) {
+        if (activityColumnsMinPx(columns, actions) <= width) break;
+        columns = columns.filter((c) => c !== fold);
+        folded.push(fold);
+    }
+    return { columns, folded };
+}
+
+/**
+ * Each column's track: mockup A's proportions (agent 3 : workspace 2.5 : what 4 : context 6) rather than its pixels, each with
+ * a floor so a column is never squeezed to letters: the fit above folds a column before its floor is reached, and below the
+ * last fold the table scrolls sideways rather than cut the event.
+ */
+const TRACK: Readonly<Record<ActivityColumn, string>> = {
+    dot: '28px', when: '40px', agent: 'minmax(80px,3fr)', workspace: 'minmax(80px,2.5fr)', what: 'minmax(150px,4fr)', context: 'minmax(100px,6fr)', actions: 'auto',
+};
+
+/**
+ * The grid template for those columns: one value, set once on the table (the header and rows are its subgrids). Once Context
+ * folds, its words are on the event's second line, so the event column takes Context's share as well (4 + 6): at ~552 px the
+ * Agent column kept its 3 : 4 and the second line was cut to a word (the first #1141 picture at 1280).
+ */
+export function activityGridTemplate(columns: readonly ActivityColumn[]): string {
+    const what = columns.includes('context') ? TRACK.what : 'minmax(150px,10fr)';
+    return columns.map((c) => (c === 'what' ? what : TRACK[c])).join(' ');
 }

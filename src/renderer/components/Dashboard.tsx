@@ -923,7 +923,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                     </Tabs.Tab>
                 </Tabs.List>
             </Tabs>
-            {tab === 'activity' ? <ActivityTab rows={all} workspaces={workspaces} waiting={waiting} now={activityNow} initialFilter={activityFilter} /> : <>
+            {tab === 'activity' ? <ActivityTab rows={all} workspaces={workspaces} waiting={waiting} now={activityNow} initialFilter={activityFilter} width={boardWidth} /> : <>
             {/* "Dismiss all stale" or "Dismiss all older" refused: said under the header (Tynn #600). */}
             {waiting?.formRefusal && (waiting.formRefusal.itemId === 'deck:stale' || waiting.formRefusal.itemId === 'deck:older') ? (
                 <p data-deck-refusal={waiting.formRefusal.itemId} role="alert" className="px-7 pb-2 text-xs text-[var(--danger)]">{waiting.formRefusal.reason}</p>

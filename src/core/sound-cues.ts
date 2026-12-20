@@ -329,6 +329,20 @@ export interface CueNames {
     readonly workspaces?: Readonly<Record<string, string>> | undefined;
 }
 
+/**
+ * GENIE'S OWN WORKSPACES ARE INTERNAL (Tynn #1141, issue #828): Genie's OS agent lives in `__genie__` (core/os-agent.ts
+ * OS_WORKSPACE) and Genie 1's in `__system__` (core/v1-import.ts). Every reserved id has this `__…__` form; none is a
+ * workspace of the person's, so none is ever in the names a window knows, and a raw fallback drew `__gen…` on the
+ * Activity tab for each of Genie's own Deck items.
+ */
+const INTERNAL_WORKSPACE = /^__.+__$/;
+
+/** A workspace, in words: Genie's own internal ones are "Genie"; the person's are their name (the id only if none is known). */
+export function cueWorkspaceName(workspaceId: string, names: CueNames = {}): string {
+    if (INTERNAL_WORKSPACE.test(workspaceId)) return 'Genie';
+    return names.workspaces?.[workspaceId] ?? workspaceId;
+}
+
 const GITHUB_KINDS: ReadonlySet<CueKind> = new Set(['ghissue', 'ghpr', 'ghsecurity', 'ghci']);
 
 /**
@@ -339,7 +353,7 @@ export function cueSubject(cue: SoundCue, names: CueNames = {}): string {
     const agent = cue.agentId ? names.agents?.[cue.agentId] : undefined;
     if (agent) return agent;
     if (cue.who) return cue.who;
-    if (cue.workspaceId) return names.workspaces?.[cue.workspaceId] ?? cue.workspaceId;
+    if (cue.workspaceId) return cueWorkspaceName(cue.workspaceId, names);
     if (GITHUB_KINDS.has(cue.kind)) return 'GitHub';
     if (cue.kind === 'ratelimit') return 'Accounts';
     return 'Genie';
