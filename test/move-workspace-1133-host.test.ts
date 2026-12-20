@@ -238,7 +238,8 @@ describe('a failure half way through a real copy', () => {
         const outsideBefore = await listing(outside);
 
         let n = 0;
-        const disk = nodeMoveDisk({ beforeFile: () => { if (++n === 20) throw new Error('the disk went away (simulated)'); } });
+        // Tynn #1140: a same-disk move renames, so this copy-path case says the destination is on another disk.
+        const disk = { ...nodeMoveDisk({ beforeFile: () => { if (++n === 20) throw new Error('the disk went away (simulated)'); } }), sameVolume: async () => false };
         const f = fake();
         let path = source;
         const ports: WorkspaceMovePorts = {
@@ -270,7 +271,8 @@ describe('a failure half way through a real copy', () => {
         const ports: WorkspaceMovePorts = {
             ...f.ports,
             registry: { workspace: (id) => (id === 'orbit' ? { id, path, asleep: false } : null), list: () => [{ id: 'orbit', path }], setWorkspacePath: async (_id, next) => { path = next; return true; } },
-            disk: nodeMoveDisk(),
+            // Tynn #1140: another disk, so the copy path (verify, then trash) is the one under test.
+            disk: { ...nodeMoveDisk(), sameVolume: async () => false },
             fixups: { apply: async () => ({ notes: [], undo: [] }) },
             caseInsensitive: process.platform === 'win32',
         };
