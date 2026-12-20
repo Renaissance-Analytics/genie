@@ -45,7 +45,7 @@ const WORKSPACES = [
 const NAMES = { agents: { a1: 'atlas', a2: 'orbit', a3: 'ledger' }, workspaces: { orbitapi: 'orbit-api', orbitweb: 'orbit-web', ledger: 'ledger-core' } };
 const SECURITY = { ref: 'acme/ledger#7', title: 'Prototype pollution in deep-merge', repo: 'acme/ledger', severity: 'high', url: 'https://github.com/acme/ledger/security/dependabot/7', deckId: 'genie:security:acme/ledger:dependabot:7' };
 
-const QUESTION: DeckItem = { id: 'q_rounding', source: 'agent', agentId: 'a3', agentName: 'ledger', workspaceId: 'ledger', title: "Which rounding should invoices follow: banker's or half-up?", blocking: true, priority: 'normal', at: at(31), answer: { kind: 'inline', options: [{ id: 'bankers', label: "Banker's", tone: 'neutral' }] }, forwardedFrom: null } as DeckItem;
+const QUESTION: DeckItem = { id: 'q_rounding', source: 'agent-question', agentId: 'a3', agentName: 'ledger', workspaceId: 'ledger', title: "Which rounding should invoices follow: banker's or half-up?", blocking: true, priority: 'normal', at: at(31), answer: { kind: 'inline', options: [{ id: 'bankers', label: "Banker's", tone: 'neutral' }] }, forwardedFrom: null } as DeckItem;
 const UPDATE_FAILED: DeckItem = { id: 'genie:cli-update:gemini', source: 'genie', agentId: null, agentName: null, workspaceId: null, title: 'The Gemini CLI update failed: npm exited 1', blocking: false, priority: 'normal', at: at(12), answer: { kind: 'inline', options: [{ id: 'retry', label: 'Retry', tone: 'neutral' }, { id: 'dismiss', label: 'Dismiss', tone: 'neutral' }] }, forwardedFrom: null, notice: 'action' } as DeckItem;
 const SECURITY_ITEM: DeckItem = { id: SECURITY.deckId, source: 'genie', agentId: null, agentName: null, workspaceId: null, title: SECURITY.title, blocking: false, priority: 'normal', at: at(9), answer: { kind: 'inline', options: [] }, forwardedFrom: null, notice: 'action' } as DeckItem;
 
@@ -150,7 +150,8 @@ describe('the Activity tab: one row per event, in the Agents table\'s row and gr
     });
 
     it('unseen rows carry the dot; seen ones are dimmed, without it', () => {
-        const root = tab();
+        // Clear is drawn where seeing is possible: the window's store hands its onSee down.
+        const root = tab({ onSee: () => {} });
         expect(root.querySelector('[data-activity-row="r1"]')?.getAttribute('data-activity-seen')).toBe('false');
         expect(root.querySelector('[data-activity-row="r1"] [data-activity-unseen]')).not.toBeNull();
         const old = root.querySelector('[data-activity-row="r2"]')!;

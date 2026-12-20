@@ -26,7 +26,9 @@ function row(over: Partial<AgentRow> = {}): AgentRow {
     };
 }
 const noop = () => {};
-const notFancy = (html: string) => buttonTags(html).filter((t) => !/\sdata-react-fancy-button=""/.test(t));
+// A react-fancy Tabs tab is react-fancy's own button too (the Dashboard's Agents | Activity tabs, Tynn #1134; the views' tabs,
+// test/menus-not-buttons): `data-react-fancy-tabs-tab`, role="tab". Anything else must be the Button.
+const notFancy = (html: string) => buttonTags(html).filter((t) => !/\sdata-react-fancy-button=""/.test(t) && !/\sdata-react-fancy-tabs-tab=""[^>]*\srole="tab"|\srole="tab"[^>]*\sdata-react-fancy-tabs-tab=""/.test(t));
 
 describe('the Dashboard draws only react-fancy Buttons', () => {
     it('first run: Add a workspace, From a git URL, From Tynn', () => {
@@ -51,7 +53,7 @@ describe('the Dashboard draws only react-fancy Buttons', () => {
             />,
         );
         // POSITIVE CONTROL: each kind of button this state offers is in the markup.
-        for (const attr of ['data-dashboard-filter="sleeping"', 'data-dashboard-filter="stopped"', 'data-action="chat-genie"', 'data-open-workspace="tynn"', 'data-action="locate-repo"', 'data-add-agent="moic"', 'data-fix="Sign in to kimi"', 'data-door="agent"']) {
+        for (const attr of ['data-dashboard-tab="agents"', 'data-dashboard-tab="activity"', 'data-dashboard-filter="sleeping"', 'data-dashboard-filter="stopped"', 'data-action="chat-genie"', 'data-open-workspace="tynn"', 'data-action="locate-repo"', 'data-add-agent="moic"', 'data-fix="Sign in to kimi"', 'data-door="agent"']) {
             expect(html, attr).toContain(attr);
         }
         expect(buttonTags(html).length).toBeGreaterThanOrEqual(8);
