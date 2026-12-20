@@ -30,7 +30,9 @@
  * seeded with an earlier row the person had seen, one still unseen, and one eight days old; the old one is gone from the tab
  * and from the file, the others are drawn as seeded; then the app and genie-host are killed and started again on the same
  * home, and the Activity tab shows the same rows with the same seen state, the security row's × included:
- * 10-activity-before-restart-1280.png, 11-activity-after-host-restart-1280.png (toast column hidden for these two); proof.json. Exit 0 all proven; 1 a check
+ * 10-activity-before-restart-1280.png, 11-activity-after-host-restart-1280.png (toast column hidden for these two); each also
+ * at 1920 px (10b-, 11b-…-wide-1920.png), and both widths measured (Tynn #1141, 26-27): Genie's own Deck rows say "Genie"
+ * where their workspace goes, no "__gen" is readable, the event text keeps ≥140 px, and wide every column is drawn; proof.json. Exit 0 all proven; 1 a check
  * failed; 2 cannot run here.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -267,12 +269,32 @@ async function connectWindow(port) {
 // Every row on the Activity tab: its id and whether it is drawn seen (the tab must be open).
 const activityRows = [() => [...document.querySelectorAll('[data-activity] [data-activity-row]')].map((r) => ({ id: r.getAttribute('data-cue-id'), kind: r.getAttribute('data-cue-kind'), seen: r.getAttribute('data-cue-seen'), text: (r.textContent ?? '').replace(/\s+/g, ' ').trim() }))];
 const rowById = (rows, id) => rows.find((r) => r.id === id) ?? null;
-// A picture of the Activity rows themselves, at 1280x800: the ACTION toasts (proven above, and still there) would cover them,
-// so the toast column is hidden for this one picture only and shown again at once.
-async function shotRows(name) {
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 800, deviceScaleFactor: 1, mobile: false });
+// What the Activity table reads as, measured in the page (Tynn #1141): its columns and their drawn widths, its folded
+// columns, how many rows say "Genie" where their workspace goes (Genie's own Deck items: the positive control), and whether
+// "__gen" is anywhere a person can read it — the text, any tooltip, any accessible name.
+const activityLayout = [() => {
+    const area = document.querySelector('[data-activity]');
+    const t = area?.querySelector('[role="table"]');
+    if (!area || !t) return null;
+    const width = (col) => Math.round(t.querySelector(`[role="columnheader"][data-activity-col="${col}"]`)?.getBoundingClientRect().width ?? 0);
+    const words = [area.innerText, ...[...area.querySelectorAll('[title],[aria-label]')].map((e) => `${e.getAttribute('title') ?? ''} ${e.getAttribute('aria-label') ?? ''}`)].join('\n');
+    const genieRows = [...t.querySelectorAll('[data-activity-row]')].filter((r) => (r.querySelector('[data-activity-workspace-name]')?.textContent ?? '').trim() === 'Genie').length;
+    return { board: Math.round(t.getBoundingClientRect().width), columns: [...t.querySelectorAll('[role="columnheader"]')].map((h) => h.getAttribute('data-activity-col')), folded: t.getAttribute('data-activity-folded') ?? '', what: width('what'), context: width('context'), agent: width('agent'), genieRows, internal: words.includes('__gen') };
+}];
+// Pictures of the Activity rows themselves, at 1280x800 with Genie's chat open (the board at its narrowest) and at 1920x1000
+// (wide): the ACTION toasts (proven above, and still there) would cover them, so the toast column is hidden for these
+// pictures only and shown again at once. Each width is measured as well as pictured (Tynn #1141).
+async function shotRows(name, wideName, n) {
     await ev(`(() => { const c = document.querySelector('[data-toast-column]'); if (c) c.style.visibility = 'hidden'; return true; })()`);
-    await shot(name);
+    for (const [width, height, file, label] of [[WIDTH, 800, name, 'narrow'], [1920, 1000, wideName, 'wide']]) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        await sleep(600);
+        const m = await ev(activityLayout);
+        proof.seen[`${file}`] = m;
+        check(`${n}${label === 'narrow' ? 'a' : 'b'}. Activity at ${width} px (${label}): Genie's Deck rows say "Genie", no "__gen" readable anywhere, the event text ≥140 px${label === 'wide' ? ', every column with Context ≥100 px' : ', whatever folded is under it'}`,
+            m !== null && m.genieRows >= 1 && !m.internal && m.what >= 140 && (label === 'wide' ? m.columns.length === 7 && m.context >= 100 : !m.columns.includes('context') || m.context >= 100), m);
+        await shot(file);
+    }
     await ev(`(() => { const c = document.querySelector('[data-toast-column]'); if (c) c.style.visibility = ''; return true; })()`);
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1050, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
 }
@@ -429,7 +451,7 @@ try {
     // The × above was posted to the host, which keeps it for the person: on disk before anything is killed.
     const sawOnDisk = await (async () => { const until = Date.now() + 10_000; while (Date.now() < until) { const f = readActivityFile(); if (secRowId && f?.rows?.some((r) => r.id === secRowId) && (f.seen?.owner ?? []).includes(secRowId)) return true; await sleep(300); } return false; })();
     check('22. the security row and its × are in genie-host\'s file: the window keeps no list of its own', sawOnDisk, { secRowId });
-    await shotRows('10-activity-before-restart-1280');
+    await shotRows('10-activity-before-restart-1280', '10b-activity-before-restart-wide-1920', 26);
     const hostBefore = hostPidNow();
     cdp.close();
     const leftRunning = await endApp();
@@ -451,7 +473,7 @@ try {
     proof.seen.activityAfter = histAfter;
     const same = histBefore.every((b) => { const a = rowById(histAfter, b.id); return a !== null && a.seen === b.seen; });
     check('25. after the restart the Activity tab shows the same rows with the same seen state: the earlier ones, the security row seen by its ×', histBefore.length >= 3 && same && rowById(histAfter, secRowId)?.seen === 'true' && rowById(histAfter, HIST_UNSEEN.id)?.seen === 'false' && rowById(histAfter, HIST_SEEN.id)?.text.includes(HIST_SEEN.context) && rowById(histAfter, HIST_OLD.id) === null, { before: histBefore.map((r) => [r.id, r.seen]), after: histAfter.map((r) => [r.id, r.seen]) });
-    await shotRows('11-activity-after-host-restart-1280');
+    await shotRows('11-activity-after-host-restart-1280', '11b-activity-after-host-restart-wide-1920', 27);
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);
