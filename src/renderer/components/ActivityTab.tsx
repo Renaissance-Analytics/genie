@@ -210,7 +210,8 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                                     // THE SECOND LINE (Tynn #1141): what folded out of the columns, under the event text, with its badge.
                                     <span data-activity-secondary="" className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-4 text-[var(--fg-3)]">
                                         {fit.folded.includes('agent') ? <span className="flex min-w-0 max-w-[35%] shrink-0 items-center gap-1.5 font-medium text-[var(--fg-2)]">{agentCell}</span> : null}
-                                        {fit.folded.includes('workspace') ? <span className="flex min-w-0 max-w-[40%] shrink-0 items-center gap-1.5">{workspaceCell}</span> : null}
+                                        {/* Not when it only repeats the agent: Genie's own row in Genie's own workspace, a flow named for its workspace. */}
+                                        {fit.folded.includes('workspace') && item.workspace !== item.subject ? <span className="flex min-w-0 max-w-[40%] shrink-0 items-center gap-1.5">{workspaceCell}</span> : null}
                                         {fit.folded.includes('context') ? contextCell : null}
                                     </span>
                                 ) : null}

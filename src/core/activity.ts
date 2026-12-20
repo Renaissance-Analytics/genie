@@ -267,7 +267,12 @@ const TRACK: Readonly<Record<ActivityColumn, string>> = {
     dot: '28px', when: '40px', agent: 'minmax(80px,3fr)', workspace: 'minmax(80px,2.5fr)', what: 'minmax(150px,4fr)', context: 'minmax(100px,6fr)', actions: 'auto',
 };
 
-/** The grid template for those columns: one value, set once on the table (the header and rows are its subgrids). */
+/**
+ * The grid template for those columns: one value, set once on the table (the header and rows are its subgrids). Once Context
+ * folds, its words are on the event's second line, so the event column takes Context's share as well (4 + 6): at ~552 px the
+ * Agent column kept its 3 : 4 and the second line was cut to a word (the first #1141 picture at 1280).
+ */
 export function activityGridTemplate(columns: readonly ActivityColumn[]): string {
-    return columns.map((c) => TRACK[c]).join(' ');
+    const what = columns.includes('context') ? TRACK.what : 'minmax(150px,10fr)';
+    return columns.map((c) => (c === 'what' ? what : TRACK[c])).join(' ');
 }
