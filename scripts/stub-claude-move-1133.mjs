@@ -16,12 +16,17 @@
  *   --version        `2.1.300 (Claude Code)`
  *   auth status      exit 0: signed in
  *   anything else    a session: every control request answered (initialize with its models); each `user` frame answered with
- *                    a turn, and a line appended to the conversation's file under the folder's key. The FIRST turn of the
- *                    stub's whole state lasts 12 s (a word a second), so a drain has a turn to wait for.
+ *                    a turn, and a line appended to the conversation's file under the folder's key. A turn ends at once,
+ *                    unless its prompt carries HOLD_MARKER: that turn HOLDS (a word a second) until the row writes
+ *                    <state>/release-held-turn, so a drain has a turn to wait for for as long as the row needs to see it.
+ *                    (It used to be "the first turn of the stub's whole state lasts 12 s"; Genie's usage probe runs this same
+ *                    stub in a folder of its own, and on main at 173d68b0 its turn came 4 ms first and took the long turn, so
+ *                    the agent was between turns at Move and the drain was never photographed.) A held turn that is never
+ *                    released ends after HOLD_BOUND_MS, past the drain's own 120 s bound, so a broken row cannot hang it.
  *
  * Every event is a line in <state>/events.log, with its time, pid and folder: the row reads them.
  */
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -60,9 +65,12 @@ process.on('uncaughtException', (error) => { event(`crash ${String(error?.stack 
 const MODELS = [{ value: 'default', displayName: 'Default (recommended)', description: 'Use the default model', resolvedModel: 'claude-opus-5-5' }];
 const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
 const stream = (e) => send({ type: 'stream_event', session_id: SESSION, parent_tool_use_id: null, event: e });
+/** The row's prompt carries this; scripts/move-workspace-cdp.mjs names the same text. */
+const HOLD_MARKER = '[row: hold this turn until released]';
+const RELEASE = join(state, 'release-held-turn');
+const HOLD_BOUND_MS = 300_000;
 let turns = 0;
 let chain = Promise.resolve();
-const firstTurnEver = !existsSync(join(state, 'had-a-turn'));
 async function turn(text) {
     const n = ++turns;
     const id = `msg_move_${n}`;
@@ -72,11 +80,18 @@ async function turn(text) {
     send({ type: 'system', subtype: 'init', session_id: SESSION, claude_code_version: VERSION, model: 'claude-opus-5-5', tools: [], mcp_servers: [], cwd });
     stream({ type: 'message_start', message: { id, usage: { input_tokens: 10, output_tokens: 1 } } });
     stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
-    const words = n === 1 && firstTurnEver ? 12 : 1;
-    writeFileSync(join(state, 'had-a-turn'), '1');
-    for (let i = 0; i < words; i++) {
-        stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `${i === 0 ? '' : ' '}working${i}` } });
-        if (words > 1) await new Promise((r) => setTimeout(r, 1000));
+    const word = (i) => stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `${i === 0 ? '' : ' '}working${i}` } });
+    word(0);
+    if (String(text).includes(HOLD_MARKER)) {
+        event(`turn ${n} holding key=${key}`);
+        const bound = Date.now() + HOLD_BOUND_MS;
+        let i = 1;
+        let next = Date.now() + 1000;
+        while (!existsSync(RELEASE) && Date.now() < bound) {
+            await new Promise((r) => setTimeout(r, 200));
+            if (Date.now() >= next) { word(i++); next += 1000; }
+        }
+        event(existsSync(RELEASE) ? `turn ${n} released` : `turn ${n} hold bound reached`);
     }
     appendFileSync(conversation(SESSION), `${JSON.stringify({ type: 'assistant', sessionId: SESSION, cwd, message: { role: 'assistant', content: `turn ${n} done` } })}\n`);
     event(`turn ${n} ended`);

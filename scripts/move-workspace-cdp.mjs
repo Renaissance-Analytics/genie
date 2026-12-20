@@ -8,10 +8,14 @@
  * keeps its conversations by folder exactly as the real one does (scripts/stub-claude-move-1133.mjs: `--resume` finds a
  * conversation only under the key of the folder it starts in, and refuses otherwise).
  *
- *   M0  CONTROL: the agent runs, mid-turn, and its conversation is on disk under the OLD folder's key.
+ *   M0  CONTROL: the agent runs, mid-turn, and its conversation is on disk under the OLD folder's key. Its prompt carries the
+ *       stub's HOLD_MARKER, so the stub holds that turn open until this row writes the release (after M2's drain photograph).
  *   M1  Settings → Workspace → Move workspace: the dialog shows the workspace's size, the destination's free space and where
  *       it lands (photographed).
+ *   M2a CONTROL, just before Move: the agent is mid-turn, by Genie's own reading and by the stub's (its turn holding, not
+ *       released, not ended). Without it the drain is instant and M2 cannot be proven: this fails loudly, not as a race.
  *   M2  Move: the progress is shown while the agent drains (photographed), and while the files copy when a poll catches it.
+ *       Then the row releases the held turn and the drain ends at the turn's natural end.
  *   M3  done (photographed): the registry names the new folder; the old one is in a trash entry beside it, with its record.
  *   M4  the agent started again IN THE NEW FOLDER and RESUMED ITS CONVERSATION: the stub's `resume found` under the new key
  *       (a missing conversation would have been `resume missing` and an exit), and it answers the next turn there.
@@ -43,6 +47,9 @@ const AGENT = `agent_${'a1b2c3d4'.repeat(4)}`;
 const SESSION = '5c1e7a2d-3b4f-4a6e-9c0d-1f2e3a4b5c6d';
 const BIG_FILES = 40;
 const BIG_BYTES = 4 * 1024 * 1024;
+/** The stub holds a turn whose prompt carries this until the row writes RELEASE beside it (scripts/stub-claude-move-1133.mjs). */
+const HOLD_MARKER = '[row: hold this turn until released]';
+const RELEASE = 'release-held-turn';
 const cleanups = [];
 
 const lines = (text) => text.split(/\r?\n/).filter(Boolean);
@@ -85,7 +92,7 @@ function stubClaude(root) {
     mkdirSync(join(dir, 'state'), { recursive: true });
     const file = join(dir, 'stub-claude-move-1133.mjs');
     copyFileSync(resolve('scripts', 'stub-claude-move-1133.mjs'), file);
-    return { file, events: join(dir, 'state', 'events.log') };
+    return { file, events: join(dir, 'state', 'events.log'), release: join(dir, 'state', RELEASE) };
 }
 
 /** The workspace's files: a committed file, ignored ones, large ones, and a link to a folder outside it. */
@@ -134,19 +141,23 @@ async function run() {
     mkdirSync(destination, { recursive: true });
     const target = join(destination, 'ws');
     const events = () => lines(readOr(stub.events));
+    /** Ends the agent's held turn (once); also on the way out, so a failed run never leaves it to its bound. */
+    const releaseTurn = (why) => { if (existsSync(stub.release)) return; writeFileSync(stub.release, why); console.log(`  the held turn released: ${why}`); };
 
     const app = launch(h, { port: PORT, inspect: INSPECT, label: 'move' });
-    cleanups.push(async () => { keepLogs(h, stub.events); const pid = hostPid(h); if (app.child?.pid) killHard(app.child.pid); if (pid) killHard(pid); await sleep(1500); });
+    cleanups.push(async () => { try { releaseTurn('the run ended'); } catch { /* bounded */ } keepLogs(h, stub.events); const pid = hostPid(h); if (app.child?.pid) killHard(app.child.pid); if (pid) killHard(pid); await sleep(1500); });
     const { cdp } = await attach({ port: PORT, inspect: INSPECT, label: 'move' });
     await closeWhatsNew((expression) => cdp.evaluate(expression));
 
-    step('1', 'the agent started and given its long first turn');
+    step('1', 'the agent started and given a turn the stub holds open until the row releases it');
     await call(cdp, (id) => { window.genieTest.agents.restart(id, 'graceful'); return true; }, AGENT);
     const started = await until(async () => { const d = await detail(cdp); return d.running && d.starting === false ? d : null; }, 90_000);
-    const asked = await prompt(cdp, 'Remember the word lantern, then keep working.');
+    const asked = await prompt(cdp, `Remember the word lantern, then keep working. ${HOLD_MARKER}`);
     // The AGENT's turn, by its folder's key: Genie's usage probe runs the same CLI in a folder of its own, and its turn can come
-    // first (run 1220-144636-b146a5 read the probe's and looked for the agent's conversation before it was written).
-    const turning = await until(() => events().find((l) => / turn \d+ key=/.test(l) && l.includes(`key=${keyOf(source)} `)) ?? null, 60_000);
+    // first (run 1220-144636-b146a5 read the probe's and looked for the agent's conversation before it was written). The hold is
+    // the agent's prompt's, never "the stub's first turn": on main at 173d68b0 the probe's turn came 4 ms first and took that.
+    const holdingLine = () => events().find((l) => / turn \d+ holding key=/.test(l) && l.includes(`key=${keyOf(source)} `)) ?? null;
+    const turning = await until(holdingLine, 60_000);
     const config = / config=(.+?) args=/.exec(events().find((l) => / session start /.test(l) && l.includes(`cwd=${source}`)) ?? '')?.[1] ?? null;
     const oldConversation = config ? join(config, 'projects', keyOf(source), `${SESSION}.jsonl`) : null;
     if (!check(Boolean(started) && Boolean(turning) && oldConversation !== null && existsSync(oldConversation), 'M0. CONTROL: the agent runs, mid-turn, and its conversation is on disk under the old folder’s key', `${oldConversation ?? 'no config dir read'}; prompt ${asked}`)) {
@@ -177,11 +188,18 @@ async function run() {
     await shoot(cdp, 'move-dialog');
 
     step('3', 'Move: the progress while the agent drains and the files copy');
-    const inTurn = (await detail(cdp)).inTurn;
-    console.log(`  the agent is ${inTurn ? 'mid-turn' : 'between turns'} at Move`);
+    // CONTROL: the agent is provably mid-turn when Move is pressed, by Genie (inTurn) and by the stub (holding, not released or
+    // ended). An agent between turns drains at once and the drain cannot be photographed: that is this check failing, not M2 racing.
+    const genieInTurn = await until(async () => ((await detail(cdp)).inTurn ? true : null), 15_000);
+    const held = holdingLine();
+    const heldPid = / pid=(\d+) /.exec(held ?? '')?.[1] ?? null;
+    const heldTurn = / turn (\d+) holding /.exec(held ?? '')?.[1] ?? null;
+    const heldEnded = heldPid !== null && events().some((l) => l.includes(` pid=${heldPid} `) && new RegExp(` turn ${heldTurn} (released|ended|hold bound reached)`).test(l));
+    check(genieInTurn === true && held !== null && !heldEnded && !existsSync(stub.release), 'M2a. CONTROL: the agent is mid-turn at Move (Genie reads it in a turn; the stub holds it)',
+        `genie inTurn ${genieInTurn === true}; stub ${held ? (heldEnded ? 'held turn already ended' : 'holding') : 'no held turn'}`);
     await click(cdp, '[data-action="move-confirm"]');
     const seen = new Set();
-    const shots = [];
+    let drainShot = null;
     const end = Date.now() + 600_000;
     let final = null;
     while (Date.now() < end) {
@@ -195,14 +213,21 @@ async function run() {
         if (view?.phase && !seen.has(view.phase)) {
             seen.add(view.phase);
             console.log(`  phase: ${view.phase}`);
-            if (view.phase === 'draining' || view.phase === 'copying') shots.push(await shoot(cdp, `move-progress-${view.phase}`));
+            if (view.phase === 'draining' || view.phase === 'copying') {
+                const shot = await shoot(cdp, `move-progress-${view.phase}`);
+                if (view.phase === 'draining') drainShot = shot;
+            }
         }
+        // The drain has been seen and photographed (or the move is past it): the agent may end its turn now.
+        if (view?.phase && (drainShot !== null || view.phase !== 'draining')) releaseTurn(`phase ${view.phase}${drainShot ? ', the drain photographed' : ''}`);
         if (view?.done || view?.failed) { final = view; break; }
         await sleep(150);
     }
+    releaseTurn('the move ended');
     // The copy of this fixture takes half a second on the Windows VM's disk (run 1220-141555-596969), less than a poll can be
-    // sure to catch; the drain waits for the agent's turn, so the progress is always caught there. Copying is photographed when seen.
-    check(seen.has('draining') && shots.some(Boolean), 'M2. the progress was shown while the move ran (photographed)', [...seen].join(' → '));
+    // sure to catch; the drain waits for the agent's held turn (M2a), so the progress is always caught there. Copying is
+    // photographed when seen.
+    check(seen.has('draining') && drainShot !== null, 'M2. the progress was shown while the move ran (photographed)', [...seen].join(' → '));
     const doneText = await textAt(cdp, '[data-move-done]');
     if (!check(final?.done === true, 'M3a. the move is done', final?.failed ?? doneText ?? 'neither done nor failed within 10 minutes')) {
         await shoot(cdp, 'move-failed');
