@@ -70,6 +70,12 @@ export interface HostRemoteApiPorts {
      * local-remote event: who is connected and who asks to pair, which the window's notifications read at boot. Absent = null.
      */
     readonly remote?: { now(): import('../core/remote-watch.js').RemoteWatchView; subscribe(listener: (view: import('../core/remote-watch.js').RemoteWatchView) => void): () => void };
+    /**
+     * GENIE-HOST'S ACTIVITY HISTORY, FROM ITS START (Tynn #1139; main/activity-log-host.ts): that it changed, said to every
+     * window (`activity-log` to another machine's, `local-activity-log` to this machine's), which reads it again. A signal:
+     * no rows ride on it, and each caller's read answers its own person's seen state.
+     */
+    readonly activityLog?: { onChange(listener: () => void): () => void };
 }
 
 export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {

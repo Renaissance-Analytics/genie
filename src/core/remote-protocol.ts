@@ -42,6 +42,15 @@ export const REMOTE_SCHEMA = '2026.11.18';
 export const ACCOUNTS_METHODS = ['accounts.list', 'accounts.act', 'accounts.dismissOffer'] as const;
 export type AccountsMethod = (typeof ACCOUNTS_METHODS)[number];
 
+/**
+ * THE ACTIVITY HISTORY (Tynn #1139): genie-host's one log of what sounded, for every client. `list` is what this caller
+ * has (its seen state is its person's own); `see` marks some rows, all, a route's or an agent's seen, for that person
+ * only, so it is a read like `list` (it changes nothing of the host but what this person has looked at, and a view-only
+ * or read-only person may clear their own history). `probe` is the test VMs' door (GENIE_PAGE_PROBE): local only.
+ */
+export const ACTIVITY_LOG_METHODS = ['activityLog.list', 'activityLog.see', 'activityLog.probe'] as const;
+export type ActivityLogMethod = (typeof ACTIVITY_LOG_METHODS)[number];
+
 export const REMOTE_METHODS = [
     'snapshot',
     'agentDetail',
@@ -233,6 +242,7 @@ export const REMOTE_METHODS = [
     ...MARKETPLACE_METHODS,
     ...GAPP_METHODS,
     ...ACCOUNTS_METHODS,
+    ...ACTIVITY_LOG_METHODS,
 ] as const;
 export type RemoteMethod = (typeof REMOTE_METHODS)[number];
 
@@ -286,7 +296,12 @@ export const LOCAL_EVENTS = { updates: 'local-updates', activity: 'local-activit
     registry: 'local-registry',
     // genie-host's front door (core/front-door-watch.ts), to a connection that said frontdoor.watch: main's own client, for
     // its browser sessions, site panels, cookie bridge and GApp windows (Tynn #1046, 2g-4d-D1).
-    frontdoor: 'local-frontdoor' } as const;
+    frontdoor: 'local-frontdoor',
+    // That genie-host's activity log changed (Tynn #1139): every window of this machine reads it again.
+    activityLog: 'local-activity-log' } as const;
+
+/** That genie-host's activity log changed (Tynn #1139), to another machine's window: it reads it again. A signal, no rows. */
+export const ACTIVITY_LOG_EVENT = 'activity-log';
 
 /** What another window on an agent is typing (Tynn #730), to a remote connection; this machine's windows hear LOCAL_EVENTS.typing. */
 export const TYPING_EVENT = 'agent-typing';
@@ -492,6 +507,10 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'accounts.list': 'read',
     'accounts.act': 'write',
     'accounts.dismissOffer': 'write',
+    // The activity history (Tynn #1139): reading it and marking what this person saw are reads; the probe is local.
+    'activityLog.list': 'read',
+    'activityLog.see': 'read',
+    'activityLog.probe': 'local',
 };
 
 /**

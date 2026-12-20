@@ -4,10 +4,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { alertSound, type AlertKind } from '../src/core/alerts.js';
 import { SecurityNoticeBook } from '../src/core/security-notices.js';
-import { addCue, cueOfAction, cueWanted, NO_CUES, type NewCue, type SoundCues } from '../src/core/sound-cues.js';
+import { addCue, cueWanted, NO_CUES, type NewCue, type SoundCues } from '../src/core/sound-cues.js';
 import { playAlertSound } from '../src/renderer/alert-sound.js';
 import { ActivityTab } from '../src/renderer/components/ActivityTab.js';
-import { soundAndCue } from '../src/renderer/sound-and-cue.js';
+import { ActivityRecorder } from '../src/main/activity-log-host.js';
 import { SoundCuesContext } from '../src/renderer/sound-cues-context.js';
 import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
 
@@ -49,11 +49,15 @@ describe('a kind that waits on the person is cued whatever its sound', () => {
 });
 
 describe('a REAL security alert with DEFAULT settings (sound None): its chip and its toast', () => {
-    it('the window’s one path (soundAndCue) keeps its chip, plays nothing, and the Dashboard’s Activity draws its row and the ACTION toast', () => {
+    it('genie-host keeps its row (Tynn #1139: the history is the host\'s), the window plays nothing, and the Dashboard\'s Activity draws the row and the ACTION toast', () => {
         const settings = {};
         const added: NewCue[] = [];
-        soundAndCue({ sound: alertSound('ghsecurity', settings), volume: 1, cue: cueOfAction({ agentId: null, kind: 'ghsecurity', alerts: [ABOUT] }, [], NOW, 'cue-sec'), settings, add: (c) => { added.push(c); } });
+        // genie-host's recorder, with DEFAULT settings: the security alert waits on the person, so it is kept.
+        const recorder = new ActivityRecorder({ store: { add: (c) => { added.push(c); return true; } }, settings: () => settings, agent: () => undefined, now: () => NOW, id: () => 'cue-sec', later: (run) => run() });
+        recorder.action({ agentId: null, kind: 'ghsecurity', alerts: [ABOUT] });
         expect(added).toHaveLength(1);
+        // ...and the window's sound for it, its default: None, so nothing plays.
+        playAlertSound(alertSound('ghsecurity', settings), 1);
         expect(vi.mocked(playAlertSound)).toHaveBeenCalledWith(null, 1);
 
         let cues: SoundCues = NO_CUES;

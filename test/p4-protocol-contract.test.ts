@@ -85,6 +85,8 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     headroom: [], accountRetry: ['agent_a'],
     // Client/host split step 2a (Tynn #895): the account chips, for every client.
     'accounts.list': [], 'accounts.act': [{ kind: 'rename', id: 'acct_1', label: 'Work' }], 'accounts.dismissOffer': ['offer_1'],
+    // The activity history (Tynn #1139): this host keeps no log, and says so the same both ways.
+    'activityLog.list': [], 'activityLog.see': [{ ids: ['cue_1'] }], 'activityLog.probe': [{ action: { agentId: null, kind: 'ghci' } }],
     'inbox.sendFile': ['agent_a', 'hello', 'sample.txt', 'b2s='],
     'files.children': ['work', ''], 'files.open': ['work', 'missing.txt'],
     'files.readMedia': ['work', 'missing.png'], 'files.upload': ['work', '', null],
