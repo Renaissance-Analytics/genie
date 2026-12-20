@@ -74,7 +74,8 @@ const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('he
 const sameFolder = (a, b) => (WIN ? a.toLowerCase() === b.toLowerCase() : a === b);
 /** As Claude Code writes a folder's key in its .claude.json: forward slashes on Windows too. */
 const claudeKey = (p) => p.replace(/\\/g, '/');
-const plain = (text) => String(text ?? '').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '').replace(/[\r\n]+/g, ' ');
+/** Without escapes. An OSC ends at BEL or ST (ESC \\): `[^\x07\x1b]`, or bash's OSC-7 (ST) would swallow what follows to the next BEL. */
+const plain = (text) => String(text ?? '').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '').replace(/[\r\n]+/g, ' ');
 /** The shell's output shows this folder (either slash; without case on Windows). */
 const shows = (text, folder) => { const n = (s) => (WIN ? s.replace(/\\/g, '/').toLowerCase() : s); return n(plain(text)).includes(n(folder)); };
 
@@ -95,11 +96,11 @@ const writeTerminal = (cdp, id, data) => call(cdp, (tid, d) => Promise.resolve(w
 const scrollbackOf = (cdp, id) => call(cdp, (tid) => window.genieTest.terminals.attach('crash', tid).then((t) => t?.scrollback ?? null), id);
 const settingOf = (cdp, key) => call(cdp, (k) => window.genieTest.workspaces.settings('crash').then((r) => (r.ok ? r.values[k] ?? null : null)), key);
 const setSetting = (cdp, key, value) => call(cdp, (k, v) => window.genieTest.workspaces.setSetting('crash', k, v).then((r) => r.ok), key, value);
-/** The command that prints a shell's folder: `cd` for cmd, `pwd -W` for Git Bash (its drive path, not /c/...), `pwd` for the rest (PowerShell's prints its Path). */
+/** The command that prints a shell's folder: `cd` for cmd, `pwd -W` for Git Bash (its drive path, not /c/...), the whole Path for PowerShell (its `pwd` table cuts it short), `pwd` for the rest. */
 const whereCommand = (shell) => {
     const name = String(shell).split(/[\\/]/).pop() ?? '';
     if (/^cmd(\.exe)?$/i.test(name)) return 'cd\r';
-    if (/pwsh|powershell/i.test(name)) return 'pwd\r';
+    if (/pwsh|powershell/i.test(name)) return '(Get-Location).Path\r';
     return WIN ? 'pwd -W\r' : 'pwd\r';
 };
 
@@ -155,12 +156,15 @@ function fillWorkspace(h) {
 }
 
 /**
- * A folder on ANOTHER disk than the run's home, for the copy cases (B and C): MOVE_WS_CROSS_DEST, else the Windows VM's
- * temporary disk or Linux's /dev/shm (a tmpfs, always its own device). `null` when none has another device.
+ * A folder on ANOTHER disk than the run's home, for the copy cases (B and C): MOVE_WS_CROSS_DEST, else (Windows) another
+ * drive letter or the system drive's own folders (the queue VM works on its temporary D: disk, so C: is the other one), or
+ * (Linux) /dev/shm (a tmpfs, always its own device). `null` when none has another device.
  */
 function secondDisk(root) {
     const homeDev = statSync(root).dev;
-    const candidates = [process.env.MOVE_WS_CROSS_DEST, ...(WIN ? ['D:\\', 'E:\\'] : ['/dev/shm', '/mnt'])].filter(Boolean);
+    const sys = `${process.env.SystemDrive || 'C:'}\\`;
+    const winCandidates = ['D:\\', 'E:\\', join(sys, 'Users', 'Public'), process.env.USERPROFILE, process.env.LOCALAPPDATA, sys];
+    const candidates = [process.env.MOVE_WS_CROSS_DEST, ...(WIN ? winCandidates : ['/dev/shm', '/mnt'])].filter(Boolean);
     for (const c of candidates) {
         try {
             const dir = join(c, `genie-move-row-${randomBytes(4).toString('hex')}`);

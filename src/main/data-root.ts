@@ -108,7 +108,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/gen-ca/', false, 'the .gen certificate authority, with its private key', { names: ['ca.crt', 'ca.key', 'leaf.crt', 'leaf.key', 'adopted.json', 'trust-prompt.json'] }),
     state('runtime/workspace-trust.json', false, 'which workspaces the person trusted, on this machine'),
     state('runtime/accounts.json', false, 'the provider accounts and which is active', { atStart: true }),
-    state('accounts/', false, 'each provider account’s own folder: the provider keeps its login there'),
+    state('accounts/', false, 'each provider account’s own folder: the provider keeps its login there', { names: ['.claude.json'] }),
     state('browser/', false, 'the Genie browser’s profiles, one per workspace: the sites’ logins'),
     state('secrets/', false, 'the sealed secrets of a host that keeps them in files, having no OS keychain'),
     state('v1-import.json', false, 'that Genie 1’s data was imported here, once'),

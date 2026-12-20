@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import { lstat, mkdir, open, readdir, readFile, readlink, realpath, copyFile, rename, rmdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, readlink, realpath, copyFile, rmdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { carryClaudeProjects, claudeProjectKey, isSameOrInside, rebasePath, rewriteGitConfigWorktree, rewriteGitPointer } from '../core/workspace-move.js';
 import { removeTreeNoFollow } from './workspace-move-copy.js';
+import { renameOver } from '../core/atomic-rename.js';
 
 /**
  * MOVE WORKSPACE, THE PATH-BOUND STATE (Tynn #1133): what still names the old folder once every file is in the new one.
@@ -323,7 +324,6 @@ export function claudeConfigFiles(input: { home: string; legacyHome: string; acc
 
 type JsonObject = Record<string, unknown>;
 const isObject = (v: unknown): v is JsonObject => typeof v === 'object' && v !== null && !Array.isArray(v);
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * CHANGE ONE KEY OF A JSON FILE OTHERS WRITE TOO. `change` gets the parsed file and answers the new one, or `null` for no
@@ -350,12 +350,8 @@ async function updateJsonFile(file: string, change: (json: JsonObject) => JsonOb
             await beforeWrite?.(file);
             // Read again just before the rename: someone else wrote it since, so start over on what they wrote.
             if ((await readFile(real, 'utf8')) !== text) { await unlink(temp).catch(() => {}); continue; }
-            for (let tries = 0; ; tries += 1) {
-                try { await rename(temp, real); break; } catch (error) {
-                    if (tries >= 10 || !['EPERM', 'EBUSY', 'EACCES'].includes(errCode(error))) throw error;
-                    await sleep(100);
-                }
-            }
+            // The shared last step of every atomic write: a bounded retry while Windows reports a brief lock (Tynn #580).
+            await renameOver(temp, real);
             return true;
         } catch (error) {
             await unlink(temp).catch(() => {});
