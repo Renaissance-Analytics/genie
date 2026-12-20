@@ -176,7 +176,7 @@ function MoveDialog({ workspaceName, path, ops, pollMs, following: followAtOpen,
             <Modal.Body>
                 <div data-move-dialog="" className="flex flex-col gap-3 text-sm">
                     <div className="flex flex-col gap-0.5">
-                        <span className="text-[var(--fg-3)]">Now in</span>
+                        <span className="text-[var(--fg-3)]">{status === null && !following ? 'Now in' : 'From'}</span>
                         <span data-move-source="" className="font-mono text-[12px]">{status?.source ?? path}</span>
                     </div>
                     {status === null && !following ? (
