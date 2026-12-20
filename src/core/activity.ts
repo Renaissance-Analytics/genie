@@ -180,7 +180,9 @@ export function activityView(cues: SoundCues, filter: ActivityFilter, ctx: { now
             day = label;
         }
         const subject = cueSubject(cue, names);
-        const key = `${cue.kind}|${subjectKey(cue, subject)}|${cue.what ?? ''}`;
+        // A question is its own row, each waiting on its own answer: two from one agent back to back are two rows.
+        const own = GROUP[cue.kind] === 'questions' ? `|${cue.deckId ?? cue.detail}` : '';
+        const key = `${cue.kind}|${subjectKey(cue, subject)}|${cue.what ?? ''}${own}`;
         if (run && run.key === key) { run.cues.push(cue); continue; }
         close();
         run = { key, cues: [cue], subject };

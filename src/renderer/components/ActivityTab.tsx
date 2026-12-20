@@ -48,10 +48,12 @@ export interface ActivityTabProps {
 
 /**
  * The grid every row shares, header and day lines included: mockup A's columns, in its proportions (150 : 128 : 210 : the
- * rest) rather than its pixels. Genie's chat sits beside the board on every page, so the board is often ~870 px, where
- * fixed widths left Context a few pixels; Actions is as wide as the widest row's buttons (one grid, so they line up).
+ * rest) rather than its pixels. Genie's chat sits beside the board on every page, so the board is often ~870 px, where fixed
+ * widths left Context a few pixels; Actions is as wide as the widest row's buttons (one grid, so they line up). The first
+ * track is the unseen dot's 8 px plus the row's edge (2 px border, 18 px padding): a subgrid row's padding is taken out of
+ * its first track, and a fixed track does not grow to hold it (8 px left the dot no width at all).
  */
-const GRID = 'grid grid-cols-[8px_40px_minmax(0,3fr)_minmax(0,2.5fr)_minmax(0,4fr)_minmax(0,6fr)_auto] gap-x-3';
+const GRID = 'grid grid-cols-[28px_40px_minmax(0,3fr)_minmax(0,2.5fr)_minmax(0,4fr)_minmax(0,6fr)_auto] gap-x-3';
 const SUBGRID = 'col-span-full grid grid-cols-subgrid';
 const EDGE = 'border-l-2 pl-[18px] pr-5';
 const NEEDS_ROW: Readonly<Record<ActivityNeeds['tone'], string>> = {
@@ -163,7 +165,7 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                         <div key={item.key} role="row" data-activity-row={cue.id} data-cue-id={cue.id} data-cue-kind={cue.kind} data-cue-count={item.count} data-cue-seen={String(!item.unseen)}
                             data-activity-seen={String(!item.unseen)} {...(needs ? { 'data-activity-needs': needs.tone } : {})}
                             className={`group ${SUBGRID} ${EDGE} h-8 items-center border-b border-[var(--border-1)] text-[13px] ${needs ? NEEDS_ROW[needs.tone] : 'border-l-transparent hover:bg-[var(--bg-1)]'} ${item.unseen ? '' : 'opacity-55'}`}>
-                            <span data-activity-col="dot" className="flex items-center">{item.unseen ? <span data-activity-unseen="" title="New" className="size-1.5 rounded-full bg-[var(--primary)]" /> : null}</span>
+                            <span data-activity-col="dot" className="flex items-center">{item.unseen ? <span data-activity-unseen="" title="New" className="size-1.5 shrink-0 rounded-full bg-[var(--primary)]" /> : null}</span>
                             <span data-activity-col="when" title={shortDateTime(cue.at)} className="truncate font-mono text-[11px] text-[var(--fg-3)]">{age}</span>
                             <span data-activity-col="agent" className="flex min-w-0 items-center gap-[7px]">
                                 {agent ? <span data-activity-state={agent.state} style={agentStatusStyle(agent.state)} className="size-2 shrink-0 rounded-full bg-[var(--agent-status)]" /> : null}
