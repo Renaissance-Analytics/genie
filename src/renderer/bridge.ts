@@ -167,7 +167,23 @@ export interface ActivityBridge {
     subscribe(onFeed: (feed: import('../core/activity-feed.js').ActivityFeed) => void): () => void;
 }
 
+/**
+ * THE ACTIVITY HISTORY, GENIE-HOST'S (Tynn #1139): the Dashboard's Activity tab and every cue the window draws read this.
+ * `list` is the host's log as this person has seen it; `see` marks rows seen for this person, on the host; `subscribe` hears
+ * that the log changed (and once as it binds, after a reconnect too), and the window reads it again. Absent = no host to
+ * ask: the window draws no history and claims none.
+ */
+export interface ActivityLogBridge {
+    list(): Promise<import('../core/sound-cues.js').SoundCues | null>;
+    see(what: import('../core/activity-log.js').ActivitySee): Promise<boolean>;
+    subscribe(onChange: () => void): () => void;
+    /** The test VMs' door (GENIE_PAGE_PROBE): an action or an alert handed to genie-host's recorder, as a real one is. */
+    probe?(input: { readonly action: unknown } | { readonly alert: unknown }): Promise<boolean>;
+}
+
 export interface GenieBridge {
+    /** The host's activity history (Tynn #1139). */
+    activityLog?: ActivityLogBridge;
     /** The host's password prompt for an elevated step this client clicked (Tynn #973). Absent = this client is never asked. */
     elevation?: import('../core/elevation.js').ElevationBridge;
     /** The admitted local window's Marketplace; absent on a remote bridge. */
@@ -751,7 +767,7 @@ export const NO_TERMINALS: GenieBridge['terminals'] = {
  */
 export type SignInResult = { ok: true; terminalId?: string; route?: string; ticket?: string } | { ok: false; reason: string };
 
-export type PreloadBridge = Omit<GenieBridge, 'snapshot' | 'subscribe' | 'agentDetail' | 'subscribeAgent' | 'workspaces' | 'agents' | 'localProtocol' | 'host' | 'features' | 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount' | 'designLogin' | 'designSignIn' | 'updates' | 'activity' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'appInbox' | 'deviceLink' | 'tynnNetwork' | 'files' | 'repo' | 'chatDrafts' | 'artboard' | 'terminals' | 'marketplace' | 'gapps' | 'chooseProviderProgram' | 'scratchTerminal' | 'elevation'> & {
+export type PreloadBridge = Omit<GenieBridge, 'snapshot' | 'subscribe' | 'agentDetail' | 'subscribeAgent' | 'workspaces' | 'agents' | 'localProtocol' | 'host' | 'features' | 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount' | 'designLogin' | 'designSignIn' | 'updates' | 'activity' | 'activityLog' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'appInbox' | 'deviceLink' | 'tynnNetwork' | 'files' | 'repo' | 'chatDrafts' | 'artboard' | 'terminals' | 'marketplace' | 'gapps' | 'chooseProviderProgram' | 'scratchTerminal' | 'elevation'> & {
     files: Omit<GenieBridge['files'], import('./local-files-client.js').FilesProtocolKey>;
     features: Omit<GenieBridge['features'], 'snapshot' | 'subscribe' | 'soundData' | 'act' | 'picked'>;
     tynnNetwork?: Omit<TynnNetworkBridge, keyof LocalOwnerBridge['tynnNetwork']>;
@@ -816,7 +832,7 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     const local = localSession(typeof window === 'undefined' ? undefined : window.genieLocalProtocol);
     const views = new AgentDetailViews<Omit<AgentDetail, 'rows'>, TimedEvent>(local.agentWire);
     const bridge: GenieBridge = { ...preload, workspaces: { ...preload.workspaces, ...local.workspaces }, agents: local.agents, localProtocol: local.control,
-        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
+        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
         accounts: local.accounts, accountsAct: local.accountsAct, dismissSwitchOffer: local.dismissSwitchOffer,
         crashReport: local.crashReport,
         chooseProviderProgram: local.chooseProviderProgram,

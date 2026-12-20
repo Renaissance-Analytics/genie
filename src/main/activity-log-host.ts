@@ -1,0 +1,326 @@
+import { rename } from 'node:fs/promises';
+import { alertsBetween, finishAlerts, type Alert, type AlertSnapshot } from '../core/alert-diff.js';
+import { ALERT_KINDS, type AlertKind } from '../core/alerts.js';
+import {
+    activityLogOf,
+    activityPersonOf,
+    activitySeeOf,
+    logAdd,
+    logCuesFor,
+    logPrune,
+    logSee,
+    type ActivityLogState,
+    type ActivityScope,
+    type ActivitySee,
+} from '../core/activity-log.js';
+import { readIssueWatchSignal } from '../core/issue-watch-signal.js';
+import { readMailSignal } from '../core/mail-actions.js';
+import { ACTIVITY_LOG_METHODS, RESTRICTED_CALL_CONTEXT, type ActivityLogMethod, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
+import { cueOfAction, cueOfAlert, cueWanted, type CueAction, type CueAgent, type CueKind, type NewCue, type SoundCue } from '../core/sound-cues.js';
+import { readThingSignal } from '../core/thing-sounds.js';
+import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
+import type { ToolStatus } from '../core/toolchain.js';
+import { readJson, writeJsonAtomic } from './store.js';
+
+export { ACTIVITY_LOG_METHODS, type ActivityLogMethod };
+
+/**
+ * GENIE-HOST'S ACTIVITY HISTORY (Tynn #1139, issue #826): the store, the recorder, and the protocol's answers. The rules
+ * (the cap, the age, seen per person) are core/activity-log.ts; this file keeps them on disk and fills the log from what
+ * genie-host hears as it happens.
+ *
+ * ## Kept the way genie-host keeps its other notices
+ *
+ * One JSON file under Genie's home ({@link ACTIVITY_LOG_FILE}, beside limit-alert-notices.json and security-notices.json;
+ * data-root.ts lists it), read once at start and written atomically (store.ts `writeJsonAtomic`: a temp file synced, then
+ * renamed over) after every change, the writes coalesced so a burst of events is one or two writes. A row is on disk
+ * before the next event is heard, so a host that is killed keeps what it had said. A file that cannot be read is moved
+ * aside (`.corrupt-<ms>`, which data-root.ts knows) and the log starts empty: it is never overwritten in place.
+ */
+
+/** Where genie-host keeps its activity log: beside its other notices, under Genie's home (data-root.ts). */
+export const ACTIVITY_LOG_FILE = 'activity-log.json';
+
+export class ActivityLogStore {
+    readonly #file: string;
+    readonly #now: () => number;
+    readonly #log: (line: string) => void;
+    readonly #listeners = new Set<() => void>();
+    #state: ActivityLogState;
+    #flush: Promise<void> = Promise.resolve();
+    #pending = false;
+
+    private constructor(file: string, state: ActivityLogState, now: () => number, log: (line: string) => void) {
+        this.#file = file;
+        this.#state = state;
+        this.#now = now;
+        this.#log = log;
+    }
+
+    static async open(file: string, options: { now?: () => number; log?: (line: string) => void } = {}): Promise<ActivityLogStore> {
+        const now = options.now ?? Date.now;
+        const log = options.log ?? ((line: string) => console.warn(`[genie] ${line}`));
+        let raw: unknown = null;
+        try {
+            raw = await readJson<unknown>(file, null);
+        } catch (error) {
+            const aside = `${file}.corrupt-${now()}`;
+            const why = error instanceof Error ? error.message : String(error);
+            try {
+                await rename(file, aside);
+                log(`the activity log could not be read and was moved aside to ${aside}; it starts empty (${why})`);
+            } catch (moveError) {
+                // It could not be moved: it is left as it is, and this run keeps its log in memory only, never over it.
+                log(`the activity log could not be read (${why}) nor moved aside (${moveError instanceof Error ? moveError.message : String(moveError)}); this run will not write it`);
+                return new ActivityLogStore(file, activityLogOf(null), now, log).#readOnly();
+            }
+        }
+        const read = activityLogOf(raw);
+        const store = new ActivityLogStore(file, logPrune(read, now()), now, log);
+        // What aged out while the host was down leaves the file too.
+        if (store.#state !== read) store.#persist();
+        return store;
+    }
+
+    #writes = true;
+    #readOnly(): this { this.#writes = false; return this; }
+
+    /** An event kept; `false` when it was already there (its id) or too old to keep. */
+    add(cue: NewCue): boolean {
+        return this.#apply(logAdd(this.#state, cue, this.#now()));
+    }
+
+    /** `what` seen by `person`, of what `scope` reaches; `false` when nothing new was seen. */
+    see(person: string, what: ActivitySee, scope: ActivityScope = null): boolean {
+        return this.#apply(logSee(logPrune(this.#state, this.#now()), person, what, scope));
+    }
+
+    cuesFor(person: string, scope: ActivityScope = null): SoundCue[] {
+        return logCuesFor(logPrune(this.#state, this.#now()), person, scope);
+    }
+
+    /** That the log changed: each window reads it again (its own person's seen state). */
+    onChange(listener: () => void): () => void {
+        this.#listeners.add(listener);
+        return () => { this.#listeners.delete(listener); };
+    }
+
+    /** The writes asked for so far are on disk. */
+    flushed(): Promise<void> {
+        return this.#flush;
+    }
+
+    #apply(next: ActivityLogState): boolean {
+        if (next === this.#state) return false;
+        this.#state = next;
+        this.#persist();
+        for (const listener of [...this.#listeners]) {
+            try { listener(); } catch (error) { this.#log(`an activity log listener failed: ${error instanceof Error ? error.message : String(error)}`); }
+        }
+        return true;
+    }
+
+    /** One write in flight and at most one waiting: the waiting one writes the state as it is when its turn comes. */
+    #persist(): void {
+        if (!this.#writes || this.#pending) return;
+        this.#pending = true;
+        this.#flush = this.#flush.then(async () => {
+            this.#pending = false;
+            try {
+                await writeJsonAtomic(this.#file, this.#state);
+            } catch (error) {
+                this.#log(`the activity log could not be written: ${error instanceof Error ? error.message : String(error)}`);
+            }
+        });
+    }
+}
+
+/** What the protocol answers read and change, for the caller its context names. */
+export interface ActivityLogPort {
+    list(context?: CallContext): SoundCue[] | null;
+    see(what: ActivitySee, context?: CallContext): boolean;
+    probe?(input: unknown, context?: CallContext): boolean;
+}
+
+/**
+ * THE STORE, AS EACH CALLER HAS IT: the owner's windows (here and on another machine) are one person; a share-link guest
+ * is its own, and reaches only its workspace's rows. A call with no context is nobody's (RESTRICTED_CALL_CONTEXT: it
+ * reaches no workspace). `probe` (the test VMs' door) is taken only from this machine's own window.
+ */
+export function activityLogPortOf(store: Pick<ActivityLogStore, 'see' | 'cuesFor'>, probe?: (input: unknown) => boolean): ActivityLogPort {
+    const who = (context: CallContext | undefined) => { const c = context ?? RESTRICTED_CALL_CONTEXT; return { person: activityPersonOf(c), scope: c.workspaceId }; };
+    return {
+        list: (context) => { const w = who(context); return store.cuesFor(w.person, w.scope); },
+        see: (what, context) => { const w = who(context); return store.see(w.person, what, w.scope); },
+        ...(probe ? { probe: (input: unknown, context?: CallContext) => context?.origin === 'local-window' && probe(input) } : {}),
+    };
+}
+
+export function isActivityLogMethod(method: string): method is ActivityLogMethod {
+    return (ACTIVITY_LOG_METHODS as readonly string[]).includes(method);
+}
+
+/** One activity-log call, checked. A host with no log answers no history (`null`) and nothing seen (`false`). */
+export async function answerActivityLog(port: ActivityLogPort | undefined, method: ActivityLogMethod, args: readonly unknown[], context?: CallContext): Promise<unknown> {
+    switch (method) {
+        case 'activityLog.list':
+            return port ? port.list(context) : null;
+        case 'activityLog.see': {
+            const what = activitySeeOf(args[0]);
+            return what !== null && port ? port.see(what, context) : false;
+        }
+        case 'activityLog.probe':
+            return port?.probe ? port.probe(args[0], context) : false;
+    }
+}
+
+/** genie-host's own answers for the family, from its start (a getter while the store is still opening: no history yet). */
+export function activityLogOwnAnswers(port: ActivityLogPort | (() => ActivityLogPort | null)): Partial<Record<RemoteMethod, (args: unknown[], context?: CallContext) => Promise<unknown>>> {
+    const now = (): ActivityLogPort | undefined => (typeof port === 'function' ? port() ?? undefined : port);
+    return Object.fromEntries(ACTIVITY_LOG_METHODS.map((method) => [method, (args: unknown[], context?: CallContext) => answerActivityLog(now(), method, args, context)]));
+}
+
+export interface ActivityRecorderPorts {
+    readonly store: Pick<ActivityLogStore, 'add'>;
+    /** genie-host's settings now: which sound rows are set to a sound (a row set to None is not cued). */
+    readonly settings: () => Readonly<Record<string, unknown>>;
+    /** An agent as it is NOW: its name, workspace, its last answer's first line and its plan's step (the event's context). */
+    readonly agent: (agentId: string) => CueAgent | undefined;
+    readonly now?: () => number;
+    readonly id?: () => string;
+    /** Run after what the event is about has landed (a microtask: the plan row is pushed after its action is said). */
+    readonly later?: (run: () => void) => void;
+}
+
+let cueCounter = 0;
+const isAlertKind = (kind: unknown): kind is AlertKind => typeof kind === 'string' && ALERT_KINDS.some((k) => k.kind === kind);
+const text = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
+
+/**
+ * WHAT A TOOL SIGNAL SAYS, AS AN ACTION (main.ts `onToolSignal` hands the same signals to the windows as `genie:action`):
+ * a rate-limit alert, an agent's mail, what genie-host runs, an IssueWatch sound with its alerts, an agent's action. Each
+ * read strictly by the reader main uses; anything else (a glow, an account change, a terminal that needs the person) is no
+ * event of the history.
+ */
+export function actionOfToolSignal(raw: unknown): CueAction | null {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const signal = raw as Record<string, unknown>;
+    switch (signal.kind) {
+        case 'limit-alert':
+            return typeof signal.title === 'string' && typeof signal.body === 'string' ? { agentId: null, kind: 'limit-alert', title: signal.title, body: signal.body } : null;
+        case 'mail': {
+            const mail = readMailSignal(signal.mail);
+            return mail ? { agentId: mail.agentId, kind: mail.kind } : null;
+        }
+        case 'thing':
+            return readThingSignal(signal.thing);
+        case 'issuewatch': {
+            const read = readIssueWatchSignal(raw);
+            return read ? { agentId: null, kind: read.sound, ...(read.alerts.length > 0 ? { alerts: read.alerts } : {}) } : null;
+        }
+        case 'action':
+            return typeof signal.agentId === 'string' && typeof signal.action === 'string'
+                ? { agentId: signal.agentId, kind: signal.action, ...(text(signal.tool) ? { tool: text(signal.tool) } : {}), ...(text(signal.reason) ? { reason: text(signal.reason) } : {}) }
+                : null;
+        default:
+            return null;
+    }
+}
+
+/**
+ * GENIE-HOST'S RECORDER: every event of the history, heard where it happens, with its context then. The rules for which
+ * events and what they say are the window's (core/sound-cues.ts `cueWanted`, `cueOfAction`, `cueOfAlert`; core/alert-diff.ts
+ * for the Deck's and the board's; core/toolchain-alerts.ts), so a row says what its chip said; only where they are heard
+ * moved, from each window to the one host.
+ *
+ * - The Deck and the board: each snapshot of genie-host's registry, against the last (a new question, approval, mail or
+ *   ask of Genie's; an agent that turned broken; a newer handoff). The first look after a start records nothing, and a
+ *   Deck item's row has the item's id, so a restart never records it twice.
+ * - What an agent did and what genie-host runs: the engine's callbacks (`action`, `toolSignal`), every one, whether or not
+ *   a window is connected. The agent is read once the event's row has landed (`later`), so a reply's context is that
+ *   reply, and a plan update's step is the new one.
+ * - The toolchain under its security floor: the probe's statuses, one row per alert (its id is the alert's).
+ */
+export class ActivityRecorder {
+    readonly #ports: ActivityRecorderPorts;
+    #prev: AlertSnapshot | null = null;
+    #handoffs: ReadonlyMap<string, number | null> = new Map();
+    #tools: readonly ToolStatus[] | null = null;
+
+    constructor(ports: ActivityRecorderPorts) {
+        this.#ports = ports;
+    }
+
+    #now(): number { return (this.#ports.now ?? Date.now)(); }
+    #id(): string { return this.#ports.id?.() ?? `cue_${Date.now().toString(36)}_${process.pid.toString(36)}_${(cueCounter += 1)}`; }
+
+    /** Kept when its row is set to a sound, or it waits on the person (cueWanted); the rate-limit alert always (it has no row). */
+    #keep(cue: NewCue | null): void {
+        if (cue === null) return;
+        const kind: CueKind = cue.kind;
+        if (kind !== 'ratelimit' && !cueWanted(kind, this.#ports.settings() as Readonly<Record<string, boolean | string | undefined>>)) return;
+        this.#ports.store.add(cue);
+    }
+
+    #alert(alert: Alert, id: string): void {
+        this.#keep(cueOfAlert(alert, this.#now(), id));
+    }
+
+    snapshot(snapshot: AlertSnapshot): void {
+        const finishes = finishAlerts(this.#handoffs, snapshot.agents);
+        this.#handoffs = finishes.seen;
+        const deck = snapshot.deckItems !== null ? alertsBetween(this.#prev, snapshot) : [];
+        for (const alert of [...deck, ...finishes.alerts]) this.#alert(alert, alert.deckId ? `deck:${alert.deckId}` : this.#id());
+        if (snapshot.deckItems !== null) this.#prev = snapshot;
+    }
+
+    toolchain(tools: readonly ToolStatus[]): void {
+        for (const alert of toolchainSecurityAlerts(this.#tools, tools)) this.#alert(alert, `toolchain:${alert.detail}`);
+        this.#tools = tools;
+    }
+
+    /** An action, recorded with the agent as it is once the event has landed: its context is the event's. */
+    action(action: CueAction): void {
+        const at = this.#now();
+        const later = this.#ports.later ?? queueMicrotask;
+        later(() => {
+            const agent = action.agentId !== null ? this.#ports.agent(action.agentId) : undefined;
+            this.#keep(cueOfAction(action, agent ? [agent] : [], at, this.#id()));
+        });
+    }
+
+    /** One of the engine's callbacks (session-engine-server.ts): an agent's action, or a tool signal. */
+    engineCallback(callback: { readonly name: string } & Record<string, unknown>): void {
+        if (callback.name === 'action' && typeof callback.agentId === 'string' && typeof callback.kind === 'string') this.action({ agentId: callback.agentId, kind: callback.kind });
+        else if (callback.name === 'toolSignal') { const action = actionOfToolSignal(callback.signal); if (action) this.action(action); }
+    }
+
+    /**
+     * THE TEST VMS' DOOR (GENIE_PAGE_PROBE only; genie-host wires it only then): an action (as an engine callback says it)
+     * or an alert (as the Deck's diff says it), handed to this same recorder so what it keeps is what a real one keeps.
+     */
+    probe(input: unknown): boolean {
+        if (input === null || typeof input !== 'object') return false;
+        const r = input as { action?: unknown; alert?: unknown };
+        if (r.action !== null && typeof r.action === 'object') {
+            const a = r.action as Record<string, unknown>;
+            if (typeof a.kind !== 'string' || (a.agentId !== null && typeof a.agentId !== 'string')) return false;
+            this.action({
+                agentId: a.agentId as string | null, kind: a.kind,
+                ...(text(a.workspaceId) ? { workspaceId: text(a.workspaceId) } : {}), ...(text(a.title) ? { title: text(a.title) } : {}),
+                ...(text(a.body) ? { body: text(a.body) } : {}), ...(text(a.reason) ? { reason: text(a.reason) } : {}),
+                ...(text(a.tool) ? { tool: text(a.tool) } : {}), ...(text(a.context) ? { context: text(a.context) } : {}),
+                ...(Array.isArray(a.alerts) ? { alerts: a.alerts as CueAction['alerts'] } : {}),
+            });
+            return true;
+        }
+        if (r.alert !== null && typeof r.alert === 'object') {
+            const a = r.alert as Record<string, unknown>;
+            if (!isAlertKind(a.kind) || typeof a.workspace !== 'string' || typeof a.agent !== 'string' || typeof a.detail !== 'string') return false;
+            const alert: Alert = { kind: a.kind, workspace: a.workspace, agent: a.agent, detail: a.detail, agentId: typeof a.agentId === 'string' ? a.agentId : null, ...(text(a.deckId) ? { deckId: text(a.deckId) } : {}) };
+            this.#alert(alert, alert.deckId ? `deck:${alert.deckId}` : this.#id());
+            return true;
+        }
+        return false;
+    }
+}

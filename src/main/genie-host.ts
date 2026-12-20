@@ -198,6 +198,8 @@ import { remoteAccess } from './remote-access.js';
 import { staticServer } from './static-page.js';
 import { hostRemoteApi, RemoteAccessHost, RemoteAccessService } from './remote-access-host.js';
 import { accountsOwnAnswers, type AccountsPort } from './accounts-protocol.js';
+import { ActivityLogStore, ActivityRecorder, activityLogOwnAnswers, activityLogPortOf } from './activity-log-host.js';
+import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
 import { uploadSender } from './uploads.js';
 import { sacredNameOf } from '../core/agent-adoption.js';
 import { RelayHostService } from './relay-host-service.js';
@@ -507,6 +509,18 @@ async function main(): Promise<void> {
     const bootStep = (name: string, since: number): void => { const at = Date.now(); lifecycleLog(`boot step=${name} ms=${at - since} at=${at - bootStarted}`); stepAt = at; };
     const settings = await SettingsStore.open(home);
     bootStep('settings', stepAt);
+    /*
+     * THE ACTIVITY HISTORY (Tynn #1139, issue #826): what sounded, kept by this host — not by each window — so it survives a
+     * restart of the window or of this host, and every window shows the same rows and the same seen state. Its recorder
+     * hears the events here, as they happen, with the context they had then (main/activity-log-host.ts): the engine's
+     * callbacks, the registry's snapshots and the toolchain's readings, each wired where it is made below.
+     */
+    const activityLog = await ActivityLogStore.open(join(home, 'activity-log.json'), { log: (line) => { say(`activity: ${line}`); lifecycleLog(`activity: ${line}`); } });
+    // An agent as its Dashboard row says it NOW (its last answer, its plan's step): bound once the registry exists.
+    let activityAgentNow: (agentId: string) => CueAgent | undefined = () => undefined;
+    const activityRecorder = new ActivityRecorder({ store: activityLog, settings: () => settings.snapshot(), agent: (agentId) => activityAgentNow(agentId) });
+    // The test VMs' door only (GENIE_PAGE_PROBE, as the window's): a probe's action or alert, recorded as a real one is.
+    const activityPort = activityLogPortOf(activityLog, process.env.GENIE_PAGE_PROBE === '1' ? (input) => activityRecorder.probe(input) : undefined);
     // The host's account book (S1). Existing provider homes remain references, never read or moved.
     const accounts = await AccountsHost.open({ root: home, legacyHomes: legacyProviderHomes() });
     // Every Claude account directory Genie made, kept in step: its history shared, its cleanupPeriodDays the default's (Tynn #1011).
@@ -1456,7 +1470,11 @@ async function main(): Promise<void> {
             // What this host answers itself, window or not. The phone's set comes here next (Tynn #551).
             own: { 'updates.state': async () => updatesService.dump(), ...ownTakeOver, ...registryAnswers.own,
                 // The account chips (Tynn #895): this host's book, for every client, window or not.
-                ...accountsOwnAnswers(() => accountsPortNow) },
+                ...accountsOwnAnswers(() => accountsPortNow),
+                // The activity history (Tynn #1139): this host's log, for every client, each person's own seen state.
+                ...activityLogOwnAnswers(activityPort) },
+            // ...and the word to every client that it changed (activity-log, signal only), so each reads it again.
+            activityLog,
             // Another machine's Take Over window closed: its TUI ends, or its sign-in is cancelled (Tynn #896).
             takeOverEnded: (terminalId) => { takeOverService.ended(terminalId); logins?.cancel(terminalId); hostScratchTerminals.windowClosed(terminalId); },
             // Every remote method and event, window or not (host-alone-api.ts; Tynn #898: none is sent to a window).
@@ -1866,6 +1884,8 @@ async function main(): Promise<void> {
     files = new FilesWatchHub({ source: workerWatchSource({ log: say }), send: (owner, event) => { if (owner === HOST_LOCAL_OWNER) hostFilesWatches.deliver(event); }, workspaceVisible: (id) => { const w = hostRegistry.workspace(id); return !!w && w.asleep !== true; }, gitTree: gitTreeStatus, repoStatus, log: say });
     stores.onEvent((event) => { if (event.store === 'registry') files?.visibilityChanged(); });
     const engineHostOptions = engine.hostOptions();
+    // Every action and tool signal, to the activity recorder, whether or not a window is connected (Tynn #1139).
+    engine.observeCallbacks((callback) => activityRecorder.engineCallback(callback));
     // GENIE INSTALLS ITS PLAYWRIGHT BROWSERS ITSELF (Tynn #846): the stable set at launch when it has none, a version a
     // project pins when its agents start, a version an agent asks for. One at a time; quiet in the log; a failure is a Deck item.
     const playwrightToolchain = join(home, 'genie2-toolchain');
@@ -2237,6 +2257,14 @@ async function main(): Promise<void> {
     phoneRegistry.setProbe(withComms((id) => host.probe(id), (id) => own.inbox.involving(id, 2000)));
     phoneRegistry.setHandoffProbe((id) => own.attention.lastHandoff(id));
     phoneRegistry.setSafeMode(() => safeMode.view());
+    // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
+    // line, a plan's step), and each snapshot against the last for the Deck's and the board's events, as a window's diff did.
+    activityAgentNow = (agentId) => {
+        const s = phoneRegistry.snapshot();
+        const row = (s.osAgent ? [...s.agents, s.osAgent] : s.agents).find((a) => a.id === agentId);
+        return row ? cueAgentOf(row) : undefined;
+    };
+    phoneRegistry.subscribe((s) => activityRecorder.snapshot({ deckItems: s.deckItems, agents: s.agents.map((a) => ({ id: a.id, name: a.name, workspaceId: a.workspaceId, state: a.state, reason: a.reason, handoff: a.handoff ?? null })) }));
     // Leaving (or a held item) is pushed at once (Tynn #1076): this registry is read only when touched, so with nothing
     // running to push a snapshot, Leave safe mode cleared the host and the banner stayed up.
     safeMode.onChange(() => { phoneRegistry.touch(); });
@@ -2542,6 +2570,8 @@ async function main(): Promise<void> {
             ...(hostingStack ? { trustCertificate: () => hostingStack.trustCertificate(), deferTrustCertificate: () => hostingStack.deferTrustCertificate(), syncHosts: () => hostingStack.syncHosts(), deferHosts: () => hostingStack.deferHosts() } : {}),
         },
     });
+    // A tool newly under its security floor is an Activity row, recorded the moment the reading is taken (Tynn #1139).
+    hostFeatures.onToolStatuses((tools) => activityRecorder.toolchain(tools));
     // A shell sees the workspace's service variables and Genie's MCP endpoint: an agent's, and the person's (Tynn #898).
     const shellEnv = (workspaceId: string): Record<string, string> => {
         const endpoint = mcp?.endpoint() ?? null;

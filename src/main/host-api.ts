@@ -41,6 +41,7 @@ import { isMarketplaceMethod, type MarketplaceApi } from '../core/marketplace.js
 import { isGappMethod, type GAppsApi } from '../core/gapps.js';
 import { isPromptAction } from '../core/prompt-delivery.js';
 import { answerAccounts, isAccountsMethod, type AccountsPort } from './accounts-protocol.js';
+import { answerActivityLog, isActivityLogMethod, type ActivityLogPort } from './activity-log-host.js';
 import { readGateRequest } from './approvals-gate-protocol.js';
 import { readWindowView } from './host-window-view.js';
 import { answerRegistryWrite } from './registry-protocol.js';
@@ -337,6 +338,8 @@ export interface HostApiDeps {
     retryPausedAccount?(provider: string): void;
     /** The host's account book (Tynn #895): the account chips' read, rename/forget and Not now. Absent = no accounts here. */
     accounts?: AccountsPort;
+    /** The host's activity history (Tynn #1139): what each caller's person has, and its seen. Absent = no history here. */
+    activityLog?: ActivityLogPort;
     features: {
         /** The admitted caller, so view state can stay with the connection that requested it (Tynn #720). */
         snapshot(context: CallContext): Promise<FeatureData>;
@@ -396,6 +399,8 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
         if (isLocalDraftMethod(method)) return invokeLocalDrafts(deps.chatDrafts, deps.find, method, args);
         if (isLocalArtboardMethod(method)) return invokeLocalArtboard(deps.artboard, method, args);
         if (isAccountsMethod(method)) return answerAccounts(deps.accounts, method, args, context);
+        // The activity history (Tynn #1139): genie-host's own answers carry it (genie-host.ts); a host without one answers none.
+        if (isActivityLogMethod(method)) return answerActivityLog(deps.activityLog, method, args, context);
         switch (method) {
             case 'appInbox.state':
                 return named(args[0]) ? { ok: true, state: owner().appInbox.state(args[0]) } : { ok: false, reason: 'name a workspace' };

@@ -142,7 +142,12 @@ describe('the capability table', () => {
         // 197 with `agents.setSkill` (one skill on or off for one agent, Tynn #1114): a write, agent-scoped.
         // 200 with Move workspace (Tynn #1133): `workspaces.movePreview` and `workspaces.moveStatus` (reads) and
         // `workspaces.move` (a write), workspace-scoped and the host owner's only: they copy the folder across the host's disk.
-        expect(REMOTE_METHODS.length).toBe(200);
+        // 203 with the activity history (Tynn #1139): `activityLog.list` and `activityLog.see` (reads: a person's own seen
+        // state) and `activityLog.probe` (local: the test VMs' door into genie-host's recorder).
+        expect(REMOTE_METHODS.length).toBe(203);
+        expect(capabilityOf('activityLog.list')).toBe('read');
+        expect(capabilityOf('activityLog.see')).toBe('read');
+        expect(capabilityOf('activityLog.probe')).toBe('local');
         expect(capabilityOf('workspaces.movePreview')).toBe('read');
         expect(capabilityOf('workspaces.moveStatus')).toBe('read');
         expect(capabilityOf('workspaces.move')).toBe('write');

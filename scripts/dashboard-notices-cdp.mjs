@@ -26,7 +26,12 @@
  * saying "tynn says: … (still open on GitHub)"; no strip over the Agents table (Tynn #1134); its red row on the Dashboard's
  * Activity tab saying what GitHub closed with the agent's note, an Open that shows its detail and clears nothing, and the ×
  * that marks it seen while its toast stays: 8a-security-marked-still-open-1050.png, 8-security-row-detail-1050.png,
- * 9-security-row-cleared-1050.png; proof.json. Exit 0 all proven; 1 a check failed; 2 cannot run here.
+ * 9-security-row-cleared-1050.png; then THE HISTORY OUTLIVES A RESTART (Tynn #1139, 20-25): genie-host's activity log was
+ * seeded with an earlier row the person had seen, one still unseen, and one eight days old; the old one is gone from the tab
+ * and from the file, the others are drawn as seeded; then the app and genie-host are killed and started again on the same
+ * home, and the Activity tab shows the same rows with the same seen state, the security row's × included:
+ * 10-activity-before-restart-1280.png, 11-activity-after-host-restart-1280.png (toast column hidden for these two); proof.json. Exit 0 all proven; 1 a check
+ * failed; 2 cannot run here.
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
@@ -109,6 +114,15 @@ const SEC_A = { key: 'acme/storefront:code-scanning:7', ref: 'acme/storefront#7'
 const SEC_B = { key: 'acme/storefront:dependabot:12', ref: 'acme/storefront#12', title: 'Prototype pollution in a test-only helper', repo: 'acme/storefront', severity: 'medium', url: 'https://github.com/acme/storefront/security/dependabot/12', at: RUN_BEGAN, handled: { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: RUN_BEGAN }, github: { state: 'closed', reason: 'dismissed' } };
 const SEC_C = { key: 'acme/storefront:secret-scanning:3', ref: 'acme/storefront#3', title: 'Example API token in a fixture', repo: 'acme/storefront', severity: 'high', url: 'https://github.com/acme/storefront/security/secret-scanning/3', at: RUN_BEGAN - 4 * 60_000, handled: { by: 'tynn', verb: 'handled', note: 'rotated the token', at: RUN_BEGAN - 3 * 60_000 }, github: { state: 'open', reason: null } };
 writeFileSync(join(genieHome, 'security-notices.json'), JSON.stringify({ alerts: [SEC_A, SEC_B, SEC_C], dismissed: [] }));
+// GENIE-HOST'S ACTIVITY HISTORY (Tynn #1139; its own file, main/activity-log-host.ts), as an earlier run left it: a finish
+// the person had already seen (with what it said then), a failed CI run still unseen, and a row eight days old, past the
+// seven days the host keeps. In northwind and orbit-api only: this run visits storefront's page, which sees its rows.
+const HIST_SEEN = { id: 'hist:finished', kind: 'finished', workspaceId: 'northwind', agentId: AGENTS[0].id, who: AGENTS[0].name, detail: 'Finished', at: RUN_BEGAN - 2 * 3_600_000, context: 'Drafted the release notes for 2.4' };
+const HIST_UNSEEN = { id: 'hist:ci', kind: 'ghci', workspaceId: 'orbitapi', agentId: null, who: null, detail: 'CI failed: orbit-api main', at: RUN_BEGAN - 3_600_000 };
+const HIST_OLD = { id: 'hist:old', kind: 'finished', workspaceId: 'orbitapi', agentId: AGENTS[2].id, who: AGENTS[2].name, detail: 'Finished', at: RUN_BEGAN - 8 * DAY, context: 'A row past the seven days kept' };
+const activityFile = join(genieHome, 'activity-log.json');
+writeFileSync(activityFile, JSON.stringify({ version: 1, rows: [HIST_UNSEEN, HIST_SEEN, HIST_OLD], seen: { owner: [HIST_SEEN.id, HIST_OLD.id] } }));
+const readActivityFile = () => { try { return JSON.parse(readFileSync(activityFile, 'utf8')); } catch { return null; } };
 const about = (a) => ({ ref: a.ref, title: a.title, repo: a.repo, severity: a.severity, url: a.url, deckId: `${SEC}${a.key}` });
 
 const stub = join(ROOT, 'scripts', 'stub-codex.mjs');
@@ -175,27 +189,34 @@ if (existsSync(fetchedCaddy)) {
     say(`caddy placed at ${placedCaddy}; ${(sysctl.stdout || sysctl.stderr || '').trim()}`);
 } else say(`NOTE no Caddy at ${fetchedCaddy}: the front door stays off, and the ACTION ask cannot come`);
 const logFd = openSync(join(OUT, 'electron.log'), 'a');
-const app = spawn(electron, ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=basic']), `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: !WIN, windowsHide: false });
+const launch = (port) => spawn(electron, ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=basic']), `--remote-debugging-port=${port}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: !WIN, windowsHide: false });
+let app = launch(PORT);
+let appBegan = RUN_BEGAN;
+const hostPidNow = () => { try { return JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid ?? null; } catch { return null; } };
 
 const processes = () => (WIN ? '' : spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout ?? '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(' '); return { pid: Number(l.slice(0, i)), args: l.slice(i + 1) }; });
-async function endEverything() {
+/** The app and its genie-host, killed (no clean quit: what the host kept must already be on disk). `true` = something was left running. */
+async function endApp() {
     let left = false;
-    let hostPid = null;
-    try { hostPid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
+    const hostPid = hostPidNow();
     for (const p of processes()) if (p.args.includes(data) || p.args.includes(genieHome) || p.pid === hostPid) { try { process.kill(p.pid, 'SIGKILL'); } catch { /* gone */ } }
     if (WIN) {
-        const ended = await endOwnRun({ app, hostPid, since: RUN_BEGAN, log: say });
+        const ended = await endOwnRun({ app, hostPid, since: appBegan, log: say });
         if (!ended.ok) { left = true; say(`FAIL LEFT RUNNING by this row's own cleanup: ${ended.words}`); }
     } else {
         try { process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ }
     }
+    return left;
+}
+async function endEverything() {
+    const left = await endApp();
     try { siteServer.close(); } catch { /* closed */ }
     if (placedCaddy) { try { rmSync(placedCaddy); } catch { /* gone */ } }
     try { rmSync(root, { recursive: true, force: true }); } catch { /* the VM is deleted anyway */ }
     return left;
 }
 const finish = async (code) => { const left = await endEverything(); process.exit(left ? 1 : code); };
-setTimeout(() => { say('FAIL the run\'s own deadline, 8 minutes'); void finish(1); }, 8 * 60_000).unref?.();
+setTimeout(() => { say('FAIL the run\'s own deadline, 8.5 minutes'); void finish(1); }, 510_000).unref?.();
 
 const proof = { checks: [], notes: [], seen: {} };
 const check = (name, ok, detail) => { proof.checks.push({ name, ok: Boolean(ok), detail }); say(`${ok ? 'PASS' : 'FAIL'} ${name}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); return Boolean(ok); };
@@ -234,14 +255,31 @@ const toastCard = (id) => [(i) => {
 }, id];
 const onBoard = (id) => [(i) => Boolean(document.querySelector(`[data-surface="dashboard"] [data-deck-item="${CSS.escape(i)}"]`)), id];
 
-let failed = false;
-try {
-    const page = await (async () => { const until = Date.now() + 90_000; while (Date.now() < until) { try { const p = mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()); if (p) return p; } catch { /* not up */ } await sleep(500); } return null; })();
+/** The app's main window on its debugger port, connected, with its page probe up. */
+async function connectWindow(port) {
+    const page = await (async () => { const until = Date.now() + 90_000; while (Date.now() < until) { try { const p = mainWindow(await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()); if (p) return p; } catch { /* not up */ } await sleep(500); } return null; })();
     if (!page) throw new Error('the Electron window never appeared on its debugger port');
     cdp = await Cdp.connect(page.webSocketDebuggerUrl);
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
     await waitForPageProbe(cdp);
+}
+// Every row on the Activity tab: its id and whether it is drawn seen (the tab must be open).
+const activityRows = [() => [...document.querySelectorAll('[data-activity] [data-activity-row]')].map((r) => ({ id: r.getAttribute('data-cue-id'), kind: r.getAttribute('data-cue-kind'), seen: r.getAttribute('data-cue-seen'), text: (r.textContent ?? '').replace(/\s+/g, ' ').trim() }))];
+const rowById = (rows, id) => rows.find((r) => r.id === id) ?? null;
+// A picture of the Activity rows themselves, at 1280x800: the ACTION toasts (proven above, and still there) would cover them,
+// so the toast column is hidden for this one picture only and shown again at once.
+async function shotRows(name) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 800, deviceScaleFactor: 1, mobile: false });
+    await ev(`(() => { const c = document.querySelector('[data-toast-column]'); if (c) c.style.visibility = 'hidden'; return true; })()`);
+    await shot(name);
+    await ev(`(() => { const c = document.querySelector('[data-toast-column]'); if (c) c.style.visibility = ''; return true; })()`);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1050, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+}
+
+let failed = false;
+try {
+    await connectWindow(PORT);
     check('0. the app is up, on a seeded home of its own', await waitFor('the Dashboard', `Boolean(document.querySelector('[data-surface="dashboard"]'))`, 60_000));
     // THE INFO NOTICE IS A TOAST (Tynn #1068), not a Dashboard row. Its time is measured from its first drawing, taken
     // here, before anything that waits: the What's new check below can wait 8 s, and the INFO time runs through it.
@@ -378,6 +416,42 @@ try {
     check('19. only its × clears it: the row stays in the history, seen (dimmed), no longer red', await waitFor('the row to be seen', [(s) => { const r = document.querySelector(s); return Boolean(r && r.getAttribute('data-cue-seen') === 'true' && !r.hasAttribute('data-activity-needs')); }, rowSel], 5_000));
     check('19b. and its ACTION toast is still there: Activity is the history, never the only place (Tynn #1068)', (await ev(toastClass(secId(SEC_A)))) === 'action');
     await shot('9-security-row-cleared-1050');
+
+    // ---- THE HISTORY LIVES ON THE HOST (Tynn #1139, issue #826): it was a window's memory, gone with a restart ----
+    const histBefore = await ev(activityRows);
+    proof.seen.activityBefore = histBefore;
+    const secRowId = await ev([(s) => document.querySelector(s)?.getAttribute('data-cue-id') ?? null, rowSel]);
+    const seededSeen = rowById(histBefore, HIST_SEEN.id);
+    const seededUnseen = rowById(histBefore, HIST_UNSEEN.id);
+    check('20. the earlier rows genie-host kept are drawn as it kept them: the finish seen, with what it said then; the CI failure unseen', seededSeen?.seen === 'true' && seededSeen.text.includes(HIST_SEEN.context) && seededUnseen?.seen === 'false', { seededSeen, seededUnseen });
+    const fileNow = readActivityFile();
+    check('21. a row past the seven days kept is gone: not drawn, and no longer in the host\'s file', rowById(histBefore, HIST_OLD.id) === null && Array.isArray(fileNow?.rows) && !fileNow.rows.some((r) => r.id === HIST_OLD.id) && !(fileNow.seen?.owner ?? []).includes(HIST_OLD.id), { rows: fileNow?.rows?.map((r) => r.id) });
+    // The × above was posted to the host, which keeps it for the person: on disk before anything is killed.
+    const sawOnDisk = await (async () => { const until = Date.now() + 10_000; while (Date.now() < until) { const f = readActivityFile(); if (secRowId && f?.rows?.some((r) => r.id === secRowId) && (f.seen?.owner ?? []).includes(secRowId)) return true; await sleep(300); } return false; })();
+    check('22. the security row and its × are in genie-host\'s file: the window keeps no list of its own', sawOnDisk, { secRowId });
+    await shotRows('10-activity-before-restart-1280');
+    const hostBefore = hostPidNow();
+    cdp.close();
+    const leftRunning = await endApp();
+    check('23. CONTROL: the app and genie-host were killed, nothing of them left running', !leftRunning, { hostBefore });
+    await sleep(2_000);
+    appBegan = Date.now();
+    app = launch(PORT + 1);
+    await connectWindow(PORT + 1);
+    await waitFor('the Dashboard after the restart', `Boolean(document.querySelector('[data-surface="dashboard"]'))`, 60_000);
+    if (await waitFor("the What's new window (if it shows)", `Boolean(document.querySelector('[data-action="whats-new-close"]'))`, 5_000)) await closeWhatsNew(ev);
+    const hostAfter = await (async () => { const until = Date.now() + 30_000; while (Date.now() < until) { const pid = hostPidNow(); if (pid && pid !== hostBefore) return pid; await sleep(500); } return hostPidNow(); })();
+    check('24. CONTROL: a new genie-host is serving this window (another pid)', hostAfter !== null && hostBefore !== null && hostAfter !== hostBefore, { hostBefore, hostAfter });
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1050, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await ev(`window.location.hash = '#genie://dashboard'; true`);
+    await waitFor('the Activity tab', `Boolean(document.querySelector('[data-dashboard-tab="activity"]'))`, 20_000);
+    await ev(`(() => { document.querySelector('[data-dashboard-tab="activity"]')?.click(); return true; })()`);
+    await waitFor('the rows from before the restart', [(ids) => ids.every((id) => document.querySelector(`[data-activity] [data-activity-row][data-cue-id="${CSS.escape(id)}"]`)), histBefore.map((r) => r.id)], 30_000);
+    const histAfter = await ev(activityRows);
+    proof.seen.activityAfter = histAfter;
+    const same = histBefore.every((b) => { const a = rowById(histAfter, b.id); return a !== null && a.seen === b.seen; });
+    check('25. after the restart the Activity tab shows the same rows with the same seen state: the earlier ones, the security row seen by its ×', histBefore.length >= 3 && same && rowById(histAfter, secRowId)?.seen === 'true' && rowById(histAfter, HIST_UNSEEN.id)?.seen === 'false' && rowById(histAfter, HIST_SEEN.id)?.text.includes(HIST_SEEN.context) && rowById(histAfter, HIST_OLD.id) === null, { before: histBefore.map((r) => [r.id, r.seen]), after: histAfter.map((r) => [r.id, r.seen]) });
+    await shotRows('11-activity-after-host-restart-1280');
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);

@@ -215,6 +215,12 @@ const FAMILIES: Record<string, readonly Row[]> = {
         row('updates.install', 'refuse'),
         row('updates.forceDrain', 'refuse'),
     ],
+    // The activity history (Tynn #1139): genie-host answers a guest only its workspace's rows and keeps its seen apart
+    // (core/activity-log.ts logCuesFor / logSee with the caller's scope; activity-log-protocol-1139.test.ts).
+    'the activity history': [
+        row('activityLog.list', 'allow'),
+        row('activityLog.see', 'allow', [{ all: true }]),
+    ],
     inbox: [
         // A file to one of ITS agents, by id; another workspace's agent, or a name the host would resolve anywhere, is not.
         row('inbox.sendFile', 'allow', [A, 'hi', 'a.txt', 'aGk='], [[B, 'hi', 'a.txt', 'aGk='], ['bolt@fancy', 'hi', 'a.txt', 'aGk='], ['bolt', 'hi', 'a.txt', 'aGk=']]),

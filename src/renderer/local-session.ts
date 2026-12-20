@@ -17,7 +17,7 @@ export type WorkspaceProtocolKey = 'listRepos' | 'addRepo' | 'removeRepo' | 'rem
     | 'hibernate' | 'wake' | 'remove';
 type Workspaces = GenieBridge['workspaces'];
 type Agents = GenieBridge['agents'];
-type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
+type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'activityLog' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
 type Refusal = { ok: false; reason: string };
 type Connected = { ok: true } | Refusal;
 
@@ -331,6 +331,13 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         activity: {
             feeds: (id) => read((bridge) => bridge.activity!.feeds(id)),
             subscribe: (listener) => subscribe((bridge) => bridge.activity!.subscribe(listener)),
+        },
+        // The activity history (Tynn #1139): genie-host's, over this window's connection; heard again after every reconnect.
+        activityLog: {
+            list: async () => { const r = await requestBridge((bridge) => bridge.activityLog!.list()); return Array.isArray(r) ? r : null; },
+            see: async (what) => (await requestBridge((bridge) => bridge.activityLog!.see(what))) === true,
+            subscribe: (listener) => subscribe((bridge) => bridge.activityLog!.subscribe(listener)),
+            probe: async (input) => (await requestBridge((bridge) => bridge.activityLog!.probe?.(input) ?? Promise.resolve(false))) === true,
         },
         onHeadroom: (listener) => subscribe((bridge) => bridge.onHeadroom!(listener)),
         accountRetry: (id) => requestBridge((bridge) => bridge.accountRetry!(id)),

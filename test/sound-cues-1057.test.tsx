@@ -245,15 +245,18 @@ describe('what makes a cue: the same events that play a sound', () => {
     });
 });
 
-describe('THE WIRING: every sound the window plays goes through the one call that also cues it', () => {
+describe('THE WIRING: the window plays every sound; genie-host cues it (Tynn #1139: the history is the host\'s)', () => {
     const app = readFileSync('src/renderer/App.tsx', 'utf8');
-    it('App plays no sound of its own: each of its sound paths (the board’s alerts, the toolchain’s, a rate limit, an action) calls soundAndCue', () => {
-        expect(app.match(/playAlertSound\(/g) ?? []).toHaveLength(0);
-        expect((app.match(/soundAndCue\(/g) ?? []).length).toBeGreaterThanOrEqual(4);
+    it('App plays each of its sounds (the board\'s alerts, the toolchain\'s, a rate limit, an action) itself, and cues none of them', () => {
+        expect((app.match(/playAlertSound\(/g) ?? []).length).toBeGreaterThanOrEqual(4);
+        expect(app).not.toMatch(/soundAndCue\(|\baddCue\(|\bcueOfAction\(|\bcueOfAlert\(/);
     });
-    it('soundAndCue plays and cues, in one place', () => {
-        const helper = readFileSync('src/renderer/sound-and-cue.ts', 'utf8');
-        expect(helper).toMatch(/playAlertSound\(/);
-        expect(helper).toMatch(/cueWanted\(|cue\b/);
+    it('genie-host\'s recorder cues them, by the same rule (cueWanted) and the same builders the window used', () => {
+        const recorder = readFileSync('src/main/activity-log-host.ts', 'utf8');
+        expect(recorder).toMatch(/cueWanted\(/);
+        expect(recorder).toMatch(/cueOfAction\(/);
+        expect(recorder).toMatch(/cueOfAlert\(/);
+        const host = readFileSync('src/main/genie-host.ts', 'utf8');
+        expect(host).toMatch(/new ActivityRecorder\(/);
     });
 });

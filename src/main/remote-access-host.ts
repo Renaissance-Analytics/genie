@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { PairApprovals, type PairConfirm } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
 import { Baton, PairingPins, type PinEnded } from '../core/remote.js';
-import { LOCAL_EVENTS, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
+import { ACTIVITY_LOG_EVENT, LOCAL_EVENTS, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
 import type { LocalUploads } from './local-uploads.js';
 import { DeviceStore, type Device } from './remote-devices.js';
 import { RemoteHost, type CrossStationPort, type HostApi } from './remote-host.js';
@@ -70,6 +70,12 @@ export interface HostRemoteApiPorts {
      * local-remote event: who is connected and who asks to pair, which the window's notifications read at boot. Absent = null.
      */
     readonly remote?: { now(): import('../core/remote-watch.js').RemoteWatchView; subscribe(listener: (view: import('../core/remote-watch.js').RemoteWatchView) => void): () => void };
+    /**
+     * GENIE-HOST'S ACTIVITY HISTORY, FROM ITS START (Tynn #1139; main/activity-log-host.ts): that it changed, said to every
+     * window (`activity-log` to another machine's, `local-activity-log` to this machine's), which reads it again. A signal:
+     * no rows ride on it, and each caller's read answers its own person's seen state.
+     */
+    readonly activityLog?: { onChange(listener: () => void): () => void };
 }
 
 export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
@@ -110,7 +116,10 @@ export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
             // What it runs, and who is at it, too (P6-3 follow-up).
             const offSummary = ports.summary?.subscribe((view) => listener(LOCAL_EVENTS.summary, view));
             const offRemote = ports.remote?.subscribe((view) => listener(LOCAL_EVENTS.remote, view));
-            return () => { offReady?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); };
+            // The activity history (Tynn #1139), from the start too: that it changed, to every window, which reads it again.
+            let revision = 0;
+            const offActivityLog = ports.activityLog?.onChange(() => { revision += 1; listener(ACTIVITY_LOG_EVENT, { revision }); listener(LOCAL_EVENTS.activityLog, { revision }); });
+            return () => { offReady?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
         },
         workspaceOfAgent: (agentId) => ports.workspaceOfAgent?.(agentId) ?? null,
         ...(ports.registry ? { registryRead: (method: string) => ports.registry!.read(method as import('./registry-protocol.js').RegistryRead), registryWatch: () => ports.registry!.watch.now() } : {}),
