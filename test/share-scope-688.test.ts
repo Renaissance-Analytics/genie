@@ -132,6 +132,8 @@ const FAMILIES: Record<string, readonly Row[]> = {
         row('workspaces.movePreview', 'refuse', ['tynn', '/w/elsewhere']),
         row('workspaces.move', 'refuse', ['tynn', '/w/elsewhere']),
         row('workspaces.moveStatus', 'refuse', ['tynn']),
+        // Cancelling one (Tynn #1140) rolls it back across the same disk: the owner's alone too.
+        row('workspaces.moveCancel', 'refuse', ['tynn']),
     ],
     'the shared workspace itself': [
         row('workspaces.listRepos', 'allow', ['tynn'], [['fancy']]),

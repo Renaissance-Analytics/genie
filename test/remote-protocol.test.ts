@@ -144,10 +144,13 @@ describe('the capability table', () => {
         // `workspaces.move` (a write), workspace-scoped and the host owner's only: they copy the folder across the host's disk.
         // 203 with the activity history (Tynn #1139): `activityLog.list` and `activityLog.see` (reads: a person's own seen
         // state) and `activityLog.probe` (local: the test VMs' door into genie-host's recorder).
-        expect(REMOTE_METHODS.length).toBe(203);
         expect(capabilityOf('activityLog.list')).toBe('read');
         expect(capabilityOf('activityLog.see')).toBe('read');
         expect(capabilityOf('activityLog.probe')).toBe('local');
+        // 204 with `workspaces.moveCancel` (Tynn #1140): a write, workspace-scoped, the host owner's only, like the move it stops.
+        expect(REMOTE_METHODS.length).toBe(204);
+        expect(capabilityOf('workspaces.moveCancel')).toBe('write');
+        expect(WORKSPACE_SCOPED_METHODS).toContain('workspaces.moveCancel');
         expect(capabilityOf('workspaces.movePreview')).toBe('read');
         expect(capabilityOf('workspaces.moveStatus')).toBe('read');
         expect(capabilityOf('workspaces.move')).toBe('write');

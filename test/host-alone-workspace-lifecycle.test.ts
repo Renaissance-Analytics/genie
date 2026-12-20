@@ -103,6 +103,7 @@ const CALLS: Array<[RemoteMethod, () => unknown[]]> = [
     ['workspaces.movePreview', () => ['nowhere', join(dir, 'x')]],
     ['workspaces.move', () => ['nowhere', join(dir, 'x')]],
     ['workspaces.moveStatus', () => ['nowhere']],
+    ['workspaces.moveCancel', () => ['nowhere']],
     ['workspaces.setGoverns', () => ['tynn', []]],
     ['workspaces.setDefaultAgent', () => ['tynn', null]],
     ['workspaces.setColor', () => ['tynn', '#112233']],
