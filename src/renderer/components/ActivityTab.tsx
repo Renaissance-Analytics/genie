@@ -95,9 +95,11 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
     };
     /** The action's button; `clicks` false when it sits in the detail's trigger, which opens the detail on its click. */
     const cta = (row: ActivityEvent, needs: ActivityNeeds, clicks: boolean) => (
+        // Answer is the primary action (mockup A's filled button): react-fancy's blue, its own colour, not a class over it.
         <Button type="button" size="xs" icon={ACTION_ICON[needs.action]} data-activity-act={needs.action}
+            {...(needs.action === 'answer' ? { color: 'blue' as const } : {})}
             {...(clicks ? { onClick: () => act(row, needs) } : {})}
-            className={`h-[22px] px-[7px] text-[11.5px] ${needs.action === 'answer' ? 'border-[var(--primary)] bg-[var(--primary)] font-medium text-[var(--bg-0)]' : ''}`}>
+            className={`h-[22px] px-[7px] text-[11.5px] ${needs.action === 'answer' ? 'font-medium' : ''}`}>
             {ACTION_LABEL[needs.action]}
         </Button>
     );
