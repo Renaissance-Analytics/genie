@@ -30,7 +30,7 @@
  * seeded with an earlier row the person had seen, one still unseen, and one eight days old; the old one is gone from the tab
  * and from the file, the others are drawn as seeded; then the app and genie-host are killed and started again on the same
  * home, and the Activity tab shows the same rows with the same seen state, the security row's × included:
- * 10-activity-before-restart-1050.png, 11-activity-after-host-restart-1050.png; proof.json. Exit 0 all proven; 1 a check
+ * 10-activity-before-restart-1280.png, 11-activity-after-host-restart-1280.png (toast column hidden for these two); proof.json. Exit 0 all proven; 1 a check
  * failed; 2 cannot run here.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -267,6 +267,15 @@ async function connectWindow(port) {
 // Every row on the Activity tab: its id and whether it is drawn seen (the tab must be open).
 const activityRows = [() => [...document.querySelectorAll('[data-activity] [data-activity-row]')].map((r) => ({ id: r.getAttribute('data-cue-id'), kind: r.getAttribute('data-cue-kind'), seen: r.getAttribute('data-cue-seen'), text: (r.textContent ?? '').replace(/\s+/g, ' ').trim() }))];
 const rowById = (rows, id) => rows.find((r) => r.id === id) ?? null;
+// A picture of the Activity rows themselves, at 1280x800: the ACTION toasts (proven above, and still there) would cover them,
+// so the toast column is hidden for this one picture only and shown again at once.
+async function shotRows(name) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 800, deviceScaleFactor: 1, mobile: false });
+    await ev(`(() => { const c = document.querySelector('[data-toast-column]'); if (c) c.style.visibility = 'hidden'; return true; })()`);
+    await shot(name);
+    await ev(`(() => { const c = document.querySelector('[data-toast-column]'); if (c) c.style.visibility = ''; return true; })()`);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1050, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+}
 
 let failed = false;
 try {
@@ -420,7 +429,7 @@ try {
     // The × above was posted to the host, which keeps it for the person: on disk before anything is killed.
     const sawOnDisk = await (async () => { const until = Date.now() + 10_000; while (Date.now() < until) { const f = readActivityFile(); if (secRowId && f?.rows?.some((r) => r.id === secRowId) && (f.seen?.owner ?? []).includes(secRowId)) return true; await sleep(300); } return false; })();
     check('22. the security row and its × are in genie-host\'s file: the window keeps no list of its own', sawOnDisk, { secRowId });
-    await shot('10-activity-before-restart-1050');
+    await shotRows('10-activity-before-restart-1280');
     const hostBefore = hostPidNow();
     cdp.close();
     const leftRunning = await endApp();
@@ -442,7 +451,7 @@ try {
     proof.seen.activityAfter = histAfter;
     const same = histBefore.every((b) => { const a = rowById(histAfter, b.id); return a !== null && a.seen === b.seen; });
     check('25. after the restart the Activity tab shows the same rows with the same seen state: the earlier ones, the security row seen by its ×', histBefore.length >= 3 && same && rowById(histAfter, secRowId)?.seen === 'true' && rowById(histAfter, HIST_UNSEEN.id)?.seen === 'false' && rowById(histAfter, HIST_SEEN.id)?.text.includes(HIST_SEEN.context) && rowById(histAfter, HIST_OLD.id) === null, { before: histBefore.map((r) => [r.id, r.seen]), after: histAfter.map((r) => [r.id, r.seen]) });
-    await shot('11-activity-after-host-restart-1050');
+    await shotRows('11-activity-after-host-restart-1280');
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);

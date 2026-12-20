@@ -124,12 +124,15 @@ describe('the log, its rules (core/activity-log.ts)', () => {
 
 describe('genie-host keeps it across its restarts (main/activity-log-host.ts)', () => {
     let dir: string;
+    // Every store a test opened: its writes finish before the folder is removed (a write racing the rm is the test's, not the host's).
+    const opened: ActivityLogStore[] = [];
+    const openStore = async (...args: Parameters<typeof ActivityLogStore.open>): Promise<ActivityLogStore> => { const store = await ActivityLogStore.open(...args); opened.push(store); return store; };
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1139-')); });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { for (const store of opened.splice(0)) await store.flushed(); await rm(dir, { recursive: true, force: true }); });
 
     it('THE HOST RESTARTS: a store opened again on the same file has the same rows, and what the person had seen', async () => {
         const file = join(dir, ACTIVITY_LOG_FILE);
-        const first = await ActivityLogStore.open(file, { now: () => NOW });
+        const first = await openStore(file, { now: () => NOW });
         first.add(cue('r1', NOW - 3000, { context: 'Rebased on main; tests green.' }));
         first.add(cue('f1', NOW - 2000, { kind: 'flowdone', agentId: null, who: null, what: 'Nightly suite', context: 'Failed: step "smoke" failed' }));
         first.add(cue('q1', NOW - 1000, { kind: 'question', detail: 'Which rounding?', deckId: 'q_1' }));
@@ -139,25 +142,25 @@ describe('genie-host keeps it across its restarts (main/activity-log-host.ts)', 
         expect(before.map((c) => [c.id, c.seen])).toEqual([['q1', false], ['f1', true], ['r1', false]]);
 
         // A new process: nothing carried in memory, only the file.
-        const second = await ActivityLogStore.open(file, { now: () => NOW + 60_000 });
+        const second = await openStore(file, { now: () => NOW + 60_000 });
         expect(second.cuesFor('owner')).toEqual(before);
         expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ version: 1 });
     });
 
     it('OLD ROWS AGE OUT: a host started a week later drops what is older than the week, and says so on disk', async () => {
         const file = join(dir, ACTIVITY_LOG_FILE);
-        const first = await ActivityLogStore.open(file, { now: () => NOW });
+        const first = await openStore(file, { now: () => NOW });
         first.add(cue('old', NOW - 6 * DAY));
         first.add(cue('new', NOW - 1000));
         await first.flushed();
-        const later = await ActivityLogStore.open(file, { now: () => NOW + 2 * DAY });
+        const later = await openStore(file, { now: () => NOW + 2 * DAY });
         expect(later.cuesFor('owner').map((c) => c.id)).toEqual(['new']);
         await later.flushed();
         expect((JSON.parse(await readFile(file, 'utf8')) as { rows: { id: string }[] }).rows.map((r) => r.id)).toEqual(['new']);
     });
 
     it('each change is announced once to everyone listening; a see that changes nothing is not', async () => {
-        const store = await ActivityLogStore.open(join(dir, ACTIVITY_LOG_FILE), { now: () => NOW });
+        const store = await openStore(join(dir, ACTIVITY_LOG_FILE), { now: () => NOW });
         let heard = 0;
         const off = store.onChange(() => { heard += 1; });
         store.add(cue('a', NOW - 1000));
@@ -173,7 +176,7 @@ describe('genie-host keeps it across its restarts (main/activity-log-host.ts)', 
         const file = join(dir, ACTIVITY_LOG_FILE);
         await writeFile(file, '{ not json');
         const lines: string[] = [];
-        const store = await ActivityLogStore.open(file, { now: () => NOW, log: (l) => lines.push(l) });
+        const store = await openStore(file, { now: () => NOW, log: (l) => lines.push(l) });
         expect(store.cuesFor('owner')).toEqual([]);
         expect(lines.join('\n')).toMatch(/moved aside/);
         store.add(cue('a', NOW));
