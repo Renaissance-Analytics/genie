@@ -29,6 +29,9 @@ const seenOf = (list: SoundCues | null) => (list ?? []).map((c) => [c.id, c.seen
 
 let dir: string, devices: DeviceStore;
 const closes: Array<() => void> = [];
+// Every store a test opened: its writes are let finish before the folder is removed (a write racing the rm is the test's, not the host's).
+const opened: ActivityLogStore[] = [];
+const openStore = async (file: string): Promise<ActivityLogStore> => { const store = await ActivityLogStore.open(file); opened.push(store); return store; };
 
 function server(store: ActivityLogStore) {
     const api = hostRemoteApi({ hostName: 'activity-host', own: { ...activityLogOwnAnswers(activityLogPortOf(store)) }, alone: buildHostApi(protocolContractDeps(dir)), activityLog: store });
@@ -65,7 +68,7 @@ beforeEach(async () => {
     devices = await DeviceStore.open(dir, { now: Date.now, random: () => `w1139-${++seq}` });
 });
 afterEach(async () => {
-    for (const close of closes.splice(0)) close(); await tick(); await devices.flushed(); await rm(dir, { recursive: true, force: true });
+    for (const close of closes.splice(0)) close(); await tick(); await devices.flushed(); for (const store of opened.splice(0)) await store.flushed(); await rm(dir, { recursive: true, force: true });
 });
 
 describe('the activity history is on the one protocol', () => {
@@ -80,7 +83,7 @@ describe('the activity history is on the one protocol', () => {
     });
 
     it('TWO WINDOWS ON THE SAME HOST SHOW THE SAME ROWS', async () => {
-        const store = await ActivityLogStore.open(join(dir, ACTIVITY_LOG_FILE));
+        const store = await openStore(join(dir, ACTIVITY_LOG_FILE));
         store.add(cue('r1', 3000, { context: 'Rebased on main' }));
         store.add(cue('f1', 2000, { kind: 'flowdone', agentId: null, who: null, what: 'Nightly suite', context: 'Ran' }));
         const source = server(store);
@@ -92,7 +95,7 @@ describe('the activity history is on the one protocol', () => {
     });
 
     it('CLEARING ON ONE CLEARS ON THE OTHER: the host says it changed, and the other window reads the seen row', async () => {
-        const store = await ActivityLogStore.open(join(dir, ACTIVITY_LOG_FILE));
+        const store = await openStore(join(dir, ACTIVITY_LOG_FILE));
         store.add(cue('r1', 3000)); store.add(cue('r2', 2000)); store.add(cue('r3', 1000));
         const source = server(store);
         const one = await source.local('window one'), two = await source.local('window two');
@@ -111,7 +114,7 @@ describe('the activity history is on the one protocol', () => {
     });
 
     it('another machine\'s window of the owner\'s sees the same rows and the same seen state (one person)', async () => {
-        const store = await ActivityLogStore.open(join(dir, ACTIVITY_LOG_FILE));
+        const store = await openStore(join(dir, ACTIVITY_LOG_FILE));
         store.add(cue('r1', 2000)); store.add(cue('r2', 1000));
         const source = server(store);
         const here = await source.local('this window');
@@ -121,7 +124,7 @@ describe('the activity history is on the one protocol', () => {
     });
 
     it('a share-link guest of one workspace gets only its rows, and its seen is its own', async () => {
-        const store = await ActivityLogStore.open(join(dir, ACTIVITY_LOG_FILE));
+        const store = await openStore(join(dir, ACTIVITY_LOG_FILE));
         store.add(cue('mine', 3000, { workspaceId: 'ledger' }));
         store.add(cue('theirs', 2000, { workspaceId: 'orbitapi' }));
         store.add(cue('machine', 1000, { workspaceId: null, agentId: null, kind: 'ratelimit', who: null }));
@@ -141,7 +144,7 @@ describe('the activity history is on the one protocol', () => {
 
     it('THE HOST RESTARTS: a new genie-host on the same file answers the same rows and seen state to a new window', async () => {
         const file = join(dir, ACTIVITY_LOG_FILE);
-        const first = await ActivityLogStore.open(file);
+        const first = await openStore(file);
         first.add(cue('r1', 3000, { context: 'First answer' })); first.add(cue('q1', 2000, { kind: 'question', detail: 'Which rounding?' })); first.add(cue('f1', 1000, { kind: 'flowdone', agentId: null, who: null }));
         const before = server(first);
         const window = await before.local('before the restart');
@@ -150,7 +153,7 @@ describe('the activity history is on the one protocol', () => {
         await first.flushed();
         for (const close of closes.splice(0)) close();
 
-        const second = await ActivityLogStore.open(file);
+        const second = await openStore(file);
         const after = await server(second).local('after the restart');
         expect(await after.bridge.activityLog!.list()).toEqual(shown);
         expect(seenOf(shown)).toEqual([['f1', false], ['q1', true], ['r1', false]]);

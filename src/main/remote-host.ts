@@ -23,6 +23,7 @@ import {
     REMOTE_PROTOCOL,
     CONTROL_METHODS as CONTROL_METHOD_LIST,
     ACCOUNTS_METHODS,
+    ACTIVITY_LOG_EVENT,
     SIGN_IN_METHODS,
     type BatonEvent,
     type CallContext,
@@ -1649,6 +1650,8 @@ export class RemoteHost {
         if (workspaceId !== null) return this.#forGuest(channel, payload, workspaceId);
         if (channel === 'features') return withoutRemoteSecrets(payload);
         if (channel === 'snapshot' || channel === 'activity' || channel === 'terminal-data' || channel === 'terminal-exit' || channel === TYPING_EVENT || channel.startsWith('agent:')) return payload;
+        // That the activity history changed (Tynn #1139): a signal with no rows; its read answers this guest its own.
+        if (channel === ACTIVITY_LOG_EVENT) return payload;
         return NOT_SENT;
     }
 
@@ -1671,6 +1674,8 @@ export class RemoteHost {
             const id = (payload as { id?: unknown } | null)?.id;
             return typeof id === 'string' && this.#api.workspaceOfTerminal?.(id) === workspaceId ? payload : NOT_SENT;
         }
+        // That the activity history changed (Tynn #1139): a signal with no rows; its read answers only this workspace's.
+        if (channel === ACTIVITY_LOG_EVENT) return payload;
         return NOT_SENT;
     }
 }

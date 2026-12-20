@@ -56,7 +56,8 @@ const drawn = () => [...host!.querySelectorAll('[data-activity-row]')].map((r) =
 
 describe('the window renders the host\'s log', () => {
     it('draws exactly the rows the host answered, with the host\'s seen state', async () => {
-        const h = fakeHost([row('r2', false, { at: NOW - 1000 }), row('r1', true, { at: NOW - 2000 })]);
+        // Two of a kind on one agent back to back are one row of the tab (its grouping, Tynn #771): these two are of two kinds.
+        const h = fakeHost([row('r2', false, { at: NOW - 1000 }), row('r1', true, { at: NOW - 2000, kind: 'finished', detail: 'Finished' })]);
         await draw(h.bridge);
         expect(view!.cues.map((c) => [c.id, c.seen])).toEqual([['r2', false], ['r1', true]]);
         expect(host!.querySelectorAll('[data-activity-row]')).toHaveLength(2);

@@ -207,6 +207,8 @@ export class SessionEngineServer {
     readonly #helpers = new Set<Connection>();
     readonly #launchers = new Set<Connection>();
     readonly #queue: EngineCallback[] = [];
+    /** Who hears every callback as it is made, a window connected or not (genie-host's activity recorder, Tynn #1139). */
+    readonly #observers = new Set<(callback: EngineCallback) => void>();
     readonly #dirty = new Set<string>();
     #cancelFlush: (() => void) | null = null;
     readonly #schedule: (ms: number, fn: () => void) => () => void;
@@ -310,8 +312,17 @@ export class SessionEngineServer {
         return [...this.#connections].filter((c) => c.authed).length;
     }
 
+    /** Hear every callback as it is made, whether or not a window is connected (Tynn #1139). */
+    observeCallbacks(observe: (callback: EngineCallback) => void): () => void {
+        this.#observers.add(observe);
+        return () => { this.#observers.delete(observe); };
+    }
+
     /** A callback to the window: now, or (when it changes the window's stores) queued for the next window. */
     callback(callback: EngineCallback): void {
+        for (const observe of this.#observers) {
+            try { observe(callback); } catch { /* an observer's fault is its own: the windows still hear it */ }
+        }
         const live = [...this.#connections].filter((c) => c.authed);
         if (live.length === 0) {
             if (DURABLE_CALLBACKS.has(callback.name) && this.#queue.length < QUEUE_LIMIT) this.#queue.push(callback);

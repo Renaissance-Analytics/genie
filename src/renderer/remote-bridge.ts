@@ -7,7 +7,7 @@ import type { RepoListing } from '../core/github.js';
 import type { TynnWatchEvent, TynnWatchKind } from '../core/local-tynn-watch.js';
 import { LOCAL_FRAME_LIMIT_BYTES } from '../core/local-frame.js';
 import type { AgentPushPayload } from '../core/agent-push-wire.js';
-import { BATON_EVENT, COMPANION_EVENT, LOCAL_EVENTS, TYPING_EVENT, parseMessage, type BatonEvent, type CompanionEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
+import { ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, LOCAL_EVENTS, TYPING_EVENT, parseMessage, type BatonEvent, type CompanionEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
 import { NO_FILES, type AgentDetail, type CloneOffersReply, type GenieBridge, type GenieSnapshot, type SignInResult, type UpdateState } from './bridge.js';
 import type { FeatureAction, FeatureData } from './features.js';
 import { isFeaturesRevision } from '../core/remote-frame.js';
@@ -36,6 +36,7 @@ import type { SavePreview, SaveResult } from '../core/workspace-save.js';
 import { readTypingEvent } from '../core/typing-mirror.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
+import type { SoundCues } from '../core/sound-cues.js';
 
 /**
  * THE REMOTE BRIDGE (§6.8) — a GenieBridge over a transport to another machine's RemoteHost.
@@ -510,6 +511,23 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         accounts: async () => { const r = await call('accounts.list'); return r.ok ? (r.value as AccountsSnapshot | null) : null; },
         accountsAct: (action: AccountsAction) => answer<AccountsActResult>('accounts.act', action),
         dismissSwitchOffer: async (id: string) => { const r = await call('accounts.dismissOffer', id); return r.ok && r.value === true; },
+        /*
+         * THE ACTIVITY HISTORY (Tynn #1139): genie-host's log, read whole as this person has it, and what this person saw,
+         * posted. The host says it changed (this machine's windows on their own channel); the window reads it again, and
+         * once as it binds, so a window that reconnected to a restarted host reads what that host kept. A host that cannot
+         * answer (an older one says `unsupported`) is no history, and nothing is seen.
+         */
+        activityLog: {
+            list: async () => { const r = await call('activityLog.list'); return r.ok && Array.isArray(r.value) ? (r.value as SoundCues) : null; },
+            see: async (what) => { const r = await call('activityLog.see', what); return r.ok && r.value === true; },
+            subscribe: (onChange) => {
+                let live = true;
+                const off = on(local ? LOCAL_EVENTS.activityLog : ACTIVITY_LOG_EVENT, () => { if (live) onChange(); });
+                queueMicrotask(() => { if (live) onChange(); });
+                return () => { live = false; off(); };
+            },
+            ...(local ? { probe: async (input: { readonly action: unknown } | { readonly alert: unknown }) => { const r = await call('activityLog.probe', input); return r.ok && r.value === true; } } : {}),
+        },
         ...(local ? {
             accountRetry: (agentId: string) => answer<{ ok: true } | { ok: false; reason: string }>('accountRetry', agentId),
             onHeadroom: (listener: (room: Readonly<Record<string, Headroom>>) => void) => {

@@ -62,9 +62,9 @@ import { alertsBetween, finishAlerts, type Alert, type AlertSnapshot } from '../
 import { ALERT_KINDS, alertDelivery, alertSound, toastFor, type AlertKind } from '../core/alerts.js';
 import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
 import type { ToolStatus } from '../core/toolchain.js';
-import { setCustomSoundLoader } from './alert-sound.js';
-import { soundAndCue } from './sound-and-cue.js';
-import { addCue, cueAgentOf, cueOfAction, cueOfAlert, NO_CUES, seeAgent, seeAll, seeCues, seeRoute, type CueAgent, type NewCue, type SoundCue, type SoundCues } from '../core/sound-cues.js';
+import { playAlertSound, setCustomSoundLoader } from './alert-sound.js';
+import type { SoundCue } from '../core/sound-cues.js';
+import { useActivityLog } from './use-activity-log.js';
 import { isAlertUrl } from '../core/security-notices.js';
 import { SoundCuesContext, type SoundCuesView } from './sound-cues-context.js';
 import { alertVolume } from '../core/sound-volume.js';
@@ -736,9 +736,8 @@ const EMPTY_REMOTE: RemoteState = { connected: false, host: null, isOwner: false
 /** What main's `genie:action` carries to the window. */
 type BridgeAction = Parameters<Parameters<NonNullable<GenieBridge['onAction']>>[0]>[0];
 
-/** A cue's id: unique in this window (Tynn #1057). */
-let cueCounter = 0;
-const nextCueId = (): string => `cue_${Date.now().toString(36)}_${(cueCounter += 1)}`;
+/** A probe handed on to genie-host's activity log (GENIE_PAGE_PROBE only; Tynn #1139): the host keeps what it leaves. */
+type ActivityProbe = Pick<NonNullable<GenieBridge['activityLog']>, 'probe'> | undefined;
 
 /**
  * ALERTS (§6.3) — derived from consecutive snapshots, never a timer: a new question, approval,
@@ -746,15 +745,16 @@ const nextCueId = (): string => `cue_${Date.now().toString(36)}_${(cueCounter +=
  * the master switch are on) and raises a toast naming the WORKSPACE and the AGENT. The first
  * snapshot after boot alerts nobody.
  */
-function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<string, boolean | string>> | null, show: (toast: { title: string; body: string; color?: string; osOnly?: boolean }) => void, cue: (cue: NewCue) => void): void {
+function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<string, boolean | string>> | null, show: (toast: { title: string; body: string; color?: string; osOnly?: boolean }) => void, activityLog: ActivityProbe): void {
     const prev = useRef<AlertSnapshot | null>(null);
     // The last handoff time seen per agent (Tynn #658): a finish alerts once, however its row comes and goes.
     const handoffsSeen = useRef<ReadonlyMap<string, number | null>>(new Map());
-    // ONE ALERT RAISED: its sound and its cue (Tynn #1057), and its toast.
+    // ONE ALERT RAISED: its sound and its toast. Its Activity row is genie-host's (Tynn #1139): the host sees the same
+    // snapshots and keeps the row, with its context, the moment it happens, for every window alike.
     const raise = useRef((_alert: Alert): void => {});
     raise.current = (alert: Alert): void => {
-        // The chosen sound — a wav or the Default chime — through the one player Preview uses too, and its cue.
-        soundAndCue({ sound: alertSound(alert.kind, settings ?? {}), volume: alertVolume(alert.kind, clientSoundValues()), cue: cueOfAlert(alert, Date.now(), nextCueId()), settings: settings ?? {}, add: cue });
+        // The chosen sound — a wav or the Default chime — through the one player Preview uses too.
+        playAlertSound(alertSound(alert.kind, settings ?? {}), alertVolume(alert.kind, clientSoundValues()));
         // The agent's workspace colour beside its address (genie#1300).
         const color = snapshot.workspaces?.find((w) => w.id === alert.workspace)?.color;
         // A notice of Genie's own that needs the person is its own toast already (Tynn #1068): in front, only its sound.
@@ -770,11 +770,14 @@ function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<string, bo
         if (snapshot.deckItems !== null) prev.current = next;
     }, [snapshot, settings]);
     // A PROBE'S WAY IN (GENIE_PAGE_PROBE only, as the actions' below): an alert raised by this same path, for the rows that
-    // photograph what one leaves (scripts/sound-cues-cdp.mjs). A normal window has no such door.
+    // photograph what one leaves (scripts/sound-cues-cdp.mjs), and handed to the host, which keeps its row. A normal window
+    // has no such door.
+    const probeLog = useRef(activityLog);
+    probeLog.current = activityLog;
     useEffect(() => {
         const probe = typeof window !== 'undefined' && window.genieTestMode === true ? (window as unknown as { genieAlertProbe?: (alert: Alert) => void }) : null;
         if (!probe) return;
-        probe.genieAlertProbe = (alert) => raise.current(alert);
+        probe.genieAlertProbe = (alert) => { raise.current(alert); const activityLog = probeLog.current; void activityLog?.probe?.({ alert }); };
         return () => { delete probe.genieAlertProbe; };
     }, []);
 }
@@ -784,12 +787,12 @@ function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<string, bo
  * tool newly under its security floor raises the `ghsecurity` alert once — the sound and notification the person set
  * for "a security alert" — the moment the probe reports it, not when Settings is next opened.
  */
-function useToolchainSecurityAlerts(tools: readonly ToolStatus[] | null, settings: Readonly<Record<string, boolean | string>> | null, show: (toast: { title: string; body: string }) => void, cue: (cue: NewCue) => void): void {
+function useToolchainSecurityAlerts(tools: readonly ToolStatus[] | null, settings: Readonly<Record<string, boolean | string>> | null, show: (toast: { title: string; body: string }) => void): void {
     const prev = useRef<readonly ToolStatus[] | null>(null);
     useEffect(() => {
         if (tools === null) return;
         for (const alert of toolchainSecurityAlerts(prev.current, tools)) {
-            soundAndCue({ sound: alertSound(alert.kind, settings ?? {}), volume: alertVolume(alert.kind, clientSoundValues()), cue: cueOfAlert(alert, Date.now(), nextCueId()), settings: settings ?? {}, add: cue });
+            playAlertSound(alertSound(alert.kind, settings ?? {}), alertVolume(alert.kind, clientSoundValues()));
             show(toastFor(alert));
         }
         prev.current = tools;
@@ -1298,16 +1301,18 @@ function DesktopApp({ bridge }: AppProps) {
         }
     }, [dismissAlert]);
     /*
-     * EVERY SOUND HAS A SIGHT (Tynn #1057): what sounded, kept by this window until it is seen (core/sound-cues.ts) and
-     * drawn on the sidebar's rows, the Dashboard's activity and each workspace dashboard's.
+     * EVERY SOUND HAS A SIGHT (Tynn #1057), KEPT BY GENIE-HOST (Tynn #1139): what sounded is the host's activity log
+     * (main/activity-log-host.ts) — the same rows and the same seen state in every window, across a restart of either.
+     * This window only reads it and tells the host what the person has seen; it keeps no list of its own.
      */
-    const [soundCues, setSoundCues] = useState<SoundCues>(NO_CUES);
+    const activityLog = useActivityLog(resolvedBridge?.activityLog);
     /** Who handled a security alert, by its notice's id, as this window saw it (Tynn #1118): kept after the notice is put away. */
     const handledSeen = useRef(new Map<string, { line: string; closed: boolean }>());
-    const keepCue = useCallback((cue: NewCue) => setSoundCues((s) => addCue(s, cue)), []);
     // Going to it sees it: a workspace's page what happened there, an agent's page that agent's (the pulse's rule).
-    useEffect(() => { setSoundCues((s) => seeRoute(s, route)); }, [route]);
-    useAlerts(snapshot, features.settings.values, showAlert, keepCue);
+    // (On a route change only: what happens while the person stays on the page is new, as it was when it lived here.)
+    const seeActivity = activityLog.see;
+    useEffect(() => { activityLog.see({ route }); }, [route, seeActivity]);
+    useAlerts(snapshot, features.settings.values, showAlert, resolvedBridge?.activityLog);
     // A TERMINAL AN AGENT STARTED NEEDS THE PERSON (Tynn #722): main sends it to the window in use. A one-click Show terminal
     // opens that workspace's Terminals tab; nothing moves on its own (core/view-requests.ts).
     useEffect(() => resolvedBridge?.onAction?.((action) => {
@@ -1315,11 +1320,7 @@ function DesktopApp({ bridge }: AppProps) {
         const route = showTerminalRoute(action.workspaceId);
         showAlert({ title: `${action.agentName ?? 'An agent'} needs you in a terminal`, body: 'A terminal is waiting for you: a login, a code or a question.', action: { label: 'Show terminal', run: () => { window.location.hash = `#${route}`; } } });
     }), [resolvedBridge, showAlert]);
-    useToolchainSecurityAlerts(features.toolchain?.tools ?? null, features.settings.values, showAlert, keepCue);
-    // Who an action was (its cue's agent and workspace): the roster as it is now, Genie's own agent included.
-    // ...and what its row says now (Tynn #1134): a reply's first line and a plan's step, kept as the Activity row's context.
-    const cueAgents = useRef<readonly CueAgent[]>([]);
-    cueAgents.current = (snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents).map(cueAgentOf);
+    useToolchainSecurityAlerts(features.toolchain?.tools ?? null, features.settings.values, showAlert);
     // EVERY KIND OF ACTION (Tynn #766 C): what an agent just did, pushed by main; the sound chosen for it, if any.
     // The send key, to every open composer, the moment the setting changes (Tynn issue #697).
     useEffect(() => { setSendKey(sendKeyFrom(features.settings.values)); }, [features.settings.values]);
@@ -1364,7 +1365,7 @@ function DesktopApp({ bridge }: AppProps) {
         const handle = (action: BridgeAction): void => {
             // A RATE-LIMIT ALERT the person set (Tynn #748): its own sound, held by Do not disturb, and a notice naming the account.
             if (action.kind === 'limit-alert' && action.title && action.body) {
-                soundAndCue({ sound: limitAlertSound(action.sound ?? 'synth', soundSettings.current ?? {}), volume: alertVolume(null, clientSoundValues()), cue: cueOfAction(action, cueAgents.current, Date.now(), nextCueId()), settings: soundSettings.current ?? {}, add: keepCue });
+                playAlertSound(limitAlertSound(action.sound ?? 'synth', soundSettings.current ?? {}), alertVolume(null, clientSoundValues()));
                 // Its notice is a toast of its own (Tynn #1068): with Genie in front, no second, passing one.
                 showAlert({ title: action.title, body: action.body, osOnly: true });
                 return;
@@ -1380,7 +1381,7 @@ function DesktopApp({ bridge }: AppProps) {
                 if (outcome) showAlert(accountSwitchToast(outcome, (provider) => { void resolvedBridge?.switchAccount?.(provider).then((r) => { if (r.ok) openCompanion(r, 'Switch account'); }, () => {}); }));
                 return;
             }
-            if (ALERT_KINDS.some((k) => k.kind === action.kind)) soundAndCue({ sound: alertSound(action.kind as AlertKind, soundSettings.current ?? {}), volume: alertVolume(action.kind as AlertKind, clientSoundValues()), cue: cueOfAction(action, cueAgents.current, Date.now(), nextCueId()), settings: soundSettings.current ?? {}, add: keepCue });
+            if (ALERT_KINDS.some((k) => k.kind === action.kind)) playAlertSound(alertSound(action.kind as AlertKind, soundSettings.current ?? {}), alertVolume(action.kind as AlertKind, clientSoundValues()));
             const emoji = action.agentId ? ROW_EMOJI[action.kind as RowSignalKind] : undefined;
             if (emoji && action.agentId) {
                 const id = action.agentId;
@@ -1390,11 +1391,13 @@ function DesktopApp({ bridge }: AppProps) {
         };
         const off = resolvedBridge?.onAction?.(handle);
         // A PROBE'S WAY IN (GENIE_PAGE_PROBE only: the test VMs' rows, scripts/sound-cues-cdp.mjs): an action handed to this SAME
-        // handler main's `genie:action` reaches, so what it shows is what a real one shows. A normal window has no such door.
+        // handler main's `genie:action` reaches, so what it sounds and shows is what a real one does — and to genie-host, whose
+        // recorder keeps its Activity row as it keeps a real one's (Tynn #1139). A normal window has no such door.
         const probe = typeof window !== 'undefined' && window.genieTestMode === true ? (window as unknown as { genieSoundProbe?: (action: BridgeAction) => void }) : null;
-        if (probe) probe.genieSoundProbe = handle;
+        const activityLog = resolvedBridge?.activityLog;
+        if (probe) probe.genieSoundProbe = (action) => { handle(action); void activityLog?.probe?.({ action }); };
         return () => { off?.(); if (probe) delete probe.genieSoundProbe; };
-    }, [resolvedBridge, showAlert, keepCue]);
+    }, [resolvedBridge, showAlert]);
     // MAIL BETWEEN AGENTS ON THE BOARD (genie#1209): a send starts a signal, a read marks it, a tick lets it go.
     const [mailSignalList, setMailSignalList] = useState<readonly MailSignal[]>([]);
     useEffect(() => resolvedBridge?.onAction?.((action) => {
@@ -2366,7 +2369,7 @@ function DesktopApp({ bridge }: AppProps) {
      */
     for (const i of snapshot.deckItems ?? []) if (i.handled) handledSeen.current.set(i.id, { line: i.handled, closed: i.closedOnGitHub === true });
     const soundCuesView: SoundCuesView = {
-        cues: soundCues,
+        cues: activityLog.cues,
         osAgentId: snapshot.osAgent?.id ?? null,
         // What a chip names (Tynn issue #771): read now, so an agent the roster learned after its cue was kept is named too.
         names: {
@@ -2384,8 +2387,8 @@ function DesktopApp({ bridge }: AppProps) {
         // Who handled it, as its notice says (core/security-notices.ts): an agent's `checkIssues` handled. Remembered by the
         // window once seen, so the chip still says it after the INFO notice timed out and was put away (Tynn #1068).
         handledOf: (deckId: string) => { const item = (snapshot.deckItems ?? []).find((i) => i.id === deckId); return item?.handled ? { line: item.handled, closed: item.closedOnGitHub === true } : handledSeen.current.get(deckId) ?? null; },
-        onSee: (ids: readonly string[]) => setSoundCues((s) => seeCues(s, ids)),
-        onSeeAll: () => setSoundCues((s) => seeAll(s)),
+        onSee: (ids: readonly string[]) => activityLog.see({ ids }),
+        onSeeAll: () => activityLog.see({ all: true }),
     };
     return (
         <HostPathPickerContext.Provider value={pickHostPath}>
@@ -2553,7 +2556,7 @@ function DesktopApp({ bridge }: AppProps) {
                 const next = route.replace(/[?&]chat=[^&]*/, '').replace(/[?&]pin=[^&]*/, '');
                 navigate(next);
             }}
-            onChatAgent={(id) => { setChatPick(id); setSoundCues((s) => seeAgent(s, id)); }}
+            onChatAgent={(id) => { setChatPick(id); activityLog.see({ agentId: id }); }}
             onOpenAgent={(id) => {
                 // OPENING SHOWS IT (q_04ce323c, 2026-11-01): main starts nothing here — a running agent's session is the
                 // one shown, a stopped one stays stopped with its Start, and its first message starts it.

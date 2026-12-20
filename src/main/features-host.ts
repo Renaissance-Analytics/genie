@@ -151,6 +151,8 @@ export class HostFeatures {
     readonly #checkRuns = new Map<symbol, NonNullable<FeatureState['toolchainCheckRun']>>();
     readonly #work = new Map<symbol, NonNullable<FeatureState['toolchainUpdating']>>();
     #toolFacts: Pick<FeatureState, 'toolStatuses' | 'toolchainCheckedAt'> = { toolStatuses: null };
+    /** Who hears each new reading of the host's tools (genie-host's activity recorder: a tool under its security floor, Tynn #1139). */
+    readonly #toolListeners = new Set<(tools: NonNullable<FeatureState['toolStatuses']>) => void>();
     /** Tynn #1066: the newest PHP list, shared by every caller (a background security install changes it for all of them). */
     #sharedPhp: FeatureState['toolchainPhp'] = null;
     #progressProbe: Promise<void> | null = null;
@@ -317,6 +319,7 @@ export class HostFeatures {
         this.#check(context);
         if (action.kind.startsWith('toolchain.') && next.toolStatuses !== null) {
             this.#toolFacts = { toolStatuses: next.toolStatuses, toolchainCheckedAt: next.toolchainCheckedAt ?? null };
+            this.#toolsRead(next.toolStatuses);
             this.#changed();
         }
         // A caller's own PHP list, just read, is the newest one: every caller sees it from here (Tynn #1066).
@@ -421,6 +424,18 @@ export class HostFeatures {
      * live data read). Every caller's Toolchain shows it, and a change is pushed: the person never reads 8.4.27 as
      * vulnerable after Genie installed 8.4.28.
      */
+    /** Each new reading of the host's tools, as it is taken (Tynn #1139). */
+    onToolStatuses(listener: (tools: NonNullable<FeatureState['toolStatuses']>) => void): () => void {
+        this.#toolListeners.add(listener);
+        return () => { this.#toolListeners.delete(listener); };
+    }
+
+    #toolsRead(tools: NonNullable<FeatureState['toolStatuses']>): void {
+        for (const listener of [...this.#toolListeners]) {
+            try { listener(tools); } catch { /* a listener's fault is its own */ }
+        }
+    }
+
     setToolchainPhp(view: NonNullable<FeatureState['toolchainPhp']>): void {
         this.#sharedPhp = view;
         this.#changed();
@@ -466,7 +481,7 @@ export class HostFeatures {
         if ((this.#work.size > 0 || this.#busy.size > 0) && this.#toolFacts.toolStatuses === null && this.ports.machine?.effects.toolchain) {
             const tc = this.ports.machine.effects.toolchain;
             this.#progressProbe ??= tc.probe().then(tools => {
-                if (!this.#closed && this.#toolFacts.toolStatuses === null) this.#toolFacts = { toolStatuses: tools, toolchainCheckedAt: tc.now() };
+                if (!this.#closed && this.#toolFacts.toolStatuses === null) { this.#toolFacts = { toolStatuses: tools, toolchainCheckedAt: tc.now() }; this.#toolsRead(tools); }
             }).finally(() => { this.#progressProbe = null; });
             await this.#progressProbe;
         }

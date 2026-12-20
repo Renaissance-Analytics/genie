@@ -1,4 +1,3 @@
-import { ALERT_KINDS } from './alerts.js';
 import { parseRoute } from './route.js';
 import { CUE_KINDS, type CueAbout, type CueKind, type NewCue, type SoundCue } from './sound-cues.js';
 
@@ -57,34 +56,152 @@ export type ActivitySee = { readonly ids: readonly string[] } | { readonly all: 
 /** A caller's reach: the one workspace a guest's link shares, or `null` for the whole host. */
 export type ActivityScope = string | null;
 
-export function logAdd(state: ActivityLogState, _cue: NewCue, _now: number): ActivityLogState {
-    return state;
+const isText = (v: unknown): v is string => typeof v === 'string';
+const clip = (v: string, max: number): string => (v.length > max ? v.slice(0, max) : v);
+const optText = (v: unknown, max: number): string | undefined => (isText(v) && v !== '' ? clip(v, max) : undefined);
+const KINDS: ReadonlySet<string> = new Set(CUE_KINDS);
+const UTF8 = new TextEncoder();
+
+/** One thing an alert row is about (a security alert: core/security-notices.ts), read strictly; anything else is dropped. */
+function aboutOf(raw: unknown): CueAbout | null {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const r = raw as Record<string, unknown>;
+    if (!isText(r.ref) || !isText(r.title) || !isText(r.url) || !isText(r.deckId)) return null;
+    return {
+        ref: clip(r.ref, 200), title: clip(r.title, TEXT_MAX), url: clip(r.url, 1000), deckId: clip(r.deckId, 300),
+        repo: isText(r.repo) ? clip(r.repo, 200) : null, severity: isText(r.severity) ? clip(r.severity, 40) : null,
+    };
 }
 
-export function logPrune(state: ActivityLogState, _now: number): ActivityLogState {
-    return state;
+/**
+ * ONE ROW AS IT IS KEPT: every field read strictly, every text clipped (a row is a line, never a document), anything that
+ * is not a cue dropped. What a file or a probe hands the log goes through here, so nothing unbounded or untyped is kept.
+ */
+export function activityCueOf(raw: unknown): NewCue | null {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const r = raw as Record<string, unknown>;
+    if (!isText(r.id) || r.id === '' || !isText(r.kind) || !KINDS.has(r.kind) || typeof r.at !== 'number' || !Number.isFinite(r.at) || !isText(r.detail)) return null;
+    const workspaceId = isText(r.workspaceId) && r.workspaceId !== '' ? clip(r.workspaceId, 200) : null;
+    const agentId = isText(r.agentId) && r.agentId !== '' ? clip(r.agentId, 200) : null;
+    const who = isText(r.who) && r.who !== '' ? clip(r.who, NAME_MAX) : null;
+    const about = Array.isArray(r.about) ? r.about.slice(0, ABOUT_MAX).map(aboutOf).filter((a): a is CueAbout => a !== null) : [];
+    const context = optText(r.context, TEXT_MAX);
+    const step = optText(r.step, 40);
+    const what = optText(r.what, 200);
+    const deckId = optText(r.deckId, 300);
+    return {
+        id: clip(r.id, 300), kind: r.kind as CueKind, workspaceId, agentId, who, detail: clip(r.detail, TEXT_MAX), at: r.at,
+        ...(about.length > 0 ? { about } : {}),
+        ...(context !== undefined ? { context } : {}),
+        ...(step !== undefined ? { step } : {}),
+        ...(what !== undefined ? { what } : {}),
+        ...(deckId !== undefined ? { deckId } : {}),
+    };
 }
 
-export function logSee(state: ActivityLogState, _person: string, _what: ActivitySee, _scope: ActivityScope = null): ActivityLogState {
-    return state;
+/** What a seen / clear names, read strictly; `null` = nothing it can mean. */
+export function activitySeeOf(raw: unknown): ActivitySee | null {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const r = raw as Record<string, unknown>;
+    if (Array.isArray(r.ids)) return r.ids.every((id) => isText(id) && id !== '') ? { ids: (r.ids as string[]).slice(0, ACTIVITY_LOG_MAX_ROWS) } : null;
+    if (r.all === true) return { all: true };
+    if (isText(r.route) && r.route !== '') return { route: r.route };
+    if (isText(r.agentId) && r.agentId !== '') return { agentId: r.agentId };
+    return null;
 }
 
-export function logCuesFor(_state: ActivityLogState, _person: string, _scope: ActivityScope = null, _maxBytes = ACTIVITY_LOG_LIST_MAX_BYTES): SoundCue[] {
+/** The log as its file holds it, read defensively: what does not read is dropped, never thrown. */
+export function activityLogOf(raw: unknown): ActivityLogState {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return EMPTY_ACTIVITY_LOG;
+    const r = raw as { rows?: unknown; seen?: unknown };
+    const rows: NewCue[] = [];
+    const ids = new Set<string>();
+    for (const row of Array.isArray(r.rows) ? r.rows : []) {
+        const read = activityCueOf(row);
+        if (read && !ids.has(read.id)) { ids.add(read.id); rows.push(read); }
+    }
+    rows.sort((a, b) => b.at - a.at);
+    const seen: Record<string, readonly string[]> = {};
+    if (r.seen !== null && typeof r.seen === 'object' && !Array.isArray(r.seen)) {
+        for (const [person, list] of Object.entries(r.seen as Record<string, unknown>)) {
+            if (!Array.isArray(list)) continue;
+            const kept = list.filter((id): id is string => isText(id) && ids.has(id));
+            if (kept.length > 0) seen[person] = kept;
+        }
+    }
+    return { version: ACTIVITY_LOG_VERSION, rows: rows.slice(0, ACTIVITY_LOG_MAX_ROWS), seen };
+}
+
+/** Each person's seen list, kept to the rows that are left. */
+function keepSeen(seen: ActivityLogState['seen'], ids: ReadonlySet<string>): Record<string, readonly string[]> {
+    const out: Record<string, readonly string[]> = {};
+    for (const [person, list] of Object.entries(seen)) {
+        const kept = list.filter((id) => ids.has(id));
+        if (kept.length > 0) out[person] = kept;
+    }
+    return out;
+}
+
+/** What is older than the week and what is past the cap leave, and what anyone had seen of them; the same state back when nothing did. */
+export function logPrune(state: ActivityLogState, now: number): ActivityLogState {
+    const floor = now - ACTIVITY_LOG_MAX_AGE_MS;
+    const rows = state.rows.filter((r) => r.at >= floor).slice(0, ACTIVITY_LOG_MAX_ROWS);
+    if (rows.length === state.rows.length) return state;
+    return { version: ACTIVITY_LOG_VERSION, rows, seen: keepSeen(state.seen, new Set(rows.map((r) => r.id))) };
+}
+
+/**
+ * AN EVENT, KEPT: newest first. An id the log already has is not added again and keeps the seen it had: an alert's id is
+ * the alert's (a Deck item's, a tool's), so the same thing heard again — after a host restart, say — is the same row.
+ */
+export function logAdd(state: ActivityLogState, cue: NewCue, now: number): ActivityLogState {
+    const row = activityCueOf(cue);
+    if (row === null || state.rows.some((r) => r.id === row.id)) return state;
+    const added: ActivityLogState = { version: ACTIVITY_LOG_VERSION, rows: [row, ...state.rows].sort((a, b) => b.at - a.at), seen: state.seen };
+    const pruned = logPrune(added, now);
+    // A row already older than the week is not kept: what is left is what was there.
+    return pruned.rows.some((r) => r.id === row.id) ? pruned : state;
+}
+
+/** Whether a caller of `scope` reaches the row: the whole host reaches every row; a guest, its workspace's only. */
+const reaches = (row: NewCue, scope: ActivityScope): boolean => scope === null || row.workspaceId === scope;
+
+/** The rows `what` names, of those the caller reaches. */
+function named(state: ActivityLogState, what: ActivitySee, scope: ActivityScope): NewCue[] {
+    const visible = state.rows.filter((r) => reaches(r, scope));
+    if ('ids' in what) { const ids = new Set(what.ids); return visible.filter((r) => ids.has(r.id)); }
+    if ('all' in what) return visible;
+    if ('agentId' in what) return visible.filter((r) => r.agentId === what.agentId);
+    // Going to it sees it (the workspace pulse's rule): a workspace's page what happened there, an agent's page that agent's.
+    const at = parseRoute(what.route);
+    if (at.surface === 'workspace') return visible.filter((r) => r.workspaceId === at.workspaceId);
+    if (at.surface === 'agent') return visible.filter((r) => r.agentId === at.agentId);
     return [];
 }
 
-export function activityLogOf(_raw: unknown): ActivityLogState {
-    return EMPTY_ACTIVITY_LOG;
+/** `what` marked seen for `person`; the same state back when nothing new was seen, so nothing is written or said. */
+export function logSee(state: ActivityLogState, person: string, what: ActivitySee, scope: ActivityScope = null): ActivityLogState {
+    const had = new Set(state.seen[person] ?? []);
+    const fresh = named(state, what, scope).map((r) => r.id).filter((id) => !had.has(id));
+    if (fresh.length === 0) return state;
+    return { version: ACTIVITY_LOG_VERSION, rows: state.rows, seen: { ...state.seen, [person]: [...had, ...fresh] } };
 }
 
-export function activitySeeOf(_raw: unknown): ActivitySee | null {
-    return null;
+/**
+ * THE ROWS AS ONE CALLER HAS THEM: those it reaches, newest first, each seen or not by its person — at most `maxBytes` of
+ * them, the oldest left out first, so the answer always fits the frame it travels in.
+ */
+export function logCuesFor(state: ActivityLogState, person: string, scope: ActivityScope = null, maxBytes = ACTIVITY_LOG_LIST_MAX_BYTES): SoundCue[] {
+    const seen = new Set(state.seen[person] ?? []);
+    const out: SoundCue[] = [];
+    let bytes = 2;
+    for (const row of state.rows) {
+        if (!reaches(row, scope)) continue;
+        const cue: SoundCue = { ...row, seen: seen.has(row.id) };
+        const size = UTF8.encode(JSON.stringify(cue)).length + 1;
+        if (bytes + size > maxBytes) break;
+        bytes += size;
+        out.push(cue);
+    }
+    return out;
 }
-
-export function activityCueOf(_raw: unknown): NewCue | null {
-    return null;
-}
-
-// Referenced by the implementation that follows the failing tests.
-void ALERT_KINDS; void parseRoute; void CUE_KINDS; void TEXT_MAX; void NAME_MAX; void ABOUT_MAX;
-export type { CueAbout, CueKind };
