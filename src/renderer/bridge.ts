@@ -451,6 +451,8 @@ export interface GenieBridge {
         move?(workspaceId: string, destination: string): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** The workspace's last move, running or ended; `status: null` when none since the host started. */
         moveStatus?(workspaceId: string): Promise<{ ok: true; status: import('../core/workspace-move.js').MoveStatus | null } | { ok: false; reason: string }>;
+        /** Cancel the running move (Tynn #1140): it rolls back as a failure does. Optional: an older host has none. */
+        moveCancel?(workspaceId: string): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** The commits in the workspace's repos since a moment, newest first — git's own account (an observed agent's index). */
         commitsSince(workspaceId: string, sinceMs: number): Promise<{ ok: true; commits: readonly RepoCommit[] } | { ok: false; reason: string; gitDidNotAnswer?: boolean }>;
         /** "Remove stale lock" on a red repo chip: unlinks `index.lock` only when it is stale; refuses with the reason otherwise. */

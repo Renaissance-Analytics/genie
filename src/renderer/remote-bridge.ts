@@ -643,6 +643,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             movePreview: (workspaceId, destination) => answer('workspaces.movePreview', workspaceId, destination),
             move: (workspaceId, destination) => answer('workspaces.move', workspaceId, destination),
             moveStatus: (workspaceId) => answer('workspaces.moveStatus', workspaceId),
+            moveCancel: (workspaceId) => answer('workspaces.moveCancel', workspaceId),
             commitsSince: (workspaceId, since) => answer('workspaces.commitsSince', workspaceId, since),
             settings: (workspaceId) => answer('workspaces.settings', workspaceId),
             setSetting: (workspaceId, key, value) => answer('workspaces.setSetting', workspaceId, key, value),

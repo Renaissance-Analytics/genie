@@ -126,7 +126,8 @@ import { AgentShutdownDrain } from '../core/agent-shutdown-drain.js';
 import { drainedCliUpdate, resumeAfterCliUpdate } from '../core/cli-update-drain.js';
 import { resumeAfterMove, resumeAfterMoveRolledBack } from '../core/workspace-move.js';
 import { WorkspaceMoves, nodeMoveDisk } from './workspace-move-host.js';
-import { carryClaudeSessions, claudeStores, fixGitPaths, type Undo } from './workspace-move-fixups.js';
+import { carryClaudeSessions, carryClaudeTrust, claudeConfigFiles, claudeStores, fixGitPaths, relinkInside, type Undo } from './workspace-move-fixups.js';
+import { holdTerminals, reopenHeldTerminals, type MoveTerminalPorts } from './workspace-move-terminals.js';
 import type { FeaturePorts } from './feature-ipc.js';
 import { killProcessAsync, listProcessesAsync, tcpSocketsOwnedByAsync } from './process-list.js';
 import { windowReleased } from './window-release.js';
@@ -2606,7 +2607,21 @@ async function main(): Promise<void> {
      * MOVE WORKSPACE (Tynn #1133): a whole workspace to a new folder or disk, on this host (main/workspace-move-host.ts says
      * the order). Its agents drain as a CLI update drains them (a thumbsUp "shutdown" ends the wait early), the workspace
      * hibernates for the copy, and wakes in the new folder; its kept processes that were running start again there.
+     * The follow-ups (Tynn #1140): its terminals reopen in the carried folder (in the same tab cells), Claude Code's folder
+     * trust is carried, a move on the same disk is a rename, and a move can be cancelled while it drains, copies or checks.
      */
+    const moveTerminals: MoveTerminalPorts = {
+        list: () => terminalHost.list(),
+        open: (options) => terminalHost.openReady(options),
+        // As a new one of its kind gets: a person's shell what the window's terminals.open gives, an agent's what manageTerminals gives.
+        envFor: (workspaceId, personal) => (personal ? engine.serviceEnvFor(workspaceId) : shellEnv(workspaceId)),
+        tabs: {
+            read: (workspaceId) => { const raw = settings.snapshotFor(workspaceId)['workspace_tabs']; return typeof raw === 'string' ? raw : null; },
+            write: async (workspaceId, raw) => { await settings.setFor(workspaceId, 'workspace_tabs', raw); },
+        },
+    };
+    // A test row slows the copy so it can press Cancel in the middle of it (scripts/move-workspace-cdp.mjs); bounded, off by default.
+    const moveFileDelay = Math.min(5_000, Math.max(0, Number(process.env.GENIE_MOVE_FILE_DELAY_MS) || 0));
     const workspaceMoves = new WorkspaceMoves({
         registry: {
             workspace: (id) => { const w = hostRegistry.workspaceStates().find((x) => x.id === id); return w ? { id: w.id, path: w.path, asleep: w.asleep === true } : null; },
@@ -2659,11 +2674,13 @@ async function main(): Promise<void> {
                 const live = new Set(processSupervisor.list(workspaceId).filter((p) => p.state === 'running' || p.state === 'restarting').map((p) => p.id));
                 const processes = (processBookNow?.kept() ?? []).filter((p) => p.workspaceId === workspaceId && !p.schedule && live.has(p.id)).map((p) => p.id);
                 if (!phoneApi) throw new Error('Genie is still starting; try again in a moment');
+                // The terminals the hibernation is about to close, and how each was opened (Tynn #1140).
+                const terminals = holdTerminals(moveTerminals, workspaceId);
                 const slept = await phoneApi.invoke('workspaces.hibernate', [workspaceId]) as { ok: boolean; reason?: string } | null;
                 if (!slept?.ok) throw new Error(slept?.reason ?? 'the workspace did not hibernate');
-                return { processes };
+                return { processes, terminals };
             },
-            resume: async (workspaceId, held) => {
+            resume: async (workspaceId, held, where) => {
                 const notes: string[] = [];
                 if (!phoneApi) throw new Error('Genie is still starting');
                 const woke = await phoneApi.invoke('workspaces.wake', [workspaceId]) as { ok: boolean; reason?: string; services?: { failed?: { id: string; reason: string }[] } } | null;
@@ -2672,23 +2689,40 @@ async function main(): Promise<void> {
                 for (const id of held.processes) {
                     try { await processBookNow?.start(id); } catch (error) { notes.push(`Process ${id} did not start again: ${error instanceof Error ? error.message : String(error)}`); }
                 }
+                const moveLog = (line: string) => { say(`workspace move ${workspaceId}: ${line}`); lifecycleLog(`workspace move ${workspaceId}: ${line}`); };
+                notes.push(...await reopenHeldTerminals(moveTerminals, workspaceId, held.terminals ?? [], { from: where.from, to: where.to, caseInsensitive: process.platform === 'win32', log: moveLog }));
                 return notes;
             },
             rebase: async (workspaceId, from, to) => { await processBookNow?.rebaseWorkspace(workspaceId, from, to); },
         },
-        disk: nodeMoveDisk(),
+        disk: nodeMoveDisk(moveFileDelay > 0 ? { beforeFile: () => new Promise<void>((r) => setTimeout(r, moveFileDelay)) } : {}),
         fixups: {
-            apply: async ({ source, target, manifest }) => {
+            // Each step's undo is kept as it lands, so a failure part-way undoes what the steps before it did.
+            apply: async ({ workspaceId, source, target, manifest, method }) => {
                 const ci = process.platform === 'win32';
-                const git = await fixGitPaths({ target, from: source, to: target, gitMarkers: manifest.gitMarkers, caseInsensitive: ci, git: async (args, cwd) => { await gitRun(cwd, args); } });
+                const undo: Undo[] = [];
+                const notes: string[] = [];
+                const step = async (run: () => Promise<{ notes: readonly string[]; undo: readonly Undo[] }>): Promise<void> => {
+                    try {
+                        const r = await run();
+                        undo.push(...r.undo);
+                        notes.push(...r.notes);
+                    } catch (error) {
+                        throw Object.assign(error instanceof Error ? error : new Error(String(error)), { undo: [...undo, ...((error as { undo?: readonly Undo[] }).undo ?? [])] });
+                    }
+                };
+                // A rename moved every link unchanged: the ones that named the old folder are pointed at the new one.
+                if (method === 'rename') await step(() => relinkInside({ target, from: source, to: target, caseInsensitive: ci }));
+                await step(() => fixGitPaths({ target, from: source, to: target, gitMarkers: manifest.gitMarkers, caseInsensitive: ci, undoInside: method === 'rename', git: async (args, cwd) => { await gitRun(cwd, args); } }));
                 const accountDirs = accounts.list().filter((a) => a.provider === 'claude' && typeof a.configDir === 'string').map((a) => a.configDir as string);
-                let claude: Awaited<ReturnType<typeof carryClaudeSessions>>;
-                try {
-                    claude = await carryClaudeSessions({ stores: claudeStores({ legacyHome: legacyProviderHomes().claude, accountDirs }), from: source, to: target, caseInsensitive: ci });
-                } catch (error) {
-                    throw Object.assign(error instanceof Error ? error : new Error(String(error)), { undo: [...git.undo, ...((error as { undo?: readonly Undo[] }).undo ?? [])] });
-                }
-                return { notes: [...git.notes, ...claude.notes], undo: [...git.undo, ...claude.undo] };
+                const legacyHome = legacyProviderHomes().claude;
+                await step(() => carryClaudeSessions({ stores: claudeStores({ legacyHome, accountDirs }), from: source, to: target, caseInsensitive: ci }));
+                // Its folder trust, only while none of its Claude agents runs (the drain stopped them).
+                await step(() => carryClaudeTrust({
+                    files: claudeConfigFiles({ home: userHome(), legacyHome, accountDirs }), from: source, to: target, caseInsensitive: ci,
+                    idle: () => !hostRegistry.listAgents().some((a) => a.workspaceId === workspaceId && a.provider === 'claude' && host.probe(a.id)?.running === true),
+                }));
+                return { notes, undo };
             },
         },
         caseInsensitive: process.platform === 'win32',

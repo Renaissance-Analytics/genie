@@ -598,7 +598,7 @@ row_renderer-crash() { need_build && need_display && on_display timeout 420 node
 # before anything starts; then a manual Update with an agent running drains it around the update and starts it again.
 row_cli-drain() { need_build && need_display && on_display timeout 1500 env CLI_DRAIN_CDP_PORT=9471 CLI_DRAIN_INSPECT=9472 node scripts/cli-drain-real-cdp.mjs; }
 # Move workspace with an agent running: it resumes its conversation in the new folder; a link's target outside is untouched (Tynn #1133).
-row_move-workspace() { need_build && need_display && on_display timeout 840 env MOVE_WS_CDP_PORT=9475 MOVE_WS_INSPECT=9476 node scripts/move-workspace-cdp.mjs; }
+row_move-workspace() { need_build && need_display && on_display timeout 1200 env MOVE_WS_CDP_PORT=9475 MOVE_WS_INSPECT=9476 node scripts/move-workspace-cdp.mjs; }
 # QUIT KEEPS THE HOST (Tynn #1036, the host split's promise): three agents stream, the REAL window is closed ("Just close the
 # UI") and built again from the tray, then by a second launch, and every agent keeps streaming through it: the same
 # genie-host pid, the same provider pid per agent, every tick streamed while no window was open in its ledger, in order;
@@ -884,7 +884,7 @@ ceiling() {
         safe-mode|hang) echo 600 ;;
         quit-keeps-host) echo 660 ;;
         cli-drain) echo 1560 ;;
-        move-workspace) echo 900 ;;
+        move-workspace) echo 1260 ;;
         flows|zip64) echo 1200 ;;
         package) echo 1500 ;;
         toolchain) echo 2700 ;;

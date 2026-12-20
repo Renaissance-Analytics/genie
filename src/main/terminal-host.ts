@@ -2,6 +2,7 @@ import { fanOut } from '../core/fan-out.js';
 import type { ListedPty, PtyTag } from './spawn-host-protocol.js';
 import { limitRefusal } from '../core/shell-limits.js';
 import type { TerminalPosition, TerminalDataPosition, TerminalStreamSnapshot } from '../core/terminal-stream.js';
+import type { TerminalSpec } from '../core/workspace-move.js';
 
 /**
  * TERMINALS — for shells, builds, services and hosted sites. **No agent has one.**
@@ -157,6 +158,12 @@ export interface Terminal {
     cwdAt?: number;
     /** Not counted against the workspace's limit (`TerminalOptions.limited: false`). */
     unlimited?: true;
+    /**
+     * How it was opened (Tynn #1140: a workspace move reopens it the same way, in the carried folder). NEVER its environment:
+     * an agent's `manageTerminals list` returns these records, and an environment carries tokens. Absent for one taken back
+     * after a host restart (`adopt`): the pty's tag does not say.
+     */
+    spec?: TerminalSpec;
 }
 
 /** A terminal's own copy of its latest output, in characters (an ended one's `read`). */
@@ -292,7 +299,8 @@ export class TerminalHost {
             tag: { kind: 'terminal', workspaceId: options.workspaceId, shell: options.command ?? '', ...(options.disposable ? { disposable: true as const } : {}) },
         });
 
-        const terminal: Terminal = { id: opened.id, workspaceId: options.workspaceId, pid: opened.pid, shell: opened.shell, ...(options.limited === false ? { unlimited: true as const } : {}) };
+        const spec: TerminalSpec = { cwd: options.cwd, ...(options.command ? { command: options.command } : {}), ...(options.personal ? { personal: true } : {}), limited: options.limited !== false };
+        const terminal: Terminal = { id: opened.id, workspaceId: options.workspaceId, pid: opened.pid, shell: opened.shell, ...(options.limited === false ? { unlimited: true as const } : {}), spec };
         if (options.disposable) {
             this.#disposable.set(opened.id, terminal);
             return opened;

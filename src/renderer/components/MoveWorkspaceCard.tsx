@@ -1,7 +1,7 @@
 import { Button, Modal } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { parentOf } from '../../core/host-path.js';
-import { MOVE_STEPS, bytesWords, movePhaseWords, type MovePreview, type MoveStatus } from '../../core/workspace-move.js';
+import { bytesWords, movePhaseWords, moveStepWords, moveSteps, type MovePreview, type MoveStatus } from '../../core/workspace-move.js';
 import { useHostPathPicker } from './HostPathPicker.js';
 
 /**
@@ -14,11 +14,18 @@ import { useHostPathPicker } from './HostPathPicker.js';
  * dialog follows its steps (the host's status, read every `pollMs`) until it is done — where it is now, where the old
  * folder went — or failed: why, and that the workspace stayed where it was. Closing the dialog never stops a move; opening
  * it again shows where it is.
+ *
+ * THE FOLLOW-UPS (Tynn #1140): the preview says whether the destination is on the same disk (a rename: nothing copied) or
+ * another (copied, checked, the old folder trashed). While the host says a move is `cancellable` (draining, copying,
+ * checking), "Cancel move" sits beside Hide: Hide only hides the dialog, Cancel move asks the host to stop and roll back,
+ * and a cancelled move says nothing was moved.
  */
 export interface MoveWorkspaceOps {
     readonly preview: (destination: string) => Promise<MovePreview>;
     readonly start: (destination: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
     readonly status: () => Promise<MoveStatus | null>;
+    /** Cancel the running move (Tynn #1140). Absent: an older host, and no Cancel move is offered. */
+    readonly cancel?: () => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
 }
 
 export interface MoveWorkspaceCardProps {
@@ -30,7 +37,7 @@ export interface MoveWorkspaceCardProps {
     readonly pollMs?: number;
 }
 
-const ENDED = new Set<MoveStatus['phase']>(['done', 'failed']);
+const ENDED = new Set<MoveStatus['phase']>(['done', 'failed', 'cancelled']);
 const count = (n: number) => n.toLocaleString('en-US');
 
 /*
@@ -110,6 +117,7 @@ function MoveDialog({ workspaceName, path, ops, pollMs, following: followAtOpen,
     const [problem, setProblem] = useState<string | null>(null);
     const [status, setStatus] = useState<MoveStatus | null>(null);
     const [following, setFollowing] = useState(followAtOpen);
+    const [cancelling, setCancelling] = useState(false);
     const asked = useRef(0);
     // The ops of the latest render: the window redraws with a new object, and a poll must not restart for it.
     const opsNow = useRef(ops);
@@ -165,7 +173,16 @@ function MoveDialog({ workspaceName, path, ops, pollMs, following: followAtOpen,
             (e: unknown) => setProblem(e instanceof Error ? e.message : String(e)),
         );
     };
-    const reset = (): void => { setStatus(null); setPreview(null); setProblem(null); setDestination(''); };
+    const reset = (): void => { setStatus(null); setPreview(null); setProblem(null); setDestination(''); setCancelling(false); };
+    const abort = (): void => {
+        if (!ops.cancel) return;
+        setCancelling(true);
+        setProblem(null);
+        void ops.cancel().then(
+            (r) => { if (!r.ok) { setCancelling(false); setProblem(r.reason); } },
+            (e: unknown) => { setCancelling(false); setProblem(e instanceof Error ? e.message : String(e)); },
+        );
+    };
 
     const moving = following || (status !== null && !ENDED.has(status.phase));
     const canMove = !moving && preview !== null && preview.ok && preview.problem === null && !checking;
@@ -205,6 +222,10 @@ function MoveDialog({ workspaceName, path, ops, pollMs, following: followAtOpen,
                                     <dd data-move-size="">{preview.sizeBytes === null ? 'could not be measured' : `${preview.truncated ? 'at least ' : ''}${bytesWords(preview.sizeBytes)}${preview.files !== null ? ` · ${count(preview.files)} files` : ''}`}</dd>
                                     <dt className="text-[var(--fg-3)]">Free on the destination</dt>
                                     <dd data-move-free="">{preview.freeBytes === null ? 'the disk did not say' : bytesWords(preview.freeBytes)}</dd>
+                                    <dt className="text-[var(--fg-3)]">How</dt>
+                                    <dd data-move-method={preview.sameDisk === true ? 'rename' : 'copy'}>{preview.sameDisk === true
+                                        ? 'The same disk: the folder is renamed in place, so nothing is copied and no room is needed for a copy.'
+                                        : 'Another disk: every file is copied and checked, then the old folder goes to the trash.'}</dd>
                                 </dl>
                             ) : null}
                             {problem ? <p data-move-problem="" className="text-[var(--danger)]">{problem}</p> : null}
@@ -213,18 +234,24 @@ function MoveDialog({ workspaceName, path, ops, pollMs, following: followAtOpen,
                     ) : status === null ? (
                         <p className="text-[var(--fg-3)]">Starting…</p>
                     ) : (
-                        <MoveProgress status={status} />
+                        <>
+                            <MoveProgress status={status} />
+                            {problem ? <p data-move-problem="" className="text-[var(--danger)]">{problem}</p> : null}
+                        </>
                     )}
                 </div>
             </Modal.Body>
             <Modal.Footer>
                 {status && ENDED.has(status.phase) ? (
                     <>
-                        {status.phase === 'failed' ? <Button size="sm" type="button" data-action="move-again" onClick={reset}>Try again</Button> : null}
+                        {status.phase === 'failed' || status.phase === 'cancelled' ? <Button size="sm" type="button" data-action="move-again" onClick={reset}>Try again</Button> : null}
                         <Button size="sm" type="button" data-action="move-close" onClick={onClose}>Close</Button>
                     </>
                 ) : (
                     <>
+                        {moving && ops.cancel && (status?.cancellable === true || cancelling) ? (
+                            <Button size="sm" color="red" type="button" data-action="move-abort" disabled={cancelling} onClick={abort}>{cancelling ? 'Cancelling…' : 'Cancel move'}</Button>
+                        ) : null}
                         <Button size="sm" type="button" data-action="move-cancel" onClick={onClose}>{moving ? 'Hide' : 'Cancel'}</Button>
                         {moving ? null : <Button size="sm" color="blue" type="button" data-action="move-confirm" disabled={!canMove} onClick={confirm}>Move</Button>}
                     </>
@@ -235,7 +262,8 @@ function MoveDialog({ workspaceName, path, ops, pollMs, following: followAtOpen,
 }
 
 function MoveProgress({ status }: { status: MoveStatus }) {
-    const at = MOVE_STEPS.indexOf(status.phase as (typeof MOVE_STEPS)[number]);
+    const steps = moveSteps(status.method ?? null);
+    const at = steps.indexOf(status.phase as (typeof steps)[number]);
     const total = status.total;
     const pct = total && total.bytes > 0 ? Math.min(100, Math.round((status.copied.bytes / total.bytes) * 100)) : null;
     return (
@@ -245,14 +273,14 @@ function MoveProgress({ status }: { status: MoveStatus }) {
                 <span className="font-mono text-[12px]">{status.target}</span>
             </div>
             <ol className="flex flex-col gap-1">
-                {MOVE_STEPS.map((step, i) => {
+                {steps.map((step, i) => {
                     const state = status.phase === 'done' ? 'done'
-                        : status.phase === 'failed' || status.phase === 'rolling-back' ? (i < Math.max(0, at) ? 'done' : 'pending')
+                        : status.phase === 'failed' || status.phase === 'cancelled' || status.phase === 'rolling-back' ? (i < Math.max(0, at) ? 'done' : 'pending')
                         : i < at ? 'done' : i === at ? 'active' : 'pending';
                     return (
                         <li key={step} data-move-step={step} data-state={state} className={`flex items-center gap-2 ${state === 'pending' ? 'text-[var(--fg-4)]' : state === 'active' ? 'font-medium' : 'text-[var(--fg-2)]'}`}>
                             <span aria-hidden className="w-4 text-center">{state === 'done' ? '✓' : state === 'active' ? '•' : '○'}</span>
-                            <span>{movePhaseWords(step)}</span>
+                            <span>{moveStepWords(step, status.method ?? null)}</span>
                             {step === 'copying' && state === 'active' && total ? <span className="ml-auto font-mono text-[12px] text-[var(--fg-3)]">{bytesWords(status.copied.bytes)} of {bytesWords(total.bytes)} · {count(status.copied.files)} of {count(total.files)} files</span> : null}
                         </li>
                     );
@@ -269,6 +297,7 @@ function MoveProgress({ status }: { status: MoveStatus }) {
                 </div>
             ) : null}
             {status.phase === 'failed' ? <p data-move-failed="" className="text-[var(--danger)]">{status.error}</p> : null}
+            {status.phase === 'cancelled' ? <p data-move-cancelled="">{status.error ?? 'Cancelled. Nothing was moved.'} Its agents, terminals and services are back.</p> : null}
             {status.notes.length > 0 ? (
                 <ul data-move-notes="" className="list-disc pl-5 text-[var(--fg-3)]">
                     {status.notes.map((n) => <li key={n}>{n}</li>)}
