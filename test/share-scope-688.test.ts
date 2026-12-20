@@ -127,6 +127,11 @@ const FAMILIES: Record<string, readonly Row[]> = {
         // Where a workspace's folder is (host split P7): it points the workspace at any folder of the host's disk, so it is
         // the owner's alone. Never from a link to one workspace, its own included.
         row('workspaces.relocate', 'refuse', ['tynn', '/w/elsewhere']),
+        // Moving a workspace copies its folder across the host's disk and trashes the original (Tynn #1133): the owner's
+        // alone, even its preview (it reads the host's free space) and its progress.
+        row('workspaces.movePreview', 'refuse', ['tynn', '/w/elsewhere']),
+        row('workspaces.move', 'refuse', ['tynn', '/w/elsewhere']),
+        row('workspaces.moveStatus', 'refuse', ['tynn']),
     ],
     'the shared workspace itself': [
         row('workspaces.listRepos', 'allow', ['tynn'], [['fancy']]),
