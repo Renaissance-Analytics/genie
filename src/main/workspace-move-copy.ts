@@ -55,6 +55,8 @@ export interface CopyTreeOptions {
     readonly sampleOver?: number;
     /** Files copied at once. */
     readonly concurrency?: number;
+    /** A Cancel (Tynn #1140): no new file is started, the files in flight are stopped, and the copy rejects (an AbortError). */
+    readonly signal?: AbortSignal;
 }
 
 const SAMPLE_OVER = 256 * 1024 * 1024;
@@ -104,8 +106,13 @@ async function pool<T>(items: readonly T[], limit: number, job: (item: T) => Pro
     if (failure !== null) throw failure;
 }
 
+const aborted = (): Error => Object.assign(new Error('The move was cancelled'), { name: 'AbortError' });
+
 /** Copy `source` (a folder) into `target` (absent, or an empty folder); see the file's comment. Rejects on the first failure. */
 export async function copyTree(source: string, target: string, options: CopyTreeOptions = {}): Promise<TreeManifest> {
+    const signal = options.signal;
+    const check = (): void => { if (signal?.aborted) throw aborted(); };
+    check();
     const ci = options.caseInsensitive ?? WIN;
     const sampleOver = options.sampleOver ?? SAMPLE_OVER;
     const top = await lstat(source);
@@ -123,6 +130,7 @@ export async function copyTree(source: string, target: string, options: CopyTree
     const queue: string[] = [''];
     while (queue.length > 0) {
         const relDir = queue.shift()!;
+        check();
         const fromDir = relDir === '' ? source : join(source, relDir);
         const toDir = relDir === '' ? target : join(target, relDir);
         for (const e of await readdir(fromDir, { withFileTypes: true })) {
@@ -153,11 +161,21 @@ export async function copyTree(source: string, target: string, options: CopyTree
     let copiedFiles = 0;
     let copiedBytes = 0;
     await pool(files, options.concurrency ?? 8, async (f) => {
+        check();
         await options.beforeFile?.(f.rel);
+        check();
         const hash = createHash('sha256');
         let written = 0;
         const tap = new Transform({ transform(chunk: Buffer, _enc, done) { hash.update(chunk); written += chunk.length; done(null, chunk); } });
-        await pipeline(createReadStream(f.from), tap, createWriteStream(f.to, { flags: 'wx', mode: 0o600 }));
+        try {
+            const read = createReadStream(f.from);
+            const write = createWriteStream(f.to, { flags: 'wx', mode: 0o600 });
+            if (signal) await pipeline(read, tap, write, { signal });
+            else await pipeline(read, tap, write);
+        } catch (error) {
+            if (signal?.aborted) throw aborted();
+            throw error;
+        }
         const digest = f.size > sampleOver ? await sampledDigest(f.from, written) : hash.digest('hex');
         try { await utimes(f.to, f.atime, f.mtime); } catch { /* times are a courtesy */ }
         await chmod(f.to, f.mode & 0o7777);
@@ -168,6 +186,34 @@ export async function copyTree(source: string, target: string, options: CopyTree
     });
 
     return { files: files.length, dirs, links: linkTargets.size, bytes: copiedBytes, skipped, gitMarkers, entries, linkTargets };
+}
+
+/**
+ * WHAT A RENAMED TREE HOLDS (Tynn #1140): the same manifest a copy makes, read in place after a same-disk rename — its files,
+ * folders, links and git markers — WITHOUT reading any file's content (nothing was copied, so there is nothing to compare),
+ * and never following a link. The fixes read its git markers.
+ */
+export async function scanTree(root: string): Promise<TreeManifest> {
+    const linkTargets = new Map<string, string>();
+    const gitMarkers: string[] = [];
+    const skipped: string[] = [];
+    let files = 0;
+    let dirs = 0;
+    let bytes = 0;
+    const queue: string[] = [''];
+    while (queue.length > 0) {
+        const relDir = queue.shift()!;
+        for (const e of await readdir(relDir === '' ? root : join(root, relDir), { withFileTypes: true })) {
+            const rel = relDir === '' ? e.name : join(relDir, e.name);
+            const relSlash = toRel(rel);
+            if (e.name === '.git') gitMarkers.push(relSlash);
+            if (e.isSymbolicLink()) { linkTargets.set(relSlash, cleanTarget(await readlink(join(root, rel)))); continue; }
+            if (e.isDirectory()) { dirs += 1; queue.push(rel); continue; }
+            if (e.isFile()) { files += 1; bytes += (await lstat(join(root, rel))).size; continue; }
+            skipped.push(relSlash);
+        }
+    }
+    return { files, dirs, links: linkTargets.size, bytes, skipped, gitMarkers, entries: new Map(), linkTargets };
 }
 
 /** Recreate the link at `from` as `to`, pointing where the file's comment says; resolves to the target it was written with. */

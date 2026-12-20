@@ -40,8 +40,8 @@ const until = async (what: () => boolean, ms = 3000) => {
 };
 
 const GB = 1024 ** 3;
-const PREVIEW: MovePreview = { ok: true, source: '/srv/work/orbit', target: '/mnt/big/orbit', sizeBytes: Math.round(2.5 * GB), files: 48_210, truncated: false, freeBytes: 812 * GB, problem: null };
-const status = (over: Partial<MoveStatus>): MoveStatus => ({ workspaceId: 'orbit', phase: 'copying', source: '/srv/work/orbit', target: '/mnt/big/orbit', total: { files: 48_210, bytes: Math.round(2.5 * GB) }, copied: { files: 24_000, bytes: Math.round(1.25 * GB) }, error: null, trashedTo: null, notes: [], startedAt: 0, endedAt: null, ...over });
+const PREVIEW: MovePreview = { ok: true, source: '/srv/work/orbit', target: '/mnt/big/orbit', sizeBytes: Math.round(2.5 * GB), files: 48_210, truncated: false, freeBytes: 812 * GB, problem: null, sameDisk: null };
+const status = (over: Partial<MoveStatus>): MoveStatus => ({ workspaceId: 'orbit', phase: 'copying', source: '/srv/work/orbit', target: '/mnt/big/orbit', total: { files: 48_210, bytes: Math.round(2.5 * GB) }, copied: { files: 24_000, bytes: Math.round(1.25 * GB) }, error: null, trashedTo: null, notes: [], startedAt: 0, endedAt: null, method: 'copy', cancellable: false, ...over });
 
 /** A host whose move advances only when the test says so. */
 function hostMove() {

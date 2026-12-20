@@ -12,10 +12,31 @@
  * picked folder is mixed with it. A target that exists must be empty.
  */
 
-export type MovePhase = 'draining' | 'copying' | 'verifying' | 'fixing' | 'switching' | 'restarting' | 'trashing' | 'rolling-back' | 'done' | 'failed';
+import { parseTabs, serializeTabs } from './workspace-tabs.js';
 
-/** The steps a move goes through, in order, as the dialog lists them. */
-export const MOVE_STEPS: readonly Exclude<MovePhase, 'rolling-back' | 'done' | 'failed'>[] = ['draining', 'copying', 'verifying', 'fixing', 'switching', 'restarting', 'trashing'];
+export type MovePhase = 'draining' | 'copying' | 'verifying' | 'fixing' | 'switching' | 'restarting' | 'trashing' | 'rolling-back' | 'done' | 'failed' | 'cancelled';
+export type MoveStep = Exclude<MovePhase, 'rolling-back' | 'done' | 'failed' | 'cancelled'>;
+
+/**
+ * HOW THE FILES GET THERE (Tynn #1140): `copy` to another disk (copied, checked file by file, the original then trashed), or
+ * `rename` on the same disk (one atomic rename after the drain: nothing copied, so nothing to check or trash).
+ */
+export type MoveMethod = 'copy' | 'rename';
+
+/** The steps a move goes through, in order, as the dialog lists them (a copy's). */
+export const MOVE_STEPS: readonly MoveStep[] = ['draining', 'copying', 'verifying', 'fixing', 'switching', 'restarting', 'trashing'];
+
+/** The steps of a move by its method: a rename has no file-by-file check and no trash (`null`: not known yet, a copy's). */
+export function moveSteps(method: MoveMethod | null): readonly MoveStep[] {
+    return method === 'rename' ? MOVE_STEPS.filter((s) => s !== 'verifying' && s !== 'trashing') : MOVE_STEPS;
+}
+
+/**
+ * Where a move may still be CANCELLED (Tynn #1140): while it drains, copies or checks. Nothing outside the copy has been
+ * written yet, so a cancel is the failure's rollback. Once paths are being fixed, the move runs to its end (or its own
+ * rollback): a cancel there would race the switch.
+ */
+export const CANCELLABLE_PHASES: readonly MovePhase[] = ['draining', 'copying', 'verifying'];
 
 export interface MoveStatus {
     readonly workspaceId: string;
@@ -35,6 +56,10 @@ export interface MoveStatus {
     readonly notes: readonly string[];
     readonly startedAt: number;
     readonly endedAt: number | null;
+    /** How the files get there, once decided (Tynn #1140); `null` before. */
+    readonly method: MoveMethod | null;
+    /** A Cancel now would be taken (Tynn #1140): its phase is one of CANCELLABLE_PHASES and no rename has begun. */
+    readonly cancellable: boolean;
 }
 
 export type MovePreview =
@@ -51,6 +76,8 @@ export type MovePreview =
           readonly freeBytes: number | null;
           /** Why Move is refused, in words; `null` = it may go. */
           readonly problem: string | null;
+          /** The destination is on the workspace's own disk, so the move is a rename (Tynn #1140); `null`: not known. */
+          readonly sameDisk: boolean | null;
       }
     | { readonly ok: false; readonly reason: string };
 
@@ -69,6 +96,8 @@ export interface MovePlanInput {
     readonly freeBytes: number | null;
     /** Windows: paths compare without case. */
     readonly caseInsensitive?: boolean;
+    /** The destination is on the same disk (Tynn #1140): a rename, which needs no room for a copy. */
+    readonly sameVolume?: boolean;
 }
 
 export type MovePlan = { readonly ok: true; readonly target: string; readonly needBytes: number } | { readonly ok: false; readonly target: string | null; readonly reason: string };
@@ -127,7 +156,7 @@ export function planMove(input: MovePlanInput): MovePlan {
     if (!input.destinationExists) return { ok: false, target, reason: `${trimEnd(destination)} does not exist, or is not a folder.` };
     if (input.targetExists && !input.targetEmpty) return { ok: false, target, reason: `${target} already has files in it. Pick another folder, or empty that one first.` };
     const needBytes = moveNeedBytes(input.sizeBytes ?? 0);
-    if (input.sizeBytes !== null && input.freeBytes !== null && input.freeBytes < needBytes) {
+    if (input.sameVolume !== true && input.sizeBytes !== null && input.freeBytes !== null && input.freeBytes < needBytes) {
         return { ok: false, target, reason: `This workspace needs ${bytesWords(needBytes)} and ${trimEnd(destination)} has ${bytesWords(input.freeBytes)} free.` };
     }
     return { ok: true, target, needBytes };
@@ -210,7 +239,108 @@ export function movePhaseWords(phase: MovePhase): string {
         case 'rolling-back': return 'Putting everything back where it was';
         case 'done': return 'Moved';
         case 'failed': return 'Not moved';
+        case 'cancelled': return 'Cancelled';
     }
+}
+
+/** A step as the dialog says it for this move's method: a rename's "copying" step is the rename. */
+export function moveStepWords(step: MoveStep, method: MoveMethod | null): string {
+    if (method === 'rename' && step === 'copying') return 'Moving the folder: it is on the same disk, so it is renamed, not copied';
+    return movePhaseWords(step);
+}
+
+/** The words a cancelled move ends with. */
+export const cancelledWords = (at: string): string => `Cancelled. Nothing was moved: the workspace stays at ${at}.`;
+
+/**
+ * CLAUDE CODE'S FOLDER TRUST (Tynn #1140): the `projects` entries of its global config (.claude.json) that a move carries —
+ * the workspace's own and each inside it (a repo, a worktree an agent ran in) — each under its rebased path, written in the
+ * separators Claude wrote the original key in. An entry already at the new path is never overwritten. Pure: the host reads
+ * and writes the file (main/workspace-move-fixups.ts carryClaudeTrust).
+ */
+export function carryClaudeProjects(projects: Readonly<Record<string, unknown>>, from: string, to: string, caseInsensitive = false): { key: string; from: string }[] {
+    const out: { key: string; from: string }[] = [];
+    const taken = new Set(Object.keys(projects).map((k) => key(k, caseInsensitive)));
+    for (const k of Object.keys(projects)) {
+        const rebased = rebasePath(k, from, to, caseInsensitive);
+        if (rebased === null) continue;
+        const written = k.includes('/') && !k.includes('\\') ? rebased.replace(/\\/g, '/') : rebased;
+        const id = key(written, caseInsensitive);
+        if (taken.has(id)) continue;
+        taken.add(id);
+        out.push({ key: written, from: k });
+    }
+    return out;
+}
+
+/** How a terminal was opened, as the terminal host keeps it (never its environment). */
+export interface TerminalSpec {
+    readonly cwd: string;
+    readonly command?: string;
+    readonly personal?: boolean;
+    /** Counted against the workspace's terminal limit; `false` is Genie's own (a Take Over, a sign-in). */
+    readonly limited: boolean;
+}
+
+/** A terminal the move's hibernation closed: its id, the folder its shell last reported (or `null`), how it was opened (`null`: taken back after a host restart). */
+export interface HeldTerminal {
+    readonly id: string;
+    readonly cwd: string | null;
+    readonly spec: TerminalSpec | null;
+}
+
+export interface TerminalReopen { readonly from: string; readonly cwd: string; readonly personal: boolean; readonly limited: boolean }
+
+/**
+ * Windows (`caseInsensitive`): a Git Bash shell reports its folder the MSYS way — fancy-term-host's bash hook sends `$PWD`,
+ * which Git for Windows writes `/c/Work/orbit` — read here as the drive path it names (`C:\\Work\\orbit`). Elsewhere `/c`
+ * is a folder like any other.
+ */
+function msysToDrive(path: string, windows: boolean): string {
+    if (!windows) return path;
+    const m = /^\/([A-Za-z])(?:\/(.*))?$/.exec(path);
+    if (!m) return path;
+    return `${m[1]!.toUpperCase()}:\\${(m[2] ?? '').split('/').filter(Boolean).join('\\')}`;
+}
+
+/**
+ * WHAT REOPENS, AND WHERE (Tynn #1140; the owner: everything keeps working after a move). Each terminal reopens in the folder
+ * its shell was in (last reported, else where it was opened, else the workspace), carried from `from` to `to`; a folder
+ * outside the workspace stays as it was. A person's shell reopens as a person's; an agent's terminal that ran a command
+ * reopens as a shell there, its command NOT run again (a build or a script is not repeated behind anyone's back); Genie's own
+ * terminals (a Take Over of an agent, a sign-in) are not reopened — the agent itself starts again. `from === to`: a move that
+ * rolled back, so each reopens where it was.
+ */
+export function reopenTerminalsPlan(held: readonly HeldTerminal[], from: string, to: string, caseInsensitive = false): { reopen: TerminalReopen[]; notes: string[] } {
+    const reopen: TerminalReopen[] = [];
+    const notes: string[] = [];
+    let system = 0;
+    for (const t of held) {
+        if (t.spec && !t.spec.limited) { system += 1; continue; }
+        const where = msysToDrive(t.cwd ?? t.spec?.cwd ?? from, caseInsensitive);
+        const cwd = rebasePath(where, from, to, caseInsensitive) ?? where;
+        if (t.spec?.command) notes.push(`The terminal that ran \`${t.spec.command}\` reopened as a shell in ${cwd}; its command was not run again.`);
+        reopen.push({ from: t.id, cwd, personal: t.spec ? t.spec.personal === true : true, limited: true });
+    }
+    if (system > 0) notes.push(`${system === 1 ? 'A Take Over or sign-in terminal was' : `${system} Take Over or sign-in terminals were`} not reopened; open it again from its agent if you need it.`);
+    return { reopen, notes };
+}
+
+/** The designed tabs with each terminal cell that showed an old terminal showing its reopened one; `null` when nothing changes (or the tabs cannot be read). */
+export function retargetTerminalTabs(raw: string, ids: ReadonlyMap<string, string>): string | null {
+    const state = parseTabs(raw);
+    let changed = false;
+    const tabs = state.tabs.map((t) => ({
+        ...t,
+        cells: t.cells.map((c) => {
+            if (!c || c.kind !== 'terminal' || c.ref === null) return c;
+            const next = ids.get(c.ref);
+            if (next === undefined) return c;
+            changed = true;
+            return { kind: c.kind, ref: next };
+        }),
+    }));
+    return changed ? serializeTabs({ tabs }) : null;
 }
 
 /** What an agent the drain cut mid-turn is told when it starts again in the new folder: carry on, and the paths changed. */

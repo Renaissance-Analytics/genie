@@ -59,6 +59,8 @@ export interface HostBackend {
     isLive?(id: string): boolean;
     on(event: 'data', listener: (id: string, data: string) => void): unknown;
     on(event: 'exit', listener: (id: string, payload: { exitCode: number; signal?: number }) => void): unknown;
+    /** A shell's folder, learned from OSC-7 by the engine's cwd hook (debounced; `track_cwd` gates the hook). */
+    on(event: 'cwd', listener: (id: string, cwd: string) => void): unknown;
 }
 
 export interface FancyTermPortOptions {
@@ -120,6 +122,7 @@ export function fancyTermPort(backend: HostBackend, options: FancyTermPortOption
     const counters = new Map<string, TerminalOutputCounter>();
     const dataListeners = new Set<(id: string, data: string, position?: TerminalDataPosition) => void>();
     const exitListeners = new Set<(id: string, exitCode: number, position?: TerminalPosition) => void>();
+    const cwdListeners = new Set<(id: string, cwd: string) => void>();
     // Each listener on its own (core/fan-out.ts): one that throws never reaches the engine, whose final flush during a
     // pty's exit is where a throw costs the exit.
     backend.on('data', (id, data) => {
@@ -132,6 +135,8 @@ export function fancyTermPort(backend: HostBackend, options: FancyTermPortOption
         const position = counters.get(id)?.snapshot(); counters.delete(id);
         fanOut(exitListeners, position ? [id, payload.exitCode, position] : [id, payload.exitCode], 'terminal exit');
     });
+    // A shell's folder after `cd` (Tynn #1140): TerminalHost keeps it, so a moved workspace reopens the terminal there.
+    backend.on('cwd', (id, cwd) => { fanOut(cwdListeners, [id, cwd], 'terminal cwd'); });
 
     return {
         open(spawn: PtySpawnOptions): PtyOpened {
@@ -192,6 +197,10 @@ export function fancyTermPort(backend: HostBackend, options: FancyTermPortOption
         onExit(listener) {
             exitListeners.add(listener);
             return () => exitListeners.delete(listener);
+        },
+        onCwd(listener) {
+            cwdListeners.add(listener);
+            return () => { cwdListeners.delete(listener); };
         },
     };
 }

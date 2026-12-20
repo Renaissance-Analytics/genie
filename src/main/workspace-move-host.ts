@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { lstat, mkdir, readdir, rename, statfs, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, realpath, rename, rmdir, stat, statfs, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { isSameOrInside, moveTarget, planMove, type MovePreview, type MoveStatus } from '../core/workspace-move.js';
+import { CANCELLABLE_PHASES, cancelledWords, isSameOrInside, moveTarget, planMove, type HeldTerminal, type MoveMethod, type MovePreview, type MoveStatus } from '../core/workspace-move.js';
 import { sizeOf } from './dir-size.js';
 import { TRASH_PAYLOAD, TRASH_RECORD, trashFolder } from './trash-entry.js';
-import { copyTree, removeTreeNoFollow, verifyTree, type CopyTreeOptions, type TreeManifest } from './workspace-move-copy.js';
+import { copyTree, removeTreeNoFollow, scanTree, verifyTree, type CopyTreeOptions, type TreeManifest } from './workspace-move-copy.js';
 import { undoAll, type Undo } from './workspace-move-fixups.js';
 
 /**
@@ -33,19 +33,36 @@ import { undoAll, type Undo } from './workspace-move-fixups.js';
  * start again where they were. The original is never written to: the copy reads it, and only the trash touches it, last.
  *
  * One move at a time per workspace. Local only: nothing here reaches another station.
+ *
+ * THE FOLLOW-UPS (Tynn #1140, issue #827):
+ *  - SAME DISK: when the destination is on the workspace's own volume (volumeCheck: the real paths' devices), step 2 is ONE
+ *    RENAME after the drain — atomic, nothing copied, so nothing to verify and nothing to trash; the links a rename leaves
+ *    wrong are fixed with the rest (workspace-move-fixups.ts relinkInside). Its way back RENAMES BACK, after the fixes are
+ *    undone; it never removes the moved folder, which is the only copy. A rename back that fails leaves the workspace where
+ *    its files are, and Genie runs it from there. A rename the disk refuses (EXDEV across a bind mount, a held file) falls
+ *    back to the copy. Another disk copies, as before.
+ *  - TERMINALS: what the hibernation closes is held (RuntimeHeld.terminals), and `resume` reopens it, told both paths.
+ *  - CANCEL: while it drains, copies or checks (core CANCELLABLE_PHASES). A cancel stops the copy (its AbortSignal) and rolls
+ *    back exactly as a failure does, ending `cancelled`. A rename, once begun, and anything from fixing paths on, refuses it.
  */
 
 export interface MoveAgent { readonly id: string; readonly name: string; readonly running: boolean; readonly inTurn: boolean }
 type Step = { readonly ok: true } | { readonly ok: false; readonly reason: string };
-/** What the hibernation stopped that the switch starts again. */
-export interface RuntimeHeld { readonly processes: readonly string[] }
+/** What the hibernation stopped that the switch starts again: kept processes, and the terminals it closed (Tynn #1140). */
+export interface RuntimeHeld { readonly processes: readonly string[]; readonly terminals?: readonly HeldTerminal[] }
 
 export interface WorkspaceMoveDisk {
     size(path: string): Promise<{ bytes: number; files: number; truncated: boolean } | null>;
     free(path: string): Promise<number | null>;
     exists(path: string): Promise<boolean>;
     isEmptyDir(path: string): Promise<boolean>;
-    copy(source: string, target: string, progress: (p: { files: number; bytes: number }) => void): Promise<TreeManifest>;
+    /** The destination is on the source's own disk, so the move may be a rename (Tynn #1140). Absent: always a copy. */
+    sameVolume?(source: string, destination: string): Promise<boolean>;
+    /** Rename the workspace's folder to the target on the same disk; rejects (with its `code`) when the disk refuses. */
+    rename?(source: string, target: string): Promise<void>;
+    /** What a renamed tree holds, read in place (workspace-move-copy.ts scanTree). */
+    scan?(target: string): Promise<TreeManifest>;
+    copy(source: string, target: string, progress: (p: { files: number; bytes: number }) => void, signal?: AbortSignal): Promise<TreeManifest>;
     verify(manifest: TreeManifest, target: string): Promise<{ ok: true } | { ok: false; reason: string }>;
     remove(path: string): Promise<void>;
     /** Move the original into a trash entry beside it; resolves to where it is now. */
@@ -69,13 +86,16 @@ export interface WorkspaceMovePorts {
     readonly runtime: {
         /** Hibernate: terminals, processes, sites, services stop, nothing may start; what ran. */
         stop(workspaceId: string): Promise<RuntimeHeld>;
-        /** Wake, and start again what ran; anything that did not start, in words. */
-        resume(workspaceId: string, held: RuntimeHeld): Promise<readonly string[]>;
+        /**
+         * Wake, and start again what ran — its terminals reopened in the folder carried from `where.from` to `where.to` (equal
+         * after a rollback); anything that did not start, in words.
+         */
+        resume(workspaceId: string, held: RuntimeHeld, where: { readonly from: string; readonly to: string }): Promise<readonly string[]>;
         /** The host's own records that name the folder (a kept process's), carried. */
         rebase(workspaceId: string, from: string, to: string): Promise<void>;
     };
     readonly disk: WorkspaceMoveDisk;
-    readonly fixups: { apply(input: { source: string; target: string; manifest: TreeManifest }): Promise<{ notes: readonly string[]; undo: readonly Undo[] }> };
+    readonly fixups: { apply(input: { workspaceId: string; source: string; target: string; manifest: TreeManifest; method: MoveMethod }): Promise<{ notes: readonly string[]; undo: readonly Undo[] }> };
     readonly caseInsensitive?: boolean;
     readonly log?: (line: string) => void;
     readonly now?: () => number;
@@ -84,12 +104,19 @@ export interface WorkspaceMovePorts {
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const isAbsolutePath = (p: string): boolean => /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('/') || p.startsWith('\\\\');
 const ALREADY = 'A move of this workspace is already running.';
+const NOT_RUNNING = 'No move of this workspace is running.';
+const TOO_LATE = 'This move can no longer be cancelled: it is fixing paths or switching folders, or renaming the folder. Let it finish.';
+const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? '';
+
+/** A running move's Cancel (Tynn #1140). */
+interface MoveControl { readonly abort: AbortController; cancellable: boolean; cancelled: boolean; refresh: () => void }
 
 export class WorkspaceMoves {
     readonly #ports: WorkspaceMovePorts;
     readonly #status = new Map<string, MoveStatus>();
     readonly #running = new Map<string, Promise<MoveStatus>>();
     readonly #busy = new Set<string>();
+    readonly #control = new Map<string, MoveControl>();
     readonly #listeners = new Set<(status: MoveStatus) => void>();
 
     constructor(ports: WorkspaceMovePorts) { this.#ports = ports; }
@@ -123,14 +150,15 @@ export class WorkspaceMoves {
             absolute ? p.disk.exists(target).catch(() => false) : Promise.resolve(false),
         ]);
         const targetEmpty = targetExists ? await p.disk.isEmptyDir(target).catch(() => false) : true;
+        const sameDisk = absolute && destinationExists && p.disk.sameVolume ? await p.disk.sameVolume(ws.path, dest).catch(() => false) : null;
         const plan = planMove({
             workspaceId, source: ws.path, destination: dest, asleep: ws.asleep,
             otherWorkspaces: p.registry.list().filter((w) => w.id !== workspaceId),
             destinationExists, targetExists, targetEmpty,
-            sizeBytes: size?.bytes ?? null, freeBytes: free, caseInsensitive: p.caseInsensitive === true,
+            sizeBytes: size?.bytes ?? null, freeBytes: free, caseInsensitive: p.caseInsensitive === true, sameVolume: sameDisk === true,
         });
         const problem = plan.ok ? null : plan.reason;
-        return { ok: true, source: ws.path, target: plan.target ?? target, sizeBytes: size?.bytes ?? null, files: size?.files ?? null, truncated: size?.truncated === true, freeBytes: free, problem };
+        return { ok: true, source: ws.path, target: plan.target ?? target, sizeBytes: size?.bytes ?? null, files: size?.files ?? null, truncated: size?.truncated === true, freeBytes: free, problem, sameDisk };
     }
 
     /** Check the plan again and start the move; answers once it has started (its status says the rest). */
@@ -143,9 +171,28 @@ export class WorkspaceMoves {
             this.#busy.delete(workspaceId);
             return { ok: false, reason: preview.ok ? preview.problem! : preview.reason };
         }
-        const run = this.#move(workspaceId, preview.source, preview.target, preview.sizeBytes, preview.files)
-            .finally(() => { this.#busy.delete(workspaceId); this.#running.delete(workspaceId); });
+        const control: MoveControl = { abort: new AbortController(), cancellable: true, cancelled: false, refresh: () => {} };
+        this.#control.set(workspaceId, control);
+        const run = this.#move(workspaceId, preview.source, preview.target, preview.sizeBytes, preview.files, preview.sameDisk === true, control)
+            .finally(() => { this.#busy.delete(workspaceId); this.#running.delete(workspaceId); this.#control.delete(workspaceId); });
         this.#running.set(workspaceId, run);
+        return { ok: true };
+    }
+
+    /**
+     * CANCEL (Tynn #1140): while the move drains, copies or checks, it stops and rolls back exactly as a failure does (the
+     * partial copy removed without following a link, the workspace woken where it was, its agents and terminals back) and
+     * ends `cancelled`. Answers at once; the status says the rest. Refused in words once it is past that point.
+     */
+    async cancel(workspaceId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+        const control = this.#control.get(workspaceId);
+        if (!control) return { ok: false, reason: NOT_RUNNING };
+        if (control.cancelled) return { ok: true };
+        const phase = this.#status.get(workspaceId)?.phase ?? 'draining';
+        if (!control.cancellable || !CANCELLABLE_PHASES.includes(phase)) return { ok: false, reason: TOO_LATE };
+        control.cancelled = true;
+        control.abort.abort();
+        control.refresh();
         return { ok: true };
     }
 
@@ -160,25 +207,29 @@ export class WorkspaceMoves {
         if (!started.ok) {
             const ws = this.#ports.registry.workspace(workspaceId);
             const now = (this.#ports.now ?? Date.now)();
-            return { workspaceId, phase: 'failed', source: ws?.path ?? '', target: '', total: null, copied: { files: 0, bytes: 0 }, error: started.reason, trashedTo: null, notes: [], startedAt: now, endedAt: now };
+            return { workspaceId, phase: 'failed', source: ws?.path ?? '', target: '', total: null, copied: { files: 0, bytes: 0 }, error: started.reason, trashedTo: null, notes: [], startedAt: now, endedAt: now, method: null, cancellable: false };
         }
         return (await this.settled(workspaceId))!;
     }
 
-    async #move(workspaceId: string, source: string, target: string, sizeBytes: number | null, files: number | null): Promise<MoveStatus> {
+    async #move(workspaceId: string, source: string, target: string, sizeBytes: number | null, files: number | null, sameDisk: boolean, control: MoveControl): Promise<MoveStatus> {
         const p = this.#ports;
         const now = p.now ?? Date.now;
         const log = (line: string) => { try { p.log?.(`workspace move ${workspaceId}: ${line}`); } catch { /* a log never stops a move */ } };
         const notes: string[] = [];
-        let status: MoveStatus = { workspaceId, phase: 'draining', source, target, total: sizeBytes !== null && files !== null ? { files, bytes: sizeBytes } : null, copied: { files: 0, bytes: 0 }, error: null, trashedTo: null, notes, startedAt: now(), endedAt: null };
+        let method: MoveMethod = sameDisk && p.disk.rename && p.disk.scan ? 'rename' : 'copy';
+        let status: MoveStatus = { workspaceId, phase: 'draining', source, target, total: sizeBytes !== null && files !== null ? { files, bytes: sizeBytes } : null, copied: { files: 0, bytes: 0 }, error: null, trashedTo: null, notes, startedAt: now(), endedAt: null, method, cancellable: true };
         const set = (patch: Partial<MoveStatus>) => {
             status = { ...status, ...patch, notes: [...notes] };
+            status = { ...status, cancellable: control.cancellable && !control.cancelled && CANCELLABLE_PHASES.includes(status.phase) };
             this.#status.set(workspaceId, status);
             for (const l of this.#listeners) { try { l(status); } catch { /* an observer never owns the move */ } }
         };
+        control.refresh = () => set({});
         const fail = (error: string): MoveStatus => { log(`failed: ${error}`); set({ phase: 'failed', error, endedAt: now() }); return status; };
+        const cancelled = (): MoveStatus => { log('cancelled'); set({ phase: 'cancelled', error: cancelledWords(source), endedAt: now() }); return status; };
         set({ phase: 'draining' });
-        log(`from ${source} to ${target}`);
+        log(`from ${source} to ${target}${method === 'rename' ? ' (the same disk: a rename)' : ''}`);
 
         // 1. Drain: a safe point, then stop; an agent that will not stop refuses the move here.
         const running = p.agents.list(workspaceId).filter((a) => a.running);
@@ -205,83 +256,145 @@ export class WorkspaceMoves {
             await startAgents();
             return fail(`${refusal}, so the workspace was not moved. It stays at ${source}.`);
         }
+        if (control.cancelled) {
+            await startAgents();
+            return cancelled();
+        }
         let held: RuntimeHeld = { processes: [] };
-        const resume = async (): Promise<void> => {
-            try { notes.push(...(await p.runtime.resume(workspaceId, held))); } catch (error) { notes.push(`The workspace could not be woken: ${reasonOf(error)}. Wake it from its Settings.`); }
+        const resume = async (at: string): Promise<void> => {
+            try { notes.push(...(await p.runtime.resume(workspaceId, held, { from: source, to: at }))); } catch (error) { notes.push(`The workspace could not be woken: ${reasonOf(error)}. Wake it from its Settings.`); }
         };
         try {
             held = await p.runtime.stop(workspaceId);
         } catch (error) {
-            await resume();
+            await resume(source);
             await startAgents();
             return fail(`Its terminals, processes, sites and services could not all be stopped (${reasonOf(error)}), so the workspace was not moved. It stays at ${source}.`);
         }
 
-        const rollback = async (why: string, undo: readonly Undo[], removeCopy: boolean): Promise<MoveStatus> => {
+        let manifest: TreeManifest | null = null;
+        /**
+         * The way back. `remove`: the partial copy goes (never following a link). `rename-back`: the moved folder is the only
+         * copy, so it is renamed back after the fixes are undone, never removed; if that fails, the workspace stays where its
+         * files are and Genie runs it from there. `none`: nothing of the move is on disk.
+         */
+        const rollback = async (why: string, undo: readonly Undo[], cleanup: 'remove' | 'rename-back' | 'none', asCancel = false): Promise<MoveStatus> => {
             set({ phase: 'rolling-back' });
             for (const failed of await undoAll(undo)) notes.push(`Could not undo: ${failed}`);
-            if (removeCopy) {
+            let at = source;
+            let backFailed: string | null = null;
+            if (cleanup === 'remove') {
                 try { await p.disk.remove(target); } catch (error) { notes.push(`The partial copy at ${target} could not be removed (${reasonOf(error)}); delete it yourself.`); }
+            } else if (cleanup === 'rename-back') {
+                try {
+                    await p.disk.rename!(target, source);
+                    log(`renamed back to ${source}`);
+                } catch (error) {
+                    backFailed = reasonOf(error);
+                    at = target;
+                    // Its files are at the target: point what names the old folder at the new one again, and run it from there.
+                    if (manifest) {
+                        try { notes.push(...(await p.fixups.apply({ workspaceId, source, target, manifest, method })).notes); } catch (again) { notes.push(`Some paths still name ${source}: ${reasonOf(again)}.`); }
+                    }
+                    try {
+                        if (!(await p.registry.setWorkspacePath(workspaceId, target))) throw new Error('the registry refused');
+                        await p.runtime.rebase(workspaceId, source, target);
+                    } catch (again) {
+                        notes.push(`Genie could not point the workspace at ${target} (${reasonOf(again)}); use Locate folder in its Settings.`);
+                    }
+                }
             }
-            await resume();
+            await resume(at);
             await startAgents();
-            return fail(`${why}. The workspace stays at ${source}.`);
+            if (backFailed !== null) return fail(`${why}. The folder could not be renamed back (${backFailed}), so the workspace is at ${target} now, and Genie runs it from there.`);
+            return asCancel ? cancelled() : fail(`${why}. The workspace stays at ${source}.`);
         };
 
-        // 2. Copy, then verify. A target that filled since the preview is never written into, nor removed.
-        if ((await p.disk.exists(target).catch(() => false)) && !(await p.disk.isEmptyDir(target).catch(() => false))) {
-            return rollback(`${target} has files in it now`, [], false);
-        }
+        // 2. The files: a rename on the same disk, else a copy and its verify. A target that filled since the preview is never written into, nor removed.
+        const targetHasFiles = async () => (await p.disk.exists(target).catch(() => false)) && !(await p.disk.isEmptyDir(target).catch(() => false));
+        if (await targetHasFiles()) return rollback(`${target} has files in it now`, [], 'none');
+        if (control.cancelled) return rollback('Cancelled', [], 'none', true);
         set({ phase: 'copying' });
-        let manifest: TreeManifest;
-        try {
-            manifest = await p.disk.copy(source, target, (progress) => { set({ copied: { files: progress.files, bytes: progress.bytes } }); });
-        } catch (error) {
-            return rollback(`The copy failed: ${reasonOf(error)}`, [], true);
+        if (method === 'rename') {
+            // Atomic: once it begins there is nothing to cancel.
+            control.cancellable = false;
+            set({});
+            try {
+                await p.disk.rename!(source, target);
+                log(`renamed ${source} to ${target}`);
+            } catch (error) {
+                log(`the rename was refused (${codeOf(error) || reasonOf(error)}); copying instead`);
+                notes.push(`The same-disk rename was refused (${reasonOf(error)}), so the workspace was copied instead.`);
+                method = 'copy';
+                control.cancellable = true;
+                set({ method });
+                if (await targetHasFiles()) return rollback(`${target} has files in it now`, [], 'none');
+            }
         }
-        log(`copied files=${manifest.files} bytes=${manifest.bytes} links=${manifest.links}`);
-        set({ phase: 'verifying', total: { files: manifest.files, bytes: manifest.bytes }, copied: { files: manifest.files, bytes: manifest.bytes } });
-        if (manifest.skipped.length > 0) notes.push(`Not copied (not a file, folder or link): ${manifest.skipped.slice(0, 5).join(', ')}${manifest.skipped.length > 5 ? ` and ${manifest.skipped.length - 5} more` : ''}.`);
-        const verified = await p.disk.verify(manifest, target).catch((error: unknown) => ({ ok: false as const, reason: reasonOf(error) }));
-        if (!verified.ok) return rollback(`The copy did not match the original: ${verified.reason}`, [], true);
+        if (method === 'rename') {
+            try {
+                manifest = await p.disk.scan!(target);
+            } catch (error) {
+                return rollback(`The moved folder could not be read (${reasonOf(error)})`, [], 'rename-back');
+            }
+            set({ total: { files: manifest.files, bytes: manifest.bytes }, copied: { files: manifest.files, bytes: manifest.bytes } });
+        } else {
+            try {
+                manifest = await p.disk.copy(source, target, (progress) => { set({ copied: { files: progress.files, bytes: progress.bytes } }); }, control.abort.signal);
+            } catch (error) {
+                if (control.cancelled) return rollback('Cancelled', [], 'remove', true);
+                return rollback(`The copy failed: ${reasonOf(error)}`, [], 'remove');
+            }
+            if (control.cancelled) return rollback('Cancelled', [], 'remove', true);
+            log(`copied files=${manifest.files} bytes=${manifest.bytes} links=${manifest.links}`);
+            set({ phase: 'verifying', total: { files: manifest.files, bytes: manifest.bytes }, copied: { files: manifest.files, bytes: manifest.bytes } });
+            if (manifest.skipped.length > 0) notes.push(`Not copied (not a file, folder or link): ${manifest.skipped.slice(0, 5).join(', ')}${manifest.skipped.length > 5 ? ` and ${manifest.skipped.length - 5} more` : ''}.`);
+            const verified = await p.disk.verify(manifest, target).catch((error: unknown) => ({ ok: false as const, reason: reasonOf(error) }));
+            if (control.cancelled) return rollback('Cancelled', [], 'remove', true);
+            if (!verified.ok) return rollback(`The copy did not match the original: ${verified.reason}`, [], 'remove');
+        }
+        const cleanup = method === 'rename' ? 'rename-back' as const : 'remove' as const;
 
-        // 3. Fix what names the old folder.
+        // 3. Fix what names the old folder. From here on the move is not cancelled.
+        control.cancellable = false;
         set({ phase: 'fixing' });
         let undo: readonly Undo[] = [];
         try {
-            const fixed = await p.fixups.apply({ source, target, manifest });
+            const fixed = await p.fixups.apply({ workspaceId, source, target, manifest, method });
             undo = fixed.undo;
             notes.push(...fixed.notes);
         } catch (error) {
             const partial = (error as { undo?: readonly Undo[] } | null)?.undo ?? [];
-            return rollback(`Fixing paths failed: ${reasonOf(error)}`, partial, true);
+            return rollback(`Fixing paths failed: ${reasonOf(error)}`, partial, cleanup);
         }
 
         // 4. Switch.
         set({ phase: 'switching' });
         let switched = false;
         try { switched = await p.registry.setWorkspacePath(workspaceId, target); } catch (error) { notes.push(reasonOf(error)); }
-        if (!switched) return rollback('Genie could not switch to the new folder', undo, true);
+        if (!switched) return rollback('Genie could not switch to the new folder', undo, cleanup);
         try {
             await p.runtime.rebase(workspaceId, source, target);
         } catch (error) {
             try { await p.registry.setWorkspacePath(workspaceId, source); } catch { /* said below */ }
-            return rollback(`Genie could not carry its own records to the new folder (${reasonOf(error)})`, undo, true);
+            return rollback(`Genie could not carry its own records to the new folder (${reasonOf(error)})`, undo, cleanup);
         }
         log('switched');
         set({ phase: 'restarting' });
-        await resume();
+        await resume(target);
         await startAgents();
 
-        // 5. Only now, the original to the trash.
-        set({ phase: 'trashing' });
+        // 5. Only now, the original to the trash (a rename left nothing behind).
         let trashedTo: string | null = null;
-        try {
-            trashedTo = await p.disk.trash(source, { workspaceId, to: target });
-        } catch (error) {
-            notes.push(`The old folder is still at ${source}: moving it to the trash failed (${reasonOf(error)}). Delete it yourself once you are happy with the move.`);
+        if (method === 'copy') {
+            set({ phase: 'trashing' });
+            try {
+                trashedTo = await p.disk.trash(source, { workspaceId, to: target });
+            } catch (error) {
+                notes.push(`The old folder is still at ${source}: moving it to the trash failed (${reasonOf(error)}). Delete it yourself once you are happy with the move.`);
+            }
         }
-        log(`done${trashedTo ? `; the original is in ${trashedTo}` : ''}`);
+        log(`done${method === 'rename' ? ' (renamed)' : ''}${trashedTo ? `; the original is in ${trashedTo}` : ''}`);
         set({ phase: 'done', trashedTo, endedAt: now() });
         return status;
     }
@@ -317,15 +430,81 @@ export async function trashOriginal(original: string, record: { workspaceId: str
     return payload;
 }
 
+const withoutPrefix = (p: string): string => p.replace(/^\\\\\?\\/, '').replace(/[\\/]+$/, '');
+const samePath = (a: string, b: string, ci: boolean): boolean => {
+    const n = (p: string) => { const s = withoutPrefix(p).replace(/\\/g, '/'); return ci ? s.toLowerCase() : s; };
+    return n(a) === n(b);
+};
+/** A path's folder and its last name, read with either separator (whatever OS reads it). */
+const splitLast = (p: string): { parent: string; name: string } => {
+    const t = p.replace(/[\\/]+$/, '');
+    const at = Math.max(t.lastIndexOf('/'), t.lastIndexOf('\\'));
+    if (at < 0) return { parent: '.', name: t };
+    let parent = t.slice(0, at);
+    if (parent === '') parent = t[0] ?? '/';
+    else if (/^[A-Za-z]:$/.test(parent)) parent = `${parent}${t[at]}`;
+    return { parent, name: t.slice(at + 1) };
+};
+const driveOf = (p: string): string | null => /^([A-Za-z]):/.exec(withoutPrefix(p))?.[1]?.toLowerCase() ?? null;
+
+/**
+ * WHICH DISK (Tynn #1140): the destination is on the source's volume when their REAL paths (a junction, a symlink or a
+ * substed drive followed to what it names) have the same device — st_dev on Linux, the volume serial number Windows reports
+ * as `dev` — and, on Windows, the same drive letter once real. The workspace's own folder must not be a link: renaming the
+ * folder a link names would strand the link, and renaming the link would move only the link, so such a workspace is copied.
+ * Anything that cannot be read is not the same disk (a copy is always safe). Answers the real paths, which a rename uses.
+ */
+export async function volumeCheck(source: string, destination: string, ports: { caseInsensitive: boolean; realpath: (p: string) => Promise<string>; dev: (p: string) => Promise<number | bigint> }): Promise<{ same: boolean; source?: string; destination?: string }> {
+    const ci = ports.caseInsensitive;
+    try {
+        const { parent, name } = splitLast(source);
+        const [rs, rParent, rd] = await Promise.all([ports.realpath(source), ports.realpath(parent), ports.realpath(destination)]);
+        if (!samePath(rs, `${rParent.replace(/[\\/]+$/, '')}/${name}`, ci)) return { same: false };
+        const [a, b] = await Promise.all([ports.dev(rs), ports.dev(rd)]);
+        if (a !== b) return { same: false };
+        if (ci) {
+            const da = driveOf(rs);
+            const db = driveOf(rd);
+            if (da !== null && db !== null && da !== db) return { same: false };
+        }
+        return { same: true, source: rs, destination: rd };
+    } catch {
+        return { same: false };
+    }
+}
+
+const realVolumePorts = (ci: boolean) => ({ caseInsensitive: ci, realpath: (p: string) => realpath(p), dev: async (p: string) => (await stat(p)).dev });
+
+/**
+ * The same-disk rename, on the real paths (so a substed drive or a junction in the destination is never asked to rename across
+ * what only looks like two drives). An empty target folder is removed first (a rename onto it fails on Windows). Windows
+ * refuses a rename while a file inside is open: tried again for a few seconds, then the refusal is the caller's (it copies).
+ */
+async function renameFolder(source: string, target: string): Promise<void> {
+    const real = await realpath(source);
+    const { parent, name } = splitLast(target);
+    const into = join(await realpath(parent), name);
+    try { const s = await lstat(into); if (s.isDirectory() && !s.isSymbolicLink() && (await readdir(into)).length === 0) await rmdir(into); } catch { /* not there */ }
+    for (let attempt = 0; ; attempt += 1) {
+        try { await rename(real, into); return; } catch (error) {
+            if (attempt >= 10 || !['EPERM', 'EBUSY', 'EACCES'].includes(code(error))) throw error;
+            await sleep(500);
+        }
+    }
+}
+
 /** The real disk, for genie-host. */
 export function nodeMoveDisk(options: Pick<CopyTreeOptions, 'beforeFile' | 'caseInsensitive'> = {}): WorkspaceMoveDisk {
     const ci = options.caseInsensitive ?? process.platform === 'win32';
     return {
+        sameVolume: async (source, destination) => (await volumeCheck(source, destination, realVolumePorts(ci))).same,
+        rename: (source, target) => renameFolder(source, target),
+        scan: (target) => scanTree(target),
         size: async (path) => { try { const s = await sizeOf(path); return { bytes: s.bytes, files: s.files, truncated: s.truncated }; } catch { return null; } },
         free: async (path) => { try { const s = await statfs(path); return Number(s.bavail) * Number(s.bsize); } catch { return null; } },
         exists: async (path) => { try { await lstat(path); return true; } catch { return false; } },
         isEmptyDir: async (path) => { try { const s = await lstat(path); return s.isDirectory() && !s.isSymbolicLink() && (await readdir(path)).length === 0; } catch { return false; } },
-        copy: (source, target, progress) => copyTree(source, target, { caseInsensitive: ci, onProgress: progress, ...(options.beforeFile ? { beforeFile: options.beforeFile } : {}) }),
+        copy: (source, target, progress, signal) => copyTree(source, target, { caseInsensitive: ci, onProgress: progress, ...(options.beforeFile ? { beforeFile: options.beforeFile } : {}), ...(signal ? { signal } : {}) }),
         verify: (manifest, target) => verifyTree(manifest, target, { caseInsensitive: ci }),
         remove: (path) => removeTreeNoFollow(path),
         trash: (original, record) => trashOriginal(original, record),

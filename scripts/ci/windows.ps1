@@ -755,7 +755,7 @@ function Ceiling([string]$name) {
         { $_ -in 'safe-mode', 'hang' } { return 600 }
         'quit-keeps-host' { return 780 }
         'cli-drain' { return 1560 }
-        'move-workspace' { return 900 }
+        'move-workspace' { return 1260 }
         'package' { return 1500 }
         'package-tracks' { return 2400 }
         { $_ -in 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher', 'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest' } { return 300 }

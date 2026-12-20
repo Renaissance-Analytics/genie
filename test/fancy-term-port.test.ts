@@ -43,6 +43,8 @@ function fakeBackend() {
         killed,
         emitData: (id: string, data: string) => listeners['data']?.forEach((l) => l(id, data)),
         emitExit: (id: string, exitCode: number) => listeners['exit']?.forEach((l) => l(id, { exitCode })),
+        emitCwd: (id: string, cwd: string) => listeners['cwd']?.forEach((l) => l(id, cwd)),
+        cwdSubscriptions: () => listeners['cwd']?.length ?? 0,
     };
 }
 
@@ -314,5 +316,36 @@ describe('a batch file on Windows: an npm site', () => {
         const t = rig(['c:\\node\\node.exe']);
         t.port.open({ cwd: 'C:\\w', command: 'node serve&x' });
         expect(t.made[0]).toMatchObject({ shell: 'C:\\node\\node.exe', args: ['serve&x'] });
+    });
+});
+
+/*
+ * A SHELL'S FOLDER AFTER `cd` REACHES THE HOST (Tynn #1140). The engine learns it from OSC-7 (its cwd hook) and says so on
+ * its 'cwd' event; the adapter never passed that on, so TerminalHost kept each terminal at the folder it opened in. A moved
+ * workspace then reopened a terminal that had `cd src` in the workspace's root instead (the move row's M6a, both OSes).
+ */
+describe('the engine\u2019s OSC-7 cwd reaches the host (Tynn #1140)', () => {
+    it('one engine subscription; each listener hears (id, cwd); an unsubscribed one does not', () => {
+        const f = streamProducer();
+        const opened = f.port.open({ cwd: '/synthetic' });
+        const a: Array<[string, string]> = [], b: Array<[string, string]> = [];
+        const offA = f.port.onCwd?.((id, cwd) => a.push([id, cwd]));
+        f.port.onCwd?.((id, cwd) => b.push([id, cwd]));
+        expect(f.cwdSubscriptions()).toBe(1);
+        f.emitCwd(opened.id, '/synthetic/src');
+        offA?.();
+        f.emitCwd(opened.id, '/synthetic/src/deeper');
+        expect(a).toEqual([[opened.id, '/synthetic/src']]);
+        expect(b).toEqual([[opened.id, '/synthetic/src'], [opened.id, '/synthetic/src/deeper']]);
+    });
+
+    it('through TerminalHost: the terminal lists the folder its shell went to (control: before the cd it lists none)', async () => {
+        const f = streamProducer(), host = new TerminalHost(f.port);
+        const opened = await host.openReady({ workspaceId: 'work', cwd: '/synthetic', personal: true });
+        expect(host.list().find((t) => t.id === opened.id)?.cwd).toBeUndefined();
+        f.emitCwd(opened.id, '/synthetic/src');
+        expect(host.list().find((t) => t.id === opened.id)?.cwd).toBe('/synthetic/src');
+        expect(host.lastCwd('work')).toBe('/synthetic/src');
+        host.closeAll();
     });
 });

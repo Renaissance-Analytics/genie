@@ -24,9 +24,14 @@
  *                    the agent was between turns at Move and the drain was never photographed.) A held turn that is never
  *                    released ends after HOLD_BOUND_MS, past the drain's own 120 s bound, so a broken row cannot hang it.
  *
+ * FOLDER TRUST (Tynn #1140): on every session start it says whether the real CLI would ask its folder-trust question, by the
+ * real CLI's own record: its global config (`<CLAUDE_CONFIG_DIR>/.claude.json`, else `~/.claude.json`) and
+ * `projects[<its folder>].hasTrustDialogAccepted` (keys compared with either slash, and without case on Windows):
+ * `trust accepted key=…` or `trust asked key=…`. It only reads that file.
+ *
  * Every event is a line in <state>/events.log, with its time, pid and folder: the row reads them.
  */
-import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,9 +52,19 @@ const config = process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME || process
 const key = cwd.replace(/[^A-Za-z0-9]/g, '-');
 const conversation = (id) => join(config, 'projects', key, `${id}.jsonl`);
 
+// Folder trust, as the real CLI keeps it (Tynn #1140).
+const globalConfig = process.env.CLAUDE_CONFIG_DIR ? join(process.env.CLAUDE_CONFIG_DIR, '.claude.json') : join(process.env.HOME || process.env.USERPROFILE || homedir(), '.claude.json');
+const norm = (p) => { const s = String(p).replace(/\\/g, '/').replace(/\/+$/, ''); return process.platform === 'win32' ? s.toLowerCase() : s; };
+let trusted = false;
+try {
+    const projects = JSON.parse(readFileSync(globalConfig, 'utf8'))?.projects ?? {};
+    trusted = Object.entries(projects).some(([k, v]) => norm(k) === norm(cwd) && v?.hasTrustDialogAccepted === true);
+} catch { /* no config: asked */ }
+
 const at = args.indexOf('--resume');
 const resume = at >= 0 ? args[at + 1] ?? '' : null;
 event(`session start config=${config} args=${args.filter((x) => !x.startsWith('{')).join(' ').slice(0, 600)}`);
+event(`trust ${trusted ? 'accepted' : 'asked'} key=${key} file=${globalConfig}`);
 if (resume !== null) {
     if (!existsSync(conversation(resume))) {
         event(`resume missing ${resume} key=${key}`);

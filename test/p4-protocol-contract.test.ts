@@ -67,7 +67,7 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     'workspaces.addRepo': ['work', { name: 'repo', path: 'repos/repo' }], 'workspaces.removeRepo': ['work', 'repo'],
     'workspaces.removeRepoLock': ['work', 'repo'], 'workspaces.locateRepo': ['work', 'repo', ROOT],
     'workspaces.relocate': ['work', ROOT],
-    'workspaces.movePreview': ['work', ROOT], 'workspaces.move': ['work', ROOT], 'workspaces.moveStatus': ['work'],
+    'workspaces.movePreview': ['work', ROOT], 'workspaces.move': ['work', ROOT], 'workspaces.moveStatus': ['work'], 'workspaces.moveCancel': ['work'],
     'workspaces.commitsSince': ['work', 0], 'workspaces.settings': ['work'],
     'workspaces.setSetting': ['work', 'theme', 'dark'], 'workspaces.resetSetting': ['work', 'theme'],
     'workspaces.setGoverns': ['work', []], 'workspaces.setDefaultAgent': ['work', null], 'workspaces.setMcpServer': ['work', 'slack', false],

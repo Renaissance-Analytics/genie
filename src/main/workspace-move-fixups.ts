@@ -1,7 +1,9 @@
-import { lstat, mkdir, open, readdir, readFile, realpath, copyFile, rmdir, unlink } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { lstat, mkdir, open, readdir, readFile, readlink, realpath, copyFile, rmdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { claudeProjectKey, isSameOrInside, rewriteGitConfigWorktree, rewriteGitPointer } from '../core/workspace-move.js';
+import { carryClaudeProjects, claudeProjectKey, isSameOrInside, rebasePath, rewriteGitConfigWorktree, rewriteGitPointer } from '../core/workspace-move.js';
 import { removeTreeNoFollow } from './workspace-move-copy.js';
+import { renameOver } from '../core/atomic-rename.js';
 
 /**
  * MOVE WORKSPACE, THE PATH-BOUND STATE (Tynn #1133): what still names the old folder once every file is in the new one.
@@ -60,7 +62,14 @@ async function rewrite(path: string, change: (text: string) => string | null, un
     if (undo) undo.push({ what: `put back ${path}`, run: async () => { await writeInPlace(path, text); } });
 }
 
-type GitFixInput = { target: string; from: string; to: string; gitMarkers: readonly string[]; caseInsensitive?: boolean; git?: (args: string[], cwd: string) => Promise<void> };
+type GitFixInput = {
+    target: string; from: string; to: string; gitMarkers: readonly string[]; caseInsensitive?: boolean; git?: (args: string[], cwd: string) => Promise<void>;
+    /**
+     * Record an undo for the writes INSIDE the new tree too (Tynn #1140): after a same-disk rename the tree is renamed back,
+     * not removed, so its pointers must be put back first. A copy's are not recorded: its rollback removes the copy.
+     */
+    undoInside?: boolean;
+};
 
 /** A failure part-way carries the undo of what was already changed outside the copy (`.undo`), as carryClaudeSessions' does. */
 export async function fixGitPaths(input: GitFixInput): Promise<FixupResult> {
@@ -78,10 +87,11 @@ async function fixGitPathsInto(input: GitFixInput, undo: Undo[]): Promise<FixupR
     const notes: string[] = [];
     const pointer = (text: string) => rewriteGitPointer(text, input.from, input.to, ci);
     const repos: string[] = [];
-    // Inside the new tree: nothing to undo (a rollback removes the whole copy).
+    // Inside the new tree: nothing to undo when a rollback removes the whole copy; after a rename it is renamed back.
+    const inside = input.undoInside ? undo : null;
     for (const marker of input.gitMarkers) {
         const at = join(input.target, ...marker.split('/'));
-        if (await isFile(at)) { await rewrite(at, pointer, null, changed); continue; }
+        if (await isFile(at)) { await rewrite(at, pointer, inside, changed); continue; }
         if (!(await isDir(at))) continue;
         repos.push(dirname(at));
         // The git folders under this one: the repo's own and each submodule's (`modules/**`).
@@ -101,7 +111,7 @@ async function fixGitPathsInto(input: GitFixInput, undo: Undo[]): Promise<FixupR
         };
         await walk(at, 0);
         for (const gitDir of gitDirs) {
-            await rewrite(join(gitDir, 'config'), (t) => rewriteGitConfigWorktree(t, input.from, input.to, ci), null, changed);
+            await rewrite(join(gitDir, 'config'), (t) => rewriteGitConfigWorktree(t, input.from, input.to, ci), inside, changed);
             let worktrees: string[] = [];
             try { worktrees = (await readdir(join(gitDir, 'worktrees'), { withFileTypes: true })).filter((e) => e.isDirectory() && !e.isSymbolicLink()).map((e) => e.name); } catch { /* none */ }
             for (const name of worktrees) {
@@ -109,7 +119,7 @@ async function fixGitPathsInto(input: GitFixInput, undo: Undo[]): Promise<FixupR
                 const text = await readText(back);
                 if (text === null) continue;
                 const rebased = pointer(text);
-                if (rebased !== null) { await rewrite(back, () => rebased, null, changed); continue; }
+                if (rebased !== null) { await rewrite(back, () => rebased, inside, changed); continue; }
                 // A worktree OUTSIDE the workspace: its folder stays; its `.git` file is pointed at the moved repo.
                 const outsideGit = text.trim();
                 if (!isAbsolute(outsideGit) || isSameOrInside(outsideGit, input.from, ci)) continue;
@@ -229,4 +239,180 @@ export async function undoAll(undo: readonly Undo[]): Promise<string[]> {
 /** Where Claude Code keeps its per-path session folders for this person: the shared store and each account's config folder. */
 export function claudeStores(input: { legacyHome: string; accountDirs: readonly string[] }): string[] {
     return [join(input.legacyHome, 'projects'), ...input.accountDirs.map((d) => join(resolve(d), 'projects'))];
+}
+
+// ------------------------------------------------------------------------------------------------ links, after a rename
+
+const cleanTarget = (raw: string): string => raw.replace(/^\\\\\?\\/, '');
+const errCode = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? '';
+
+/** Replace the link at `path` with one to `target` (a junction for a Windows folder, as the copy makes them). */
+async function relink(path: string, target: string): Promise<void> {
+    let kind: 'dir' | 'file' | 'missing' = 'missing';
+    try { kind = (await stat(target)).isDirectory() ? 'dir' : 'file'; } catch { /* a dangling link stays dangling */ }
+    try { await unlink(path); } catch (error) { if (errCode(error) !== 'EPERM' && errCode(error) !== 'EISDIR') throw error; await rmdir(path); }
+    if (process.platform === 'win32') await symlink(target, path, kind === 'file' ? 'file' : 'junction');
+    else await symlink(target, path);
+}
+
+/**
+ * THE LINKS A RENAME LEAVES WRONG (Tynn #1140). A rename moves every link with the tree, unchanged, so:
+ *  - a link that names a place INSIDE the old folder by its absolute path (every Windows junction is absolute) would point
+ *    at a folder that no longer exists: it is re-pointed into the new one;
+ *  - a RELATIVE link that reached OUTSIDE the workspace would, from the new folder, reach somewhere else: it is written as
+ *    the absolute path it reached (the copy writes such a link the same way);
+ *  - a relative link inside the workspace, and an absolute one outside it, are right already.
+ * Never followed: each entry is read with lstat semantics, and a link is replaced, not entered. The undo writes each back.
+ */
+export async function relinkInside(input: { target: string; from: string; to: string; caseInsensitive?: boolean }): Promise<FixupResult> {
+    const ci = input.caseInsensitive ?? process.platform === 'win32';
+    const changed: string[] = [];
+    const undo: Undo[] = [];
+    const stack = [input.target];
+    try {
+        while (stack.length > 0) {
+            const dir = stack.pop()!;
+            let list;
+            try { list = await readdir(dir, { withFileTypes: true }); } catch { continue; }
+            for (const e of list) {
+                const at = join(dir, e.name);
+                if (e.isDirectory() && !e.isSymbolicLink()) { stack.push(at); continue; }
+                if (!e.isSymbolicLink()) continue;
+                const raw = await readlink(at);
+                const clean = cleanTarget(raw);
+                let next: string | null = null;
+                if (isAbsolute(clean)) {
+                    next = rebasePath(clean, input.from, input.to, ci);
+                } else {
+                    // Where it reached from where it WAS.
+                    const wasAt = rebasePath(at, input.to, input.from, ci) ?? at;
+                    const reached = resolve(dirname(wasAt), clean);
+                    if (!isSameOrInside(reached, input.from, ci)) next = reached;
+                }
+                if (next === null || next === clean) continue;
+                await relink(at, next);
+                changed.push(at);
+                undo.push({ what: `point ${at} back at ${clean}`, run: () => relink(at, clean) });
+            }
+        }
+    } catch (error) {
+        throw Object.assign(error instanceof Error ? error : new Error(String(error)), { undo });
+    }
+    return { changed, notes: [], undo };
+}
+
+// ------------------------------------------------------------------------------------------------ Claude Code's folder trust
+
+/**
+ * Claude Code's global config files for this person: `~/.claude.json` for the default config folder (`~/.claude`), and
+ * `<dir>/.claude.json` for a config folder named by CLAUDE_CONFIG_DIR (an account's own). Each once.
+ */
+export function claudeConfigFiles(input: { home: string; legacyHome: string; accountDirs: readonly string[] }): string[] {
+    const ci = process.platform === 'win32';
+    const id = (p: string) => (ci ? resolve(p).toLowerCase() : resolve(p));
+    const defaultDir = id(join(input.home, '.claude'));
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const dir of [input.legacyHome, ...input.accountDirs]) {
+        const file = id(dir) === defaultDir ? join(input.home, '.claude.json') : join(dir, '.claude.json');
+        if (seen.has(id(file))) continue;
+        seen.add(id(file));
+        out.push(file);
+    }
+    return out;
+}
+
+type JsonObject = Record<string, unknown>;
+const isObject = (v: unknown): v is JsonObject => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * CHANGE ONE KEY OF A JSON FILE OTHERS WRITE TOO. `change` gets the parsed file and answers the new one, or `null` for no
+ * change. The file is re-read right before the write and the change made again on what is there, written to a temp file
+ * beside it (the original's permissions) and renamed over it; a file that changed between that read and the rename is read
+ * again (a few times), so a write by a running Claude elsewhere is never lost. A link is followed to the file it names, and
+ * that file is replaced, never the link. `false` = nothing written (not there, or nothing to change); throws in words when the
+ * file is not JSON.
+ */
+async function updateJsonFile(file: string, change: (json: JsonObject) => JsonObject | null, beforeWrite?: (file: string) => Promise<void>): Promise<boolean> {
+    let real: string;
+    try { real = await realpath(file); } catch (error) { if (errCode(error) === 'ENOENT') return false; throw error; }
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+        const text = await readFile(real, 'utf8');
+        let json: unknown;
+        try { json = JSON.parse(text); } catch { throw new Error(`${file} is not JSON Genie can read, so it was left as it was`); }
+        if (!isObject(json)) throw new Error(`${file} is not a JSON object, so it was left as it was`);
+        const next = change(json);
+        if (next === null) return false;
+        const mode = (await stat(real)).mode & 0o777;
+        const temp = `${real}.genie-move-${randomBytes(4).toString('hex')}.tmp`;
+        await writeFile(temp, `${JSON.stringify(next, null, 2)}${text.endsWith('\n') ? '\n' : ''}`, { encoding: 'utf8', mode, flag: 'wx' });
+        try {
+            await beforeWrite?.(file);
+            // Read again just before the rename: someone else wrote it since, so start over on what they wrote.
+            if ((await readFile(real, 'utf8')) !== text) { await unlink(temp).catch(() => {}); continue; }
+            // The shared last step of every atomic write: a bounded retry while Windows reports a brief lock (Tynn #580).
+            await renameOver(temp, real);
+            return true;
+        } catch (error) {
+            await unlink(temp).catch(() => {});
+            throw error;
+        }
+    }
+    throw new Error(`${file} kept changing while Genie tried to write it`);
+}
+
+/**
+ * CARRY CLAUDE CODE'S FOLDER TRUST (Tynn #1140, issue #827). Claude Code keeps what a person accepted for a folder — its
+ * trust question, allowed tools, MCP choices — in `projects[<folder>]` of its global config; a moved workspace's folder has
+ * none, so Claude would ask its trust question again. Claude Code has no command that writes a project's entry, so Genie
+ * copies the workspace's entries (core carryClaudeProjects) to the new path itself, ONE KEY AT A TIME and nothing else:
+ * only while no Claude process of the workspace runs (`idle`: the move drained them), atomically (updateJsonFile), never
+ * replacing an entry already there. Credentials in the file are never read for anything; every other key is written back as
+ * it was read. The old entries stay (the old folder goes to the trash, and a rollback needs them). The undo removes only the
+ * keys added, from whatever the file holds then.
+ */
+export async function carryClaudeTrust(input: { files: readonly string[]; from: string; to: string; caseInsensitive?: boolean; idle: () => boolean; beforeWrite?: (file: string) => Promise<void> }): Promise<FixupResult> {
+    const ci = input.caseInsensitive ?? process.platform === 'win32';
+    const changed: string[] = [];
+    const notes: string[] = [];
+    const undo: Undo[] = [];
+    if (!input.idle()) {
+        notes.push('Claude Code’s folder trust was not carried: an agent of this workspace is running. Claude may ask its trust question once in the new folder.');
+        return { changed, notes, undo };
+    }
+    for (const file of input.files) {
+        let added: string[] = [];
+        try {
+            const wrote = await updateJsonFile(file, (json) => {
+                const projects = json['projects'];
+                if (!isObject(projects)) return null;
+                const carry = carryClaudeProjects(projects, input.from, input.to, ci);
+                added = carry.map((c) => c.key);
+                if (carry.length === 0) return null;
+                const next: JsonObject = { ...projects };
+                for (const c of carry) next[c.key] = projects[c.from];
+                return { ...json, projects: next };
+            }, input.beforeWrite);
+            if (!wrote) continue;
+        } catch (error) {
+            notes.push(`Claude Code’s folder trust was not carried in ${file}: ${reasonOf(error)}.`);
+            continue;
+        }
+        changed.push(file);
+        const keys = [...added];
+        undo.push({
+            what: `remove the folder trust Genie carried in ${file}`,
+            run: async () => {
+                await updateJsonFile(file, (json) => {
+                    const projects = json['projects'];
+                    if (!isObject(projects) || !keys.some((k) => k in projects)) return null;
+                    const next: JsonObject = { ...projects };
+                    for (const k of keys) delete next[k];
+                    return { ...json, projects: next };
+                });
+            },
+        });
+    }
+    if (changed.length > 0) notes.push('Carried Claude Code’s folder trust for this workspace to the new folder.');
+    return { changed, notes, undo };
 }

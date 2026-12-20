@@ -1776,6 +1776,7 @@ function DesktopApp({ bridge }: AppProps) {
                             preview: (destination: string) => resolvedBridge.workspaces.movePreview!(workspaceId, destination),
                             start: (destination: string) => resolvedBridge.workspaces.move!(workspaceId, destination),
                             status: async () => { const r = await resolvedBridge.workspaces.moveStatus!(workspaceId); return r.ok ? r.status : null; },
+                            ...(resolvedBridge.workspaces.moveCancel ? { cancel: () => resolvedBridge.workspaces.moveCancel!(workspaceId) } : {}),
                         },
                     }
                   : {}),
