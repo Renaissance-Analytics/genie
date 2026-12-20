@@ -22,7 +22,9 @@ describe('S3: the persisted home reaches the existing login without opening an a
         const source = (name: string) => readFileSync(new URL(`../src/main/${name}.ts`, import.meta.url), 'utf8');
         const host = source('genie-host'), window = source('main');
         // Tynn #751: ONE active account per provider; every launch and probe reads it, never an agent's own.
-        expect(host).toMatch(/activeAccount: provider => isAcpProvider\(provider\) \? accounts\.activeFor\(provider\) : null/);
+        // The session host's active account comes from the one lookup doctor mode shares (Tynn #1142: session-accounts.ts).
+        expect(host).toMatch(/new SessionHost\(\{[\s\S]{0,400}\.\.\.sessionAccountsOf\(accounts\),/);
+        expect(source('session-accounts')).toMatch(/activeAccount: \(provider\) => \(isAcpProvider\(provider\) \? accounts\.activeFor\(provider\) : null\)/);
         expect(host).not.toMatch(/providerAccount: provider =>/); // retired in 2b-3 (Tynn #896)
         expect(host).toMatch(/realListModels\(provider, accounts\.activeFor\(provider\)\)/);
         expect(host).toMatch(/checkProviderHealth\(provider, realProviderHealthPorts\(execFileRunner\), accounts\.activeFor\(provider\)\)/);

@@ -8,6 +8,7 @@ import { ToolDefinition, type McpToolResult } from '@particle-academy/prism-mcp'
 import type { AgentRecord } from '../core/identity.js';
 import type { ProcessTree } from '../core/process-tree.js';
 import { workspaceDisplayName } from '../core/workspace-name.js';
+import { AccountsHost } from './accounts-host.js';
 import { AttentionStore } from './attention-store.js';
 import { askAndWait } from './doctor-mcp.js';
 import { genieToolDeps } from './genie-tool-deps.js';
@@ -17,9 +18,10 @@ import { CallerBook, genieMcpServers, sessionCallerOf } from './mcp-callers.js';
 import { allGenieTools } from './mcp-registrations.js';
 import { genieMcpServer, type GenieMcpServer } from './mcp-server.js';
 import { clearDoctorHold, writeDoctorHold } from './genie-running-file.js';
-import { runtimeDir } from './paths.js';
+import { legacyProviderHomes, runtimeDir } from './paths.js';
 import type { Registration } from './mcp-tools.js';
 import { OS_WORKSPACE, Registry } from './registry.js';
+import { sessionAccountsOf, type SessionAccounts } from './session-accounts.js';
 import { SessionHost, type DriverFor } from './session-host.js';
 import { SettingsStore } from './settings-store.js';
 import { Store } from './store.js';
@@ -52,6 +54,8 @@ export interface DoctorRunOptions {
     /** Tests only: the drivers the agent's session starts with. Absent = the real providers. */
     readonly driverFor?: DriverFor;
     readonly processTree?: ProcessTree;
+    /** Tests: whether an account's history holds a conversation (SessionHost's own probe when absent). */
+    readonly threadInAccount?: (threadId: string, configDir: string | null) => 'present' | 'absent' | 'indeterminate';
 }
 
 interface Opened {
@@ -111,6 +115,19 @@ export class DoctorRun {
         }
     }
 
+    /**
+     * Genie's account book, read (Tynn #1142): never made (no book, no lookup: the provider's default home, as before), and a
+     * book that cannot be read never stops doctor, which is there to repair a broken install.
+     */
+    async #accounts(home: string): Promise<SessionAccounts | null> {
+        if (!existsSync(join(runtimeDir(home), 'accounts.json'))) return null;
+        try {
+            return sessionAccountsOf(await AccountsHost.open({ root: home, legacyHomes: legacyProviderHomes() }));
+        } catch {
+            return null;
+        }
+    }
+
     /** Genie's data and its tool server, opened once: on Genie's own stores with Genie closed, else on copies beside it. */
     #open(beside: boolean): Promise<Opened> {
         this.#opened ??= (async () => {
@@ -123,6 +140,7 @@ export class DoctorRun {
             const inbox = await InboxStore.open(home);
             const attention = await AttentionStore.open(home, inbox);
             const knowledge = KnowledgeStore.open(home);
+            const accounts = await this.#accounts(home);
             const book = new CallerBook();
             const resolveCaller = (key: string) => sessionCallerOf(book, key, registry, this.#osaDir());
             const roster = () => registry.listAgents();
@@ -159,6 +177,10 @@ export class DoctorRun {
                 userData: this.#o.genieHome,
                 ...(this.#o.driverFor ? { driverFor: this.#o.driverFor } : {}),
                 ...(this.#o.processTree ? { processTree: this.#o.processTree } : {}),
+                ...(this.#o.threadInAccount ? { threadInAccount: this.#o.threadInAccount } : {}),
+                // The accounts normal Genie starts on (Tynn #1142): the active one, and the one whose history holds the
+                // conversation when the active one's does not (#1131), read from Genie's account book (or doctor's copy of it).
+                ...(accounts ?? {}),
                 mcpServersFor: (record) => genieMcpServers(endpoint, book.keyFor(record.id)),
                 // A TRIAL OF THE TRUST GATE: this one agent starts as an untrusted workspace's does, when the trial asks for it. Doctor's alone.
                 untrustedFilesFor: async () => (this.#asUntrusted ? writeGenieInstructions(join(runtimeDir(this.#o.besideHome), 'untrusted-agent'), registrations.map((r) => ({ name: r.definition.name, description: r.definition.description ?? '' }))) : null),

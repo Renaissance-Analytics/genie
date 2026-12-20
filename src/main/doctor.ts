@@ -84,6 +84,8 @@ export async function runDoctor(): Promise<void> {
     });
     const dataServer = genieMcpServer({ registrations: [...doctorDataTools({ genieHome: genieRoot() }), ...run.tools()], port: 0 });
     const data = await dataServer.start();
+    // No account lookup here (Tynn #1142): doctor's own genie is a new conversation each boot (nothing to resume on another
+    // account), and doctor never opens Genie's configuration at boot. A loaded agent's resume (doctor-run.ts) gets one.
     const host = new SessionHost({
         userData: doctorDir,
         mcpServersFor: () => [{ type: 'http', name: 'genie', url: data.url, headers: [{ name: 'Authorization', value: `Bearer ${data.token}` }] }],
