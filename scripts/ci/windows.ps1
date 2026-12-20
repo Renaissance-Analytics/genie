@@ -57,7 +57,7 @@ $Rows = @(
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
     'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-notices', 'chat-long-lines', 'ftq-survives-restart',
-    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'usage-on-switch', 'limit-hold', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'question-note-images', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain',
+    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'usage-on-switch', 'limit-hold', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'question-note-images', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
@@ -469,6 +469,8 @@ function Row-renderer-crash { Need-Build; Need-TestMachine; Run 'renderer-crash-
 # CLI UPDATES IN THE REAL APP (Tynn #1067): at start an older Claude Code is updated before anything starts; then a manual
 # Update with an agent running drains it around the update and starts it again (scripts/cli-drain-real-cdp.mjs).
 function Row-cli-drain { Need-Build; Need-TestMachine; $env:CLI_DRAIN_CDP_PORT = '9471'; $env:CLI_DRAIN_INSPECT = '9472'; Run 'cli-drain-real-cdp' { node scripts/cli-drain-real-cdp.mjs } }
+# Move workspace with an agent running: it resumes its conversation in the new folder; a junction's target outside is untouched (Tynn #1133).
+function Row-move-workspace { Need-Build; Need-TestMachine; $env:MOVE_WS_CDP_PORT = '9475'; $env:MOVE_WS_INSPECT = '9476'; Run 'move-workspace-cdp' { node scripts/move-workspace-cdp.mjs } }
 # QUIT KEEPS THE HOST (Tynn #1036, the host split's promise): three agents stream, the REAL window is closed ("Just close the
 # UI") and built again from the tray, then by a second launch, and every agent keeps streaming through it: the same
 # genie-host pid, the same provider pid per agent, every tick streamed while no window was open in its ledger, in order;
@@ -753,6 +755,7 @@ function Ceiling([string]$name) {
         { $_ -in 'safe-mode', 'hang' } { return 600 }
         'quit-keeps-host' { return 780 }
         'cli-drain' { return 1560 }
+        'move-workspace' { return 900 }
         'package' { return 1500 }
         'package-tracks' { return 2400 }
         { $_ -in 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher', 'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest' } { return 300 }

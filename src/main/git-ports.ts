@@ -74,6 +74,8 @@ export function gitInit(path: string): Promise<void> {
 }
 
 /** One git command in a folder; rejects with git's own words. */
+export function gitRun(cwd: string, args: readonly string[]): Promise<string> { return git(cwd, args); }
+
 function git(cwd: string, args: readonly string[]): Promise<string> {
     return new Promise<string>((resolve, reject) => {
         gitExecFile(resolveProgram('git'), [...args], { cwd, windowsHide: true }, (error, stdout, stderr) => (error ? reject(new Error(String(stderr ?? error.message).trim() || error.message)) : resolve(String(stdout))));

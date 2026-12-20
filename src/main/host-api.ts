@@ -229,6 +229,10 @@ export interface HostApiDeps {
         locateRepo?(workspaceId: string, slug: string, path: string): Promise<unknown>;
         /** "Locate folder" (host split P7): where the workspace's folder is now; only its record's path changes. */
         relocate?(workspaceId: string, path: string): Promise<unknown>;
+        /** Move workspace (Tynn #1133): size, free space, where it lands, and any problem; then the move, and its progress. */
+        movePreview?(workspaceId: string, destination: string): Promise<unknown>;
+        move?(workspaceId: string, destination: string): Promise<unknown>;
+        moveStatus?(workspaceId: string): Promise<unknown>;
         confirmAdd(path: string): Promise<unknown>;
         /**
          * `remote`: the window's None / GitHub / Paste URL choice, unparsed (main parses it; Add workspace parity 11).
@@ -655,6 +659,12 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'workspaces.relocate':
                 if (!deps.workspaceOps.relocate) throw new Error('this host cannot locate a workspace’s folder');
                 return deps.workspaceOps.relocate(str(args[0]), str(args[1]));
+            case 'workspaces.movePreview':
+                return deps.workspaceOps.movePreview ? deps.workspaceOps.movePreview(str(args[0]), str(args[1])) : { ok: false, reason: 'this host cannot move a workspace' };
+            case 'workspaces.move':
+                return deps.workspaceOps.move ? deps.workspaceOps.move(str(args[0]), str(args[1])) : { ok: false, reason: 'this host cannot move a workspace' };
+            case 'workspaces.moveStatus':
+                return deps.workspaceOps.moveStatus ? deps.workspaceOps.moveStatus(str(args[0])) : { ok: false, reason: 'this host cannot move a workspace' };
             case 'workspaces.tynnOwnerOptions':
                 if (!deps.workspaceOps.tynnOwnerOptions) throw new Error('this host cannot create Tynn projects');
                 return deps.workspaceOps.tynnOwnerOptions();

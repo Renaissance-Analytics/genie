@@ -42,7 +42,7 @@ ROWS=(
     deps electron-binary
     typecheck unit build bundles sounds
     seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles host-update-offer chat-long-lines ftq-survives-restart
-    trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain
+    trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
     flows zip64 host-plain-node mailpit launcher-unit
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
@@ -597,6 +597,8 @@ row_renderer-crash() { need_build && need_display && on_display timeout 420 node
 # CLI UPDATES IN THE REAL APP (Tynn #1067): at start, an older Claude Code (its own installer, the row's own home) is updated
 # before anything starts; then a manual Update with an agent running drains it around the update and starts it again.
 row_cli-drain() { need_build && need_display && on_display timeout 1500 env CLI_DRAIN_CDP_PORT=9471 CLI_DRAIN_INSPECT=9472 node scripts/cli-drain-real-cdp.mjs; }
+# Move workspace with an agent running: it resumes its conversation in the new folder; a link's target outside is untouched (Tynn #1133).
+row_move-workspace() { need_build && need_display && on_display timeout 840 env MOVE_WS_CDP_PORT=9475 MOVE_WS_INSPECT=9476 node scripts/move-workspace-cdp.mjs; }
 # QUIT KEEPS THE HOST (Tynn #1036, the host split's promise): three agents stream, the REAL window is closed ("Just close the
 # UI") and built again from the tray, then by a second launch, and every agent keeps streaming through it: the same
 # genie-host pid, the same provider pid per agent, every tick streamed while no window was open in its ledger, in order;
@@ -882,6 +884,7 @@ ceiling() {
         safe-mode|hang) echo 600 ;;
         quit-keeps-host) echo 660 ;;
         cli-drain) echo 1560 ;;
+        move-workspace) echo 900 ;;
         flows|zip64) echo 1200 ;;
         package) echo 1500 ;;
         toolchain) echo 2700 ;;
@@ -1082,7 +1085,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

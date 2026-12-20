@@ -140,7 +140,13 @@ describe('the capability table', () => {
         // window) (Tynn #1058 L6).
         // 196: 197 with `questions.visualPart` (Tynn #796), less `tynnNetwork.setRole` (Genie no longer changes a workstation's role, Tynn #893).
         // 197 with `agents.setSkill` (one skill on or off for one agent, Tynn #1114): a write, agent-scoped.
-        expect(REMOTE_METHODS.length).toBe(197);
+        // 200 with Move workspace (Tynn #1133): `workspaces.movePreview` and `workspaces.moveStatus` (reads) and
+        // `workspaces.move` (a write), workspace-scoped and the host owner's only: they copy the folder across the host's disk.
+        expect(REMOTE_METHODS.length).toBe(200);
+        expect(capabilityOf('workspaces.movePreview')).toBe('read');
+        expect(capabilityOf('workspaces.moveStatus')).toBe('read');
+        expect(capabilityOf('workspaces.move')).toBe('write');
+        for (const m of ['workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus'] as const) expect(WORKSPACE_SCOPED_METHODS).toContain(m);
         expect(capabilityOf('questions.visualPart')).toBe('read');
         expect(capabilityOf('agents.setSkill')).toBe('write');
         expect(AGENT_SCOPED_METHODS).toContain('agents.setSkill');

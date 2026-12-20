@@ -124,6 +124,9 @@ import { clearUpdateFailed, helperLaunch, hostDrainAgents, hostInstallDir, hostR
 import { shareLinksOver } from './tynn-share-links.js';
 import { AgentShutdownDrain } from '../core/agent-shutdown-drain.js';
 import { drainedCliUpdate, resumeAfterCliUpdate } from '../core/cli-update-drain.js';
+import { resumeAfterMove, resumeAfterMoveRolledBack } from '../core/workspace-move.js';
+import { WorkspaceMoves, nodeMoveDisk } from './workspace-move-host.js';
+import { carryClaudeSessions, claudeStores, fixGitPaths, type Undo } from './workspace-move-fixups.js';
 import type { FeaturePorts } from './feature-ipc.js';
 import { killProcessAsync, listProcessesAsync, tcpSocketsOwnedByAsync } from './process-list.js';
 import { windowReleased } from './window-release.js';
@@ -211,7 +214,7 @@ import { withComms } from './dashboard-comms.js';
 import { Registry } from './registry.js';
 import { FilesHost } from './files-host.js';
 import { fileEventsOf } from '../core/files-panel.js';
-import { gitFileStatus, gitShowHead } from './git-ports.js';
+import { gitFileStatus, gitRun, gitShowHead } from './git-ports.js';
 import { askerLiveFrom } from './asker-live.js';
 import { agentRunLine } from '../core/start-why.js';
 import { assembleDeckItems } from './deck-assembly.js';
@@ -2569,6 +2572,99 @@ async function main(): Promise<void> {
             });
         },
     });
+    /*
+     * MOVE WORKSPACE (Tynn #1133): a whole workspace to a new folder or disk, on this host (main/workspace-move-host.ts says
+     * the order). Its agents drain as a CLI update drains them (a thumbsUp "shutdown" ends the wait early), the workspace
+     * hibernates for the copy, and wakes in the new folder; its kept processes that were running start again there.
+     */
+    const workspaceMoves = new WorkspaceMoves({
+        registry: {
+            workspace: (id) => { const w = hostRegistry.workspaceStates().find((x) => x.id === id); return w ? { id: w.id, path: w.path, asleep: w.asleep === true } : null; },
+            list: () => hostRegistry.workspaceStates().map((w) => ({ id: w.id, path: w.path })),
+            // Through the host's store: its own model (hostRegistry, which phoneCwd reads) re-reads before this resolves.
+            setWorkspacePath: (id, path) => phoneRegistry.setWorkspacePath(id, path),
+        },
+        agents: {
+            list: (workspaceId) => hostRegistry.listAgents().filter((a) => a.workspaceId === workspaceId).map((a) => {
+                const session = host.probe(a.id);
+                return { id: a.id, name: a.name, running: session?.running === true, inTurn: session?.inTurn === true };
+            }),
+            waitForSafe: async (ids) => {
+                const scoped = new AgentShutdownDrain({
+                    agents: () => hostRegistry.listAgents().filter((a) => ids.includes(a.id)).map(({ id, name }) => {
+                        const session = host.probe(id as AgentId);
+                        return { id, name, running: session?.running === true, inTurn: session?.inTurn === true };
+                    }),
+                    notify: (id) => { host.handOff(id as AgentId, 'Genie is about to move this workspace to a new folder. Finish your current turn at a safe point; do not start new work. If you are ready sooner, call thumbsUp with reason "shutdown". Genie waits up to 120 seconds, then stops this session, moves the workspace and starts it again on this conversation in the new folder.', 'genie', { retold: true }); },
+                });
+                cliDrains.add(scoped);
+                try {
+                    const outcome = await scoped.begin('upgrade', () => {});
+                    return { interrupted: outcome.interrupted.map((a) => a.id) };
+                } finally {
+                    cliDrains.delete(scoped);
+                }
+            },
+            stop: async (id) => {
+                host.stop(id as AgentId);
+                const verdict = await host.ended(id as AgentId);
+                return verdict && !verdict.verified && verdict.survivors.length > 0 ? { ok: false, reason: verdict.reason } : { ok: true };
+            },
+            start: async (id, resume) => {
+                const record = hostRegistry.find(id);
+                if (!record) return { ok: false, reason: 'it is no longer registered here, or its workspace is asleep' };
+                const started = await host.start(record, phoneCwd(record));
+                if (!started.ok) return started;
+                const move = workspaceMoves.status(record.workspaceId);
+                const text = !resume ? undefined
+                    : move && move.phase === 'restarting' ? resumeAfterMove(move.source, move.target)
+                        : resumeAfterMoveRolledBack(phoneCwd(record));
+                await host.deliverOwed(record.id, text ? { text, by: 'genie' } : undefined);
+                return { ok: true };
+            },
+        },
+        runtime: {
+            stop: async (workspaceId) => {
+                // What ran, read before the hibernation stops it: a kept process the person wanted and the supervisor runs.
+                const live = new Set(processSupervisor.list(workspaceId).filter((p) => p.state === 'running' || p.state === 'restarting').map((p) => p.id));
+                const processes = (processBookNow?.kept() ?? []).filter((p) => p.workspaceId === workspaceId && !p.schedule && live.has(p.id)).map((p) => p.id);
+                if (!phoneApi) throw new Error('Genie is still starting; try again in a moment');
+                const slept = await phoneApi.invoke('workspaces.hibernate', [workspaceId]) as { ok: boolean; reason?: string } | null;
+                if (!slept?.ok) throw new Error(slept?.reason ?? 'the workspace did not hibernate');
+                return { processes };
+            },
+            resume: async (workspaceId, held) => {
+                const notes: string[] = [];
+                if (!phoneApi) throw new Error('Genie is still starting');
+                const woke = await phoneApi.invoke('workspaces.wake', [workspaceId]) as { ok: boolean; reason?: string; services?: { failed?: { id: string; reason: string }[] } } | null;
+                if (!woke?.ok) throw new Error(woke?.reason ?? 'the workspace did not wake');
+                for (const f of woke.services?.failed ?? []) notes.push(`Service ${f.id} did not start again: ${f.reason}`);
+                for (const id of held.processes) {
+                    try { await processBookNow?.start(id); } catch (error) { notes.push(`Process ${id} did not start again: ${error instanceof Error ? error.message : String(error)}`); }
+                }
+                return notes;
+            },
+            rebase: async (workspaceId, from, to) => { await processBookNow?.rebaseWorkspace(workspaceId, from, to); },
+        },
+        disk: nodeMoveDisk(),
+        fixups: {
+            apply: async ({ source, target, manifest }) => {
+                const ci = process.platform === 'win32';
+                const git = await fixGitPaths({ target, from: source, to: target, gitMarkers: manifest.gitMarkers, caseInsensitive: ci, git: async (args, cwd) => { await gitRun(cwd, args); } });
+                const accountDirs = accounts.list().filter((a) => a.provider === 'claude' && typeof a.configDir === 'string').map((a) => a.configDir as string);
+                let claude: Awaited<ReturnType<typeof carryClaudeSessions>>;
+                try {
+                    claude = await carryClaudeSessions({ stores: claudeStores({ legacyHome: legacyProviderHomes().claude, accountDirs }), from: source, to: target, caseInsensitive: ci });
+                } catch (error) {
+                    throw Object.assign(error instanceof Error ? error : new Error(String(error)), { undo: [...git.undo, ...((error as { undo?: readonly Undo[] }).undo ?? [])] });
+                }
+                return { notes: [...git.notes, ...claude.notes], undo: [...git.undo, ...claude.undo] };
+            },
+        },
+        caseInsensitive: process.platform === 'win32',
+        log: (line) => { say(line); lifecycleLog(line); },
+    });
+    workspaceMoves.onChange(() => phoneTouch());
     phoneApi = hostAloneApi({
         hostName: hostname(),
         features: hostFeatures,
@@ -2647,6 +2743,7 @@ async function main(): Promise<void> {
         },
         colors: workspaceColors,
         cloneOffers: { cloneOffers: (id) => cloneOffersService.call('list', [id]), applyOffer: (id, offerId) => cloneOffersService.call('apply', [id, offerId]) },
+        workspaceMove: workspaceMoves,
         workspaceSave: workspaceSaveOps({ fs: nodeEnvelopeFs(), git: nodeSaveGit(), pathOf: (id) => hostRegistry.workspace(id)?.path ?? null, mayReadFolder: (path) => hostRegistry.workspaceStates().find((w) => w.path === path)?.asleep !== true,
             // What a save declares: this workspace's engines, its own settings and its agents' IssueWatch, read when the dialog asks.
             elements: (id) => elementSourcesFor({ services: { list: () => hostingStack?.engines.list() ?? [] }, settings: { workspaceValues: (w) => settings.workspaceValues(w) }, registry: hostRegistry, flows: { list: (w) => flowStoreNow?.list(w) ?? [] }, processes: { kept: () => processBookNow?.kept() ?? [] } }, id) }),

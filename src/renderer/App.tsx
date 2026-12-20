@@ -119,6 +119,7 @@ import { MobileAgent, MobileConnecting, MobileFileView, MobileFiles, MobilePair,
 import type { ChatThread } from './components/ChatFlyout.js';
 import type { AgentOpsProps } from './components/AgentView.js';
 import type { WorkspaceOpsProps } from './components/Workspace.js';
+import { MoveWorkspaceFollowers } from './components/MoveWorkspaceCard.js';
 import type { AddPreviewView } from './components/AddWorkspacePreview.js';
 import { addConfirmer } from './add-confirm.js';
 import { mcpRows, workspaceMcpRows } from '../core/agent-mcp.js';
@@ -1765,6 +1766,16 @@ function DesktopApp({ bridge }: AppProps) {
                   // Open: the files panel of this workspace (the repo's folder is in its tree). A per-folder deep link is a later row.
                   onOpen: () => navigate(`genie://workspace/${workspaceId}?files=`),
               },
+              // MOVE WORKSPACE (Tynn #1133): the host moves it; the card asks for a preview, starts it and follows its status.
+              ...(resolvedBridge.workspaces.movePreview && resolvedBridge.workspaces.move && resolvedBridge.workspaces.moveStatus
+                  ? {
+                        move: {
+                            preview: (destination: string) => resolvedBridge.workspaces.movePreview!(workspaceId, destination),
+                            start: (destination: string) => resolvedBridge.workspaces.move!(workspaceId, destination),
+                            status: async () => { const r = await resolvedBridge.workspaces.moveStatus!(workspaceId); return r.ok ? r.status : null; },
+                        },
+                    }
+                  : {}),
               onHibernate: () => { void resolvedBridge.workspaces.hibernate(workspaceId).then((r) => setWsView((v) => ({ ...v, lastOutcome: r.ok ? `hibernated; handoffs landed from ${r.handoffs.landed.length === 0 ? 'nobody' : r.handoffs.landed.join(', ')}; ${r.handoffs.missing.length === 0 ? 'none missing' : `missing from ${r.handoffs.missing.join(', ')}`}` : r.reason }))); },
               onWake: () => { void resolvedBridge.workspaces.wake(workspaceId).then((r) => setWsView((v) => ({ ...v, lastOutcome: r.ok ? 'awake' : r.reason }))); },
               ...(appInboxBridge && appInboxView && appInboxView.workspaceId === workspaceId
@@ -2761,6 +2772,8 @@ function DesktopApp({ bridge }: AppProps) {
                 onCancel={() => { pickerAsk.resolve(null); setPickerAsk(null); }}
             />
         ) : null}
+        {/* A move this window started, while its workspace is hibernated for the copy and so in no page (Tynn #1133). */}
+        <MoveWorkspaceFollowers />
         {share && shares && windowScope.kind === 'workstation' ? (
             <ShareWorkspaceModal
                 workspaceName={share.name}

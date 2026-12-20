@@ -13,6 +13,7 @@ import { scheduleProblem, withRun, type ProcessSchedule, type ScheduledRun, type
 import { planV1ScheduleImport } from '../core/v1-schedules.js';
 import { readV1Schedules } from './v1-schedules.js';
 import { scheduledTaskFromFlow } from './scheduled-tasks-move.js';
+import { rebasePath } from '../core/workspace-move.js';
 
 /**
  * THE BACKGROUND PROCESSES THE PERSON KEEPS (§6.6) — written down, and brought back on launch.
@@ -409,6 +410,25 @@ export class ProcessBook {
 
     kept(): readonly KeptProcess[] {
         return this.#data.processes.filter((p) => !this.#deps.asleep(p.workspaceId));
+    }
+
+    /**
+     * MOVE WORKSPACE (Tynn #1133): every kept process of this workspace whose folder is the old one or inside it now names
+     * the same place in the new one, written at once. Another workspace's are not read. Answers how many changed.
+     */
+    async rebaseWorkspace(workspaceId: string, from: string, to: string, caseInsensitive = process.platform === 'win32'): Promise<number> {
+        let changed = 0;
+        const processes = this.#data.processes.map((p) => {
+            if (p.workspaceId !== workspaceId) return p;
+            const cwd = rebasePath(p.cwd, from, to, caseInsensitive);
+            if (cwd === null || cwd === p.cwd) return p;
+            changed += 1;
+            return { ...p, cwd };
+        });
+        if (changed === 0) return 0;
+        this.#data = { ...this.#data, processes };
+        await this.#flush();
+        return changed;
     }
 
     /** Refresh connected views after row visibility or a restore explanation changes, without touching kept specs. */

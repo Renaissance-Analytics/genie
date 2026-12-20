@@ -1,3 +1,4 @@
+import type { MovePreview, MoveStatus } from '../core/workspace-move.js';
 import type { AgentId } from '../core/identity.js';
 import { SIGN_IN_METHODS, type RemoteMethod } from '../core/remote-protocol.js';
 import type { FeatureAction, FeatureData } from '../renderer/features.js';
@@ -78,6 +79,7 @@ export const HOST_WORKSPACE_LIFECYCLE_METHODS: ReadonlySet<RemoteMethod> = new S
     'workspaces.stageFromGit', 'workspaces.registerExisting', 'workspaces.buildEnvelope', 'workspaces.discardStaged', 'workspaces.githubRepos', 'workspaces.tynnProjects',
     'workspaces.tynnOwnerOptions', 'workspaces.createTynnProject', 'workspaces.importedAgents', 'workspaces.adoptAgent', 'workspaces.previewAddFromTynn', 'workspaces.confirmAddFromTynn',
     'workspaces.hibernate', 'workspaces.wake', 'workspaces.remove', 'workspaces.addRepo', 'workspaces.removeRepo', 'workspaces.removeRepoLock', 'workspaces.locateRepo', 'workspaces.relocate',
+    'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus',
     'workspaces.setGoverns', 'workspaces.setDefaultAgent', 'workspaces.setColor', 'workspaces.setMcpServer',
     'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer',
 ]);
@@ -195,6 +197,12 @@ export interface HostAlonePorts {
     readonly workspaceSave?: WorkspaceSaveOps;
     /** The offers a clone's repo brings (Tynn #756): genie-host's watcher. Absent: refused in words. */
     readonly cloneOffers?: CloneOfferOps;
+    /** Move workspace (Tynn #1133): genie-host's moves (workspace-move-host.ts). Absent: refused in words. */
+    readonly workspaceMove?: {
+        preview(workspaceId: string, destination: string): Promise<MovePreview>;
+        start(workspaceId: string, destination: string): Promise<{ ok: true } | { ok: false; reason: string }>;
+        status(workspaceId: string): MoveStatus | null;
+    };
     /** genie-host's Tynn account, as the Tynn tab reaches it, and its page reader. */
     readonly tynnTab: { board: Parameters<typeof workspaceTynnApi>[0]; readPage: Parameters<typeof workspaceTynnApi>[1] };
     readonly updates?: HostApiDeps['updates'];
@@ -361,6 +369,11 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
             ...workspaceSettingsOps(() => ports.settings),
             ...workspaceLifecycleApi(lifecycle, lifecycleWiring, () => registry.touch(), setColor, ports.workspaceSave ?? WORKSPACE_SAVE_UNAVAILABLE, ports.cloneOffers),
             ...workspaceTynnApi(() => ports.tynnTab.board(), (id, page, query) => ports.tynnTab.readPage(id, page, query)),
+            ...(ports.workspaceMove ? {
+                movePreview: (id: string, destination: string) => ports.workspaceMove!.preview(id, destination),
+                move: (id: string, destination: string) => ports.workspaceMove!.start(id, destination),
+                moveStatus: async (id: string) => ({ ok: true as const, status: ports.workspaceMove!.status(id) }),
+            } : {}),
             // The live tab's reads (P4 family 12): what changed since a cursor, from genie-host's Tynn account (step 2d-3a).
             tynnBoardChanges: async (id, scope, cursor, ids) => readTynnBoardChanges(await ports.tynnTab.board(), id, (scope ?? {}) as BoardScope, cursor, ids),
             tynnIssueChanges: async (id, filters, cursor, ids) => readTynnIssueChanges(await ports.tynnTab.board(), id, filters ?? {}, cursor, ids),
