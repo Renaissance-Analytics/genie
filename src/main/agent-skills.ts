@@ -233,7 +233,7 @@ A flow is a graph Genie runs: a trigger, then steps. One command or one prompt o
 - \`genie/terminal_run\` (workspace, command, cwd, allowFailure) runs a command and hands on \`exitCode\`, output and ok.
 - \`genie/agent_prompt\` (agent, prompt) prompts an agent, by its inbox address, and starts it if it is stopped. With \`waitForReply\` on, the step waits for the agent's turn to end and hands on its reply.
 - \`genie/knowledge_add\` (workspace, title, body) adds a node to the knowledge graph.
-- \`genie/file_move\` (workspace, from, to) moves a file into a folder of the workspace. It uses no shell and never overwrites.
+- \`genie/file_move\` (workspace, from, to) moves a file into a folder of the workspace, never into Git's own. It uses no shell and never overwrites. In a flow a file or outside mail starts, write \`to\` out: it takes no template value.
 - Logic: \`branch\`, \`switch_case\`, \`merge\`, \`transform\`, \`variable\`, \`wait\` (at most 24 hours), \`log\`, \`output\` and \`note\`. A \`branch\` routes on its true or false port, named in the edge's \`sourceHandle\`. Loops are refused.
 - Genie's own tools as steps, each run as the flow: \`@genie/knowledge\`, \`@genie/manageTerminals\`, \`@genie/processes\`, \`@genie/sites\`, \`@genie/services\`, \`@genie/checkIssues\`, \`@genie/openFileForUser\`, \`@genie/imDone\`, \`@genie/agentinbox\`, \`@genie/ForceTheQuestion\`.
 - In a flow a file or outside mail starts, a step that runs a command or starts a program (\`genie/terminal_run\`, and Genie's processes, terminals, sites and services steps) has fixed settings: none of them takes a template value. Move a file with \`genie/file_move\`; hand a message or a name to an agent with \`genie/agent_prompt\`.

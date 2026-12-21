@@ -1,6 +1,6 @@
 import { basename, relative } from 'node:path';
 import { parseCron, timeZoneProblem } from './cron.js';
-import { programValueProblems } from './flow-canvas.js';
+import { canonicalKind, moveFolderProblems, programValueProblems } from './flow-canvas.js';
 import { flowDocument, flowNodes } from './flow-form.js';
 import { defaultSiteName, normalizeSiteName, siteNameProblem } from './gen-name.js';
 import { CUSTOM_KINDS, SERVICE_CATALOG } from './services.js';
@@ -167,7 +167,8 @@ export function validateFlowForm(form: FlowForm): Problem[] {
             if (!text('prompt')) problems.push({ field: 'prompt', message: `Node ${n.id}: a prompt to send is needed.` });
         }
     }
-    for (const p of programValueProblems(form.document)) problems.push({ field: 'command', message: `Node ${p.nodeId}: ${p.message}.` });
+    const moves = new Set(flowNodes(form.document).filter((n) => canonicalKind(n.kind) === 'genie/file_move').map((n) => String(n.id)));
+    for (const p of [...programValueProblems(form.document), ...moveFolderProblems(form.document)]) problems.push({ field: moves.has(String(p.nodeId)) ? 'moveTo' : 'command', message: `Node ${p.nodeId}: ${p.message}.` });
     return problems;
 }
 

@@ -5,7 +5,8 @@ import { canonicalFlowDocument, FLOW_SCHEMA_URL, type FlowDocument } from './flo
 import { flowReach, stepLabel } from './flow-reach.js';
 import { SCHEDULE_PRESETS } from './flow-schedule.js';
 import { Catalog } from './catalog.js';
-import { builtinFlowPackage, stepRole, takesNoValues } from './builtin-flow-nodes.js';
+import { builtinFlowPackage, fixedSettings, stepRole } from './builtin-flow-nodes.js';
+import { namesGitFolder } from './git-folder.js';
 import { catalogFlowKinds } from './catalog-projections.js';
 
 /** Genie's flow steps, as the catalog holds them (ADF A5): what this module offers until told the host's catalog. */
@@ -294,7 +295,7 @@ export function structuralProblems(document: unknown): FlowProblem[] {
             else if (waitMs(config.duration) === null) problems.push({ nodeId: id, message: `the duration "${String(config.duration ?? '')}" is not one Genie can wait: a number and ms, s, m or h, up to 24h` });
         }
     }
-    problems.push(...programValueProblems(document));
+    problems.push(...programValueProblems(document), ...moveFolderProblems(document));
     const cycle = findCycle(nodes, edges);
     if (cycle.length > 0) problems.push({ nodeId: cycle[0]!, message: `the steps ${cycle.join(' → ')} form a loop; a flow runs once through, so a loop never ends. Remove one connection` });
     return problems;
@@ -315,7 +316,8 @@ const OUTSIDE_WORDS: Readonly<Record<string, readonly [string, string, string]>>
 /**
  * THE ONE RULE FOR TEMPLATED VALUES IN PROGRAM STEPS (Tynn #1111, #1144). In a flow an outside trigger starts, a step that
  * runs a command or starts a program has fixed settings: none of them, nested ones too, names a value; not the trigger's, nor
- * an earlier step's, which can carry it on. Which steps and triggers those are is declared with them (core/builtin-flow-nodes.ts).
+ * an earlier step's, which can carry it on. So has the folder a file is moved into (Tynn #832). Which steps, settings and
+ * triggers those are is declared with them (core/builtin-flow-nodes.ts).
  * Read by the form (core/forms.ts) and, through `structuralProblems`, by the canvas, the store and every run.
  */
 export function programValueProblems(document: unknown): FlowProblem[] {
@@ -323,9 +325,19 @@ export function programValueProblems(document: unknown): FlowProblem[] {
     const trigger = nodes.find((n) => stepRole(n.kind) === 'outside trigger');
     if (!trigger) return [];
     const [starts, words, instead] = OUTSIDE_WORDS[trigger.kind] ?? ['somebody else starts', 'their words', 'Use settings that name no value'];
-    return nodes
-        .filter((n) => takesNoValues(n.kind) && templated(n.config))
-        .map((n) => ({ nodeId: n.id, message: `a flow ${starts} cannot put a value into a step that runs a command or starts a program: ${words} can carry shell syntax ($(…), ;). ${instead}` }));
+    return nodes.flatMap((n) => {
+        const fixed = fixedSettings(n.kind);
+        if (fixed === 'all') {
+            return templated(n.config) ? [{ nodeId: n.id, message: `a flow ${starts} cannot put a value into a step that runs a command or starts a program: ${words} can carry shell syntax ($(…), ;). ${instead}` }] : [];
+        }
+        return fixed.some((key) => templated(n.config?.[key])) ? [{ nodeId: n.id, message: `a flow ${starts} cannot put a value into the folder a file is moved into. Write the folder out, like .untracked` }] : [];
+    });
+}
+
+/** "Move a file" into Git's own folder, as the flow writes it (Tynn #832): refused for every trigger. Read where {@link programValueProblems} is. */
+export function moveFolderProblems(document: unknown): FlowProblem[] {
+    return graphOf(document).nodes.flatMap((n) => (typeof n.kind === 'string' && canonicalKind(n.kind) === 'genie/file_move' && typeof n.config?.to === 'string' && namesGitFolder(n.config.to)
+        ? [{ nodeId: String(n.id ?? ''), message: `${n.config.to} is inside Git’s own folder; Genie moves no file there. Choose another folder of the workspace` }] : []));
 }
 
 function getNodeKindQuiet(kind: string): NodeKindDefinition | null {
