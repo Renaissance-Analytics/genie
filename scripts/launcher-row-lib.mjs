@@ -194,6 +194,13 @@ export class OwnPids {
     }
     has(pid) { return this.first.has(pid); }
     created(pid) { return this.first.get(pid); }
+    /** Whether the process this run knew by `pid` has ended: no process has the pid, or another one does. Unread = not gone. */
+    gone(pid, isAlive = alive) {
+        if (!isAlive(pid)) return true;
+        const was = this.first.get(pid);
+        const now = this.identify(pid);
+        return now === null || (typeof was === 'number' && typeof now === 'number' && now !== was);
+    }
     get size() { return this.first.size; }
     [Symbol.iterator]() { return this.first.keys(); }
     roots() { return [...this.first].map(([pid, created]) => ({ pid, created })); }

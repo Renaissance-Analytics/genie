@@ -705,7 +705,7 @@ async function hostUpdate(broken) {
     step('14', `the host after it: a new pid at ${expectBuild}, the old one gone`);
     const rec = await until(() => { const r = hostRecord(); return r && r.pid !== hostPid && alive(r.pid) ? r : null; }, 60_000) ?? hostRecord();
     if (Number.isInteger(rec?.pid)) hostPids.add(rec.pid);
-    check(!alive(hostPid), `14a. the old host pid ${hostPid} is gone`);
+    check(hostPids.gone(hostPid), `14a. the old host pid ${hostPid} is gone`, alive(hostPid) ? `the pid is now: ${commandLine(hostPid).slice(0, 200)}` : '');
     check(rec?.pid !== hostPid && alive(rec?.pid) && rec?.build === expectBuild, `14b. a NEW host runs ${expectBuild}`, JSON.stringify(rec));
     const exe = Number.isInteger(rec?.pid) ? commandLine(rec.pid) : '';
     check(exe.includes(join(CODE_ROOT, 'host', expectBuild)) || (WIN && exe.toLowerCase().includes(join(CODE_ROOT, 'host', expectBuild).toLowerCase())), `14c. it runs from the host ${expectBuild}'s own folder`, exe.slice(0, 240));

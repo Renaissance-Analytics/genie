@@ -29,6 +29,7 @@ export class OwnPids implements Iterable<number> {
     add(pid: number, created?: number | null): this;
     has(pid: number): boolean;
     created(pid: number): number | null | undefined;
+    gone(pid: number, isAlive?: (pid: number) => boolean): boolean;
     get size(): number;
     [Symbol.iterator](): Iterator<number>;
     roots(): Array<{ pid: number; created: number | null | undefined }>;
