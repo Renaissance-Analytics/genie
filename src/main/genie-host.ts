@@ -145,7 +145,7 @@ import { settingsWatchFeed } from './settings-watch.js';
 import { hostRegistryAnswers, registryWatchFeed } from './registry-protocol.js';
 import { frontDoorViewOf, frontDoorWatchFeed } from '../core/front-door-watch.js';
 import { mailSignalsOfRead, mailSignalsOfSend } from '../core/mail-actions.js';
-import { outsideMailOf } from '../core/outside-comms.js';
+import { startFlowsOnOutsideMail } from './outside-mail-flows.js';
 import { sayThings } from '../core/thing-sounds.js';
 import { hostDraftPrune } from './host-draft-prune.js';
 import { accountKeyOf } from '../core/remote-window-policy.js';
@@ -3030,13 +3030,8 @@ async function main(): Promise<void> {
             clocks.push(engineFlows);
             planners.push(engineFlows.scheduler);
             // OUTSIDE MAIL STARTS FLOWS (Tynn #1111): a message another workstation's agent sent an agent here (its `origin`) fires
-            // the armed `genie/outside_mail` flows of the recipient's workspace. Mail from here has no origin and fires none.
-            const offOutsideMail = own.inbox.onSend((_to, message) => {
-                const record = hostRegistry.find(message.to);
-                const mail = outsideMailOf(message, record ? { name: record.name, workspaceId: record.workspaceId } : null);
-                if (mail) engineFlows.scheduler.outsideMail(mail);
-            });
-            clocks.push({ stop: offOutsideMail });
+            // the armed `genie/outside_mail` flows that watch the recipient's workspace. Mail from here has no origin and fires none.
+            clocks.push({ stop: startFlowsOnOutsideMail({ inbox: own.inbox, agent: (id) => hostRegistry.find(id), scheduler: engineFlows.scheduler }) });
             // A hibernate or a wake changes what may fire: plan again on every registry write.
             let flowVisibility = JSON.stringify(hiddenWorkspaces().sort());
             stores.onEvent((event) => {

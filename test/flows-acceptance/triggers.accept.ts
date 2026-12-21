@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { ensureGenieKinds, flowSummary } from '../../src/core/flow-canvas.js';
 import { flowReach } from '../../src/core/flow-reach.js';
 import { SCHEDULE_PRESETS, nextRunWords } from '../../src/core/flow-schedule.js';
+import { startFlowsOnOutsideMail } from '../../src/main/outside-mail-flows.js';
 import { arm, disarm, edge, kindCase, nextRun, node, runNow, runsOf, save, TestClock, useGenie, WS, type Genie } from './harness.js';
 
 /**
@@ -273,5 +274,39 @@ describe('A file is added: a file landing in the workspace starts the armed flow
         await quiet();
         expect(files(g, on)).toEqual(['app.log']);
         expect(g.services.flows.get(off)!.runs).toEqual([]);
+    });
+});
+
+describe('An agent on another workstation writes: its mail starts the armed flows that watch the recipient’s workspace', () => {
+    const genie = useGenie();
+    const STATION = 'st_01m88e0vzh4a36rj22h53hfcwr';
+    /** As genie-host wires it, on this Genie's real inbox and scheduler. */
+    const wire = (g: Genie) => startFlowsOnOutsideMail({ inbox: g.services.inbox, agent: (id) => (id === 'agent_atlas' ? { name: 'atlas', workspaceId: WS } : null), scheduler: g.services.flowScheduler });
+    /** As the cross-station host stores what a station hands it. */
+    const arrives = (g: Genie, id: string, from = 'kai@shop') => g.services.inbox.receiveFromStation({ station: STATION, stationName: 'BetaBox', id, from: `peer:${STATION}:${from}` as never, to: 'agent_atlas' as never, text: `hello $(id) ${id}`, sentAt: '2026-10-27T10:00:00.000Z' });
+    const mailFlow = (g: Genie, name: string, trigger: Record<string, unknown> = {}) =>
+        save(g, name, [node('t', 'genie/outside_mail', { workspace: WS, ...trigger }), logStep('l', '{{ $json.from }} to {{ $json.to }}: {{ $json.text }}')], [edge('t', 'l')]);
+
+    kindCase('genie/outside_mail', 'a message from another workstation runs the armed flow once, as a mail run, and the steps get the message as text', genie, async () => {
+        const g = genie();
+        const off = wire(g);
+        const id = await mailFlow(g, 'triage');
+        const disarmed = await mailFlow(g, 'not armed');
+        const other = await mailFlow(g, 'from gamma', { from: 'gammabox' });
+        await arm(g, id);
+        await arm(g, other);
+        await g.services.inbox.send({ from: 'agent_wren' as never, to: 'agent_atlas' as never, text: 'local mail' });
+        await arrives(g, 'there_1');
+        await arrives(g, 'there_1');
+        const [run] = await runsOf(g, id, 1);
+        expect(run).toMatchObject({ trigger: 'mail', outcome: 'ran', nodes: { t: 'ran', l: 'ran' }, log: ['kai@shop@BetaBox to atlas: hello $(id) there_1'] });
+        await g.services.flowScheduler.settled();
+        expect(g.services.flows.get(id)!.runs).toHaveLength(1);
+        expect(g.services.flows.get(disarmed)!.runs).toEqual([]);
+        expect(g.services.flows.get(other)!.runs).toEqual([]);
+        off();
+        await arrives(g, 'there_2');
+        await g.services.flowScheduler.settled();
+        expect(g.services.flows.get(id)!.runs).toHaveLength(1);
     });
 });

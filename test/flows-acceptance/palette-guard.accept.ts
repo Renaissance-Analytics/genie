@@ -28,10 +28,10 @@ function paletteKinds(): string[] {
 }
 
 describe('every kind in the palette has an acceptance case', () => {
-    it('the palette is what Genie offers (CONTROL: the guard sees the 16 built-in steps and the 10 tool steps)', () => {
+    it('the palette is what Genie offers (CONTROL: the guard sees the 17 built-in steps and the 10 tool steps)', () => {
         const kinds = paletteKinds();
         expect(kinds.filter((k) => k.startsWith('@genie/'))).toHaveLength(10);
-        expect(kinds.filter((k) => !k.startsWith('@genie/'))).toHaveLength(16);
+        expect(kinds.filter((k) => !k.startsWith('@genie/'))).toHaveLength(17);
     });
 
     it('no kind in the palette is without a case', () => {
