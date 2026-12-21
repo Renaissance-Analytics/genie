@@ -38,6 +38,7 @@ import { describeProcesses, systemProcessTree } from '../core/process-tree.js';
 import { makeServiceExec } from './service-exec.js';
 import { doctorHoldNow } from './genie-running-file.js';
 import { openLifecycleLog } from './lifecycle-log.js';
+import { sessionAccountsOf } from './session-accounts.js';
 import { genieRoot, legacyProviderHomes, osaHomeDir, runtimeDir, sessionsDir, userHome } from './paths.js';
 import { attachDataRoot, machineMarkOf } from './data-root.js';
 import { AttachHost } from './attach-host.js';
@@ -2055,9 +2056,9 @@ async function main(): Promise<void> {
         later: (run, ms) => { const timer = setTimeout(run, ms); timer.unref?.(); return () => clearTimeout(timer); },
     });
     const host = new SessionHost({
-        activeAccount: provider => isAcpProvider(provider) ? accounts.activeFor(provider) : null,
-        // Where a start looks for a conversation the active account's history lacks (Tynn #1131).
-        accountsOf: provider => accounts.list().filter((a) => a.provider === provider),
+        // The active account, and where a start looks for a conversation the active account's history lacks (Tynn #1131): the
+        // same lookup doctor mode's loaded agent gets (session-accounts.ts, Tynn #1142).
+        ...sessionAccountsOf(accounts),
         // Nothing launches in a folder a Claude sign-in is running in (prism-acp: one process per folder; Tynn #1011).
         launchBlocked: (account) => (account.configDir !== undefined && claudeSignIns.busy(account.configDir) ? 'That account is signing in; it starts once the sign-in is over.' : null),
         // An account's first use (Tynn #1084): its usage is read when it has none of its own, and the panel's "still on" count moves.

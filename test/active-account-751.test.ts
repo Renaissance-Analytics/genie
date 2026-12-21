@@ -163,7 +163,9 @@ describe('R1: every agent launches on the provider’s active account', () => {
 describe('R1: the host resolves the ACTIVE account for launches, probes, Take Over and sign-in', () => {
     it('the session host, model list, health, status and window account all read the active account', () => {
         const host = source('src/main/genie-host.ts');
-        expect(host).toContain('activeAccount: provider => isAcpProvider(provider) ? accounts.activeFor(provider) : null');
+        // Through the one lookup doctor mode shares (Tynn #1142): the session host spreads it, and it reads the active account.
+        expect(host).toMatch(/new SessionHost\(\{[\s\S]{0,400}\.\.\.sessionAccountsOf\(accounts\),/);
+        expect(source('src/main/session-accounts.ts')).toContain('activeAccount: (provider) => (isAcpProvider(provider) ? accounts.activeFor(provider) : null)');
         expect(host).not.toContain('providerAccount: provider =>'); // the window's account read is retired (Tynn #896, 2b-3)
         expect(host).toContain('realListModels(provider, accounts.activeFor(provider))');
         expect(host).toContain('checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider))');

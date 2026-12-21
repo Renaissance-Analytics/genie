@@ -95,6 +95,14 @@ export function mailMessageOf(m: MailpitMessage, inboxes: readonly Inbox[], sour
     };
 }
 
+/**
+ * MAILPIT DOWN AT THE FIRST READ (Tynn #1142, issue #829): the count is read again after 1 s, then 2 s, 4 s … never more
+ * than a minute apart, until a read succeeds, at most `attempts` times (about half an hour). Mailpit's websocket does not
+ * open a socket again that never opened, so without this a Genie that started before its Mailpit showed no Inbox count
+ * until the person opened the drawer.
+ */
+export const PERSON_MAIL_RETRY = { firstMs: 1000, maxMs: 60_000, attempts: 30 } as const;
+
 export class PersonMail {
     readonly #port: PersonMailPort | null;
     readonly #onChange: () => void;
@@ -102,8 +110,18 @@ export class PersonMail {
     #available = false;
     #changed = 0;
     #read = false;
+    /** A read has succeeded once: from then on the websocket and the drawer keep the count (no more retries). */
+    #succeeded = false;
+    #retry: ReturnType<typeof setTimeout> | null = null;
+    #retries = 0;
+    #closed = false;
     #refreshing: Promise<void> | null = null;
     #subscription: MailEventsSubscription | null = null;
+    /** Watching, and the websocket never opened: subscribed again once a read succeeds. */
+    #watching = false;
+    #socketDown = false;
+    /** Which watch is current: an older watch's stop never stops a newer one (its subscription may have been renewed). */
+    #watchToken = 0;
 
     constructor(port: PersonMailPort | null, onChange: () => void) {
         this.#port = port;
@@ -121,13 +139,15 @@ export class PersonMail {
         if (this.#refreshing) return this.#refreshing;
         const work = (async () => {
             const reader = this.#port?.reader() ?? null;
-            if (!reader) { this.#available = false; this.#unread = null; return; }
+            if (!reader) { this.#available = false; this.#unread = null; this.#retryLater(); return; }
             try {
                 this.#count(await reader.page({ start: 0, limit: GENIE_MAIL_LIST_MAX }));
                 this.#available = true;
+                this.#readOnce();
             } catch {
                 this.#available = false;
                 this.#unread = null;
+                this.#retryLater();
             }
         })().finally(() => { this.#read = true; this.#refreshing = null; });
         this.#refreshing = work;
@@ -146,6 +166,7 @@ export class PersonMail {
         this.#count(page);
         this.#available = true;
         this.#read = true;
+        this.#readOnce();
         const inboxes = this.#port!.inboxes();
         const name = (id: string) => this.#port!.workspaceName(id);
         return { items: page.messages.map((s) => mailItemOf(s, inboxes, reader.source, name)), total: page.total };
@@ -166,23 +187,64 @@ export class PersonMail {
     /** Listen to Mailpit's websocket while a window listens: each new message reads the count again and tells the window. */
     watch(): () => void {
         this.#stopWatching();
-        const events = this.#port?.events?.() ?? null;
+        this.#watching = true;
+        const token = ++this.#watchToken;
         void this.refresh().then(() => this.#onChange(), () => {});
-        if (!events) return () => {};
+        this.#subscribe();
+        return () => { if (this.#watchToken === token && this.#watching) this.#stopWatching(); };
+    }
+
+    close(): void {
+        this.#closed = true;
+        if (this.#retry) { clearTimeout(this.#retry); this.#retry = null; }
+        this.#stopWatching();
+    }
+
+    #subscribe(): MailEventsSubscription | null {
+        const events = this.#port?.events?.() ?? null;
+        this.#socketDown = events === null;
+        if (!events) return null;
         const subscription = events.subscribe(() => {
             this.#changed += 1;
             void this.refresh().then(() => this.#onChange(), () => {});
         });
         this.#subscription = subscription;
-        return () => { if (this.#subscription === subscription) this.#stopWatching(); };
+        // A socket that never opened is not opened again by MailpitEvents: subscribed again once a read succeeds.
+        subscription.ready.catch(() => { if (this.#subscription === subscription) this.#socketDown = true; });
+        return subscription;
     }
 
-    close(): void { this.#stopWatching(); }
-
     #stopWatching(): void {
+        this.#watching = false;
+        this.#socketDown = false;
         const s = this.#subscription;
         this.#subscription = null;
         s?.close();
+    }
+
+    /** A read succeeded: no more retries; a watch whose socket never opened subscribes again. */
+    #readOnce(): void {
+        this.#succeeded = true;
+        this.#retries = 0;
+        if (this.#retry) { clearTimeout(this.#retry); this.#retry = null; }
+        if (this.#watching && this.#socketDown && !this.#closed) {
+            const old = this.#subscription;
+            this.#subscription = null;
+            old?.close();
+            this.#subscribe();
+        }
+    }
+
+    /** A read failed before any succeeded: try again later, with a growing, bounded delay (PERSON_MAIL_RETRY). */
+    #retryLater(): void {
+        if (this.#succeeded || this.#closed || this.#retry !== null || this.#retries >= PERSON_MAIL_RETRY.attempts) return;
+        const delay = Math.min(PERSON_MAIL_RETRY.maxMs, PERSON_MAIL_RETRY.firstMs * 2 ** this.#retries);
+        this.#retries += 1;
+        this.#retry = setTimeout(() => {
+            this.#retry = null;
+            void this.refresh().then(() => this.#onChange(), () => {});
+        }, delay);
+        this.#retry.unref?.();
     }
 
     #count(page: { messages: readonly MailpitSummary[]; unread?: number }): void {
