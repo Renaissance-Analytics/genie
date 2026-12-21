@@ -21,7 +21,7 @@
  */
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
 import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -371,26 +371,26 @@ try {
             return { ...base, chip: at('[data-title-outside]'), n: chip.getAttribute('data-title-outside'), whole: (() => { const t = chip.querySelector('[data-title-outside-to]'); return t.scrollWidth <= t.clientWidth && t.getBoundingClientRect().right <= chip.getBoundingClientRect().right; })(), from: text('[data-title-outside-from]'), to: text('[data-title-outside-to]'), more: text('[data-title-outside-more]'), afterSpacer: all.indexOf(chip) > all.indexOf(bar.querySelector('[data-title-spacer]')), beforeMachine: all.indexOf(chip) < all.indexOf(bar.querySelector('[data-workstation-health]')) };
         })())`;
         const title = async () => JSON.parse(await cdp.evaluate(TITLE_OUTSIDE));
-        // THE REAL WINDOW, never emulated metrics: the space the native window buttons take is measured from the window itself,
-        // so under an emulated 1920 the bar still ended where the 1280 window's buttons are (run 1221-041403-d3f5a2).
+        // AT A WIDTH, WITH THE WINDOW'S BUTTONS AT ITS EDGE. The bar keeps clear of the native window buttons by what the REAL
+        // window reports, so under an emulated 1920 it still ended at the real window's 1231 (run 1221-041403-d3f5a2), and the
+        // Linux VM's session does not resize the window (1221-042107-bdff64). So the buttons' real width is read once, with no
+        // emulation, and the page is told they are that wide at the right edge of each width measured here.
+        await cdp.send('Emulation.clearDeviceMetricsOverride');
+        await sleep(1000);
+        const buttons = await cdp.evaluate(`(() => {
+            const o = navigator.windowControlsOverlay; const r = o?.visible ? o.getTitlebarAreaRect() : null;
+            const gap = r && r.width > 0 ? Math.round(window.innerWidth - r.x - r.width) : null;
+            if (gap !== null) Object.defineProperty(o, 'getTitlebarAreaRect', { configurable: true, value: () => new DOMRect(0, 0, window.innerWidth - gap, 36) });
+            return gap;
+        })()`);
+        console.log(`  the window's own buttons take ${buttons} px`);
         const size = async (width, height) => {
-            await cdp.send('Emulation.clearDeviceMetricsOverride');
-            const page = mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json());
-            const browser = await Cdp.attach((await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json()).webSocketDebuggerUrl);
-            const w = await browser.send('Browser.getWindowForTarget', { targetId: page.id });
-            if (w.result?.windowId) await browser.send('Browser.setWindowBounds', { windowId: w.result.windowId, bounds: { windowState: 'normal', left: 0, top: 0, width, height } });
-            browser.close();
-            // Hyprland (the Linux test VM) tiles the window: float it, then size it. Elsewhere the bounds above are enough.
-            const hypr = (...args) => (PLATFORM === 'windows' ? { status: 1, stdout: '' } : spawnSync('hyprctl', args, { encoding: 'utf8', env: process.env }));
-            const active = hypr('activewindow', '-j');
-            if (active.status === 0) {
-                try { if (JSON.parse(active.stdout).floating === false) hypr('dispatch', 'togglefloating'); } catch { /* not json */ }
-                hypr('dispatch', 'resizeactive', 'exact', String(width), String(height));
-                hypr('dispatch', 'moveactive', 'exact', '0', '0');
-            }
-            await sleep(2000);
-            const at = await cdp.evaluate('window.innerWidth');
-            check(Math.abs(at - width) <= 20, `the window is ${width} px wide`, String(at));
+            await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+            await cdp.evaluate(`window.dispatchEvent(new Event('resize')); true`);
+            await sleep(800);
+            const at = await cdp.evaluate(`(() => { const bar = document.querySelector('[data-title-bar]'); return JSON.stringify([window.innerWidth, Math.round(bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight))]); })()`);
+            const [inner, edge] = JSON.parse(at);
+            check(inner === width && (buttons === null || Math.abs(width - edge - buttons - 10) <= 1), `the window is ${width} px wide, its bar as wide less its buttons`, at);
         };
         await go(cdp, 'genie://dashboard');
         await size(1280, 800);

@@ -512,9 +512,9 @@ export function TitleBar(props: TitleBarProps) {
                         onClick={() => props.outside?.onOpen?.()} title={title} aria-label={`Messages from other workstations: ${list.length}`}
                         className="[-webkit-app-region:no-drag] flex min-w-0 max-w-[340px] shrink-[0.25] items-center gap-1.5 overflow-hidden rounded-md bg-[var(--accent)]/15 px-2 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/25">
                         <Icon name="radio-tower" size="xs" className="shrink-0 animate-pulse" />
-                        <span data-title-outside-from="" className="min-w-0 shrink-[50] truncate font-mono">{newest.from}</span>
+                        <span data-title-outside-from="" className="min-w-0 truncate font-mono">{newest.from}</span>
                         <Icon name="arrow-right" size="xs" className="shrink-0" />
-                        <span data-title-outside-to="" className="min-w-0 max-w-[110px] truncate font-medium">{newest.to}</span>
+                        <span data-title-outside-to="" className="max-w-[110px] shrink-0 truncate font-medium">{newest.to}</span>
                         {more > 0 ? <span data-title-outside-more={more} className="shrink-0 rounded-full bg-[var(--accent)]/20 px-1.5">{`+${more}`}</span> : null}
                     </Button>
                 );

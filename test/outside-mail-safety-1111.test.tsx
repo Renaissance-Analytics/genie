@@ -200,7 +200,7 @@ describe('its names are bounded words, never an internal id', () => {
         expect(classOf('data-title-outside')).toMatch(/max-w-\[/);
         expect(classOf('data-title-outside')).toMatch(/overflow-hidden/);
         expect(classOf('data-title-outside-to')).toMatch(/truncate/);
-        expect(classOf('data-title-outside-to')).not.toMatch(/shrink-0/);
+        expect(classOf('data-title-outside-to')).toMatch(/max-w-\[/);
     });
 });
 
