@@ -94,6 +94,13 @@ pub struct Shared {
     taken_up: AtomicBool,
 }
 
+fn write_kept(file: &std::path::Path, v: &Value) {
+    let tmp = file.with_extension("json.tmp");
+    if let Err(e) = std::fs::write(&tmp, v.to_string()).and_then(|_| std::fs::rename(&tmp, file)) {
+        eprintln!("genie: the host update's state could not be kept in {}: {e}", file.display());
+    }
+}
+
 /// The steps of a host update that is not over.
 const IN_FLIGHT: [&str; 5] = ["draining", "stopping", "swapping", "starting", "rolling-back"];
 
@@ -135,11 +142,7 @@ impl Shared {
             let _ = std::fs::remove_file(&file);
             return;
         }
-        let tmp = file.with_extension("json.tmp");
-        let text = json!({"hostUpdate": update, "failed": failed}).to_string();
-        if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &file)) {
-            eprintln!("genie: the host update's state could not be kept in {}: {e}", file.display());
-        }
+        write_kept(&file, &json!({"hostUpdate": update, "failed": failed}));
     }
     fn failure_of(&self, what: &str) -> Option<Value> {
         self.apply_failed.lock().unwrap_or_else(|p| p.into_inner()).get(what).cloned()
@@ -492,6 +495,8 @@ pub fn restore(shared: &Shared, roots: &Roots) {
     // Over, and not done: its words. A host that went back is said on its row too; the "back on" screen was shown already.
     if let Some(why) = v["failed"].as_str().or_else(|| h["said"].as_str()) {
         shared.apply_failed("host", why);
+        // As it was read: the build it was for says when it is over, to the launcher after this one too.
+        write_kept(&file, &v);
     }
 }
 

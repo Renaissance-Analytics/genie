@@ -686,6 +686,34 @@ fn a_launcher_started_again_still_says_the_host_went_back() {
 }
 
 #[test]
+fn a_failure_kept_over_two_restarts_ends_once_the_host_is_on_that_build() {
+    // The host may reach the build another way (the installer run again). A launcher that took the failure up and forgot
+    // WHICH build it was for would say it for ever.
+    let (_base, r, _key) = setup("u-failure-build");
+    std::fs::create_dir_all(r.runtime_dir()).unwrap();
+    std::fs::create_dir_all(r.state_file().parent().unwrap()).unwrap();
+    let file = r.runtime_dir().join("host-update.json");
+    let host_on = |build: &str| {
+        let mut st = genie_launcher::state::State::default();
+        st.point("host", build, "stable");
+        genie_launcher::state::write_atomic(&r.state_file(), &st).unwrap();
+    };
+    let start = || {
+        let shared = genie_launcher::updates::Shared::default();
+        shared.keep_in(&r);
+        genie_launcher::updates::restore(&shared, &r);
+    };
+    host_on(OLD);
+    std::fs::write(&file, json!({"hostUpdate": {"phase": "failed", "from": OLD, "to": NEW, "said": "why"}, "failed": "why"}).to_string()).unwrap();
+    start();
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!((kept["failed"].as_str(), kept["hostUpdate"]["to"].as_str()), (Some("why"), Some(NEW)), "still which build it was for: {kept}");
+    host_on(NEW);
+    start();
+    assert!(!file.exists(), "the host is on that build: no failure is left to say");
+}
+
+#[test]
 fn a_launcher_that_stopped_in_the_middle_of_a_host_update_says_so_when_it_starts_again() {
     let _one = one_at_a_time();
     let (_base, r, key, feed, mut l, mut w, old) = host_update_ready("u-died-mid", &[], None);
