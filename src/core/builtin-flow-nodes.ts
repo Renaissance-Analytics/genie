@@ -36,8 +36,11 @@ const VERSION = '2.0.0';
  */
 export type StepRole = 'program' | 'data' | 'trigger' | 'outside trigger';
 
-/** [executor kind, what the palette calls it, what it is]. */
-const STEPS: ReadonlyArray<readonly [string, string, StepRole]> = [
+/**
+ * [executor kind, what the palette calls it, what it is, the settings that are fixed]. In a flow an outside trigger starts, a
+ * fixed setting holds no `{{…}}` value: all of a program's are, and of a data step the ones named here.
+ */
+const STEPS: ReadonlyArray<readonly [string, string, StepRole, (readonly string[])?]> = [
     ['@particle-academy/manual_trigger', 'Run by hand', 'trigger'],
     ['@particle-academy/schedule_trigger', 'On a schedule', 'trigger'],
     ['genie/file_added', 'When a file is added', 'outside trigger'],
@@ -45,7 +48,7 @@ const STEPS: ReadonlyArray<readonly [string, string, StepRole]> = [
     ['genie/agent_prompt', 'Prompt an agent', 'data'],
     ['genie/terminal_run', 'Run a command', 'program'],
     ['genie/knowledge_add', 'Add to knowledge', 'data'],
-    ['genie/file_move', 'Move a file', 'data'],
+    ['genie/file_move', 'Move a file', 'data', ['to']],
     ['@particle-academy/branch', 'Branch', 'data'],
     ['@particle-academy/switch_case', 'Switch', 'data'],
     ['@particle-academy/merge', 'Merge', 'data'],
@@ -77,10 +80,12 @@ export function stepRole(kind: string): StepRole | null {
     return ROLES.get(kind) ?? null;
 }
 
-/** In a flow an outside trigger starts, this step's settings name no value: a program, or a step nobody declared. */
-export function takesNoValues(kind: string): boolean {
+const FIXED: ReadonlyMap<string, readonly string[]> = new Map(STEPS.flatMap(([kind, , , fixed]) => (fixed ? [[kind, fixed] as const] : [])));
+
+/** The settings that hold no value in a flow an outside trigger starts: all of them for a program, or a step nobody declared. */
+export function fixedSettings(kind: string): 'all' | readonly string[] {
     const role = stepRole(kind);
-    return role === null || role === 'program';
+    return role === null || role === 'program' ? 'all' : (FIXED.get(kind) ?? []);
 }
 
 const slug = (kind: string) => kind.replace(/^@/, '').replace(/[^A-Za-z0-9_-]+/g, '-');

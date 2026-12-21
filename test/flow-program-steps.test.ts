@@ -178,8 +178,7 @@ describe('which steps the rule covers is declared with the steps', () => {
 
     it('a step nobody declared is treated as a program', () => {
         expect(declared()('@genie/somethingNew')).toBeNull();
-        const words = (builtin as { takesNoValues?: (kind: string) => boolean }).takesNoValues!;
-        expect(words('@genie/somethingNew')).toBe(true);
-        expect(words('@particle-academy/log')).toBe(false);
+        expect(builtin.fixedSettings('@genie/somethingNew')).toBe('all');
+        expect(builtin.fixedSettings('@particle-academy/log')).toEqual([]);
     });
 });
