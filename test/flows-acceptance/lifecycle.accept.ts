@@ -141,7 +141,7 @@ describe('the save refuses every kind of graph Genie will not hold — nothing s
         { name: 'an agent nobody answers to', nodes: [manual, node('p', 'genie/agent_prompt', { agent: 'ghost', prompt: 'hi' }, 300)], edges: [edge('t', 'p')], problem: { nodeId: 'p', message: /no agent answers to ghost/ } },
         { name: 'a required setting missing', nodes: [manual, cmd('c', {})], edges: [edge('t', 'c')], problem: { nodeId: 'c', message: /command/i } },
         { name: 'a required setting that is only spaces', nodes: [manual, cmd('c', { command: '   ' })], edges: [edge('t', 'c')], problem: { nodeId: 'c', message: /command: Command is required/ } },
-        { name: 'a file flow templating into a command', nodes: [node('t', 'genie/file_added', { workspace: WS }), cmd('c', { command: 'convert {{in.path}}' })], edges: [edge('t', 'c')], problem: { nodeId: 'c', message: /cannot template values into a command/ } },
+        { name: 'a file flow templating into a command', nodes: [node('t', 'genie/file_added', { workspace: WS }), cmd('c', { command: 'convert {{in.path}}' })], edges: [edge('t', 'c')], problem: { nodeId: 'c', message: /cannot put a value into a step that runs a command/ } },
         { name: 'no name', nodes: [manual, log('l', 'x')], edges: [edge('t', 'l')], problem: { message: /name the flow/ }, flowName: '   ' },
     ];
 

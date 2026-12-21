@@ -225,7 +225,7 @@ A flow is a graph Genie runs: a trigger, then steps. One command or one prompt o
 - \`schedule_trigger\` (cron, timezone).
 - \`manual_trigger\`: run by hand, or with \`runNow\`.
 - \`genie/file_added\` (workspace, folder, extensions, minSizeBytes) runs when a matching file lands in the workspace, never under .git, node_modules or vendor. It hands on the file's path, name, extension and size.
-- \`genie/outside_mail\` (workspace, agent, from) runs when an agent on another of your workstations sends mail to an agent in the workspace (agent: only to that agent; from: only senders whose name@workspace@station contains it). It hands on from, to, text, station and sentAt. In such a flow no command names a value (the message can carry shell syntax): hand it to an agent with \`genie/agent_prompt\`.
+- \`genie/outside_mail\` (workspace, agent, from) runs when an agent on another of your workstations sends mail to an agent in the workspace (agent: only to that agent; from: only senders whose name@workspace@station contains it). It hands on from, to, text, station and sentAt.
 - There is no webhook trigger. For a request from outside, see \`genie-automation\`.
 
 ## Steps
@@ -236,7 +236,7 @@ A flow is a graph Genie runs: a trigger, then steps. One command or one prompt o
 - \`genie/file_move\` (workspace, from, to) moves a file into a folder of the workspace. It uses no shell and never overwrites.
 - Logic: \`branch\`, \`switch_case\`, \`merge\`, \`transform\`, \`variable\`, \`wait\` (at most 24 hours), \`log\`, \`output\` and \`note\`. A \`branch\` routes on its true or false port, named in the edge's \`sourceHandle\`. Loops are refused.
 - Genie's own tools as steps, each run as the flow: \`@genie/knowledge\`, \`@genie/manageTerminals\`, \`@genie/processes\`, \`@genie/sites\`, \`@genie/services\`, \`@genie/checkIssues\`, \`@genie/openFileForUser\`, \`@genie/imDone\`, \`@genie/agentinbox\`, \`@genie/ForceTheQuestion\`.
-- In a flow a file starts, a command never takes a value from the file: a file name can carry shell syntax. Move the file with \`genie/file_move\`.
+- In a flow a file or outside mail starts, a step that runs a command or starts a program (\`genie/terminal_run\`, \`@genie/processes\`, \`@genie/manageTerminals\`, \`@genie/sites\`, \`@genie/services\`) has fixed settings: none of them holds a \`{{…}}\` value. Move a file with \`genie/file_move\`; hand a message or a name to an agent with \`genie/agent_prompt\`.
 - Genie calls no model and no outside address from a flow. To have a model do something, prompt an agent.
 `,
     },

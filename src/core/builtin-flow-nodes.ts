@@ -25,28 +25,63 @@ import type { ElementDefinition } from './catalog.js';
 export const FLOW_PACKAGE_ID = 'ai.genie.flows';
 const VERSION = '2.0.0';
 
-/** [executor kind, what the palette calls it]. */
-const STEPS: ReadonlyArray<readonly [string, string]> = [
-    ['@particle-academy/manual_trigger', 'Run by hand'],
-    ['@particle-academy/schedule_trigger', 'On a schedule'],
-    ['genie/file_added', 'When a file is added'],
-    ['genie/outside_mail', 'When an agent on another workstation writes'],
-    ['genie/agent_prompt', 'Prompt an agent'],
-    ['genie/terminal_run', 'Run a command'],
-    ['genie/knowledge_add', 'Add to knowledge'],
-    ['genie/file_move', 'Move a file'],
-    ['@particle-academy/branch', 'Branch'],
-    ['@particle-academy/switch_case', 'Switch'],
-    ['@particle-academy/merge', 'Merge'],
-    ['@particle-academy/transform', 'Transform'],
-    ['@particle-academy/variable', 'Variable'],
-    ['@particle-academy/wait', 'Wait'],
-    ['@particle-academy/log', 'Log'],
-    ['@particle-academy/output', 'Output'],
-    ['@particle-academy/note', 'Note'],
+/**
+ * WHAT A STEP IS, DECLARED WITH THE STEP (Tynn #1144), and read by the one rule for templated values (core/flow-canvas.ts
+ * `programValueProblems`):
+ * - `program`: it runs a command or starts a program from its settings;
+ * - `data`: its settings are only read, stored, shown, sent or moved;
+ * - `trigger`: it starts a flow, on the person's or the clock's word;
+ * - `outside trigger`: it starts a flow with words somebody else can write (a file's name, a message).
+ * A step added here must say which: the type asks for it and test/flow-program-steps.test.ts fails without it.
+ */
+export type StepRole = 'program' | 'data' | 'trigger' | 'outside trigger';
+
+/** [executor kind, what the palette calls it, what it is]. */
+const STEPS: ReadonlyArray<readonly [string, string, StepRole]> = [
+    ['@particle-academy/manual_trigger', 'Run by hand', 'trigger'],
+    ['@particle-academy/schedule_trigger', 'On a schedule', 'trigger'],
+    ['genie/file_added', 'When a file is added', 'outside trigger'],
+    ['genie/outside_mail', 'When an agent on another workstation writes', 'outside trigger'],
+    ['genie/agent_prompt', 'Prompt an agent', 'data'],
+    ['genie/terminal_run', 'Run a command', 'program'],
+    ['genie/knowledge_add', 'Add to knowledge', 'data'],
+    ['genie/file_move', 'Move a file', 'data'],
+    ['@particle-academy/branch', 'Branch', 'data'],
+    ['@particle-academy/switch_case', 'Switch', 'data'],
+    ['@particle-academy/merge', 'Merge', 'data'],
+    ['@particle-academy/transform', 'Transform', 'data'],
+    ['@particle-academy/variable', 'Variable', 'data'],
+    ['@particle-academy/wait', 'Wait', 'data'],
+    ['@particle-academy/log', 'Log', 'data'],
+    ['@particle-academy/output', 'Output', 'data'],
+    ['@particle-academy/note', 'Note', 'data'],
 ];
-/** Genie's tools a flow may call, each the `@genie/<tool>` step. */
-const TOOLS: readonly string[] = ['knowledge', 'manageTerminals', 'processes', 'sites', 'services', 'checkIssues', 'openFileForUser', 'imDone', 'agentinbox', 'ForceTheQuestion'];
+/** Genie's tools a flow may call, each the `@genie/<tool>` step: [tool, what it is]. */
+const TOOLS: ReadonlyArray<readonly [string, 'program' | 'data']> = [
+    ['knowledge', 'data'],
+    ['manageTerminals', 'program'],
+    ['processes', 'program'],
+    ['sites', 'program'],
+    ['services', 'program'],
+    ['checkIssues', 'data'],
+    ['openFileForUser', 'data'],
+    ['imDone', 'data'],
+    ['agentinbox', 'data'],
+    ['ForceTheQuestion', 'data'],
+];
+
+const ROLES: ReadonlyMap<string, StepRole> = new Map([...STEPS.map(([kind, , role]) => [kind, role] as const), ...TOOLS.map(([tool, role]) => [`@genie/${tool}`, role] as const)]);
+
+/** What a step is, by its canonical kind; `null` when nobody declared it. */
+export function stepRole(kind: string): StepRole | null {
+    return ROLES.get(kind) ?? null;
+}
+
+/** In a flow an outside trigger starts, this step's settings name no value: a program, or a step nobody declared. */
+export function takesNoValues(kind: string): boolean {
+    const role = stepRole(kind);
+    return role === null || role === 'program';
+}
 
 const slug = (kind: string) => kind.replace(/^@/, '').replace(/[^A-Za-z0-9_-]+/g, '-');
 const REACH: ElementDefinition['reach'] = { scopes: ['workspace'], side: 'host', requiresWindow: false, remote: 'local' };
@@ -66,7 +101,7 @@ export function builtinFlowPackage(): { id: string; version: string; source: 'bu
         source: 'builtin',
         contributions: [
             ...STEPS.map(([kind, name]) => step(slug(kind), name, `The ${name} step (${kind}).`, { executor: kind })),
-            ...TOOLS.map((tool) => step(`tool-${tool}`, `Genie: ${tool}`, `Genie's ${tool} tool as a step, run as the flow.`, { executor: `@genie/${tool}`, tool })),
+            ...TOOLS.map(([tool]) => step(`tool-${tool}`, `Genie: ${tool}`, `Genie's ${tool} tool as a step, run as the flow.`, { executor: `@genie/${tool}`, tool })),
         ],
     };
 }

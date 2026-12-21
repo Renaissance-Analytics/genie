@@ -17,8 +17,8 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 
  *
  * ## A file name never reaches a shell
  *
- * A name can be `$(curl …).png` or `a; rm -rf ~`. A `genie/terminal_run` step that templates a value, in a flow a file
- * starts, is refused (`shellTemplatesInFileFlow`): the move is `genie/file_move`, which takes no shell.
+ * A name can carry shell syntax. In a flow a file starts, a step that runs a command or starts a program names no value
+ * (core/flow-canvas.ts `programValueProblems`): the move is `genie/file_move`, which takes no shell.
  */
 
 export const FILE_ADDED_KIND = 'genie/file_added';
@@ -115,13 +115,4 @@ export function planFileMove(root: string, from: string, toFolder: string, exist
     let dest = join(folder, `${stem}${ext}`);
     for (let n = 2; exists(dest); n++) dest = join(folder, `${stem} (${n})${ext}`);
     return { ok: true, dest };
-}
-
-/** The `genie/terminal_run` steps that template a value, in a flow a file starts — each one is refused. */
-export function shellTemplatesInFileFlow(graph: { readonly nodes: readonly { readonly id: string; readonly kind: string; readonly config?: Record<string, unknown> | undefined }[] }): string[] {
-    if (!graph.nodes.some((n) => n.kind === FILE_ADDED_KIND)) return [];
-    return graph.nodes
-        .filter((n) => n.kind === 'genie/terminal_run')
-        .filter((n) => ['command', 'cwd'].some((key) => typeof n.config?.[key] === 'string' && /\{\{[^}]*\}\}/.test(n.config[key] as string)))
-        .map((n) => n.id);
 }

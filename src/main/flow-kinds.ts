@@ -1,6 +1,5 @@
 import type { FlowGraph } from '@particle-academy/fancy-flow/engine';
 import { importWorkflow } from '@particle-academy/fancy-flow/schema';
-import { shellTemplatesInFileFlow } from '../core/file-trigger.js';
 import { ensureGenieKinds, GENIE_NODE_KINDS, structuralProblems } from '../core/flow-canvas.js';
 import { canonicalFlowDocument, type FlowDocument } from '../core/flow-form.js';
 
@@ -47,7 +46,8 @@ export function importFlowDocument(document: unknown): FlowImport {
         // Both shapes at once: the engine reads `graph` and would silently ignore the top-level steps.
         return { ok: false, problems: ['the document has nodes or edges both at the top level and under graph; send one graph'] };
     }
-    // What the engine cannot see (genie#1204): a kind Genie's runner does not execute, a Wait it cannot honour, a loop.
+    // What the engine cannot see (genie#1204): a kind Genie's runner does not execute, a Wait it cannot honour, a loop,
+    // a program step that names a value in a flow a file or outside mail starts (Tynn #1144).
     // Said FIRST, beside whatever the engine says: "Genie cannot run this step" is the answer, not its missing config.
     const structural = structuralProblems(doc).map((p) => (p.nodeId !== undefined ? `node ${p.nodeId}: ${p.message}` : p.message));
     const result = importWorkflow(doc);
@@ -58,11 +58,6 @@ export function importFlowDocument(document: unknown): FlowImport {
     const blank = blankRequired(result.graph);
     if (blank.length > 0) return { ok: false, problems: [...structural, ...blank] };
     if (structural.length > 0) return { ok: false, problems: structural };
-    // A file name can be `$(curl …).png` or `a; rm -rf ~`: in a flow a file starts, no command templates a value.
-    const shell = shellTemplatesInFileFlow({ nodes: result.graph.nodes.map((n) => { const d = (n.data ?? {}) as { kind?: unknown; config?: Record<string, unknown> }; return { id: n.id, kind: typeof d.kind === 'string' ? d.kind : '', config: d.config }; }) });
-    if (shell.length > 0) {
-        return { ok: false, problems: shell.map((id) => `node ${id}: a flow a file starts cannot template values into a command — a file name can carry shell syntax ($(…), ;). Use genie/file_move to move it, or a command that does not name the file`) };
-    }
     return { ok: true, document: doc as FlowDocument, graph: result.graph };
 }
 
