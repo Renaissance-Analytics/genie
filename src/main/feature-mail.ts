@@ -100,6 +100,11 @@ export function mailMessageOf(m: MailpitMessage, inboxes: readonly Inbox[], sour
  * than a minute apart, until a read succeeds, at most `attempts` times (about half an hour). Mailpit's websocket does not
  * open a socket again that never opened, so without this a Genie that started before its Mailpit showed no Inbox count
  * until the person opened the drawer.
+ *
+ * QUIETLY: each notice is a `local-features` push and a new snapshot in every window, so a read tells the window only when
+ * what section() reports has changed; a retry that fails again tells nobody. And only where a Mailpit is CONFIGURED: no
+ * reader means the registry has no shared Mailpit, so nothing is polled. Creating one is a change of the engines, whose
+ * snapshot asks section(), which reads it then.
  */
 export const PERSON_MAIL_RETRY = { firstMs: 1000, maxMs: 60_000, attempts: 30 } as const;
 
@@ -109,7 +114,8 @@ export class PersonMail {
     #unread: number | null = null;
     #available = false;
     #changed = 0;
-    #read = false;
+    /** What the window was last told (section()'s own words, as one string); `null`: the drawer has seen something it has not. */
+    #told: string | null;
     /** A read has succeeded once: from then on the websocket and the drawer keep the count (no more retries). */
     #succeeded = false;
     #retry: ReturnType<typeof setTimeout> | null = null;
@@ -126,11 +132,13 @@ export class PersonMail {
     constructor(port: PersonMailPort | null, onChange: () => void) {
         this.#port = port;
         this.#onChange = onChange;
+        this.#told = this.#says();
     }
 
-    /** What the snapshot carries. The first call reads the count, and the window is told once it is known. */
+    /** What the snapshot carries. The first call with a Mailpit configured reads the count, and the window is told once it is known. */
     section(): Pick<GenieMailSection, 'unread' | 'available' | 'changed'> {
-        if (!this.#read && this.#refreshing === null && this.#port) void this.refresh().then(() => this.#onChange(), () => {});
+        // Once a read has failed its retries carry on by themselves; a snapshot never adds one.
+        if (!this.#succeeded && !this.#closed && this.#refreshing === null && this.#retries === 0 && this.#port?.reader()) this.#refreshAndTell();
         return { unread: this.#unread, available: this.#available, changed: this.#changed };
     }
 
@@ -139,7 +147,7 @@ export class PersonMail {
         if (this.#refreshing) return this.#refreshing;
         const work = (async () => {
             const reader = this.#port?.reader() ?? null;
-            if (!reader) { this.#available = false; this.#unread = null; this.#retryLater(); return; }
+            if (!reader) { this.#available = false; this.#unread = null; this.#retries = 0; return; }
             try {
                 this.#count(await reader.page({ start: 0, limit: GENIE_MAIL_LIST_MAX }));
                 this.#available = true;
@@ -149,7 +157,7 @@ export class PersonMail {
                 this.#unread = null;
                 this.#retryLater();
             }
-        })().finally(() => { this.#read = true; this.#refreshing = null; });
+        })().finally(() => { this.#refreshing = null; });
         this.#refreshing = work;
         return work;
     }
@@ -165,8 +173,8 @@ export class PersonMail {
         const page = await reader.page({ start: 0, limit: Math.max(1, Math.min(GENIE_MAIL_LIST_MAX, Math.floor(limit))) });
         this.#count(page);
         this.#available = true;
-        this.#read = true;
         this.#readOnce();
+        if (this.#says() !== this.#told) this.#told = null; // only the drawer that asked has this answer: the next read tells the window
         const inboxes = this.#port!.inboxes();
         const name = (id: string) => this.#port!.workspaceName(id);
         return { items: page.messages.map((s) => mailItemOf(s, inboxes, reader.source, name)), total: page.total };
@@ -180,7 +188,7 @@ export class PersonMail {
         const message = await reader.message(id);
         const view = mailMessageOf(message, this.#port!.inboxes(), reader.source, (w) => this.#port!.workspaceName(w));
         await this.refresh();
-        this.#onChange();
+        this.#tell(true);
         return view;
     }
 
@@ -189,7 +197,7 @@ export class PersonMail {
         this.#stopWatching();
         this.#watching = true;
         const token = ++this.#watchToken;
-        void this.refresh().then(() => this.#onChange(), () => {});
+        this.#refreshAndTell();
         this.#subscribe();
         return () => { if (this.#watchToken === token && this.#watching) this.#stopWatching(); };
     }
@@ -206,7 +214,7 @@ export class PersonMail {
         if (!events) return null;
         const subscription = events.subscribe(() => {
             this.#changed += 1;
-            void this.refresh().then(() => this.#onChange(), () => {});
+            this.#refreshAndTell();
         });
         this.#subscription = subscription;
         // A socket that never opened is not opened again by MailpitEvents: subscribed again once a read succeeds.
@@ -242,10 +250,23 @@ export class PersonMail {
         this.#retries += 1;
         this.#retry = setTimeout(() => {
             this.#retry = null;
-            void this.refresh().then(() => this.#onChange(), () => {});
+            this.#refreshAndTell();
         }, delay);
         this.#retry.unref?.();
     }
+
+    /** What section() reports, as one string to compare. */
+    #says(): string { return JSON.stringify([this.#unread, this.#available, this.#changed]); }
+
+    /** Tell the window, when what section() reports is not what it was last told (`always`: whatever it was). */
+    #tell(always = false): void {
+        const says = this.#says();
+        if (!always && says === this.#told) return;
+        this.#told = says;
+        this.#onChange();
+    }
+
+    #refreshAndTell(): void { void this.refresh().then(() => this.#tell(), () => {}); }
 
     #count(page: { messages: readonly MailpitSummary[]; unread?: number }): void {
         this.#unread = typeof page.unread === 'number' && Number.isFinite(page.unread) && page.unread >= 0 ? page.unread : page.messages.filter((m) => m.Read !== true).length;

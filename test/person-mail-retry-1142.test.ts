@@ -6,7 +6,7 @@ import { fakeMailpit, INBOXES, summary, who } from './inbox-genie-mail-1135.fixt
 
 /**
  * THE INBOX COUNT WHEN MAILPIT WAS DOWN AT THE FIRST READ (Tynn #1142, issue #829). PersonMail read Mailpit's unread count
- * once, on the snapshot's first ask, and a read that failed (no Mailpit yet: no reader, or one that refused) counted as that
+ * once, on the snapshot's first ask, and a read that failed (a Mailpit not up yet) counted as that
  * first read. So a Genie that started before its Mailpit showed no count until the person opened the drawer, and the
  * websocket that would have fired had never opened (MailpitEvents does not open a socket again that never opened). Now a
  * failed read is not the first read: it is tried again, with a bounded backoff, until one succeeds; then the window is told,
@@ -18,7 +18,7 @@ import { fakeMailpit, INBOXES, summary, who } from './inbox-genie-mail-1135.fixt
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
-/** Mailpit is down (no reader) until `up()`; every reader() call is counted. */
+/** Mailpit is configured but not up (its reads are refused) until `up()`; every read is counted. */
 function lateMailpit() {
     const f = fakeMailpit();
     let up = false;
@@ -30,7 +30,7 @@ function lateMailpit() {
             return { ready: up ? Promise.resolve() : Promise.reject(new Error("Mailpit's websocket did not open")), close: () => { listeners.delete(listener); } };
         },
     };
-    const port: PersonMailPort = { reader: () => { asked += 1; return up ? f.reader : null; }, inboxes: () => INBOXES, workspaceName: () => null, events: () => events };
+    const port: PersonMailPort = { reader: () => ({ ...f.reader, page: async (q) => { asked += 1; if (!up) throw new Error('connect ECONNREFUSED'); return f.reader.page(q); } }), inboxes: () => INBOXES, workspaceName: () => null, events: () => events };
     return { port, up: () => { up = true; }, asked: () => asked, listeners, arrive: (m: MailpitSummary) => { f.pool.unshift(m); for (const l of [...listeners]) l(m); } };
 }
 const flush = () => vi.advanceTimersByTimeAsync(0);
