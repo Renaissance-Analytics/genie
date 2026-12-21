@@ -76,12 +76,12 @@ describe('its own flow trigger', () => {
     });
 
     it('it matches mail to its own workspace; an agent or sender filter narrows it', () => {
-        expect(matchesOutsideMailTrigger({ workspace: 'ws_docs' }, 'ws_docs', MAIL)).toBe(true);
-        expect(matchesOutsideMailTrigger({ workspace: 'ws_docs' }, 'ws_shop', MAIL)).toBe(false);
-        expect(matchesOutsideMailTrigger({ workspace: 'ws_docs', agent: 'rhea' }, 'ws_docs', MAIL)).toBe(true);
-        expect(matchesOutsideMailTrigger({ workspace: 'ws_docs', agent: 'atlas' }, 'ws_docs', MAIL)).toBe(false);
-        expect(matchesOutsideMailTrigger({ workspace: 'ws_docs', from: 'betabox' }, 'ws_docs', MAIL)).toBe(true);
-        expect(matchesOutsideMailTrigger({ workspace: 'ws_docs', from: 'gamma' }, 'ws_docs', MAIL)).toBe(false);
+        expect(matchesOutsideMailTrigger({ workspace: 'ws_docs' }, MAIL)).toBe(true);
+        expect(matchesOutsideMailTrigger({ workspace: 'ws_shop' }, MAIL)).toBe(false);
+        expect(matchesOutsideMailTrigger({ workspace: 'ws_docs', agent: 'rhea' }, MAIL)).toBe(true);
+        expect(matchesOutsideMailTrigger({ workspace: 'ws_docs', agent: 'atlas' }, MAIL)).toBe(false);
+        expect(matchesOutsideMailTrigger({ workspace: 'ws_docs', from: 'betabox' }, MAIL)).toBe(true);
+        expect(matchesOutsideMailTrigger({ workspace: 'ws_docs', from: 'gamma' }, MAIL)).toBe(false);
     });
 
     const doc = (config: Record<string, unknown>) => ({
@@ -89,18 +89,18 @@ describe('its own flow trigger', () => {
         graph: {
             nodes: [
                 { id: 't', kind: OUTSIDE_MAIL_KIND, position: { x: 0, y: 0 }, config: { workspace: 'ws_docs', ...config } },
-                { id: 's', kind: 'genie/terminal_run', position: { x: 240, y: 0 }, config: { workspace: 'ws_docs', command: 'echo {{in.from}} said {{in.text}}' } },
+                { id: 's', kind: 'genie/agent_prompt', position: { x: 240, y: 0 }, config: { agent: 'rhea@docs', prompt: '{{in.from}} said {{in.text}}' } },
             ],
             edges: [{ id: 't-s', source: 't', target: 's' }],
         },
     });
 
     it('the runner hands the message to the steps after it', async () => {
-        const commands: string[] = [];
-        const run = createFlowRunner({ asleep: () => false, ports: () => ({ runCommand: async (_w, command) => { commands.push(command); return { exitCode: 0, output: '' }; }, promptAgent: async () => '', addKnowledge: async () => ({ id: 'k' }) }) });
+        const prompts: string[] = [];
+        const run = createFlowRunner({ asleep: () => false, ports: () => ({ runCommand: async () => ({ exitCode: 0, output: '' }), promptAgent: async (_a, text) => { prompts.push(text); return ''; }, addKnowledge: async () => ({ id: 'k' }) }) });
         const flow = { id: 'f', workspaceId: 'ws_docs', name: 'n', armed: true, document: doc({}), createdBy: { kind: 'user' as const }, createdAt: '', updatedAt: '', refusals: [], runs: [] };
         expect(await run(flow as never, { nodeId: 't', mail: MAIL })).toMatchObject({ outcome: 'ran' });
-        expect(commands).toEqual(['echo kai@shop@BetaBox said the build is green']);
+        expect(prompts).toEqual(['kai@shop@BetaBox said the build is green']);
     });
 
     describe('the scheduler', () => {
