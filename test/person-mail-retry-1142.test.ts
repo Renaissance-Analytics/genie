@@ -72,7 +72,7 @@ describe('Mailpit down at the first read', () => {
     it('once a read has succeeded nothing is retried, and close() stops a pending retry', async () => {
         const ok = fakeMailpit();
         let reads = 0;
-        const mail = new PersonMail({ ...ok.port, reader: () => { reads += 1; return ok.reader; } }, () => {});
+        const mail = new PersonMail({ ...ok.port, reader: () => ({ ...ok.reader, page: async (q) => { reads += 1; return ok.reader.page(q); } }) }, () => {});
         mail.section();
         await flush();
         await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
