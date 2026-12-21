@@ -375,28 +375,48 @@ try {
         // window reports, so under an emulated 1920 it still ended at the real window's 1231 (run 1221-041403-d3f5a2), and the
         // Linux VM's session does not resize the window (1221-042107-bdff64). So the buttons' real width is read once, with no
         // emulation, and the page is told they are that wide at the right edge of each width measured here.
-        await cdp.send('Emulation.clearDeviceMetricsOverride');
-        // The page can still say the emulated width for a while after: read at once, a 1536 px window with 15 px of buttons said
-        // -241 (run 1221-044458-237d2c). So: wait until the buttons are inside the page. If they never are, the page is told
-        // 138 px, which is what the app itself keeps clear when it cannot use the rect (core/window.ts CONTROLS_FALLBACK_INSET).
-        const settled = await waitFor(cdp, `(() => { const o = navigator.windowControlsOverlay; if (!o?.visible) return true; const r = o.getTitlebarAreaRect(); return r.width > 0 && r.x + r.width <= window.innerWidth; })()`, 15_000);
-        await sleep(1000);
-        console.log(`  the window's edge settled: ${settled}`);
-        const buttons = await cdp.evaluate(`(() => {
-            const o = navigator.windowControlsOverlay; const r = o?.visible ? o.getTitlebarAreaRect() : null;
-            const read = r && r.width > 0 ? Math.round(window.innerWidth - r.x - r.width) : null;
-            const gap = read !== null && read < 0 ? 138 : read;
-            if (gap !== null) Object.defineProperty(o, 'getTitlebarAreaRect', { configurable: true, value: () => new DOMRect(0, 0, window.innerWidth - gap, 36) });
-            return gap;
+        //
+        // The reading is kept only when it can be true: the overlay visible, its area inside the page, 1 to 200 px of buttons,
+        // and all of it unchanged for a second. Windows once said nothing readable at the moment it was read and had a real
+        // area soon after (1221-060025-996d88); a Linux VM's area can stay outside the page for as long as it is watched
+        // (1221-051108-20a9e0). With no such reading the page is told 138 px, which is what the app itself keeps clear when it
+        // cannot measure (core/window.ts CONTROLS_FALLBACK_INSET). Either way `visible` and the area are set together, so the
+        // bar is always at the edge this row says it is, and `size` fails when it is not. What the overlay said is in the log.
+        await cdp.evaluate(`(() => {
+            const o = navigator.windowControlsOverlay ?? null; const began = performance.now();
+            const t = { o, said: [], at: began, last: '', now: null };
+            t.look = () => {
+                const r = o ? o.getTitlebarAreaRect() : null;
+                t.now = { overlay: o !== null, visible: o ? o.visible : null, x: r ? r.x : null, width: r ? r.width : null, inner: window.innerWidth, outer: window.outerWidth };
+                const said = JSON.stringify(t.now);
+                if (said !== t.last) { t.last = said; t.at = performance.now(); t.said.push(Math.round(t.at - began) + ' ms ' + said); }
+            };
+            t.gap = () => { const n = t.now; const gap = n.visible === true && n.width > 0 ? Math.round(n.inner - n.x - n.width) : null; return gap !== null && gap >= 1 && gap <= 200 ? gap : null; };
+            t.held = () => t.gap() !== null && performance.now() - t.at >= 1000;
+            t.look(); t.timer = setInterval(t.look, 50); window.genieOverlayTrace = t;
+            return true;
         })()`);
-        console.log(`  the window's own buttons take ${buttons} px`);
+        await cdp.send('Emulation.clearDeviceMetricsOverride');
+        await waitFor(cdp, 'window.genieOverlayTrace.held()', 15_000);
+        const overlay = JSON.parse(await cdp.evaluate(`(() => {
+            const t = window.genieOverlayTrace; clearInterval(t.timer);
+            const measured = t.held(); const buttons = measured ? t.gap() : 138;
+            if (t.o) {
+                Object.defineProperty(t.o, 'visible', { configurable: true, get: () => true });
+                Object.defineProperty(t.o, 'getTitlebarAreaRect', { configurable: true, value: () => new DOMRect(0, 0, window.innerWidth - buttons, 36) });
+            }
+            return JSON.stringify({ buttons, measured, said: t.said });
+        })()`));
+        for (const line of overlay.said) console.log(`  the window's overlay said, at ${line}`);
+        const buttons = overlay.buttons;
+        console.log(`  the window's own buttons take ${buttons} px (${overlay.measured ? 'measured' : 'not measurable here: the app\'s own fallback'})`);
         const size = async (width, height) => {
             await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
             await cdp.evaluate(`window.dispatchEvent(new Event('resize')); true`);
             await sleep(800);
             const at = await cdp.evaluate(`(() => { const bar = document.querySelector('[data-title-bar]'); return JSON.stringify([window.innerWidth, Math.round(bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight))]); })()`);
             const [inner, edge] = JSON.parse(at);
-            check(inner === width && (buttons === null || Math.abs(width - edge - buttons - 10) <= 1), `the window is ${width} px wide, its bar as wide less its buttons`, at);
+            check(inner === width && Math.abs(width - edge - buttons - 10) <= 1, `the window is ${width} px wide, its bar as wide less its buttons`, at);
         };
         await go(cdp, 'genie://dashboard');
         await size(1280, 800);
