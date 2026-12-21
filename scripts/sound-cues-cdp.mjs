@@ -21,7 +21,7 @@
  */
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
 import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -368,11 +368,32 @@ try {
             const base = { inner: Math.round(inner), off, machine: at('[data-workstation-health]'), logo: at('[data-nav="genie://dashboard"]'), inbox: at('[data-system-icon="AgentInbox"]') };
             if (!chip) return { ...base, chip: null };
             const text = (sel) => chip.querySelector(sel)?.textContent ?? '';
-            return { ...base, chip: at('[data-title-outside]'), n: chip.getAttribute('data-title-outside'), from: text('[data-title-outside-from]'), to: text('[data-title-outside-to]'), more: text('[data-title-outside-more]'), afterSpacer: all.indexOf(chip) > all.indexOf(bar.querySelector('[data-title-spacer]')), beforeMachine: all.indexOf(chip) < all.indexOf(bar.querySelector('[data-workstation-health]')) };
+            return { ...base, chip: at('[data-title-outside]'), n: chip.getAttribute('data-title-outside'), whole: (() => { const t = chip.querySelector('[data-title-outside-to]'); return t.scrollWidth <= t.clientWidth && t.getBoundingClientRect().right <= chip.getBoundingClientRect().right; })(), from: text('[data-title-outside-from]'), to: text('[data-title-outside-to]'), more: text('[data-title-outside-more]'), afterSpacer: all.indexOf(chip) > all.indexOf(bar.querySelector('[data-title-spacer]')), beforeMachine: all.indexOf(chip) < all.indexOf(bar.querySelector('[data-workstation-health]')) };
         })())`;
         const title = async () => JSON.parse(await cdp.evaluate(TITLE_OUTSIDE));
-        const size = async (width, height) => { await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await sleep(600); };
+        // THE REAL WINDOW, never emulated metrics: the space the native window buttons take is measured from the window itself,
+        // so under an emulated 1920 the bar still ended where the 1280 window's buttons are (run 1221-041403-d3f5a2).
+        const size = async (width, height) => {
+            await cdp.send('Emulation.clearDeviceMetricsOverride');
+            const page = mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json());
+            const browser = await Cdp.attach((await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json()).webSocketDebuggerUrl);
+            const w = await browser.send('Browser.getWindowForTarget', { targetId: page.id });
+            if (w.result?.windowId) await browser.send('Browser.setWindowBounds', { windowId: w.result.windowId, bounds: { windowState: 'normal', left: 0, top: 0, width, height } });
+            browser.close();
+            // Hyprland (the Linux test VM) tiles the window: float it, then size it. Elsewhere the bounds above are enough.
+            const hypr = (...args) => (PLATFORM === 'windows' ? { status: 1, stdout: '' } : spawnSync('hyprctl', args, { encoding: 'utf8', env: process.env }));
+            const active = hypr('activewindow', '-j');
+            if (active.status === 0) {
+                try { if (JSON.parse(active.stdout).floating === false) hypr('dispatch', 'togglefloating'); } catch { /* not json */ }
+                hypr('dispatch', 'resizeactive', 'exact', String(width), String(height));
+                hypr('dispatch', 'moveactive', 'exact', '0', '0');
+            }
+            await sleep(2000);
+            const at = await cdp.evaluate('window.innerWidth');
+            check(Math.abs(at - width) <= 20, `the window is ${width} px wide`, String(at));
+        };
         await go(cdp, 'genie://dashboard');
+        await size(1280, 800);
         const none = await title();
         check(none.chip === null && none.machine !== null, '19. CONTROL: nothing from outside yet, nothing in the title bar; the machine name is there', JSON.stringify(none));
         await action(cdp, { agentId: ATLAS.id, kind: 'agentmail' });
@@ -396,7 +417,7 @@ try {
         check(two.n === '2' && two.from === 'lux@blog@GammaBox' && two.to === WREN.name && two.more === '+1', '22. a second exchange: the newest, and +1; the first told twice is still one', JSON.stringify(two));
         await size(1920, 1000);
         const wide = await title();
-        check(wide.chip !== null && wide.off.length === 0, '23. at 1920 it is all on the bar', JSON.stringify(wide));
+        check(wide.chip !== null && wide.inner > 1700 && wide.off.length === 0, '23. at 1920 it is all on the bar', JSON.stringify(wide));
         await shot(cdp, 'outside-1111-1920');
         await shot(cdp, 'outside-1111-1920-title', '[data-title-bar]', 2);
         await size(1280, 800);
@@ -412,6 +433,7 @@ try {
         await action(cdp, { agentId: WREN.id, kind: 'outsidemail', id: 'msg_outside_3', from: `${LONG}@${LONG}@${LONG}`, station: LONG });
         await sleep(1000);
         const long = await title();
+        check(long.whole === true, '25b. and the recipient’s name is still read whole', JSON.stringify(long.chip));
         check(long.chip !== null && long.off.length === 0 && long.machine.right === tight.machine.right && long.machine.width === tight.machine.width, '25. at 900 with the longest names it truncates; nothing beside it leaves the bar', JSON.stringify({ tight, long }));
         await shot(cdp, 'outside-1111-900-title', '[data-title-bar]', 2);
         await size(1280, 800);
