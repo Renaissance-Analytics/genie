@@ -44,7 +44,8 @@ import { useShared } from './stable-view.js';
 import { TitleBar } from './components/TitleBar.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
 import { HostUpdatePrompt, type HostUpdateControl } from './components/HostUpdatePrompt.js';
-import type { HostUpdateStep } from '../core/host-update-offer.js';
+import { hostBehind, type HostUpdateStep } from '../core/host-update-offer.js';
+import { shownBuild } from '../core/host-version.js';
 import { UpdateWindow } from './components/UpdateWindow.js';
 import { Workspace, type WorkspaceOpsProps } from './components/Workspace.js';
 import { PanelHostContext } from './components/PluginPane.js';
@@ -290,6 +291,8 @@ export interface ShellProps {
     onTynnRecheck?: (() => void) | undefined;
     /** The native window buttons over the title bar (their space and colours); absent in a browser or on a phone. */
     windowChrome?: GenieBridge['windowChrome'];
+    /** This window's own build, when it reads this machine's host: compared with that host's (Tynn #1129). */
+    clientBuild?: string | null;
     onTakeOver?: ((agentId: string) => void) | undefined;
     /** The safe-mode banner's "Send a crash report" (Tynn #386 part 4). Absent = this window cannot send one. */
     crashReport?: import('./components/SafeModeBanner.js').CrashReportPort | undefined;
@@ -480,6 +483,7 @@ export function Shell({
     updates = NO_UPDATES,
     onTynnRecheck,
     windowChrome,
+    clientBuild = null,
     onTakeOver,
     crashReport,
     onOpenScratchTerminal,
@@ -616,6 +620,7 @@ export function Shell({
     const tynnTooOld: TynnTooOldView = {
         tooOld: features.integrations?.tynn.tooOld ?? null,
         recheck: onTynnRecheck ?? null,
+        hostOlder: clientBuild !== null && features.version && hostBehind({ hostBuild: features.version }, clientBuild) ? { host: shownBuild(features.version), client: clientBuild } : null,
         updates: {
             state: updateState,
             check: () => { void updates.check(); },

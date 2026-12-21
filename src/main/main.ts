@@ -81,9 +81,9 @@ import { connectAgentEngine, type AgentEngine, type AgentEngineLink } from './ag
 import { hostBuild, pidAlive } from './engine-launch.js';
 import { legacyHostFinder } from './legacy-host-start.js';
 import { HostDirectory, localHostState, readPairedHosts } from './host-directory-window.js';
-import { attachLauncher, callLauncher, launcherReachable, launcherWire } from './launcher-control.js';
+import { callLauncher, keepAttached, launcherReachable, launcherWire } from './launcher-control.js';
 import { materializeHostRuntime } from './host-runtime.js';
-import { launcherLink, launcherShowRoute } from '../core/launcher-link.js';
+import { CLIENT_BUILD_ARG, clientBuildOf, launcherLink, launcherShowRoute } from '../core/launcher-link.js';
 import { HostRestart, HostWait } from './host-wait-window.js';
 import { readStartupProgress } from './startup-updates-file.js';
 import { scheduleScratchSweep } from './scratch-area.js';
@@ -813,6 +813,8 @@ async function reapV1Runtime(includeShells: boolean): Promise<void> {
 /** Where a window's render errors are written (core/render-error.ts): the lifecycle log, once boot has opened it. */
 let rendererErrorLog: ((line: string) => void) | null = null;
 
+const ownClientBuild = clientBuildOf(process.execPath);
+
 function createWindow(show: boolean, search?: string): BrowserWindow {
     const win = new BrowserWindow({
         // The frame — hidden OS title bar, the native window buttons drawn over our 36 px bar on
@@ -826,7 +828,8 @@ function createWindow(show: boolean, search?: string): BrowserWindow {
         webPreferences: {
             preload: join(here, 'preload.cjs'),
             // Expose the page's existing bridge to native harnesses; no product behavior changes.
-            additionalArguments: process.env.GENIE_PAGE_PROBE === '1' ? ['--genie-page-probe'] : [],
+            // This window's own build, when the launcher started it: "the host is older than this window" (Tynn #1129).
+            additionalArguments: [...(process.env.GENIE_PAGE_PROBE === '1' ? ['--genie-page-probe'] : []), ...(ownClientBuild === null ? [] : [`${CLIENT_BUILD_ARG}${ownClientBuild}`])],
             // The renderer gets `window.genie` and nothing else: no Node, no `require`, no
             // `ipcRenderer`. A renderer with Node integration is a renderer where a prompt
             // injection reaches the filesystem — and this one displays agent-authored text.
@@ -1481,11 +1484,11 @@ async function boot(): Promise<void> {
      */
     {
         const replica = agentEngineLink.client.updates();
-        if (launcherLink(process.env) !== null) replica.tellAtStart();
         // A CLIENT-ONLY INSTALL (P6-1, Tynn #1036) keeps genie-host and its agents: this window exits and stops nothing of
         // them (core/quit.ts installQuit). Measured on Windows before: the window shut everything down, the host with it.
         replica.onInstalling((scope) => {
             const how = installQuit(scope, launcherLink(process.env) !== null);
+            if (how === 'stay') { lifecycleLog('update: the launcher has the new client; this window stays open on its own build'); return; }
             lifecycleLog(how === 'exit-window' ? 'update: only the window is updated; this window exits, genie-host keeps running' : 'update: the host is installing; this window quits');
             updateQuitReady = true;
             quit.markRecorded();
@@ -2059,8 +2062,8 @@ async function boot(): Promise<void> {
     settingsNow.onChange((key, _value, workspaceId) => { if (workspaceId === undefined && (key === 'launch_at_login' || key === 'start_minimized')) sayLogon('the setting changed'); });
     settingsNow.onView?.(() => { sayLogon('the settings genie-host said'); });
     // ATTACHED TO THE LAUNCHER (L5): the tray's "Close Genie" and "Shut down everything" close this client through it.
-    void attachLauncher(launcherWire(runtimeDir(genieRoot()), 'client'), { pid: process.pid, onCloseUi: () => { endClient('the launcher closed the UI'); }, log: (line) => { console.log(`[genie] launcher: ${line}`); } })
-        .then((attached) => { console.log(attached ? '[genie] attached to the launcher' : '[genie] no launcher to attach to'); });
+    // And stays attached: the launcher replaces itself while Genie is open (Tynn #1129).
+    keepAttached(launcherWire(runtimeDir(genieRoot()), 'client'), { pid: process.pid, onCloseUi: () => { endClient('the launcher closed the UI'); }, log: (line) => { console.log(`[genie] launcher: ${line}`); } });
     // GENIE'S APPLICATION MENU (Tynn #759, main/app-menu.ts): without one Electron's default is in force, and its Ctrl+W
     // closes — on this window, hides — Genie from any field. Settings… on Ctrl+, (⌘, on macOS).
     Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform, app.getVersion(), {
@@ -2213,9 +2216,10 @@ app.on('before-quit', (event) => {
     if (launch.kind !== 'boot') return;
     if (quitPreparation !== null) { event.preventDefault(); return; }
     // An install already owns the shutdown/restore record. Its onInstalling callback quits this
-    // window once the report is returned at `restarting`, never in the middle of the agent wait.
+    // window once the report is returned at `restarting`, never in the middle of the agent wait. Under the launcher the
+    // window is in use through that wait, and closing it (an answer already chosen) ends this client alone (Tynn #1129).
     const installing = updates?.state();
-    if (installing?.phase === 'installing' && installing.installing?.reason !== 'quit' && !updateQuitReady) { event.preventDefault(); return; }
+    if (installing?.phase === 'installing' && installing.installing?.reason !== 'quit' && !updateQuitReady && !(launcherLink(process.env) !== null && quit.quitting)) { event.preventDefault(); return; }
     // QUIT CONFIRMATION (§6.5): defaults to the safe thing. Asked once; a confirmed quit proceeds. The steps and their
     // once-only guarantees are core/quit.ts `quitSequence`; a cancelled quit changes nothing — the window keeps hiding.
     const step = quit.beforeQuit({

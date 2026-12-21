@@ -25,7 +25,6 @@ export class UpdatesReplica {
     readonly #listeners = new Set<(state: UpdateState) => void>();
     readonly #installing = new Set<(scope: UpdateScope | undefined) => void>();
     #told = false;
-    #atStart = false;
     readonly #failedListeners = new Set<(notice: UpdateFailedRecord) => void>();
     #failedPending: UpdateFailedRecord | null = null;
 
@@ -40,18 +39,11 @@ export class UpdatesReplica {
         for (const l of [...this.#listeners]) l(state);
         // WHOEVER ASKED (Tynn #898 step 2d-2b): a phone or another workstation can install through genie-host, so every
         // window quits when the install restarts (its last step before the helper takes over), not only the one that asked.
-        // Early only for an UPDATE's install: "Shut down everything" drains through the same phase (reason `quit`), and that
-        // quit is the person's to carry out, never an install to leave for (the full gate, 1127-174858-edb743).
-        const early = this.#atStart && state.installing?.reason !== 'quit';
-        if (state.phase === 'installing' && (early || state.installing?.step === 'restarting')) this.#tellInstalling();
-    }
-
-    /**
-     * UNDER THE LAUNCHER (Tynn #1058 L6): the window is told at the install's START, not its restart, and leaves: the
-     * launcher's own window shows the drain and the swap, and the launcher opens Genie again after.
-     */
-    tellAtStart(): void {
-        this.#atStart = true;
+        // Never earlier (Tynn #1129): under the launcher the window left at the install's START, and when the swap then never
+        // came (the launcher had replaced itself) nothing opened Genie again. `restarting` is said once the swap is taken.
+        if (state.phase === 'installing' && state.installing?.step === 'restarting') this.#tellInstalling();
+        // An install that ended without taking this window: the next one tells it again.
+        if (state.phase !== 'installing') this.#told = false;
     }
 
     #tellInstalling(): void {

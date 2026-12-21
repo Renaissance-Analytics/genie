@@ -11,9 +11,9 @@ import { installQuit } from '../src/core/quit.js';
  * (the owner: "drain and swap the host, then refresh the UI"). Without a launcher (the bridge release) nothing changes.
  */
 describe('what a window does when the host installs', () => {
-    it('under the launcher, any update closes this window only', () => {
+    it('under the launcher, a host update closes this window only; a client one leaves it open (Tynn #1129)', () => {
         expect(installQuit({ kind: 'full', why: 'a host update (it comes with its client)' }, true)).toBe('exit-window');
-        expect(installQuit({ kind: 'client-only' }, true)).toBe('exit-window');
+        expect(installQuit({ kind: 'client-only' }, true)).toBe('stay');
         expect(installQuit(undefined, true)).toBe('exit-window');
     });
 

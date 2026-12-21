@@ -175,8 +175,8 @@ probe "mark-is-not-genie-1s-entry" src/main/tray-residence.ts \
 
 # THE LAUNCHER OWNS THE TRAY (Tynn #1058 L5): the client attaches to it, and its last window ends it.
 probe "client-attaches-to-the-launcher" src/main/main.ts \
-    "    void attachLauncher(launcherWire(" "    void Promise.resolve(null) && attachLauncher(launcherWire(" \
-    test/quit-keeps-host-wiring.test.ts "attaches to the launcher and ends when the launcher closes the UI"
+    "    keepAttached(launcherWire(" "    void (() => {})(launcherWire(" \
+    test/quit-keeps-host-wiring.test.ts "stays attached to the launcher and ends when the launcher closes the UI"
 
 probe "last-window-ends-the-client" src/main/main.ts \
     "app.on('window-all-closed', () => { endClientOnLastWindow('every window closed'); });" "app.on('window-all-closed', () => { /* the tray */ });" \

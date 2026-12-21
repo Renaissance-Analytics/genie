@@ -143,6 +143,19 @@ describe("the row's own pids: WHICH process each was when the run first saw it",
         expect(own.created(1168)).toBe(2_168);
     });
 
+    it('GATE 1221-060235-7ba372: the old host has gone when its pid names ANOTHER process (6600 was the new host’s pty helper)', () => {
+        let now: number | null | undefined = 1_000;
+        const own = new OwnPids(() => now);
+        own.add(6600);
+        expect(own.gone(6600, () => false), 'no process has the pid').toBe(true);
+        expect(own.gone(6600, () => true), 'CONTROL: the same process is still there').toBe(false);
+        now = 9_000;
+        expect(own.gone(6600, () => true), 'the pid was handed out again').toBe(true);
+        now = undefined;
+        expect(own.gone(6600, () => true), 'which process it is could not be read: not said to have gone').toBe(false);
+        expect(readFileSync('scripts/launcher-updates-row.mjs', 'utf8')).toMatch(/check\(hostPids\.gone\(hostPid\), `14a\. the old host pid \$\{hostPid\} is gone`/);
+    });
+
     it("WIRED: version-skew's cleanup passes every pid it learned WITH its identity, and check 14.5 judges one read", () => {
         const row = readFileSync('scripts/launcher-updates-row.mjs', 'utf8').replace(/\r\n/g, '\n');
         for (const set of ['launcherPids', 'hostPids', 'installedClientPids', 'restoredPids', 'agentPids', 'clientPids']) expect(row).toMatch(new RegExp(`const ${set} = new OwnPids\\(\\);`));

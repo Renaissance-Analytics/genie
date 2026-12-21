@@ -43,7 +43,8 @@ async function windowQuitsForInstall(scope: UpdateScope | undefined) {
     const replica = new UpdatesReplica(async () => null, 4000);
     const seq = quitSequence();
     const told: Array<UpdateScope | undefined> = [];
-    replica.onInstalling((s) => { told.push(s); seq.markRecorded(); seq.choose(installQuit(s, false)); });
+    // 'stay' is a launched window's alone (Tynn #1129): with no launcher every install ends this window.
+    replica.onInstalling((s) => { told.push(s); seq.markRecorded(); const how = installQuit(s, false); if (how === 'stay') throw new Error('a window with no launcher stayed for its install'); seq.choose(how); });
     replica.rebase(installing(scope));
     const { calls, p } = ports();
     const steps: QuitStep[] = [];

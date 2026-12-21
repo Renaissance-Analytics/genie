@@ -9,6 +9,8 @@ export interface TynnTooOldView {
     readonly updates: TynnUpdateControls | null;
     /** Ask Tynn again (`tynn.recheck`): the state ends the first time Tynn answers /me. null where it cannot be asked. */
     readonly recheck?: (() => void) | null;
+    /** This window is newer than the host it reads (Tynn #1129): it is the HOST Tynn refuses. null = one build, or not known. */
+    readonly hostOlder?: { readonly host: string; readonly client: string } | null;
 }
 
 export const TynnTooOldContext = createContext<TynnTooOldView>({ tooOld: null, updates: null, recheck: null });
@@ -43,8 +45,9 @@ export function useTynnTooOldFocusRecheck(tooOld: boolean, recheck: (() => void)
  * Remote access and Settings.
  */
 export function TynnTooOldNotice({ tooOld, updates, compact = false }: { tooOld: TynnTooOld; updates: TynnUpdateControls | null; compact?: boolean }) {
-    const { recheck } = useContext(TynnTooOldContext);
-    const button = updateGenieButton(updates?.state ?? null);
+    const { recheck, hostOlder } = useContext(TynnTooOldContext);
+    // The host's update is the launcher's to apply: one button to its Updates window, whatever the updater last said.
+    const button = hostOlder ? { ...updateGenieButton(null), label: 'Open Updates', action: 'launcher' as const, icon: 'download' } : updateGenieButton(updates?.state ?? null);
     const act = (): void => {
         if (!updates || !button.action) return;
         if (button.action === 'check') updates.check();
@@ -64,9 +67,11 @@ export function TynnTooOldNotice({ tooOld, updates, compact = false }: { tooOld:
                 <span data-tynn-too-old-icon="" className={`flex items-center justify-center rounded-full bg-[var(--accent)]/15 text-[var(--accent)] ${compact ? 'h-7 w-7' : 'h-12 w-12'}`}>
                     <Icon name="download" size={compact ? 'sm' : 'md'} />
                 </span>
-                <h3 className={`font-semibold text-[var(--fg-1)] ${compact ? 'text-sm' : 'text-[15px]'}`}>Update Genie to use Tynn</h3>
+                <h3 className={`font-semibold text-[var(--fg-1)] ${compact ? 'text-sm' : 'text-[15px]'}`}>{hostOlder ? 'Update the Genie host to use Tynn' : 'Update Genie to use Tynn'}</h3>
             </div>
-            <p data-tynn-too-old-reason="" className="text-[12px] leading-relaxed text-[var(--fg-3)]">This Genie is too old for Tynn, so Tynn no longer answers it. Your sign-in is kept: update Genie and Tynn works again.</p>
+            <p data-tynn-too-old-reason="" className="text-[12px] leading-relaxed text-[var(--fg-3)]">{hostOlder
+                ? `This window is Genie ${hostOlder.client}, but the host that runs your agents is still ${hostOlder.host}, and Tynn no longer answers a host that old. Your sign-in is kept. Update the host: your agents pause at a safe moment and come back after.`
+                : 'This Genie is too old for Tynn, so Tynn no longer answers it. Your sign-in is kept: update Genie and Tynn works again.'}</p>
             {tooOld.minGenie ? <p data-tynn-too-old-min="" className="text-[12px] text-[var(--fg-2)]">Tynn needs Genie {tooOld.minGenie} or newer.</p> : null}
             {updates ? (
                 <div className={`flex flex-col gap-2 ${compact ? 'items-start' : 'w-full items-center'}`}>

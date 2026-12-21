@@ -46,6 +46,14 @@ export function tynnTooOldFromText(status: number, text: string): TynnTooOld | n
     return tynnTooOld(status, body);
 }
 
+/**
+ * TYNN'S REFUSAL, AS A HOST FROM BEFORE BETA.68 PASSES IT ON (Tynn #1129): that host has no too-old state, so its pages
+ * answer with Tynn's own sentence, or the bare status. Read only where the window already knows its host is the older one.
+ */
+export function tooOldSaidByOldHost(reason: string): TynnTooOld | null {
+    return /^Tynn answered 426\b|^This Genie is older than Tynn\b/.test(reason.trim()) ? { minGenie: null, reason: tooOldReason(null) } : null;
+}
+
 /** The account refuses a Tynn call while Genie is too old: no call is made. Typed, so callers never read it by its words. */
 export class TynnTooOldError extends Error {
     constructor(readonly tooOld: TynnTooOld) {

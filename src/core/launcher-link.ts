@@ -31,6 +31,19 @@ export function launcherLink(env: Readonly<Record<string, string | undefined>>):
 }
 
 /**
+ * THIS WINDOW'S OWN BUILD: the folder the launcher started it from, `<code>/client/<build>/genie-client` (app.getVersion is
+ * the single app's version, not the track's). `null` for a window started any other way: nothing is guessed.
+ */
+export function clientBuildOf(execPath: string): string | null {
+    const [program, build, track] = execPath.split(/[\\/]/).reverse();
+    if (track !== 'client' || !build || !/^genie-client(\.exe)?$/i.test(program ?? '')) return null;
+    return !build.includes('+') && parseTrackBuild(build) !== null ? build : null;
+}
+
+/** How main hands that build to its window's preload (an argument of the page's process). */
+export const CLIENT_BUILD_ARG = '--genie-client-build=';
+
+/**
  * WHERE THE LAUNCHER'S TRAY OPENS GENIE (Tynn #1058 L5): "Needs you: N" opens the Dashboard (the Deck merged into it, Tynn
  * #730), where a held login's Resume, a signed-out login's Log in and a paused account's Try again live; Settings… and Task
  * Manager… open those. The launcher hands the client `--show <route>`; only these routes are taken, anything else is ignored.

@@ -75,8 +75,8 @@ describe('main.ts', () => {
         expect(block(src, "app.on('second-instance'")).toMatch(/reveal: \(\) => \{ revealMainWindow\('second launch'\); \}/);
     });
 
-    it('the client attaches to the launcher and ends when the launcher closes the UI', () => {
-        expect(main()).toMatch(/void attachLauncher\(launcherWire\(runtimeDir\(genieRoot\(\)\), 'client'\), \{ pid: process\.pid, onCloseUi: \(\) => \{ endClient\('the launcher closed the UI'\); \}/);
+    it('the client stays attached to the launcher and ends when the launcher closes the UI', () => {
+        expect(main()).toMatch(/keepAttached\(launcherWire\(runtimeDir\(genieRoot\(\)\), 'client'\), \{ pid: process\.pid, onCloseUi: \(\) => \{ endClient\('the launcher closed the UI'\); \}/);
     });
 
     it('a site panel’s Restart still asks first (panelRestart, confirmTray), and restarts through the launcher', () => {

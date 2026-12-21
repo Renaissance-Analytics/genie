@@ -32,8 +32,8 @@ export function UpdateWindow({ update, onAction, onClose }: UpdateWindowProps) {
                         <p role="status" className="text-[13px] text-[var(--fg-3)]">Checking for updates…</p>
                     ) : null}
                     {groups.map((g) => (
-                        <section key={g.version} data-update-notes-version={g.version} className="flex flex-col gap-2">
-                            <h3 className="text-sm font-semibold text-[var(--fg-1)]">Genie {g.version}</h3>
+                        <section key={`${g.track ?? 'genie'} ${g.version}`} data-update-notes-version={g.version} {...(g.track ? { 'data-update-notes-track': g.track } : {})} className="flex flex-col gap-2">
+                            <h3 className="text-sm font-semibold text-[var(--fg-1)]">Genie {g.track ? `${g.track} ` : ''}{g.version}</h3>
                             <ContentRenderer clipboardWriter={genieClipboardWriter} value={g.notes} format="markdown" lineSpacing={1.4} className="text-[13px] text-[var(--fg-2)]" />
                         </section>
                     ))}
@@ -62,7 +62,7 @@ export function UpdateWindow({ update, onAction, onClose }: UpdateWindowProps) {
                             onClick={() => onAction(update.action!)}
                             className="rounded-md bg-[var(--primary)] px-3 py-1 text-[13px] font-medium text-white hover:opacity-90"
                         >
-                            {update.action === 'update-check' ? 'Retry' : update.action === 'update-install' ? `Restart to install Genie ${update.version}` : `Download Genie ${update.version}`}
+                            {update.action === 'update-check' ? 'Retry' : update.action === 'launcher-updates' ? 'Open Updates' : update.action === 'update-install' ? `Restart to install Genie ${update.version}` : `Download Genie ${update.version}`}
                         </Button>
                     ) : (
                         <span className="text-[13px] text-[var(--fg-3)]">{update.label}</span>

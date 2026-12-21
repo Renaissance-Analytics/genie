@@ -61,7 +61,7 @@ describe('one call on the launcher\'s wire', () => {
     it('a refusal or a failed result is the launcher\'s own words', async () => {
         const refusing = fakeLauncher(() => ({ kind: 'refused', reason: 'this launcher answers only its own user\'s programs (wrong token)' }));
         await expect(callLauncher({ runtimeDir: runtime, track: 'host', readFile: files(), alive: () => true, connectTo: async () => refusing.transport }, 'launcher.startBrowser'))
-            .resolves.toEqual({ ok: false, reason: 'this launcher answers only its own user\'s programs (wrong token)' });
+            .resolves.toEqual({ ok: false, reason: 'this launcher answers only its own user\'s programs (wrong token)', code: 'refused' });
         const failing = fakeLauncher((f) => (f.kind === 'hello' ? welcome : { kind: 'result', id: f.id, ok: false, reason: 'No browser is installed on this computer.' }));
         await expect(callLauncher({ runtimeDir: runtime, track: 'host', readFile: files(), alive: () => true, connectTo: async () => failing.transport }, 'launcher.startBrowser'))
             .resolves.toEqual({ ok: false, reason: 'No browser is installed on this computer.' });
