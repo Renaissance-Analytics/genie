@@ -73,6 +73,7 @@ describe('at the move, on real folders', () => {
 
     it('a git folder by another name: a separate one, its worktree’s, a bare repo', async () => {
         await mkdir(join(ws, 'app'));
+        await mkdir(join(ws, 'store'));
         git(join(ws, 'app'), 'init', '-q', '--separate-git-dir', join(ws, 'store', 'app-data'));
         git(join(ws, 'app'), 'commit', '-q', '--allow-empty', '-m', 'one');
         git(join(ws, 'app'), 'worktree', 'add', '-q', join(ws, 'app-two'));
@@ -86,7 +87,9 @@ describe('at the move, on real folders', () => {
         await link(join(ws, '.git'), join(ws, 'plain'));
         await link(join(ws, '.git', 'hooks'), join(ws, 'in', 'nested'));
         await link(join(dir, 'elsewhere'), join(ws, 'out'));
-        for (const to of ['plain', 'plain/hooks', 'in/nested', 'in/nested/new']) await refused(to);
+        await mkdir(join(ws, 'later', '.git'), { recursive: true }); // no repo in it yet: Git's by its name alone
+        await link(join(ws, 'later', '.git'), join(ws, 'soon'));
+        for (const to of ['plain', 'plain/hooks', 'in/nested', 'in/nested/new', 'soon']) await refused(to);
         for (const to of ['out', 'out/new']) await refused(to, /outside/);
         expect(readdirSync(join(dir, 'elsewhere'))).toEqual([]);
     });
