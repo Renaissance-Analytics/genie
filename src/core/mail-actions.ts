@@ -1,6 +1,6 @@
 import type { Participant } from './inbox.js';
 import { mailAction } from './agent-actions.js';
-import { outsideSender } from './outside-comms.js';
+import { outsideSender, stationLabel } from './outside-comms.js';
 
 /**
  * MAIL BETWEEN AGENTS, AS THE WINDOWS HEAR IT (genie#1209, Tynn #766 C2a; moved to genie-host in Tynn #998, 2g-4b1): what
@@ -20,7 +20,7 @@ export type MailActionSignal =
 export function mailSignalsOfSend(to: string, message: { readonly id: string; readonly from: Participant; readonly to: Participant; readonly origin?: { readonly station: string; readonly stationName: string } | undefined }): MailActionSignal[] {
     const sent: MailActionSignal = { agentId: message.from, kind: 'mail-sent', to, id: message.id };
     const from = outsideSender(message);
-    if (from !== null && message.origin) return [sent, { agentId: message.to, kind: 'outsidemail', id: message.id, from, station: message.origin.stationName }];
+    if (from !== null && message.origin) return [sent, { agentId: message.to, kind: 'outsidemail', id: message.id, from, station: stationLabel(message.origin) }];
     const own = mailAction(message);
     return [sent, ...(own ? [own] : [])];
 }

@@ -15,7 +15,9 @@
  *   path, main's `genie:action` path; GENIE_PAGE_PROBE's door) → each workspace row's slot is the icon of its newest
  *   unseen event, no folder; each agent row has its own; the Dashboard row has the machine's → no strip over the Agents
  *   table, the Dashboard's Activity tab lists every one as a row (Tynn #1134) → a workspace dashboard lists its own and the
- *   machine's, seen ones dimmed and a new one not → "Clear all" sees every row and clears the slots. Pictures at 1280x800: ci-out/sound-cues-1057-*-<platform>.png.
+ *   machine's, seen ones dimmed and a new one not → "Clear all" sees every row and clears the slots → mail from another
+ *   workstation (Tynn #1111): the title bar's right side at 1280, 1920 and 900, its Activity rows, its sound row, its flow
+ *   trigger, and gone a minute after the last message. Pictures at 1280x800: ci-out/sound-cues-1057-*-<platform>.png.
  */
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
@@ -125,8 +127,11 @@ class Cdp {
             if (!page) await sleep(500);
         }
         if (!page) throw new Error(`no window on the debugger port: ${last}`);
+        return Cdp.attach(page.webSocketDebuggerUrl);
+    }
+    static async attach(url) {
         const c = new Cdp();
-        c.#ws = new WebSocket(page.webSocketDebuggerUrl);
+        c.#ws = new WebSocket(url);
         c.#ws.addEventListener('message', (ev) => { const f = JSON.parse(ev.data); const r = c.#pending.get(f.id); if (typeof r === 'function') { c.#pending.delete(f.id); r(f); } });
         await new Promise((res, rej) => {
             const timer = setTimeout(() => rej(new Error('the page\'s debugger socket did not open within 15 s')), 15_000);
@@ -352,22 +357,120 @@ try {
         await shot(cdp, 'all-seen');
 
         // OUTSIDE COMMUNICATIONS (Tynn #1111): mail from an agent on another workstation, raised through main's `genie:action`
-        // path (the probe's door) as genie-host says it — on its recipient, naming the sender and the station.
-        const titleOutside = `JSON.stringify((() => { const bar = document.querySelector('[data-title-bar]'); const chip = bar?.querySelector('[data-title-outside]'); if (!chip) return null; const all = [...bar.querySelectorAll('*')]; return { n: chip.getAttribute('data-title-outside'), from: chip.querySelector('[data-title-outside-from]')?.textContent ?? '', to: chip.querySelector('[data-title-outside-to]')?.textContent ?? '', more: chip.querySelector('[data-title-outside-more]')?.textContent ?? '', afterSpacer: all.indexOf(chip) > all.indexOf(bar.querySelector('[data-title-spacer]')), beforeMachine: !bar.querySelector('[data-workstation-health]') || all.indexOf(chip) < all.indexOf(bar.querySelector('[data-workstation-health]')) }; })())`;
-        check(JSON.parse(await cdp.evaluate(titleOutside)) === null, '19. CONTROL: nothing from outside yet, nothing in the title bar');
+        // path (the probe's door, which also hands it to genie-host's recorder) as genie-host says it: on its recipient, naming
+        // the sender. At 1280 and 1920, and at 900 with names as long as the core allows: nothing beside it leaves the bar.
+        const TITLE_OUTSIDE = `JSON.stringify((() => {
+            const bar = document.querySelector('[data-title-bar]'); const box = bar.getBoundingClientRect();
+            const inner = box.right - parseFloat(getComputedStyle(bar).paddingRight);
+            const at = (sel) => { const el = bar.querySelector(sel); if (!el) return null; const b = el.getBoundingClientRect(); return { left: Math.round(b.left), right: Math.round(b.right), width: Math.round(b.width) }; };
+            const chip = bar.querySelector('[data-title-outside]'); const all = [...bar.querySelectorAll('*')];
+            const off = [...bar.children].filter((c) => getComputedStyle(c).position !== 'absolute' && c.getBoundingClientRect().width > 0 && c.getBoundingClientRect().right > inner + 1).map((c) => c.outerHTML.slice(0, 80));
+            const base = { inner: Math.round(inner), off, machine: at('[data-workstation-health]'), logo: at('[data-nav="genie://dashboard"]'), inbox: at('[data-system-icon="AgentInbox"]') };
+            if (!chip) return { ...base, chip: null };
+            const text = (sel) => chip.querySelector(sel)?.textContent ?? '';
+            return { ...base, chip: at('[data-title-outside]'), n: chip.getAttribute('data-title-outside'), from: text('[data-title-outside-from]'), to: text('[data-title-outside-to]'), more: text('[data-title-outside-more]'), afterSpacer: all.indexOf(chip) > all.indexOf(bar.querySelector('[data-title-spacer]')), beforeMachine: all.indexOf(chip) < all.indexOf(bar.querySelector('[data-workstation-health]')) };
+        })())`;
+        const title = async () => JSON.parse(await cdp.evaluate(TITLE_OUTSIDE));
+        const size = async (width, height) => { await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await sleep(600); };
+        await go(cdp, 'genie://dashboard');
+        const none = await title();
+        check(none.chip === null && none.machine !== null, '19. CONTROL: nothing from outside yet, nothing in the title bar; the machine name is there', JSON.stringify(none));
+        await action(cdp, { agentId: ATLAS.id, kind: 'agentmail' });
+        await sleep(500);
+        check((await title()).chip === null, '19b. CONTROL: ordinary mail between agents here shows nothing there');
+        const began = Date.now();
         await action(cdp, { agentId: ATLAS.id, kind: 'outsidemail', id: 'msg_outside_1', from: 'kai@shop@BetaBox', station: 'BetaBox' });
         await sleep(1200);
-        const one = JSON.parse(await cdp.evaluate(titleOutside));
-        check(one !== null && one.from === 'kai@shop@BetaBox' && one.to === ATLAS.name && one.more === '' && one.afterSpacer && one.beforeMachine, '20. the title bar’s right side, before the machine name, says who wrote from where, to whom', JSON.stringify(one));
+        const one = await title();
+        check(one.chip !== null && one.from === 'kai@shop@BetaBox' && one.to === ATLAS.name && one.more === '' && one.afterSpacer && one.beforeMachine, '20. the title bar’s right side, before the machine name, says who wrote from where, to whom', JSON.stringify(one));
+        check(one.off.length === 0 && one.machine.right === none.machine.right && one.machine.width === none.machine.width && one.inbox.left === none.inbox.left, '20b. at 1280 nothing beside it moved: the machine name and the icons are where they were', JSON.stringify({ before: none, after: one }));
         const outsideCue = JSON.parse(await cdp.evaluate(ROWS)).slots.tynn;
         check(outsideCue === 'outsidemail', '21. its own event: the recipient’s workspace row shows the outside-mail cue', String(outsideCue));
-        await shot(cdp, 'outside-1111');
-        await shot(cdp, 'outside-1111-title', '[data-title-bar]', 2);
+        await shot(cdp, 'outside-1111-1280');
+        await shot(cdp, 'outside-1111-1280-title', '[data-title-bar]', 2);
+        // THE SAME MESSAGE TOLD AGAIN is the same event.
+        await action(cdp, { agentId: ATLAS.id, kind: 'outsidemail', id: 'msg_outside_1', from: 'kai@shop@BetaBox', station: 'BetaBox' });
         await action(cdp, { agentId: WREN.id, kind: 'outsidemail', id: 'msg_outside_2', from: 'lux@blog@GammaBox', station: 'GammaBox' });
         await sleep(1200);
-        const two = JSON.parse(await cdp.evaluate(titleOutside));
-        check(two !== null && two.from === 'lux@blog@GammaBox' && two.to === WREN.name && two.more === '+1', '22. a second exchange: the newest, and +1', JSON.stringify(two));
-        await shot(cdp, 'outside-1111-two-title', '[data-title-bar]', 2);
+        const two = await title();
+        check(two.n === '2' && two.from === 'lux@blog@GammaBox' && two.to === WREN.name && two.more === '+1', '22. a second exchange: the newest, and +1; the first told twice is still one', JSON.stringify(two));
+        await size(1920, 1000);
+        const wide = await title();
+        check(wide.chip !== null && wide.off.length === 0, '23. at 1920 it is all on the bar', JSON.stringify(wide));
+        await shot(cdp, 'outside-1111-1920');
+        await shot(cdp, 'outside-1111-1920-title', '[data-title-bar]', 2);
+        await size(1280, 800);
+        check(await click(cdp, '[data-dashboard-tab="activity"]'), '24a. the Activity tab takes a click');
+        await sleep(1000);
+        const outsideRows = JSON.parse(await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('[data-activity-row][data-cue-kind="outsidemail"]')].map((e) => e.textContent.replace(/\\s+/g, ' ').trim()))`));
+        check(outsideRows.length === 2 && outsideRows.some((t) => t.includes('atlas') && t.includes('Mail from another workstation') && t.includes('From kai@shop@BetaBox')) && outsideRows.some((t) => t.includes('wren') && t.includes('From lux@blog@GammaBox')) && !outsideRows.some((t) => /agent_|msg_|peer:/.test(t)), '24. the Activity tab: one row per message, its recipient, its sender in words, no id', JSON.stringify(outsideRows));
+        await shot(cdp, 'outside-1111-activity');
+        // THE LONGEST NAMES the core lets through (40 each), in a window narrower than 1280.
+        await size(900, 800);
+        const tight = await title();
+        const LONG = 'x'.repeat(40);
+        await action(cdp, { agentId: WREN.id, kind: 'outsidemail', id: 'msg_outside_3', from: `${LONG}@${LONG}@${LONG}`, station: LONG });
+        await sleep(1000);
+        const long = await title();
+        check(long.chip !== null && long.off.length === 0 && long.machine.right === tight.machine.right && long.machine.width === tight.machine.width, '25. at 900 with the longest names it truncates; nothing beside it leaves the bar', JSON.stringify({ tight, long }));
+        await shot(cdp, 'outside-1111-900-title', '[data-title-bar]', 2);
+        await size(1280, 800);
+
+        // ITS SOUND ROW, in Settings, Notifications & sounds.
+        await go(cdp, 'genie://settings');
+        await click(cdp, '[data-settings-nav="notifications"]');
+        const soundRow = await waitFor(cdp, `Boolean(document.querySelector('[data-setting="sound_outsidemail"]'))`, 10_000);
+        const soundWords = soundRow ? await cdp.evaluate(`(() => { const el = document.querySelector('[data-setting="sound_outsidemail"]'); el.scrollIntoView({ block: 'center' }); return el.textContent.replace(/\\s+/g, ' ').trim(); })()`) : null;
+        check(soundRow && soundWords.includes('An agent on another workstation writes here'), '26. it has its own sound row', String(soundWords));
+        await sleep(400);
+        await shot(cdp, 'outside-1111-sound-setting');
+
+        // ITS FLOW TRIGGER, in the editor's own window; and the save that would put the message in a shell is refused.
+        const saves = JSON.parse(await cdp.evaluate(`(async () => {
+            const g = window.genieTest ?? window.genie;
+            const doc = (step) => ({ $schema: 'https://particle.academy/schemas/workflow/v1.json', version: 1, graph: {
+                nodes: [{ id: 'mail', kind: 'genie/outside_mail', position: { x: 60, y: 60 }, config: { workspace: 'tynn', from: 'betabox' } }, { id: 'next', position: { x: 380, y: 60 }, ...step }],
+                edges: [{ id: 'mail-next', source: 'mail', target: 'next' }] } });
+            const save = async (name, step) => (await g.features.act({ kind: 'flows.saveGraph', workspaceId: 'tynn', name, document: doc(step) }))?.flows?.saved ?? null;
+            const shell = await save('shell', { kind: 'genie/terminal_run', config: { workspace: 'tynn', command: 'echo {{in.text}}' } });
+            const triage = await save('Triage outside mail', { kind: '@particle-academy/log', config: { level: 'info', message: '{{in.from}}: {{in.text}}' } });
+            if (triage?.ok) await g.features.act({ kind: 'flows.openEditor', flowId: triage.flowId });
+            return JSON.stringify({ shell, triage });
+        })()`));
+        check(saves.shell?.ok === false && /another workstation/.test(JSON.stringify(saves.shell)), '27. a command that names the message is refused at save, in words', JSON.stringify(saves.shell));
+        check(saves.triage?.ok === true, '28. a flow outside mail starts is saved', JSON.stringify(saves.triage));
+        let target = null;
+        for (const until = Date.now() + 20_000; !target && Date.now() < until;) {
+            const targets = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json().catch(() => []);
+            target = targets.find((t) => t.type === 'page' && /#genie:\/\/(?:[^/?#]+\/)?flow\//.test(String(t.url))) ?? null;
+            if (!target) await sleep(250);
+        }
+        const editor = target ? await Cdp.attach(target.webSocketDebuggerUrl) : null;
+        if (editor) {
+            await editor.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+            const drawn = await waitFor(editor, `Boolean(document.querySelector('[data-flow-editor]')) && document.body.innerText.includes('An agent on another workstation writes')`, 20_000);
+            await sleep(1500);
+            check(drawn, '29. the flow editor draws the trigger by its name');
+            await editor.evaluate(`(() => { const n = document.querySelector('.react-flow__node[data-id="mail"]'); const b = n?.getBoundingClientRect(); return b ? JSON.stringify([b.left + b.width / 2, b.top + 12]) : 'null'; })()`).then(async (at) => {
+                const p = JSON.parse(at);
+                if (p) for (const type of ['mousePressed', 'mouseReleased']) await editor.send('Input.dispatchMouseEvent', { type, x: p[0], y: p[1], button: 'left', clickCount: 1 });
+            });
+            await sleep(1000);
+            await shot(editor, 'outside-1111-flow-editor');
+            editor.close();
+            await fetch(`http://127.0.0.1:${PORT}/json/close/${target.id}`).catch(() => {});
+        } else check(false, '29. the flow editor draws the trigger by its name', 'no editor window opened');
+        await go(cdp, 'genie://flows');
+        await waitFor(cdp, `document.body.innerText.includes('Triage outside mail')`, 10_000);
+        check(await cdp.evaluate(`/when an agent on another workstation writes to an agent in tynn/i.test(document.body.innerText)`), '30. the Flows page says what starts it');
+        await shot(cdp, 'outside-1111-flows');
+
+        // THE EXCHANGE ENDS a minute after its last message: the title bar is as it was.
+        await go(cdp, 'genie://dashboard');
+        check(await waitFor(cdp, `!document.querySelector('[data-title-outside]')`, 90_000), '31. the exchange over, it leaves the title bar', `${Math.round((Date.now() - began) / 1000)} s after the first message`);
+        const over = await title();
+        check(over.machine.right === none.machine.right && over.inbox.left === none.inbox.left, '32. and the bar is as it was before it', JSON.stringify(over));
+        await shot(cdp, 'outside-1111-over-title', '[data-title-bar]', 2);
     }
 } catch (error) {
     check(false, 'the run did not finish', error instanceof Error ? error.message : String(error));

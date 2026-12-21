@@ -53,7 +53,7 @@ describe('its text never reaches a shell', () => {
     });
 
     it('so is one two steps on, and a Genie tool step that starts programs', () => {
-        expect(refusal(doc([node('l', 'log', { message: 'got {{in.text}}' }), node('s', 'genie/terminal_run', { workspace: 'ws_docs', command: 'echo {{in.input}}' })]))).toMatch(/node s: /);
+        expect(refusal(doc([node('p', 'genie/agent_prompt', { agent: 'rhea@docs', prompt: '{{in.text}}', waitForReply: true }), node('s', 'genie/terminal_run', { workspace: 'ws_docs', command: 'echo {{in.reply}}' })]))).toMatch(/node s: /);
         for (const tool of ['processes', 'manageTerminals']) {
             expect(refusal(doc([node('p', `@genie/${tool}`, { action: tool === 'processes' ? 'add' : 'create', name: 'x', command: 'echo {{in.text}}' })])), tool).toMatch(/node p: .*another workstation/);
         }

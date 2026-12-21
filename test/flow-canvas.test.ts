@@ -81,7 +81,7 @@ describe('what a save refuses, on the node', () => {
     });
 
     it('no trigger, no step, a schedule Genie cannot read, a workspace or agent that is not there — each said, on its node where it has one', () => {
-        expect(saveProblems(doc([node('s', 'genie/terminal_run', { workspace: 'ws-example', command: 'x' })]), ctx).map((p) => p.message)).toContain('a flow needs something to start it: add a Manual, Schedule or "A file is added" trigger');
+        expect(saveProblems(doc([node('s', 'genie/terminal_run', { workspace: 'ws-example', command: 'x' })]), ctx).map((p) => p.message)).toContain('a flow needs something to start it: add a Manual, Schedule, "A file is added" or "An agent on another workstation writes" trigger');
         expect(saveProblems(doc([node('t', 'manual_trigger')]), ctx).map((p) => p.message)).toContain('a flow needs at least one step after its trigger');
         expect(saveProblems(doc([node('t', 'schedule_trigger', { cron: 'every day' }), node('s', 'log', { message: 'x' })], [edge('t', 's')]), ctx)).toEqual([{ nodeId: 't', message: expect.stringMatching(/"every day" is not a schedule Genie can evaluate/) }]);
         expect(saveProblems(doc([node('t', 'manual_trigger'), node('s', 'genie/terminal_run', { workspace: 'nowhere', command: 'x' })], [edge('t', 's')]), ctx)).toEqual([{ nodeId: 's', message: 'there is no workspace "nowhere" in Genie' }]);

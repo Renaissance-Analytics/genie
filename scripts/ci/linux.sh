@@ -561,7 +561,7 @@ row_accounts-popover() { need_build && need_display && on_display timeout 480 no
 row_claude-accounts() { need_build && need_display && on_display timeout 240 node scripts/claude-accounts-cdp.mjs; }
 row_sound-picker() { need_build && need_display && on_display timeout 240 node scripts/sound-picker-cdp.mjs; }
 # EVERY SOUND HAS A SIGHT (Tynn #1057): the sidebar's rows, the Dashboard's activity and a workspace dashboard's, photographed.
-row_sound-cues() { need_build && need_display && on_display timeout 240 node scripts/sound-cues-cdp.mjs; }
+row_sound-cues() { need_build && need_display && on_display timeout 420 node scripts/sound-cues-cdp.mjs; }
 # The whole question window maximized and restored, screenshots of both (Tynn #1019).
 row_question-maximize() { need_build && need_display && on_display timeout 240 node scripts/question-maximize-cdp.mjs; }
 # A question's visuals are DRAWN: screenshot PNGs over the door's frame, an HTML mockup, option visuals (Tynn #1071);
@@ -868,7 +868,8 @@ ceiling() {
         host-update-offer) echo 540 ;;
         chat-long-lines) echo 480 ;;
         claude-accounts) echo 300 ;;
-        sound-picker|sound-cues|question-maximize) echo 300 ;;
+        sound-picker|question-maximize) echo 300 ;;
+        sound-cues) echo 480 ;;
         question-visuals|question-window-fills|question-note-images) echo 480 ;;
         esc-unsend) echo 300 ;;
         usage-on-switch) echo 540 ;;

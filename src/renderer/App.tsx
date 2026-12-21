@@ -26,7 +26,7 @@ const noLocalSubscription = () => () => {};
 import { ROW_EMOJI, ROW_EMOJI_MS, type RowSignalKind } from '../core/agent-signals.js';
 import type { Headroom } from '../core/headroom.js';
 import { mailSignals, type MailSignal } from '../core/mail-signals.js';
-import { addExchange, liveExchanges, nextExchangeEnd, type OutsideExchange } from '../core/outside-comms.js';
+import { addExchange, firstTold, liveExchanges, nextExchangeEnd, type OutsideExchange } from '../core/outside-comms.js';
 import { arrive, NO_PULSES, pulse, pulsingIds, type Pulses } from '../core/view-requests.js';
 import { CHAT_LIVE_LINES } from '../core/chat-window.js';
 import { DEFAULT_ROUTE, canonicalAgentRoute, carryChat, formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
@@ -1333,6 +1333,7 @@ function DesktopApp({ bridge }: AppProps) {
      * kind), so a probe's action shows what a real one shows; one timer redraws the header when the oldest exchange ends.
      */
     const [outsideList, setOutsideList] = useState<readonly OutsideExchange[]>([]);
+    const outsideTold = useRef(new Set<string>());
     const outsideRoster = useRef(snapshot.agents);
     outsideRoster.current = snapshot.agents;
     // ...and the row's emoji (genie#1209): 👍 thumbsUp, ✅ imDone, 🧞 a Genie action, on that agent's row for a moment.
@@ -1381,7 +1382,9 @@ function DesktopApp({ bridge }: AppProps) {
             }
             // MAIL FROM ANOTHER WORKSTATION (Tynn #1111): the exchange shows on the title bar's right side; its sound below.
             if (action.kind === 'outsidemail' && action.agentId && action.id && action.from) {
-                const to = outsideRoster.current.find((a) => a.id === action.agentId)?.name ?? action.agentId;
+                // One message sounds and shows once, however often this window is told of it.
+                if (!firstTold(outsideTold.current, action.id)) return;
+                const to = outsideRoster.current.find((a) => a.id === action.agentId)?.name ?? 'an agent';
                 const now = Date.now();
                 const ex = { id: action.id, from: action.from, to, station: action.station ?? '', at: now };
                 setOutsideList((list) => addExchange(list, ex, now));

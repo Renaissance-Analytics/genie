@@ -498,7 +498,8 @@ export function TitleBar(props: TitleBarProps) {
             {/*
               * INCOMING FROM OUTSIDE (Tynn #1111; the owner, 2026-11-25: "a visual display in the genie header during the exchange
               * on the right side … host related data like machine name, and incoming activity"): while an exchange goes on, who
-              * wrote from which workstation, to whom here, and how many more. A click opens the inbox. no-drag: a click is ours.
+              * wrote from which workstation, to whom here, and how many more. A click opens the inbox. no-drag: a click is ours. It
+              * is the bar's to squeeze: its names truncate, it has a widest, and nothing beside it moves off the bar for it.
               */}
             {props.outside && props.outside.exchanges.length > 0 && !scopedHome ? (() => {
                 const list = props.outside.exchanges;
@@ -508,11 +509,11 @@ export function TitleBar(props: TitleBarProps) {
                 return (
                     <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-title-outside={list.length}
                         onClick={() => props.outside?.onOpen?.()} title={title} aria-label={`Messages from other workstations: ${list.length}`}
-                        className="[-webkit-app-region:no-drag] flex min-w-0 shrink items-center gap-1.5 rounded-md bg-[var(--accent)]/15 px-2 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/25">
+                        className="[-webkit-app-region:no-drag] flex min-w-0 max-w-[340px] shrink items-center gap-1.5 overflow-hidden rounded-md bg-[var(--accent)]/15 px-2 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/25">
                         <Icon name="radio-tower" size="xs" className="shrink-0 animate-pulse" />
                         <span data-title-outside-from="" className="min-w-0 truncate font-mono">{newest.from}</span>
                         <Icon name="arrow-right" size="xs" className="shrink-0" />
-                        <span data-title-outside-to="" className="shrink-0 font-medium">{newest.to}</span>
+                        <span data-title-outside-to="" className="min-w-0 max-w-[110px] truncate font-medium">{newest.to}</span>
                         {more > 0 ? <span data-title-outside-more={more} className="shrink-0 rounded-full bg-[var(--accent)]/20 px-1.5">{`+${more}`}</span> : null}
                     </Button>
                 );

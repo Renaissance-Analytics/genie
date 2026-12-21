@@ -128,7 +128,7 @@ describe('its own flow trigger', () => {
     });
 
     it('the Flows list says what starts it', () => {
-        expect(flowSummary(doc({}), NOW).trigger).toBe('When an agent on another workstation writes');
+        expect(flowSummary(doc({}), NOW).trigger).toBe('When an agent on another workstation writes to an agent in ws_docs');
     });
 });
 

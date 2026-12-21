@@ -214,7 +214,9 @@ export class FlowScheduler {
             if (this.#running.has(flow.id) || this.#untrusted(flow.workspaceId)) continue;
             const entry = going.entry;
             const schedule = entry ? this.#deps.store.schedules(flow.id).find((s) => s.nodeId === entry) ?? null : null;
-            const trigger: Schedule | FileFired | MailFired | null = schedule ?? (entry && going.trigger === 'file' ? { nodeId: entry, file: { workspaceId: flow.workspaceId, path: '', relPath: going.file ?? '', name: '', extension: '', sizeBytes: 0 } } : null);
+            const trigger: Schedule | FileFired | MailFired | null = schedule ?? (entry && going.trigger === 'file' ? { nodeId: entry, file: { workspaceId: flow.workspaceId, path: '', relPath: going.file ?? '', name: '', extension: '', sizeBytes: 0 } }
+                // Its outputs are kept and replayed, so only WHICH trigger is read from this (Tynn #1111): the message is not on disk twice.
+                : entry && going.trigger === 'mail' ? { nodeId: entry, mail: { id: '', from: '', to: '', toAgentId: '', workspaceId: flow.workspaceId, station: '', text: '', sentAt: '' } } : null);
             const startedAt = Date.parse(going.at) || this.#deps.now();
             const run = this.#execute(flow, trigger, going.trigger, startedAt, { outputs: going.outputs ?? {} }).finally(() => {
                 if (this.#running.get(flow.id) === run) this.#running.delete(flow.id);
@@ -266,9 +268,10 @@ export class FlowScheduler {
     }
 
     /**
-     * OUTSIDE MAIL (Tynn #1111): an agent on another workstation wrote to an agent here — every ARMED flow of the recipient's
-     * workspace with a `genie/outside_mail` trigger it matches runs once, from that trigger, with the message, recorded as a
-     * `mail` run. A disarmed flow, another workspace's, a workspace not trusted and safe mode start nothing. Answers whether
+     * OUTSIDE MAIL (Tynn #1111): an agent on another workstation wrote to an agent here — every ARMED flow with a
+     * `genie/outside_mail` trigger it matches (its Workspace is the recipient's) runs once, from that trigger, with the
+     * message, recorded as a `mail` run. A disarmed flow, one of a workspace not trusted, and safe mode start nothing.
+     * A flow never starts itself: its own mail stays on this workstation (mcp-tools.ts), so it has no `origin`. Answers whether
      * any flow took it.
      */
     outsideMail(mail: OutsideMailProps): boolean {
@@ -276,7 +279,7 @@ export class FlowScheduler {
         let taken = false;
         for (const flow of this.#deps.store.list()) {
             if (!flow.armed || this.#untrusted(flow.workspaceId)) continue;
-            const hit = this.#deps.store.mailTriggers(flow.id).find((t) => matchesOutsideMailTrigger(t.config as OutsideMailTriggerConfig, flow.workspaceId, mail));
+            const hit = this.#deps.store.mailTriggers(flow.id).find((t) => matchesOutsideMailTrigger(t.config as OutsideMailTriggerConfig, mail));
             if (!hit) continue;
             taken = true;
             this.#startReported(flow, { nodeId: hit.nodeId, mail }, 'mail');
