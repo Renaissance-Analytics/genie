@@ -254,7 +254,9 @@ export class UpdatesService {
                 const clientOnly = this.#host.clientOnly();
                 await port.quitAndInstall();
                 this.#log(clientOnly ? 'updater: the launcher has the client update; this host stays' : 'updater: the launcher swaps the host once this one has gone; this host exits');
-                if (!clientOnly) await this.#options.exit();
+                if (!clientOnly) { await this.#options.exit(); return; }
+                // Installed, and this host goes on: what is on offer now is asked again, or it would say "ready" for good.
+                setTimeout(() => { void this.#host.check(false).catch(() => undefined); }, 0);
             },
         };
     }

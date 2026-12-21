@@ -13,6 +13,7 @@ import type { SpikesView } from '../../core/tynn-spikes.js';
 import { TynnRulesPanel, type RulesOp } from './TynnRulesPanel.js';
 import type { RulesView } from '../../core/tynn-rules.js';
 import { TynnIssuesTab } from './TynnIssuesPanel.js';
+import { tooOldSaidByOldHost, type TynnTooOld } from '../../core/tynn-too-old.js';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 import type { TynnIssuesHost } from '../../core/tynn-issues.js';
 import type { TynnUpdateControls } from '../../core/tynn-update-notice.js';
@@ -252,8 +253,11 @@ export function TynnTab({ workspaceId, host: rawHost, issues: rawIssues, initial
     // A GENIE AND A TYNN THAT DO NOT MATCH (PM GC-1) are one notice in place of the page, whichever page found out.
     const [mismatch, setMismatch] = useState<TynnMismatchShown | null>(null);
     const [attempt, setAttempt] = useState(0);
-    const host = useMemo(() => guardMismatch(rawHost, setMismatch), [rawHost]);
-    const issues = useMemo(() => (rawIssues ? guardMismatch(rawIssues, setMismatch) : undefined), [rawIssues]);
+    // A host from before beta.68 says Tynn's refusal only as a page's error; it is the host that is old (Tynn #1129).
+    const [oldHostSaid, setOldHostSaid] = useState<TynnTooOld | null>(null);
+    const heardOldHost = useCallback((reason: string) => { const said = tooOldSaidByOldHost(reason); if (said) setOldHostSaid(said); }, []);
+    const host = useMemo(() => guardMismatch(rawHost, setMismatch, heardOldHost), [rawHost, heardOldHost]);
+    const issues = useMemo(() => (rawIssues ? guardMismatch(rawIssues, setMismatch, heardOldHost) : undefined), [rawIssues, heardOldHost]);
     // A page this host cannot read is not offered; the board always is. Issues has its own door (row I1).
     const offered = TYNN_SECTIONS.map((s) => s.id).filter((id) => id === 'board' || (id === 'issues' ? issues !== undefined : host.page !== undefined));
     // A link that names a page wins; else the page you were on (Tynn #545); else Home, as tynn.ai's project opens, or the
@@ -262,7 +266,8 @@ export function TynnTab({ workspaceId, host: rawHost, issues: rawIssues, initial
     const choose = (id: TynnSectionId) => { setSection(id); writeTynnSection(deviceStore(), workspaceId, id); };
     // Genie too old for Tynn (Tynn #1106): one notice in place of every page, and no page asks Tynn for anything.
     // Genie's own update controls: the ones this tab was handed (PM GC-1), else the ones Shell provides (Tynn #1106).
-    const { tooOld, updates: shellUpdates } = useContext(TynnTooOldContext);
+    const { tooOld: hostSays, updates: shellUpdates, hostOlder } = useContext(TynnTooOldContext);
+    const tooOld = hostSays ?? (hostOlder ? oldHostSaid : null);
     const updateControls = updates ?? shellUpdates ?? undefined;
     if (tooOld) {
         return (

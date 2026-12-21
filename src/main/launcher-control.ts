@@ -59,7 +59,7 @@ export async function callLauncher(wire: LauncherWire, method: string, args: rea
     try {
         transport = await (wire.connectTo ?? connectSocket)(found.endpoint);
     } catch (error) {
-        return { ok: false, reason: `Genie’s launcher did not answer (${error instanceof Error ? error.message : String(error)}).` };
+        return { ok: false, reason: `Genie’s launcher did not answer (${error instanceof Error ? error.message : String(error)}).`, code: 'unreachable' };
     }
     const timeoutMs = wire.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     return new Promise<LauncherAnswer>((resolve) => {
@@ -74,11 +74,11 @@ export async function callLauncher(wire: LauncherWire, method: string, args: rea
             resolve(answer);
         };
         const timer = setTimeout(() => done({ ok: false, reason: `Genie’s launcher did not answer ${method} within ${Math.round(timeoutMs / 1000)} s.` }), timeoutMs);
-        offs.push(transport.onClose(() => done({ ok: false, reason: 'Genie’s launcher closed the link before it answered.' })));
+        offs.push(transport.onClose(() => done({ ok: false, reason: 'Genie’s launcher closed the link before it answered.', code: 'closed' })));
         offs.push(transport.onMessage((text) => {
             let frame: { kind?: unknown; id?: unknown; ok?: unknown; value?: unknown; reason?: unknown; code?: unknown };
             try { frame = JSON.parse(text) as typeof frame; } catch { return; }
-            if (frame.kind === 'refused') { done({ ok: false, reason: typeof frame.reason === 'string' ? frame.reason : 'Genie’s launcher refused this program.' }); return; }
+            if (frame.kind === 'refused') { done({ ok: false, reason: typeof frame.reason === 'string' ? frame.reason : 'Genie’s launcher refused this program.', code: typeof frame.code === 'string' ? frame.code : 'refused' }); return; }
             if (frame.kind === 'welcome') { transport.trusted(); transport.send(JSON.stringify({ kind: 'call', id: 1, method, args: [...args] })); return; }
             if (frame.kind === 'result' && frame.id === 1) {
                 if (frame.ok === true) done({ ok: true, value: frame.value ?? null });
@@ -104,7 +104,7 @@ export interface LauncherAttachment {
     close(): void;
 }
 
-export async function attachLauncher(wire: LauncherWire, input: { readonly pid: number; readonly onCloseUi: () => void; readonly log?: (line: string) => void }): Promise<LauncherAttachment | null> {
+export async function attachLauncher(wire: LauncherWire, input: { readonly pid: number; readonly onCloseUi: () => void; readonly log?: (line: string) => void; readonly onLost?: () => void }): Promise<LauncherAttachment | null> {
     const found = find(wire);
     if (found === null) return null;
     let transport: LineTransport;
@@ -122,16 +122,53 @@ export async function attachLauncher(wire: LauncherWire, input: { readonly pid: 
         for (const off of offs) off();
         transport.close();
     };
-    offs.push(transport.onClose(() => { if (!closed) input.log?.('the launcher closed its link (it has exited)'); closed = true; }));
+    offs.push(transport.onClose(() => { if (closed) return; closed = true; input.log?.('the launcher closed its link (it has exited)'); input.onLost?.(); }));
     offs.push(transport.onMessage((text) => {
         let frame: { kind?: unknown; name?: unknown; id?: unknown; ok?: unknown; reason?: unknown };
         try { frame = JSON.parse(text) as typeof frame; } catch { return; }
         if (frame.kind === 'welcome') { transport.trusted(); transport.send(JSON.stringify({ kind: 'call', id: 1, method: 'launcher.attach', args: [{ pid: input.pid }] })); return; }
-        if (frame.kind === 'refused') { input.log?.(`the launcher refused the attach: ${String(frame.reason)}`); close(); return; }
-        if (frame.kind === 'result' && frame.id === 1 && frame.ok !== true) { input.log?.(`the launcher refused the attach: ${String(frame.reason)}`); close(); return; }
+        if (frame.kind === 'refused') { input.log?.(`the launcher refused the attach: ${String(frame.reason)}`); close(); input.onLost?.(); return; }
+        if (frame.kind === 'result' && frame.id === 1 && frame.ok !== true) { input.log?.(`the launcher refused the attach: ${String(frame.reason)}`); close(); input.onLost?.(); return; }
         if (frame.kind === 'event' && frame.name === 'launcher.closeUi') input.onCloseUi();
     }));
     const offer = remoteOffer(wire.track, wire.build ?? null, [CAP_LAUNCHER]);
     transport.send(JSON.stringify({ kind: 'hello', auth: { kind: 'token', token: found.token }, label: `genie ${wire.track}`, track: offer.track, ...(offer.build ? { build: offer.build } : {}), schema: offer.schema, minSchema: offer.minSchema, capabilities: offer.capabilities }));
     return { close };
+}
+
+/** The waits between two tries to attach; the last one is kept for as long as it takes. */
+const ATTACH_AGAIN_MS: readonly number[] = [1_000, 1_000, 2_000, 2_000, 5_000, 10_000];
+
+/**
+ * ATTACHED FOR AS LONG AS THE WINDOW LIVES (Tynn #1129). The launcher updates itself while Genie is open: the old one
+ * closes every link and a new one takes its endpoint. A window that attached once was unknown to the new launcher, which
+ * then opened nothing after a host update ("no window was open") and could not close the UI. The link is made again.
+ */
+export function keepAttached(wire: LauncherWire, input: { readonly pid: number; readonly onCloseUi: () => void; readonly log?: (line: string) => void; readonly retryMs?: readonly number[] }): LauncherAttachment {
+    const waits = input.retryMs ?? ATTACH_AGAIN_MS;
+    let closed = false;
+    let held: LauncherAttachment | null = null;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const again = (): void => {
+        held = null;
+        if (closed) return;
+        clearTimeout(timer);
+        timer = setTimeout(dial, waits[Math.min(tries, waits.length - 1)] ?? 10_000);
+        timer.unref?.();
+        tries += 1;
+    };
+    const dial = (): void => {
+        let lost = false;
+        void attachLauncher(wire, { pid: input.pid, onCloseUi: input.onCloseUi, ...(input.log ? { log: input.log } : {}), onLost: () => { lost = true; again(); } }).then((attached) => {
+            if (attached === null) { again(); return; }
+            if (lost) return;
+            if (closed) { attached.close(); return; }
+            held = attached;
+            input.log?.('attached');
+            tries = 0;
+        });
+    };
+    dial();
+    return { close: () => { closed = true; clearTimeout(timer); held?.close(); } };
 }

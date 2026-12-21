@@ -667,16 +667,26 @@ async function hostUpdate(broken) {
     check(busy !== null && busy.from === OLD && busy.to === NEW, `12b. the host update is under way (${busy?.phase}), ${OLD} → ${NEW}`, JSON.stringify(watch.last()));
     check(Number(busy?.agents?.count ?? 0) >= AGENTS, '12c. the launcher knows which agents the drain pauses', JSON.stringify(busy?.agents));
     const shown = await until(() => (/the Updates window is shown/.test(readOr(LAUNCHER_LOG).slice(logAt)) ? true : null), 60_000);
+    // THE WINDOW STAYS THROUGH THE DRAIN (Tynn #1129): it left at the install's start, minutes before the swap, and stayed
+    // gone when the swap never came. It answers, and the launcher still holds it, while the host drains.
+    if (busy?.phase === 'draining') {
+        const answers = await a.cdp.evaluate(`document.visibilityState !== undefined && document.querySelector('[data-install-screen]') === null`, 5_000).catch((e) => String(e?.message ?? e));
+        const held = (await wireCall(RUNTIME, 'launcher.status', [], 15_000)).value?.clients ?? [];
+        const phase = watch.last()?.phase;
+        check(phase !== 'draining' || (answers === true && alive(a.app.pid) && held.includes(a.app.pid)), `12f. Genie's window (pid ${a.app.pid}) is open and answers while the host drains, with no restart screen over it`, `${phase}; answers ${answers}; alive ${alive(a.app.pid)}; attached ${JSON.stringify(held)}`);
+    }
     check(shown === true, '12d. the tray opened the Updates window to show the update', readOr(LAUNCHER_LOG).slice(logAt).slice(-300));
     await sleep(1_500);
     const during = watch.last()?.phase;
     check(BUSY.includes(during), `12e. the Updates window is photographed while the host is updating (${during})`);
     shot(broken ? `host-update-rollback-progress-${OS}.png` : `host-update-progress-${OS}.png`);
 
+    const left = until(() => (!alive(a.app.pid) ? watch.last()?.phase ?? '?' : null), 540_000, 200);
     const finalPhase = broken ? 'rolled-back' : 'done';
     step('13', `waiting for the host update to end (${finalPhase}; ≤ 540 s: the drain's 120 s, the old host's exit, the start${broken ? ', the rollback' : ''})`);
     const ended = await until(() => (['done', 'rolled-back', 'failed'].includes(watch.last()?.phase) ? watch.last() : null), 540_000, 1_000);
     check(ended?.phase === finalPhase, `13a. the host update ended ${finalPhase}`, JSON.stringify(ended));
+    check((await Promise.race([left, sleep(20_000).then(() => null)])) !== null, `13e. the window (pid ${a.app.pid}) left for the swap`);
     if (broken) {
         check(String(ended?.said ?? '').includes(`so Genie went back to ${OLD}`), `13b. it says why, in words: "…so Genie went back to ${OLD}…"`, String(ended?.said));
         // The launcher's own record of the steps: "starting" can last under a second (the new host exits at once), which a
@@ -813,6 +823,9 @@ async function versionSkew() {
     keep(newOld);
     if (Number.isInteger(newOld.app.pid)) installedClientPids.add(newOld.app.pid);
     check(under(executableOf(newOld.app.pid), join(CODE_ROOT, 'client', NEW)), `12d. the client is the INSTALLED ${NEW}, run from its own folder`, executableOf(newOld.app.pid));
+    // What a window tells "the host is older than this window" by (Tynn #1129): its own build, and the host's.
+    const builds = await newOld.cdp.evaluate(`(window.genieTest ?? window.genie).features.snapshot().then((f) => ({ client: window.genie.clientBuild, host: f.version }))`, 15_000).catch((e) => ({ error: String(e?.message ?? e) }));
+    check(builds?.client === NEW && builds?.host === OLD, `12f. the window knows it is ${NEW} and its host ${OLD}`, JSON.stringify(builds));
     const oldHostCmd = commandLine(hostPid);
     check(hostRecord()?.build === OLD && (oldHostCmd.includes(join(CODE_ROOT, 'host', OLD)) || (WIN && oldHostCmd.toLowerCase().includes(join(CODE_ROOT, 'host', OLD).toLowerCase()))), `12e. against the INSTALLED host ${OLD}, run from its own folder`, oldHostCmd.slice(0, 240));
     await skewTurn(newOld, '12', `client-${NEW}-host-${OLD}`, 'newclient');
@@ -901,6 +914,10 @@ async function launcherSelfUpdate() {
     step('14', 'the client and the host were not touched: the same pids, every tick');
     sameHostAndProviders('14a', 'through the launcher\'s own update');
     await ledgersStreamedThrough(a, '14b', 'through the handover');
+    // The window's link went with the old launcher (Tynn #1129): held by the new one again, or it opens nothing after the
+    // next host update and cannot close the UI.
+    const again = await until(async () => (((await wireCall(RUNTIME, 'launcher.status', [], 15_000)).value?.clients ?? []).includes(a.app.pid) ? true : null), 30_000);
+    check(again === true, `14c. Genie's window (pid ${a.app.pid}) is attached to the new launcher`);
 
     step('15', 'the tray after the handover (photographed)');
     const menu = await trayShot(`tray-after-handover-${OS}.png`);

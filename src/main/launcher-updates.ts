@@ -1,6 +1,7 @@
 import type { HostUpdateAnswer } from '../core/protocol-version.js';
 import type { UpdateScope } from '../core/update-kind.js';
 import type { LauncherAnswer } from './launcher-control.js';
+import type { NotesTrack } from '../core/update-notes.js';
 import type { UpdaterPort } from './updater.js';
 
 /**
@@ -13,14 +14,39 @@ import type { UpdaterPort } from './updater.js';
  *   host ready, a ready client (or browser) is client-only, and this host keeps running through it.
  * - `download`: nothing; the launcher made the build ready at its check.
  * - `prepareInstall`: the offer is still ready (`launcher.updates`), before anything is stopped.
- * - `quitAndInstall`: a host update asks `launcher.apply {track: host, afterPid}` — the launcher waits for this pid, points,
- *   starts the new host, and goes back if it does not answer — and this host then exits (UpdatesService); a client-only one
- *   asks for its track alone.
+ * - `handOver`: a host update asks `launcher.apply {track: host, afterPid}` — the launcher waits for this pid, points,
+ *   starts the new host, and goes back if it does not answer — and only then do the windows leave and this host exit
+ *   (UpdatesService); a client-only one asks for its track alone.
+ *
+ * THE LAUNCHER MAY BE REPLACING ITSELF (Tynn #1129): for a few seconds its endpoint is the old one's, nobody's, then the
+ * new one's. The two questions an install cannot lose (`prepareInstall`, `handOver`) are asked again through that, for up
+ * to LAUNCHER_HAND_OVER_MS; a refusal in the launcher's own words is final and is asked once.
  */
 export type LauncherCall = (method: string, args?: readonly unknown[]) => Promise<LauncherAnswer>;
 
+/** How long, and how often, an install asks a launcher that is not answering as itself. Its hand-over is bounded at 30 s. */
+export const LAUNCHER_HAND_OVER_MS = 45_000;
+const LAUNCHER_ASK_AGAIN_MS = 500;
+/** Not an answer to what was asked: no launcher there, its link cut, its token already the next one's, or it said it is leaving. */
+const NOT_ANSWERED: ReadonlySet<string> = new Set(['no-launcher', 'unreachable', 'closed', 'refused', 'handing-over']);
+
+/** `call`, asked again while the launcher is between two of itself; the last answer when it never comes back. */
+function throughHandOver(call: LauncherCall, wait: LauncherWait): LauncherCall {
+    return async (method, args) => {
+        const until = Date.now() + (wait.waitMs ?? LAUNCHER_HAND_OVER_MS);
+        for (;;) {
+            const answer = await call(method, args);
+            if (answer.ok || answer.code === undefined || !NOT_ANSWERED.has(answer.code) || Date.now() >= until) return answer;
+            await new Promise((r) => setTimeout(r, wait.everyMs ?? LAUNCHER_ASK_AGAIN_MS));
+        }
+    };
+}
+
+export interface LauncherWait { readonly waitMs?: number; readonly everyMs?: number }
+
 interface Row {
     readonly track?: unknown;
+    readonly current?: unknown;
     readonly state?: unknown;
     readonly offer?: { readonly build?: unknown } | null;
 }
@@ -48,8 +74,18 @@ function ready(list: readonly Row[]): Offered | null {
     return null;
 }
 
-export function launcherUpdaterPort(call: LauncherCall, ownPid: number): UpdaterPort {
+/** Whose release notes an offer has, and since which build here: a host update brings its client (Tynn #1129). */
+function notesOf(list: readonly Row[], offered: Offered): NotesTrack[] {
+    const tracks = offered.track === 'host' ? (['host', 'client'] as const) : [offered.track];
+    return tracks.flatMap((track) => {
+        const from = list.find((r) => r.track === track)?.current;
+        return typeof from === 'string' && from !== '' ? [{ track, from }] : [];
+    });
+}
+
+export function launcherUpdaterPort(call: LauncherCall, ownPid: number, wait: LauncherWait = {}): UpdaterPort & { handOver(): Promise<void> } {
     let offered: Offered | null = null;
+    const patient = throughHandOver(call, wait);
     return {
         // The channel is the launcher's (state.json, `launcher.channel`); the host's own setting is told to it.
         configure: (config) => { void call('launcher.channel', [{ channel: config.allowPrerelease ? 'dev' : 'stable' }]); },
@@ -62,21 +98,23 @@ export function launcherUpdaterPort(call: LauncherCall, ownPid: number): Updater
             const scope: UpdateScope = offered.track === 'host'
                 ? { kind: 'full', why: 'a host update (it comes with its client)' }
                 : { kind: 'client-only' };
-            return { version: offered.build, scope, launcher };
+            return { version: offered.build, scope, launcher, notes: notesOf(list, offered) };
         },
         download: async (onProgress) => { onProgress(100); },
         prepareInstall: async () => {
-            const still = ready(await rows(call, 'launcher.updates'));
+            const still = ready(await rows(patient, 'launcher.updates'));
             if (offered === null || still === null || still.track !== offered.track || still.build !== offered.build) {
                 throw new Error('That update is no longer ready here; check for updates again');
             }
         },
-        quitAndInstall: async () => {
+        handOver: async () => {
             if (offered === null) throw new Error('There is no update to install');
             const args = offered.track === 'host' ? [{ track: 'host', afterPid: ownPid }] : [{ track: offered.track }];
-            const answer = await call('launcher.apply', args);
+            const answer = await patient('launcher.apply', args);
             if (!answer.ok) throw new Error(`Genie’s launcher did not take the update: ${answer.reason}`);
         },
+        // Handed over already: what is left is this host's own end (UpdatesService).
+        quitAndInstall: () => {},
     };
 }
 

@@ -1,3 +1,4 @@
+import { compareTrackBuilds, parseTrackBuild } from './protocol-version.js';
 import { whatsNewSection } from './whats-new.js';
 
 /**
@@ -19,6 +20,8 @@ export interface ReleaseLike {
 
 export interface UpdateNotesGroup {
     readonly version: string;
+    /** The part of Genie it is of, when the launcher updates each part on its own; absent = the whole app. */
+    readonly track?: NotesTrack['track'];
     /** That version's "What's new", as Markdown. */
     readonly notes: string;
 }
@@ -71,4 +74,35 @@ export function changelogBetween(releases: readonly ReleaseLike[], running: stri
     });
     const offeredRead = inRange.some((r) => compareGenieVersions(r.version, offered) === 0);
     return { groups, partial: !offeredRead };
+}
+
+/** A track an update changes, and the build of it here now. */
+export interface NotesTrack {
+    readonly track: 'host' | 'client' | 'browser';
+    readonly from: string;
+}
+
+/**
+ * THE NOTES OF AN UPDATE THE LAUNCHER OFFERS (Tynn #1129). Each track has releases of its own (`host-v2026.12.18-1`,
+ * `client-v…`), each with its What's new; read as the single app's `v<version>` none of them matched, and the window said
+ * "No release notes were published for this update". `tracks` in the order shown: the offered one first (a host update,
+ * then the client it brings), each from the build running here up to `offered`, newest first.
+ */
+export function trackChangelog(releases: readonly ReleaseLike[], tracks: readonly NotesTrack[], offered: string): UpdateChangelog {
+    let partial = false;
+    const groups = tracks.flatMap(({ track, from }, i) => {
+        const own = releases.flatMap((r) => {
+            const build = !r.draft && r.tag_name.startsWith(`${track}-v`) ? r.tag_name.slice(track.length + 2) : null;
+            return build !== null && parseTrackBuild(build) !== null && compareTrackBuilds(build, from) > 0 && compareTrackBuilds(build, offered) <= 0 ? [{ build, body: r.body ?? '' }] : [];
+        }).sort((a, b) => compareTrackBuilds(b.build, a.build));
+        // Only the offered track must have a release of the offered build: a host may ship with a client of another one.
+        if (i === 0 && !own.some((r) => compareTrackBuilds(r.build, offered) === 0)) partial = true;
+        return own.flatMap((r) => {
+            const notes = whatsNewSection(r.body);
+            return notes ? [{ version: r.build, track, notes }] : [];
+        });
+    });
+    // One text published on both parts' releases of a build is said once, under the first.
+    const shown = groups.filter((g, i) => !groups.slice(0, i).some((h) => h.version === g.version && h.notes === g.notes));
+    return { groups: shown, partial };
 }

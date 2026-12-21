@@ -84,9 +84,18 @@ pub struct Shared {
     /// The host's swap was accepted (`launcher.apply {track: host, afterPid}`) and has not ended yet: the host has drained
     /// and is going, and only this launcher will point and start the new one.
     pub swap_pending: AtomicBool,
+    /// The swap has ended and the windows that left for it are being opened again (Tynn #1129).
+    pub reopening: AtomicBool,
     /// The launcher's own update, asked for while a host update was in flight: it runs once that has ended.
     deferred_launcher: Mutex<Option<String>>,
+    /// Where the host's update is kept for the next launcher (Tynn #1129): `<runtime>/host-update.json`.
+    kept: Mutex<Option<std::path::PathBuf>>,
+    /// The host update shown is one an earlier launcher began (`restore`).
+    taken_up: AtomicBool,
 }
+
+/// The steps of a host update that is not over.
+const IN_FLIGHT: [&str; 5] = ["draining", "stopping", "swapping", "starting", "rolling-back"];
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -100,10 +109,37 @@ impl Shared {
     pub fn apply_failed(&self, what: &str, why: &str) {
         let at = self.failures.fetch_add(1, Ordering::SeqCst) + 1;
         self.apply_failed.lock().unwrap_or_else(|p| p.into_inner()).insert(what.to_string(), json!({"why": why, "at": at}));
+        if what == "host" {
+            self.keep();
+        }
     }
     /// `what` is asked again: its last failure is no longer the news.
     pub fn apply_asked(&self, what: &str) {
         self.apply_failed.lock().unwrap_or_else(|p| p.into_inner()).remove(what);
+        if what == "host" {
+            self.keep();
+        }
+    }
+    pub fn keep_in(&self, roots: &Roots) {
+        *self.kept.lock().unwrap_or_else(|p| p.into_inner()) = Some(roots.runtime_dir().join("host-update.json"));
+    }
+    /// THE HOST'S UPDATE, KEPT WHILE IT IS NEWS (Tynn #1129): under way, or not done and why. A launcher that was ended, or
+    /// that updated itself after it, forgot that it had failed, and the row offered the update as if nothing had happened.
+    fn keep(&self) {
+        let Some(file) = self.kept.lock().unwrap_or_else(|p| p.into_inner()).clone() else { return };
+        let failed = self.failure_of("host").map(|f| f["why"].clone()).unwrap_or(Value::Null);
+        let update = self.host_update();
+        let phase = update["phase"].as_str().unwrap_or("");
+        let news = !failed.is_null() || IN_FLIGHT.contains(&phase) || phase == "rolled-back";
+        if !news {
+            let _ = std::fs::remove_file(&file);
+            return;
+        }
+        let tmp = file.with_extension("json.tmp");
+        let text = json!({"hostUpdate": update, "failed": failed}).to_string();
+        if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &file)) {
+            eprintln!("genie: the host update's state could not be kept in {}: {e}", file.display());
+        }
     }
     fn failure_of(&self, what: &str) -> Option<Value> {
         self.apply_failed.lock().unwrap_or_else(|p| p.into_inner()).get(what).cloned()
@@ -117,11 +153,16 @@ impl Shared {
     }
     fn set_host_update(&self, v: Value) {
         *self.host_update.lock().unwrap_or_else(|p| p.into_inner()) = v;
+        self.taken_up.store(false, Ordering::SeqCst);
+        self.keep();
     }
     fn host_phase(&self, phase: &str, from: Option<&str>, to: &str, said: Option<String>) {
         if phase == "failed" {
             let why = said.clone().unwrap_or_else(|| "The host's update did not happen.".to_string());
             self.apply_failed("host", &why);
+        }
+        if phase == "done" {
+            self.apply_asked("host");
         }
         let mut h = self.host_update.lock().unwrap_or_else(|p| p.into_inner());
         let agents = h.get("agents").cloned().unwrap_or(Value::Null);
@@ -132,6 +173,9 @@ impl Shared {
             steps.push(json!(phase));
         }
         *h = json!({"phase": phase, "from": from, "to": to, "said": said, "agents": agents, "steps": steps, "at": now()});
+        drop(h);
+        self.taken_up.store(false, Ordering::SeqCst);
+        self.keep();
     }
     pub fn set_launcher_why(&self, why: Option<String>) {
         *self.launcher_why.lock().unwrap_or_else(|p| p.into_inner()) = why;
@@ -372,7 +416,7 @@ fn host_updater(roots: &Roots) -> Option<Value> {
 /// client-only install never drains, and the host's updater may still read `installing` after it (src/main/updater.ts
 /// cancelDrain has no state to go back to), so it is not one.
 pub fn host_update_in_flight(shared: &Shared, roots: &Roots) -> bool {
-    if shared.swap_pending.load(Ordering::SeqCst) {
+    if shared.swap_pending.load(Ordering::SeqCst) || shared.reopening.load(Ordering::SeqCst) {
         return true;
     }
     if matches!(shared.host_update()["phase"].as_str(), Some("stopping" | "swapping" | "starting" | "rolling-back")) {
@@ -394,8 +438,13 @@ fn host_gave_up(shared: &Shared, roots: &Roots) {
     if h["phase"] != "draining" || shared.swap_pending.load(Ordering::SeqCst) {
         return;
     }
+    let taken_up = shared.taken_up.load(Ordering::SeqCst);
     let Some(u) = host_updater(roots) else { return };
     if u["phase"] != "error" {
+        // An update an earlier launcher asked for, and the host is not at it any more: nobody will finish it.
+        if taken_up && u["phase"] != "installing" {
+            stopped_in_the_middle(shared, roots, &h);
+        }
         return;
     }
     let from = h["from"].as_str().map(str::to_string);
@@ -403,6 +452,47 @@ fn host_gave_up(shared: &Shared, roots: &Roots) {
     let why = u["error"].as_str().filter(|e| !e.is_empty()).unwrap_or("it stopped");
     let still = from.as_deref().map(|f| format!("Nothing was stopped; the host is still on {f}.")).unwrap_or_else(|| "Nothing was stopped.".to_string());
     shared.host_phase("failed", from.as_deref(), &to, Some(format!("The host did not finish its update to {to}: {why}. {still}")));
+}
+
+/// A host update an earlier launcher began and nobody is doing now.
+fn stopped_in_the_middle(shared: &Shared, roots: &Roots, h: &Value) {
+    let from = h["from"].as_str().map(str::to_string);
+    let to = h["to"].as_str().unwrap_or("").to_string();
+    let still = match host::read_record(roots).filter(|r| pid_alive(r.pid)) {
+        Some(r) => format!("The host is still on {}.", r.build),
+        None => "The host is not running; open Genie to start it.".to_string(),
+    };
+    shared.host_phase("failed", from.as_deref(), &to, Some(format!("Genie's launcher stopped in the middle of the host's update to {to}. {still}")));
+}
+
+/// WHAT AN EARLIER LAUNCHER KNEW OF THE HOST'S UPDATE (`Shared::keep`), taken up as this one starts: a failure is said on the
+/// host's row until the update is asked again; one under way goes on (the host asks THIS launcher for the swap after its
+/// drain), or is said to have stopped. Over once the host is on the build it was for.
+pub fn restore(shared: &Shared, roots: &Roots) {
+    let Some(file) = shared.kept.lock().unwrap_or_else(|p| p.into_inner()).clone() else { return };
+    let Some(v) = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return };
+    let h = v["hostUpdate"].clone();
+    let to = h["to"].as_str().unwrap_or("").to_string();
+    let st = state::read(&roots.state_file()).unwrap_or_default();
+    let here = host::read_record(roots).filter(|r| pid_alive(r.pid)).map(|r| r.build).or_else(|| current_of(&st, Track::Host));
+    if !to.is_empty() && here.map_or(false, |b| compare_track_builds(&b, &to) != std::cmp::Ordering::Less) {
+        let _ = std::fs::remove_file(&file);
+        return;
+    }
+    let phase = h["phase"].as_str().unwrap_or("");
+    if IN_FLIGHT.contains(&phase) {
+        if phase == "draining" && host_running(roots) {
+            shared.set_host_update(h);
+            shared.taken_up.store(true, Ordering::SeqCst);
+        } else {
+            stopped_in_the_middle(shared, roots, &h);
+        }
+        return;
+    }
+    // Over, and not done: its words. A host that went back is said on its row too; the "back on" screen was shown already.
+    if let Some(why) = v["failed"].as_str().or_else(|| h["said"].as_str()) {
+        shared.apply_failed("host", why);
+    }
 }
 
 /// What was read of the host's tools is old once one is asked to update (its step is read at the next draw).

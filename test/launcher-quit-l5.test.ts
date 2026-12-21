@@ -115,7 +115,7 @@ describe('the client has no tray of its own', () => {
 
     it('its quit goes through the launcher, and it attaches to the launcher as it starts', () => {
         expect(main).toMatch(/\bquitThroughLauncher\(/);
-        expect(main).toMatch(/\battachLauncher\(/);
+        expect(main).toMatch(/\bkeepAttached\(/);
     });
 
     it('says the logon settings to the launcher, which writes the entry: the client writes none', () => {

@@ -65,7 +65,7 @@ describe('the launcher feeds the host’s updater (L6)', () => {
         const l = fakeLauncher(HOST_READY);
         const port = launcherUpdaterPort(l.call, 4242);
         await port.check();
-        await port.quitAndInstall();
+        await port.handOver();
         expect(l.calls.at(-1)).toEqual({ method: 'launcher.apply', args: [{ track: 'host', afterPid: 4242 }] });
     });
 
@@ -73,7 +73,7 @@ describe('the launcher feeds the host’s updater (L6)', () => {
         const l = fakeLauncher(CLIENT_READY);
         const port = launcherUpdaterPort(l.call, 4242);
         await port.check();
-        await port.quitAndInstall();
+        await port.handOver();
         expect(l.calls.at(-1)).toEqual({ method: 'launcher.apply', args: [{ track: 'client' }] });
     });
 

@@ -605,3 +605,131 @@ fn a_client_windows_updates_pill_opens_the_launchers_updates_window() {
     assert_ne!(v["code"], "unsupported", "{v}");
     assert_eq!(ok(&v)["opening"], true, "{v}");
 }
+
+// --- Tynn #1129, what was left of issue #815: the swap in the launcher's hand-over, the failure a restart forgot, and
+// the window that did not come back ------------------------------------------------------------------------------------
+
+/// The launcher ended, as a crash or the owner's own restart ends it, and started again on the same roots.
+fn launcher_again(l: &mut Launcher, r: &Roots, key: &ed25519_dalek::SigningKey, feed: &Feed) -> (Launcher, Wire) {
+    let _ = l.child.kill();
+    let _ = l.child.wait();
+    wait_for("the launcher is gone", 15, || launcher_pid(r).map_or(true, |p| !pid_alive(p)));
+    let _ = std::fs::remove_file(r.runtime_dir().join("launcher.json"));
+    let again = start_with(r, key, launcher_reading(r, key, feed, None, &[]));
+    let w = Wire::hello(r);
+    (again, w)
+}
+
+#[test]
+fn a_swap_asked_while_the_launcher_hands_over_is_told_so_and_not_taken() {
+    // The old launcher still answers the links it has while the new one comes up. A swap it accepted there was lost: it
+    // exits once the new one answers, and nobody starts the new host.
+    let _one = one_at_a_time();
+    let (_base, r, _exe, _feed, l, _old) = self_update_ready("u-swap-in-handover", fake_bytes(), &[("GENIE_LAUNCHER_HANDOVER_MS", "6000")]);
+    let mut host_link = Wire::hello(&r);
+    ok(&Wire::hello(&r).call("launcher.apply", json!([{"track": "launcher"}])));
+    wait_for("the new launcher was started", 20, || r.data.join("handover-pid.txt").is_file());
+    let asked = host_link.call("launcher.apply", json!([{"track": "host", "afterPid": 999_999_999u32}]));
+    assert_eq!(asked["ok"], false, "a launcher that is leaving takes no swap: {asked}");
+    assert_eq!(asked["code"], "handing-over", "and says so, for the host to ask the next one: {asked}");
+    drop(l);
+}
+
+#[test]
+fn a_swap_asked_twice_is_one_swap() {
+    // The host asks again when the link closed before the answer: the first ask may have been taken.
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, old) = host_update_ready("u-swap-twice", &[], None);
+    let ask = json!([{"track": "host", "afterPid": old}]);
+    ok(&w.call("launcher.apply", ask.clone()));
+    ok(&Wire::hello(&r).call("launcher.apply", ask));
+    kill(old);
+    wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
+    wait_for("the swap ended", 20, || matches!(ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["phase"].as_str(), Some("done" | "failed")));
+    std::thread::sleep(Duration::from_secs(2));
+    let v = ok(&w.call("launcher.updates", json!([]))).clone();
+    assert_eq!(v["hostUpdate"]["phase"], "done", "one swap, and nothing failed after it: {v}");
+}
+
+#[test]
+fn a_launcher_started_again_still_says_why_the_host_update_failed_until_it_is_asked_again() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, mut l, mut w, _old) = host_update_ready("u-failure-kept", &[], None);
+    let mode = r.data.join(format!("fake-host-mode-{OLD}.txt"));
+    std::fs::write(&mode, "refuse-after-drain").unwrap();
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    wait_for("the failure is said", 20, || ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["phase"] == "failed");
+    let (mut l2, mut w2) = launcher_again(&mut l, &r, &key, &feed);
+    let v = ok(&w2.call("launcher.updates", json!([]))).clone();
+    let why = row(&v, "host")["applyFailed"]["why"].as_str().unwrap_or("");
+    assert!(why.contains("no longer ready") && why.contains(OLD), "the same words after a restart: {v}");
+    // Asked again, and this time it goes: the old failure is gone, and stays gone over another restart.
+    std::fs::write(&mode, "").unwrap();
+    ok(&w2.call("launcher.apply", json!([{"track": "host"}])));
+    wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
+    wait_for("the swap is done", 20, || ok(&w2.call("launcher.updates", json!([])))["hostUpdate"]["phase"] == "done");
+    let (_l3, mut w3) = launcher_again(&mut l2, &r, &key, &feed);
+    let v = ok(&w3.call("launcher.updates", json!([]))).clone();
+    assert!(row(&v, "host")["applyFailed"].is_null() && v["hostUpdate"]["phase"] != "failed", "{v}");
+}
+
+#[test]
+fn a_launcher_started_again_still_says_the_host_went_back() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, mut l, mut w, _old) = host_update_ready("u-back-kept", &[("GENIE_LAUNCHER_HOST_READY_MS", "4000")], Some("hang"));
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    wait_for("the host went back", 90, || ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["phase"] == "rolled-back");
+    let (_l2, mut w2) = launcher_again(&mut l, &r, &key, &feed);
+    let v = ok(&w2.call("launcher.updates", json!([]))).clone();
+    let why = row(&v, "host")["applyFailed"]["why"].as_str().unwrap_or("");
+    assert!(why.contains(&format!("went back to {OLD}")), "{v}");
+}
+
+#[test]
+fn a_launcher_that_stopped_in_the_middle_of_a_host_update_says_so_when_it_starts_again() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, mut l, mut w, old) = host_update_ready("u-died-mid", &[], None);
+    std::fs::write(r.data.join(format!("fake-host-mode-{OLD}.txt")), "slow-drain").unwrap();
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    wait_for("the host drains", 15, || verbs(&r).iter().any(|v| v == "drain"));
+    // The launcher and the host both go, with the swap never asked.
+    let _ = l.child.kill();
+    let _ = l.child.wait();
+    kill(old);
+    let (_l2, mut w2) = launcher_again(&mut l, &r, &key, &feed);
+    ok(&w2.call("launcher.ensureHost", json!([])));
+    let v = ok(&w2.call("launcher.updates", json!([]))).clone();
+    let why = row(&v, "host")["applyFailed"]["why"].as_str().unwrap_or("");
+    assert!(why.contains("stopped in the middle") && why.contains(NEW), "{v}");
+}
+
+#[test]
+fn a_window_whose_link_was_lost_with_an_older_launcher_is_still_opened_again() {
+    // The windows of a Genie before this one never attach to a launcher that replaced theirs: the launcher counted none,
+    // swapped the host and opened nothing. The window's own pid file (src/core/genie-running.ts) says it is there.
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, _old) = host_update_ready("u-window-unattached", &[], None);
+    let mut window = Command::new(env!("CARGO_BIN_EXE_genie-fake-host")).arg("--handover").arg("1").env("GENIE_HOME", &r.data).spawn().unwrap();
+    std::fs::write(r.runtime_dir().join("genie.pid"), json!({"pid": window.id(), "agents": []}).to_string()).unwrap();
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    let _ = window.kill();
+    let _ = window.wait();
+    wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
+    wait_for("Genie was opened again", 30, || std::fs::read_to_string(r.data.join("client-args.txt")).map_or(false, |t| t.contains("--open-window")));
+}
+
+#[test]
+fn a_window_that_takes_a_moment_to_leave_is_waited_for_and_then_opened_again() {
+    // The window leaves as the launcher takes the swap, not minutes before: it may still be closing when the new host is up.
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, _old) = host_update_ready("u-window-slow", &[], None);
+    std::fs::write(r.data.join("fake-client-mode.txt"), "stay").unwrap();
+    let window = ok(&w.call("launcher.openWindow", json!([])))["pid"].as_u64().unwrap() as u32;
+    wait_for("the window attached", 15, || ok(&w.call("launcher.status", json!([])))["clients"].as_array().map_or(false, |c| c.iter().any(|p| p == window)));
+    std::fs::write(r.data.join("fake-client-mode.txt"), "").unwrap();
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    wait_for("the swap is done", 60, || ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["phase"] == "done");
+    std::thread::sleep(Duration::from_secs(1));
+    kill(window);
+    wait_for("Genie was opened again", 30, || std::fs::read_to_string(r.data.join("client-env.txt")).map(|t| t.lines().count() >= 2).unwrap_or(false));
+}

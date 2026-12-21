@@ -9,7 +9,7 @@ export interface TynnMismatchShown { readonly kind: TynnMismatchKind; readonly r
  * notice in place of the page, whichever page asked (Home, Releases, Features, Board, Issues), instead of each page's
  * grey line. Every other answer passes through untouched; methods that are not calls (a watch's stop) are kept as they are.
  */
-export function guardMismatch<T extends object>(host: T, report: (shown: TynnMismatchShown) => void): T {
+export function guardMismatch<T extends object>(host: T, report: (shown: TynnMismatchShown) => void, failed?: (reason: string) => void): T {
     const guarded: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(host)) {
         guarded[key] = typeof value !== 'function' ? value : (...args: unknown[]) => {
@@ -20,6 +20,7 @@ export function guardMismatch<T extends object>(host: T, report: (shown: TynnMis
                 if (m && m.ok === false && m.state === 'mismatch' && (m.kind === 'update-genie' || m.kind === 'update-tynn') && typeof m.reason === 'string') {
                     report({ kind: m.kind, reason: m.reason });
                 }
+                if (m && m.ok === false && m.state === 'error' && typeof m.reason === 'string') failed?.(m.reason);
                 return r;
             });
         };

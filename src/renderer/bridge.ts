@@ -639,6 +639,8 @@ export interface GenieBridge {
         /** What the buttons were last painted with; `null` before the first paint. */
         current(): Promise<{ color: string; symbolColor: string } | null>;
     } | undefined;
+    /** This WINDOW's own track build, whichever Genie it reads; null when no launcher started it (Tynn #1129). */
+    readonly clientBuild?: string | null | undefined;
     /** Ask Tynn again who is signed in (`tynn.recheck`): the way out of "Genie is too old for Tynn" (Tynn #1106). */
     tynnRecheck?(): Promise<void>;
     updates: {

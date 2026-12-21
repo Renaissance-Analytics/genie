@@ -1,5 +1,5 @@
 import { orphanReport, orphansUnder, type RunningProcess } from './upgrade.js';
-import { changelogBetween, type ReleaseLike, type UpdateChangelog } from '../core/update-notes.js';
+import { changelogBetween, trackChangelog, type NotesTrack, type ReleaseLike, type UpdateChangelog } from '../core/update-notes.js';
 import { DEFAULT_UPDATE_CHANNEL, updaterConfigFor, type UpdateChannel } from '../core/update-channel.js';
 import type { AgentDrainOutcome, AgentDrainProgress, ShutdownReason } from '../core/agent-shutdown-drain.js';
 import { classifyUpdate } from '../core/update-kind.js';
@@ -90,7 +90,7 @@ export interface UpdaterPort {
      * Resolves the offered version, or `null` when there is none. Rejects on a library error. `hostHash` and
      * `engineProtocol` are what the release feed says of the offered genie-host (Tynn #413); absent = not said.
      */
-    check(): Promise<{ version: string; hostHash?: string | null; engineProtocol?: number | null; scope?: import('../core/update-kind.js').UpdateScope; launcher?: { ready: number } } | null>;
+    check(): Promise<{ version: string; hostHash?: string | null; engineProtocol?: number | null; scope?: import('../core/update-kind.js').UpdateScope; launcher?: { ready: number }; notes?: readonly NotesTrack[] } | null>;
     /** Downloads the update found by the last check, reporting progress 0–100. */
     download(onProgress: (percent: number) => void): Promise<void>;
     /** Quits and runs the installer. Does not return in the real implementation. */
@@ -100,6 +100,11 @@ export interface UpdaterPort {
      * install there, in words, with every agent and site still running. Absent = nothing to make ready.
      */
     prepareInstall?(): Promise<void>;
+    /**
+     * Who installs takes it over, before `restarting` is said and any window leaves (Tynn #1129). A rejection ends the
+     * install in words with every window still open. Absent = `quitAndInstall` hands it over itself (the helper).
+     */
+    handOver?(): Promise<void>;
     /** The install will not happen (Tynn #729): the helper's upgrade lease from `prepareInstall` is given back. */
     releaseInstall?(): Promise<void>;
 }
@@ -287,8 +292,9 @@ export class UpdateHost {
         const releases = this.options.releases;
         const running = this.options.runningVersion;
         if (!releases || !running) return Promise.resolve();
+        const tracks = this.#notesTracks;
         return releases().then(
-            (list) => changelogBetween(list, running, offered),
+            (list) => (tracks.length > 0 ? trackChangelog(list, tracks, offered) : changelogBetween(list, running, offered)),
             () => 'unavailable' as const,
         ).then((changelog) => {
             if (this.current.version !== offered) return;
@@ -299,6 +305,8 @@ export class UpdateHost {
         });
     }
 
+    /** The tracks the offer changes, whose own releases carry its notes (a launcher's offer); empty = the single app's. */
+    #notesTracks: readonly NotesTrack[] = [];
     #notesInFlight: Promise<UpdateState> | null = null;
 
     /**
@@ -334,6 +342,7 @@ export class UpdateHost {
         this.inFlight = this.options.port.check().then(
             (found) => {
                 const checkedAt = this.clock();
+                this.#notesTracks = found?.notes ?? [];
                 if (found) {
                     const fetching = this.options.releases && this.options.runningVersion ? { changelog: null } : {};
                     // What it changes (Tynn #413): the window alone, or genie-host too. Said with the offer, kept until it is installed.
@@ -369,7 +378,7 @@ export class UpdateHost {
             this.set({ ...this.current, phase: 'error', error: message });
             return false;
         }
-        this.set({ phase: 'downloaded', version, percent: 100, error: null, checkedAt: this.current.checkedAt, ...(this.current.scope ? { scope: this.current.scope } : {}), ...(this.current.changelog !== undefined ? { changelog: this.current.changelog } : {}) });
+        this.set({ phase: 'downloaded', version, percent: 100, error: null, checkedAt: this.current.checkedAt, ...(this.current.scope ? { scope: this.current.scope } : {}), ...(this.current.launcher ? { launcher: this.current.launcher } : {}), ...(this.current.changelog !== undefined ? { changelog: this.current.changelog } : {}) });
         return true;
     }
 
@@ -457,6 +466,9 @@ export class UpdateHost {
             this.options.caseInsensitive,
         );
         await Promise.all(orphans.map((p) => Promise.resolve(this.options.kill(p.pid)).catch(() => false)));
+        // TAKEN BEFORE ANYONE LEAVES (Tynn #1129): every window leaves on `restarting`, and only the launcher's swap opens
+        // Genie again. Said first, a swap nobody took left the person with no Genie at all.
+        if (this.options.port.handOver) await this.options.port.handOver();
         progress(stopping('restarting', stillStopping));
         const ended = clientOnly ? 'Only the window was updated; genie-host and every agent kept running. ' : this.options.agents ? `${endedReport(live)}${stillStopping > 0 ? ` (${stillStopping} still stopping when the installer started)` : ''}. ` : '';
         const cutOff = interrupted.length > 0 ? `Stopped mid-turn: ${interrupted.map((a) => a.name).join(', ')}${drain.timedOut ? ' (120-second wait expired)' : drain.forced ? ' (Upgrade now chosen)' : ''}. ` : '';

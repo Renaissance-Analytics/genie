@@ -66,21 +66,27 @@ pub struct Context {
     pub lock: Mutex<Option<std::fs::File>>,
     /// Set while this launcher hands its endpoint to a new one: the accept loop lets go of the listener.
     pub handing_over: AtomicBool,
+    /// Set from before this launcher's own update looks for a swap until it has ended (Tynn #1129): a swap asked then would
+    /// go with this process, so it is refused (HANDING_OVER) for the host to ask the launcher that answers next.
+    pub leaving: AtomicBool,
     /// The accept loop is running (it clears this as it lets go).
     pub accepting: AtomicBool,
 }
 
 impl Context {
     pub fn new(roots: Roots, token: String) -> Context {
+        let updates = Arc::new(crate::updates::Shared::default());
+        updates.keep_in(&roots);
         Context {
             roots,
             token,
             busy: Mutex::new(()),
             clients: Mutex::new(Vec::new()),
-            updates: Arc::new(crate::updates::Shared::default()),
+            updates,
             endpoint: String::new(),
             lock: Mutex::new(None),
             handing_over: AtomicBool::new(false),
+            leaving: AtomicBool::new(false),
             accepting: AtomicBool::new(false),
         }
     }
@@ -118,11 +124,27 @@ pub const CLOSE_UI_EVENT: &str = "launcher.closeUi";
 /// How long the clients have to close after they are told, before the launcher ends them.
 pub const CLIENTS_CLOSE: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// How long a window that was open at the host's update has to leave before the launcher takes it as staying.
+pub const WINDOWS_LEAVE: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// The attached clients still running.
 pub fn attached_pids(ctx: &Context) -> Vec<u32> {
     let mut clients = ctx.clients.lock().unwrap_or_else(|p| p.into_inner());
     clients.retain(|c| pid_alive(c.pid));
     clients.iter().map(|c| c.pid).collect()
+}
+
+/// How many of Genie's windows are open: the attached clients, or the one the window's own pid file names
+/// (src/core/genie-running.ts; removed as it quits). A window from before Tynn #1129 does not attach again to a launcher
+/// that replaced its own, and counted as none it was not opened again after the host's update.
+pub fn windows_open(ctx: &Context) -> usize {
+    let named = std::fs::read_to_string(ctx.roots.runtime_dir().join("genie.pid"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["pid"].as_u64())
+        .and_then(|p| u32::try_from(p).ok())
+        .map_or(false, pid_alive);
+    attached_pids(ctx).len().max(named as usize)
 }
 
 /// Every attached client told to close its UI, and waited for; one that has not gone after CLIENTS_CLOSE is ended.
@@ -233,9 +255,13 @@ fn refused(conn: &mut Connection, reason: &str, code: Option<&str>) -> Vec<Value
 fn result(id: &Value, answer: Result<Value, String>) -> Value {
     match answer {
         Ok(value) => json!({"kind": "result", "id": id, "ok": true, "value": value}),
+        Err(reason) if reason == HANDING_OVER => json!({"kind": "result", "id": id, "ok": false, "reason": reason, "code": "handing-over"}),
         Err(reason) => json!({"kind": "result", "id": id, "ok": false, "reason": reason}),
     }
 }
+
+/// A swap asked of a launcher that is leaving (code `handing-over`; src/main/launcher-updates.ts asks again).
+pub const HANDING_OVER: &str = "Genie's launcher is updating itself; ask again in a moment.";
 
 fn unsupported(id: &Value, method: &str) -> Value {
     json!({"kind": "result", "id": id, "ok": false, "reason": format!("{method} is not something this launcher does"), "code": "unsupported"})
@@ -490,14 +516,23 @@ fn apply_as_asked(ctx: &Context, conn: &mut Connection, a: Value) -> Result<Valu
             // The host that drained, going: the swap runs once this answer is sent.
             Some(pid) => {
                 // An install a window asked of the host itself: its windows are still attached as the host goes.
-                ctx.updates.windows_at_update.fetch_max(attached_pids(ctx).len(), Ordering::SeqCst);
-                // Pending from this answer on (Tynn #1129): the launcher's own update waits until the swap has ended.
-                ctx.updates.swap_pending.store(true, Ordering::SeqCst);
-                conn.host_swap = Some(pid);
+                ctx.updates.windows_at_update.fetch_max(windows_open(ctx), Ordering::SeqCst);
+                // Pending from this answer on (Tynn #1129): the launcher's own update waits until the swap has ended. Asked
+                // twice (the link closed before the answer), it is still one swap.
+                let first = !ctx.updates.swap_pending.swap(true, Ordering::SeqCst);
+                // Set BEFORE this look, as `self_update_now` sets `leaving` before its look at swap_pending: one of the two
+                // always sees the other.
+                if first && ctx.leaving.load(Ordering::SeqCst) {
+                    ctx.updates.swap_pending.store(false, Ordering::SeqCst);
+                    return Err(HANDING_OVER.to_string());
+                }
+                if first {
+                    conn.host_swap = Some(pid);
+                }
                 Ok(json!({"accepted": true}))
             }
             None => {
-                let windows = attached_pids(ctx).len();
+                let windows = windows_open(ctx);
                 let _g = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
                 crate::updates::ask_host(&ctx.updates, roots, windows)
             }
@@ -686,6 +721,9 @@ fn serve_connection(ctx: &Arc<Context>, stream: LocalStream) {
                 let told = {
                     let _g = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
                     let told = crate::updates::swap_host(&ctx.updates, &ctx.roots, pid);
+                    // Until Genie is open again, or it is known that it need not be: a launcher that updated itself here
+                    // took the reopening with it.
+                    ctx.updates.reopening.store(true, Ordering::SeqCst);
                     ctx.updates.swap_pending.store(false, Ordering::SeqCst);
                     told
                 };
@@ -694,12 +732,19 @@ fn serve_connection(ctx: &Arc<Context>, stream: LocalStream) {
                 }
                 // "Drain and swap the host, then refresh the UI" (the owner): the windows left when the host installed, so
                 // Genie is opened again, on the client the host came with (or the one it went back to).
-                if ctx.updates.windows_at_update.swap(0, Ordering::SeqCst) > 0 && attached_pids(&ctx).is_empty() {
+                // A window leaves as the swap is taken (Tynn #1129), so it may still be closing: waited for, a moment.
+                let before = ctx.updates.windows_at_update.swap(0, Ordering::SeqCst);
+                let t = std::time::Instant::now();
+                while before > 0 && windows_open(&ctx) >= before && t.elapsed() < WINDOWS_LEAVE {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+                if windows_open(&ctx) < before {
                     match open_window(&ctx) {
                         Ok(v) => eprintln!("genie: Genie opened again after the host's update ({v})"),
                         Err(why) => eprintln!("genie: Genie could not be opened again after the host's update: {why}"),
                     }
                 }
+                ctx.updates.reopening.store(false, Ordering::SeqCst);
             });
         }
         if let Some(build) = conn.self_update.take() {
@@ -768,6 +813,8 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Roots
         context.lock = Mutex::new(Some(lock));
     }
     let ctx = Arc::new(context);
+    // What the last launcher knew of the host's update, before anyone asks this one (Tynn #1129).
+    crate::updates::restore(&ctx.updates, &ctx.roots);
     publish(&ctx)?;
     if let Some(old) = handover {
         eprintln!("genie: took over from the launcher {old}");
@@ -963,15 +1010,22 @@ pub fn self_update(ctx: &Arc<Context>, build: &str) {
     self_update_now(ctx, build);
 }
 
-/// The hand-over itself (self_update, once no host update is in flight).
+/// The hand-over itself (self_update, once no host update is in flight). It returns only when this launcher was kept.
 fn self_update_now(ctx: &Arc<Context>, build: &str) {
-    let roots = &ctx.roots;
     let guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
+    ctx.leaving.store(true, Ordering::SeqCst);
     // A swap accepted while this waited for the lock: it runs first (it waits for this lock too).
-    if ctx.updates.swap_pending.load(Ordering::SeqCst) {
+    if ctx.updates.swap_pending.load(Ordering::SeqCst) || ctx.updates.reopening.load(Ordering::SeqCst) {
+        ctx.leaving.store(false, Ordering::SeqCst);
         drop(guard);
         return self_update_after_the_host(ctx, build);
     }
+    hand_over(ctx, build, guard);
+    ctx.leaving.store(false, Ordering::SeqCst);
+}
+
+fn hand_over(ctx: &Arc<Context>, build: &str, guard: std::sync::MutexGuard<'_, ()>) {
+    let roots = &ctx.roots;
     let before = state::read(&roots.state_file()).ok().and_then(|st| st.track(Track::Launcher.as_str()).cloned());
     let undo_why = |why: String| {
         eprintln!("genie: the launcher's update to {build} did not happen: {why}");

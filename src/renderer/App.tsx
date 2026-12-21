@@ -2631,6 +2631,8 @@ function DesktopApp({ bridge }: AppProps) {
             updates={resolvedBridge?.updates ?? NO_UPDATES}
             onTynnRecheck={resolvedBridge?.tynnRecheck ? () => { void resolvedBridge.tynnRecheck?.().catch(() => {}); } : undefined}
             windowChrome={windowChromeOf({ local: ownBridge })}
+            // Only for this machine's own host: another machine's host is updated from its own prompt (Tynn #1108).
+            clientBuild={resolvedBridge !== undefined && resolvedBridge === ownBridge ? ownBridge.clientBuild ?? null : null}
             // A refused Take over is said, never a dead click (Tynn #529): a remote window's bridge keeps it under the title bar.
             onTakeOver={(agentId) => { void resolvedBridge?.takeOver(agentId).then((r) => {
                 if (!r.ok) { if (!remote.state?.connected) showAlert({ title: 'Take over', body: r.reason }); return; }
