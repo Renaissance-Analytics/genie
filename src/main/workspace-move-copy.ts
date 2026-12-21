@@ -26,6 +26,10 @@ import { rebasePath } from '../core/workspace-move.js';
  * full re-read of them would double the move's time for little: a write that fails is caught by the stream's own error, a
  * truncation by the size, a misplaced or zeroed region by the samples. Every other file (in a code tree, nearly all of them)
  * gets the full comparison.
+ *
+ * MODES (Tynn #1143): every file keeps its mode, and on POSIX every folder too (a 0700 folder stays 0700, not the umask's
+ * default). A folder's mode is set last, deepest first, once everything inside it is written, so a read-only folder never
+ * stops its own copy; the rollback's removeTreeNoFollow opens such a folder before it empties it.
  */
 
 export interface FileDigest { readonly size: number; readonly hash: string; readonly sampled: boolean }
@@ -118,6 +122,8 @@ export async function copyTree(source: string, target: string, options: CopyTree
     const top = await lstat(source);
     if (top.isSymbolicLink() || !top.isDirectory()) throw new Error(`${source} is not a folder`);
     await mkdir(target, { recursive: true });
+    /** Each folder made, and the mode it had: set once the copy is done (POSIX; Windows has no folder modes to keep). */
+    const dirModes: { to: string; mode: number }[] = WIN ? [] : [{ to: target, mode: top.mode & 0o7777 }];
 
     const entries = new Map<string, FileDigest>();
     const linkTargets = new Map<string, string>();
@@ -145,6 +151,7 @@ export async function copyTree(source: string, target: string, options: CopyTree
             }
             if (e.isDirectory()) {
                 await mkdir(to);
+                if (!WIN) dirModes.push({ to, mode: (await lstat(from)).mode & 0o7777 });
                 dirs += 1;
                 queue.push(rel);
                 continue;
@@ -184,6 +191,9 @@ export async function copyTree(source: string, target: string, options: CopyTree
         copiedBytes += written;
         options.onProgress?.({ files: copiedFiles, bytes: copiedBytes });
     });
+
+    // Breadth-first order, reversed: every folder's mode is set after the folders inside it.
+    for (const d of dirModes.reverse()) { check(); await chmod(d.to, d.mode); }
 
     return { files: files.length, dirs, links: linkTargets.size, bytes: copiedBytes, skipped, gitMarkers, entries, linkTargets };
 }
@@ -309,6 +319,8 @@ export async function removeTreeNoFollow(path: string): Promise<void> {
     try { s = await lstat(path); } catch (error) { if (code(error) === 'ENOENT') return; throw error; }
     if (s.isSymbolicLink()) { await unlinkLink(path); return; }
     if (!s.isDirectory()) { await unlinkFile(path); return; }
+    // A folder its owner cannot read, enter or write (a copied 0500 folder, Tynn #1143) is opened first, or nothing in it could go.
+    if (!WIN && (s.mode & 0o700) !== 0o700) await chmod(path, (s.mode & 0o7777) | 0o700).catch(() => {});
     const names = await readdir(path);
     for (let i = 0; i < names.length; i += 16) await Promise.all(names.slice(i, i + 16).map((name) => removeTreeNoFollow(join(path, name))));
     try {

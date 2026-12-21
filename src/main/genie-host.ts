@@ -2634,7 +2634,7 @@ async function main(): Promise<void> {
                 const session = host.probe(a.id);
                 return { id: a.id, name: a.name, running: session?.running === true, inTurn: session?.inTurn === true };
             }),
-            waitForSafe: async (ids) => {
+            waitForSafe: async (ids, signal) => {
                 const scoped = new AgentShutdownDrain({
                     agents: () => hostRegistry.listAgents().filter((a) => ids.includes(a.id)).map(({ id, name }) => {
                         const session = host.probe(id as AgentId);
@@ -2643,10 +2643,15 @@ async function main(): Promise<void> {
                     notify: (id) => { host.handOff(id as AgentId, 'Genie is about to move this workspace to a new folder. Finish your current turn at a safe point; do not start new work. If you are ready sooner, call thumbsUp with reason "shutdown". Genie waits up to 120 seconds, then stops this session, moves the workspace and starts it again on this conversation in the new folder.', 'genie', { retold: true }); },
                 });
                 cliDrains.add(scoped);
+                // A Cancel (Tynn #1143) ends the wait at once; force() before begin() makes begin() end at once too.
+                const onCancel = () => { scoped.force(); };
+                signal?.addEventListener('abort', onCancel, { once: true });
+                if (signal?.aborted) scoped.force();
                 try {
                     const outcome = await scoped.begin('upgrade', () => {});
                     return { interrupted: outcome.interrupted.map((a) => a.id) };
                 } finally {
+                    signal?.removeEventListener('abort', onCancel);
                     cliDrains.delete(scoped);
                 }
             },
