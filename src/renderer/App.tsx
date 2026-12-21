@@ -26,6 +26,7 @@ const noLocalSubscription = () => () => {};
 import { ROW_EMOJI, ROW_EMOJI_MS, type RowSignalKind } from '../core/agent-signals.js';
 import type { Headroom } from '../core/headroom.js';
 import { mailSignals, type MailSignal } from '../core/mail-signals.js';
+import { addExchange, firstTold, liveExchanges, nextExchangeEnd, type OutsideExchange } from '../core/outside-comms.js';
 import { arrive, NO_PULSES, pulse, pulsingIds, type Pulses } from '../core/view-requests.js';
 import { CHAT_LIVE_LINES } from '../core/chat-window.js';
 import { DEFAULT_ROUTE, canonicalAgentRoute, carryChat, formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
@@ -1326,6 +1327,15 @@ function DesktopApp({ bridge }: AppProps) {
     useEffect(() => { setSendKey(sendKeyFrom(features.settings.values)); }, [features.settings.values]);
     const soundSettings = useRef(features.settings.values);
     soundSettings.current = features.settings.values;
+    /*
+     * OUTSIDE COMMUNICATIONS GOING ON (Tynn #1111): mail from agents on other workstations, for the title bar's right side while
+     * each exchange goes on. Kept by the one action handler below (its sound is the generic path's: `outsidemail` is an alert
+     * kind), so a probe's action shows what a real one shows; one timer redraws the header when the oldest exchange ends.
+     */
+    const [outsideList, setOutsideList] = useState<readonly OutsideExchange[]>([]);
+    const outsideTold = useRef(new Set<string>());
+    const outsideRoster = useRef(snapshot.agents);
+    outsideRoster.current = snapshot.agents;
     // ...and the row's emoji (genie#1209): 👍 thumbsUp, ✅ imDone, 🧞 a Genie action, on that agent's row for a moment.
     const [rowEmoji, setRowEmoji] = useState<Readonly<Record<string, string>>>({});
     // Each provider's rate limit for the Dashboard header (buffered in main; this only stores what arrives).
@@ -1370,6 +1380,15 @@ function DesktopApp({ bridge }: AppProps) {
                 showAlert({ title: action.title, body: action.body, osOnly: true });
                 return;
             }
+            // MAIL FROM ANOTHER WORKSTATION (Tynn #1111): the exchange shows on the title bar's right side; its sound below.
+            if (action.kind === 'outsidemail' && action.agentId && action.id && action.from) {
+                // One message sounds and shows once, however often this window is told of it.
+                if (!firstTold(outsideTold.current, action.id)) return;
+                const to = outsideRoster.current.find((a) => a.id === action.agentId)?.name ?? 'an agent';
+                const now = Date.now();
+                const ex = { id: action.id, from: action.from, to, station: action.station ?? '', at: now };
+                setOutsideList((list) => addExchange(list, ex, now));
+            }
             // HOW A CLAUDE SIGN-IN OR SIGN-OUT CAME OUT (Tynn #1011).
             if (action.kind === 'account-notice') {
                 showAlert({ title: action.title ?? 'Accounts', body: action.body ?? '' });
@@ -1400,6 +1419,13 @@ function DesktopApp({ bridge }: AppProps) {
     }, [resolvedBridge, showAlert]);
     // MAIL BETWEEN AGENTS ON THE BOARD (genie#1209): a send starts a signal, a read marks it, a tick lets it go.
     const [mailSignalList, setMailSignalList] = useState<readonly MailSignal[]>([]);
+    const [outsideTick, setOutsideTick] = useState(0);
+    useEffect(() => {
+        const end = nextExchangeEnd(outsideList, Date.now());
+        if (end === null) return;
+        const t = setTimeout(() => { setOutsideList((list) => liveExchanges(list, Date.now())); setOutsideTick((n) => n + 1); }, Math.max(0, end - Date.now()) + 50);
+        return () => clearTimeout(t);
+    }, [outsideList, outsideTick]);
     useEffect(() => resolvedBridge?.onAction?.((action) => {
         if (action.kind === 'mail-sent' && action.agentId && action.to && action.id) setMailSignalList((s) => mailSignals(s, { kind: 'sent', id: action.id!, from: action.agentId!, to: action.to!, at: Date.now() }));
         else if (action.kind === 'mail-read' && action.ids) setMailSignalList((s) => mailSignals(s, { kind: 'read', ids: action.ids!, at: Date.now() }));
@@ -2404,6 +2430,7 @@ function DesktopApp({ bridge }: AppProps) {
         <SoundCuesContext.Provider value={soundCuesView}>
         <Shell
             alertToasts={alertToasts}
+            outsideExchanges={outsideList}
             onDismissAlert={dismissAlert}
             pulsingWorkspaces={pulsingIds(pulses)}
             rowEmoji={rowEmoji}

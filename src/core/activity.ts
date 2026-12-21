@@ -34,7 +34,7 @@ const GROUP: Readonly<Record<CueKind, ActivityGroup | null>> = {
     flowdone: 'flows',
     question: 'questions', approval: 'questions', genieneeds: 'questions', mail: 'questions',
     ghsecurity: 'alerts', ghci: 'alerts', broken: 'alerts', sitedown: 'alerts', exits: 'alerts', ratelimit: 'alerts', limited: 'alerts',
-    started: null, stopped: null, resumed: null, edits: null, runs: null, reads: null, fetches: null, agentmail: null,
+    started: null, stopped: null, resumed: null, edits: null, runs: null, reads: null, fetches: null, agentmail: null, outsidemail: null,
     siteup: null, serviceup: null, ghissue: null, ghpr: null,
 };
 
@@ -187,7 +187,9 @@ export function activityView(cues: SoundCues, filter: ActivityFilter, ctx: { now
         const subject = cueSubject(cue, names);
         // A question is its own row, each waiting on its own answer: two from one agent back to back are two rows.
         const own = GROUP[cue.kind] === 'questions' ? `|${cue.deckId ?? cue.detail}` : '';
-        const key = `${cue.kind}|${subjectKey(cue, subject)}|${cue.what ?? ''}${own}`;
+        // Mail from another workstation is one row per sender (Tynn #1111): its context is who wrote.
+        const from = cue.kind === 'outsidemail' ? `|${cue.context ?? ''}` : '';
+        const key = `${cue.kind}|${subjectKey(cue, subject)}|${cue.what ?? ''}${own}${from}`;
         if (run && run.key === key) { run.cues.push(cue); continue; }
         close();
         run = { key, cues: [cue], subject };

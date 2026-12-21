@@ -210,7 +210,7 @@ export function actionOfToolSignal(raw: unknown): CueAction | null {
             return typeof signal.title === 'string' && typeof signal.body === 'string' ? { agentId: null, kind: 'limit-alert', title: signal.title, body: signal.body } : null;
         case 'mail': {
             const mail = readMailSignal(signal.mail);
-            return mail ? { agentId: mail.agentId, kind: mail.kind } : null;
+            return mail ? { agentId: mail.agentId, kind: mail.kind, ...(mail.kind === 'outsidemail' ? { id: mail.id, from: mail.from } : {}) } : null;
         }
         case 'thing':
             return readThingSignal(signal.thing);
@@ -310,6 +310,7 @@ export class ActivityRecorder {
                 ...(text(a.workspaceId) ? { workspaceId: text(a.workspaceId) } : {}), ...(text(a.title) ? { title: text(a.title) } : {}),
                 ...(text(a.body) ? { body: text(a.body) } : {}), ...(text(a.reason) ? { reason: text(a.reason) } : {}),
                 ...(text(a.tool) ? { tool: text(a.tool) } : {}), ...(text(a.context) ? { context: text(a.context) } : {}),
+                ...(text(a.id) ? { id: text(a.id) } : {}), ...(text(a.from) ? { from: text(a.from) } : {}),
                 ...(Array.isArray(a.alerts) ? { alerts: a.alerts as CueAction['alerts'] } : {}),
             });
             return true;

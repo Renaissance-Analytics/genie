@@ -61,6 +61,7 @@ export const CUE_LOOK: Readonly<Record<CueKind, CueLook>> = {
     plans: { icon: 'list-checks', tone: 'info' },
     mail: { icon: 'mail', tone: 'needs' },
     agentmail: { icon: 'send', tone: 'info' },
+    outsidemail: { icon: 'radio-tower', tone: 'info' },
     exits: { icon: 'circle-x', tone: 'bad' },
     siteup: { icon: 'server', tone: 'ok' },
     sitedown: { icon: 'server-off', tone: 'bad' },
@@ -201,6 +202,9 @@ export interface CueAction {
     readonly alerts?: readonly CueAbout[] | undefined;
     /** What it was about, in words, when the host said it (a flow's result, Tynn #1134). */
     readonly context?: string | undefined;
+    /** Mail from another workstation (Tynn #1111): its id here, and its sender as a person reads it. */
+    readonly id?: string | undefined;
+    readonly from?: string | undefined;
 }
 
 export interface CueAgent {
@@ -252,7 +256,8 @@ export function cueOfAction(action: CueAction, agents: readonly CueAgent[], at: 
     const workspaceId = agent?.workspaceId ?? (typeof action.workspaceId === 'string' && action.workspaceId !== '' ? action.workspaceId : null);
     const said = action.reason ?? action.tool;
     return {
-        id,
+        // One message is one event (Tynn #1111): heard twice, it is the same cue.
+        id: action.kind === 'outsidemail' && action.id ? `mail:${action.id}` : id,
         kind: action.kind,
         workspaceId,
         agentId: action.agentId,
@@ -262,7 +267,7 @@ export function cueOfAction(action: CueAction, agents: readonly CueAgent[], at: 
         ...(action.alerts?.length ? { about: action.alerts } : {}),
         // What the host said it was (a flow's name and result), else what the agent's row says now (Tynn #1134).
         ...(typeof action.title === 'string' && action.title !== '' ? { what: action.title } : {}),
-        ...(typeof action.context === 'string' && action.context !== '' ? { context: action.context } : agentContext(action.kind, agent)),
+        ...(typeof action.context === 'string' && action.context !== '' ? { context: action.context } : action.kind === 'outsidemail' && action.from ? { context: `From ${action.from}` } : agentContext(action.kind, agent)),
     };
 }
 
@@ -307,6 +312,7 @@ const CUE_EVENT: Readonly<Record<CueKind, string>> = {
     plans: 'Updated its plan',
     mail: 'Mail for you',
     agentmail: 'Wrote to an agent',
+    outsidemail: 'Mail from another workstation',
     exits: 'Process exited',
     siteup: 'Site up',
     sitedown: 'Site down',
