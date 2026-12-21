@@ -1,6 +1,6 @@
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { fileAddedEvent, ignoredPath, matchesFileTrigger, planFileMove, shellTemplatesInFileFlow } from '../src/core/file-trigger.js';
+import { fileAddedEvent, ignoredPath, matchesFileTrigger, planFileMove } from '../src/core/file-trigger.js';
 
 /**
  * A FILE ADDED TO A WORKSPACE STARTS A FLOW (genie#1204 item 5 — Genie 1's `files:added`, main/flows/file-source.ts).
@@ -102,24 +102,5 @@ describe('where a move lands (genie/file_move: no shell, inside the workspace, n
         const escape = planFileMove(ROOT, join(ROOT, 'uploads/big.png'), '../elsewhere', none);
         expect(escape.ok).toBe(false);
         expect(escape.ok ? '' : escape.reason).toMatch(/outside the workspace/);
-    });
-});
-
-describe('a file name never reaches a shell', () => {
-    const graph = (command: string, trigger = 'genie/file_added') => ({
-        nodes: [
-            { id: 't', kind: trigger, config: { workspace: 'tynn' } },
-            { id: 's', kind: 'genie/terminal_run', config: { workspace: 'tynn', command } },
-        ],
-    });
-
-    it('a command step that templates a value, in a flow a file starts, is named — a file name can carry $(…) or ;', () => {
-        expect(shellTemplatesInFileFlow(graph('mv "{{in.path}}" .untracked/'))).toEqual(['s']);
-        expect(shellTemplatesInFileFlow(graph('echo {{ in.name }}'))).toEqual(['s']);
-    });
-
-    it('CONTROL: a command with no template, or a templated command in a SCHEDULED flow, is not', () => {
-        expect(shellTemplatesInFileFlow(graph('git status'))).toEqual([]);
-        expect(shellTemplatesInFileFlow(graph('echo {{in.firedAt}}', 'schedule_trigger'))).toEqual([]);
     });
 });

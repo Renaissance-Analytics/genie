@@ -5,7 +5,7 @@ import { canonicalFlowDocument, FLOW_SCHEMA_URL, type FlowDocument } from './flo
 import { flowReach, stepLabel } from './flow-reach.js';
 import { SCHEDULE_PRESETS } from './flow-schedule.js';
 import { Catalog } from './catalog.js';
-import { builtinFlowPackage } from './builtin-flow-nodes.js';
+import { builtinFlowPackage, stepRole, takesNoValues } from './builtin-flow-nodes.js';
 import { catalogFlowKinds } from './catalog-projections.js';
 
 /** Genie's flow steps, as the catalog holds them (ADF A5): what this module offers until told the host's catalog. */
@@ -274,7 +274,8 @@ export function waitMs(text: unknown): number | null {
 /**
  * What the ENGINE cannot see and Genie refuses at save (the store's door and the runner's, main/flow-kinds.ts): a kind
  * Genie's runner does not execute, a Wait it cannot honour, and a cycle (the engine aborts a cyclic run — after running
- * every node above the loop). A kind nobody registered is left to the engine, which names it in its own words.
+ * every node above the loop); and a program step that names a value where none may (`programValueProblems`). A kind nobody
+ * registered is left to the engine, which names it in its own words.
  */
 export function structuralProblems(document: unknown): FlowProblem[] {
     const { nodes, edges } = graphOf(document);
@@ -293,31 +294,38 @@ export function structuralProblems(document: unknown): FlowProblem[] {
             else if (waitMs(config.duration) === null) problems.push({ nodeId: id, message: `the duration "${String(config.duration ?? '')}" is not one Genie can wait: a number and ms, s, m or h, up to 24h` });
         }
     }
-    problems.push(...outsideMailShellProblems(nodes));
+    problems.push(...programValueProblems(document));
     const cycle = findCycle(nodes, edges);
     if (cycle.length > 0) problems.push({ nodeId: cycle[0]!, message: `the steps ${cycle.join(' → ')} form a loop; a flow runs once through, so a loop never ends. Remove one connection` });
     return problems;
 }
 
-/** The Genie tool steps that start programs: in a flow another workstation's mail starts, none of their fields names a value. */
-const PROGRAM_TOOLS = new Set(['@genie/processes', '@genie/manageTerminals', '@genie/sites', '@genie/services']);
 const TEMPLATED = /\{\{[^}]*\}\}/;
 const templated = (value: unknown): boolean =>
     typeof value === 'string' ? TEMPLATED.test(value)
         : Array.isArray(value) ? value.some(templated)
             : value !== null && typeof value === 'object' && Object.values(value).some(templated);
 
+/** Who starts the flow, what of theirs a step would name, and what to do instead: by outside trigger. */
+const OUTSIDE_WORDS: Readonly<Record<string, readonly [string, string, string]>> = {
+    'genie/file_added': ['a file starts', 'a file name', 'Use genie/file_move to move the file, or settings that name no value'],
+    'genie/outside_mail': ['another workstation’s mail starts', 'the message', 'Hand the message to an agent with Prompt an agent, or use settings that name no value'],
+};
+
 /**
- * ANOTHER WORKSTATION'S WORDS NEVER REACH A SHELL (Tynn #1111). A message's text can be `$(curl …)`, so in a flow that
- * `genie/outside_mail` starts, no command names a value: not the message's, nor an earlier step's, which can carry it on.
- * The file trigger's rule (core/file-trigger.ts), for a sender on another machine. Refused at save and again at a run.
+ * THE ONE RULE FOR TEMPLATED VALUES IN PROGRAM STEPS (Tynn #1111, #1144). In a flow an outside trigger starts, a step that
+ * runs a command or starts a program has fixed settings: none of them, nested ones too, names a value; not the trigger's, nor
+ * an earlier step's, which can carry it on. Which steps and triggers those are is declared with them (core/builtin-flow-nodes.ts).
+ * Read by the form (core/forms.ts) and, through `structuralProblems`, by the canvas, the store and every run.
  */
-function outsideMailShellProblems(nodes: readonly DocNode[]): FlowProblem[] {
-    const kindOf = (n: DocNode): string => (typeof n.kind === 'string' ? canonicalKind(n.kind) : '');
-    if (!nodes.some((n) => kindOf(n) === 'genie/outside_mail')) return [];
+export function programValueProblems(document: unknown): FlowProblem[] {
+    const nodes = graphOf(document).nodes.map((n) => ({ id: String(n.id ?? ''), kind: typeof n.kind === 'string' ? canonicalKind(n.kind) : '', config: n.config }));
+    const trigger = nodes.find((n) => stepRole(n.kind) === 'outside trigger');
+    if (!trigger) return [];
+    const [starts, words, instead] = OUTSIDE_WORDS[trigger.kind] ?? ['somebody else starts', 'their words', 'Use settings that name no value'];
     return nodes
-        .filter((n) => (kindOf(n) === 'genie/terminal_run' ? templated(n.config?.command) || templated(n.config?.cwd) : PROGRAM_TOOLS.has(kindOf(n)) && templated(n.config)))
-        .map((n) => ({ nodeId: String(n.id ?? ''), message: 'a flow another workstation’s mail starts cannot put a value into a command: the message can carry shell syntax ($(…), ;). Use a command that names no value, or hand the message to an agent with Prompt an agent' }));
+        .filter((n) => takesNoValues(n.kind) && templated(n.config))
+        .map((n) => ({ nodeId: n.id, message: `a flow ${starts} cannot put a value into a step that runs a command or starts a program: ${words} can carry shell syntax ($(…), ;). ${instead}` }));
 }
 
 function getNodeKindQuiet(kind: string): NodeKindDefinition | null {

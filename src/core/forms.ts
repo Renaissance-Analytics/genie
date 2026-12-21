@@ -1,5 +1,6 @@
 import { basename, relative } from 'node:path';
 import { parseCron, timeZoneProblem } from './cron.js';
+import { programValueProblems } from './flow-canvas.js';
 import { flowDocument, flowNodes } from './flow-form.js';
 import { defaultSiteName, normalizeSiteName, siteNameProblem } from './gen-name.js';
 import { CUSTOM_KINDS, SERVICE_CATALOG } from './services.js';
@@ -138,7 +139,6 @@ export function validateFlowForm(form: FlowForm): Problem[] {
     if (form.name.trim().length === 0) problems.push({ field: 'name', message: 'A flow needs a name.' });
     // A folder the person typed: relative, inside the workspace.
     const outside = (folder: string) => /^([a-zA-Z]:)?[\\/]/.test(folder) || folder.split(/[\\/]/).includes('..');
-    const fileFlow = flowNodes(form.document).some((n) => n.kind === 'genie/file_added');
     for (const n of flowNodes(form.document)) {
         const value = (key: string) => (typeof n.config?.[key] === 'string' ? (n.config[key] as string).trim() : '');
         if (n.kind === 'genie/file_added') {
@@ -148,8 +148,6 @@ export function validateFlowForm(form: FlowForm): Problem[] {
         } else if (n.kind === 'genie/file_move') {
             if (!value('to')) problems.push({ field: 'moveTo', message: `Node ${n.id}: which folder to move the file into — a relative path like .untracked.` });
             else if (outside(value('to'))) problems.push({ field: 'moveTo', message: `Node ${n.id}: the folder must be inside the workspace — a relative path like .untracked.` });
-        } else if (fileFlow && n.kind === 'genie/terminal_run' && /\{\{[^}]*\}\}/.test(value('command'))) {
-            problems.push({ field: 'command', message: `Node ${n.id}: a flow a file starts cannot put the file into a command — a file name can carry shell syntax. Use Move the file, or a command that does not name the file.` });
         }
         const text = (key: string) => (typeof n.config?.[key] === 'string' ? (n.config[key] as string).trim() : '');
         if (/(^|\/)schedule_trigger$/.test(n.kind)) {
@@ -169,6 +167,7 @@ export function validateFlowForm(form: FlowForm): Problem[] {
             if (!text('prompt')) problems.push({ field: 'prompt', message: `Node ${n.id}: a prompt to send is needed.` });
         }
     }
+    for (const p of programValueProblems(form.document)) problems.push({ field: 'command', message: `Node ${p.nodeId}: ${p.message}.` });
     return problems;
 }
 
