@@ -632,6 +632,9 @@ fn a_swap_asked_while_the_launcher_hands_over_is_told_so_and_not_taken() {
     let asked = host_link.call("launcher.apply", json!([{"track": "host", "afterPid": 999_999_999u32}]));
     assert_eq!(asked["ok"], false, "a launcher that is leaving takes no swap: {asked}");
     assert_eq!(asked["code"], "handing-over", "and says so, for the host to ask the next one: {asked}");
+    // The one it started never takes the pipe here: the old launcher ends it, and this test leaves nothing running.
+    let new: u32 = std::fs::read_to_string(r.data.join("handover-pid.txt")).unwrap().trim().parse().unwrap();
+    wait_for("the new launcher that did not take the pipe was ended", 30, || !pid_alive(new));
     drop(l);
 }
 

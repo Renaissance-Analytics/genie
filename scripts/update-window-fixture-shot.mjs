@@ -52,6 +52,13 @@ const base = { version: NEW, percent: null, error: null, checkedAt: 1, scope: { 
 let state: object = shot === 'notes' ? { ...base, phase: 'error', error: 'Genie\\u2019s launcher did not take the update: no launcher is listening.' } : shot === 'drain' ? { ...base, phase: 'installing', percent: 100, installing: { step: 'waiting', agents: 3, left: 2, waiting: [{ id: 'a1', name: 'builder' }] } } : { ...base, phase: 'available' };
 const said: string[] = [];
 (window as unknown as { __said: string[] }).__said = said;
+// Which button to click arrives in the page's address, never pasted into code it runs (test/cdp-code-strings.test.ts). The
+// element's own click: a synthetic mouse event over the title bar's drag region never arrives on Windows.
+(window as unknown as { __press: (step: string) => boolean }).__press = (step) => {
+    const e = document.querySelector<HTMLElement>(new URLSearchParams(location.search).get(step) ?? 'none');
+    e?.click();
+    return e !== null;
+};
 const heard = new Set<(s: object) => void>();
 const updates = { state: async () => state, subscribe: (cb: (s: object) => void) => { heard.add(cb); return () => { heard.delete(cb); }; }, check: async () => { state = { ...base, phase: 'available', userInitiated: true }; for (const cb of heard) cb(state); return state; }, download: async () => { said.push('download'); return true; }, install: async () => { said.push('install'); return null; }, openLauncher: async () => { said.push('openLauncher'); return true; } };
 const integrations = { tynnSignedIn: false, tynn: { host: 'https://tynn.ai', user: null, signInUrl: null, message: null, tooOld: { minGenie: '2.0.0-beta.69', reason: tooOldReason('2.0.0-beta.69') } }, github: {}, gated: [], lastSync: null, mcp: { url: null, verified: null } };
@@ -74,10 +81,11 @@ const { default: tailwindcss } = await import('@tailwindcss/vite');
 await build({ configFile: false, root: resolve('.'), base: './', logLevel: 'warn', plugins: [tailwindcss()], define: { __GENIE_VERSION__: '"fixture"' }, esbuild: { jsx: 'automatic' }, build: { outDir: join(work, 'dist'), emptyOutDir: true, rollupOptions: { input: join(work, 'index.html') } } });
 
 const SHOTS = [
-    { name: 'update-window-failed', shot: 'notes', click: '[data-update-chip]', then: { name: 'update-window-track-notes', click: '[data-action="update-check"]' } },
-    { name: 'tynn-refuses-the-older-host', shot: 'tynn', click: null },
+    { name: 'update-window-failed', shot: 'notes', action: '[data-action="launcher-updates"]', click: '[data-update-chip]', then: { name: 'update-window-track-notes', click: '[data-action="update-check"]' } },
+    { name: 'tynn-refuses-the-older-host', shot: 'tynn', action: '[data-tynn-update]', click: null },
     { name: 'window-while-the-host-drains', shot: 'drain', click: null },
 ];
+writeFileSync(join(work, 'shots.json'), JSON.stringify(SHOTS));
 writeFileSync(join(work, 'main.cjs'), `
 const { app, BrowserWindow } = require('electron');
 const fs = require('fs'), path = require('path');
@@ -87,30 +95,25 @@ app.on('window-all-closed', () => {});
 app.commandLine.appendSwitch('allow-file-access-from-files');
 app.whenReady().then(async () => {
     const seen = [];
-    for (const s of ${JSON.stringify(SHOTS)}) {
+    for (const s of JSON.parse(fs.readFileSync(path.join(work, 'shots.json'), 'utf8'))) {
         const w = new BrowserWindow({ width: 1280, height: 820, useContentSize: true, frame: false, show: true, backgroundColor: '#0a0a0c', webPreferences: { webSecurity: false } });
         const errors = [];
         w.webContents.on('console-message', (e) => { if (e.level === 'error') errors.push(String(e.message).slice(0, 300)); });
-        await w.loadFile(path.join(work, 'dist', path.basename(work), 'index.html'), { search: 'shot=' + s.shot });
+        await w.loadFile(path.join(work, 'dist', path.basename(work), 'index.html'), { query: { shot: s.shot, click: s.click || '', then: s.then ? s.then.click : '', action: s.action || '' } });
         await sleep(2000);
-        const clickOn = async (selector) => {
-            // The element's own click: a synthetic mouse event over the title bar's drag region never arrives on Windows.
-            const at = await w.webContents.executeJavaScript('(() => { const e = document.querySelector(' + JSON.stringify(selector) + '); if (!e) return false; e.click(); return true; })()', true);
-            await sleep(700);
-            return Boolean(at);
-        };
-        let clicked = s.click ? await clickOn(s.click) : null;
+        const press = async (code) => { const there = await w.webContents.executeJavaScript(code, true); await sleep(700); return there; };
+        let clicked = s.click ? await press("window.__press('click')") : null;
         fs.writeFileSync(path.join(out, s.name + '.png'), (await w.webContents.capturePage()).toPNG());
         const before = await w.webContents.executeJavaScript("document.body.innerText.replace(/\\\\s+/g, ' ')");
         if (s.then) {
-            clicked = clicked && await clickOn(s.then.click);
+            clicked = clicked && await press("window.__press('then')");
             fs.writeFileSync(path.join(out, s.then.name + '.png'), (await w.webContents.capturePage()).toPNG());
         }
         const text = await w.webContents.executeJavaScript("document.body.innerText.replace(/\\\\s+/g, ' ')");
         const screen = await w.webContents.executeJavaScript("document.querySelector('[data-install-screen]') !== null");
-        const action = s.shot === 'notes' ? await clickOn('[data-action="launcher-updates"]') : s.shot === 'tynn' ? await clickOn('[data-tynn-update]') : null;
+        const action = s.action ? await press("window.__press('action')") : null;
         const said = await w.webContents.executeJavaScript('window.__said');
-        seen.push({ ...s, clicked, before, text, screen, action, said, errors });
+        seen.push({ ...s, clicked, before, text, screen, acted: action, said, errors });
         w.destroy();
     }
     fs.writeFileSync(path.join(out, 'seen.json'), JSON.stringify(seen, null, 2));
@@ -131,9 +134,9 @@ for (const n of SHOTS.flatMap((s) => [s.name, ...(s.then ? [s.then.name] : [])])
 const has = (s, ...words) => words.every((w) => s.text.includes(w));
 check(seen.notes.before.includes('no launcher is listening') && seen.notes.before.includes('Retry'), 'the failure, clicked, says why and offers Retry', seen.notes.before.slice(-300));
 check(seen.notes.clicked && has(seen.notes, 'Genie host 2026.12.18-2', 'Genie client 2026.12.18-2', 'Agents keep their place', 'The window stays open', 'A calmer title bar'), 'the update window shows each part’s notes, from its own release', seen.notes.text.slice(0, 700));
-check(!/Download|No release notes/.test(seen.notes.text) && seen.notes.action && seen.notes.said.join() === 'openLauncher', 'its button opens the launcher’s Updates; there is no Download', seen.notes.said);
+check(!/Download|No release notes/.test(seen.notes.text) && seen.notes.acted && seen.notes.said.join() === 'openLauncher', 'its button opens the launcher’s Updates; there is no Download', seen.notes.said);
 check(has(seen.tynn, 'Update the Genie host to use Tynn', '2026.12.18-1', '2026.12.18-2', 'Open Updates') && !seen.tynn.text.includes('This Genie is too old'), 'Tynn refusing an older host: which part, both builds', seen.tynn.text.slice(0, 900));
-check(seen.tynn.action && seen.tynn.said.join() === 'openLauncher', 'and its button opens the launcher’s Updates', seen.tynn.said);
+check(seen.tynn.acted && seen.tynn.said.join() === 'openLauncher', 'and its button opens the launcher’s Updates', seen.tynn.said);
 check(!seen.drain.screen && /Installing Genie 2026\.12\.18-2/.test(seen.drain.text), 'while the host drains: no screen over the window, and the title bar says it', seen.drain.text.slice(0, 300));
 for (const s of Object.values(seen)) if (s.errors.length) console.log(`  console errors in ${s.shot}: ${JSON.stringify(s.errors.slice(0, 4))}`);
 console.log(failed === 0 ? '\nUPDATE WINDOW FIXTURE OK' : `\nUPDATE WINDOW FIXTURE: ${failed} FAILED`);
