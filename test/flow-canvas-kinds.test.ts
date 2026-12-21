@@ -63,11 +63,19 @@ describe('each palette kind runs, and does what it says', () => {
         expect(h.commands).toEqual([]);
     });
 
-    it('"An agent on another workstation writes" trigger (Tynn #1111): the message goes on to the next step', async () => {
+    it('"An agent on another workstation writes" trigger (Tynn #1111): the message goes on to the next step, and never into a command', async () => {
         const h = harness();
         const mail = { id: 'msg_1', from: 'kai@shop@BetaBox', to: 'rhea', toAgentId: 'agent_r', workspaceId: WS, station: 'BetaBox', text: 'green', sentAt: '2026-10-26T00:00:00.000Z' };
-        await h.run(onCanvas([n('t', 'genie/outside_mail', { workspace: WS }), sink('s', 'echo {{in.from}} to {{in.to}}: {{in.text}}', 240)], [e('t', 's')]), { nodeId: 't', mail });
-        expect(h.commands).toEqual(['echo kai@shop@BetaBox to rhea: green']);
+        const trigger = n('t', 'genie/outside_mail', { workspace: WS });
+        const prompt = n('a', 'genie/agent_prompt', { agent: 'atlas@ws-example', prompt: '{{in.from}} to {{in.to}}: {{in.text}}' }, 240);
+        expect(await h.run(onCanvas([trigger, prompt, sink('s', 'echo told', 480)], [e('t', 'a'), e('a', 's')]), { nodeId: 't', mail })).toMatchObject({ outcome: 'ran' });
+        expect(h.prompts).toEqual([['atlas@ws-example', 'kai@shop@BetaBox to rhea: green']]);
+        expect(h.commands).toEqual(['echo told']);
+        // Another station's words are data: a command that would carry them is refused at run too, and nothing runs.
+        const shell = harness();
+        const refused = await shell.run(onCanvas([trigger, sink('s', 'echo {{in.text}}', 240)], [e('t', 's')]), { nodeId: 't', mail }).then((r) => r.outcome, () => 'threw');
+        expect(refused).not.toBe('ran');
+        expect(shell.commands).toEqual([]);
     });
 
     it('Prompt an agent: the agent is prompted, and its reply goes on to the next step', async () => {

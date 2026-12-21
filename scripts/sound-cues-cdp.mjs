@@ -376,10 +376,16 @@ try {
         // Linux VM's session does not resize the window (1221-042107-bdff64). So the buttons' real width is read once, with no
         // emulation, and the page is told they are that wide at the right edge of each width measured here.
         await cdp.send('Emulation.clearDeviceMetricsOverride');
+        // The page can still say the emulated width for a while after: read at once, a 1536 px window with 15 px of buttons said
+        // -241 (run 1221-044458-237d2c). So: wait until the buttons are inside the page. If they never are, the page is told
+        // 138 px, which is what the app itself keeps clear when it cannot use the rect (core/window.ts CONTROLS_FALLBACK_INSET).
+        const settled = await waitFor(cdp, `(() => { const o = navigator.windowControlsOverlay; if (!o?.visible) return true; const r = o.getTitlebarAreaRect(); return r.width > 0 && r.x + r.width <= window.innerWidth; })()`, 15_000);
         await sleep(1000);
+        console.log(`  the window's edge settled: ${settled}`);
         const buttons = await cdp.evaluate(`(() => {
             const o = navigator.windowControlsOverlay; const r = o?.visible ? o.getTitlebarAreaRect() : null;
-            const gap = r && r.width > 0 ? Math.round(window.innerWidth - r.x - r.width) : null;
+            const read = r && r.width > 0 ? Math.round(window.innerWidth - r.x - r.width) : null;
+            const gap = read !== null && read < 0 ? 138 : read;
             if (gap !== null) Object.defineProperty(o, 'getTitlebarAreaRect', { configurable: true, value: () => new DOMRect(0, 0, window.innerWidth - gap, 36) });
             return gap;
         })()`);
