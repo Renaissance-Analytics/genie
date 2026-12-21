@@ -258,7 +258,7 @@ function nodeName(graph: FlowGraph, id: string): string {
     if (!node) return id;
     const data = (node.data ?? {}) as { kind?: string; label?: string; config?: Record<string, unknown> };
     const kind = canonicalKind(String(data.kind ?? node.type ?? ''));
-    if (kind.startsWith('genie/') && !/file_added$/.test(kind)) return stepLabel({ kind, config: data.config });
+    if (kind.startsWith('genie/') && !/(file_added|outside_mail)$/.test(kind)) return stepLabel({ kind, config: data.config });
     return data.label ?? getNodeKind(kind)?.label ?? id;
 }
 
@@ -296,6 +296,7 @@ function kindIcon(kind: string): string {
     if (kind === '@particle-academy/schedule_trigger') return 'clock';
     if (/trigger$/.test(kind)) return 'play';
     if (kind === 'genie/file_added') return 'file-plus';
+    if (kind === 'genie/outside_mail') return 'radio-tower';
     if (kind === 'genie/terminal_run') return 'terminal';
     if (kind === 'genie/agent_prompt') return 'message-square';
     if (kind === 'genie/knowledge_add') return 'brain';

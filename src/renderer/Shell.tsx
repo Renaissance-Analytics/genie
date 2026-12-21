@@ -28,6 +28,7 @@ import { ApprovalToastStack, useApprovalToasts } from './components/ApprovalToas
 import { AlertToasts, type AlertToast } from './components/AlertToasts.js';
 import { ToastColumn } from './components/ToastColumn.js';
 import { NoticeToastStack, useNoticeToasts } from './components/NoticeToasts.js';
+import type { OutsideExchange } from '../core/outside-comms.js';
 import { earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
 import type { LiveSession } from '../core/roster.js';
 import { turnStopOffered } from '../core/agent-view.js';
@@ -216,6 +217,8 @@ export interface ShellProps {
     /** Answering from the DECK names its agent, because the route is not on that agent. */
     /** Genie's own alert toasts (genie#1211), drawn in the same bottom-left column as the approvals, above them (Tynn #730). */
     alertToasts?: readonly AlertToast[] | undefined;
+    /** Mail from agents on other workstations still going on (Tynn #1111): the title bar's right side shows it. */
+    outsideExchanges?: readonly OutsideExchange[] | undefined;
     onDismissAlert?: ((id: string) => void) | undefined;
     /** An inline answer on a Deck item. The ITEM travels, because which channel it takes is decided by its id. */
     onAnswerDeckItem: (item: DeckItem, optionId: string, note?: string) => void;
@@ -510,6 +513,7 @@ export function Shell({
     onAnswerApproval,
     onAnswerDeckItem,
     alertToasts,
+    outsideExchanges,
     onDismissAlert,
     onAnswerDeckForm,
     deckFormRefusal,
@@ -772,6 +776,7 @@ export function Shell({
                     setUpdateOpen(true); void updates.notes?.();
                 }}
                 // THE AGENTINBOX among the header's system icons (beta.33 item 19): it opens and closes the flyout.
+                outside={outsideExchanges && outsideExchanges.length > 0 ? { exchanges: outsideExchanges, onOpen: featureAsk && !scoped ? () => openInbox('') : undefined } : undefined}
                 inbox={featureAsk && !scoped ? { unread: features.inbox ? features.inbox.unread.length : null, open: inboxOpen, onToggle: () => openInbox(inboxOpen ? null : '') } : undefined}
                 workspace={onScreen ? { name: onScreen.name ?? folderName(onScreen.path), color: onScreen.color ?? null } : null}
                 flows={flowsLive.length > 0 || flowsEnded.length > 0 ? { live: flowsLive, ended: flowsEnded, now: Date.now(), workspaceId: scoped ? scoped.workspaceId : null, onOpen: (flowId) => { void onFeature({ kind: 'flows.openEditor', flowId }); }, onStop: (flowId) => { void onFeature({ kind: 'flows.stop', flowId }); } } : undefined}

@@ -262,7 +262,7 @@ export function FlowRow({ flow: f, workspaces, now, confirming, onAction, onAsk 
                             <li key={`${runs.length - i}:${r.at}`} data-flow-run={r.outcome} className="flex items-baseline gap-2 text-xs">
                                 <Badge color={OUTCOME_COLOR[r.outcome]} variant="soft" size="sm">{outcomeLabel(r)}</Badge>
                                 <span className="text-[var(--fg-3)]">{new Date(r.at).toLocaleString()}</span>
-                                <span className="text-[var(--fg-4)]">{r.trigger === 'manual' ? 'run now' : r.trigger === 'file' ? `when ${r.file ?? 'a file'} was added` : 'on schedule'}</span>
+                                <span className="text-[var(--fg-4)]">{r.trigger === 'manual' ? 'run now' : r.trigger === 'file' ? `when ${r.file ?? 'a file'} was added` : r.trigger === 'mail' ? 'when an agent on another workstation wrote' : 'on schedule'}</span>
                                 <Button size="xs" type="button" data-flow-review={String(index)} className="text-[var(--fg-3)]" title="Open this run's review" onClick={() => onAction({ kind: 'flows.openEditor', flowId: f.id, run: index })}>Review</Button>
                                 {r.reason ? <span className="text-[var(--fg-2)]">{r.reason}</span> : null}
                                 {r.steps && r.steps.length > 0 ? <RunSteps steps={r.steps} /> : null}
@@ -310,6 +310,8 @@ export function FlowConfirm({ flow: f, kind, now, onAction, onCancel }: {
                     <p className="text-[var(--fg-3)]">
                         {reach.file
                             ? <>It runs on its own when {reach.file}.</>
+                            : reach.mail
+                            ? <>It runs on its own when {reach.mail}.</>
                             : reach.schedule
                             ? <>It runs on its own on <code>{reach.schedule.cron}</code>{reach.schedule.nextMs !== null ? <>, next {new Date(reach.schedule.nextMs).toLocaleString()}</> : null}.</>
                             : <>It has no schedule: it runs only when you start it.</>}

@@ -1,4 +1,5 @@
 import { nextCronAfter } from './cron.js';
+import { OUTSIDE_MAIL_KIND, outsideMailWords } from './outside-comms.js';
 
 /**
  * WHAT A FLOW WILL DO ONCE ARMED (genie#1204): its schedule and next run, and each command and agent its steps reach.
@@ -12,6 +13,8 @@ export interface FlowReach {
     readonly steps: readonly string[];
     /** A file flow (genie#1204): which added files start it, in words — `null` for any other flow. */
     readonly file: string | null;
+    /** An outside-mail flow (Tynn #1111): whose messages start it, in words; `null` for any other flow. */
+    readonly mail: string | null;
 }
 
 /** 5 000 000 → "5 MB" (decimal, as a file manager says it). */
@@ -63,5 +66,6 @@ export function flowReach(document: unknown, nowMs: number): FlowReach {
         if (kindIs(n, 'terminal_run') || kindIs(n, 'agent_prompt') || n.kind === 'genie/file_move') steps.push(stepLabel(n));
     }
     const fileTrigger = nodes.find((n) => n.kind === 'genie/file_added');
-    return { schedule: cron ? { cron, nextMs: nextCronAfter(cron, nowMs, timezone) } : null, steps, file: fileTrigger ? fileWords(fileTrigger.config ?? {}) : null };
+    const mailTrigger = nodes.find((n) => n.kind === OUTSIDE_MAIL_KIND);
+    return { schedule: cron ? { cron, nextMs: nextCronAfter(cron, nowMs, timezone) } : null, steps, file: fileTrigger ? fileWords(fileTrigger.config ?? {}) : null, mail: mailTrigger ? outsideMailWords(mailTrigger.config ?? {}) : null };
 }

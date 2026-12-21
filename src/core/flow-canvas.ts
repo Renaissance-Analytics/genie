@@ -94,6 +94,22 @@ export const GENIE_NODE_KINDS: readonly NodeKindDefinition[] = [
             { type: 'number', key: 'minSizeBytes', label: 'Minimum size (bytes)', min: 0, description: 'Inclusive; empty = any size.' },
         ],
     },
+    // Tynn #1111 — OUTSIDE COMMUNICATIONS: an agent on another of your workstations writes to an agent here (core/outside-comms.ts
+    // OutsideMailProps): {{in.from}} (name@workspace@station), {{in.to}}, {{in.text}}, {{in.station}}, {{in.sentAt}}.
+    {
+        name: 'genie/outside_mail',
+        category: 'trigger',
+        label: 'An agent on another workstation writes',
+        description: 'Starts the flow when an agent on another of your workstations sends mail to an agent in this workspace.',
+        icon: '📡',
+        inputs: [],
+        outputs: [{ id: 'out', label: 'message' }],
+        configSchema: [
+            { type: 'text', key: 'workspace', label: 'Workspace', required: true },
+            { type: 'text', key: 'agent', label: 'To agent', description: 'Its name here; empty = any agent in the workspace.' },
+            { type: 'text', key: 'from', label: 'From', description: 'Part of the sender (name@workspace@workstation); empty = anyone.' },
+        ],
+    },
     {
         name: 'genie/file_move',
         category: 'io',
@@ -219,7 +235,7 @@ export function paletteKindFilter({ kind }: { kind: { name: string } }): boolean
     return OFFERED.has(kind.name);
 }
 
-const TRIGGERS = new Set(['@particle-academy/manual_trigger', '@particle-academy/schedule_trigger', 'genie/file_added']);
+const TRIGGERS = new Set(['@particle-academy/manual_trigger', '@particle-academy/schedule_trigger', 'genie/file_added', 'genie/outside_mail']);
 export function isTriggerKind(kind: string): boolean {
     return TRIGGERS.has(canonicalKind(kind));
 }
@@ -277,9 +293,31 @@ export function structuralProblems(document: unknown): FlowProblem[] {
             else if (waitMs(config.duration) === null) problems.push({ nodeId: id, message: `the duration "${String(config.duration ?? '')}" is not one Genie can wait: a number and ms, s, m or h, up to 24h` });
         }
     }
+    problems.push(...outsideMailShellProblems(nodes));
     const cycle = findCycle(nodes, edges);
     if (cycle.length > 0) problems.push({ nodeId: cycle[0]!, message: `the steps ${cycle.join(' → ')} form a loop; a flow runs once through, so a loop never ends. Remove one connection` });
     return problems;
+}
+
+/** The Genie tool steps that start programs: in a flow another workstation's mail starts, none of their fields names a value. */
+const PROGRAM_TOOLS = new Set(['@genie/processes', '@genie/manageTerminals', '@genie/sites', '@genie/services']);
+const TEMPLATED = /\{\{[^}]*\}\}/;
+const templated = (value: unknown): boolean =>
+    typeof value === 'string' ? TEMPLATED.test(value)
+        : Array.isArray(value) ? value.some(templated)
+            : value !== null && typeof value === 'object' && Object.values(value).some(templated);
+
+/**
+ * ANOTHER WORKSTATION'S WORDS NEVER REACH A SHELL (Tynn #1111). A message's text can be `$(curl …)`, so in a flow that
+ * `genie/outside_mail` starts, no command names a value: not the message's, nor an earlier step's, which can carry it on.
+ * The file trigger's rule (core/file-trigger.ts), for a sender on another machine. Refused at save and again at a run.
+ */
+function outsideMailShellProblems(nodes: readonly DocNode[]): FlowProblem[] {
+    const kindOf = (n: DocNode): string => (typeof n.kind === 'string' ? canonicalKind(n.kind) : '');
+    if (!nodes.some((n) => kindOf(n) === 'genie/outside_mail')) return [];
+    return nodes
+        .filter((n) => (kindOf(n) === 'genie/terminal_run' ? templated(n.config?.command) || templated(n.config?.cwd) : PROGRAM_TOOLS.has(kindOf(n)) && templated(n.config)))
+        .map((n) => ({ nodeId: String(n.id ?? ''), message: 'a flow another workstation’s mail starts cannot put a value into a command: the message can carry shell syntax ($(…), ;). Use a command that names no value, or hand the message to an agent with Prompt an agent' }));
 }
 
 function getNodeKindQuiet(kind: string): NodeKindDefinition | null {
@@ -324,7 +362,7 @@ export interface SaveContext {
     readonly agentProblem: (address: string) => string | null;
 }
 
-const WORKSPACE_KINDS = new Set(['genie/terminal_run', 'genie/knowledge_add', 'genie/file_added', 'genie/file_move']);
+const WORKSPACE_KINDS = new Set(['genie/terminal_run', 'genie/knowledge_add', 'genie/file_added', 'genie/outside_mail', 'genie/file_move']);
 
 /**
  * Everything a person's save refuses (the canvas, genie#1204 (d)): the structural problems, plus a flow with nothing to
@@ -335,7 +373,7 @@ export function saveProblems(document: unknown, ctx: SaveContext): FlowProblem[]
     const { nodes } = graphOf(document);
     const problems = structuralProblems(document);
     const steps = nodes.filter((n) => typeof n.kind === 'string' && !isTriggerKind(n.kind) && canonicalKind(n.kind) !== '@particle-academy/note');
-    if (!nodes.some((n) => typeof n.kind === 'string' && isTriggerKind(n.kind))) problems.push({ message: 'a flow needs something to start it: add a Manual, Schedule or "A file is added" trigger' });
+    if (!nodes.some((n) => typeof n.kind === 'string' && isTriggerKind(n.kind))) problems.push({ message: 'a flow needs something to start it: add a Manual, Schedule, "A file is added" or "An agent on another workstation writes" trigger' });
     if (steps.length === 0) problems.push({ message: 'a flow needs at least one step after its trigger' });
     for (const n of nodes) {
         const id = String(n.id ?? '');
@@ -412,6 +450,7 @@ export function flowSummary(document: unknown, nowMs: number): { trigger: string
     const words = triggers.map((t) => {
         const kind = canonicalKind(String(t.kind));
         if (kind === 'genie/file_added') return `When ${reach.file ?? 'a file is added'}`;
+        if (kind === 'genie/outside_mail') return `When ${reach.mail ?? 'an agent on another workstation writes'}`;
         if (kind === '@particle-academy/schedule_trigger') {
             const cron = typeof t.config?.cron === 'string' ? t.config.cron.trim() : '';
             const preset = SCHEDULE_PRESETS.find((p) => p.cron === cron);

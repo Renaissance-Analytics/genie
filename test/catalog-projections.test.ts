@@ -37,9 +37,9 @@ describe('no list outside the catalog defines what is offered', () => {
         expect(machine).toMatch(/panels: catalogPanels\(services\.catalogDefinitions\(\)\)/);
     });
 
-    it('the flow steps Genie offers are in the catalog, as flow-node elements of their own package (26: 16 steps + 10 tools)', () => {
+    it('the flow steps Genie offers are in the catalog, as flow-node elements of their own package (27: 17 steps + 10 tools)', () => {
         const flows = genieCatalog().list('flow-node');
-        expect(flows).toHaveLength(26);
+        expect(flows).toHaveLength(27);
         expect(new Set(flows.map((d) => d.packageId))).toEqual(new Set(['ai.genie.flows']));
         expect([...SUPPORTED_KINDS].sort()).toEqual(catalogFlowKinds(flows).filter((k) => !k.startsWith('@genie/')).sort());
         expect([...FLOW_TOOLS].sort()).toEqual(['ForceTheQuestion', 'agentinbox', 'checkIssues', 'imDone', 'knowledge', 'manageTerminals', 'openFileForUser', 'processes', 'services', 'sites']);

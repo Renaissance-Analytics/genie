@@ -3,7 +3,7 @@ import { SUPPORTED_KINDS, canonicalKind, documentToGraph, graphToDocument, type 
 import { FLOW_SCHEMA_URL } from '../src/core/flow-form.js';
 import type { FlowPorts } from '../src/main/flow-executors.js';
 import { createFlowRunner } from '../src/main/flow-runner.js';
-import type { FileFired, FlowRecord, Schedule } from '../src/main/flow-store.js';
+import type { FileFired, FlowRecord, MailFired, Schedule } from '../src/main/flow-store.js';
 
 /**
  * EVERY KIND IN THE PALETTE RUNS (genie#1204, acceptance (a)). For each kind the canvas offers, a flow is built the way the
@@ -36,7 +36,7 @@ function harness(over: Partial<FlowPorts> = {}) {
     };
     const logs: string[] = [];
     let nodes: Record<string, NodeOutcome> = {};
-    const run = (document: Record<string, unknown>, trigger: Schedule | FileFired | null = schedule) =>
+    const run = (document: Record<string, unknown>, trigger: Schedule | FileFired | MailFired | null = schedule) =>
         createFlowRunner({ ports: () => ports, asleep: () => false })(flowOf(document), trigger, { nodes: (m) => { nodes = m; }, log: (_id, line) => logs.push(line) });
     return { run, commands, prompts, knowledge, moves, logs, nodes: () => nodes };
 }
@@ -61,6 +61,21 @@ describe('each palette kind runs, and does what it says', () => {
         await h.run(onCanvas([n('t', 'genie/file_added', { workspace: WS, folder: 'uploads' }), n('m', 'genie/file_move', { workspace: WS, from: '{{in.path}}', to: '.untracked' }, 240)], [e('t', 'm')]), { nodeId: 't', file });
         expect(h.moves).toEqual([[WS, '/w/uploads/a.png', '.untracked']]);
         expect(h.commands).toEqual([]);
+    });
+
+    it('"An agent on another workstation writes" trigger (Tynn #1111): the message goes on to the next step, and never into a command', async () => {
+        const h = harness();
+        const mail = { id: 'msg_1', from: 'kai@shop@BetaBox', to: 'rhea', toAgentId: 'agent_r', workspaceId: WS, station: 'BetaBox', text: 'green', sentAt: '2026-10-26T00:00:00.000Z' };
+        const trigger = n('t', 'genie/outside_mail', { workspace: WS });
+        const prompt = n('a', 'genie/agent_prompt', { agent: 'atlas@ws-example', prompt: '{{in.from}} to {{in.to}}: {{in.text}}' }, 240);
+        expect(await h.run(onCanvas([trigger, prompt, sink('s', 'echo told', 480)], [e('t', 'a'), e('a', 's')]), { nodeId: 't', mail })).toMatchObject({ outcome: 'ran' });
+        expect(h.prompts).toEqual([['atlas@ws-example', 'kai@shop@BetaBox to rhea: green']]);
+        expect(h.commands).toEqual(['echo told']);
+        // Another station's words are data: a command that would carry them is refused at run too, and nothing runs.
+        const shell = harness();
+        const refused = await shell.run(onCanvas([trigger, sink('s', 'echo {{in.text}}', 240)], [e('t', 's')]), { nodeId: 't', mail }).then((r) => r.outcome, () => 'threw');
+        expect(refused).not.toBe('ran');
+        expect(shell.commands).toEqual([]);
     });
 
     it('Prompt an agent: the agent is prompted, and its reply goes on to the next step', async () => {
@@ -135,7 +150,7 @@ describe('each palette kind runs, and does what it says', () => {
     });
 
     it('GUARD: every palette kind is exercised above (a kind added to the palette needs a test here)', () => {
-        const tested = ['manual_trigger', 'schedule_trigger', 'genie/file_added', 'genie/file_move', 'genie/agent_prompt', 'genie/knowledge_add', 'genie/terminal_run', 'branch', 'switch_case', 'transform', 'variable', 'merge', 'wait', 'log', 'output', 'note'].map(canonicalKind).sort();
+        const tested = ['manual_trigger', 'schedule_trigger', 'genie/file_added', 'genie/outside_mail', 'genie/file_move', 'genie/agent_prompt', 'genie/knowledge_add', 'genie/terminal_run', 'branch', 'switch_case', 'transform', 'variable', 'merge', 'wait', 'log', 'output', 'note'].map(canonicalKind).sort();
         expect(tested).toEqual([...SUPPORTED_KINDS].sort());
     });
 });

@@ -30,6 +30,7 @@ const STEPS: ReadonlyArray<readonly [string, string]> = [
     ['@particle-academy/manual_trigger', 'Run by hand'],
     ['@particle-academy/schedule_trigger', 'On a schedule'],
     ['genie/file_added', 'When a file is added'],
+    ['genie/outside_mail', 'When an agent on another workstation writes'],
     ['genie/agent_prompt', 'Prompt an agent'],
     ['genie/terminal_run', 'Run a command'],
     ['genie/knowledge_add', 'Add to knowledge'],
