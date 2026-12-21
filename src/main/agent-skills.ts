@@ -236,7 +236,7 @@ A flow is a graph Genie runs: a trigger, then steps. One command or one prompt o
 - \`genie/file_move\` (workspace, from, to) moves a file into a folder of the workspace. It uses no shell and never overwrites.
 - Logic: \`branch\`, \`switch_case\`, \`merge\`, \`transform\`, \`variable\`, \`wait\` (at most 24 hours), \`log\`, \`output\` and \`note\`. A \`branch\` routes on its true or false port, named in the edge's \`sourceHandle\`. Loops are refused.
 - Genie's own tools as steps, each run as the flow: \`@genie/knowledge\`, \`@genie/manageTerminals\`, \`@genie/processes\`, \`@genie/sites\`, \`@genie/services\`, \`@genie/checkIssues\`, \`@genie/openFileForUser\`, \`@genie/imDone\`, \`@genie/agentinbox\`, \`@genie/ForceTheQuestion\`.
-- In a flow a file or outside mail starts, a step that runs a command or starts a program (\`genie/terminal_run\`, \`@genie/processes\`, \`@genie/manageTerminals\`, \`@genie/sites\`, \`@genie/services\`) has fixed settings: none of them holds a \`{{…}}\` value. Move a file with \`genie/file_move\`; hand a message or a name to an agent with \`genie/agent_prompt\`.
+- In a flow a file or outside mail starts, a step that runs a command or starts a program (\`genie/terminal_run\`, and Genie's processes, terminals, sites and services steps) has fixed settings: none of them takes a template value. Move a file with \`genie/file_move\`; hand a message or a name to an agent with \`genie/agent_prompt\`.
 - Genie calls no model and no outside address from a flow. To have a model do something, prompt an agent.
 `,
     },
