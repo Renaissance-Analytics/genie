@@ -57,6 +57,8 @@ export interface ClaudeSignInPorts {
     readonly describe: (configDir: string) => Promise<{ readonly signedIn: boolean }>;
     /** How many agent runs are in that folder now (one still stopping included): a folder is never removed under one. */
     readonly inUse: (configDir: string) => number;
+    /** Take Over windows open in that folder (Tynn #1183). */
+    readonly takeOversIn?: (configDir: string) => number;
     /** Whether Claude Code says that account is signed in now; `null` when it could not be asked. */
     readonly signedInNow: (account: AccountRecord) => Promise<boolean | null>;
     /** Make the folder ready again (its history the shared one) before a sign-in runs in it. Throws, in words, when it cannot. */
@@ -154,6 +156,13 @@ export class ClaudeSignIns {
     /** The sign-ins that did not finish, each with its reason and its Retry (Tynn #1160). */
     failures(): ClaudeSignInFailure[] {
         return [...this.#failures.values()];
+    }
+
+    /** Why that folder may not be taken away now, or `null`: agents running in it, or a Take Over window. */
+    #stillUsed(configDir: string): string | null {
+        const agents = this.#p.inUse(configDir);
+        if (agents > 0) return inUseWords(agents);
+        return (this.#p.takeOversIn?.(configDir) ?? 0) > 0 ? 'A Take Over window is open on this account. Close it first.' : null;
     }
 
     /** A folder a sign-in is running in: nothing is launched there meanwhile. */
@@ -384,8 +393,8 @@ export class ClaudeSignIns {
         const refused = forgetRefusal({ label: account.label, active: this.#p.activeId() === id });
         if (refused) return { ok: false, reason: refused };
         if (this.busy(configDir)) return { ok: false, reason: `${account.label} is signing in right now. Cancel that first.` };
-        const using = this.#p.inUse(configDir);
-        if (using > 0) return { ok: false, reason: inUseWords(using) };
+        const using = this.#stillUsed(configDir);
+        if (using !== null) return { ok: false, reason: using };
         let gone = false;
         try { await this.#p.logout(configDir); } catch (error) {
             // A folder that is not there holds no sign-in: what is left is to forget the account (a removal finished elsewhere).
@@ -401,8 +410,8 @@ export class ClaudeSignIns {
             if (signedIn) { this.#p.tell(`${account.label} is still signed in, so Genie kept it.`); return { ok: true }; }
         }
         // Asked again after the waits above: a run that came into the folder meanwhile keeps it.
-        const now = this.#p.inUse(configDir);
-        if (now > 0) return { ok: false, reason: inUseWords(now) };
+        const now = this.#stillUsed(configDir);
+        if (now !== null) return { ok: false, reason: now };
         const removed = this.#p.removeDir(configDir);
         if (!removed.ok && removed.partial === true) {
             this.#p.changed();

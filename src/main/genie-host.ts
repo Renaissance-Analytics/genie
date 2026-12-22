@@ -105,7 +105,7 @@ import { hostHostingOptions, hostMachinePaths } from './hosting-inputs.js';
 import { TerminalHost } from './terminal-host.js';
 import { TerminalsService } from './terminals-host.js';
 import { terminalWorkspaceOf, workspaceFolders } from './host-share-scope.js';
-import { TakeOverHost } from './take-over-host.js';
+import { TakeOverHost, takeOverSignInWords } from './take-over-host.js';
 import { followWorkspaceColors, WorkspaceColors } from './workspace-color-host.js';
 import { nodeEnvelopeFs } from './envelope-sites-host.js';
 import { CloneOffersService } from './clone-offers-service.js';
@@ -910,7 +910,8 @@ async function main(): Promise<void> {
         tuiFor: (record) => providerBinary(record.provider) ?? record.provider,
         // The verdict its agents read, at each click (Tynn #364).
         untrustedNow: (record) => hostUntrustedNow(record),
-        heldNow: (record) => providerHold.words(record.provider),
+        // ...and not in an account's folder that is being signed in, as no launch is (Tynn #1183).
+        heldNow: (record) => providerHold.words(record.provider) ?? takeOverSignInWords(accounts.activeFor(record.provider), (dir) => claudeSignIns.busy(dir)),
         onChange: (view) => engineRef?.takeOverEvent(view),
     });
     /** This host's own spawn-host children (no window reaches them): their frames, and their "ready". */
@@ -1682,6 +1683,7 @@ async function main(): Promise<void> {
         describe: (configDir) => cliReadings.run('claude', () => realDescribeClaude(configDir)),
         // "Sign out and remove" never takes a folder a run is still in (after a switch an agent stays there until its turn ends).
         inUse: (configDir) => host.runningIn(configDir),
+        takeOversIn: (configDir) => takeOverHost.openIn(configDir),
         // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not.
         signedInNow: (account) => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => cliReadings.run('claude', () => realDescribeClaude(dir)), defaultDir: () => claudeLaunchConfigDir({}) }),
         // Its history is the shared one again before the CLI runs in it (a removal that stopped half-way).
