@@ -145,6 +145,8 @@ export interface FeaturePorts {
         /** `elevate` (Tynn #973): the host's elevation for the client that clicked; absent = an elevated plan is refused. */
         /** `options.systemUpdate` (Tynn #785): the person's go-ahead to update the whole system first. */
         update(tool: string, version?: string, progress?: (step: string | null) => void, elevate?: Elevate, options?: { readonly systemUpdate?: boolean }): Promise<RepairOutcome | { kind: 'refused'; reason: string; systemUpdate?: SystemUpdateOffer }>;
+        /** Tynn #1155: this update of an agent CLI failed before, and a start does not try it again until then; `null` = it does. */
+        updateHeld?(tool: string, from: string, to: string): { readonly reason: string; readonly until: number } | null;
         /**
          * Tynn #1067: a provider CLI's update with agents on it, DRAINED (core/cli-update-drain.ts): its running agents asked to
          * finish their turn and stopped, `update` run, each started again. Absent = such an update is refused, as before.

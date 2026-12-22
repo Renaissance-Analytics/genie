@@ -212,6 +212,14 @@ export function plainRefusal(reason: string): { text: string; install?: string; 
     return { text: `${first}.`, details: reason };
 }
 
+/** Which copy of an agent CLI Genie runs, when the machine has others (Tynn #1155); `null` with one copy. */
+export function copiesWords(copies: ToolStatus['copies']): string | null {
+    const n = copies?.others.length ?? 0;
+    if (!copies || n === 0) return null;
+    const used = { genie: 'Genie’s copy', npm: 'the npm copy', chosen: 'the copy you chose', path: 'the first on PATH' }[copies.using];
+    return `Uses ${used} · ${n} other${n === 1 ? '' : 's'} left alone`;
+}
+
 export interface ToolchainProblem {
     /** Stable: the tool, or `<lang>:<version>` for one installed version. */
     readonly key: string;

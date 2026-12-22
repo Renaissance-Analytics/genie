@@ -469,7 +469,7 @@ function Row-spawn-host {
 function Row-safe-mode { Need-Build; Need-TestMachine; Run 'safe-mode-cdp' { node scripts/safe-mode-cdp.mjs } }
 function Row-hang { Need-Build; Need-TestMachine; Run 'hang-cdp' { node scripts/hang-cdp.mjs } }
 function Row-renderer-crash { Need-Build; Need-TestMachine; Run 'renderer-crash-cdp' { node scripts/renderer-crash-cdp.mjs } }
-# CLI UPDATES IN THE REAL APP (Tynn #1067): at start an older Claude Code is updated before anything starts; then a manual
+# CLI UPDATES IN THE REAL APP (Tynn #1067): at start an older Claude Code is updated beside the host's start, its agents held; then a manual
 # Update with an agent running drains it around the update and starts it again (scripts/cli-drain-real-cdp.mjs).
 function Row-cli-drain { Need-Build; Need-TestMachine; $env:CLI_DRAIN_CDP_PORT = '9471'; $env:CLI_DRAIN_INSPECT = '9472'; Run 'cli-drain-real-cdp' { node scripts/cli-drain-real-cdp.mjs } }
 # Move workspace with an agent running: it resumes its conversation in the new folder; a junction's target outside is untouched (Tynn #1133).

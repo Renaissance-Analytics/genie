@@ -1,5 +1,6 @@
 import { PROVIDER_TOOL, planCliRepair, planCliUpdate, type RepairStep } from '../core/cli-repair.js';
 import { providerName, type ProviderHealth } from '../core/provider-health.js';
+import { vendorPlace } from '../core/provider-copies.js';
 import { platformArgv, repairOutcome, type Platform, type RepairOutcome } from '../core/toolchain.js';
 import type { EnvPort } from './toolchain-ops.js';
 
@@ -33,22 +34,9 @@ export type CliRepairOutcome =
     | { readonly kind: 'failed'; readonly reason: string }
     | { readonly kind: 'refused'; readonly reason: string };
 
-/** Where each vendor's installer puts its program (read from the installers: install.ps1 / install.sh). */
-function installedProgram(provider: string, ports: Pick<CliRepairPorts, 'platform' | 'env'>): { readonly dir: string; readonly file: string } | null {
-    const win = ports.platform === 'win32';
-    const home = win ? ports.env.get('USERPROFILE') : ports.env.get('HOME');
-    if (provider === 'claude' && home) return win ? { dir: `${home}\\.local\\bin`, file: `${home}\\.local\\bin\\claude.exe` } : { dir: `${home}/.local/bin`, file: `${home}/.local/bin/claude` };
-    if (provider === 'codex') {
-        if (win) { const local = ports.env.get('LOCALAPPDATA'); return local ? { dir: `${local}\\Programs\\OpenAI\\Codex\\bin`, file: `${local}\\Programs\\OpenAI\\Codex\\bin\\codex.exe` } : null; }
-        const dir = ports.env.get('CODEX_INSTALL_DIR') ?? (home ? `${home}/.local/bin` : null);
-        return dir ? { dir, file: `${dir}/codex` } : null;
-    }
-    return null;
-}
-
 /** The installer's folder at the front of Genie's PATH when the program is there and the folder is not on it yet. */
 export function putOnPath(provider: string, ports: Pick<CliRepairPorts, 'platform' | 'env' | 'isFile'>): void {
-    const at = installedProgram(provider, ports);
+    const at = vendorPlace(provider, { platform: ports.platform, variable: (name) => ports.env.get(name) });
     if (at === null || !ports.isFile(at.file)) return;
     const win = ports.platform === 'win32';
     const sep = win ? ';' : ':';

@@ -1,16 +1,15 @@
 /**
  * A BROKEN AGENT CLI, REPAIRED (Tynn #698 story 2) — the pure half: which steps, from what the health check found.
  *
- * The vendor's installer, always (`VENDOR_INSTALLERS`). When the copy that is broken is an npm copy, its npm package is
- * removed AFTER the installer succeeded, as Anthropic documents for an npm 12 install ("switch to the native installer, then
- * uninstall the npm package": code.claude.com/docs/en/troubleshoot-install): with it gone, nothing on PATH runs the
- * placeholder ahead of the native program. A CLI that runs is not repaired, and signed out is a login, not a repair.
+ * The vendor's installer, always (`VENDOR_INSTALLERS`): it writes Genie's copy, which Genie runs ahead of whatever PATH has
+ * (provider-copies.ts, Tynn #1155). An npm copy is left where it is: it is the person's, and `npm uninstall -g` in Genie's
+ * environment named Genie's own npm prefix, not the one that copy was in. A CLI that runs is not repaired, and signed out is a login, not a repair.
  * `main/cli-repair.ts` runs the steps.
  */
 
 import type { ProviderHealth } from './provider-health.js';
 import { providerName } from './provider-health.js';
-import { HOST_TOOLS, PLAIN_VERSION, vendorInstaller, type Platform } from './toolchain.js';
+import { PLAIN_VERSION, vendorInstaller, type Platform } from './toolchain.js';
 
 export interface RepairStep {
     /** What the person reads while it runs. */
@@ -24,25 +23,17 @@ export interface RepairStep {
 /** The Toolchain row each provider's CLI is. */
 export const PROVIDER_TOOL: Readonly<Record<string, string>> = { claude: 'claude-code', codex: 'codex' };
 
-/** An installer downloads the CLI (Claude Code's is ~200 MB): ten minutes. Removing an npm package: three. */
+/** An installer downloads the CLI (Claude Code's is ~200 MB): ten minutes. */
 const INSTALLER_TIMEOUT_MS = 10 * 60_000;
-const NPM_TIMEOUT_MS = 3 * 60_000;
 
-const isNpmCopy = (program: string, pkg: string): boolean => program.replace(/[\x5c]/g, '/').includes(`/node_modules/${pkg}/`);
-
-/** The vendor's installer as a step, plus the removal of an npm copy AFTER it (Anthropic's documented fix). */
-function installerSteps(provider: string, platform: Platform, program: string, version?: string): RepairStep[] | { readonly refused: string } {
+/** The vendor's installer as a step. */
+function installerSteps(provider: string, platform: Platform, version?: string): RepairStep[] | { readonly refused: string } {
     const name = providerName(provider);
     const tool = PROVIDER_TOOL[provider]!;
     const installer = vendorInstaller(tool, platform, version);
     if (installer === null) return { refused: `Genie has no installer for ${name}` };
     if ('refused' in installer) return installer;
-    const steps: RepairStep[] = [{ label: `Running ${name}’s installer`, binary: installer.argv[0]!, args: installer.argv.slice(1), timeoutMs: INSTALLER_TIMEOUT_MS }];
-    const pkg = HOST_TOOLS.find((t) => t.name === tool)?.npmPackage;
-    if (pkg && isNpmCopy(program, pkg)) {
-        steps.push({ label: `Removing the npm copy of ${name} (npm uninstall -g ${pkg})`, binary: 'npm', args: ['uninstall', '-g', pkg], timeoutMs: NPM_TIMEOUT_MS });
-    }
-    return steps;
+    return [{ label: `Running ${name}’s installer`, binary: installer.argv[0]!, args: installer.argv.slice(1), timeoutMs: INSTALLER_TIMEOUT_MS }];
 }
 
 export function planCliRepair(input: { provider: string; platform: Platform; health: ProviderHealth }): RepairStep[] | { readonly refused: string } {
@@ -51,14 +42,15 @@ export function planCliRepair(input: { provider: string; platform: Platform; hea
     if (!tool) return { refused: `Genie does not know how to repair ${input.provider}` };
     if (input.health.installed && input.health.fault === 'signed-out') return { refused: `${name} runs; it is not signed in. Log in to ${name}, which is not a repair` };
     if (input.health.installed) return { refused: `${name} runs; there is nothing to repair` };
-    return installerSteps(input.provider, input.platform, input.health.program ?? '');
+    return installerSteps(input.provider, input.platform);
 }
 
 /**
  * AN AGENT CLI'S UPDATE (Tynn #734), planned from the program the agents RUN (`health.program`, resolved as the launcher
  * resolves it), never from a bare name looked up by cmd.exe, which found the npm `claude.cmd` wherever it sat on PATH and
- * updated a copy no agent ran. A native Claude Code updates itself, run by its own path. An npm copy is replaced by the native
- * install and its package removed (npm 12 skips the postinstall, so its own update cannot work). Codex: its installer again.
+ * updated a copy no agent ran. Genie's copy of Claude Code updates itself, run by its own path; Codex's is its installer
+ * again. When the agents still run another copy (npm's, a wrapper's), the vendor's installer makes Genie's copy, which they
+ * run from then on (Tynn #1155). A program the person chose is theirs to update, and so is what sits in the vendor's place.
  *
  * `version` (Tynn #795): the version to install, the one read and announced (a start's update). A native Claude Code runs
  * `install <version>`, its installer is handed it; with none, `update` (the newest at that moment, the row's Update). It
@@ -71,9 +63,9 @@ export function planCliUpdate(input: { provider: string; platform: Platform; hea
     const version = input.version ?? undefined;
     if (version !== undefined && !PLAIN_VERSION.test(version)) return { refused: `${JSON.stringify(version)} is not a version Genie will install` };
     if (!input.health.installed) return { refused: `${name} does not run, so Repair it first: an update cannot start it` };
-    const program = input.health.program ?? '';
-    const pkg = HOST_TOOLS.find((t) => t.name === tool)?.npmPackage;
-    const native = input.provider === 'claude' && program !== '' && !(pkg && isNpmCopy(program, pkg)) && (input.platform !== 'win32' || /[.]exe$/i.test(program));
-    if (native) return [{ label: `Updating ${name}`, binary: program, args: version !== undefined ? ['install', version] : ['update'], timeoutMs: INSTALLER_TIMEOUT_MS }];
-    return installerSteps(input.provider, input.platform, program, version);
+    const { program, copy } = input.health;
+    if (copy?.using === 'chosen') return { refused: `you chose the ${name} at ${copy.path}, so Genie leaves its version to you` };
+    if (copy?.occupied !== undefined) return { refused: `${copy.occupied} is not Genie’s, and ${name}’s installer would replace it. Update it the way you installed it, or remove it and press Update` };
+    if (input.provider === 'claude' && copy?.using === 'genie' && program !== null) return [{ label: `Updating ${name}`, binary: program, args: version !== undefined ? ['install', version] : ['update'], timeoutMs: INSTALLER_TIMEOUT_MS }];
+    return installerSteps(input.provider, input.platform, version);
 }

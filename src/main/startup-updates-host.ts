@@ -18,7 +18,7 @@ type Toolchain = NonNullable<FeaturePorts['toolchain']>;
 
 export interface StartupUpdatesHostInput {
     readonly runtime: string;
-    readonly toolchain: Pick<Toolchain, 'update' | 'repairCli'>;
+    readonly toolchain: Pick<Toolchain, 'update' | 'repairCli' | 'updateHeld'>;
     /** Holds every provider named here until it is settled (`START_PROVIDERS`, held before this is called). */
     readonly hold?: ProviderHold;
     readonly stopping?: () => boolean;
@@ -79,6 +79,7 @@ export async function applyStartupUpdates(input: StartupUpdatesHostInput): Promi
             log: input.log,
             latest: (pkg) => npmLatest(input.fetchJson, pkg),
             update: (provider, progress, version) => input.toolchain.update(PROVIDER_TOOL[provider]!, version, progress),
+            held: (provider, from, to) => input.toolchain.updateHeld?.(PROVIDER_TOOL[provider]!, from, to) ?? null,
             interrupted: () => readCliUpdateMarks(input.runtime),
             settled: (provider) => { writeCliUpdateMark(input.runtime, provider, false); },
             ...(input.toolchain.repairCli ? { repair: async (provider: string, progress: (step: string | null) => void) => {
