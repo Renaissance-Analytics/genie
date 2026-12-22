@@ -18,6 +18,10 @@
  *   anything else    a session: its pid recorded until it exits; every control request answered (initialize with its
  *                    models), and each `user` frame answered with a short turn (as scripts/esc-unsend-stub-claude.mjs)
  *
+ * GENIE'S OWN USAGE READING is a session too (Tynn #1163), known by `--no-session-persistence`: one turn that reports the
+ * limits as a `rate_limit_event`. It ends at once, or after the ms in <state>/reading-ms, which one reading takes (the file
+ * goes with it). The 12 s turn is the first of an AGENT's session, never a reading's, whoever asks first.
+ *
  * Every event is a line in <state>/events.log, with its time and pid: the row reads the order from it.
  */
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -69,8 +73,10 @@ if (args[0] === 'update' || pinned !== null) {
 // A session.
 const mine = join(sessions, `${process.pid}.pid`);
 writeFileSync(mine, String(process.pid));
-event(`session start version=${version()} args=${args.filter((x) => !x.startsWith('{')).join(' ').slice(0, 1200)}`);
-process.on('exit', () => { event('session end'); try { rmSync(mine, { force: true }); } catch { /* gone */ } });
+// Genie's own usage reading (main/claude-usage-read.ts), not an agent.
+const reading = args.includes('--no-session-persistence');
+event(`${reading ? 'reading' : 'session'} start version=${version()} args=${args.filter((x) => !x.startsWith('{')).join(' ').slice(0, 1200)}`);
+process.on('exit', () => { event(`${reading ? 'reading' : 'session'} end`); try { rmSync(mine, { force: true }); } catch { /* gone */ } });
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => { event(`signal ${signal}`); process.exit(0); });
 process.on('uncaughtException', (error) => { event(`crash ${String(error?.stack ?? error).slice(0, 300)}`); process.exit(1); });
 
@@ -80,22 +86,33 @@ const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
 const stream = (e) => send({ type: 'stream_event', session_id: SESSION, parent_tool_use_id: null, event: e });
 let turns = 0;
 let chain = Promise.resolve();
-// The first turn of the stub's whole state lasts 12 s (a word a second), so a drain has a turn to wait for; the rest end at once.
-const firstTurnEver = !existsSync(join(state, 'had-a-turn'));
+// The first turn of an agent's session in the stub's whole state lasts 12 s (a word a second), so a drain has a turn to wait for; the rest end at once.
+const firstTurnEver = !reading && !existsSync(join(state, 'had-a-turn'));
+function readingSeconds() {
+    const file = join(state, 'reading-ms');
+    if (!existsSync(file)) return 1;
+    const ms = Number(readFileSync(file, 'utf8').trim());
+    rmSync(file, { force: true });
+    return Math.max(1, Math.ceil(ms / 1000));
+}
 async function turn() {
     const n = ++turns;
     const id = `msg_cli_${n}`;
-    event(`turn ${n}`);
+    event(`${reading ? 'reading ' : ''}turn ${n}`);
     send({ type: 'system', subtype: 'init', session_id: SESSION, claude_code_version: version(), model: 'claude-opus-5-5', tools: [], mcp_servers: [], cwd: process.cwd() });
     stream({ type: 'message_start', message: { id, usage: { input_tokens: 10, output_tokens: 1 } } });
     stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
-    const words = n === 1 && firstTurnEver ? 12 : 1;
-    writeFileSync(join(state, 'had-a-turn'), '1');
+    const words = reading ? readingSeconds() : n === 1 && firstTurnEver ? 12 : 1;
+    if (!reading) writeFileSync(join(state, 'had-a-turn'), '1');
     for (let i = 0; i < words; i++) {
         stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `${i === 0 ? '' : ' '}working${i}` } });
         if (words > 1) await new Promise((r) => setTimeout(r, 1000));
     }
-    event(`turn ${n} ended`);
+    event(`${reading ? 'reading ' : ''}turn ${n} ended`);
+    if (reading) {
+        const resetsAt = Math.floor(Date.now() / 1000) + 3 * 86400;
+        send({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'seven_day', resetsAt, isUsingOverage: false, unifiedWindows: { seven_day: { utilization: 0.25, resetsAt } } }, session_id: SESSION });
+    }
     stream({ type: 'content_block_stop', index: 0 });
     stream({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 3 } });
     stream({ type: 'message_stop' });
