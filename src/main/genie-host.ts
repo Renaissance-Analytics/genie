@@ -10,6 +10,7 @@ import { launcherToolchain } from './launcher-toolchain.js';
 import { FeatureCallers } from './feature-callers.js';
 import { nativeFeatureToolchain, adoptFeatureEnvironment, restoreHostEnvironment } from './feature-native-toolchain.js';
 import { applyStartupUpdates, START_PROVIDERS } from './startup-updates-host.js';
+import { CliReadings } from '../core/cli-readings.js';
 import { ProviderHold, spacedAfterHold } from '../core/provider-hold.js';
 import { RestoreStates } from '../core/restore-states.js';
 import { startProgress } from '../core/start-progress.js';
@@ -51,7 +52,7 @@ import { storageFeaturePort } from './storage-feature-port.js';
 import type { InUseFolder } from '../core/workspace-storage.js';
 import { threadAttachmentFiles } from '../core/thread-store.js';
 import { AccountsHost } from './accounts-host.js';
-import { ACP_PROVIDERS, isAcpProvider } from '../core/engine.js';
+import { ACP_PROVIDERS, isAcpProvider, type AcpProvider } from '../core/engine.js';
 import { prepareGenieSupervisor, removeStaleSupervisorBuilds, supervisorImagesRunning } from './prism-supervisor.js';
 import { SessionEngineServer } from './session-engine-server.js';
 import { readTynnPage } from './tynn-page-client.js';
@@ -567,6 +568,19 @@ async function main(): Promise<void> {
         // Whoever asked for one of its agents meanwhile was told it starts by itself.
         if (!shuttingDown) sessionsForInbox?.launchUnblocked();
     });
+    // GENIE'S OWN RUNS OF THOSE CLIs (Tynn #1163): usage, who is signed in, identity, models, health. Each waits while its CLI may
+    // be being replaced, and an update waits for, then ends, those running: one left running failed the update as in use.
+    const cliReadings = new CliReadings(providerHold, (line) => { say(line); lifecycleLog(line); });
+    /** A toolchain whose update or repair of an agent CLI has it to itself. */
+    const withCliReadings = (toolchain: ReturnType<typeof nativeFeatureToolchain>): ReturnType<typeof nativeFeatureToolchain> => ({
+        ...toolchain,
+        update: (tool, version, progress, elevate, options) => {
+            const provider = START_PROVIDERS.find((p) => PROVIDER_TOOL[p] === tool);
+            const run = () => toolchain.update(tool, version, progress, elevate, options);
+            return provider === undefined ? run() : cliReadings.updating(provider, `Genie is updating ${providerName(provider)}; this agent starts by itself when that is done.`, run, () => progress?.(`Waiting for Genie to finish reading ${providerName(provider)}`));
+        },
+        ...(toolchain.repairCli ? { repairCli: (provider, progress) => cliReadings.updating(provider, `Genie is repairing ${providerName(provider)}; this agent starts by itself when that is done.`, () => toolchain.repairCli!(provider, progress), () => progress(`Waiting for Genie to finish reading ${providerName(provider)}`)) } : {}),
+    });
     /** Where each agent the last host stopped is now (Tynn #1153), for `engine.activity`. */
     const restoreStates = new RestoreStates({ running: (id) => sessionsForInbox?.probe(id as AgentId)?.running === true, name: (id) => hostRegistry.find(id as AgentId)?.name ?? id, safeMode: safeNow });
     for (const provider of START_PROVIDERS) providerHold.hold(provider, `Genie is checking ${providerName(provider)} for an update; this agent starts by itself when that is done.`);
@@ -594,7 +608,7 @@ async function main(): Promise<void> {
         const startupSend = hostHttpsFetch({ proxyRoutes: startupRoutes, log: say });
         void applyStartupUpdates({
             runtime,
-            toolchain: startupToolchain,
+            toolchain: withCliReadings(startupToolchain),
             hold: providerHold,
             stopping: () => shuttingDown,
             check: (provider) => startupHealth.refresh(provider),
@@ -1545,7 +1559,7 @@ async function main(): Promise<void> {
     };
     const readHostTynnPage = async (workspaceId: string, page: unknown, query: unknown) => readTynnPage(await hostTynnBoard(), workspaceId, page, query);
     // ONE cache of each provider's models (core/provider-models.ts): a window's ask and a phone's read the same answer.
-    const providerModels = new ProviderModelCache(provider => realListModels(provider, accounts.activeFor(provider)));
+    const providerModels = new ProviderModelCache(provider => cliReadings.run(provider, () => realListModels(provider, accounts.activeFor(provider))));
     // Tynn #698: each provider CLI MEASURED (the file the agent runs, its version, its own status call), when the host starts:
     // what "installed" and "signed in" read. A CLI that cannot run is said in the log by name.
     // Tynn #477: who each account is, as its provider reports it (never a credential file): at host start, after a login, and
@@ -1581,7 +1595,7 @@ async function main(): Promise<void> {
     // Each Claude account's live state, asked of Claude Code in its own directory (Tynn #1011, prism-acp `describe`/`compare`).
     const claudeLive = new ClaudeAccountsLive({
         accounts: () => accounts.list(),
-        describe: (dir) => providerHold.wait('claude').then(() => realDescribeClaude(dir)),
+        describe: (dir) => cliReadings.run('claude', () => realDescribeClaude(dir)),
         defaultDir: () => claudeLaunchConfigDir({}),
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
         // Who is signed in decides which account the active-out rule may switch to (Tynn #1160): it looks again.
@@ -1601,11 +1615,11 @@ async function main(): Promise<void> {
      * a default-home account is read only while Claude Code says that home is signed in to IT.
      */
     const usageProbes = new UsageProbes({
-        read: (account) => readClaudeUsage({ configDir: claudeLaunchConfigDir(account), cwd: join(home, 'usage-probe'), ...realClaudeCliOptions() }),
+        turn: (account, read) => cliReadings.run(account.provider, read),
+        read: (account, reading) => readClaudeUsage({ configDir: claudeLaunchConfigDir(account), cwd: join(home, 'usage-probe'), ...realClaudeCliOptions(), ...(reading ? { signal: reading.signal, gone: (left) => { reading.gone(left); } } : {}) }),
         // Asked of Claude Code afresh (`claude auth status`, credentials withheld), as a Switch asks: the default home holds ONE
         // sign-in, and is read for a default-home account only while it is that account's.
         canRead: async (account) => {
-            await providerHold.wait(account.provider);
             const signedIn = await claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => realDescribeClaude(dir), defaultDir: () => claudeLaunchConfigDir({}) });
             if (signedIn === true) return null;
             if (signedIn === null) return { code: USAGE_FAILURE.whoUnknown, detail: 'Claude Code could not be asked who is signed in' };
@@ -1654,11 +1668,11 @@ async function main(): Promise<void> {
         tell: (words, retry) => { say(`[accounts] ${words}`); engine.callback({ name: 'toolSignal', signal: { kind: 'account-notice', title: 'Accounts', body: words, ...(retry ? { retry } : {}) } }); },
         platform: process.platform,
         ...realClaudeLogin(() => realClaudeCliOptions()),
-        describe: (configDir) => realDescribeClaude(configDir),
+        describe: (configDir) => cliReadings.run('claude', () => realDescribeClaude(configDir)),
         // "Sign out and remove" never takes a folder a run is still in (after a switch an agent stays there until its turn ends).
         inUse: (configDir) => host.runningIn(configDir),
         // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not.
-        signedInNow: (account) => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => realDescribeClaude(dir), defaultDir: () => claudeLaunchConfigDir({}) }),
+        signedInNow: (account) => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => cliReadings.run('claude', () => realDescribeClaude(dir)), defaultDir: () => claudeLaunchConfigDir({}) }),
         // Its history is the shared one again before the CLI runs in it (a removal that stopped half-way).
         prepare: (configDir) => { const refusal = signInFolderRefusal(accounts.prepareClaudeDir(configDir)); if (refusal !== null) throw new Error(refusal); },
         // The folder is free: the launches the sign-in refused start, and a move that waited on it is asked again.
@@ -1746,7 +1760,7 @@ async function main(): Promise<void> {
     let accountsChangedNow: (() => void) | null = null;
     // A SIGN-IN DONE OUTSIDE GENIE (Tynn #854, identity-watch.ts): who is signed in is asked again, the provider's own way.
     // Every read of a CLI waits while that CLI may be being replaced (Tynn #1153): on Windows one that runs cannot be.
-    const identityWatch = new IdentityWatch({ refresh: (provider) => providerHold.wait(provider).then(() => accountIdentity.refreshProvider(provider)), now: () => Date.now() });
+    const identityWatch = new IdentityWatch({ refresh: (provider) => readIdentity(provider), now: () => Date.now() });
     const accountIdentity = new AccountIdentityReader(accounts, () => realProviderHealthPorts(execFileRunner), say, identityReadHooks({
         attribution: readingAttribution,
         activeId: (provider) => accounts.activeFor(provider).id,
@@ -1754,14 +1768,15 @@ async function main(): Promise<void> {
         changed: () => { accountsChangedNow?.(); },
         read: (provider) => { identityWatch.read(provider); },
     }));
-    for (const provider of ACP_PROVIDERS) void providerHold.wait(provider).then(() => accountIdentity.refreshProvider(provider));
+    const readIdentity = (provider: AcpProvider): Promise<void> => cliReadings.run(provider, () => accountIdentity.refreshProvider(provider));
+    for (const provider of ACP_PROVIDERS) void readIdentity(provider);
     // The idle backstop (#854): a provider whose identity was not read for five minutes is read again; checked every minute.
     setInterval(() => { identityWatch.tick(); }, 60_000).unref();
-    const providerHealth = new ProviderHealthBook(async provider => {
+    const providerHealth = new ProviderHealthBook(async (provider, own) => {
         if (!isAcpProvider(provider)) throw new Error('Unknown provider account');
-        await providerHold.wait(provider);
-        const health = await checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider));
-        void accountIdentity.refreshProvider(provider);
+        const measure = () => checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider));
+        const health = own ? await measure() : await cliReadings.run(provider, measure);
+        void readIdentity(provider);
         return health;
     });
     void providerHealth.refreshAll().then((all) => {
@@ -1848,7 +1863,7 @@ async function main(): Promise<void> {
         // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
         accountsAct: (action) => accountsAct(action),
         accounts: () => accountsSnapshot(),
-        refreshAccountIdentity: provider => isAcpProvider(provider) ? accountIdentity.refreshProvider(provider) : Promise.resolve(),
+        refreshAccountIdentity: provider => isAcpProvider(provider) ? readIdentity(provider) : Promise.resolve(),
         token,
         build,
         pid: process.pid,
@@ -2271,7 +2286,7 @@ async function main(): Promise<void> {
             // started again; only the agents the provider had signed out are brought back.
             readingAttribution.signedIn(provider);
             void providerHealth.refresh(provider);
-            void (isAcpProvider(provider) ? accountIdentity.refreshProvider(provider) : Promise.resolve()).then(() => {
+            void (isAcpProvider(provider) ? readIdentity(provider) : Promise.resolve()).then(() => {
                 afterSignedIn(provider, {
                     signedOutAgents: (p, id) => host.signedOutAgents(p, id),
                     restart: (id) => { void trustRestart(id as AgentId, 'signed-in').then((r) => { if (r.ok) host.prompt(id as AgentId, SIGNED_IN_AGAIN, 'genie'); }); },
@@ -2288,7 +2303,7 @@ async function main(): Promise<void> {
     switchFlow = new AccountSwitchFlow({
         login: switchLogin,
         active: (provider) => { const a = isAcpProvider(provider) ? accounts.activeFor(provider) : null; return a ? { id: a.id, label: a.label } : { id: '', label: provider }; },
-        readIdentity: (provider) => { if (!isAcpProvider(provider)) return Promise.resolve(); readingAttribution.signedIn(provider); return accountIdentity.refreshProvider(provider); },
+        readIdentity: (provider) => { if (!isAcpProvider(provider)) return Promise.resolve(); readingAttribution.signedIn(provider); return readIdentity(provider); },
         emit: (outcome) => {
             // A switch by signing in again (Tynn #753) is a switch too: the agents are told their new room (Tynn #1011).
             if (outcome.kind === 'switched') announceSwitch(outcome.provider, outcome.accountId);
@@ -2472,7 +2487,7 @@ async function main(): Promise<void> {
         progress,
         log: (line) => { say(line); lifecycleLog(line); },
     }, update, (outcome) => (outcome.kind === 'repaired' ? null : outcome.reason));
-    const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, providerHealth, download: downloadFeature, busy: step => hostFeatures?.busy(step),
+    const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, download: downloadFeature, busy: step => hostFeatures?.busy(step),
         // PHP security patches within a line (Tynn #1066): the php sites, a restart onto the new patch, the person's Deck
         // and the agents of each workspace with a site on it, told by Genie (an app's message, read as data).
         phpPatch: {
@@ -2502,9 +2517,14 @@ async function main(): Promise<void> {
     // One update of a CLI at a time: the person's Update waits for the start's own (Tynn #1153).
     const heldTool = (tool: string): string | null => {
         const provider = START_PROVIDERS.find((p) => PROVIDER_TOOL[p] === tool);
-        return provider !== undefined && providerHold.words(provider) !== null ? `Genie is already checking or updating ${providerName(provider)}, as it does at every start; try again when that is done` : null;
+        return provider !== undefined && providerHold.words(provider) !== null ? `Genie is already checking or updating ${providerName(provider)}; try again when that is done` : null;
     };
-    const featureNative: typeof nativeToolchain = { ...nativeToolchain, update: async (tool, ...rest) => { const held = heldTool(tool); return held !== null ? { kind: 'refused', reason: held } : nativeToolchain.update(tool, ...rest); } };
+    const cliToolchain = withCliReadings(nativeToolchain);
+    const featureNative: typeof nativeToolchain = {
+        ...cliToolchain,
+        update: async (tool, ...rest) => { const held = heldTool(tool); return held !== null ? { kind: 'refused', reason: held } : cliToolchain.update(tool, ...rest); },
+        ...(cliToolchain.repairCli ? { repairCli: async (provider, progress) => { const held = heldTool(PROVIDER_TOOL[provider] ?? ''); return held !== null ? { kind: 'refused' as const, reason: held } : cliToolchain.repairCli!(provider, progress); } } : {}),
+    };
     // PHP STAYS ON THE NEWEST PATCH OF ITS LINE (Tynn #1066): php.net read and the security patches due applied a minute
     // after start (the sites are up by then, so they are restarted onto it), then every six hours. Never rejects.
     const phpPatchPass = () => { void featureNative.php?.applyDue?.(() => {}); };

@@ -144,7 +144,7 @@ describe('a provider’s model list is asked of genie-host, which has the superv
         // main keeps no agent operations to ask a model list for (Tynn #896, 2b-3): genie-host's own answer it.
         expect(main).not.toMatch(/hostModels|agentOpsPorts\(/);
         const host = readFileSync('src/main/genie-host.ts', 'utf8');
-        expect(host.match(/new ProviderModelCache\(provider => realListModels\(provider, accounts\.activeFor\(provider\)\)\)/g)).toHaveLength(1);
+        expect(host.match(/new ProviderModelCache\(provider => cliReadings\.run\(provider, \(\) => realListModels\(provider, accounts\.activeFor\(provider\)\)\)\)/g)).toHaveLength(1);
         expect(host).toMatch(/providerModels: \(provider, refresh\) => providerModels\.get\(provider, \{ refresh \}\)/);
     });
 });
