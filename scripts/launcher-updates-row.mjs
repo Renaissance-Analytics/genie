@@ -94,6 +94,7 @@ import {
     parents, pressKey, processesNamed, providerStarts, spawnHostPids, providerUnderHost, readJson, readOr, readProcesses, refuse, restoredStream, run, since, shot, sleep, step,
     testMachineOrRefuse, ticksOf, until, wireAttach, wireCall, wireHello,
 } from './launcher-row-lib.mjs';
+import { callFunction } from './cdp-call.mjs';
 import { ARCH, PLATFORM, startFeed } from './ci/local-track-feed.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { packTrack } from './pack-track.mjs';
@@ -670,7 +671,10 @@ const siteIn = (r) => r?.sites.find((s) => s.name === SITE);
 /** A process the person keeps and a static site, both running, made as a person makes them. */
 async function addProcessAndSite(session) {
     step('9b', `a kept process and a site of the workspace, running (≤ 60 s)`);
-    const act = (action) => session.cdp.evaluate(`(window.genieTest ?? window.genie).features.act(${JSON.stringify(action)}).then(() => 'ok', (e) => String(e?.message ?? e))`, 30_000);
+    const act = async (action) => {
+        const frame = await callFunction((method, params) => session.cdp.send(method, params, 30_000), (it) => (window.genieTest ?? window.genie).features.act(it).then(() => 'ok', (e) => String(e?.message ?? e)), [action]);
+        return frame?.result?.result?.value ?? JSON.stringify(frame?.error ?? frame?.result?.exceptionDetails ?? frame);
+    };
     const w = (await session.cdp.evaluate('window.genieTest.snapshot()', 15_000)).workspaces[0];
     const folder = join(w.path, 'repos', 'row-site');
     mkdirSync(folder, { recursive: true });

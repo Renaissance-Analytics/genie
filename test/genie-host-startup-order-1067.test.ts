@@ -92,11 +92,14 @@ describe('genie-host serves first, and holds what is being updated', () => {
     it('NOTHING OF THE HOST RUNS A CLI THAT IS BEING REPLACED: who is signed in is read once it is let go', async () => {
         const dir = await mkdtemp(join(tmpdir(), 'genie-host-startup-codex-'));
         const calls = join(dir, 'calls.log');
-        const codex = join(dir, 'codex.mjs');
-        // The shebang is for Linux; on Windows a configured .mjs is run by node.
-        await writeFile(codex, `#!/usr/bin/env node\nimport { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(calls)}, process.argv.slice(2).join(' ') + '\\n');\n`, { mode: 0o755 });
+        const windows = process.platform === 'win32';
+        const codex = join(dir, windows ? 'codex.cmd' : 'codex.mjs');
+        if (windows) await writeFile(codex, `@echo off\r\n>>"${calls}" echo %*\r\n`);
+        else await writeFile(codex, `#!/usr/bin/env node\nimport { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(calls)}, process.argv.slice(2).join(' ') + '\\n');\n`, { mode: 0o755 });
+        // Windows finds a .cmd by its name on the PATH, whatever case the variable's name has.
+        const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
         try {
-            const h = await boot({ GENIE_TEST_STARTUP_UPDATE_MS: '15000', GENIE2_CODEX_BINARY: codex });
+            const h = await boot({ GENIE_TEST_STARTUP_UPDATE_MS: '15000', GENIE2_CODEX_BINARY: codex, ...(windows ? { [pathKey]: `${dir};${process.env[pathKey] ?? ''}` } : {}) });
             await until('host.json', h.served, 55_000);
             await until('the update to be over', async () => { const log = await h.log(); if (at(log, /provider codex: may start/) !== -1) return true; expect(await readText(calls)).toBe(''); return false; }, 60_000);
             // CONTROL: the same read, once it may run.
