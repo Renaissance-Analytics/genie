@@ -88,7 +88,7 @@ export interface AgentRow {
     provider: string;
     workspaceId: string;
     fidelity: Fidelity;
-    state: AgentState;
+    state: Exclude<AgentState, 'starting'>;
     /** `Working 12m` / `Idle 42m` — the duration half. */
     duration: string | null;
     /** The question text, when waiting. */

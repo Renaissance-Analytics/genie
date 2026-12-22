@@ -5,6 +5,7 @@ import { OS_AGENT_NAME, agentRecord, mintAgentId, type AgentRecord, type AgentId
 import type { IssueWatchSetting } from '../core/issue-watch.js';
 import { agentRowFor, type LiveSession } from '../core/roster.js';
 import type { ComingAgent } from '../core/restore-states.js';
+import type { AgentRow } from '../core/dashboard-view.js';
 import type { DeckItem, SignalState } from '../core/deck.js';
 import type { GenieSnapshot } from '../renderer/bridge.js';
 import { Store, type RecordChange, type RecordPatch, type WorkspaceRecord } from './store.js';

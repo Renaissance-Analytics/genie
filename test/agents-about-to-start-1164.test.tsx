@@ -104,7 +104,7 @@ describe('the host knows which agents it brings back, and in what words', () => 
         expect(told).toHaveBeenCalledTimes(3);
     });
     it('genie-host gives it to the snapshot every window, station and phone reads', () => {
-        const source = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
+        const source = readFileSync('src/main/genie-host.ts', 'utf8');
         expect(source).toMatch(/phoneRegistry\.setComing\(/);
         expect(source).toMatch(/if \(outcome === 'held'\) restoreStates\.nothingStarts\(\)/);
     });
