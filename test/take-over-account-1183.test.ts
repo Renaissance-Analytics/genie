@@ -1,0 +1,80 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import type { ProviderAccountHome } from '../src/core/accounts.js';
+import { agentRecord, mintAgentId } from '../src/core/identity.js';
+import { TakeOverHost } from '../src/main/take-over-host.js';
+import type { TerminalOptions } from '../src/main/terminal-host.js';
+
+/**
+ * TAKE OVER IS THE ACTIVE ACCOUNT'S (Tynn #1183, issue #852). Its agents run in the account's own folder; the TUI ran in the default
+ * one, so the person worked on another account. Folders are fixtures; nothing is spawned.
+ */
+const OWN = '/genie/accounts/claude/own', NEXT = '/genie/accounts/claude/next';
+const account = (over: Partial<ProviderAccountHome> = {}): ProviderAccountHome => ({ provider: 'claude', home: '/home/fixture/.claude', legacy: false, ...over });
+
+function world(first: ProviderAccountHome, mcp = true) {
+    const opened: TerminalOptions[] = [], closed: string[] = [];
+    let active = first, exit: (id: string, code: number) => void = () => {};
+    const host = new TakeOverHost({
+        accountFor: () => active,
+        terminals: {
+            open: ((o: TerminalOptions) => { opened.push(o); return { id: `term_${opened.length}` }; }) as never,
+            close: ((id: string) => { closed.push(id); return true; }) as never,
+            onData: () => () => {},
+            onExit: ((l: typeof exit) => { exit = l; return () => {}; }) as never,
+        },
+        openWindow: () => {},
+        ...(mcp ? { mcp: () => ({ mcpUrl: 'http://127.0.0.1:4242/mcp', token: 'tok' }) } : {}),
+    });
+    const agent = (provider: 'claude' | 'codex' = 'claude') => agentRecord({ id: mintAgentId(), workspaceId: 'fixture', provider, name: 'fixture' });
+    return { host, opened, closed, agent, use: (a: ProviderAccountHome) => { active = a; }, exit: (id: string) => exit(id, 0) };
+}
+
+describe('Take Over opens the TUI as the active account', () => {
+    it('in its own folder, beside Genie\'s own variables', () => {
+        const w = world(account({ configDir: OWN }));
+        expect(w.host.start(w.agent(), '/work', 'claude')).toMatchObject({ ok: true });
+        expect(w.opened[0]!.env).toMatchObject({ CLAUDE_CONFIG_DIR: OWN, GENIE_MCP_TOKEN: 'tok' });
+    });
+    it('with no Genie server too', () => {
+        const w = world(account({ configDir: OWN }), false);
+        w.host.start(w.agent(), '/work', 'claude');
+        expect(w.opened[0]!.env).toEqual({ CLAUDE_CONFIG_DIR: OWN });
+    });
+    it('the account active at the click: after a switch, the new one', () => {
+        const w = world(account({ configDir: OWN }));
+        w.host.start(w.agent(), '/work', 'claude');
+        w.use(account({ configDir: NEXT }));
+        w.host.start(w.agent(), '/work', 'claude');
+        expect(w.opened.map((o) => o.env!.CLAUDE_CONFIG_DIR)).toEqual([OWN, NEXT]);
+    });
+    it('CONTROL: the default account, and another provider, name no folder', () => {
+        const w = world(account());
+        w.host.start(w.agent(), '/work', 'claude');
+        w.use(account({ provider: 'codex', home: '/home/fixture/.codex' }));
+        w.host.start(w.agent('codex'), '/work', 'codex');
+        for (const o of w.opened) expect(Object.keys(o.env!).filter((k) => /CONFIG_DIR|CODEX_HOME/i.test(k))).toEqual([]);
+        expect(w.opened).toHaveLength(2);
+    });
+});
+
+describe('that folder is in use while the window is open', () => {
+    it('counted per folder, until the TUI ends or its window closes', () => {
+        const w = world(account({ configDir: OWN }));
+        w.host.start(w.agent(), '/work', 'claude');
+        w.host.start(w.agent(), '/work', 'claude');
+        w.use(account());
+        w.host.start(w.agent(), '/work', 'claude');
+        expect([w.host.openIn(OWN), w.host.openIn(NEXT)]).toEqual([2, 0]);
+        w.exit('term_1');
+        expect(w.host.openIn(OWN)).toBe(1);
+        w.host.windowClosed('term_2');
+        expect(w.host.openIn(OWN)).toBe(0);
+    });
+    it('the host asks it: Sign out and remove counts it, and a Take Over waits for a sign-in in that folder', () => {
+        const host = readFileSync(fileURLToPath(new URL('../src/main/genie-host.ts', import.meta.url)), 'utf8');
+        expect(host).toContain('takeOversIn: (configDir) => takeOverHost.openIn(configDir),');
+        expect(host).toMatch(/heldNow: \(record\) => providerHold\.words\(record\.provider\) \?\? takeOverSignInWords\(accounts\.activeFor\(record\.provider\), \(dir\) => claudeSignIns\.busy\(dir\)\)/);
+    });
+});
