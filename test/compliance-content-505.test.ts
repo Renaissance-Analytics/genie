@@ -47,7 +47,7 @@ describe('what ships', () => {
         const graph = complianceGraph(SHIPPED);
         expect(SHIPPED.obligations.length).toBeGreaterThan(0);
         expect(SHIPPED.obligations.filter((o) => !graph.to(o.id).some((l) => l.type === 'part_of')).map((o) => o.id)).toEqual([]);
-        expect(SHIPPED.sources.filter((s) => graph.to(s.id).length === 0).map((s) => s.id)).toEqual([]);
+        expect(SHIPPED.sources.filter((s) => !graph.to(s.id).some((l) => l.type === 'cites')).map((s) => s.id)).toEqual([]);
     });
 
     it('says how a source fell short when it was not read itself', () => {
@@ -98,13 +98,18 @@ describe('every notification clock is in the records', () => {
         ['OBL-NIS2', /entity/i, /CSIRT/, /early warning.*24 hours/i],
         ['OBL-NIS2', /entity/i, /CSIRT/, /72 hours/],
         ['OBL-NIS2', /entity/i, /CSIRT/, /final report.*one month/i],
+        ['OBL-NIS2', /trust services/i, /CSIRT/, /incident notification.*24 hours/i],
         ['OBL-NIS2', /entity/i, /recipients/i, /without undue delay/i],
         ['OBL-DORA', /financial entity/i, /competent authority/i, /4 hours.*24 hours/],
         ['OBL-DORA', /financial entity/i, /competent authority/i, /72 hours/],
         ['OBL-DORA', /financial entity/i, /competent authority/i, /one month/i],
+        ['OBL-DORA', /classifies it later/i, /competent authority/i, /^(?!.*24 hours).*4 hours of classifying/],
         ['OBL-DORA', /supplier/i, /financial entity/i, /contract/i],
         ['OBL-EU-CRA', /manufacturer/i, /CSIRT.*ENISA/, /24 hours/],
         ['OBL-EU-CRA', /manufacturer/i, /CSIRT.*ENISA/, /72 hours/],
+        ['OBL-EU-CRA', /manufacturer/i, /CSIRT.*ENISA/, /final report within 14 days/i],
+        ['OBL-EU-CRA', /manufacturer/i, /CSIRT.*ENISA/, /final report within one month/i],
+        ['OBL-EU-DATA-ACT', /provider/i, /customer/i, /14 working days.*seven months/],
     ])('%s: %s tells %s', (id, who, notify, within) => {
         expect(clocks(id, who, notify).some((d) => within.test(d.within)), said(clocks(id, who, notify))).toBe(true);
     });
@@ -131,6 +136,23 @@ describe('law, corrected', () => {
         expect(requirement('REQ-GDPR-BREACH').summary).toMatch(/processor.*no 72 hour/i);
         expect(said(requirement('REQ-GDPR-RECORDS'))).toMatch(/Article 30.*processor/);
         expect(said(obligation('OBL-GDPR').deadlines)).toMatch(/one month.*two further months/i);
+    });
+
+    it('GDPR records: the relief is for under 250 today, and for under 1,000 once the adopted change is in force', () => {
+        const { summary, source_ids } = requirement('REQ-GDPR-RECORDS');
+        expect(summary).toMatch(/under 250 employees.*not hold for regular/i);
+        expect(summary).toMatch(/adopted in December 2026.*under 1,000.*high risk.*data protection officer/i);
+        expect(source_ids).toEqual(expect.arrayContaining(['SRC-GDPR', 'SRC-EU-SMALL-MIDCAP', 'SRC-EU-SMALL-MIDCAP-STATUS']));
+    });
+
+    it('a pending change is said as pending, beside what holds today', () => {
+        expect(requirement('REQ-HIPAA-ADDRESSABLE').summary).toMatch(/proposal.*end/i);
+        expect(requirement('REQ-HIPAA-CONTRACTS').summary).toMatch(/18 January 2028.*proposal.*24 hours/i);
+        expect(requirement('REQ-GDPR-BREACH').summary).toMatch(/proposal/i);
+        expect(requirement('REQ-DATA-ACT-SWITCH').summary).toMatch(/proposal/i);
+        expect(requirement('REQ-SOC2-CRITERIA').summary).toMatch(/draft/i);
+        expect(obligation('OBL-NIS2').answers!.map((a) => a.answer).join(' ')).toMatch(/proposal.*small DNS/i);
+        expect(obligation('OBL-DORA').answers!.map((a) => a.answer).join(' ')).toMatch(/Article 19/);
     });
 
     it('GDPR transfers name the usual routes, and 96 hours is a proposal', () => {
@@ -297,10 +319,37 @@ describe('standards, corrected', () => {
 });
 
 describe('what changes says when to look again', () => {
-    it.each<ObligationId>(['OBL-CCPA', 'OBL-CIRCIA', 'OBL-CMMC', 'OBL-EU-DATA-ACT', 'OBL-FEDRAMP', 'OBL-GDPR', 'OBL-HIPAA', 'OBL-HITRUST', 'OBL-ISO27701', 'OBL-PCI-DSS', 'OBL-SOC2'])('%s', (id) => {
+    it.each<ObligationId>(['OBL-CCPA', 'OBL-CIRCIA', 'OBL-CMMC', 'OBL-DORA', 'OBL-EU-DATA-ACT', 'OBL-FEDRAMP', 'OBL-GDPR', 'OBL-HIPAA', 'OBL-HITRUST', 'OBL-ISO27701', 'OBL-NIS2', 'OBL-NIST-SSDF', 'OBL-PCI-DSS', 'OBL-SOC2'])('%s', (id) => {
         const record = obligation(id);
         expect(record.volatile).toBe(true);
         expect(record.recheck_by! > record.as_of).toBe(true);
+    });
+
+    it.each<RequirementId>([
+        'REQ-GDPR-RECORDS', 'REQ-GDPR-RIGHTS', 'REQ-GDPR-DPIA', 'REQ-GDPR-BREACH', 'REQ-NIS2-MEASURES', 'REQ-NIS2-SIGNIFICANT', 'REQ-NIS2-REGISTRY', 'REQ-DATA-ACT-SWITCH', 'REQ-DATA-ACT-CHARGES',
+        'REQ-HIPAA-SAFEGUARDS', 'REQ-HIPAA-ADDRESSABLE', 'REQ-HIPAA-CONTRACTS', 'REQ-HIPAA-BREACH', 'REQ-HIPAA-ACCESS', 'REQ-SOC2-CRITERIA', 'REQ-SOC2-DESCRIPTION', 'REQ-NIST-SSDF-PRACTICES', 'REQ-CMMC-REVISION', 'REQ-CCPA-RIGHTS',
+        'REQ-PCI-SCOPE', 'REQ-PCI-SAQ-A', 'REQ-PCI-SAQ-A-EP', 'REQ-PCI-SAQ-D-SP', 'REQ-PCI-RAW-CARD', 'REQ-PCI-CVV', 'REQ-PCI-ASV',
+    ])('%s', (id) => {
+        expect(requirement(id).volatile).toBe(true);
+    });
+
+    it('the adopted change to the GDPR is looked at again within weeks', () => {
+        for (const record of [requirement('REQ-GDPR-RECORDS'), obligation('OBL-GDPR')]) expect(record.recheck_by! <= '2027-01-31', record.id).toBe(true);
+    });
+
+    it('a requirement that stays while its obligation changes is one of these, with its reason: a new one is added here', () => {
+        expect(SHIPPED.requirements.filter((r) => r.steady !== undefined).map((r) => r.id).sort()).toEqual([
+            'REQ-CCPA-SERVICE-PROVIDER', 'REQ-DORA-CONTRACT', 'REQ-DORA-REGISTER', 'REQ-GDPR-BASIS', 'REQ-GDPR-PROCESSOR', 'REQ-GDPR-SECURITY', 'REQ-PCI-IN-FORCE', 'REQ-SOC2-PERIOD',
+        ]);
+    });
+
+    it('a source that would change a law names that law', () => {
+        const amends = (id: string) => { const s = SHIPPED.sources.find((x) => x.id === id); return s?.origin === 'published' ? s.amends : undefined; };
+        expect(amends('SRC-EU-SMALL-MIDCAP')).toEqual(['SRC-GDPR']);
+        expect(amends('SRC-EU-OMNIBUS')).toEqual(['SRC-GDPR', 'SRC-NIS2', 'SRC-DORA', 'SRC-DATA-ACT']);
+        expect(amends('SRC-NIS2-PROPOSAL')).toEqual(['SRC-NIS2']);
+        expect(amends('SRC-HIPAA-PROPOSAL')).toEqual(['SRC-HIPAA-RULES', 'SRC-HIPAA-WHO']);
+        expect(amends('SRC-HIPAA-ACCESS')).toEqual(['SRC-HIPAA-RULES', 'SRC-HIPAA-WHO']);
     });
 
     it('a record that cites something volatile is volatile itself', () => {

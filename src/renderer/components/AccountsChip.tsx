@@ -33,7 +33,7 @@ export interface AccountsChipProps {
     readonly now: number;
     readonly onSwitch?: ((provider: string, choose?: string) => void) | undefined;
     readonly onDismissOffer?: ((id: string) => void) | undefined;
-    /** Claude Design's authorization for the machine (Tynn #480): shown in Claude's popover. */
+    /** Claude Design's authorization on the active account (Tynn #480): shown in Claude's popover. */
     readonly design?: DesignAuthView | undefined;
     readonly onDesignSignIn?: (() => void) | undefined;
     /** Tynn #1011: add a Claude account of its own, or make one active (one click, no terminal). */

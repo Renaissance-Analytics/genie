@@ -66,7 +66,7 @@ function missingIn(record: ComplianceRecord, kind: ComplianceKind): ReadonlySet<
         else if (next !== undefined || !step.endsWith('?[]')) missing.add(at);
     };
     const paths = [...REQUIRED[kind]];
-    if ('origin' in record) paths.push(...(record.origin === 'published' ? ['publisher', 'read'] : record.origin === 'genie' ? ['basis'] : []));
+    if ('origin' in record) paths.push(...(record.origin === 'published' ? ['publisher', 'read', 'amends?[]'] : record.origin === 'genie' ? ['basis'] : []));
     for (const path of paths) look(record, path.split('.'), '');
     if (kind === 'forms' && missing.size === 0) (record as Form).fields.forEach((f, i) => { if (f.type === 'choice') look(f, ['options[]'], `fields[${i}]`); });
     return missing;
@@ -112,6 +112,9 @@ export function validateCompliance(content: ComplianceContent, expects: readonly
         }
     }
     const published = new Set<string>(content.sources.filter((s) => s.origin === 'published').map((s) => s.id));
+    const moving = new Set<string>(content.obligations.filter((o) => o.volatile).map((o) => o.id));
+    const amendedBy = new Map<string, string>();
+    for (const s of content.sources) if (s.origin === 'published' && Array.isArray(s.amends)) for (const text of s.amends) amendedBy.set(text, s.id);
     const asked = new Map<string, string>();
 
     const checkSources = (id: string, path: string, ids: readonly SourceId[] | undefined, needsPublished: boolean) => {
@@ -173,6 +176,15 @@ export function validateCompliance(content: ComplianceContent, expects: readonly
                 if (to === undefined) report('link', id, link.path, `${link.to} is no record`);
                 else if (!link.kinds.includes(to)) report('link', id, link.path, `${link.to} is one of the ${to}, not of the ${link.kinds.join(', ')}`);
                 else if (link.to === id) report('link', id, link.path, 'links to itself');
+            }
+
+            // What a record rests on is expected to change: then so is the record, or a requirement says why it stays.
+            if ('questions' in record || 'obligation_id' in record) {
+                const rests = links.find((l) => (l.type === 'part_of' ? moving : amendedBy).has(l.to));
+                const steady = 'steady' in record ? record.steady : undefined;
+                if (rests !== undefined && record.volatile === false && steady === undefined) report('recheck', id, 'volatile', `${rests.to} is expected to change${amendedBy.has(rests.to) ? `, by ${amendedBy.get(rests.to)}` : ''}, and this says neither when to look again nor why it stays`);
+                // Of an obligation that does not resolve nothing is known; that is reported as a link.
+                if (steady !== undefined && (record.volatile || (rests === undefined && links.every((l) => kindOf.has(l.to))))) report('recheck', id, 'steady', 'a reason to stay, where nothing asks for one');
             }
 
             const linkPaths = new Set(links.map((l) => l.path));

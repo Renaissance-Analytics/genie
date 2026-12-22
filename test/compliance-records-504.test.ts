@@ -27,8 +27,8 @@ const valid = (): ComplianceContent => ({
         },
     ],
     requirements: [
-        { id: 'REQ-EXAMPLE-01', title: 'Report incidents', obligation_id: 'OBL-EXAMPLE', locator: 'Article 3', summary: 'Tell the authority about an incident.', as_of: '2026-11-03', volatile: false, source_ids: ['SRC-EXAMPLE-ACT'] },
-        { id: 'REQ-EXAMPLE-02', title: 'Keep a register', obligation_id: 'OBL-EXAMPLE', locator: 'Article 4', summary: 'Keep a register of incidents.', as_of: '2026-11-03', volatile: false, source_ids: ['SRC-EXAMPLE-ACT'] },
+        { id: 'REQ-EXAMPLE-01', title: 'Report incidents', obligation_id: 'OBL-EXAMPLE', locator: 'Article 3', summary: 'Tell the authority about an incident.', as_of: '2026-11-03', volatile: false, steady: 'The pending change leaves this article alone.', source_ids: ['SRC-EXAMPLE-ACT'] },
+        { id: 'REQ-EXAMPLE-02', title: 'Keep a register', obligation_id: 'OBL-EXAMPLE', locator: 'Article 4', summary: 'Keep a register of incidents.', as_of: '2026-11-03', volatile: false, steady: 'The pending change leaves this article alone.', source_ids: ['SRC-EXAMPLE-ACT'] },
     ],
     controls: [
         {
@@ -194,6 +194,37 @@ describe('dates', () => {
         expect(broken((c) => { delete c.obligations[0].recheck_by; })).toEqual(problem);
         expect(broken((c) => { c.obligations[0].recheck_by = 'next year'; })).toEqual(problem);
         expect(broken((c) => { c.obligations[0].recheck_by = '2026-11-03'; })).toEqual(problem);
+    });
+
+    it('a requirement of an obligation that is expected to change is so too, or says why not', () => {
+        const problem = ['recheck REQ-EXAMPLE-01 volatile'];
+        expect(broken((c) => { delete c.requirements[0].steady; })).toEqual(problem);
+        expect(broken((c) => { delete c.requirements[0].steady; Object.assign(c.requirements[0], { volatile: true, recheck_by: '2027-01-31' }); })).toEqual([]);
+        expect(broken((c) => { c.requirements[0].steady = ' '; })).toEqual(['blank REQ-EXAMPLE-01 steady']);
+    });
+
+    it('so is what cites a text that another one is about to change', () => {
+        const amend = (c: Loose) => {
+            c.sources[1].amends = ['SRC-EXAMPLE-ACT'];
+            c.obligations[0].volatile = false;
+            delete c.obligations[0].recheck_by;
+        };
+        expect(broken(amend)).toEqual(['recheck OBL-EXAMPLE volatile']);
+        expect(broken((c) => { amend(c); delete c.requirements[0].steady; })).toEqual(['recheck OBL-EXAMPLE volatile', 'recheck REQ-EXAMPLE-01 volatile']);
+        // Also when only a deadline cites it.
+        expect(broken((c) => { amend(c); c.obligations[0].source_ids = ['SRC-EXAMPLE-FAQ']; })).toEqual(['recheck OBL-EXAMPLE volatile']);
+    });
+
+    it('a reason to stay is only for a requirement that needs one', () => {
+        const still = (c: Loose) => { c.obligations[0].volatile = false; delete c.obligations[0].recheck_by; };
+        expect(broken(still)).toEqual(['recheck REQ-EXAMPLE-01 steady', 'recheck REQ-EXAMPLE-02 steady']);
+        expect(broken((c) => { Object.assign(c.requirements[0], { volatile: true, recheck_by: '2027-01-31' }); })).toEqual(['recheck REQ-EXAMPLE-01 steady']);
+    });
+
+    it('what a source changes is another source', () => {
+        expect(broken((c) => { c.sources[1].amends = ['SRC-NOWHERE']; })).toEqual(['link SRC-EXAMPLE-FAQ amends[0]']);
+        expect(broken((c) => { c.sources[1].amends = ['REQ-EXAMPLE-01']; })).toEqual(['link SRC-EXAMPLE-FAQ amends[0]']);
+        expect(broken((c) => { c.sources[1].amends = 'SRC-EXAMPLE-ACT'; })).toEqual(['missing SRC-EXAMPLE-FAQ amends']);
     });
 
     it('one that is not volatile has no recheck date to contradict it', () => {

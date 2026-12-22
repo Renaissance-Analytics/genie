@@ -41,7 +41,7 @@ export interface AccountsSettingsProps {
     readonly onSwitch?: ((provider: string, choose?: string) => void) | undefined;
     readonly onAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
     readonly now?: number | undefined;
-    /** Design sign-in for the machine (Tynn #480). */
+    /** Design sign-in, as the active Claude account (Tynn #480, #1161). */
     readonly onDesignSignIn?: (() => void) | undefined;
 }
 

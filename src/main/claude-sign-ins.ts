@@ -59,6 +59,8 @@ export interface ClaudeSignInPorts {
     readonly inUse: (configDir: string) => number;
     /** Take Over windows open in that folder (Tynn #1183). */
     readonly takeOversIn?: (configDir: string) => number;
+    /** Claude Design sign-in windows open in that folder (Tynn #1161). */
+    readonly designSignInsIn?: (configDir: string) => number;
     /** Whether Claude Code says that account is signed in now; `null` when it could not be asked. */
     readonly signedInNow: (account: AccountRecord) => Promise<boolean | null>;
     /** Make the folder ready again (its history the shared one) before a sign-in runs in it. Throws, in words, when it cannot. */
@@ -162,11 +164,12 @@ export class ClaudeSignIns {
         return [...this.#failures.values()];
     }
 
-    /** Why that folder may not be taken away now, or `null`: agents running in it, or a Take Over window. */
+    /** Why that folder may not be taken away now, or `null`: agents running in it, a Take Over window or a Design sign-in window. */
     #stillUsed(configDir: string): string | null {
         const agents = this.#p.inUse(configDir);
         if (agents > 0) return inUseWords(agents);
-        return (this.#p.takeOversIn?.(configDir) ?? 0) > 0 ? 'A Take Over window is open on this account. Close it first.' : null;
+        if ((this.#p.takeOversIn?.(configDir) ?? 0) > 0) return 'A Take Over window is open on this account. Close it first.';
+        return (this.#p.designSignInsIn?.(configDir) ?? 0) > 0 ? 'A Design sign-in window is open on this account. Close it first.' : null;
     }
 
     /** A folder a sign-in is running in: nothing is launched there meanwhile. */
