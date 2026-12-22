@@ -23,6 +23,9 @@ export class HostCouncils {
         this.#file = join(runtimeDir(options.home), 'councils.db');
     }
 
+    readonly forAgents = {};
+    readonly desk = { admit: async (council: string, member: { agent: string }) => this.store().admit(council, member), remove: async () => {}, flagged: async () => null };
+
     store(): CouncilStore {
         if (this.#closed) throw new Error('Genie is shutting down');
         return (this.#store ??= CouncilStore.open({ ...this.#options, file: this.#file }));
