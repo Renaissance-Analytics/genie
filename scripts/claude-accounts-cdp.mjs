@@ -450,7 +450,9 @@ try {
         check(await waitFor(cdp, [(sel) => { const r = document.querySelector(sel); return Boolean(r) && !r.querySelector('[data-sign-in-pending]') && !r.querySelector('[data-account-signed-out]') && r.querySelector('[data-account-live]')?.getAttribute('data-account-live') !== 'signedOut'; }, ROW(WORK)], 30_000), '37. Work is signed in again');
         check(readBook().active?.claude === LAB, '38. and Lab is still the active account');
         check(await press(cdp, '[data-settings-add-account] [data-action="account-add"]') && await waitFor(cdp, `Boolean(document.querySelector('[data-settings-add-account] [data-add-account]'))`, 5_000), '39. Add account opens the same form in Settings');
-        await cdp.evaluate(`document.querySelector('[data-settings-add-account]')?.scrollIntoView({ block: 'center' }); true`);
+        // The notice of the sign-in just done lies over the foot of the page until it goes by itself.
+        await waitFor(cdp, `!document.body.innerText.includes('Work is signed in.')`, 20_000);
+        await cdp.evaluate(toMiddle, '[data-settings-add-account]');
         await cdp.shot('claude-accounts-1181-settings-add-form.png');
         await press(cdp, '[data-settings-add-account] [data-action="account-add-cancel"]');
     }
