@@ -49,7 +49,7 @@ import { repliesIn, startStandinModel } from './ci/standin-responses-api.mjs';
 import { packTrack } from './pack-track.mjs';
 import { signManifestBytes } from './sign-manifest.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
@@ -263,8 +263,8 @@ async function startAgents(id) {
 
 // ---------------------------------------------------------------- the CLIs, by their vendors' own installers
 const npmCli = [join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'), join(dirname(process.execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), '/usr/lib/node_modules/npm/bin/npm-cli.js'].find((p) => existsSync(p));
-function command(what, file, args, ms = 600_000) {
-    const env = { ...process.env };
+function command(what, file, args, more = {}, ms = 600_000) {
+    const env = { ...process.env, ...more };
     for (const k of ['HTTPS_PROXY', 'https_proxy']) delete env[k];
     const t = Date.now();
     const r = spawnSync(file, args, { encoding: 'utf8', timeout: ms, env, windowsHide: true });
@@ -272,20 +272,30 @@ function command(what, file, args, ms = 600_000) {
     if (r.status !== 0) console.log(`    ${String(`${r.stdout ?? ''}\n${r.stderr ?? ''}`).trim().split(/\r?\n/).slice(-8).join('\n    ')}`);
     return r;
 }
-const vendor = (what, name, version) => (WIN
-    ? command(what, 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `& ([scriptblock]::Create((irm https://${name}/install.ps1))) ${version}`])
-    : command(what, name.startsWith('claude') ? 'bash' : 'sh', ['-c', `f="$(mktemp)"; curl -fsSL https://${name}/install.sh -o "$f" && ${name.startsWith('claude') ? `bash "$f" ${version}` : `CODEX_NON_INTERACTIVE=1 CODEX_RELEASE=${version} sh "$f"`}`]));
+/** A vendor's install script, saved to a file and run from it: the path and the version are arguments, never command text. */
+function vendor(what, from, version) {
+    const dir = mkdtempSync(join(HOME, 'vendor-'));
+    const script = join(dir, WIN ? 'install.ps1' : 'install.sh');
+    const got = command(`${what}: its script`, WIN ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'curl.exe') : 'curl', ['-fsSL', '-o', script, `https://${from}/${WIN ? 'install.ps1' : 'install.sh'}`], {}, 60_000);
+    if (got.status !== 0) return got;
+    if (WIN) return command(what, 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, version]);
+    // Codex's sh installer takes its version from the environment, Claude Code's as its argument.
+    return from.startsWith('claude') ? command(what, 'bash', [script, version]) : command(what, 'sh', [script], { CODEX_NON_INTERACTIVE: '1', CODEX_RELEASE: version });
+}
 const CLAUDE = join(NATIVE_BIN, WIN ? 'claude.exe' : 'claude');
 const STANDALONE = join(CODEX_BIN, WIN ? 'codex.exe' : 'codex');
 const NPM_CODEX = join(NPM_BIN, WIN ? 'codex.cmd' : 'codex');
 // On Linux the standalone Codex and the native Claude Code share ~/.local/bin; the npm copy is in the npm prefix.
+// npm's codex.cmd only starts this file with node: it is read the same way, with no cmd.exe between.
+const NPM_CODEX_ENTRY = join(NPM_BIN, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
 const versionOf = (file) => {
     if (!existsSync(file)) return null;
-    const r = file.endsWith('.cmd') ? spawnSync('cmd.exe', ['/d', '/c', file, '--version'], { encoding: 'utf8', timeout: 60_000, windowsHide: true }) : spawnSync(file, ['--version'], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+    const [program, args] = file.endsWith('.cmd') ? [process.execPath, [NPM_CODEX_ENTRY, '--version']] : [file, ['--version']];
+    const r = spawnSync(program, args, { encoding: 'utf8', timeout: 60_000, windowsHide: true });
     return /\d+\.\d+\.\d+/.exec(String(r.stdout ?? ''))?.[0] ?? `(unread: exit ${r.status} ${String(r.stderr ?? r.error ?? '').trim().slice(0, 120)})`;
 };
 const cliVersions = () => ({ claude: versionOf(CLAUDE), codexNpm: versionOf(NPM_CODEX), codexStandalone: versionOf(STANDALONE) });
-const latestOf = async (pkg) => (await (await fetch(`https://registry.npmjs.org/${pkg.replace('/', '%2F')}/latest`, { signal: AbortSignal.timeout(30_000) })).json()).version;
+const latestOf = async (pkg) => (await (await fetch(`https://registry.npmjs.org/${encodeURIComponent(pkg)}/latest`, { signal: AbortSignal.timeout(30_000) })).json()).version;
 let LATEST = null;
 /** The CLIs as this run wants them, installed at full speed. What is already so is left alone. */
 async function installClis(id) {
@@ -296,6 +306,9 @@ async function installClis(id) {
     if (now.claude !== want.claude) vendor(`Claude Code ${want.claude}, its vendor's installer`, 'claude.ai', want.claude);
     if (now.codexStandalone !== want.codexStandalone) vendor(`Codex ${want.codexStandalone} (standalone), its vendor's installer`, 'chatgpt.com/codex', want.codexStandalone);
     if (want.codexNpm !== null && now.codexNpm !== want.codexNpm) command(`Codex ${want.codexNpm} (npm)`, process.execPath, [npmCli, 'install', '-g', `@openai/codex@${want.codexNpm}`]);
+    // An update that ended in the incident leaves the newest Claude Code in its versions folder, and the next one would
+    // only link it: taken away, so that the next one downloads it too.
+    if (CLI === 'due') rmSync(join(HOME, '.local', 'share', 'claude', 'versions', LATEST.claude), { recursive: true, force: true });
     if (slow) windowsProxy(`127.0.0.1:${slow.port}`);
     now = cliVersions();
     check(JSON.stringify(now) === JSON.stringify(want), `${id}. CONTROL: the CLIs before the update are ${CLI === 'due' ? 'older than the newest' : 'the newest'}`, `${JSON.stringify(now)}; the registry's newest ${JSON.stringify(LATEST)}`);
@@ -455,7 +468,9 @@ async function upgrade() {
     await sleep(3_000);
     // What a person sees while the CLIs update: the window is there, and the agents wait for their tool.
     shot(`${NAME}-while-tools-update-${OS}.png`);
-    console.log(`  agents running as the window opened: ${JSON.stringify(await Promise.all(agents.map(async (ag) => (await agentNow(ag.id)).running)))}; the updates over: ${lineWith(lifecycle(u.before.lifecycle), /startup updates: (done|time limit)/) !== null}`);
+    const runningThen = [];
+    for (const ag of agents) runningThen.push((await agentNow(ag.id)).running);
+    console.log(`  agents running as the window opened: ${JSON.stringify(runningThen)}; the updates over: ${lineWith(lifecycle(u.before.lifecycle), /startup updates: (done|time limit)/) !== null}`);
 
     step(`${id}8`, 'the start\'s CLI updates end (≤ 600 s)');
     const over = await until(() => lineWith(lifecycle(u.before.lifecycle), /startup updates: (done|time limit|stopped)/), 600_000, 2_000);
