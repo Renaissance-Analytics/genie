@@ -76,6 +76,8 @@ export const NOT_DRAWN: readonly string[] = [
     'panel_layout', 'panel_splits', 'workspace_tabs',
     // Drawn as Remote access's own switch, at the top of that section (Tynn #820) — not as a settings row.
     'remote_access',
+    // What the person put away in the Accounts popover (Tynn #1182): bookkeeping.
+    'account_settings_left_seen',
 ];
 
 /** General's settings drawn in its "Defaults for new projects" block (beside Primary workspace), not among its other rows. */
@@ -105,6 +107,8 @@ const PLACE: Readonly<Record<string, SectionId>> = {
     switch_offer_windows: 'providers',
     // Beside it (Tynn #1089).
     when_active_account_out: 'providers',
+    // Under a provider's accounts (Tynn #1182).
+    account_settings_follow: 'providers',
 };
 
 /** The page a setting is on, or `null` when it is not drawn. Every alert sound (and its custom file) is under Notifications. */

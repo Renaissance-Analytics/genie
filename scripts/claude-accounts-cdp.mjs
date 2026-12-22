@@ -17,13 +17,14 @@
  *   → Sign in runs prism-acp's hidden login, the CLI's code is pasted back; no terminal, no window.
  *   Design sign-in opens Claude Code in the ACTIVE account's folder, and its window names that account (Tynn #1161).
  *   Settings: a signed-out account is signed in again from its row; its other actions are in the row's menu (Tynn #1181).
+ *   The person's own Claude Code settings follow into every account's folder, but not a key planted in them (Tynn #1182).
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -465,6 +466,61 @@ try {
         await waitFor(cdp, `!document.body.innerText.includes('Work is signed in.')`, 20_000);
         await cdp.evaluate(toMiddle, '[data-settings-add-account]');
         await cdp.shot('claude-accounts-1181-settings-add-form.png');
+        await press(cdp, '[data-settings-add-account] [data-action="account-add-cancel"]');
+    }
+
+    // SETTINGS THAT FOLLOW A SWITCH (Tynn #1182): the person's own Claude Code folder gets settings now, a key among them.
+    {
+        const PLANTED = 'PLANTEDSECRET', mainDir = join(home, '.claude');
+        const put = (file, text) => { mkdirSync(join(mainDir, file, '..'), { recursive: true }); writeFileSync(join(mainDir, file), text); };
+        put('CLAUDE.md', 'Fixture instructions.\n');
+        put('skills/fixture/SKILL.md', '---\nname: fixture\ndescription: A fixture.\n---\n');
+        put('settings.json', JSON.stringify({ language: 'French', enabledPlugins: { 'one@fixture': true, 'two@fixture': true }, env: { FIXTURE_TOKEN: PLANTED }, apiKeyHelper: `echo ${PLANTED}`,
+            permissions: { allow: ['Bash(npm test:*)', 'Bash(git status)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done' }] }] }, statusLine: { type: 'command', command: 'echo line' } }));
+        // A plugin installed in the main account, from a marketplace with a sign-in in its address.
+        const pluginAt = join(mainDir, 'plugins', 'cache', 'fixture', 'one', '1.0.0'), marketAt = join(mainDir, 'plugins', 'marketplaces', 'fixture');
+        put('plugins/cache/fixture/one/1.0.0/.claude-plugin/plugin.json', JSON.stringify({ name: 'one', version: '1.0.0' }));
+        put('plugins/marketplaces/fixture/.claude-plugin/marketplace.json', JSON.stringify({ name: 'fixture', owner: { name: 'fixture' }, plugins: [] }));
+        put('plugins/installed_plugins.json', JSON.stringify({ version: 2, plugins: { 'one@fixture': [{ scope: 'user', installPath: pluginAt, version: '1.0.0' }] } }));
+        put('plugins/known_marketplaces.json', JSON.stringify({ fixture: { source: { source: 'git', url: `https://u:${PLANTED}@example.invalid/m.git` }, installLocation: marketAt } }));
+        const installs = (id) => { try { return JSON.parse(readFileSync(join(dirOf(id), 'plugins', 'installed_plugins.json'), 'utf8')).plugins; } catch { return {}; } };
+        const own = (id) => { try { return JSON.parse(readFileSync(join(dirOf(id), 'settings.json'), 'utf8')); } catch { return {}; } };
+        const until = async (ok, ms = 20_000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) if (ok()) return true; return ok(); };
+        const FOLLOW = '[data-account-settings-follow="claude"]';
+        const pick = (words) => cdp.evaluate((sel, said) => { const b = [...document.querySelectorAll(sel)].find((e) => e.textContent.trim() === said); b?.click(); return Boolean(b); }, `${FOLLOW} button, ${FOLLOW} [role="radio"]`, words);
+        const modeIs = (mode) => waitFor(cdp, [(sel, want) => document.querySelector(sel)?.getAttribute('data-mode') === want, FOLLOW, mode], 15_000);
+        const show = () => cdp.evaluate(toMiddle, FOLLOW);
+        check(await waitFor(cdp, [has, FOLLOW], 15_000) && await modeIs('same'), '40. Settings has the choice of what follows a switch, and it is Same on every account');
+        await show();
+        await cdp.shot('claude-accounts-1182-same.png');
+        // What was found is read at most every ten seconds.
+        await sleep(10_500);
+        check(await pick('Choose') && await modeIs('choose'), '41. Choose takes a click');
+        const parts = await cdp.evaluate((sel) => JSON.stringify([...document.querySelectorAll(sel)].map((p) => [p.getAttribute('data-follow-part'), p.getAttribute('data-on'), p.querySelector('[data-follow-found]')?.textContent ?? ''])), `${FOLLOW} [data-follow-part]`);
+        check(parts === JSON.stringify([['instructions', 'true', 'Found'], ['skills', 'true', '1 found'], ['plugins', 'true', '2 found'], ['permissions', 'true', '2 rules'], ['look', 'true', ''], ['hooks', 'false', '2 found']]), '42. it lists the parts with what was found; hooks and the status line are off', parts);
+        await show();
+        await cdp.shot('claude-accounts-1182-choose.png');
+        check(await until(() => own(LAB).language === 'French' && own(TEAM).language === 'French'), '43. every account\'s own folder has the settings that follow', JSON.stringify(own(LAB)));
+        check(JSON.stringify(Object.keys(own(LAB)).sort()) === JSON.stringify(['cleanupPeriodDays', 'enabledPlugins', 'language', 'permissions']) && !lstatSync(join(dirOf(LAB), 'settings.json')).isSymbolicLink(), '44. and nothing else but the days Genie keeps history for (Tynn #1011): no hook, variable or key command', JSON.stringify(own(LAB)));
+        check(readFileSync(join(mainDir, 'settings.json'), 'utf8').includes(PLANTED) && ['settings.json', '.genie-follow.json', 'CLAUDE.md', 'plugins/known_marketplaces.json', 'plugins/installed_plugins.json'].every((f) => !readFileSync(join(dirOf(LAB), f), 'utf8').includes(PLANTED)), '45. the key planted in the main settings is in none of its files');
+        check(lstatSync(join(dirOf(LAB), 'skills')).isSymbolicLink() && existsSync(join(dirOf(LAB), 'skills', 'fixture', 'SKILL.md')), '46. the skills are there, through a link');
+        check(installs(LAB)['one@fixture']?.[0]?.installPath === pluginAt && !existsSync(join(dirOf(LAB), 'plugins', 'data')), '46b. the plugin is there: the account\'s own record of it, naming the main account\'s files', JSON.stringify(installs(LAB)));
+        await press(cdp, `${FOLLOW} [data-follow-part="plugins"] input, ${FOLLOW} [data-follow-part="plugins"] [role="checkbox"]`);
+        check(await until(() => own(LAB).enabledPlugins === undefined && installs(LAB)['one@fixture'] === undefined) && own(LAB).language === 'French', '47. Plugins unticked: they go from the account, the rest stays', JSON.stringify(own(LAB)));
+        check(await pick('Separate') && await modeIs('separate') && await until(() => JSON.stringify(own(LAB)) === JSON.stringify({ cleanupPeriodDays: 30 }) && !existsSync(join(dirOf(LAB), 'skills'))), '48. Separate takes away what followed, and only that', JSON.stringify(own(LAB)));
+        check(existsSync(join(mainDir, 'skills', 'fixture', 'SKILL.md')) && JSON.parse(readFileSync(join(mainDir, 'settings.json'), 'utf8')).enabledPlugins['one@fixture'] === true, '49. the main folder still has everything');
+        await show();
+        await cdp.shot('claude-accounts-1182-separate.png');
+        check(await pick('Same on every account') && await modeIs('same') && await until(() => own(LAB).language === 'French'), '50. Same on every account puts it back');
+        await cdp.evaluate(`window.location.hash = '#genie://dashboard'; true`);
+        await sleep(500);
+        await openPopover(cdp);
+        const LEFT = `${POP} [data-settings-left="claude"]`;
+        check(await waitFor(cdp, [(sel) => /^1 hook and the status line stayed with .+, so agents on Lab run without them\./.test(document.querySelector(sel)?.textContent ?? ''), LEFT], 15_000), '51. the popover says what stayed behind', (await cdp.evaluate(textOf, LEFT)) || 'nothing');
+        await cdp.shot('claude-accounts-1182-left-behind.png');
+        check(await press(cdp, `${LEFT} [data-action="settings-left-choose"]`) && await waitFor(cdp, [has, FOLLOW], 15_000), '52. Choose what follows opens it in Settings');
+        await openPopover(cdp);
+        check(await press(cdp, `${LEFT} [data-action="settings-left-dismiss"]`) && await waitFor(cdp, [gone, LEFT], 15_000), '53. Dismiss puts it away');
     }
 
     // LAB'S DESIGN SIGN-IN WINDOW IS STILL OPEN (check 29): its folder stays while it is (Tynn #1161).

@@ -9,6 +9,7 @@ import { usedWords } from '../../core/headroom.js';
 import { parseSwitchOfferWindows } from '../../core/switch-offer.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { AccountFailure } from './AccountFailure.js';
+import { AccountSettingsFollow } from './AccountSettingsFollow.js';
 import { AddAccountForm } from './AddAccountForm.js';
 import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
 import { DesignAuthRow } from './DesignAuthRow.js';
@@ -89,6 +90,7 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                         /* USE ANOTHER ACCOUNT (Tynn #850): the provider's own login naming no account, even with one known. */
                         : <Button type="button" size="xs" variant="ghost" icon="user-plus" data-action="account-use-another" className="self-start" onClick={() => onSwitch?.(p.provider)}>Use another account</Button>}
                     {p.provider === 'claude' && snapshot.design ? <DesignAuthRow design={snapshot.design} account={p.accounts.find((a) => a.active)?.label} onSignIn={onDesignSignIn} /> : null}
+                    {p.follow && onAct ? <AccountSettingsFollow provider={p.provider} view={p.follow} onAct={onAct} /> : null}
                 </div>
             ))}
         </section>

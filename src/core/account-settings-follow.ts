@@ -1,0 +1,151 @@
+/**
+ * WHICH OF THE PERSON'S OWN SETTINGS FOLLOW A SWITCH (Tynn #1182, the owner's pick of 2026-12-22). Each account Genie adds has a
+ * folder of its own, so after a switch agents lost the person's instructions, skills, plugins and permission rules. One choice for
+ * every account of a provider says which PARTS follow from the main one (the folder the provider's CLI was first set up in):
+ * `same` (each part's default), `choose` (the parts named) or `separate` (none).
+ *
+ * PER PROVIDER: a provider with a list here has the choice; one without has none, and nothing of it is passed on. What a part IS
+ * on disk belongs to that provider's follower in the host (main/claude-settings-follow.ts), which passes on an ALLOW-LIST only.
+ */
+export type FollowPartId = 'instructions' | 'skills' | 'plugins' | 'permissions' | 'look' | 'hooks';
+
+export interface FollowPart {
+    readonly id: FollowPartId;
+    readonly label: string;
+    readonly detail: string;
+    /** On when nobody chose. A part that runs commands by itself is off. */
+    readonly on: boolean;
+}
+
+export interface FollowProvider {
+    /** Whose settings they are, in the block's title. */
+    readonly title: string;
+    readonly parts: readonly FollowPart[];
+    /** With `same`: what stays with the main account all the same, as a sentence's start. */
+    readonly stays: string;
+    /** What comes along with a part that follows, whatever is off: said wherever that part is on. */
+    readonly brings: { readonly with: readonly FollowPartId[]; readonly words: string };
+    /** What never follows, whatever is chosen. */
+    readonly never: string;
+}
+
+const FOLLOW: Readonly<Record<string, FollowProvider>> = {
+    claude: {
+        title: 'Claude Code settings',
+        parts: [
+            { id: 'instructions', label: 'Instructions', detail: 'CLAUDE.md and rules', on: true },
+            { id: 'skills', label: 'Skills, commands and subagents', detail: 'Also saved workflows and output styles', on: true },
+            { id: 'plugins', label: 'Plugins', detail: 'The plugins you installed, on or off as you set them', on: true },
+            { id: 'permissions', label: 'Permission rules', detail: 'What Claude Code may do without asking', on: true },
+            { id: 'look', label: 'Model and look', detail: 'Default model, effort, output style, language, theme, shortcuts', on: true },
+            { id: 'hooks', label: 'Your own hooks and status line', detail: 'Commands Claude Code runs by itself. They can contain a key.', on: false },
+        ],
+        stays: 'Your own hooks, the status line, environment variables and your own MCP servers',
+        brings: { with: ['skills', 'plugins'], words: 'A plugin or skill that follows can still run hooks of its own.' },
+        never: 'Sign-ins, keys and the commands that fetch them. Environment variables and your own MCP servers can hold keys too, so they stay with the account they were set up in.',
+    },
+};
+
+/** A provider's parts, or `null`: Genie passes nothing on for it. */
+export const followProvider = (provider: string): FollowProvider | null => (Object.hasOwn(FOLLOW, provider) ? FOLLOW[provider]! : null);
+
+export type FollowMode = 'same' | 'choose' | 'separate';
+export interface FollowChoice { readonly mode: FollowMode; readonly parts: readonly FollowPartId[] }
+
+/** The choice per provider, as JSON (`{"claude":{"mode":"choose","parts":["skills"]}}`). Hidden: drawn with the accounts. */
+export const ACCOUNT_SETTINGS_FOLLOW_SETTING = 'account_settings_follow';
+/** What stayed behind and the person has put away, per provider. */
+export const ACCOUNT_SETTINGS_LEFT_SETTING = 'account_settings_left_seen';
+
+export const isFollowMode = (value: unknown): value is FollowMode => value === 'same' || value === 'choose' || value === 'separate';
+
+function table(raw: unknown): Record<string, unknown> {
+    if (typeof raw !== 'string') return {};
+    try { const v: unknown = JSON.parse(raw); return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {}; } catch { return {}; }
+}
+
+/** The parts of `ids` the provider has, in its own order. */
+export function knownParts(provider: string, ids: unknown): FollowPartId[] {
+    return Array.isArray(ids) ? (followProvider(provider)?.parts ?? []).map((p) => p.id).filter((id) => ids.includes(id)) : [];
+}
+
+/** The choice as stored, resolved to the parts that follow. Nothing stored, or nothing readable, is `same`. */
+export function followChoiceOf(raw: unknown, provider: string): FollowChoice {
+    const known = followProvider(provider);
+    if (known === null) return { mode: 'separate', parts: [] };
+    const stored = table(raw);
+    const entry = (Object.hasOwn(stored, provider) ? stored[provider] : null) as { mode?: unknown; parts?: unknown } | null;
+    const mode = isFollowMode(entry?.mode) ? entry.mode : 'same';
+    return { mode, parts: mode === 'separate' ? [] : mode === 'choose' ? knownParts(provider, entry?.parts) : known.parts.filter((p) => p.on).map((p) => p.id) };
+}
+
+/** `raw` with one provider's choice in it. */
+export function withFollowChoice(raw: unknown, provider: string, choice: { readonly mode: FollowMode; readonly parts?: readonly FollowPartId[] | undefined }): string {
+    return JSON.stringify({ ...table(raw), [provider]: choice.mode === 'choose' ? { mode: 'choose', parts: knownParts(provider, choice.parts ?? []) } : { mode: choice.mode } });
+}
+
+export function leftSeen(raw: unknown, provider: string): string | null {
+    const stored = table(raw);
+    return Object.hasOwn(stored, provider) && typeof stored[provider] === 'string' ? stored[provider] as string : null;
+}
+export const withLeftSeen = (raw: unknown, provider: string, key: string): string => JSON.stringify({ ...table(raw), [provider]: key });
+
+/** What the main folder holds of each part, as counts and one word; nothing of what it says. */
+export interface FollowFound {
+    readonly counts: Readonly<Partial<Record<FollowPartId, number>>>;
+    /** Of the hooks part: hooks, and whether there is a status line. */
+    readonly hooks: number;
+    readonly statusLine: boolean;
+    /** Permission rules that stay behind because they may hold a key. */
+    readonly keyedRules: number;
+    /** Of the hooks and status line, those that stay behind even when that part follows, for the same reason. */
+    readonly keyedHooks: number;
+}
+
+/** What the windows draw of it: the choice, what was found, and what stayed behind after a switch. */
+export interface AccountSettingsFollowView {
+    readonly mode: FollowMode;
+    /** The main account's name, or what its folder is called when no account is in it. */
+    readonly main: string;
+    readonly parts: ReadonlyArray<{ readonly id: FollowPartId; readonly on: boolean; readonly found: string }>;
+    readonly left?: { readonly key: string; readonly words: string } | undefined;
+}
+
+const some = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+
+export function foundWords(id: FollowPartId, found: FollowFound): string {
+    const n = found.counts[id] ?? 0;
+    if (id === 'look' || n === 0) return '';
+    return id === 'instructions' ? 'Found' : id === 'permissions' ? some(n, 'rule') : `${n} found`;
+}
+
+/** WHAT AGENTS ON ANOTHER ACCOUNT RUN WITHOUT, or `null`: only what the person might not expect, never what they kept apart. */
+export function leftBehind(input: { readonly choice: FollowChoice; readonly found: FollowFound; readonly main: string; readonly on: string }): { key: string; words: string } | null {
+    const { choice, found } = input;
+    if (choice.mode === 'separate') return null;
+    const things: string[] = [];
+    let count = 0;
+    if (!choice.parts.includes('hooks')) {
+        if (found.hooks > 0) { things.push(some(found.hooks, 'hook')); count += found.hooks; }
+        if (found.statusLine) { things.push('the status line'); count += 1; }
+    } else if (found.keyedHooks > 0) { things.push(`${some(found.keyedHooks, 'hook')} that may hold a key`); count += found.keyedHooks; }
+    if (choice.parts.includes('permissions') && found.keyedRules > 0) { things.push(`${some(found.keyedRules, 'permission rule')} that may hold a key`); count += found.keyedRules; }
+    if (things.length === 0) return null;
+    const list = things.join(' and ');
+    return { key: list, words: `${list[0]!.toUpperCase()}${list.slice(1)} stayed with ${input.main}, so agents on ${input.on} run without ${count === 1 ? 'it' : 'them'}.` };
+}
+
+/**
+ * WHETHER SOME TEXT MAY HOLD A KEY. A permission rule or a hook can be a whole command line, with a token typed into it. This errs
+ * towards yes: what it catches stays with the main account, and the person is told.
+ */
+const KEYISH: readonly RegExp[] = [
+    /\b(sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abprs]|npm|hf|AKIA|ASIA|AIza|ya29|eyJ)[-_A-Za-z0-9]{8,}/,
+    /\b(bearer|basic)\s+\S{6,}/i,
+    /(token|secret|passw(or)?d|pwd|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|credential|authorization)["']?\s*[=:]\s*["']?[^\s"'*)]{3,}/i,
+    /--?(token|password|passwd|pass|secret|api-?key|key)[ =]["']?[^\s"'*)-]{3,}/i,
+    /:\/\/[^/\s:@]+:[^/\s@]+@/,
+    // A long run of letters and digits together: what most keys look like, and no word or path part does.
+    /(?=[A-Za-z0-9+=]*[0-9])(?=[A-Za-z0-9+=]*[A-Za-z])[A-Za-z0-9+=]{32,}/,
+];
+export const mayHoldKey = (text: string): boolean => KEYISH.some((r) => r.test(text));

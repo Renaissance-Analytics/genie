@@ -35,6 +35,8 @@ import type { TerminalsApi } from './terminals-host.js';
 export interface TakeOverOptions {
     /** The provider's active account, asked at each click: the TUI runs in its own folder (Tynn #1183), as its agents do. */
     accountFor?: (record: AgentRecord) => ProviderAccountHome | null;
+    /** Make the active account's own folder ready for a launch in it (Tynn #1182), as for its agents. */
+    prepareAccount?: (record: AgentRecord) => void;
     terminals: Pick<TerminalsApi, 'open' | 'close' | 'onData' | 'onExit'>;
     /** Open (or re-open — the opener decides whether that means focus) a window on a route. */
     openWindow: (route: string) => void;
@@ -67,6 +69,7 @@ const BURSTS_KEPT = 600;
 export class TakeOverHost {
     readonly #terminals: TakeOverOptions['terminals'];
     readonly #accountFor: TakeOverOptions['accountFor'];
+    readonly #prepareAccount: TakeOverOptions['prepareAccount'];
     readonly #listeners = new Set<() => void>();
     readonly #openWindow: (route: string) => void;
     readonly #clock: () => number;
@@ -78,6 +81,7 @@ export class TakeOverHost {
     constructor(options: TakeOverOptions) {
         this.#terminals = options.terminals;
         this.#accountFor = options.accountFor;
+        this.#prepareAccount = options.prepareAccount;
         this.#openWindow = options.openWindow;
         this.#clock = options.clock ?? (() => Date.now());
         this.#mcp = options.mcp ?? (() => null);
@@ -133,6 +137,7 @@ export class TakeOverHost {
             if (!account || account.provider !== record.provider) return { ok: false, reason: 'The agent’s provider account is unavailable; repair its account before Take Over.' };
             // A Claude account Genie added has a folder of its own (Tynn #1011); the default account and Codex name none (Tynn #753).
             if (account.provider === 'claude') configDir = account.configDir;
+            if (configDir !== undefined) this.#prepareAccount?.(record);
         }
         const env = mcp === null && configDir === undefined ? undefined : {
             ...(mcp === null ? {} : takeOverEnv({ mcpUrl: mcp.mcpUrl, token: mcp.token, terminalId: callerId })),
