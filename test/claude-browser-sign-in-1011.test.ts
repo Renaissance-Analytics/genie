@@ -64,6 +64,7 @@ function world(over: Partial<ClaudeSignInPorts> = {}) {
         // What the launcher would see at that moment: a start the block refused is retried from here.
         ended: (configDir) => { calls.push(`ended ${configDir} busy=${made.s!.busy(configDir)}`); },
         signedInActive: (provider, id) => { calls.push(`signed-in-active ${provider} ${id}`); },
+        signedIn: (id) => { calls.push(`signed-in ${id}`); },
         ...over,
     };
     const s = made.s = new ClaudeSignIns(ports);
@@ -464,6 +465,20 @@ describe('when a sign-in is over, what waited on it goes (review finding 4)', ()
         expect(w.calls.filter((c) => c.startsWith('ended'))).toEqual([]);
         end(w);
         await vi.waitFor(() => expect(w.calls.filter((c) => c.startsWith('ended'))).toEqual([`ended ${OWN.configDir} busy=false`]));
+    });
+
+    /** Its last usage read said "This account isn't signed in", and stayed beside "Signed in" until somebody asked again. */
+    it('ANY account signed in is said once, with its folder free: its usage is read again (Tynn #1181)', async () => {
+        const w = world();
+        await w.s.signIn(OWN.id, ctx);
+        w.current().resolve({ signedIn: true, email: 'team@example.invalid' });
+        await vi.waitFor(() => expect(w.calls.filter((c) => c === `signed-in ${OWN.id}`)).toHaveLength(1));
+        expect(w.calls.indexOf(`ended ${OWN.configDir} busy=false`)).toBeLessThan(w.calls.indexOf(`signed-in ${OWN.id}`));
+        // CONTROL: one that did not get in is not said to be.
+        await w.s.signIn(OWN.id, ctx);
+        w.current().resolve({ signedIn: false });
+        await vi.waitFor(() => expect(w.calls.filter((c) => c.startsWith('ended'))).toHaveLength(2));
+        expect(w.calls.filter((c) => c === `signed-in ${OWN.id}`)).toHaveLength(1);
     });
 
     it('the ACTIVE account signs itself in (an agent\'s Log in): health, attribution and its signed-out agents hear of it', async () => {
