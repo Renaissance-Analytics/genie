@@ -121,14 +121,15 @@ export const CONTROL_DOMAINS = {
     AI: 'AI features, agents and tools',
 } as const;
 
-/** A PERSON's test plan, never an instruction to an agent. */
+/** A PERSON's test plan, never an instruction to an agent: plans.ts holds its words to that. */
 export interface TestPlan {
+    /** What the person does, told and not ordered ("A person signs in as ..."). */
     readonly method: string;
     /** What it is run against, so that a control that fails harms nobody ("two synthetic tenants"). */
     readonly synthetic_target: string;
     /** What must succeed in the same run: a test where everything is refused shows nothing. */
     readonly positive_control: string;
-    /** Whether the person must authorize it first. */
+    /** Whether the person must authorize it first: always, when it does more than read. */
     readonly needs_your_go: boolean;
 }
 
