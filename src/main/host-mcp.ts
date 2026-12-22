@@ -50,6 +50,8 @@ export interface HostMcpPorts {
      * AGENT.md, its registry — genie-host.ts wires createThroughAddAgent). Absent = this host cannot, and the tool says so.
      */
     readonly createAgent?: import('./mcp-tools-agents.js').AgentToolsDeps['create'];
+    /** The agent the person already approved in Tynn (Tynn #1180). Absent = the person is asked in the Deck, always. */
+    readonly approvedInTynn?: import('./mcp-tools-agents.js').AgentToolsDeps['approvedInTynn'];
     /** The host's own registry (P3.2): a workspace's path, its default agent, the address slugs. */
     readonly registry: Pick<import('./host-registry.js').HostRegistry, 'workspace' | 'workspaceSlugs' | 'defaultAgentOf' | 'setNames'> & Partial<Pick<import('./host-registry.js').HostRegistry, 'mailRefusal'>>;
     readonly probe: (agentId: AgentId) => Parameters<typeof livenessOf>[0];
@@ -198,7 +200,7 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
             ...(ports.openInBrowser ? { openInBrowser: ports.openInBrowser } : {}),
             ...(ports.serviceExec ? { serviceExec: ports.serviceExec } : {}),
             // createAgent runs HERE (Tynn #1015): the person approves in the host's queue, the host's Add agent makes it.
-            agents: { defaultAgentOf: (ws) => ports.registry.defaultAgentOf(ws), create: ports.createAgent ?? noCreate },
+            agents: { defaultAgentOf: (ws) => ports.registry.defaultAgentOf(ws), create: ports.createAgent ?? noCreate, ...(ports.approvedInTynn ? { approvedInTynn: ports.approvedInTynn } : {}) },
             workspaceTabs: { write: unavailable('workspaceTabs'), sites: unavailable('workspaceTabs') },
             pages: { open: unavailable('pages') },
         }));

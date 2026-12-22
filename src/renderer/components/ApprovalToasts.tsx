@@ -76,6 +76,7 @@ function ToastCard({ item, busy, onAnswer, onOpenAgent, onTrustWorkspace, worksp
             <ApprovalCard
                 flat
                 approval={{ question: personLine(item.title), options, why: item.why ?? null }}
+                lines={item.lines}
                 agentName={item.agentName ?? undefined}
                 // '' = an answer in flight: every option refuses a second press until the request leaves.
                 answering={busy ? '' : null}

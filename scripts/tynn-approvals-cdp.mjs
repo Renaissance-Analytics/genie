@@ -1,0 +1,358 @@
+#!/usr/bin/env node
+/**
+ * AN AGENT'S REQUEST FOR A NEW AGENT, DECIDED IN GENIE (Tynn #1184), in the real app on a TEST MACHINE, never a desktop.
+ *
+ *   npm ci && node node_modules/electron/install.js && npm run build
+ *   dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/tynn-approvals-cdp.mjs [out-dir]
+ *
+ * The app, its genie-host and the OS keyring are real, on a home of their own. Tynn is a small fake over real TLS that
+ * answers as Tynn's `/api/v1/me/approvals` does (tynn-tab-cdp.mjs has the same proxy and CA). All names and keys are test
+ * words. One picture a state:
+ *   1 the request waits: its toast, and the attention count      2 Approve: decided in Tynn, the agent runs with its key
+ *   3 Decline: declined in Tynn with its reason, nothing made    4 decided on tynn.ai: it left the Deck by itself
+ *   5 Tynn did not take the answer: it stays and says why        6 the request in a narrow window
+ * And the agent's own door to Genie (its MCP server, with its real key) lists no tool that answers one.
+ *
+ * Prints a PASS/FAIL line per check, then `### tynn-approvals=PASS|FAIL`; exits non-zero on FAIL.
+ */
+import { callFunction } from './cdp-call.mjs';
+import { mainWindow } from './cdp-main-window.mjs';
+import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
+import { createRequire } from 'node:module';
+import { connect as netConnect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+process.env.GENIE_PAGE_PROBE ??= '1';
+if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron and writes a keychain entry; it runs only on CI or a test machine'); process.exit(2); }
+if (process.platform === 'win32') { console.error('refused: Linux test VMs only (the keychain is a throwaway Secret Service)'); process.exit(2); }
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'tynn-approvals'));
+const PORT = Number(process.env.TYNN_APPROVALS_CDP_PORT ?? 9467);
+const WIDTH = 1440;
+const HEIGHT = 900;
+const PAIRING = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FAV.${'ab'.repeat(32)}`;
+const USER = { id: 'vm-user-1', name: 'Test Person', email: 'person@example.invalid' };
+const PROJECT = 'proj-sample-1';
+const WORKSPACE = 'sample';
+const SCOPES = ['genie:discovery', 'genie:projects', 'genie:workstations', 'genie:agents', 'genie:agent-tokens', 'genie:issue-watch', 'genie:issues', 'genie:issue-queue', 'genie:board', 'genie:inbox'];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (text) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${text}`);
+const require = createRequire(import.meta.url);
+mkdirSync(OUT, { recursive: true });
+const failures = [];
+const check = (ok, name, detail = '') => { console.log(`### tynn-approvals ${name}=${ok ? 'PASS' : 'FAIL'}${detail ? `  ${detail}` : ''}`); if (!ok) failures.push(name); };
+
+// ── A HOME OF ITS OWN, one workspace with the agent that asks ──
+const root = mkdtempSync(join(tmpdir(), 'tynn-approvals-'));
+const home = join(root, 'home');
+const data = join(root, 'user-data');
+const genieHome = join(home, '.genie');
+const runtime = join(genieHome, 'runtime');
+const workspacePath = join(root, 'sample-project');
+for (const d of [runtime, data, workspacePath, join(genieHome, 'credentials')]) mkdirSync(d, { recursive: true });
+writeFileSync(join(workspacePath, 'project.json'), `${JSON.stringify({ name: 'sample-project', repos: [{ name: 'sample-project', slug: 'host', path: '.' }], tynn: { projectId: PROJECT } }, null, 2)}\n`);
+writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: WORKSPACE, path: workspacePath }], null, 2));
+const stub = join(ROOT, 'scripts', 'stub-codex.mjs');
+chmodSync(stub, 0o755);
+writeFileSync(join(runtime, 'agents.json'), JSON.stringify([{ id: `agent_${'c1d2e3f4'.repeat(4)}`, workspaceId: WORKSPACE, provider: 'codex', name: 'planner', instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' }], null, 2));
+writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', default_agent: 'codex' }, null, 2));
+seedWhatsNewSeen(genieHome);
+writeFileSync(join(genieHome, 'credentials', 'tynn.json'), JSON.stringify({ version: 1, state: 'signed-in', host: 'https://tynn.ai', userId: USER.id, scopes: SCOPES }), { mode: 0o600 });
+
+// The stub provider writes here which MCP servers each start was really given (stub-codex.mjs, record mode).
+const temp = join(root, 'tmp');
+mkdirSync(temp);
+const RECORD = join(temp, 'genie-stub-codex-record-servers');
+writeFileSync(RECORD, '');
+const records = () => readFileSync(RECORD, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+
+// ── THE FAKE TYNN ──
+const iso = (minutes) => new Date(Date.now() + minutes * 60_000).toISOString();
+const request = (id, name, role, reason) => ({ id, kind: 'agent', project_id: PROJECT, project_name: 'Sample Project', digest: `digest-${id}`, requested_at: iso(-1), expires_at: iso(7 * 24 * 60),
+    agent_request: { name, agent: 'planner', role, reason, description: 'Reviews finished Slices and records what it found.', note: 'It never reviews its own work.',
+        can: ['reading the project', 'commenting', 'recording a review'], cannot: ['building Slices', 'accepting work', 'managing releases'] } });
+const tynn = { waiting: [request('ask-1', 'reviewer', 'Reviewer', 'Two Slices are waiting for an independent review.')], agents: [], minted: [], posts: [], down: false };
+function tynnAnswers(req, res) {
+    let sent = '';
+    req.on('data', (chunk) => { sent += chunk; });
+    req.on('end', () => {
+        const path = (req.url ?? '/').split('?')[0];
+        const body = sent ? JSON.parse(sent) : null;
+        const reply = (status, answer) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
+        if (path === '/api/meta') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
+        if (req.headers.authorization !== `Bearer ${PAIRING}`) return reply(404, { message: 'Not Found' });
+        if (req.headers['tynn-version'] !== '2026-12-01') return reply(426, { code: 'update_genie' });
+        if (path === '/api/v1/me') return reply(200, USER);
+        if (path === '/api/v1/projects') return reply(200, { data: [{ id: PROJECT, name: 'Sample Project', slug: 'sample-project' }] });
+        if (path === '/api/v1/me/approvals') return reply(200, { approvals: tynn.waiting });
+        const decide = req.method === 'POST' ? /^\/api\/v1\/me\/approvals\/([^/]+)\/(approve|reject)$/.exec(path) : null;
+        if (decide) {
+            tynn.posts.push({ id: decide[1], verb: decide[2], body });
+            if (tynn.down) return reply(503, { message: 'Service Unavailable' });
+            const row = tynn.waiting.find((r) => r.id === decide[1]);
+            if (!row) return reply(404, { message: 'Not Found' });
+            if (body?.digest !== row.digest) return reply(409, { message: 'It changed.' });
+            tynn.waiting = tynn.waiting.filter((r) => r !== row);
+            const agent = { id: `remote-${row.id}`, name: row.agent_request.name, role: 'reviewer', purpose: row.agent_request.description };
+            if (decide[2] === 'approve') tynn.agents.push({ id: agent.id, name: agent.name, external_id: `tynn-request:${row.id}`, status: 'active', tokens: [] });
+            return reply(200, { approval: { id: row.id, status: decide[2] === 'approve' ? 'executed' : 'rejected', error: null, agent: decide[2] === 'approve' ? agent : null } });
+        }
+        if (path === `/api/v1/projects/${PROJECT}/agents` && req.method === 'GET') return reply(200, { project_id: PROJECT, agents: tynn.agents });
+        if (path === `/api/v1/projects/${PROJECT}/agents` && req.method === 'POST') {
+            let row = tynn.agents.find((r) => r.name === body.name);
+            const created = !row;
+            if (!row) { row = { id: `remote-${tynn.agents.length + 1}`, name: body.name, status: 'active', tokens: [] }; tynn.agents.push(row); }
+            row.external_id = body.external_id;
+            return reply(created ? 201 : 200, { created, agent: row });
+        }
+        if (path === '/api/v1/projects/agent-token' && req.method === 'POST') {
+            const row = tynn.agents.find((r) => r.name === body.agent_name);
+            if (!row) return reply(404, { message: 'Not Found' });
+            const publicId = String(tynn.minted.length + 1).padStart(26, '0');
+            const token = `rpk_${publicId}.${'cd'.repeat(32)}`;
+            row.tokens.push({ public_id: publicId, active: true });
+            tynn.minted.push({ agent: row.name, token });
+            return reply(200, { token, agent: { id: row.id, name: row.name }, mcp_url: 'https://tynn.ai/mcp/tynn' });
+        }
+        return reply(404, { message: 'Not Found' });
+    });
+}
+
+class Cdp {
+    #socket; #next = 1; #pending = new Map();
+    static async connect(url) {
+        const cdp = new Cdp();
+        cdp.#socket = new WebSocket(url);
+        cdp.#socket.addEventListener('message', (event) => {
+            const frame = JSON.parse(event.data);
+            const done = cdp.#pending.get(frame.id);
+            if (typeof done === 'function') { cdp.#pending.delete(frame.id); done(frame); }
+        });
+        await new Promise((ok, no) => { cdp.#socket.addEventListener('open', ok, { once: true }); cdp.#socket.addEventListener('error', () => no(new Error('CDP socket error')), { once: true }); });
+        return cdp;
+    }
+    send(method, params = {}, ms = 15_000) {
+        const id = this.#next++;
+        return new Promise((ok, no) => {
+            const timer = setTimeout(() => { this.#pending.delete(id); no(new Error(`no answer to ${method} within ${ms} ms`)); }, ms);
+            this.#pending.set(id, (frame) => { clearTimeout(timer); ok(frame); });
+            this.#socket.send(JSON.stringify({ id, method, params }));
+        });
+    }
+    /** Fixed code text, or a function run in the page with its values as CDP arguments (scripts/cdp-call.mjs), never spliced in. */
+    async evaluate(expression, ...args) {
+        const frame = typeof expression === 'function'
+            ? await callFunction((method, params) => this.send(method, params, 30_000), expression, args)
+            : await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 30_000);
+        if (frame.error) throw new Error(`CDP error: ${JSON.stringify(frame.error)}`);
+        if (frame.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
+        return frame.result?.result?.value;
+    }
+    close() { try { this.#socket.close(); } catch { /* gone */ } }
+}
+
+let app = null;
+let cdp = null;
+const servers = [];
+const ev = (expression, ...args) => cdp.evaluate(expression, ...args);
+async function until(label, read, ms = 60_000) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+        try { const v = await read(); if (v) return v; } catch { /* no document yet */ }
+        await sleep(300);
+    }
+    say(`NOTE timed out waiting for ${label}`);
+    return null;
+}
+const waitFor = (label, expression, ms) => until(label, () => ev(expression), ms);
+async function shot(name) {
+    await sleep(900);
+    const r = await cdp.send('Page.captureScreenshot', { format: 'png' }, 30_000);
+    if (!r.result?.data) throw new Error(`${name}: no image came back`);
+    writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, 'base64'));
+    say(`shot ${name}.png`);
+}
+const processes = () => (spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout ?? '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(' '); return { pid: Number(l.slice(0, i)), args: l.slice(i + 1) }; });
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** The window, everything under it, and its genie-host (detached by design): ended and checked gone. */
+async function endApp() {
+    cdp?.close();
+    cdp = null;
+    let hostPid = null;
+    try { hostPid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
+    const ours = () => processes().filter((p) => p.args.includes(data) || p.args.includes(genieHome) || p.pid === hostPid).map((p) => p.pid).filter((pid) => pid !== process.pid);
+    for (const pid of ours()) { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } }
+    if (app?.pid) { try { process.kill(-app.pid, 'SIGTERM'); } catch { /* gone */ } }
+    await sleep(2000);
+    for (const pid of ours()) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
+    if (app?.pid) { try { process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ } }
+    if (hostPid && alive(hostPid)) { try { process.kill(hostPid, 'SIGKILL'); } catch { /* gone */ } }
+    await sleep(1000);
+    app = null;
+    return ours().length === 0 && !(hostPid && alive(hostPid));
+}
+async function finish() {
+    if (!(await endApp())) check(false, 'z-everything-started-is-ended');
+    for (const s of servers) { try { s.closeAllConnections?.(); s.close(); } catch { /* gone */ } }
+    if (failures.length > 0) {
+        try { for (const line of readFileSync(join(genieHome, 'logs', 'genie-host.log'), 'utf8').split('\n').slice(-60)) console.log(line.slice(0, 240)); }
+        catch (error) { console.log(`--- no host log: ${error instanceof Error ? error.message : String(error)}`); }
+    }
+    try { rmSync(root, { recursive: true, force: true }); } catch { /* the VM is deleted anyway */ }
+    console.log(`### tynn-approvals=${failures.length === 0 ? 'PASS' : 'FAIL'}${failures.length ? `  failed: ${failures.join(', ')}` : ''}`);
+    process.exit(failures.length === 0 ? 0 : 1);
+}
+setTimeout(() => { check(false, 'the-7-min-cap'); void finish(); }, 7 * 60_000).unref();
+
+let proxyPort = 0;
+let caFile = '';
+async function launch(tag) {
+    const env = {
+        ...process.env,
+        HOME: home, GENIE_HOME: genieHome,
+        XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
+        GENIE2_CODEX_BINARY: stub, TMPDIR: temp, GENIE_PAGE_PROBE: '1',
+        HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`, SSL_CERT_FILE: caFile,
+        PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
+    };
+    for (const name of ['https_proxy', 'NO_PROXY', 'no_proxy', 'HTTP_PROXY', 'http_proxy']) delete env[name];
+    const logFd = openSync(join(OUT, `electron-${tag}.log`), 'a');
+    app = spawn(require('electron'), ['.', '--no-sandbox', '--password-store=basic', `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: true });
+    const page = await (async () => { const end = Date.now() + 90_000; while (Date.now() < end) { try { const p = mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()); if (p) return p; } catch { /* not up */ } await sleep(500); } return null; })();
+    if (!page) throw new Error(`${tag}: the window never appeared on its debugger port`);
+    cdp = await Cdp.connect(page.webSocketDebuggerUrl);
+    await cdp.send('Runtime.enable');
+    await cdp.send('Page.enable');
+    await waitForPageProbe(cdp);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    if (await waitFor("the What's new window (if it shows)", `Boolean(document.querySelector('[data-action="whats-new-close"]'))`, 5_000)) await closeWhatsNew(ev);
+    return await waitFor('the account to be signed in', '(window.genieTest ?? window.genie).features.snapshot().then((d) => d?.integrations?.tynn?.user?.name ?? null)', 60_000);
+}
+
+const toast = (id) => ev((want) => document.querySelector(`[data-approval-toast^="tynnreq_${want}"]`)?.textContent ?? null, id);
+const shown = (id) => until(`the toast of ${id}`, () => toast(id));
+const gone = (id) => until(`the toast of ${id} to leave`, async () => (await toast(id)) === null);
+/** A real press on the toast's own button. */
+const press = (id, option) => ev((want, opt) => { const b = document.querySelector(`[data-approval-toast^="tynnreq_${want}"] [data-approval-option="${opt}"]`); if (!b) return false; b.click(); return true; }, id, option);
+const agents = () => ev('window.genieTest.snapshot().then((s) => s.agents.map((a) => ({ id: a.id, name: a.name, workspaceId: a.workspaceId })))');
+const waitingHere = () => ev(`window.genieTest.snapshot().then((s) => (s.deckItems ?? []).filter((i) => i.id.startsWith('tynnreq_')).length)`);
+
+try {
+    // A CA and a leaf for tynn.ai, by Genie's own builder.
+    const out = join(root, 'x509.mjs');
+    require('esbuild').buildSync({ entryPoints: [join(ROOT, 'src/main/x509.ts')], bundle: true, platform: 'node', format: 'esm', outfile: out, logLevel: 'silent' });
+    const { issueCa, issueLeaf } = await import(pathToFileURL(out).href);
+    const notBefore = new Date(Date.now() - 86_400_000);
+    const notAfter = new Date(Date.now() + 30 * 86_400_000);
+    const ca = issueCa({ commonName: 'Tynn Approvals Test CA', organization: 'Genie Test', notBefore, notAfter });
+    const leaf = issueLeaf(ca, ['tynn.ai'], notBefore, notAfter);
+    caFile = join(root, 'ca.crt');
+    writeFileSync(caFile, ca.certPem);
+    const fake = createHttpsServer({ key: leaf.keyPem, cert: leaf.certPem }, tynnAnswers);
+    servers.push(fake);
+    await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+    const fakePort = fake.address().port;
+    const proxy = createHttpServer();
+    servers.push(proxy);
+    proxy.on('connect', (req, client, head) => {
+        if (!(req.url ?? '').startsWith('tynn.ai:')) { client.end('HTTP/1.1 502 Only Tynn Here\r\n\r\n'); return; }
+        const up = netConnect(fakePort, '127.0.0.1', () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up); });
+        up.on('error', () => client.destroy());
+        client.on('error', () => up.destroy());
+    });
+    await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+    proxyPort = proxy.address().port;
+
+    const { AsyncEntry } = require('@napi-rs/keyring');
+    await new AsyncEntry('Genie', 'tynn/pairing', { linux: { store: 'secret-service' } }).setPassword(PAIRING);
+
+    say('launching');
+    const signedIn = await launch('a');
+    check(signedIn === USER.name, '0-the-host-signed-in-to-tynn', String(signedIn));
+    await ev(`window.location.hash = '#genie://dashboard'; true`);
+
+    // 1. IT WAITS IN GENIE.
+    const words = await shown('ask-1') ?? '';
+    check(['planner asks for a new agent: reviewer (Reviewer)', 'May not: building Slices', 'Two Slices are waiting', 'Approve', 'Decline'].every((w) => words.includes(w)), '1a-the-request-is-a-toast-in-the-website-words', words.slice(0, 160));
+    const badge = await ev(`document.querySelector('[data-rail="dashboard"], [data-nav="dashboard"]')?.textContent ?? document.querySelector('nav')?.textContent ?? ''`);
+    check((await waitingHere()) === 1, '1b-it-is-one-item-of-the-deck', `rail says: ${String(badge).slice(0, 80)}`);
+    check(tynn.posts.length === 0, '1c-nothing-is-decided-by-showing-it');
+    await shot('1-request-waits');
+
+    // 2. APPROVE: one press; the agent runs with its key.
+    check(await press('ask-1', 'approve'), '2a-approve-was-pressed');
+    await gone('ask-1');
+    check(JSON.stringify(tynn.posts) === JSON.stringify([{ id: 'ask-1', verb: 'approve', body: { digest: 'digest-ask-1' } }]), '2b-tynn-was-told-once', JSON.stringify(tynn.posts));
+    const started = await until('the new agent to start with its key', () => records().find((r) => r.servers?.tynn?.enabled && r.servers.tynn.bearer === tynn.minted.find((m) => m.agent === 'reviewer')?.token));
+    check(Boolean(started), '2c-the-agent-runs-holding-its-own-key', `mints: ${tynn.minted.map((m) => m.agent).join(',')}; starts: ${records().length}`);
+    const made = (await agents()).filter((a) => a.name === 'reviewer');
+    check(made.length === 1 && made[0].workspaceId === WORKSPACE && (await waitingHere()) === 0, '2d-one-agent-of-that-name-and-nothing-more-to-answer', JSON.stringify(made));
+    await shot('2-approved-agent-runs');
+
+    // THE AGENT'S OWN DOOR, with its real key, while the next request waits.
+    tynn.waiting = [request('ask-2', 'auditor', 'Reviewer', 'A second pair of eyes.')];
+    await shown('ask-2');
+    const genie = records().find((r) => r.servers?.genie?.enabled)?.servers.genie;
+    const call = async (body, session) => {
+        const r = await fetch(genie.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${genie.bearer}`, ...genie.headers, ...(session ? { 'Mcp-Session-Id': session } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+        const text = await r.text();
+        const line = text.split('\n').find((l) => l.startsWith('data:'));
+        let parsed = null;
+        try { parsed = JSON.parse(line ? line.slice(5) : text); } catch { /* a notification has no answer */ }
+        return { session: r.headers.get('mcp-session-id'), parsed };
+    };
+    if (genie) {
+        const opened = await call({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'approvals-check', version: '1' } } });
+        await call({ jsonrpc: '2.0', method: 'notifications/initialized' }, opened.session);
+        const tools = ((await call({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, opened.session)).parsed?.result?.tools ?? []);
+        check(tools.length > 5 && !/tynnreq_|me\/approvals|deck\.answer/.test(JSON.stringify(tools)), '3a-the-agents-tools-have-none-that-answers-one', `${tools.length} tools: ${tools.map((t) => t.name).join(',')}`);
+        const tried = await call({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'deck.answer', arguments: { item: { id: 'tynnreq_ask-2' }, optionId: 'approve' } } }, opened.session);
+        check(Boolean(tried.parsed?.error || tried.parsed?.result?.isError) && tynn.posts.length === 1 && (await toast('ask-2')) !== null, '3b-an-agent-that-tries-is-refused-and-it-still-waits', JSON.stringify(tried.parsed ?? null).slice(0, 160));
+    } else check(false, '3a-the-agents-tools-have-none-that-answers-one', 'no genie server was given');
+
+    // 3. DECLINE.
+    check(await press('ask-2', 'decline'), '4a-decline-was-pressed');
+    await gone('ask-2');
+    await sleep(2_000);
+    check(tynn.posts.length === 2 && tynn.posts[1].verb === 'reject' && !(await agents()).some((a) => a.name === 'auditor') && !tynn.minted.some((m) => m.agent === 'auditor'), '4b-declined-in-tynn-and-nothing-made', JSON.stringify(tynn.posts[1] ?? null));
+    await shot('3-declined');
+
+    // 4. DECIDED ON TYNN.AI.
+    tynn.waiting = [request('ask-3', 'auditor', 'Reviewer', 'Asked again.')];
+    check(Boolean(await shown('ask-3')), '5a-CONTROL-it-was-here');
+    tynn.waiting = [];
+    check(Boolean(await gone('ask-3')) && (await waitingHere()) === 0 && tynn.posts.length === 2, '5b-decided-elsewhere-it-leaves-and-genie-sent-nothing');
+    await shot('4-decided-on-tynn-it-left');
+
+    // 5. TYNN DOES NOT TAKE THE ANSWER.
+    tynn.waiting = [request('ask-4', 'auditor', 'Reviewer', 'Before the release.')];
+    await shown('ask-4');
+    tynn.down = true;
+    await press('ask-4', 'approve');
+    const refused = await until('the toast to say why', async () => { const t = await toast('ask-4'); return t?.includes('did not take your answer') ? t : null; }, 20_000);
+    const live = await ev(`(() => { const b = document.querySelector('[data-approval-toast^="tynnreq_ask-4"] [data-approval-option="approve"]'); return Boolean(b) && !b.disabled; })()`);
+    check(Boolean(refused) && live && !(await agents()).some((a) => a.name === 'auditor'), '6-it-stays-says-why-and-can-be-answered-again', String(refused).slice(0, 220));
+    await shot('5-tynn-did-not-take-the-answer');
+
+    // 6. A NARROW WINDOW.
+    tynn.down = false;
+    tynn.waiting = [request('ask-5', 'auditor', 'Reviewer', 'Two Slices are waiting for an independent review.')];
+    await shown('ask-5');
+    await gone('ask-4');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 760, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(800);
+    const box = await ev(`(() => { const r = document.querySelector('[data-approval-toast^="tynnreq_ask-5"]')?.getBoundingClientRect(); return r ? { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) } : null; })()`);
+    check(box !== null && box.left >= 0 && box.right <= 760 && box.top >= 0 && box.bottom <= 900, '7-the-whole-request-fits-a-narrow-window', JSON.stringify(box));
+    await shot('6-narrow-window');
+} catch (error) {
+    check(false, 'the-check-threw', error instanceof Error ? error.stack ?? error.message : String(error));
+}
+await finish();

@@ -54,6 +54,9 @@ export type DeckAnswer =
     /** Raised on another host, and only answerable there. */
     | { kind: 'elsewhere'; host: string };
 
+/** A line said under an item's title, with its label in bold ("May not"). */
+export interface DeckLine { readonly label?: string | undefined; readonly text: string }
+
 export interface DeckItem {
     id: string;
     source: DeckSource;
@@ -97,6 +100,8 @@ export interface DeckItem {
     why?: string | undefined;
     /** The technical detail (an error, its paths): drawn once, folded with the rest of the item, never in its title (Tynn #693). */
     detail?: string | undefined;
+    /** What an approval says before its answer, a line each (Tynn #1184: what a new agent may and may not do, and why). */
+    lines?: readonly DeckLine[] | undefined;
     /** The provider it is about (a rate-limit notice: `claude`), drawn as its logo — never an account name or address (Tynn issue #770). */
     provider?: string | undefined;
     /**

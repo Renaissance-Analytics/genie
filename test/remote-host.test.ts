@@ -347,6 +347,25 @@ describe('reads, writes, the baton', () => {
         expect(await o.call('workspaces.create', 'acme', '/w', { kind: 'none' })).toMatchObject({ ok: true });
     });
 
+    // Tynn #1184: a Deck answer to `tynnreq_` is decided in Tynn on the owner's sign-in.
+    it('an agent’s request to Tynn is answered by the owner; a workspace guest and a guest of the host are refused (CONTROL: the owner)', async () => {
+        const answer = { kind: 'deck.answer', item: { id: 'tynnreq_r1' }, optionId: 'approve' };
+        const everything = connectRelay({ label: 'wren', isOwner: false, workspaceId: null, readonly: false });
+        await everything.hello({ kind: 'relay' }, 'wren');
+        const looking = connectRelay({ label: 'finch', isOwner: true, workspaceId: null, readonly: true });
+        await looking.hello({ kind: 'relay' }, 'finch');
+        for (const guest of [await tynnLinkGuest('tynn'), everything, looking]) {
+            await guest.call('baton.take');
+            expect(await guest.call('features.act', answer)).toMatchObject({ ok: false });
+            await guest.call('baton.release');
+        }
+        expect(api.calls.map((c) => c.method)).not.toContain('features.act');
+        const o = await owner('laptop');
+        expect(await o.call('baton.take')).toMatchObject({ ok: true });
+        expect(await o.call('features.act', answer)).toMatchObject({ ok: true });
+        expect(api.calls.map((c) => c.method)).toContain('features.act');
+    });
+
     it('a workspace guest cannot use the owner pairing to read or triage Issues (CONTROL: the owner)', async () => {
         const guest = await tynnLinkGuest('tynn');
         expect(await guest.call('baton.take')).toMatchObject({ ok: true });
