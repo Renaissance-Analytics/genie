@@ -100,15 +100,15 @@ export const OBLIGATIONS: readonly Obligation[] = [
         questions: [{ id: 'Q-ASVS-CHOSEN', ask: 'Do you build a web application or service, and do you want, or does a customer want, a list to test it against?', no_means: 'ASVS is a choice, for web applications and services.' }],
         deadlines: [],
         answers: [{ ask: 'Is the OWASP Top 10 enough?', answer: 'The Top 10 makes people aware of the most common risks. To test an application, use ASVS: it has the single requirements.', source_ids: ['SRC-OWASP-TOP10', 'SRC-ASVS'] }],
-        source_ids: ['SRC-ASVS', 'SRC-OWASP-TOP10'],
+        source_ids: ['SRC-ASVS', 'SRC-ASVS-RELEASE', 'SRC-OWASP-TOP10'],
     },
     {
         id: 'OBL-CIS-CONTROLS', title: 'CIS Controls v8.1', nature: 'voluntary', ...checked('2026-12-22'),
-        summary: 'A ranked list of 153 safeguards in three groups. The first, IG1, is meant as the start for everybody.',
+        summary: '153 safeguards in three groups: 56 in IG1, 74 more in IG2, and all of them in IG3. IG1 is meant as the start for everybody.',
         applies_to: 'Any organization that wants to know what to do first.',
         questions: [{ id: 'Q-CIS-CHOSEN', ask: 'Have you chosen the CIS Controls, or does a customer or insurer ask for them?', no_means: 'The CIS Controls are a choice.' }],
         deadlines: [],
-        source_ids: ['SRC-CIS'],
+        source_ids: ['SRC-CIS', 'SRC-CIS-IG3'],
     },
 
     // Contracts

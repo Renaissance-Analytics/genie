@@ -155,6 +155,12 @@ describe('law, corrected', () => {
         expect(requirement('REQ-CCPA-RIGHTS').summary).toMatch(/24 months/);
     });
 
+    it('CCPA: a risk assessment is kept as long as the processing goes on, and automated means no human reviewer', () => {
+        expect(requirement('REQ-CCPA-RISK').summary).toMatch(/as long as the processing goes on.*at least five years/i);
+        expect(requirement('REQ-CCPA-ADMT').summary).toMatch(/nobody who understands its output and can change the decision/i);
+        expect(requirement('REQ-CCPA-RIGHTS').summary).toMatch(/1 January 2027 deletion also covers/i);
+    });
+
     it('HIPAA: any security incident is reported, discovery is wider than knowing, and an agent starts the customer\'s clock', () => {
         const summary = requirement('REQ-HIPAA-BREACH').summary;
         expect(summary).toMatch(/any security incident/i);
@@ -273,6 +279,16 @@ describe('standards, corrected', () => {
         expect(csf.nature).toBe('voluntary');
         expect(said(csf)).toMatch(/federal agencies/i);
         expect(csf.answers!.find((a) => /certif/i.test(a.ask))?.answer).toMatch(/^No/);
+    });
+
+    it('the frameworks cite the documents that have the facts, not a page about them', () => {
+        const url = (id: string) => { const s = SHIPPED.sources.find((x) => x.id === id); return s?.origin === 'published' ? s.url : ''; };
+        expect(url('SRC-NIST-SSDF')).toMatch(/NIST\.SP\.800-218\.pdf$/);
+        expect(url('SRC-NIST-CSF')).toMatch(/NIST\.CSWP\.29\.pdf$/);
+        expect(url('SRC-ASVS')).toMatch(/OWASP\/ASVS\/blob\/v5\.0\.0\//);
+        expect(requirement('REQ-NIST-SSDF-PRACTICES').locator).toMatch(/PO, PS, PW and RV/);
+        expect(requirement('REQ-OWASP-ASVS-LEVEL').summary).toMatch(/level 1 is the start.*level 2.*most applications.*level 3/i);
+        expect(obligation('OBL-CIS-CONTROLS').summary).toMatch(/153.*56 in IG1.*74 more in IG2/);
     });
 
     it('OWASP Top 10 is for awareness; ASVS is what can be checked', () => {
