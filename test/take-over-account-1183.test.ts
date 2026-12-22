@@ -55,7 +55,7 @@ describe('Take Over opens the TUI as the active account', () => {
         const w = world(account({ configDir: OWN }), true, (opened) => asked.push(opened));
         w.host.start(w.agent(), '/work', 'claude');
         expect(asked).toEqual([0]);
-        w.setActive(account());
+        w.use(account());
         w.host.start(w.agent(), '/work', 'claude');
         expect(asked).toEqual([0]);
     });
