@@ -290,11 +290,14 @@ export function providerUnderHost(read, pid, host) {
 }
 /** How every Codex App Server is started, agents' and reads alike (prism-acp's codex transport; src/main/account-identity.ts). */
 const CODEX_APP_SERVER = / app-server --listen stdio:\/\/$/;
+/** The spawn hosts genie-host names in its own log as they come up. */
+export function spawnHostPids(log) { return new Set([...String(log).matchAll(/spawn host ready pid=(\d+) /g)].map((m) => Number(m[1]))); }
 /**
  * WHICH stub-codex PROCESSES ARE AGENTS' PROVIDERS (beta.68 gate 1217-093159-cf9bd4, host-update-rollback 15c): `seen` as
  * `processesNamed` gives them, split into `providers` and `identityReads`. Every host start reads who is signed in to
  * Codex (src/main/account-identity.ts): the configured Codex — the stub — run as the App Server by the host ITSELF, asked
- * `account/read`, gone in well under a second. An agent's provider is never a host's direct child: prism-acp starts it
+ * `account/read`, gone in well under a second; once its spawn hosts are up, one of them runs it for the host
+ * (`spawnHostPids`, given in `hostPids` too). An agent's provider is never a host's direct child: prism-acp starts it
  * under its supervisor. So a read is a process whose parent is one of `hostPids` AND whose command line is the App
  * Server's; anything else — a second supervised start included, or one seen without its command line — is a provider.
  */

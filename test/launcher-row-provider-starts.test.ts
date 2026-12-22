@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { providerStarts } from '../scripts/launcher-row-lib.mjs';
+import { providerStarts, spawnHostPids } from '../scripts/launcher-row-lib.mjs';
 
 /*
  * WHICH NEW stub-codex PROCESSES ARE AGENTS' PROVIDERS (beta.68 gate 1217-093159-cf9bd4, linux/host-update-rollback 15c).
@@ -36,6 +36,14 @@ describe('providerStarts: agents\' providers, and the host\'s identity reads apa
         const split = providerStarts([other, stray], new Set([HOST]));
         expect(split.providers.map((p) => p.pid)).toEqual([40001, 40002]);
         expect(split.identityReads).toEqual([]);
+    });
+
+    it('a read made once the host\'s spawn hosts are up is run by one of them (run 1222-005029-e13129: pid 13014 under 12100); an agent under a supervisor of it still counts', () => {
+        const log = '[genie-host] 2026-12-22T01:10:35.221Z spawn host ready pid=12100 profile=supervised (a child of genie-host)\n[genie-host] 2026-12-22T01:10:35.035Z spawn host ready pid=12091 profile=processes (a child of genie-host)\n';
+        expect([...spawnHostPids(log)]).toEqual([12100, 12091]);
+        const split = providerStarts([seen(13014, 12100, APP_SERVER), seen(13090, 13078, APP_SERVER)], new Set([12042, ...spawnHostPids(log)]));
+        expect(split.identityReads.map((p) => p.pid)).toEqual([13014]);
+        expect(split.providers.map((p) => p.pid)).toEqual([13090]);
     });
 
     it('a process seen without its command line is never excused', () => {

@@ -3,10 +3,10 @@ import { cliUpdateDue, runStartupUpdates, startupTasks, STARTUP_UPDATES_LIMIT_MS
 import type { ProviderHealth } from '../src/core/provider-health.js';
 
 /**
- * DUE UPDATES AT HOST START, BEFORE ANYTHING ELSE (Tynn #1067, owner 2026-11-26: "the genie should be handling cli upgrades
- * automatically on startup before any other processes start happening"). genie-host applies the provider CLI updates and the
- * PHP patch updates that are due, says each step to any window, and has a time limit: past it the host starts as usual and
- * says so. Pure: the tasks, the clock and the progress are ports.
+ * THE CLIs' DUE UPDATES AT HOST START (Tynn #1067, owner 2026-11-26: "the genie should be handling cli upgrades automatically
+ * on startup"). genie-host applies the provider CLI updates that are due, says each step to any window, and has a time limit:
+ * past it no further update begins, and it says so. PHP's patches are the live pass's (php-live). Which agents wait
+ * meanwhile: startup-updates-hold-1153.test.ts. Pure: the tasks, the clock and the progress are ports.
  */
 
 afterEach(() => { vi.useRealTimers(); });
@@ -36,16 +36,8 @@ describe('the tasks a start runs', () => {
         ...over,
     });
 
-    it('one task per CLI that is due (Claude Code here; Codex is current), named with its versions; then PHP when the hook is there', async () => {
-        const applied: string[] = [];
-        const tasks = await startupTasks(base({ php: async () => { applied.push('php'); return { updated: ['8.4.14'], failed: [] }; } }));
-        expect(tasks.map((t) => t.label)).toEqual(['Updating Claude Code 2.1.0 → 2.2.0', 'Applying PHP security updates']);
-        expect(await tasks[1]!.run(() => {})).toBe('PHP updated: 8.4.14');
-        expect(applied).toEqual(['php']);
-    });
-
-    it('no PHP hook in this build: no PHP task (the CLI tasks are unchanged)', async () => {
-        expect((await startupTasks(base())).map((t) => t.label)).toEqual(['Updating Claude Code 2.1.0 → 2.2.0']);
+    it('one task per CLI that is due (Claude Code here; Codex is current), named with its versions and its provider', async () => {
+        expect((await startupTasks(base())).map((t) => [t.label, t.provider])).toEqual([['Updating Claude Code 2.1.0 → 2.2.0', 'claude']]);
     });
 
     it('a CLI task that does not take is a failure in words; a check or a latest that throws makes no task (never blocks the start)', async () => {
@@ -70,11 +62,6 @@ describe('the tasks a start runs', () => {
         await startupTasks(base({ log: (line) => { said.push(line); }, latest: async () => null, check: async (p) => (p === 'claude' ? health() : health({ provider: 'codex', installed: false, version: null })) }));
         expect([...said].sort()).toEqual(['startup updates: Claude Code 2.1.0: no newest version could be read', 'startup updates: Codex is not installed']);
     });
-
-    it('PHP failures are said, version by version', async () => {
-        const tasks = await startupTasks(base({ latest: async () => null, php: async () => ({ updated: [], failed: [{ version: '8.3.20', reason: 'checksum mismatch' }] }) }));
-        await expect(tasks[0]!.run(() => {})).rejects.toThrow('8.3.20: checksum mismatch');
-    });
 });
 
 function rig(tasks: StartupUpdateTask[]) {
@@ -94,15 +81,15 @@ describe('running them', () => {
     it('each task in order, its steps said, a failure not stopping the next; progress ends cleared; begin and done logged', async () => {
         const order: string[] = [];
         const r = rig([
-            { label: 'Updating Claude Code 2.1.0 → 2.2.0', run: async (say) => { order.push('claude'); say('Updating Claude Code'); say('Running Claude Code’s installer'); return 'Claude Code 2.1.0 → 2.2.0'; } },
-            { label: 'Updating Codex 0.40.0 → 0.41.0', run: async () => { order.push('codex'); throw new Error('installer exited 1'); } },
-            { label: 'Applying PHP security updates', run: async () => { order.push('php'); return 'PHP updated: 8.4.14'; } },
+            { label: 'Updating Claude Code 2.1.0 → 2.2.0', provider: 'claude', run: async (say) => { order.push('claude'); say('Updating Claude Code'); say('Running Claude Code’s installer'); return 'Claude Code 2.1.0 → 2.2.0'; } },
+            { label: 'Updating Codex 0.40.0 → 0.41.0', provider: 'codex', run: async () => { order.push('codex'); throw new Error('installer exited 1'); } },
+            { label: 'Updating Other 1.0.0 → 1.1.0', provider: 'other', run: async () => { order.push('other'); return 'Other 1.0.0 → 1.1.0'; } },
         ]);
         const report = await runStartupUpdates(r.ports, 60_000);
-        expect(order).toEqual(['claude', 'codex', 'php']);
-        expect(report).toMatchObject({ timedOut: null, ran: [{ label: 'Updating Claude Code 2.1.0 → 2.2.0', words: 'Claude Code 2.1.0 → 2.2.0' }, { label: 'Applying PHP security updates' }], failed: [{ label: 'Updating Codex 0.40.0 → 0.41.0', reason: 'installer exited 1' }] });
+        expect(order).toEqual(['claude', 'codex', 'other']);
+        expect(report).toMatchObject({ timedOut: null, ran: [{ label: 'Updating Claude Code 2.1.0 → 2.2.0', words: 'Claude Code 2.1.0 → 2.2.0' }, { label: 'Updating Other 1.0.0 → 1.1.0' }], failed: [{ label: 'Updating Codex 0.40.0 → 0.41.0', reason: 'installer exited 1' }] });
         // A step that repeats the task's words (`Updating Claude Code`, the wait window measured on both VMs) is not said twice.
-        expect(r.progress.map((p) => p?.step ?? null)).toEqual(['Checking for tool updates', 'Updating Claude Code 2.1.0 → 2.2.0', 'Updating Claude Code 2.1.0 → 2.2.0', 'Updating Claude Code 2.1.0 → 2.2.0: Running Claude Code’s installer', 'Updating Codex 0.40.0 → 0.41.0', 'Applying PHP security updates', null]);
+        expect(r.progress.map((p) => p?.step ?? null)).toEqual(['Checking for tool updates', 'Updating Claude Code 2.1.0 → 2.2.0', 'Updating Claude Code 2.1.0 → 2.2.0', 'Updating Claude Code 2.1.0 → 2.2.0: Running Claude Code’s installer', 'Updating Codex 0.40.0 → 0.41.0', 'Updating Other 1.0.0 → 1.1.0', null]);
         expect(r.progress[0]).toMatchObject({ startedAt: 1_000, limitMs: 60_000 });
         expect(r.logs[0]).toBe('startup updates: begin limit=60s');
         expect(r.logs).toContain('startup update failed: Updating Codex 0.40.0 → 0.41.0: installer exited 1');
@@ -121,7 +108,7 @@ describe('running them', () => {
         vi.useFakeTimers();
         let finish!: (words: string) => void;
         // It says a step of its own first: the limit still names the TASK, not that step (the host row, 2026-11-26).
-        const r = rig([{ label: 'Updating Claude Code 2.1.0 → 2.2.0', run: (say) => { say('Running Claude Code’s installer'); return new Promise<string>((ok) => { finish = ok; }); } }]);
+        const r = rig([{ label: 'Updating Claude Code 2.1.0 → 2.2.0', provider: 'claude', run: (say) => { say('Running Claude Code’s installer'); return new Promise<string>((ok) => { finish = ok; }); } }]);
         let settled = false;
         const pending = runStartupUpdates(r.ports, 30_000).then((report) => { settled = true; return report; });
         await vi.advanceTimersByTimeAsync(29_999);
@@ -129,7 +116,7 @@ describe('running them', () => {
         await vi.advanceTimersByTimeAsync(1);
         const report = await pending;
         expect(report.timedOut).toBe('Updating Claude Code 2.1.0 → 2.2.0');
-        expect(r.logs).toContain('startup updates: time limit 30s reached during "Updating Claude Code 2.1.0 → 2.2.0"; starting as usual');
+        expect(r.logs).toContain('startup updates: time limit 30s reached during "Updating Claude Code 2.1.0 → 2.2.0"; no further update begins');
         expect(r.progress.at(-1)).toBeNull();
         const count = r.progress.length;
         finish('Claude Code 2.1.0 → 2.2.0');

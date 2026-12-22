@@ -31,6 +31,8 @@ export interface TakeOverServicePorts {
      * click, never kept. `true` = not trusted, or not read yet.
      */
     untrustedNow(record: AgentRecord): boolean;
+    /** Why its provider's CLI may not start now (it is being replaced, Tynn #1153), or `null`. */
+    heldNow?(record: AgentRecord): string | null;
     onChange(view: TakeOverView): void;
     readonly schedule?: (ms: number, fn: () => void) => () => void;
     readonly now?: () => number;
@@ -58,6 +60,8 @@ export class TakeOverService {
         if (this.#ports.host.probe(record.id) === null && this.#ports.untrustedNow(record)) {
             return { ok: false, reason: `${record.name}'s workspace is not trusted, so Genie does not open its provider's own CLI there: the folder's settings, hooks and MCP servers would run. Trust this workspace on its page, then Take Over.` };
         }
+        const held = this.#ports.host.probe(record.id) === null ? this.#ports.heldNow?.(record) ?? null : null;
+        if (held !== null) return { ok: false, reason: held };
         return this.#ports.host.start(record, path, this.#ports.tuiFor(record), { window: false });
     }
 

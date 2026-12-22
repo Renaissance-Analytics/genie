@@ -11,6 +11,10 @@
  * "Show all" in the second shot. Each shot is measured: whether the foot (Update all) is inside the window, and whether the
  * list scrolls instead of growing.
  *
+ * THE HOST-UPDATE SCREENS WITH MANY AGENTS (Tynn #1153): "Updating the host" and "Back on the version that worked" at 15 and
+ * 30 agents, redrawn once a second as the launcher does. The list is scrolled to its end by the mouse wheel and must still be
+ * there 2.5 s later, its last agent in view, with the progress bar and the buttons inside the window.
+ *
  * Out: <out>/<name>.png and measure.json. Exit 0 every check passed, 1 one failed, 2 cannot run.
  */
 import { spawnSync } from 'node:child_process';
@@ -41,19 +45,30 @@ const VIEW = {
     hostUpdate: {}, checking: false, checkedAt: 1, said: null, ready: 1,
 };
 
-const page = ui('updates.html')
+const agentsOf = (n) => Array.from({ length: n }, (_, i) => `${['researcher', 'builder', 'reviewer', 'writer', 'tester'][i % 5]}-${i + 1}`);
+const STATES = ['back', 'back', 'starting', 'back', 'not-started'];
+const hostView = (phase, n) => ({ ...VIEW, hostUpdate: {
+    phase, from: '2026.12.18-1', to: '2026.12.18-2', at: 7,
+    said: phase === 'rolled-back' ? `The new host did not answer in time, so Genie went back to 2026.12.18-1. ${n * 3 / 5} of your ${n} agents are back, ${n / 5} are starting, ${n / 5} did not start. The host's log: /tmp/genie-host.log` : null,
+    agents: { count: n, names: agentsOf(n), states: agentsOf(n).map((name, i) => ({ name, state: STATES[i % 5] })) },
+} });
+const pageOf = (view) => ui('updates.html')
     .replace('/*GENIE_CSS*/', `${ui('base.css')}\n${ui('theme-c.css')}`)
-    .replace('/*GENIE_UPDATES*/null', JSON.stringify(VIEW).replace(/</g, '\\u003c'))
+    .replace('/*GENIE_UPDATES*/null', JSON.stringify(view).replace(/</g, '\\u003c'))
     // The launcher's webview has window.ipc (wry); this window is told what the page says instead.
     .replace('<script>\n(function', '<script>window.ipc={postMessage:function(m){(window.__said=window.__said||[]).push(JSON.parse(m))}};</script>\n<script>\n(function');
 const work = mkdtempSync(join(tmpdir(), 'updates-fixture-'));
-writeFileSync(join(work, 'updates.html'), page);
 
 const SHOTS = [
     { name: 'updates-php-38-processes', width: 520, height: 640, open: false },
     { name: 'updates-php-38-processes-show-all', width: 520, height: 640, open: true },
     { name: 'updates-php-38-processes-short-screen', width: 520, height: 569, open: true },
+    ...[15, 30].flatMap((n) => [640, 569].flatMap((height) => [
+        { name: `host-updating-${n}-agents-${height}`, width: 520, height, agents: n, list: 'host-agents', view: hostView('draining', n) },
+        { name: `host-went-back-${n}-agents-${height}`, width: 520, height, agents: n, list: 'back-agents', view: hostView('rolled-back', n) },
+    ])),
 ];
+SHOTS.forEach((s, i) => { s.page = `updates-${i}.html`; writeFileSync(join(work, s.page), pageOf(s.view ?? VIEW)); });
 writeFileSync(join(work, 'shots.json'), JSON.stringify(SHOTS));
 writeFileSync(join(work, 'main.cjs'), `
 const { app, BrowserWindow } = require('electron');
@@ -69,7 +84,7 @@ app.whenReady().then(async () => {
     for (const s of shots) {
         const w = new BrowserWindow({ width: s.width, height: s.height, useContentSize: true, frame: false, resizable: false, show: true, backgroundColor: '#140a1f' });
         // As the launcher hands it to its webview (wry's with_html): the page itself.
-        await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(fs.readFileSync(path.join(work, 'updates.html'), 'utf8')));
+        await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(fs.readFileSync(path.join(work, s.page), 'utf8')));
         await sleep(600);
         if (s.open) {
             // A person's click: on the Show all link's middle.
@@ -77,6 +92,26 @@ app.whenReady().then(async () => {
             if (at) { for (const type of ['mouseDown', 'mouseUp']) w.webContents.sendInputEvent({ type, x: at.x, y: at.y, button: 'left', clickCount: 1 }); }
             await sleep(400);
             s.clicked = Boolean(at);
+        }
+        if (s.list) {
+            // As the launcher does: the same view again, once a second. The list scrolled by the wheel, then left alone.
+            await w.webContents.executeJavaScript("setInterval(() => window.render(JSON.parse(" + JSON.stringify(JSON.stringify(s.view)) + ")), 1000); true");
+            fs.writeFileSync(path.join(out, s.name + '-top.png'), (await w.webContents.capturePage()).toPNG());
+            const at = await w.webContents.executeJavaScript("(() => { const r = document.getElementById('" + s.list + "').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()");
+            for (let i = 0; i < 30; i++) { w.webContents.sendInputEvent({ type: 'mouseWheel', x: at.x, y: at.y, deltaX: 0, deltaY: -120, canScroll: true }); await sleep(10); }
+            await sleep(700);
+            const scrolled = await w.webContents.executeJavaScript("document.getElementById('" + s.list + "').scrollTop");
+            await sleep(2500);
+            const seen = await w.webContents.executeJavaScript(\`(() => {
+                const box = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), height: Math.round(r.height) }; };
+                const list = document.getElementById('\${s.list}'), body = list.parentElement;
+                return { vh: innerHeight, docHeight: document.documentElement.scrollHeight, body: { client: body.clientHeight, scroll: body.scrollHeight }, list: { ...box(list), scrollTop: list.scrollTop, client: list.clientHeight, scroll: list.scrollHeight, rows: list.children.length }, last: box(list.lastElementChild),
+                    hero: box(body.querySelector('.hero')), heroWant: parseFloat(getComputedStyle(body.querySelector('.hero')).height), bar: box(body.querySelector('.bar')), foot: box(body.querySelector('.foot')), button: box(body.querySelector('.foot button')), said: box(body.querySelector('p')) };
+            })()\`);
+            fs.writeFileSync(path.join(out, s.name + '.png'), (await w.webContents.capturePage()).toPNG());
+            measured.push({ ...s, view: undefined, scrolled, ...seen });
+            w.destroy();
+            continue;
         }
         const m = await w.webContents.executeJavaScript(\`(() => {
             const box = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) }; };
@@ -106,6 +141,17 @@ let failed = 0;
 const check = (ok, label, detail) => { if (!ok) failed += 1; console.log(`${ok ? 'PASS' : 'FAIL'} ${label}${detail === undefined ? '' : ` :: ${JSON.stringify(detail)}`}`); };
 for (const m of measured) {
     console.log(`SCREENSHOT ${join(OUT, `${m.name}.png`)}`);
+    if (m.agents) {
+        const inside = (b) => Boolean(b) && b.top >= 0 && b.bottom <= m.vh;
+        check(m.docHeight <= m.vh && m.body.scroll <= m.body.client, `${m.name}: the screen is no taller than its window`, { docHeight: m.docHeight, vh: m.vh, body: m.body });
+        check(m.list.rows === m.agents && m.list.scroll > m.list.client && m.list.client >= 90, `${m.name}: all ${m.agents} agents are in a list that scrolls, with room for two rows`, m.list);
+        check(m.scrolled > 0 && m.list.scrollTop === m.scrolled && m.list.scrollTop >= m.list.scroll - m.list.client - 1, `${m.name}: the list stays where it was scrolled to, through the redraws`, { scrolled: m.scrolled, after: m.list.scrollTop });
+        check(m.last.bottom <= m.list.bottom + 1 && m.last.top >= m.list.top, `${m.name}: the last agent can be read`, { last: m.last, list: m.list });
+        check(inside(m.foot) && m.foot.top >= m.list.bottom, `${m.name}: the foot is in the window, under the list`, m.foot);
+        if (m.button) check(inside(m.button) && m.button.height >= 30, `${m.name}: its button is whole and in the window`, m.button);
+        if (m.bar) check(inside(m.bar) && m.bar.height === 8, `${m.name}: the progress bar is whole and in the window`, m.bar);
+        continue;
+    }
     check(m.docHeight <= m.vh, `${m.name}: the page is no taller than its window (${m.vh})`, { docHeight: m.docHeight });
     check(Boolean(m.foot) && m.foot.bottom <= m.vh && m.foot.top >= 0, `${m.name}: Update all is inside the window`, m.foot);
     check(Boolean(m.phpRow) && m.phpRow.bottom - m.phpRow.top <= (m.open ? 240 : 90), `${m.name}: the PHP row is bounded`, m.phpRow);

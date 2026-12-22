@@ -127,7 +127,7 @@ describe('the window\'s list scrolls between its head and its foot (#1131)', () 
         expect(rule('.foot')).toContain('flex:none');
     });
     it('a long list of agents in a host update scrolls too', () => {
-        expect(rule('.body .agents')).toContain('overflow-y:auto');
+        expect(rule('.body>.agents')).toContain('overflow-y:auto');
     });
     it('the names list and every warning line are bounded', () => {
         expect(rule('.urow .affected')).toMatch(/max-height:\d+px/);

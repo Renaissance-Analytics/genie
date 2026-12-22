@@ -24,6 +24,8 @@ export interface CliRepairPorts {
     readonly check: (provider: string) => Promise<ProviderHealth | null>;
     /** The step being run, in words; `null` when the repair is over. */
     readonly progress: (step: string | null) => void;
+    /** Its CLI is being replaced, from before the first step until it was checked and runs (Tynn #1153: cli-update-marks.ts). */
+    readonly mark?: (provider: string, on: boolean) => void;
 }
 
 export type CliRepairOutcome =
@@ -86,6 +88,9 @@ async function runSteps(steps: readonly RepairStep[], ports: CliRepairPorts): Pr
  *
  * `version` (Tynn #795): install exactly that one (the version a start read and announced); the outcome notes it when the
  * version measured after is another (an installer that takes no version installs its newest).
+ *
+ * NEVER LEFT HALF INSTALLED (Tynn #1153): however the steps ended (one failed, one was cut off at its limit, all said they
+ * went well), the CLI is checked; one that ran before and does not now is installed again by its vendor's installer.
  */
 export async function runCliUpdate(provider: string, ports: CliRepairPorts, version: string | null = null): Promise<RepairOutcome | { readonly kind: 'refused'; readonly reason: string }> {
     const name = providerName(provider);
@@ -95,13 +100,28 @@ export async function runCliUpdate(provider: string, ports: CliRepairPorts, vers
         if (before === null) return { kind: 'unverified', reason: `${name} could not be checked, so Genie did not change anything` };
         const steps = planCliUpdate({ provider, platform: ports.platform as Platform, health: before, version });
         if (!Array.isArray(steps)) return { kind: 'refused', reason: steps.refused };
+        ports.mark?.(provider, true);
+        const measured = async (): Promise<ProviderHealth | null> => {
+            await ports.refreshPath();
+            putOnPath(provider, ports);
+            ports.progress(`Checking that ${provider} answers`);
+            return ports.check(provider);
+        };
         const failed = await runSteps(steps, ports);
-        if (failed !== null) return { kind: 'unchanged', installed: before.version, reason: failed };
-        await ports.refreshPath();
-        putOnPath(provider, ports);
-        ports.progress(`Checking that ${provider} answers`);
-        const after = await ports.check(provider);
-        return repairOutcome({ tool: PROVIDER_TOOL[provider] ?? provider, wanted: version, before: before.version, after: after?.installed ? after.version : null, exitCode: 0 });
+        let after = await measured();
+        let note: string | null = null;
+        if (after !== null && !after.installed) {
+            const broken = `${failed ?? 'The update ran'}, and ${after.words ?? `${name} does not run any more`}`;
+            const again = planCliRepair({ provider, platform: ports.platform as Platform, health: after });
+            const unrepaired = Array.isArray(again) ? await runSteps(again, ports) : again.refused;
+            after = await measured();
+            if (after === null || !after.installed) return { kind: 'unverified', reason: `${broken}. Genie installed it again and it still does not run${unrepaired === null ? '' : `: ${unrepaired}`}; it is repaired at Genie's next start` };
+            note = `${broken}; Genie installed it again`;
+        }
+        if (after !== null) ports.mark?.(provider, false);
+        if (failed !== null && note === null) return { kind: 'unchanged', installed: after?.version ?? before.version, reason: failed };
+        const outcome = repairOutcome({ tool: PROVIDER_TOOL[provider] ?? provider, wanted: version, before: before.version, after: after?.version ?? null, exitCode: 0 });
+        return outcome.kind === 'repaired' && note !== null ? { ...outcome, note: outcome.note ? `${note}; ${outcome.note}` : note } : outcome;
     } finally {
         ports.progress(null);
     }

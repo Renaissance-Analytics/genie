@@ -1,3 +1,4 @@
+import type { RestoredAgent } from './restore-states.js';
 import { onTheClock } from './tray-only.js';
 
 /**
@@ -21,6 +22,8 @@ export interface HostActivityCount {
      * tray shows its dot and "Needs you: N" (the owner, 2026-10-26: "the mark with a dot while anything waits on the person").
      */
     readonly needsYou: number;
+    /** Where each agent the last host stopped is now (Tynn #1153); absent from an older host. */
+    readonly restored?: readonly RestoredAgent[];
 }
 
 export function hostActivityOf(input: {
@@ -30,6 +33,7 @@ export function hostActivityOf(input: {
     readonly kept: ReadonlyArray<{ readonly wanted: boolean; readonly schedule?: unknown }>;
     readonly browserUp: boolean;
     readonly needsYou: number;
+    readonly restored?: readonly RestoredAgent[];
 }): HostActivityCount {
     return {
         agents: input.running.length,
@@ -40,5 +44,6 @@ export function hostActivityOf(input: {
         ...onTheClock(input.flows, input.kept),
         browser: input.browserUp,
         needsYou: input.needsYou,
+        ...(input.restored ? { restored: input.restored } : {}),
     };
 }
