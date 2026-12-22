@@ -64,8 +64,10 @@ describe('whether a rule may hold a key', () => {
     });
     it('a long line does not hold Genie up', () => {
         const start = Date.now();
-        for (const line of ['-'.repeat(200_000), 'curl '.repeat(4_000), '"'.repeat(50_001), `--${'a-'.repeat(100_000)}`, `${'('.repeat(100_000)}`]) mayHoldKey(line);
+        for (const line of ['-'.repeat(8_000), 'curl '.repeat(1_600), '"'.repeat(7_999), `--${'a-'.repeat(3_900)}`, '('.repeat(8_000), 'a'.repeat(8_000), '" '.repeat(4_000)]) mayHoldKey(line);
         expect(Date.now() - start).toBeLessThan(5_000);
+        // Too long to check is not passed on.
+        expect(mayHoldKey('true; '.repeat(2_000))).toBe(true);
     });
 });
 
@@ -121,7 +123,6 @@ describe('a deny rule that stays behind', () => {
         expect(mine().permissions).toEqual({ ...permissions, deny: ['Read(./.env)'] });
     });
     it('the person is told that it is a deny rule, and what stayed with it', () => {
-        setMain({ permissions });
         const said = (p: Record<string, unknown>) => { setMain({ permissions: p }); return leftBehind({ choice: { mode: 'same', parts: SAME }, found: findClaudeSettings(main), main: 'Main', on: 'Weekly' }); };
         expect(said(permissions)!.words).toBe('1 deny rule that may hold a key stayed with Main: nothing on Weekly stops what it denies. 4 allow rules and the permission mode that would run it unasked stayed too.');
         expect(said({ deny: [DENY, 'Bash(mysql -pSECRET)'] })!.words).toBe('2 deny rules that may hold a key stayed with Main: nothing on Weekly stops what they deny.');

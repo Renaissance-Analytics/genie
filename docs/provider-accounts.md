@@ -120,7 +120,11 @@ main folder. `src/main/claude-settings-follow.ts` passes on an allow-list, befor
 - permission rules, model and look (and, only when chosen, hooks and the status line) as keys in the account's own `settings.json`.
 
 `settings.json` is never linked or copied. `env`, `apiKeyHelper` and the other key commands, MCP servers, sign-ins and any key not
-on the list never follow, and a rule or hook that looks as if it holds a key stays behind and is said. What the account changed is
+on the list never follow, and a rule or hook that looks as if it holds a key stays behind and is said. `src/core/key-in-text.ts`
+decides that: what keys look like, and the options programs take a password in (`curl -u me:pw`, `mysql -pSECRET`). A deny or ask
+rule that stays behind takes with it the allow rules, and a permission mode, that would run what it names unasked; the notice and
+Settings say that a deny rule is missing on the other accounts. `keybindings.json` is written from its contexts, keystrokes and
+actions, never copied. What the account changed is
 kept: `.genie-follow.json` in its folder notes what Genie wrote. The choice is one per provider (`account_settings_follow`); a
 provider without a follower has none.
 
