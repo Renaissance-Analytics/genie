@@ -713,15 +713,27 @@ async function dashboardNow(session, ids) {
     }, [ids]);
     return frame?.result?.result?.value ?? { none: null, rows: [], error: JSON.stringify(frame?.error ?? frame?.result?.exceptionDetails ?? frame) };
 }
-/** The Dashboard as the page draws it: another window over it (the launcher's Updates) is not in the picture. */
-async function dashboardShot(session, name) {
+/** What the header of an agent's own page says (Tynn #1164), once that page is on screen; `null` before. */
+async function agentPageNow(session, ag) {
+    const frame = await callFunction((method, params) => session.cdp.send(method, params, 15_000), (id, name) => {
+        const to = `#genie://agent/${id}?tab=stream`;
+        if (window.location.hash !== to) { window.location.hash = to; return null; }
+        const bar = document.querySelector('[data-bar-status]');
+        const pill = bar?.querySelector('[data-pill]') ?? null;
+        if (!pill || !document.body.textContent.includes(name)) return null;
+        return { word: pill.getAttribute('data-pill'), title: pill.getAttribute('title'), held: document.querySelector('[data-start-held]')?.textContent ?? null, refused: document.querySelector('[data-start-refusal]')?.textContent ?? null };
+    }, [ag.id, ag.name]);
+    return frame?.result?.result?.value ?? null;
+}
+/** The page as it draws itself: another window over it (the launcher's Updates) is not in the picture. */
+async function pageShot(session, name) {
     const frame = await session.cdp.send('Page.captureScreenshot', { format: 'png' }, 30_000);
     const data = frame?.result?.data;
-    if (check(typeof data === 'string', `the Dashboard was photographed (${name})`, JSON.stringify(frame?.error ?? ''))) writeFileSync(join(run.out, name), Buffer.from(data, 'base64'));
+    if (check(typeof data === 'string', `Genie's window was photographed (${name})`, JSON.stringify(frame?.error ?? ''))) writeFileSync(join(run.out, name), Buffer.from(data, 'base64'));
 }
 /**
  * WHILE THE NEW HOST HOLDS ITS AGENTS (Tynn #1164, issue #850): a client opened during the hold shows each of them in the
- * Dashboard's rows as starting, in the hold's words. It stays open, to be read again once they run.
+ * Dashboard's rows as starting, in the hold's words, and so does an agent's own page. It stays open, to be read again once they run.
  */
 async function dashboardDuringHold(hostBuild) {
     step('14h', 'the Dashboard while the agents wait for the tool update (≤ 20 s)');
@@ -730,7 +742,13 @@ async function dashboardDuringHold(hostBuild) {
     const asWanted = (d) => d.none === false && d.rows.length === AGENTS && d.rows.every((r) => r.state === 'starting' && /^Starting/.test(r.status ?? '') && /starts by itself/.test(r.status));
     const board = await until(async () => { const d = await dashboardNow(held, ids).catch(() => null); return d && asWanted(d) ? d : null; }, 20_000) ?? await dashboardNow(held, ids);
     check(asWanted(board), `14h. all ${AGENTS} agents are in the Dashboard's rows as starting, in the hold's words, and it does not say that none are shown`, JSON.stringify(board));
-    await dashboardShot(held, `host-update-slow-tools-held-${OS}.png`);
+    await pageShot(held, `host-update-slow-tools-held-${OS}.png`);
+    // ONE AGENT, ONE STATE: its own page's header says what its row says.
+    const first = agents[0];
+    const same = (p) => p?.word === 'Starting' && /starts by itself/.test(p.title ?? '') && /starts by itself/.test(p.held ?? '') && p.refused === null;
+    const page = await until(async () => { const p = await agentPageNow(held, first).catch(() => null); return same(p) ? p : null; }, 20_000) ?? await agentPageNow(held, first);
+    check(same(page), `14i. the header of ${first.name}'s own page says Starting too, with the hold's words`, JSON.stringify(page));
+    await pageShot(held, `host-update-slow-tools-held-agent-${OS}.png`);
     return held;
 }
 
@@ -848,7 +866,12 @@ async function hostUpdate(broken) {
         const running = (d) => d.none === false && d.rows.length === AGENTS && d.rows.every((r) => ['working', 'cooling', 'idle'].includes(r.state));
         const board = await until(async () => { const d = await dashboardNow(held, ids).catch(() => null); return d && running(d) ? d : null; }, 30_000) ?? await dashboardNow(held, ids);
         check(running(board), `15j. the Dashboard that said starting now shows all ${AGENTS} agents running`, JSON.stringify(board));
-        await dashboardShot(held, `host-update-slow-tools-after-${OS}.png`);
+        await pageShot(held, `host-update-slow-tools-after-${OS}.png`);
+        const first = agents[0];
+        const runs = (p) => p !== null && !['Starting', 'Could not start', 'Not started'].includes(p.word) && p.held === null && p.refused === null;
+        const page = await until(async () => { const p = await agentPageNow(held, first).catch(() => null); return runs(p) ? p : null; }, 20_000) ?? await agentPageNow(held, first);
+        check(runs(page), `15k. and the header of ${first.name}'s page says that it runs`, JSON.stringify(page));
+        await pageShot(held, `host-update-slow-tools-after-agent-${OS}.png`);
         await endClient(held);
     }
     if (slow) {

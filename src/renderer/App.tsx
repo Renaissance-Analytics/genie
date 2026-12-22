@@ -131,7 +131,7 @@ import { applyOutcome, providerSwitchAfter, switchOutcome, type DeletePlan, type
 import type { ModelChoices } from '../core/provider-models.js';
 import type { Diagnosis } from '../core/workspace-model.js';
 import type { RepoEntry } from '../core/repo-registry.js';
-import { workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
+import { comingOf, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
 import { useFilesPopped } from './use-files-popped.js';
 import { moveFilePanel } from './file-window-action.js';
 import { useAppInboxView } from './use-app-inbox-view.js';
@@ -1034,6 +1034,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
             <MobileAgent
                 key={agentId}
                 detail={detail}
+                coming={comingOf(snapshot, agentId)}
                 agents={agentList}
                 workspaces={snapshot.workspaces}
                 onAnswerForm={answerForm}

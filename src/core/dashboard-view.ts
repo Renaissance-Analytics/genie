@@ -162,6 +162,19 @@ export function rankOf(row: Pick<AgentRow, 'state' | 'fidelity' | 'background' |
     return shown === 'cooling' ? 'working' : shown;
 }
 
+/** AN AGENT ABOUT TO START, OR THAT COULD NOT (Tynn #1164): one state and one word, for its row and for its own page's header. */
+export function comingStatus(coming: ComingAgent): { readonly state: 'starting' | 'broken'; readonly cell: { readonly word: string; readonly detail: string; readonly tone: 'muted' | 'bad' } } {
+    return coming.phase === 'starting'
+        ? { state: 'starting', cell: { word: 'Starting', detail: coming.words, tone: 'muted' } }
+        : { state: 'broken', cell: { word: 'Could not start', detail: coming.words, tone: 'bad' } };
+}
+
+/** What the snapshot says of one agent that does not run, Genie's own included; `null` = nothing. */
+export function comingOf(snapshot: { readonly agents: readonly AgentRow[]; readonly osAgent?: AgentRow | null | undefined }, id: string): ComingAgent | null {
+    const row = snapshot.agents.find((a) => a.id === id) ?? (snapshot.osAgent?.id === id ? snapshot.osAgent : null);
+    return row?.state === 'stopped' ? row.coming ?? null : null;
+}
+
 /** What the background rule reads. The state is a string for the tab strip's roster, and a row with no fidelity is not declared. */
 interface BackgroundFacts<S extends string = string> {
     readonly state: S;
@@ -187,7 +200,7 @@ function workingInBackground(row: BackgroundFacts): boolean {
  * colour. Display only: anything deciding behaviour reads the session, and `row.state` is unchanged.
  */
 export function shownState<S extends string>(row: BackgroundFacts<S>): S | 'working' | 'starting' | 'broken' {
-    if (row.state === 'stopped' && row.coming) return row.coming.phase === 'starting' ? 'starting' : 'broken';
+    if (row.state === 'stopped' && row.coming) return comingStatus(row.coming).state;
     return workingInBackground(row) ? 'working' : row.state;
 }
 
@@ -211,7 +224,7 @@ export interface StatusCell {
  */
 export function statusOf(row: AgentRow): StatusCell {
     // ABOUT TO START BY ITSELF, or could not (Tynn #1164): the host's own words, and no error for one that only waits.
-    if (row.state === 'stopped' && row.coming) return row.coming.phase === 'starting' ? { word: 'Starting', detail: row.coming.words, tone: 'muted' } : { word: 'Could not start', detail: row.coming.words, tone: 'bad' };
+    if (row.state === 'stopped' && row.coming) return comingStatus(row.coming).cell;
     if (row.state === 'stopped') return { word: 'Stopped', detail: null, tone: 'bad' };
     if (row.fidelity === 'remote') {
         return { word: 'Unreachable', detail: row.reason, tone: 'muted' };
