@@ -123,8 +123,8 @@ export class DockerKeeper {
     /** Docker answers: said whenever it is seen to. */
     seen(): void { if (!this.#starting && !this.#closed) this.#up(true); }
 
-    /** Whether a look is worth asking for: it was down, or nobody has asked yet. */
-    get down(): boolean { return this.#known === 'down' && !this.#starting; }
+    /** Known to answer, or on its way: another look would say nothing new. */
+    get up(): boolean { return this.#known === 'up' || this.#starting !== null; }
 
     close(): void { this.#closed = true; this.#listeners.clear(); }
 

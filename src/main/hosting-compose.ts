@@ -565,10 +565,12 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
     };
     // Docker going away or coming back is heard on its event stream: one that finds no daemon ends at once, so one still open
     // a moment later found it.
+    // With no engine that wants to run, Docker going away is nobody's business here.
+    let wanted = (): boolean => false;
     driver.onWatch((open) => {
-        if (!open) { void driver.availableNow().then((r) => (r.ok ? undefined : keeper.lost()), () => undefined); return; }
-        if (!keeper.down) return;
-        void wait(REOPENED_MS).then(async () => { if (keeper.down && (await driver.availableNow()).ok) keeper.seen(); }).catch(() => undefined);
+        if (!open) { void driver.availableNow().then((r) => (r.ok || !wanted() ? undefined : keeper.lost()), () => undefined); return; }
+        if (keeper.up) return;
+        void wait(REOPENED_MS).then(async () => { if (!keeper.up && (await driver.availableNow()).ok) keeper.seen(); }).catch(() => undefined);
     });
     if (dockerEvents) driver.watch(dockerEvents);
     // Genie Mail G5: the inbox book's auth directory and each workspace's default inbox credentials, bound once the book opens.
@@ -668,14 +670,8 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
         },
     );
     // At this host's start Docker is started only for an engine that wants to run (Tynn #1156), and waited for.
-    const wanted = (): boolean => engines.list().some((i) => !engineStopped.has(i.id) && !asleepOnlyEngine(i, useNow()) && !unusedAdopted(i));
-    const engineReconcile = runReconcile(async () => {
-        if (wanted()) return keeper.ensure('boot');
-        // Asked all the same, so that Docker going away later is known for a loss (an engine may be added by then).
-        const r = await driver.available();
-        if (r.ok) keeper.seen();
-        return r;
-    });
+    wanted = () => engines.list().some((i) => !engineStopped.has(i.id) && !asleepOnlyEngine(i, useNow()) && !unusedAdopted(i));
+    const engineReconcile = runReconcile(() => (wanted() ? keeper.ensure('boot') : driver.available()));
     // Docker is back after being down: the same look again, after the one in flight. Nothing asks Docker to start here.
     let looking: Promise<unknown> = engineReconcile;
     const lookAtEngines = (): Promise<unknown> => (looking = looking.then(() => runReconcile(() => driver.available())));

@@ -91,9 +91,15 @@ describe('a host starts with Docker installed and not running', () => {
 });
 
 describe('Docker goes away while Genie runs', () => {
-    it('the person quit it: left closed, an agent’s Start is refused in words, the person’s own Start opens it', async () => {
-        const { x, first } = await homeWithEngine();
+    /** A host that started beside a Docker already running, with an engine in it. */
+    const running = async () => {
+        const { x, home } = await homeWithEngine();
+        const first = await host(x, {}, home);
         await first.stack.engineReconcile;
+        return { x, first };
+    };
+    it('the person quit it: left closed, an agent’s Start is refused in words, the person’s own Start opens it', async () => {
+        const { x, first } = await running();
         x.gone();
         await vi.waitFor(() => expect(first.stack.dockerView()).toMatchObject({ why: 'quit' }));
         await expect(first.stack.startEngine('svc_pg', 'work')).rejects.toThrow(DOCKER_QUIT);
@@ -103,11 +109,25 @@ describe('Docker goes away while Genie runs', () => {
         expect(x.m.container).toBe('running');
     });
     it('it went with something Genie ended: started again, and the engine with it', async () => {
-        const { x, first } = await homeWithEngine();
-        await first.stack.engineReconcile;
+        const { x, first } = await running();
         first.stack.processEnded();
         x.gone();
         await vi.waitFor(() => expect([x.m.appStarts, x.m.containerStarts]).toEqual([1, 1]));
+    });
+    it('no engine when the host started, one taken over since: its Docker going away is heard too', async () => {
+        const { x, first } = await homeWithEngine();
+        await first.stack.engineReconcile;
+        await new Promise((r) => setTimeout(r, 2_500)); // the event stream has stayed open: Docker answers
+        x.gone();
+        await vi.waitFor(() => expect(first.stack.dockerView()).toMatchObject({ why: 'quit' }));
+    });
+    it('no engine wants to run: Docker going away starts nothing and says nothing, whatever ended', async () => {
+        const { x, first } = await running();
+        await first.stack.stopEngine('svc_pg');
+        first.stack.processEnded();
+        x.gone();
+        await new Promise((r) => setTimeout(r, 200));
+        expect([x.m.appStarts, first.stack.dockerView()]).toEqual([0, null]);
     });
 });
 
