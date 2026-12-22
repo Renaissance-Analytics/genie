@@ -17,8 +17,8 @@
  *     - the banner shows, and genie-host's log says the last run did not end cleanly and nothing starts by itself;
  *     - neither agent runs: the host's own view (each session) says not running, no stub streams for either, no new
  *       provider process exists, and the providers the killed run left are ended (Tynn #796);
- *     - the banner lists what was running: each agent, with its own Start.
- *   Start on the first agent: it runs again (the host says so, its provider streams) and the banner says Started. Leave safe
+ *     - the banner is one line, and its Choose… dialog lists what was running: each agent, with its own Start (Tynn #841).
+ *   Start on the first agent: it runs again (the host says so, its provider streams) and the dialog says Started. Leave safe
  *   mode: the banner goes, and nothing else starts by itself — the second agent stays stopped.
  *
  * Exit: 0 every check passed; 1 a check failed; 2 cannot run here.
@@ -29,6 +29,7 @@ import {
 } from './crash-cdp-lib.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { callFunction } from './cdp-call.mjs';
 import { freshProviderGauge } from './provider-ticks.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 
@@ -62,7 +63,14 @@ const shot = async (name) => {
         console.log(`  screenshot: ${SHOTS}/${name}.png`);
     } catch (error) { console.log(`  screenshot ${name}: none (${String(error?.message ?? error)})`); }
 };
-const bannerShown = () =>session.cdp.evaluate(`Boolean(document.querySelector('[data-safe-mode]'))`, 10_000);
+/** A function run in the page with its values as arguments (cdp-call.mjs); its value. */
+const inPage = async (fn, ...args) => {
+    const frame = await callFunction((m, p) => session.cdp.send(m, p, 10_000), fn, args);
+    if (frame.error || frame.result?.exceptionDetails) throw new Error(`the page: ${JSON.stringify(frame.error ?? frame.result.exceptionDetails.exception?.description)}`);
+    return frame.result?.result?.value;
+};
+const press = (selector) => inPage((sel) => { const el = document.querySelector(sel); el?.click(); return Boolean(el); }, selector);
+const bannerShown = () => session.cdp.evaluate(`Boolean(document.querySelector('[data-safe-mode]'))`, 10_000);
 
 console.log('\nSAFE MODE — what a person sees after Genie did not end cleanly, and what does not start\n');
 try {
@@ -152,10 +160,13 @@ try {
     const stubsLeft = () => { const now = new Set(stubPids()); return [...providersBefore].filter((p) => now.has(p) && alive(p)); };
     const leftOver = await until(() => (stubsLeft().length === 0 ? 'none' : null), 30_000);
     check(leftOver === 'none', 'D7. the providers the killed run left are ended (Tynn #796)', leftOver ?? stubsLeft().join(', '));
-    const listed = await session.cdp.evaluate(`JSON.stringify([...document.querySelectorAll('[data-safe-mode] [data-action="safe-mode-start"]')].map((b) => ({ kind: b.dataset.kind, id: b.dataset.id })))`, 10_000);
+    check(await inPage(() => document.querySelectorAll('[data-safe-mode] [data-action="safe-mode-start"]').length) === 0, 'D8a. the banner itself draws no item');
+    await closeWhatsNew((expression) => session.cdp.evaluate(expression));
+    check(await press('[data-safe-mode] [data-action="safe-mode-choose"]') === true, 'D8b. Choose… opens what was running');
+    const listed = await until(() => inPage(() => { const b = [...document.querySelectorAll('[data-safe-mode-choose] [data-action="safe-mode-start"]')].map((x) => ({ kind: x.dataset.kind, id: x.dataset.id })); return b.length ? JSON.stringify(b) : null; }), 10_000) ?? '[]';
     const rows = JSON.parse(listed);
-    check(agents.every((a) => rows.some((r) => r.kind === 'agent' && r.id === a.id)), 'D8. the banner lists what was running: each agent, with its own Start', listed);
-    console.log(`  (the banner's other rows: ${rows.filter((r) => r.kind !== 'agent').length} — no site, flow or scheduled task was set up in this home)`);
+    check(agents.every((a) => rows.some((r) => r.kind === 'agent' && r.id === a.id)), 'D8. it lists what was running: each agent, with its own Start', listed);
+    console.log(`  (its other rows: ${rows.filter((r) => r.kind !== 'agent').length} — no site, flow or scheduled task was set up in this home)`);
 
     // ------------------------------------------------------------------ Start one; leave
     const [first, second] = agents;
@@ -164,10 +175,11 @@ try {
     const startedAt = Date.now();
     const gauge = freshProviderGauge({ startedAt, before: ticksAtStart.ticks });
     await closeWhatsNew((expression) => session.cdp.evaluate(expression));
-    await session.cdp.evaluate(`document.querySelector('[data-safe-mode] [data-action="safe-mode-start"][data-kind="agent"][data-id=${JSON.stringify(first.id)}]').click(); true`, 10_000);
+    await press(`[data-safe-mode-choose] [data-action="safe-mode-start"][data-kind="agent"][data-id="${first.id}"]`);
     const startedAgain = await until(() => running(session.cdp, first.id), 45_000);
     check(startedAgain === true, `E1. ${first.name} runs again (the host says so)`, startedAgain === true ? '' : await whyOf(session.cdp, first.id));
-    check(await until(() => session.cdp.evaluate(`document.querySelector('[data-safe-mode-outcome=${JSON.stringify(`agent:${first.id}`)}]')?.textContent === 'Started'`, 10_000), 30_000) === true, 'E2. the banner says Started for it');
+    check(await until(() => inPage((sel) => document.querySelector(sel)?.textContent === 'Started', `[data-safe-mode-outcome="agent:${first.id}"]`), 30_000) === true, 'E2. the dialog says Started for it');
+    await press('[data-react-fancy-modal-close]');
     await session.cdp.evaluate(`(window.genieTest ?? window.genie).prompt(${JSON.stringify(first.id)}, 'Stream ticks until stopped.')`, 15_000).catch(() => null);
     let rejected = null;
     const streaming = await until(async () => {
