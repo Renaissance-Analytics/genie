@@ -774,10 +774,10 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
     };
 
     /** A phone's message with photos/files: each staged in chunks, then the prompt names them (genie#1346). */
-    function promptWithFiles(agentId: string, text: string, attachments: readonly { name: string; type: string; bytes: Uint8Array }[]): Promise<{ ok: boolean; reason?: string }> {
+    function promptWithFiles(agentId: string, text: string, attachments: readonly { name: string; type: string; bytes: Uint8Array }[]): Promise<{ ok: boolean; reason?: string; held?: true }> {
         return oneAtATime(() => sendWithFiles(agentId, text, attachments));
     }
-    async function sendWithFiles(agentId: string, text: string, attachments: readonly { name: string; type: string; bytes: Uint8Array }[]): Promise<{ ok: boolean; reason?: string }> {
+    async function sendWithFiles(agentId: string, text: string, attachments: readonly { name: string; type: string; bytes: Uint8Array }[]): Promise<{ ok: boolean; reason?: string; held?: true }> {
         const refs: Array<{ staged: string; type: string }> = [];
         for (const a of attachments) {
             const staged = await stage(a.name, a.bytes);
@@ -786,8 +786,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         }
         const r = await call('prompt', agentId, text, refs);
         if (!r.ok) { unstage(refs.map((x) => x.staged)); setState({ lastRefusal: r.reason }); return { ok: false, reason: r.reason }; }
-        const v = r.value as { ok?: boolean; reason?: string } | null;
-        return v?.ok === true ? { ok: true } : { ok: false, ...(v?.reason ? { reason: v.reason } : {}) };
+        const v = r.value as { ok?: boolean; reason?: string; held?: true } | null;
+        return v?.ok === true ? { ok: true } : { ok: false, ...(v?.reason ? { reason: v.reason } : {}), ...(v?.held ? { held: true } : {}) };
     }
 
     const control = async (method: ControlMethod, ...args: unknown[]): Promise<{ ok: true } | { ok: false; reason: string }> => {
@@ -933,7 +933,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         Object.assign(bridge, {
             prompt: (agentId: string, text: string, attachments?: readonly { name: string; type: string; bytes: Uint8Array }[]) => (attachments && attachments.length > 0
                 ? promptWithFiles(agentId, text, attachments)
-                : answer<{ ok: boolean; reason?: string }>('prompt', agentId, text)),
+                : answer<{ ok: boolean; reason?: string; held?: true }>('prompt', agentId, text)),
         });
         const featureListeners = new Set<(data: FeatureData) => void>();
         let rereading = false, again = false;

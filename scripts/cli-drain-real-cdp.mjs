@@ -220,12 +220,16 @@ async function partDrain() {
     check(held?.refusal === heldWords && held.running === false && at(heldLog, /spawn kind=agent|agent start owner=/) === -1 && at(heldLog, /provider claude: may start/) === -1, '3c. an agent asked for meanwhile is held, with why, and nothing is launched', JSON.stringify(held));
     await inPage(cdp, (id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, AGENT);
     await sleep(1500);
+    const lines3c = () => inPage(cdp, () => ({ held: document.querySelector('[data-start-held]')?.textContent ?? null, refused: document.querySelector('[data-start-refusal]')?.textContent ?? null }));
+    const drawn = await lines3c();
+    check(drawn.held === heldWords && drawn.refused === null, '3c. its page says so as progress, not as a refusal (Tynn #1159)', JSON.stringify(drawn));
     await shoot(cdp, 'cli-drain-start-held');
     // THEN IT STARTS BY ITSELF: nothing is asked again.
     const itself = await until(() => inPage(cdp, (id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true && d.session.starting === false), AGENT), 180_000);
     const freed = readOr(h.lifecycle);
     const [updatedAtStart, may, began] = [/startup update: Updating Claude Code/, /provider claude: may start/, /spawn kind=agent|agent start owner=/].map((pattern) => at(freed, pattern));
     check(itself === true && updatedAtStart >= 0 && may > updatedAtStart && began > may, '3d. the update ended, its agents were let go, and that agent started by itself', `updated@${updatedAtStart} may start@${may} agent@${began}`);
+    check(await until(async () => { const l = await lines3c(); return l.held === null && l.refused === null; }, 15_000) === true, '3d. and those words left its page');
     writeFileSync(join(state, 'update-ms'), '8000');
     for (const line of lines(readOr(h.lifecycle)).filter((l) => /startup update/.test(l))) console.log(`  lifecycle: ${line.slice(0, 220)}`);
     const atStart = events(state);
