@@ -31,6 +31,20 @@ afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 const setMain = (value: unknown) => put(join(main, 'settings.json'), JSON.stringify(value));
 const mine = () => json(join(dir, 'settings.json'));
 const apply = (parts: readonly FollowPartId[] = SAME) => applyClaudeFollow({ main, dir, parts });
+/** Main's plugins as Claude Code records them: `where` is the version folder each is installed in. */
+const PLUGINS = () => join(main, 'plugins');
+const market = (name: string, source: unknown, installLocation = join(PLUGINS(), 'marketplaces', name)) => ({ [name]: { source, installLocation, lastUpdated: '2026-12-01T00:00:00.000Z' } });
+const install = (id: string, version: string, over: Record<string, unknown> = {}) => {
+    const [plugin, from] = id.split('@') as [string, string], installPath = join(PLUGINS(), 'cache', from, plugin, version);
+    put(join(installPath, 'skills', 's', 'SKILL.md'), version);
+    return { [id]: [{ scope: 'user', installPath, version, installedAt: '2026-12-01T00:00:00.000Z', lastUpdated: '2026-12-01T00:00:00.000Z', ...over }] };
+};
+const setPlugins = (plugins: Record<string, unknown>, markets: Record<string, unknown>) => {
+    put(join(PLUGINS(), 'installed_plugins.json'), JSON.stringify({ version: 2, plugins })); put(join(PLUGINS(), 'known_marketplaces.json'), JSON.stringify(markets));
+};
+const GIT = { source: 'git', url: 'https://example.invalid/m.git' };
+const installedHere = () => json(join(dir, 'plugins', 'installed_plugins.json')).plugins as Record<string, Array<Record<string, unknown>>>;
+const marketsHere = () => json(join(dir, 'plugins', 'known_marketplaces.json')) as Record<string, Record<string, unknown>>;
 /** Everything under the account's folder as text, links by name and NOT followed: what is behind one is the main folder's. */
 const everything = (at = dir): string => readdirSync(at, { withFileTypes: true }).map((e) => (e.isDirectory() ? everything(join(at, e.name)) : e.isSymbolicLink() ? e.name : `${e.name}\n${readFileSync(join(at, e.name), 'utf8')}`)).join('\n');
 
@@ -52,10 +66,25 @@ describe('no key, variable or personal MCP server of the main account reaches an
         put(join(main, '.credentials.json'), `${SECRET}-18`);
         put(join(main, '.claude.json'), `${SECRET}-19`);
         put(join(main, 'keybindings.json'), JSON.stringify({ bindings: [{ command: `x token=${SECRET}20` }] }));
-        put(join(main, 'plugins', 'known_marketplaces.json'), `${SECRET}-21`);
-        const { env, problems } = apply(parts);
+        // In a marketplace's address, its headers, a field nobody knows, a plugin's own declarations, and what a plugin kept.
+        setPlugins(install('p@m', '1.0.0', { somethingNew: `${SECRET}-21`, entryDeclarations: { strict: false, mcpServers: { x: { env: { T: `${SECRET}-22` } } } } }), {
+            ...market('m', { source: 'git', url: `https://u:${SECRET}23@example.invalid/m.git?t=${SECRET}24` }),
+            ...market('h', { source: 'url', url: 'https://example.invalid/m.json', headers: { 'X-Mine': `${SECRET}-25` } }),
+            ...market('k', { source: 'git', url: `https://example.invalid/token=${SECRET}26/m.git` }),
+            ...market('n', { source: 'settings', plugins: [`${SECRET}-27`] }),
+        });
+        put(join(PLUGINS(), 'data', 'p-m', 'kept.txt'), `${SECRET}-28`);
+        const { problems } = apply(parts);
         expect(everything()).not.toContain(SECRET);
-        expect(JSON.stringify([env, problems])).not.toContain(SECRET);
+        expect(JSON.stringify(problems)).not.toContain(SECRET);
+        // Every marketplace is there all the same: without it Claude Code loads none of its plugins.
+        expect(marketsHere()).toEqual({
+            m: { ...market('m', { source: 'git', url: 'https://example.invalid/m.git' })['m'], autoUpdate: false },
+            h: { ...market('h', { source: 'url', url: 'https://example.invalid/m.json' })['h'], autoUpdate: false },
+            k: { ...market('k', { source: 'directory', path: join(PLUGINS(), 'marketplaces', 'k') })['k'], autoUpdate: false },
+            n: { ...market('n', { source: 'directory', path: join(PLUGINS(), 'marketplaces', 'n') })['n'], autoUpdate: false },
+        });
+        expect(installedHere()['p@m']).toEqual([{ ...(install('p@m', '1.0.0')['p@m']![0]), entryDeclarations: { strict: false } }]);
         // CONTROL: the settings did follow, and the search does find what is there.
         expect(mine()).toMatchObject({ language: 'French', permissions: { allow: ['Bash(npm test:*)'], deny: ['Read(./.env)'] } });
         expect(everything(main)).toContain(SECRET);
@@ -80,18 +109,73 @@ describe('no key, variable or personal MCP server of the main account reaches an
 });
 
 describe('what follows, part by part', () => {
-    it('instructions are imported from the main file; folders are linked; plugins are named at launch, not linked', () => {
-        put(join(main, 'CLAUDE.md'), 'Mine.'); put(join(main, 'rules', 'a.md'), 'A rule.'); put(join(main, 'skills', 's', 'SKILL.md'), 'S'); put(join(main, 'agents', 'a.md'), 'A'); put(join(main, 'plugins', 'installed_plugins.json'), '{}');
-        setMain({ enabledPlugins: { 'p@m': true, 'q@m': false } });
-        const { env, problems } = apply();
+    it('instructions are imported from the main file; folders are linked', () => {
+        put(join(main, 'CLAUDE.md'), 'Mine.'); put(join(main, 'rules', 'a.md'), 'A rule.'); put(join(main, 'skills', 's', 'SKILL.md'), 'S'); put(join(main, 'agents', 'a.md'), 'A');
+        const { problems } = apply();
         expect(problems).toEqual([]);
         expect(readFileSync(join(dir, 'CLAUDE.md'), 'utf8')).toBe(importLine(join(main, 'CLAUDE.md')));
         expect(importLine('C:\\my home\\CLAUDE.md')).toBe('@C:/my\\ home/CLAUDE.md\n');
         for (const name of ['rules', 'skills', 'agents']) expect(lstatSync(join(dir, name)).isSymbolicLink(), name).toBe(true);
         expect(readFileSync(join(dir, 'skills', 's', 'SKILL.md'), 'utf8')).toBe('S');
-        expect(env).toEqual({ CLAUDE_CODE_PLUGIN_SEED_DIR: join(main, 'plugins') });
         expect(existsSync(join(dir, 'plugins'))).toBe(false);
+    });
+    it('plugins: the account\'s own records point at the main one\'s installed files; what plugins keep is not linked or named', () => {
+        setMain({ enabledPlugins: { 'p@m': true, 'q@m': false } });
+        setPlugins({ ...install('p@m', '1.0.0'), ...install('q@m', '2.0.0') }, market('m', GIT));
+        put(join(PLUGINS(), 'data', 'p-m', 'kept.txt'), 'kept');
+        expect(apply()).toEqual({ problems: [] });
+        expect(installedHere()['p@m']![0]!['installPath']).toBe(join(PLUGINS(), 'cache', 'm', 'p', '1.0.0'));
+        expect(Object.keys(installedHere())).toEqual(['p@m', 'q@m']);
+        expect(marketsHere()['m']).toMatchObject({ source: GIT, installLocation: join(PLUGINS(), 'marketplaces', 'm'), autoUpdate: false });
+        expect(readdirSync(join(dir, 'plugins')).sort()).toEqual(['installed_plugins.json', 'known_marketplaces.json']);
         expect(mine().enabledPlugins).toEqual({ 'p@m': true, 'q@m': false });
+    });
+    it('plugins: an update in the main account is in use here at the next start; one removed there goes here', () => {
+        setPlugins({ ...install('p@m', '1.0.0'), ...install('q@m', '1.0.0') }, { ...market('m', GIT), ...market('o', GIT) });
+        apply();
+        setPlugins(install('p@m', '2.0.0'), market('m', GIT));
+        apply();
+        expect(Object.keys(installedHere())).toEqual(['p@m']);
+        expect(installedHere()['p@m']![0]!['version']).toBe('2.0.0');
+        expect(Object.keys(marketsHere())).toEqual(['m']);
+    });
+    it('plugins: one the account updated, installed or removed itself is the account\'s; the main one is not changed', () => {
+        setPlugins({ ...install('p@m', '1.0.0'), ...install('q@m', '1.0.0') }, market('m', GIT));
+        const before = everything(PLUGINS());
+        apply();
+        const own = (id: string) => ({ [id]: [{ scope: 'user', installPath: join(dir, 'plugins', 'cache', id), version: '9.0.0' }] });
+        // p updated here, q removed here, z installed here.
+        put(join(dir, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { ...own('p@m'), ...own('z@m') } }));
+        expect(everything(PLUGINS())).toBe(before);
+        setPlugins({ ...install('p@m', '2.0.0'), ...install('q@m', '2.0.0') }, market('m', GIT));
+        apply(); apply();
+        expect(installedHere()).toEqual({ ...own('p@m'), ...own('z@m') });
+        apply([]);
+        expect(installedHere()).toEqual({ ...own('p@m'), ...own('z@m') });
+        expect(existsSync(join(dir, 'plugins', 'known_marketplaces.json'))).toBe(false);
+    });
+    it('plugins: a project\'s own install, one whose files are gone, and a plugins folder that is a link are left alone', () => {
+        const gone = install('g@m', '1.0.0'); rmSync(join(PLUGINS(), 'cache', 'm', 'g'), { recursive: true });
+        setPlugins({ ...install('p@m', '1.0.0', { scope: 'project', projectPath: '/work' }), ...gone, ...install('q@m', '1.0.0') }, market('m', GIT));
+        apply();
+        expect(Object.keys(installedHere())).toEqual(['q@m']);
+        // The account's folder linked to the main one by the person: writing there would write in the main one.
+        rmSync(join(dir, 'plugins'), { recursive: true }); rmSync(join(dir, '.genie-follow.json'));
+        symlinkSync(PLUGINS(), join(dir, 'plugins'), process.platform === 'win32' ? 'junction' : 'dir');
+        const before = everything(PLUGINS());
+        apply(); apply([]);
+        expect(everything(PLUGINS())).toBe(before);
+    });
+    it('plugins: records Genie cannot read, or of a form it does not know, are left, on either side, and said', () => {
+        setPlugins(install('p@m', '1.0.0'), market('m', GIT));
+        apply();
+        put(join(PLUGINS(), 'installed_plugins.json'), '{ "vers');
+        expect(apply().problems.join()).toMatch(/installed_plugins\.json: the main one/);
+        expect(Object.keys(installedHere())).toEqual(['p@m']);
+        setPlugins(install('p@m', '2.0.0'), market('m', GIT));
+        put(join(dir, 'plugins', 'installed_plugins.json'), '{"version":3,"plugins":[]}');
+        expect(apply().problems.join()).toMatch(/installed_plugins\.json: the account's/);
+        expect(readFileSync(join(dir, 'plugins', 'installed_plugins.json'), 'utf8')).toBe('{"version":3,"plugins":[]}');
     });
     it('Genie never turns hooks off in an account: that would stop its own Stop hook in the project too', () => {
         setMain({ disableAllHooks: true, theme: 'dark' });
@@ -141,10 +225,12 @@ describe('what follows, part by part', () => {
         put(join(main, 'CLAUDE.md'), 'Mine.'); put(join(main, 'skills', 's', 'SKILL.md'), 'S');
         put(join(dir, 'settings.json'), JSON.stringify({ cleanupPeriodDays: 30 }));
         setMain({ language: 'French', permissions: { allow: ['A'] } });
+        setPlugins(install('p@m', '1.0.0'), market('m', GIT));
         apply(ALL);
         // The account remembered something of its own beside Genie's import line.
         writeFileSync(join(dir, 'CLAUDE.md'), `${readFileSync(join(dir, 'CLAUDE.md'), 'utf8')}Own memory.\n`);
-        expect(apply([]).env).toEqual({});
+        expect(apply([])).toEqual({ problems: [] });
+        expect(readdirSync(join(dir, 'plugins'))).toEqual([]);
         expect(mine()).toEqual({ cleanupPeriodDays: 30 });
         expect(existsSync(join(dir, 'skills'))).toBe(false);
         expect(readFileSync(join(dir, 'CLAUDE.md'), 'utf8')).toBe('Own memory.\n');
@@ -194,17 +280,21 @@ describe('the choice, per provider', () => {
         const s = new SettingsFollow({ main: () => main, accounts: () => accounts, activeId: () => active, setting: (k) => stored[k], save: async (k, v) => { stored[k] = v; }, log: () => {} });
         return { s, accounts };
     }
-    it('the host: a new choice is in every account\'s folder at once, and a launch gets it with the variables it needs', async () => {
-        setMain({ language: 'French' }); mkdirSync(join(main, 'plugins'));
+    it('the host: a new choice is in every account\'s folder at once, and each launch makes that folder ready again', async () => {
+        setMain({ language: 'French' });
         const { s, accounts } = host();
         s.prepareAll();
         expect(mine()).toEqual({ language: 'French' });
-        expect(Object.keys(s.prepare(accounts[1]!))).toEqual(['CLAUDE_CODE_PLUGIN_SEED_DIR']);
+        setMain({ language: 'German' });
         // The main account, and a provider Genie passes nothing on for, get nothing.
-        expect([s.prepare(accounts[0]!), s.prepare(accounts[2]!)]).toEqual([{}, {}]);
+        const before = everything(main);
+        s.prepare(accounts[0]!); s.prepare(accounts[2]!);
+        expect(everything(main)).toBe(before); expect(existsSync(join(root, 'codex'))).toBe(false);
+        expect(mine()).toEqual({ language: 'French' });
+        s.prepare(accounts[1]!);
+        expect(mine()).toEqual({ language: 'German' });
         await s.choose('claude', 'separate');
         expect(mine()).toEqual({});
-        expect(s.prepare(accounts[1]!)).toEqual({});
         expect(s.view('codex')).toBeNull();
     });
     it('what stayed behind is said once another account is active, until it is put away or something else stays', async () => {
