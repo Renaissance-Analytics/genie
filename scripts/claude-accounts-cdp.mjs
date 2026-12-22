@@ -15,17 +15,17 @@
  *   Sign in, not Switch → Switch on another account makes it active with one click (the chip and the book follow; no login
  *   window opens) → Add Console (API) adds an account waiting for its sign-in → Sign in is shown DISABLED until
  *   prism-acp's hidden login ships (the owner: "I should not see any terminals"): a click opens no window, runs no login.
- *   Design sign-in opens Claude Code in the ACTIVE account's folder, and its window names that account (Tynn #1161; Linux).
+ *   Design sign-in opens Claude Code in the ACTIVE account's folder, and its window names that account (Tynn #1161).
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 process.env.GENIE_PAGE_PROBE ??= '1';
 
 const PORT = Number(process.env.CLAUDE_ACCOUNTS_CDP_PORT ?? 9353);
@@ -113,7 +113,8 @@ if (args[0] === 'auth' && args[1] === 'logout') {
     process.exit(0);
 }
 // The interactive CLI (Claude Design's sign-in opens it with no arguments): it stays open, as the real one does.
-if (args.length === 0) { console.log('stand-in claude, interactive, in ' + dir); setInterval(() => {}, 60_000); return; }
+// It ends when its input does: on Windows it runs under the stand-in .exe, whose end closes it.
+if (args.length === 0) { console.log('stand-in claude, interactive, in ' + dir); setInterval(() => {}, 60_000); process.stdin.on('end', () => process.exit(0)); process.stdin.resume(); return; }
 console.log('stand-in claude: ' + args.join(' '));
 `);
 chmodSync(fakeCjs, 0o755);
@@ -121,10 +122,24 @@ const opened = join(root, 'browser-opened.log');
 const browserRecorder = join(root, 'browser-recorder.sh');
 writeFileSync(browserRecorder, `#!/bin/sh\nprintf '%s\\n' "$1" >> "${opened}"\n`);
 chmodSync(browserRecorder, 0o755);
-// The .cjs on every platform: Genie runs a configured script as Node itself (its Electron, ELECTRON_RUN_AS_NODE), so
-// prism-acp's describe and login run it with no shell. A .cmd wrapper (the 4ac1f9c2 gate) is not something prism-acp
-// spawns: on Windows its describe never ran, and every live state read nothing.
-const standIn = fakeCjs;
+/**
+ * ON WINDOWS THE STAND-IN IS AN .EXE, as the real Claude Code is (Tynn #1165): Design sign-in types its path into a terminal,
+ * where a script does not run as itself. Built on the test VM with the .NET Framework's own csc.exe from the stub the drain row
+ * uses (stub-cli-exe-1067.cs), which runs `stub-claude-cli-1067.mjs` beside it: here, one line that loads the stand-in. A .cmd
+ * wrapper (the 4ac1f9c2 gate) is not something prism-acp spawns: its describe never ran, and every live state read nothing.
+ */
+function standInExe() {
+    const dir = join(root, 'standin');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'node-path.txt'), process.execPath);
+    writeFileSync(join(dir, 'stub-claude-cli-1067.mjs'), "import '../claude-standin.cjs';\n");
+    const file = join(dir, 'claude.exe');
+    const csc = join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+    const built = spawnSync(csc, ['/nologo', '/target:exe', '/platform:x64', `/out:${file}`, resolve('scripts', 'stub-cli-exe-1067.cs')], { encoding: 'utf8', timeout: 120_000, windowsHide: true });
+    if (built.status !== 0) throw new Error(`csc could not build the stand-in .exe: ${built.error?.message ?? ''} ${((built.stdout ?? '') + (built.stderr ?? '')).slice(-400)}`);
+    return file;
+}
+const standIn = process.platform === 'win32' ? standInExe() : fakeCjs;
 
 const env = {
     ...process.env,
@@ -351,8 +366,7 @@ try {
     check([dirOf(WORK), dirOf(LAB)].every((d) => statusCalls.some((c) => c.dir === d)), '21. the host asked each account\'s OWN directory (describe), never only the default', `${statusCalls.length} status calls`);
 
     // DESIGN SIGN-IN (Tynn #1161): as the active account, Lab, in Lab's own folder, and it says so before and after the click.
-    // Linux only: the stand-in is a script, which cmd.exe does not run from a typed command as the real claude.exe is.
-    if (process.platform === 'linux') {
+    {
         await openPopover(cdp);
         const inPage = async (page, fn, ...values) => { const f = await callFunction((method, params) => page.send(method, params), fn, values); return f?.result?.result?.value; };
         const says = await inPage(cdp, (sel) => document.querySelector(sel)?.getAttribute('data-design-account') ?? null, `${POP} [data-design-auth] [data-design-account]`);
