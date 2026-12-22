@@ -713,16 +713,18 @@ async function dashboardNow(session, ids) {
     }, [ids]);
     return frame?.result?.result?.value ?? { none: null, rows: [], error: JSON.stringify(frame?.error ?? frame?.result?.exceptionDetails ?? frame) };
 }
-/** What the header of an agent's own page says (Tynn #1164), once that page is on screen; `null` before. */
+/** An agent's own page, asked for once: Genie writes the address in its own form after (its workspace and its name). */
+const openAgentPage = (session, ag) => callFunction((method, params) => session.cdp.send(method, params, 15_000), (id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; }, [ag.id]);
+/** What an agent's own page and its chat say (Tynn #1164), once both are on screen and are this agent's; `null` before. */
 async function agentPageNow(session, ag) {
-    const frame = await callFunction((method, params) => session.cdp.send(method, params, 15_000), (id, name) => {
-        const to = `#genie://agent/${id}?tab=stream`;
-        if (window.location.hash !== to) { window.location.hash = to; return null; }
+    const frame = await callFunction((method, params) => session.cdp.send(method, params, 15_000), (id) => {
+        const tab = [...document.querySelectorAll('[data-workspace-tab]')].find((t) => t.dataset.workspaceTab === `agent:${id}`);
+        const chat = [...document.querySelectorAll('[data-chat-subject]')].find((c) => c.dataset.chatSubject === id);
         const bar = document.querySelector('[data-bar-status]');
         const pill = bar?.querySelector('[data-pill]') ?? null;
-        if (!pill || !document.body.textContent.includes(name)) return null;
-        return { word: pill.getAttribute('data-pill'), title: pill.getAttribute('title'), held: document.querySelector('[data-start-held]')?.textContent ?? null, refused: document.querySelector('[data-start-refusal]')?.textContent ?? null };
-    }, [ag.id, ag.name]);
+        if (!pill || tab?.getAttribute('aria-selected') !== 'true' || !chat) return null;
+        return { chat: chat.querySelector('[data-chat-context]')?.textContent ?? null, word: pill.getAttribute('data-pill'), title: pill.getAttribute('title'), held: document.querySelector('[data-start-held]')?.textContent ?? null, refused: document.querySelector('[data-start-refusal]')?.textContent ?? null };
+    }, [ag.id]);
     return frame?.result?.result?.value ?? null;
 }
 /** The page as it draws itself: another window over it (the launcher's Updates) is not in the picture. */
@@ -745,9 +747,10 @@ async function dashboardDuringHold(hostBuild) {
     await pageShot(held, `host-update-slow-tools-held-${OS}.png`);
     // ONE AGENT, ONE STATE: its own page's header says what its row says.
     const first = agents[0];
-    const same = (p) => p?.word === 'Starting' && /starts by itself/.test(p.title ?? '') && /starts by itself/.test(p.held ?? '') && p.refused === null;
+    const same = (p) => /^Starting/.test(p?.chat ?? '') && /starts by itself/.test(p.chat) && p.word === 'Starting' && /starts by itself/.test(p.title ?? '') && /starts by itself/.test(p.held ?? '') && p.refused === null;
+    await openAgentPage(held, first);
     const page = await until(async () => { const p = await agentPageNow(held, first).catch(() => null); return same(p) ? p : null; }, 20_000) ?? await agentPageNow(held, first);
-    check(same(page), `14i. the header of ${first.name}'s own page says Starting too, with the hold's words`, JSON.stringify(page));
+    check(same(page), `14i. the header of ${first.name}'s own page, and its chat, say Starting too, with the hold's words`, JSON.stringify(page));
     await pageShot(held, `host-update-slow-tools-held-agent-${OS}.png`);
     return held;
 }
@@ -868,9 +871,11 @@ async function hostUpdate(broken) {
         check(running(board), `15j. the Dashboard that said starting now shows all ${AGENTS} agents running`, JSON.stringify(board));
         await pageShot(held, `host-update-slow-tools-after-${OS}.png`);
         const first = agents[0];
-        const runs = (p) => p !== null && !['Starting', 'Could not start', 'Not started'].includes(p.word) && p.held === null && p.refused === null;
+        const down = /^(Starting|Could not start|Not started)/;
+        const runs = (p) => p !== null && !down.test(p.word) && p.chat !== null && !down.test(p.chat) && p.held === null && p.refused === null;
+        await openAgentPage(held, first);
         const page = await until(async () => { const p = await agentPageNow(held, first).catch(() => null); return runs(p) ? p : null; }, 20_000) ?? await agentPageNow(held, first);
-        check(runs(page), `15k. and the header of ${first.name}'s page says that it runs`, JSON.stringify(page));
+        check(runs(page), `15k. and the header of ${first.name}'s page, and its chat, say that it runs`, JSON.stringify(page));
         await pageShot(held, `host-update-slow-tools-after-agent-${OS}.png`);
         await endClient(held);
     }

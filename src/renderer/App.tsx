@@ -2226,7 +2226,10 @@ function DesktopApp({ bridge }: AppProps) {
     const agentsKey = chatAgentsKey(snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const chatAgents = useMemo(() => (snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents), [agentsKey]);
-    const chatBase = useMemo(() => (chatSubject === null ? null : chatThreadFrom(chatDetail, chatSubject, chatAgents, Date.now, chatLines)), [chatDetail, chatSubject, chatAgents, chatLines]);
+    // Keyed on what it says, not on the object, which is new with every snapshot (Tynn #1164).
+    const chatComing = chatDetail === null ? null : comingOf(snapshot, chatDetail.agent.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const chatBase = useMemo(() => (chatSubject === null ? null : chatThreadFrom(chatDetail, chatSubject, chatAgents, Date.now, chatLines, chatComing)), [chatDetail, chatSubject, chatAgents, chatLines, chatComing?.phase, chatComing?.words]);
     const chatRunning = chatDetail !== null && chatBase !== null && chatDetail.agent.id === chatBase.agentId && chatDetail.session?.running === true;
     const inboxRecent = features.inbox?.recent ?? null;
     const observedRecent = chatBase?.loaded ? chatDetail?.comms ?? inboxRecent : inboxRecent;
