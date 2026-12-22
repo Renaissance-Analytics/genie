@@ -1,7 +1,8 @@
 import { isSleeping } from './agent-status.js';
 import { stalledWords } from './hung-call.js';
 import { limitTitle, limitWords } from './limit-words.js';
-import type { Fidelity } from './dashboard-view.js';
+import { comingStatus, type Fidelity } from './dashboard-view.js';
+import type { ComingAgent } from './restore-states.js';
 import { observedState, type TakeOverProbe } from './observed.js';
 import type { AgentTab } from './route.js';
 import type { LiveSession } from './roster.js';
@@ -88,6 +89,8 @@ export interface PillContext {
     turns: number;
     /** The live Take Over probe for an observed agent; its pill is a measurement (`Active · last output 40s ago`). */
     takeOver?: TakeOverProbe | null | undefined;
+    /** What the host will do with it while it does not run, as its row says (Tynn #1164). */
+    coming?: ComingAgent | null | undefined;
 }
 
 /**
@@ -106,6 +109,11 @@ export function statePill(session: LiveSession | null, now: () => number, ctx: P
         const state = observedState(probe.lastOutputAt, now());
         const last = probe.lastOutputAt === null ? 'no output yet' : `last output ${ago(probe.lastOutputAt, now())}`;
         return { word: `${state === 'active' ? 'Active' : 'Quiet'} · ${last}`, elapsed: null, tone: state === 'active' ? 'ok' : 'muted' };
+    }
+    // ABOUT TO START BY ITSELF, or could not (Tynn #1164): its row's own word, so the page and the Dashboard never differ.
+    if (ctx.coming && session?.running !== true) {
+        const { word, detail, tone } = comingStatus(ctx.coming).cell;
+        return { word, elapsed: null, tone, title: detail };
     }
     if (!session) return { word: 'Not started', elapsed: null, tone: 'muted' };
     if (session.pendingApproval !== null) {

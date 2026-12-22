@@ -5,6 +5,7 @@ import { shortDateTime } from '../../core/clock-words.js';
 import { limitLevel, usedPct, usedWords, resetsIn, windowWords, type LimitLevel, type WindowReading } from '../../core/headroom.js';
 import { offerWords, targetWords, type SwitchOffer } from '../../core/switch-offer.js';
 import { rankSwitchNext } from '../../core/switch-next.js';
+import { AccountFailure } from './AccountFailure.js';
 import { DesignAuthRow } from './DesignAuthRow.js';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { MoveFreshConfirm } from './MoveFreshConfirm.js';
@@ -248,19 +249,6 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
             </span>
         ) : null}
         </span>
-    );
-}
-
-/** What did not happen, why, and the same thing again (Tynn #1160). */
-function AccountFailure({ reason, onRetry, onDismiss, mark }: { reason: string; onRetry?: (() => void) | undefined; onDismiss: () => void; mark: Readonly<Record<string, string>> }) {
-    return (
-        <Callout color="red" icon={<Icon name="triangle-alert" size="sm" />} role="alert" {...mark}>
-            <p className="break-words">{reason}</p>
-            <div className="mt-1.5 flex gap-1.5">
-                {onRetry ? <Button type="button" size="xs" icon="rotate-cw" data-action="account-retry" onClick={onRetry}>Retry</Button> : null}
-                <Button type="button" size="xs" variant="ghost" data-action="account-dismiss" onClick={onDismiss}>Dismiss</Button>
-            </div>
-        </Callout>
     );
 }
 

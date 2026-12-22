@@ -216,7 +216,7 @@ describe('the status dot is the Dashboard’s colour for every state', () => {
         if (!m) throw new Error(`the Dashboard's dot carries no colour for ${state}`);
         return m[1]!.trim();
     };
-    const STATES: AgentState[] = ['working', 'cooling', 'waiting', 'broken', 'idle', 'sleeping', 'stopped', 'remote'];
+    const STATES: AgentRow['state'][] = ['working', 'cooling', 'waiting', 'broken', 'idle', 'sleeping', 'stopped', 'remote'];
 
     it.each(STATES)('%s', (state) => {
         const agent = row({ id: `a_${state}`, name: state, state, ...(state === 'remote' ? { fidelity: 'remote' as const } : {}) });

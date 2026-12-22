@@ -7,6 +7,7 @@ import { shortDateTime } from '../../core/clock-words.js';
 import { usedWords } from '../../core/headroom.js';
 import { parseSwitchOfferWindows } from '../../core/switch-offer.js';
 import { ProviderLogo } from './ProviderLogo.js';
+import { AccountFailure } from './AccountFailure.js';
 import { DesignAuthRow } from './DesignAuthRow.js';
 import { UsageFailureNote } from './UsageFailureNote.js';
 
@@ -93,10 +94,14 @@ function usageWords(w: AccountWindowRow, now: number): string {
 
 function AccountRow({ account, now, onSwitch, onAct }: { account: AccountView; now: number; onSwitch: AccountsSettingsProps['onSwitch']; onAct: AccountsSettingsProps['onAct'] }) {
     const [renaming, setRenaming] = useState<string | null>(null);
-    const [said, setSaid] = useState<string | null>(null);
+    // A REFUSAL, WITH RETRY AND DISMISS, as in the popover (Tynn #1165). It stays until the row's next action, or Dismiss.
+    const [refused, setRefused] = useState<{ kind: AccountsAction['kind']; reason: string } | null>(null);
+    // Retry is what THIS drawing of the row would do: Forget refused for the active account looks again after a switch away.
+    const refusedAction = useRef<AccountsAction | null>(null);
+    const refuse = (action: AccountsAction, reason: string) => { refusedAction.current = action; setRefused({ kind: action.kind, reason }); };
     const act = (action: AccountsAction) => {
-        setSaid(null);
-        void onAct?.(action).then((r) => { if (!r.ok) setSaid(r.reason); else setRenaming(null); }, (e: unknown) => setSaid(e instanceof Error ? e.message : String(e)));
+        setRefused(null);
+        void onAct?.(action).then((r) => { if (!r.ok) refuse(action, r.reason); else setRenaming(null); }, (e: unknown) => refuse(action, e instanceof Error ? e.message : String(e)));
     };
     // SWITCH BY ID (the review of #2139): a Claude account is switched to by the host, which makes it active when Claude Code
     // says it is signed in and signs it in only when it is not. Never a login by its email: two accounts may share one.
@@ -106,10 +111,11 @@ function AccountRow({ account, now, onSwitch, onAct }: { account: AccountView; n
         else onSwitch?.(account.provider, chooseWords(account));
     };
     const forget = () => {
-        const refused = forgetRefusal(account);
-        if (refused) { setSaid(refused); return; }
+        const why = forgetRefusal(account);
+        if (why) { refuse({ kind: 'forget', id: account.id }, why); return; }
         act({ kind: 'forget', id: account.id });
     };
+    const retry = () => { const action = refusedAction.current; if (action?.kind === 'forget') forget(); else if (action) act(action); };
     return (
         <li data-settings-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex min-w-0 flex-col gap-1 py-2 text-sm">
             <div className="flex flex-wrap items-center gap-2">
@@ -125,7 +131,7 @@ function AccountRow({ account, now, onSwitch, onAct }: { account: AccountView; n
                 <span className="ml-auto flex items-center gap-1.5">
                     {!account.active ? <Button type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} onClick={switchTo}>Switch</Button> : null}
                     {renaming === null
-                        ? <Button type="button" size="xs" variant="ghost" data-action="account-rename" onClick={() => { setSaid(null); setRenaming(account.label); }}>Rename</Button>
+                        ? <Button type="button" size="xs" variant="ghost" data-action="account-rename" onClick={() => { setRefused(null); setRenaming(account.label); }}>Rename</Button>
                         : <>
                             <Button type="button" size="xs" data-action="account-rename-save" disabled={!renaming.trim()} onClick={() => act({ kind: 'rename', id: account.id, label: renaming.trim() })}>Save</Button>
                             <Button type="button" size="xs" variant="ghost" data-action="account-rename-cancel" onClick={() => setRenaming(null)}>Cancel</Button>
@@ -148,7 +154,7 @@ function AccountRow({ account, now, onSwitch, onAct }: { account: AccountView; n
                 {account.usage?.state === 'failed' ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} /> : null}
                 {account.windows.map((w) => <span key={w.window} data-account-usage={w.window}><span className="text-[var(--fg-2)]">{w.window}</span> {usageWords(w, now)}</span>)}
             </div>
-            {said ? <p role="alert" data-account-refused="" className="pl-7 text-xs text-[var(--warning)]">{said}</p> : null}
+            {refused ? <div className="pl-7 text-xs"><AccountFailure reason={refused.reason} onRetry={retry} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.kind }} /></div> : null}
         </li>
     );
 }

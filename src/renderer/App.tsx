@@ -13,6 +13,7 @@ import { sendKeyFrom } from '../core/send-key.js';
 import { setSendKey } from './send-key-store.js';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import type { AlertToast } from './components/AlertToasts.js';
+import { goneKeys, withAlert, withoutAbout } from './alert-list.js';
 import { TERMINAL_NEEDS_YOU, showTerminalRoute } from '../core/terminal-surface.js';
 import { slugsFor } from '../core/address.js';
 import { ChatDraftKeeper } from '../core/chat-draft-keeper.js';
@@ -131,7 +132,7 @@ import { applyOutcome, providerSwitchAfter, switchOutcome, type DeletePlan, type
 import type { ModelChoices } from '../core/provider-models.js';
 import type { Diagnosis } from '../core/workspace-model.js';
 import type { RepoEntry } from '../core/repo-registry.js';
-import { workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
+import { comingOf, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
 import { useFilesPopped } from './use-files-popped.js';
 import { moveFilePanel } from './file-window-action.js';
 import { useAppInboxView } from './use-app-inbox-view.js';
@@ -1034,6 +1035,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
             <MobileAgent
                 key={agentId}
                 detail={detail}
+                coming={comingOf(snapshot, agentId)}
                 agents={agentList}
                 workspaces={snapshot.workspaces}
                 onAnswerForm={answerForm}
@@ -1297,14 +1299,14 @@ function DesktopApp({ bridge }: AppProps) {
     // An alert's toast (genie#1211): Genie in front → its own, bottom-left, clear of the chat; behind → the OS notification.
     const [alertToasts, setAlertToasts] = useState<readonly AlertToast[]>([]);
     const dismissAlert = useCallback((id: string) => setAlertToasts((prev) => prev.filter((t) => t.id !== id)), []);
-    const showAlert = useCallback((toast: { title: string; body: string; color?: string; action?: AlertToast['action']; osOnly?: boolean }) => {
+    const showAlert = useCallback((toast: { title: string; body: string; color?: string; action?: AlertToast['action']; about?: string; osOnly?: boolean }) => {
         // `osOnly` (Tynn #1068): what the alert is about already has its own toast here (a notice), so only the OS notification.
         const { osOnly, ...shown } = toast;
         const delivery = alertDelivery(typeof document !== 'undefined' && document.hasFocus(), { osOnly: osOnly === true });
         if (delivery === 'none') return;
         if (delivery === 'in-app') {
             const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            setAlertToasts((prev) => [...prev.slice(-7), { id, ...shown }]);
+            setAlertToasts((prev) => withAlert(prev, { id, ...shown }));
             setTimeout(() => dismissAlert(id), shown.action ? ALERT_ACTION_TOAST_MS : ALERT_TOAST_MS);
         } else if (typeof Notification !== 'undefined' && Notification.permission !== 'denied') {
             try { new Notification(toast.title, { body: toast.body }); } catch { /* no notification surface here */ }
@@ -1384,6 +1386,15 @@ function DesktopApp({ bridge }: AppProps) {
         const refused = (reason: string) => showAlert({ title, body: reason, action: { label: 'Retry', run: () => actOnAccounts(action, title) } });
         void accountsAct(action).then((r) => { if (!r.ok) refused(r.reason); }, (error: unknown) => refused(error instanceof Error ? error.message : String(error)));
     }, [accountsAct, showAlert]);
+    // A FAILED SIGN-IN TRIED AGAIN OR PUT AWAY, in any window, takes its notice here with it (Tynn #1165).
+    const failedSignIns = useRef<readonly string[]>([]);
+    const signInFailures = accountsSnapshot?.signInFailures;
+    useEffect(() => {
+        const now = (signInFailures ?? []).map((f) => f.key);
+        const gone = goneKeys(failedSignIns.current, now);
+        failedSignIns.current = now;
+        if (gone.length > 0) setAlertToasts((prev) => withoutAbout(prev, gone));
+    }, [signInFailures]);
     const dismissSwitchOffer = useCallback((id: string) => { void resolvedBridge?.dismissSwitchOffer?.(id).then(() => readAccounts(), () => {}); }, [resolvedBridge, readAccounts]);
     useEffect(() => {
         const handle = (action: BridgeAction): void => {
@@ -1407,7 +1418,7 @@ function DesktopApp({ bridge }: AppProps) {
             if (action.kind === 'account-notice') {
                 // One that failed carries the same thing again as its Retry (Tynn #1160).
                 const retry = accountsActionOf(action.retry);
-                showAlert({ title: action.title ?? 'Accounts', body: action.body ?? '', ...(retry ? { action: { label: 'Retry', run: () => actOnAccounts(retry, 'Accounts') } } : {}) });
+                showAlert({ title: action.title ?? 'Accounts', body: action.body ?? '', ...(typeof action.about === 'string' ? { about: action.about } : {}), ...(retry ? { action: { label: 'Retry', run: () => actOnAccounts(retry, 'Accounts') } } : {}) });
                 return;
             }
             // HOW AN ACCOUNT SWITCH CAME OUT (Tynn #482): the account now active, or nothing changed with Retry (one click, again).
@@ -2225,7 +2236,10 @@ function DesktopApp({ bridge }: AppProps) {
     const agentsKey = chatAgentsKey(snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const chatAgents = useMemo(() => (snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents), [agentsKey]);
-    const chatBase = useMemo(() => (chatSubject === null ? null : chatThreadFrom(chatDetail, chatSubject, chatAgents, Date.now, chatLines)), [chatDetail, chatSubject, chatAgents, chatLines]);
+    // Keyed on what it says, not on the object, which is new with every snapshot (Tynn #1164).
+    const chatComing = chatDetail === null ? null : comingOf(snapshot, chatDetail.agent.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const chatBase = useMemo(() => (chatSubject === null ? null : chatThreadFrom(chatDetail, chatSubject, chatAgents, Date.now, chatLines, chatComing)), [chatDetail, chatSubject, chatAgents, chatLines, chatComing?.phase, chatComing?.words]);
     const chatRunning = chatDetail !== null && chatBase !== null && chatDetail.agent.id === chatBase.agentId && chatDetail.session?.running === true;
     const inboxRecent = features.inbox?.recent ?? null;
     const observedRecent = chatBase?.loaded ? chatDetail?.comms ?? inboxRecent : inboxRecent;
