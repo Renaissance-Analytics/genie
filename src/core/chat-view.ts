@@ -80,6 +80,8 @@ export interface ChatMessage {
     promptId?: string;
     /** A failed Send/Discard press, kept beside the draft so it can be tried again. */
     draftProblem?: string;
+    /** `draftProblem` is a hold: its agent starts by itself (core/start-refused.ts), so it is drawn as progress. */
+    draftHeld?: boolean;
     /** Epoch ms, or `null` when the event carried none — never synthesised. */
     at: number | null;
     /**

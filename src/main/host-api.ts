@@ -19,6 +19,7 @@ import type { AgentDetail, GenieSnapshot, UpdateState } from '../renderer/bridge
 import type { FeatureAction, FeatureData } from '../renderer/features.js';
 import type { HostApi } from './remote-host.js';
 import type { PtyOpened, TerminalOptions } from './terminal-host.js';
+import type { StartRefused } from '../core/start-refused.js';
 import type { StartForWork as StartForWorkAnswer } from './start-on-demand.js';
 import { attachmentKind, type Attachment } from '../core/prompt-content.js';
 import type { BytesResult, FileOpResult, OpenResult } from './files-host.js';
@@ -297,7 +298,7 @@ export interface HostApiDeps {
          * THE ONE RESTART (genie#1238): `restartAgent` — 'graceful' from every state, delivering what is owed. `why` is the
          * reason the log records (Tynn #1085); absent = the person's own Restart (`restart`, or `fresh`).
          */
-        restart(agentId: string, kind: 'graceful' | 'fresh', why?: StartWhy): Promise<{ ok: true; kind: 'graceful' | 'fresh'; discarded?: string | null } | { ok: false; reason: string }>;
+        restart(agentId: string, kind: 'graceful' | 'fresh', why?: StartWhy): Promise<{ ok: true; kind: 'graceful' | 'fresh'; discarded?: string | null } | StartRefused>;
         previewDelete(agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[]): Promise<{ ok: true; plan: DeletePlan } | { ok: false; reason: string }>;
         /** `handoff`: ask a running agent for a handoff first (bounded wait); see agent-ops-host `deleteAgent`. */
         delete(agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[], handoff: boolean): Promise<{ ok: true; plan: DeletePlan } | { ok: false; reason: string }>;
@@ -513,7 +514,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 // THE FIRST MESSAGE STARTS IT (q_04ce323c), as the composer's does; a refused start is said, nothing sent.
                 if (r && (deps.startForYourMessage || deps.startForWork) && (text.length > 0 || Array.isArray(args[2]))) {
                     const started = deps.startForYourMessage ? await deps.startForYourMessage(r) : await deps.startForWork!(r);
-                    if (!started.ok) return { ok: false, reason: started.reason };
+                    if (!started.ok) return { ok: false, reason: started.reason, ...(started.held ? { held: true } : {}) };
                 }
                 if (attachments !== null && r) {
                     if (!deps.host.promptWith) return { ok: false, reason: 'this host does not take files in a message' };

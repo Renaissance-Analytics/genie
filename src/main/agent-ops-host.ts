@@ -10,6 +10,7 @@ import type { StreamEvent } from '../core/stream-event.js';
 import { withMcpServer } from '../core/agent-mcp.js';
 import { appWakeCapOf, parseAppWakeCap, type AppWakeCap } from '../core/app-inbox.js';
 import type { AgentPermissions, AgentRecord } from '../core/identity.js';
+import type { StartRefused } from '../core/start-refused.js';
 import type { StartWhy } from '../core/start-why.js';
 import { parseIssueWatchSetting, type IssueWatchSetting } from '../core/issue-watch.js';
 import type { LiveSession } from '../core/roster.js';
@@ -53,7 +54,7 @@ export interface AgentOpsPorts {
         setModel(id: AgentRecord['id'], model: string | null): Promise<AgentRecord | null>;
     };
     host: {
-        start(record: AgentRecord, cwd: string, how?: { readonly why?: StartWhy }): ({ ok: true } | { ok: false; reason: string }) | Promise<{ ok: true } | { ok: false; reason: string }>;
+        start(record: AgentRecord, cwd: string, how?: { readonly why?: StartWhy }): ({ ok: true } | StartRefused) | Promise<{ ok: true } | StartRefused>;
         stop(id: AgentRecord['id']): boolean | Promise<boolean>;
         /**
          * How the last stop ended, once it has (`SessionHost.ended`): a restart starts only after it. REQUIRED: it was
@@ -145,7 +146,7 @@ export interface AgentRestartPorts {
     readonly cwdFor: AgentOpsPorts['cwdFor'];
 }
 
-export async function restartAgent(ports: AgentRestartPorts, agentId: string, kind: 'graceful' | 'fresh', why: StartWhy): Promise<{ ok: true; kind: 'graceful' } | { ok: true; kind: 'fresh'; discarded: string | null } | Refusal> {
+export async function restartAgent(ports: AgentRestartPorts, agentId: string, kind: 'graceful' | 'fresh', why: StartWhy): Promise<{ ok: true; kind: 'graceful' } | { ok: true; kind: 'fresh'; discarded: string | null } | StartRefused> {
     const record = ports.registry.find(agentId);
     if (!record) return UNKNOWN;
     const plan = restartPlan(kind, { threadId: record.threadId });

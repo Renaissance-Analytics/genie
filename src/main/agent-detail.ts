@@ -23,7 +23,7 @@ export interface AgentDetailPorts {
         workspaceMcpOff?(workspaceId: string): readonly string[];
     };
     /** The session host: genie-host's own, or a window's link to it. */
-    readonly engine: (Pick<AgentEngine, 'probe' | 'ledgerFor' | 'turnsFor' | 'recentStderrFor' | 'rowsFor' | 'refusals'> & Partial<Pick<AgentEngine, 'historyPending'>>) | null;
+    readonly engine: (Pick<AgentEngine, 'probe' | 'ledgerFor' | 'turnsFor' | 'recentStderrFor' | 'rowsFor' | 'refusals'> & Partial<Pick<AgentEngine, 'historyPending' | 'startHeld'>>) | null;
     readonly cwdFor: (record: AgentRecord) => string;
     /** A live Take Over window on it (the window's only); absent = none. */
     readonly takeOver?: (id: AgentId) => TakeOverProbe | null;
@@ -93,6 +93,8 @@ export function agentDetailFor(ports: AgentDetailPorts, agentId: AgentId): Agent
         // there is no Cost row — never a `$0.00`, which would claim the work was free.
         cost: sessionCostOf(host.rowsFor(record.id)),
         refusal: host.refusals.get(record.id) ?? null,
+        // Not a failure: it starts by itself (Tynn #1159).
+        ...(host.startHeld?.(record.id) === true ? { refusalHeld: true } : {}),
         // Its provider's CLI is signed out (Tynn #698): the Agent view offers Log in beside Start.
         ...(ports.providerSignedIn && !ports.providerSignedIn(record.provider) ? { providerSignedOut: true } : {}),
         takeOver,

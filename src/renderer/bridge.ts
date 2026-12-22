@@ -144,6 +144,8 @@ export interface AgentDetail {
     cost: number | null;
     /** Why a start was refused, if one was. Reported, never swallowed. */
     refusal: string | null;
+    /** `refusal` is a hold (Tynn #1159, core/start-refused.ts): drawn as progress. Absent, as from an older host: a refusal. */
+    refusalHeld?: boolean | undefined;
     /** Its provider's CLI says it is signed out (Tynn #698): Log in is offered beside Start. Absent = not known to be. */
     providerSignedOut?: boolean | undefined;
     /** The provider's recent stderr, oldest first — the process-ended block's log. Absent from an older host = nothing known. */
@@ -327,7 +329,7 @@ export interface GenieBridge {
      * `ok: false` = not sent; the renderer KEEPS the text (and its files) as an undelivered draft (§4.4). `reason` says
      * why when the host knows (a file the provider cannot take); absent = the agent is not running.
      */
-    prompt(agentId: string, text: string, attachments?: readonly Attachment[]): Promise<{ ok: boolean; reason?: string }>;
+    prompt(agentId: string, text: string, attachments?: readonly Attachment[]): Promise<{ ok: boolean; reason?: string; held?: true }>;
     resolvePrompt(agentId: string, promptId: string, action: import('../core/prompt-delivery.js').PromptAction): Promise<{ ok: true } | { ok: false; reason: string }>;
     /**
      * Answer a parked approval, with the PROVIDER'S own option id.
@@ -483,7 +485,7 @@ export interface GenieBridge {
     /** AGENT OPERATIONS (§6.2). Each answers with what happened or why not; nothing is silent. */
     agents: {
         /** Graceful resumes the same thread and REFUSES when it cannot; fresh discards it on purpose. */
-        restart(agentId: string, kind: 'graceful' | 'fresh'): Promise<{ ok: true; kind: 'graceful' } | { ok: true; kind: 'fresh'; discarded: string | null } | { ok: false; reason: string }>;
+        restart(agentId: string, kind: 'graceful' | 'fresh'): Promise<{ ok: true; kind: 'graceful' } | { ok: true; kind: 'fresh'; discarded: string | null } | import('../core/start-refused.js').StartRefused>;
         /** What a delete WOULD do — shown before the person confirms. Touches nothing. */
         previewDelete(agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[]): Promise<{ ok: true; plan: DeletePlan } | { ok: false; reason: string }>;
         /** `handoff`: ask a running agent for a handoff first; the call returns once it lands or the bounded wait ends. */

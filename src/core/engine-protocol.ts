@@ -218,6 +218,8 @@ export interface EngineAgentView {
     readonly turnsEndedThisRun: number;
     readonly recentStderr: readonly string[];
     readonly refusal: string | null;
+    /** `refusal` is a hold: the start goes ahead by itself (Tynn #1159, start-refused.ts). Absent from an older host: a refusal. */
+    readonly refusalHeld?: boolean;
     readonly unusableThreadId: string | null;
     /** Whether `modelState` / `switchModel` would answer rather than `null` (the session host's `modelCaps`). */
     readonly models: { readonly state: boolean; readonly switch: boolean };

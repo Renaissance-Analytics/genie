@@ -1,4 +1,5 @@
 import type { AgentRecord } from '../core/identity.js';
+import type { StartRefused } from '../core/start-refused.js';
 
 /**
  * START ON FIRST MESSAGE (the owner, 2026-11-01, q_04ce323c: "opening an agent must NOT start it"). Opening an agent
@@ -18,7 +19,7 @@ import type { AgentRecord } from '../core/identity.js';
  * (main/session-engine-client.ts), whose `start` is the host's answer, a Promise. So the rule is asynchronous, and the
  * answer awaited is the host's own: a refusal there is the refusal here.
  */
-type StartAnswer = { ok: true } | { ok: false; reason: string };
+type StartAnswer = { ok: true } | StartRefused;
 
 export interface StartOnDemandPorts {
     probe(agentId: AgentRecord['id']): { readonly running: boolean } | null;
@@ -28,7 +29,7 @@ export interface StartOnDemandPorts {
     startRefusal(record: AgentRecord): string | null;
 }
 
-export type StartForWork = { ok: true; started: boolean } | { ok: false; reason: string };
+export type StartForWork = { ok: true; started: boolean } | StartRefused;
 
 export async function startForWork(ports: StartOnDemandPorts, record: AgentRecord): Promise<StartForWork> {
     if (ports.probe(record.id) !== null) return { ok: true, started: false };
@@ -48,7 +49,7 @@ export interface StartForYourMessagePorts {
     /** The run's driver stopped itself and must be replaced before it takes work (`SessionHost.needsNewDriver`). */
     needsNewDriver(agentId: AgentRecord['id']): boolean;
     /** THE ONE RESTART (genie#1238, `restartAgent(…, 'graceful')`): the same conversation, what is owed delivered. */
-    restart(agentId: AgentRecord['id']): Promise<{ ok: true } | { ok: false; reason: string }>;
+    restart(agentId: AgentRecord['id']): Promise<{ ok: true } | StartRefused>;
     /** A warning in the agent's chat (`SessionHost.notice`). */
     notice(agentId: AgentRecord['id'], message: string): boolean | Promise<boolean>;
 }
