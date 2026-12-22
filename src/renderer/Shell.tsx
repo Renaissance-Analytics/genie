@@ -178,6 +178,8 @@ export interface ShellProps {
     openedThreads?: readonly string[] | undefined;
     /** The chat subject's session (§4.4): its approval is answered where the composer is; its running turn gets `[Stop]`. */
     chatSession?: LiveSession | null | undefined;
+    /** Why the chat subject's start was really refused; `null` for a hold (Tynn #1159), which is not a refusal. */
+    chatRefusal?: string | null | undefined;
     /** What the feature surfaces render from; `null` sections draw skeletons. Defaults to nothing asked yet. */
     features?: FeatureData | undefined;
     marketplace?: MarketplaceApi | undefined;
@@ -452,7 +454,7 @@ export function Shell({
     chatThread,
     onChatWindowLines,
     openedThreads,
-    chatSession = null,
+    chatSession = null, chatRefusal = null,
     onNavigate,
     onOpenAgent,
     onChatAgent: onChatAgentProp,
@@ -1324,6 +1326,7 @@ export function Shell({
                         // Mid-turn: a message typed now waits out the undo window first (Tynn #745).
                         busy={chatSession?.running === true && chatSession.turnState === 'working'}
                         agentRunning={chatSession?.running === true}
+                        startRefusal={chatRefusal}
                         onChooseProviderProgram={onChooseProviderProgram}
                         thread={chatThread}
                         drafts={chatDrafts}

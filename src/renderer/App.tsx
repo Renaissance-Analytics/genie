@@ -1049,9 +1049,17 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 onSend={(text, files) => {
                     setSending(true);
                     setSendRefusal(null);
-                    void Promise.all(files.map(photoForChat))
+                    // What became of it: the page keeps the words and files of a send that did not go (Tynn #1159).
+                    return Promise.all(files.map(photoForChat))
                         .then((attachments) => bridge.prompt(agentId, text, attachments.length > 0 ? attachments : undefined))
-                        .then((r) => { if (!r.ok) setSendRefusal((r.held ? null : r.reason) ?? `${detail?.agent.name ?? 'The agent'} is not running; nothing was sent`); }, (error: unknown) => setSendRefusal((error as Error).message))
+                        .then((r): ChatSendOutcome => {
+                            if (r.ok) return { kind: 'sent' };
+                            // A hold is no refusal: the page says it as progress, and what to do about the message.
+                            if (r.held && r.reason) return { kind: 'failed', reason: r.reason, held: true };
+                            const reason = r.reason ?? `${detail?.agent.name ?? 'The agent'} is not running; nothing was sent`;
+                            setSendRefusal(reason);
+                            return { kind: 'failed', reason };
+                        }, (error: unknown): ChatSendOutcome => { const reason = (error as Error).message; setSendRefusal(reason); return { kind: 'failed', reason }; })
                         .finally(() => setSending(false));
                 }}
                 // The phone's Start is the one restart too (genie#1238).
@@ -2505,6 +2513,7 @@ function DesktopApp({ bridge }: AppProps) {
             onChatWindowLines={setChatLines}
             openedThreads={openedThreads}
             chatSession={chatDetail?.session ?? null}
+            chatRefusal={chatDetail?.refusalHeld === true ? null : chatDetail?.refusal ?? null}
             pinned={pinned}
             // The chat rides every navigation (#258) — but arriving at ANOTHER workspace moves it to an agent of that
             // workspace (core/chat-scope.ts), so the composer never quietly keeps a project the person left (beta.26).

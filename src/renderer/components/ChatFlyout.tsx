@@ -34,7 +34,7 @@ import { SendGrace, holdsSend, putBackUndone, unsendOnEscape, type HeldFile, typ
 import { takeBackQueued, type QueuedAction, type QueuedResolve } from '../../core/queued-withdraw.js';
 import { ChatHeldSends } from './ChatHeldSend.js';
 import { draftFileCount, namePastedImages, PASTE_PILL_CHARS, type ComposerMeter } from '../../core/composer.js';
-import { keepChat, type ChatDraft, type ChatDraftFile } from '../../core/chat-drafts.js';
+import { isEmptyDraft, keepChat, type ChatDraft, type ChatDraftFile } from '../../core/chat-drafts.js';
 import type { ChatDraftKeeper } from '../../core/chat-draft-keeper.js';
 import { draftChange, typingTail } from '../../core/typing-mirror.js';
 import { applyChatInsert, type ChatInsert, type DraftHandle } from '../../core/plan-pill.js';
@@ -251,8 +251,10 @@ export function ChatDeliveryRow(_props: { m: ChatThreadMessage; onOpenMail?: ((m
 export interface ChatFlyoutProps {
     /** The chat's agent is mid-turn (Tynn #745): a message typed now waits out the undo window (core/send-grace.ts). */
     busy?: boolean | undefined;
-    /** The chat's agent runs: a send its hold kept back is no longer held (Tynn #1159). */
+    /** The chat's agent runs: a send its hold kept back can go now (Tynn #1159). */
     agentRunning?: boolean | undefined;
+    /** Why the chat's agent was really refused a start (never a hold's words): a send its hold kept back says it. */
+    startRefusal?: string | null | undefined;
     /** Pick the .exe for a provider hidden behind a batch wrapper (Tynn #577). */
     onChooseProviderProgram?: ((provider: string) => Promise<ProviderProgramChosen>) | undefined;
     thread: ChatThread | null;
@@ -408,11 +410,15 @@ function withSendError(errors: Readonly<Record<string, string>>, chat: string, e
  * WHY A SEND WAS NOT SENT, SEEN (react-fancy 5.70.0): the composer kept the draft, and this line under it says why —
  * never a send that silently did nothing. react-fancy's own `role="alert"` is visually hidden and is the one announced,
  * so this line is not a second alert. Gone with the chat's next send. An agent HELD while its CLI is updated is no error
- * (Tynn #1159): the same words as progress, gone once the agent runs; the draft stays in the composer.
+ * (Tynn #1159), but nothing sends the message later either: the line says it was not sent and must be sent again, and once
+ * the agent runs (`started`) that it can go now, until the next send or until the draft is emptied. A hold that ended in a
+ * real refusal (`startRefusal`) is red, with that reason.
  */
-export function ComposerSendError({ chat, error, held = false, agentRunning = false, onChooseProviderProgram }: { chat: string; error: string | null; held?: boolean | undefined; agentRunning?: boolean | undefined; onChooseProviderProgram?: ((provider: string) => Promise<ProviderProgramChosen>) | undefined }) {
-    if (!error) return null;
-    if (held) return agentRunning ? null : <StartHeld words={`Not sent yet: ${error}`} className="px-1 pt-1.5" />;
+export function ComposerSendError({ chat, name = 'The agent', error: sendError, held = false, started = false, startRefusal = null, onChooseProviderProgram }: { chat: string; name?: string | undefined; error: string | null; held?: boolean | undefined; started?: boolean | undefined; startRefusal?: string | null | undefined; onChooseProviderProgram?: ((provider: string) => Promise<ProviderProgramChosen>) | undefined }) {
+    if (!sendError) return null;
+    if (held && started) return <StartHeld words={`${name} has started. Your message was not sent; send it now.`} spin={false} className="px-1 pt-1.5" />;
+    if (held && !startRefusal) return <StartHeld words={`Not sent. ${sendError} Send it again then.`} className="px-1 pt-1.5" />;
+    const error = held && startRefusal ? startRefusal : sendError;
     // A first message starts the agent: its refused start is met here first (Tynn #577).
     const provider = onChooseProviderProgram ? providerOfProgramProblem(error) : null;
     return (
@@ -439,7 +445,7 @@ function restoreHeld(held: Map<string, File>, entry: ChatDraftFile): File | unde
 export const ChatFlyout = stableView(ChatFlyoutBody, 'ChatFlyout');
 
 function ChatFlyoutBody({
-    busy = false, agentRunning = false, onChooseProviderProgram,
+    busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
     thread, onWindowLines, contextUsage = null, approval, approvalInToast = false, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
     onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onAccountRetry, onDesignLogin, onMoveNow, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
 }: ChatFlyoutProps) {
@@ -685,8 +691,17 @@ function ChatFlyoutBody({
     } : undefined;
     // Why each chat's last send was not sent (react-fancy's `onSubmitError`), until its next send.
     const [sendErrors, setSendErrors] = useState<Readonly<Record<string, string>>>({});
-    /** The chats whose last send its agent's hold kept back (the outcome's `held`), beside the words above. */
-    const [heldSends, setHeldSends] = useState<Readonly<Record<string, boolean>>>({});
+    /**
+     * The chats whose last send its agent's hold kept back (the outcome's `held`), beside the words above, until the next
+     * send: `held`, `down` once this window sees its agent is not running (what it shows can lag the host's answer), then
+     * `started` once it runs, and `dropped` when the person emptied the draft, so nothing is said.
+     */
+    const [heldSends, setHeldSends] = useState<Readonly<Record<string, 'held' | 'down' | 'started' | 'dropped'>>>({});
+    const heldSend = activeChat !== null ? heldSends[activeChat] : undefined;
+    useEffect(() => {
+        const next = heldSend === 'held' && !agentRunning ? 'down' : heldSend === 'down' && agentRunning ? 'started' : null;
+        if (activeChat !== null && next !== null) setHeldSends((h) => ({ ...h, [activeChat]: next }));
+    }, [activeChat, heldSend, agentRunning]);
     const applied = useRef<number | null>(null);
     useEffect(() => {
         if (!insert || drafts === 'loading' || applied.current === insert.seq) return;
@@ -1121,6 +1136,11 @@ function ChatFlyoutBody({
                            drafts (a window driving another machine) still reports what is typed. Only the chat on screen is
                            typed in: a hidden composer, holding its kept draft, never reports it as typing. */
                         {...((keeper || onTyping) && chat !== '' ? { onDraftChange: draftChange(keeper, chat, chat === activeChat ? onTyping : undefined) } : {})}
+                        /* Emptied with a held send's words under it (Tynn #1159): there is nothing left to send again. */
+                        {...(chat in heldSends && heldSends[chat] !== 'dropped' ? { onDraftChange: (draft: ChatDraft) => {
+                            draftChange(keeper, chat, chat === activeChat ? onTyping : undefined)(draft);
+                            if (isEmptyDraft(draft)) setHeldSends((h) => ({ ...h, [chat]: 'dropped' }));
+                        } } : {})}
                         /*
                          * THE SEND IS ACKNOWLEDGED (react-fancy 5.70.0, core/chat-send.ts): the send is returned, so the draft
                          * stays until the host has answered — a second send is refused meanwhile, and text typed meanwhile is
@@ -1129,7 +1149,7 @@ function ChatFlyoutBody({
                          */
                         onSubmit={(text, picked) => {
                             setSendErrors((e) => withSendError(e, chat, null));
-                            setHeldSends((h) => (h[chat] === true ? { ...h, [chat]: false } : h));
+                            setHeldSends((h) => { if (!(chat in h)) return h; const next = { ...h }; delete next[chat]; return next; });
                             // To a busy agent: held for the undo window, files and all; the composer empties now (Tynn #745,
                             // #1029). Its draft as sent is what an unsend puts back; its Files wait here for that.
                             if (holdsSend({ busy, files: picked.length }) && (text.trim() !== '' || picked.length > 0)) {
@@ -1144,7 +1164,7 @@ function ChatFlyoutBody({
                                 read: () => readAttachments(namePastedImages(text, picked), keeper ? (ref) => keeper.readRef(ref) : undefined),
                                 send: async (files) => {
                                     const outcome = await onSend(text, files, chat);
-                                    if (outcome?.kind === 'failed' && outcome.held === true) setHeldSends((h) => ({ ...h, [chat]: true }));
+                                    if (outcome?.kind === 'failed' && outcome.held === true) setHeldSends((h) => ({ ...h, [chat]: 'held' }));
                                     return outcome ?? { kind: 'sent' };
                                 },
                                 release: () => keeper?.sent(chat, sentRefs(picked)),
@@ -1157,7 +1177,7 @@ function ChatFlyoutBody({
                 </ChatComposers>
                 </Toast.Provider>
                 ) : null}
-                <ComposerSendError chat={activeChat ?? ''} error={activeChat !== null ? sendErrors[activeChat] ?? null : null} held={activeChat !== null && heldSends[activeChat] === true} agentRunning={agentRunning} onChooseProviderProgram={onChooseProviderProgram} />
+                <ComposerSendError chat={activeChat ?? ''} name={thread?.name} error={activeChat !== null && heldSend !== 'dropped' ? sendErrors[activeChat] ?? null : null} held={heldSend !== undefined} started={heldSend === 'started'} startRefusal={startRefusal} onChooseProviderProgram={onChooseProviderProgram} />
             </div>
         </aside>
     );

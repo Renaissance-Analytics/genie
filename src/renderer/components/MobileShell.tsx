@@ -1,6 +1,6 @@
 import { Button, Icon, Input, Tabs } from '@particle-academy/react-fancy';
 import type { QuestionImageDraft } from '../../core/question-images.js';
-import { useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { composerKey } from '../../core/send-key.js';
 import { sendKeyNow } from '../send-key-store.js';
 
@@ -14,6 +14,7 @@ import { workspaceLabel } from '../../core/workspace-label.js';
 import type { DeckItem } from '../../core/deck.js';
 import { chatAgentsKey, chatFollowKey, chatThreadFrom } from '../../core/chat-view.js';
 import type { ChatRefs } from '../../core/chat-markup.js';
+import type { ChatSendOutcome } from '../../core/chat-send.js';
 import { atThreadEnd } from '../../core/chat-width.js';
 import type { ToolOutputReply } from '../../core/tool-row-bound.js';
 import type { AgentDetail } from '../bridge.js';
@@ -23,7 +24,7 @@ import { timeLeftWords } from '../../core/pair-confirm.js';
 import { useNow } from '../use-now.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { MobileKeep, type MobileKeepProps } from './MobileKeep.js';
-import { ChatMessages } from './ChatFlyout.js';
+import { ChatMessages, ComposerSendError } from './ChatFlyout.js';
 import { ChatProse } from './ChatProse.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { StartHeld } from './StartHeld.js';
@@ -315,8 +316,8 @@ export interface MobileAgentProps {
     detail: AgentDetail | null;
     sending: boolean;
     onBack: () => void;
-    /** The message, and the photos/files attached to it (the chat's own attach path on the host). */
-    onSend: (text: string, files: File[]) => void;
+    /** The message, and the photos/files attached to it (the chat's own attach path on the host). What became of it: one that failed stays in the box; nothing returned = sent. */
+    onSend: (text: string, files: File[]) => void | Promise<ChatSendOutcome>;
     onStart: () => void;
     /** Resume now (Tynn #794): open this agent's provider login at once, while its rate limit holds it. */
     onResumeLimit: () => void;
@@ -402,6 +403,14 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  */
 export function MobileAgent({ detail, sending, onBack, onSend, onStart, onResumeLimit, needs = [], answering = null, onAnswer, onAnswerForm, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
+    // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
+    // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
+    // `started` once it was seen down and then up (what the phone shows can lag the host's answer).
+    const [text, setText] = useState('');
+    const [unsent, setUnsent] = useState(false);
+    const [heldSend, setHeldSend] = useState<{ reason: string; down: boolean; started: boolean } | null>(null);
+    const up = detail !== null && detail.session !== null;
+    useEffect(() => { setHeldSend((h) => (h === null || h.started || h.down !== up ? h : up ? { ...h, started: true } : { ...h, down: true })); }, [up, heldSend]);
     const [panel, setPanel] = useState<MobilePanel>(initialPanel);
     const [selectedRow, setSelectedRow] = useState<string | null>(null);
     const touchFrom = useRef<{ x: number; y: number } | null>(null);
@@ -442,11 +451,19 @@ export function MobileAgent({ detail, sending, onBack, onSend, onStart, onResume
     };
     const submit = (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
-        const text = String(new FormData(e.currentTarget).get('text') ?? '').trim();
-        if (text.length === 0 && pending.length === 0) return;
-        onSend(text, pending);
-        setPending([]);
-        e.currentTarget.reset();
+        const typed = String(new FormData(e.currentTarget).get('text') ?? '');
+        const files = pending;
+        if (sending || (typed.trim().length === 0 && files.length === 0)) return;
+        setHeldSend(null);
+        // Sent: its words and files leave the box, and what was typed or picked meanwhile stays.
+        const went = () => { setUnsent(false); setText((t) => (t.startsWith(typed) ? t.slice(typed.length) : t)); setPending((p) => p.filter((f) => !files.includes(f))); };
+        const answer = onSend(typed.trim(), files);
+        if (!answer) return went();
+        void answer.then((outcome) => {
+            if (outcome.kind !== 'failed') return went();
+            setUnsent(true);
+            if (outcome.held) setHeldSend({ reason: outcome.reason, down: false, started: false });
+        });
     };
     const attach = 'flex size-11 cursor-pointer items-center justify-center rounded-full border border-[var(--border-1)] active:bg-[var(--bg-2)]';
     const messages = thread?.messages ?? [];
@@ -558,11 +575,14 @@ export function MobileAgent({ detail, sending, onBack, onSend, onStart, onResume
             ) : null}
             {panel !== 'agents' ? (
                 <footer className="shrink-0 border-t border-[var(--border-1)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-                    {running ? (
+                    {running || unsent ? (
                         <form data-mobile-composer onSubmit={submit} className="flex flex-col gap-2">
+                            {heldSend ? <ComposerSendError chat={detail.agent.id} name={detail.agent.name} error={heldSend.reason} held started={heldSend.started} startRefusal={detail.refusalHeld === true ? null : detail.refusal} /> : null}
                             {sendRefusal ? <p data-send-refusal className="text-xs text-[var(--danger)]">{sendRefusal}</p> : null}
                             <PendingAttachments files={pending} onRemove={(i) => setPending((p) => p.filter((_, j) => j !== i))} />
                             <textarea name="text" rows={2} aria-label={`Message ${detail.agent.name}`} placeholder={`Tell ${detail.agent.name} what to do next`} className="rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2 text-[16px]"
+                                value={text}
+                                onChange={(e) => { setText(e.target.value); if (e.target.value.trim() === '' && pending.length === 0) setHeldSend(null); }}
                                 onKeyDown={(e) => {
                                     // A hardware keyboard only (Tynn issue #697): on a touch keyboard Enter stays a new line, and Send is the button.
                                     if (!hasHardwareKeyboard()) return;
@@ -587,9 +607,8 @@ export function MobileAgent({ detail, sending, onBack, onSend, onStart, onResume
                                 <Button size="xs" type="submit" data-action="send-prompt" disabled={sending} className={`${PRIMARY} min-h-11`}>{sending ? 'Sending…' : 'Send'}</Button>
                             </div>
                         </form>
-                    ) : (
-                        <Button size="xs" type="button" data-action="start-agent" onClick={onStart} className={`w-full min-h-11 ${PRIMARY}`}>Start {detail.agent.name}</Button>
-                    )}
+                    ) : null}
+                    {running ? null : <Button size="xs" type="button" data-action="start-agent" onClick={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</Button>}
                 </footer>
             ) : null}
         </div>

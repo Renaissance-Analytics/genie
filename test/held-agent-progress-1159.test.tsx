@@ -247,13 +247,12 @@ describe('a message sent to a held agent', () => {
         expect(await send({ ok: false, reason: HELD })).toEqual({ kind: 'failed', reason: HELD });
     });
 
-    it('says not sent yet, and why, as progress; gone once the agent runs; any other reason is red as before', () => {
-        const line = (props: { held?: boolean; agentRunning?: boolean }) => renderToStaticMarkup(<ComposerSendError chat="agent_a" error={HELD} {...props} />);
-        expect(line({ held: true })).toContain(`Not sent yet: ${HELD}`);
+    it('says it was not sent, and why, as progress (its life: held-send-1159.test.tsx); any other reason is red as before', () => {
+        const line = (props: { held?: boolean }) => renderToStaticMarkup(<ComposerSendError chat="agent_a" name="atlas" error={HELD} {...props} />);
+        expect(line({ held: true })).toContain(`Not sent. ${HELD} Send it again then.`);
         expect(line({ held: true })).toContain('animate-spin');
         expect(line({ held: true })).not.toMatch(ERROR);
-        expect(line({ held: true, agentRunning: true })).toBe('');
         expect(line({})).toContain('--danger');
-        expect(line({ agentRunning: true })).toContain(`Not sent: ${HELD}`);
+        expect(line({})).toContain(`Not sent: ${HELD}`);
     });
 });
