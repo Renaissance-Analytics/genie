@@ -13,7 +13,7 @@ import { applyClaudeFollow, findClaudeSettings } from './claude-settings-follow.
  * added here and in core/account-settings-follow.ts, and nothing else changes.
  */
 export interface SettingsFollower {
-    readonly apply: (input: { readonly main: string; readonly dir: string; readonly parts: readonly FollowPartId[] }) => { env: Record<string, string>; problems: string[] };
+    readonly apply: (input: { readonly main: string; readonly dir: string; readonly parts: readonly FollowPartId[] }) => { problems: string[] };
     readonly find: (main: string) => FollowFound;
 }
 export const SETTINGS_FOLLOWERS: Readonly<Record<string, SettingsFollower>> = { claude: { apply: applyClaudeFollow, find: findClaudeSettings } };
@@ -46,19 +46,17 @@ export class SettingsFollow {
         return follower && main !== null ? { follower, main } : null;
     }
 
-    /** The account's folder made to match the choice; the variables a launch in it needs. The main folder is never touched. */
-    prepare(account: AccountRecord): Record<string, string> {
+    /** The account's folder made to match the choice. Never throws. The main folder is never touched. */
+    prepare(account: AccountRecord): void {
         const it = account.configDir !== undefined ? this.#of(account.provider) : null;
-        if (it === null) return {};
+        if (it === null) return;
         try {
-            const { env, problems } = it.follower.apply({ main: it.main, dir: account.configDir!, parts: followChoiceOf(this.#p.setting(ACCOUNT_SETTINGS_FOLLOW_SETTING), account.provider).parts });
+            const { problems } = it.follower.apply({ main: it.main, dir: account.configDir!, parts: followChoiceOf(this.#p.setting(ACCOUNT_SETTINGS_FOLLOW_SETTING), account.provider).parts });
             // Said once for each account until it changes: a launch asks every time.
             const words = problems.join('; ');
             if (words !== (this.#said.get(account.id) ?? '')) { this.#said.set(account.id, words); if (words) this.#p.log(`[accounts] settings that follow ${account.id}: ${words}`); }
-            return env;
         } catch (error) {
             this.#p.log(`[accounts] settings that follow ${account.id}: ${error instanceof Error ? error.message : String(error)}`);
-            return {};
         }
     }
 

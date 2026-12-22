@@ -465,6 +465,13 @@ try {
         put('skills/fixture/SKILL.md', '---\nname: fixture\ndescription: A fixture.\n---\n');
         put('settings.json', JSON.stringify({ language: 'French', enabledPlugins: { 'one@fixture': true, 'two@fixture': true }, env: { FIXTURE_TOKEN: PLANTED }, apiKeyHelper: `echo ${PLANTED}`,
             permissions: { allow: ['Bash(npm test:*)', 'Bash(git status)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done' }] }] }, statusLine: { type: 'command', command: 'echo line' } }));
+        // A plugin installed in the main account, from a marketplace with a sign-in in its address.
+        const pluginAt = join(mainDir, 'plugins', 'cache', 'fixture', 'one', '1.0.0'), marketAt = join(mainDir, 'plugins', 'marketplaces', 'fixture');
+        put('plugins/cache/fixture/one/1.0.0/.claude-plugin/plugin.json', JSON.stringify({ name: 'one', version: '1.0.0' }));
+        put('plugins/marketplaces/fixture/.claude-plugin/marketplace.json', JSON.stringify({ name: 'fixture', owner: { name: 'fixture' }, plugins: [] }));
+        put('plugins/installed_plugins.json', JSON.stringify({ version: 2, plugins: { 'one@fixture': [{ scope: 'user', installPath: pluginAt, version: '1.0.0' }] } }));
+        put('plugins/known_marketplaces.json', JSON.stringify({ fixture: { source: { source: 'git', url: `https://u:${PLANTED}@example.invalid/m.git` }, installLocation: marketAt } }));
+        const installs = (id) => { try { return JSON.parse(readFileSync(join(dirOf(id), 'plugins', 'installed_plugins.json'), 'utf8')).plugins; } catch { return {}; } };
         const own = (id) => { try { return JSON.parse(readFileSync(join(dirOf(id), 'settings.json'), 'utf8')); } catch { return {}; } };
         const until = async (ok, ms = 20_000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) if (ok()) return true; return ok(); };
         const FOLLOW = '[data-account-settings-follow="claude"]';
@@ -483,10 +490,11 @@ try {
         await cdp.shot('claude-accounts-1182-choose.png');
         check(await until(() => own(LAB).language === 'French' && own(TEAM).language === 'French'), '43. every account\'s own folder has the settings that follow', JSON.stringify(own(LAB)));
         check(JSON.stringify(Object.keys(own(LAB)).sort()) === JSON.stringify(['cleanupPeriodDays', 'enabledPlugins', 'language', 'permissions']) && !lstatSync(join(dirOf(LAB), 'settings.json')).isSymbolicLink(), '44. and nothing else but the days Genie keeps history for (Tynn #1011): no hook, variable or key command', JSON.stringify(own(LAB)));
-        check(readFileSync(join(mainDir, 'settings.json'), 'utf8').includes(PLANTED) && ['settings.json', '.genie-follow.json', 'CLAUDE.md'].every((f) => !readFileSync(join(dirOf(LAB), f), 'utf8').includes(PLANTED)), '45. the key planted in the main settings is in none of its files');
+        check(readFileSync(join(mainDir, 'settings.json'), 'utf8').includes(PLANTED) && ['settings.json', '.genie-follow.json', 'CLAUDE.md', 'plugins/known_marketplaces.json', 'plugins/installed_plugins.json'].every((f) => !readFileSync(join(dirOf(LAB), f), 'utf8').includes(PLANTED)), '45. the key planted in the main settings is in none of its files');
         check(lstatSync(join(dirOf(LAB), 'skills')).isSymbolicLink() && existsSync(join(dirOf(LAB), 'skills', 'fixture', 'SKILL.md')), '46. the skills are there, through a link');
+        check(installs(LAB)['one@fixture']?.[0]?.installPath === pluginAt && !existsSync(join(dirOf(LAB), 'plugins', 'data')), '46b. the plugin is there: the account\'s own record of it, naming the main account\'s files', JSON.stringify(installs(LAB)));
         await press(cdp, `${FOLLOW} [data-follow-part="plugins"] input, ${FOLLOW} [data-follow-part="plugins"] [role="checkbox"]`);
-        check(await until(() => own(LAB).enabledPlugins === undefined) && own(LAB).language === 'French', '47. Plugins unticked: they go from the account, the rest stays', JSON.stringify(own(LAB)));
+        check(await until(() => own(LAB).enabledPlugins === undefined && installs(LAB)['one@fixture'] === undefined) && own(LAB).language === 'French', '47. Plugins unticked: they go from the account, the rest stays', JSON.stringify(own(LAB)));
         check(await pick('Separate') && await modeIs('separate') && await until(() => JSON.stringify(own(LAB)) === JSON.stringify({ cleanupPeriodDays: 30 }) && !existsSync(join(dirOf(LAB), 'skills'))), '48. Separate takes away what followed, and only that', JSON.stringify(own(LAB)));
         check(existsSync(join(mainDir, 'skills', 'fixture', 'SKILL.md')) && JSON.parse(readFileSync(join(mainDir, 'settings.json'), 'utf8')).enabledPlugins['one@fixture'] === true, '49. the main folder still has everything');
         await show();

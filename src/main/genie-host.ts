@@ -871,7 +871,7 @@ async function main(): Promise<void> {
     // TAKE OVER'S ONE OWNER (Tynn #553, P5d.5c): who has a TUI open. This host opens no window; whoever clicked opens its own.
     const takeOverHost = new TakeOverHost({
         accountFor: record => accounts.activeFor(record.provider),
-        accountEnvFor: (record) => settingsFollow.prepare(accounts.activeFor(record.provider)),
+        prepareAccount: (record) => { settingsFollow.prepare(accounts.activeFor(record.provider)); },
         terminals: terminalHost,
         openWindow: () => {},
         mcp: () => { const e = mcp?.endpoint() ?? null; return e ? { mcpUrl: e.url, token: e.token } : null; },
@@ -2144,7 +2144,7 @@ async function main(): Promise<void> {
         launchBlocked: (account) => (account.configDir !== undefined && claudeSignIns.busy(account.configDir) ? 'That account is signing in; it starts once the sign-in is over.' : null),
         // Nor on a CLI this start may be replacing (Tynn #1153): held, and shown as progress (Tynn #1159).
         launchHeld: (provider) => providerHold.words(provider),
-        accountEnvFor: (account) => settingsFollow.prepare(account),
+        prepareAccount: (account) => { settingsFollow.prepare(account); },
         // An account's first use (Tynn #1084): its usage is read when it has none of its own, and the panel's "still on" count moves.
         onAccountUsed: (account) => { void usageProbes.request(account); accountsChangedNow?.(); },
         // An agent turned out to stay on its account (or stopped): the Accounts panel's count changes (Tynn #1084).

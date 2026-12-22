@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { mayHoldKey, type FollowFound, type FollowPartId } from '../core/account-settings-follow.js';
 
@@ -11,10 +11,12 @@ import { mayHoldKey, type FollowFound, type FollowPartId } from '../core/account
  *
  * - instructions: `CLAUDE.md` as ONE line that imports the main one (so what it imports is found from there); `rules/` linked;
  * - skills: `skills/`, `commands/`, `agents/`, `output-styles/`, `workflows/` linked as folders;
- * - plugins: the main plugin folder NAMED to Claude Code at launch as a SEED (CLAUDE_CODE_PLUGIN_SEED_DIR: loaded in place, never
- *   written to), so an account cannot change it and what a plugin keeps for itself (`plugins/data`, where a key can be) is each
- *   account's own. Never linked (an update from the account made the main records point into its folder) and not the shared root
- *   CLAUDE_CODE_PLUGIN_CACHE_DIR (that shares `data`). Which are on is `enabledPlugins`, in the account's own settings;
+ * - plugins: records of the account's OWN (`plugins/installed_plugins.json`, `known_marketplaces.json`) that point at the main one's
+ *   installed files. Measured (Claude Code 2.1.356, Linux, plugin-ways-probe): they load at the first start, a plugin gets the
+ *   account's own `plugins/data` (where it may keep a key), and an update, disable or uninstall there changes nothing in the main
+ *   folder. Not the seed folder (CLAUDE_CODE_PLUGIN_SEED_DIR: nothing at the first start, and never a plugin from a marketplace
+ *   that is a local folder), not CLAUDE_CODE_PLUGIN_CACHE_DIR (shares `data`), and never linked (an update from the account made
+ *   the main records point into its folder). Which are on is `enabledPlugins`, in the account's own settings;
  * - permission rules, model and look, hooks and status line: those keys, checked one by one, in the account's own settings.
  *
  * A PLUGIN'S OWN HOOKS COME WITH IT. `disableAllHooks` is the only switch for them, and in an account's settings it also turns off the
@@ -32,13 +34,12 @@ const LOOK_KEYS = ['model', 'effortLevel', 'alwaysThinkingEnabled', 'outputStyle
 const RULE_LISTS = ['allow', 'deny', 'ask', 'additionalDirectories'] as const;
 const MODES: readonly unknown[] = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions'];
 const PLUGIN_ID = /^[\w.-]{1,100}@[\w.-]{1,100}$/;
-export const PLUGIN_DIR_VARIABLE = 'CLAUDE_CODE_PLUGIN_SEED_DIR';
 const NOTE = '.genie-follow.json';
 
 type Json = Record<string, unknown>;
 /** One value by the path of its key, and one list by its key: what an account's settings hold of the allow-list. */
 interface Units { readonly values: Map<string, unknown>; readonly lists: Map<string, readonly string[]> }
-interface Note { readonly values: Json; readonly lists: Record<string, readonly string[]>; readonly files: Record<string, string> }
+interface Note { readonly values: Json; readonly lists: Record<string, readonly string[]>; readonly files: Record<string, string>; readonly plugins: Record<string, string>; readonly markets: Record<string, string> }
 
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x !== '' && x.length <= 4_000) : []);
@@ -186,23 +187,120 @@ function followFile(file: string, text: string | null, noted: string | undefined
     return sha(text);
 }
 
+/** One of Claude Code's plugin records, and where it says the thing is: that is how Genie knows its own again. */
+interface PluginRecord { readonly value: Json; readonly at: string }
+const MARKET = /^[A-Za-z0-9][\w.-]{0,99}$/;
+const pathOf = (v: unknown): string | null => (typeof v === 'string' && isAbsolute(v) && existsSync(v) ? v : null);
+
+/** A plugin installed for the person (not for one project), as an allow-list of its record. */
+function installedOf(plugins: Json): Map<string, PluginRecord> {
+    const out = new Map<string, PluginRecord>();
+    for (const [id, list] of Object.entries(plugins)) {
+        const it = PLUGIN_ID.test(id) && Array.isArray(list) ? list.find((x): x is Json => isObject(x) && x['scope'] === 'user') : undefined;
+        const at = pathOf(it?.['installPath']);
+        if (it === undefined || at === null) continue;
+        const value: Json = { scope: 'user', installPath: at };
+        for (const [key, form] of [['version', /^[\w.+-]{1,100}$/], ['installedAt', /^[\dTZ:.+-]{1,40}$/], ['lastUpdated', /^[\dTZ:.+-]{1,40}$/], ['gitCommitSha', /^[0-9a-f]{7,64}$/]] as const) {
+            const v = it[key];
+            if (typeof v === 'string' && form.test(v)) value[key] = v;
+        }
+        // Yes and no only: the plugin's own declarations can be here too, with whatever they hold.
+        if (isObject(it['entryDeclarations'])) value['entryDeclarations'] = Object.fromEntries(Object.entries(it['entryDeclarations']).filter(([, v]) => typeof v === 'boolean'));
+        out.set(id, { value, at });
+    }
+    return out;
+}
+
+/** An address with no sign-in in it, or `null`. `git@host:owner/repo` is no URL and holds none. */
+function addressOf(text: string): string | null {
+    if (!/^[a-z][a-z\d+.-]*:\/\//i.test(text)) return text;
+    try { const url = new URL(text); if (/^https?:$/.test(url.protocol)) url.username = ''; url.password = ''; url.search = ''; url.hash = ''; return url.href; } catch { return null; }
+}
+
+/**
+ * A marketplace, as an allow-list of its record. Claude Code loads no plugin of one it does not know, so none is left out: one whose
+ * source has a form Genie does not know, or may hold a key even so, is named as the folder the main account has it in.
+ * Never updated from the account: Claude Code refuses to refresh one outside the account's own folder.
+ */
+function marketsOf(markets: Json): Map<string, PluginRecord> {
+    const out = new Map<string, PluginRecord>();
+    for (const [name, it] of Object.entries(markets)) {
+        const at = isObject(it) && typeof it['installLocation'] === 'string' && isAbsolute(it['installLocation']) ? it['installLocation'] : null;
+        if (!MARKET.test(name) || !isObject(it) || at === null) continue;
+        const from = isObject(it['source']) ? it['source'] : {};
+        const source: Json = {};
+        for (const key of ['source', 'repo', 'url', 'ref', 'path', 'package']) {
+            const v = from[key], text = typeof v === 'string' && v.length <= 1_000 ? key === 'url' ? addressOf(v) : v : null;
+            if (text !== null) source[key] = text;
+        }
+        const known = ['github', 'git', 'url', 'npm', 'file', 'directory'].includes(String(source['source'])) && ['repo', 'url', 'path', 'package'].some((k) => k in source);
+        const clean = Object.entries(source).every(([key, v]) => key === 'path' || !mayHoldKey(v as string));
+        const updated = it['lastUpdated'];
+        out.set(name, { at, value: { source: known && clean ? source : { source: 'directory', path: at }, installLocation: at,
+            ...(typeof updated === 'string' && /^[\dTZ:.+-]{1,40}$/.test(updated) ? { lastUpdated: updated } : {}), autoUpdate: false } });
+    }
+    return out;
+}
+
+/**
+ * THE ACCOUNT'S RECORDS WITH THE ONES THAT FOLLOW IN THEM. A record is Genie's while it points where Genie pointed it; one the
+ * account updated, installed or removed itself is the account's. `''` in the note: the account's own, never written by Genie.
+ */
+function mergeRecords(own: Json, now: ReadonlyMap<string, PluginRecord>, last: Readonly<Record<string, string>>, at: (entry: unknown) => string | undefined, put: (entry: unknown, value: Json | undefined) => unknown): { own: Json; noted: Record<string, string> } {
+    const out: Json = { ...own }, noted: Record<string, string> = {};
+    for (const id of new Set([...Object.keys(last), ...now.keys()])) {
+        const had = Object.hasOwn(last, id) ? last[id] : undefined, next = now.get(id), entry = Object.hasOwn(out, id) ? out[id] : undefined;
+        const mine = at(entry) === had || (next !== undefined && at(entry) === next.at);
+        if (mine) { const v = put(entry, next?.value); if (v === undefined) delete out[id]; else out[id] = v; }
+        if (next) noted[id] = mine ? next.at : had ?? '';
+    }
+    return { own: out, noted };
+}
+
+/** The account's plugin records made to match, or what Genie wrote taken out of them. The main folder is only read. */
+function followPlugins(main: string, dir: string, wanted: boolean, last: Pick<Note, 'plugins' | 'markets'>, problems: string[]): Pick<Note, 'plugins' | 'markets'> {
+    const folder = join(dir, 'plugins');
+    // Linked by the person: what is written there is written somewhere else.
+    if (linkOf(folder) !== null || (!wanted && Object.keys(last.plugins).length + Object.keys(last.markets).length === 0)) return last;
+    const one = (name: string, had: Readonly<Record<string, string>>, open: (file: Json) => Json | null, close: (records: Json) => Json, now: (records: Json) => Map<string, PluginRecord>, at: (entry: unknown) => string | undefined, put: (entry: unknown, value: Json | undefined) => unknown): Record<string, string> => {
+        const file = join(folder, name), read = (path: string) => { const v = readObject(path); return v === null ? null : Object.keys(v).length === 0 ? {} : open(v); };
+        const from = wanted ? read(join(main, 'plugins', name)) : {}, own = read(file);
+        if (from === null || own === null) { problems.push(`${name}: ${from === null ? 'the main one' : 'the account\'s'} is not in a form Genie knows`); return { ...had }; }
+        const merged = mergeRecords(own, now(from), had, at, put);
+        if (!isDeepStrictEqual(merged.own, own)) {
+            if (Object.keys(merged.own).length === 0) unlinkSync(file);
+            else { mkdirSync(folder, { recursive: true }); writeWhole(file, `${JSON.stringify(close(merged.own), null, 2)}\n`); }
+        }
+        return merged.noted;
+    };
+    // An install is one entry per scope: only the person's own is Genie's to write.
+    const users = (entry: unknown): Json | undefined => (Array.isArray(entry) ? entry.find((x): x is Json => isObject(x) && x['scope'] === 'user') : undefined);
+    const where = (v: unknown): string | undefined => (v === undefined ? undefined : typeof v === 'string' ? v : '?');
+    // The marketplaces first: a plugin recorded without its own is one Claude Code calls missing.
+    const markets = one('known_marketplaces.json', last.markets, (f) => f, (r) => r, marketsOf, (e) => (e === undefined ? undefined : where(isObject(e) ? e['installLocation'] ?? '?' : '?')), (_, value) => value);
+    const plugins = one('installed_plugins.json', last.plugins, (f) => (f['version'] === 2 && isObject(f['plugins']) ? f['plugins'] : null), (r) => ({ version: 2, plugins: r }), installedOf,
+        (e) => { const it = users(e); return it === undefined ? undefined : where(it['installPath'] ?? '?'); },
+        (e, value) => { const others = Array.isArray(e) ? e.filter((x) => x !== users(e)) : []; return value === undefined && others.length === 0 ? undefined : value === undefined ? others : [value, ...others]; });
+    return { plugins, markets };
+}
+
 /** The line that imports the main CLAUDE.md: forward slashes and escaped spaces, as Claude Code reads an import. */
 export const importLine = (file: string): string => `@${file.replaceAll('\\', '/').replaceAll(' ', '\\ ')}\n`;
 
 function noteOf(dir: string): Note {
     const n = readObject(join(dir, NOTE)) ?? {};
-    const files = isObject(n['files']) ? Object.fromEntries(Object.entries(n['files']).filter((e): e is [string, string] => typeof e[1] === 'string')) : {};
-    return { values: isObject(n['values']) ? n['values'] : {}, lists: isObject(n['lists']) ? Object.fromEntries(Object.entries(n['lists']).map(([k, v]) => [k, strings(v)])) : {}, files };
+    const texts = (v: unknown): Record<string, string> => (isObject(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string')) : {});
+    return { values: isObject(n['values']) ? n['values'] : {}, lists: isObject(n['lists']) ? Object.fromEntries(Object.entries(n['lists']).map(([k, v]) => [k, strings(v)])) : {}, files: texts(n['files']), plugins: texts(n['plugins']), markets: texts(n['markets']) };
 }
 
 /**
- * PASS ON TO `dir` WHAT THE PARTS SAY, from `main`. Answers the variables a launch in `dir` needs, and what could not be done (each
- * step on its own: one that fails leaves the others). Never throws; no value of anybody's settings is in what it says.
+ * PASS ON TO `dir` WHAT THE PARTS SAY, from `main`. Answers what could not be done (each step on its own: one that fails leaves the
+ * others). Never throws; no value of anybody's settings is in what it says.
  */
-export function applyClaudeFollow(input: { readonly main: string; readonly dir: string; readonly parts: readonly FollowPartId[] }): { env: Record<string, string>; problems: string[] } {
+export function applyClaudeFollow(input: { readonly main: string; readonly dir: string; readonly parts: readonly FollowPartId[] }): { problems: string[] } {
     const { main, dir, parts } = input;
     const problems: string[] = [];
-    if (samePath(resolve(main), resolve(dir)) || !isFolder(dir)) return { env: {}, problems };
+    if (samePath(resolve(main), resolve(dir)) || !isFolder(dir)) return { problems };
     const step = <T>(what: string, fallback: T, run: () => T): T => { try { return run(); } catch (error) { problems.push(`${what}: ${(error as NodeJS.ErrnoException).code ?? 'failed'}`); return fallback; } };
     const last = noteOf(dir);
     for (const [part, names] of Object.entries(FOLDERS) as Array<[FollowPartId, readonly string[]]>) for (const name of names) {
@@ -228,10 +326,10 @@ export function applyClaudeFollow(input: { readonly main: string; readonly dir: 
         if (!isDeepStrictEqual(merged.settings, own)) writeWhole(join(dir, 'settings.json'), `${JSON.stringify(merged.settings, null, 2)}\n`);
         return { values: merged.values, lists: merged.lists };
     });
-    const note: Note = { values: settled.values, lists: settled.lists, files };
+    const records = step('plugins', { plugins: last.plugins, markets: last.markets }, () => followPlugins(resolve(main), dir, parts.includes('plugins'), last, problems));
+    const note: Note = { values: settled.values, lists: settled.lists, files, plugins: records.plugins, markets: records.markets };
     step(NOTE, null, () => { if (!isDeepStrictEqual(note, last)) writeWhole(join(dir, NOTE), `${JSON.stringify(note, null, 2)}\n`); return null; });
-    const plugins = join(resolve(main), 'plugins');
-    return { env: parts.includes('plugins') && isFolder(plugins) ? { [PLUGIN_DIR_VARIABLE]: plugins } : {}, problems };
+    return { problems };
 }
 
 /** What the main folder holds of each part: counts, never what is in it. */

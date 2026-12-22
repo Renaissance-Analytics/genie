@@ -112,7 +112,9 @@ main folder. `src/main/claude-settings-follow.ts` passes on an allow-list, befor
 
 - `CLAUDE.md` as one line that imports the main file; `rules/`, `skills/`, `commands/`, `agents/`, `output-styles/` and `workflows/`
   as links to the main folders;
-- the main plugin folder as a read-only seed (`CLAUDE_CODE_PLUGIN_SEED_DIR`), and `enabledPlugins` in the account's own settings;
+- plugins as records of the account's own (`plugins/installed_plugins.json` and `known_marketplaces.json`) that point at the files
+  installed in the main folder, and `enabledPlugins` in the account's own settings. A marketplace's address is passed on without a
+  sign-in in it. An update made in the main account is in use at the next start; one made in the account stays the account's;
 - permission rules, model and look (and, only when chosen, hooks and the status line) as keys in the account's own `settings.json`.
 
 `settings.json` is never linked or copied. `env`, `apiKeyHelper` and the other key commands, MCP servers, sign-ins and any key not
@@ -122,4 +124,5 @@ provider without a follower has none.
 
 A plugin or a skill that follows brings its own hooks and MCP servers, whatever is chosen for hooks. Claude Code's only switch for
 them, `disableAllHooks`, would also turn off the project's hooks, Genie's Stop hook among them, so it is not used and Settings says
-so. What a plugin keeps for itself, and its MCP sign-ins, stay per account. The text of `CLAUDE.md` and skills is not scanned.
+so. What a plugin keeps for itself (`plugins/data`), the options set for it and its
+MCP sign-ins stay per account, so a plugin that needs them asks again. A plugin installed for one project only does not follow. The text of `CLAUDE.md` and skills is not scanned.
