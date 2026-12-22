@@ -1,4 +1,4 @@
-import { type ProviderAccountHome } from '../core/accounts.js';
+import type { AccountRecord, ProviderAccountHome } from '../core/accounts.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { type Burst, type TakeOverProbe } from '../core/observed.js';
 import { randomUUID } from 'node:crypto';
@@ -33,7 +33,7 @@ import type { TerminalsApi } from './terminals-host.js';
  */
 
 export interface TakeOverOptions {
-    /** The account already bound to this agent, resolved by the host's book. */
+    /** The provider's active account, asked at each click: the TUI runs in its own folder (Tynn #1183), as its agents do. */
     accountFor?: (record: AgentRecord) => ProviderAccountHome | null;
     terminals: Pick<TerminalsApi, 'open' | 'close' | 'onData' | 'onExit'>;
     /** Open (or re-open — the opener decides whether that means focus) a window on a route. */
@@ -47,8 +47,15 @@ export interface TakeOverOptions {
     mcp?: (() => { mcpUrl: string; token: string } | null) | undefined;
 }
 
+/** Why a Take Over waits: nothing else runs in an account's folder while it is being signed in (Tynn #1183). */
+export function takeOverSignInWords(account: Pick<AccountRecord, 'label' | 'configDir'>, busy: (configDir: string) => boolean): string | null {
+    return account.configDir !== undefined && busy(account.configDir) ? `${account.label} is being signed in right now. Finish or cancel that first, then Take Over.` : null;
+}
+
 interface Live {
     terminalId: string;
+    /** The account's own folder it runs in; absent for the CLI's default one. */
+    configDir?: string;
     startedAt: number;
     lastOutputAt: number | null;
     bursts: Burst[];
@@ -120,16 +127,21 @@ export class TakeOverHost {
         // different key and stays the terminal host's. This host is the one place that maps the two.
         const mcp = this.#mcp();
         const callerId = `takeover_${randomUUID()}`;
-        // The provider's normal home, whichever account is signed in to it: no home variable is set here (Tynn #753).
-        const env = mcp === null ? undefined : takeOverEnv({ mcpUrl: mcp.mcpUrl, token: mcp.token, terminalId: callerId });
+        let configDir: string | undefined;
         if (this.#accountFor) {
             const account = this.#accountFor(record);
             if (!account || account.provider !== record.provider) return { ok: false, reason: 'The agent’s provider account is unavailable; repair its account before Take Over.' };
+            // A Claude account Genie added has a folder of its own (Tynn #1011); the default account and Codex name none (Tynn #753).
+            if (account.provider === 'claude') configDir = account.configDir;
         }
+        const env = mcp === null && configDir === undefined ? undefined : {
+            ...(mcp === null ? {} : takeOverEnv({ mcpUrl: mcp.mcpUrl, token: mcp.token, terminalId: callerId })),
+            ...(configDir === undefined ? {} : { CLAUDE_CONFIG_DIR: configDir }),
+        };
         // A WORKSPACE terminal. There is no agent parameter to pass, which is the point.
         const opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }) });
         if (mcp !== null) this.#callers.set(callerId, { agentId: record.id, agentName: record.name, workspaceId: record.workspaceId, workspacePath: cwd });
-        this.#live.set(record.id, { terminalId: opened.id, startedAt: this.#clock(), lastOutputAt: null, bursts: [] });
+        this.#live.set(record.id, { terminalId: opened.id, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [] });
         this.#changed();
         if (!window) return { ok: true, terminalId: opened.id, started: true };
         this.#openWindow(`genie://takeover/${opened.id}`);
@@ -161,6 +173,11 @@ export class TakeOverHost {
             this.#terminals.close(terminalId);
             this.#changed();
         }
+    }
+
+    /** How many TUIs run in this account's folder (Tynn #1183): the folder stays while there is one. */
+    openIn(configDir: string): number {
+        return [...this.#live.values()].filter((entry) => entry.configDir === configDir).length;
     }
 
     /** Every open TUI, as {@link probe} reads each. */
