@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Renaissance-Analytics/genie/src/core/council/schemas/ruling.v1.schema.json",
   "title": "council/ruling.v1",
-  "description": "A signed decision: counts, references and signatures, never free text from a ballot. The tally only ever approves; approving after an escalation, rejecting and revoking are an owner's acts. A field a reader does not know is ignored but is still signed, unless must_understand names it, which refuses the ruling. Also checked by a reader: decided_at is a real time; override.by is decided_by and override.decision matches the state.",
+  "description": "A signed decision: counts, references and signatures, never free text from a ballot. The tally only ever approves; approving after an escalation, rejecting and revoking are an owner's acts. A field a reader does not know is ignored but is still signed, unless must_understand names it, which refuses the ruling. Also checked by a reader: decided_at is a real time; override.by is decided_by and override.decision matches the state; an owner's approval or rejection of a proposal that had a round has its override; and one that approves over blocking objections (the last round's blocking_weight reached its threshold, or is above 0 where there is none) acknowledges at least one.",
   "type": "object",
   "required": ["schema", "council", "project", "workflow", "proposal", "state", "flags", "decided_by", "decided_at", "rounds", "voters", "override", "kind_data", "ledger_head", "key_id", "signature"],
   "properties": {

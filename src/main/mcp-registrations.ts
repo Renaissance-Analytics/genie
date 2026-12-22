@@ -6,6 +6,7 @@ import { agentTools, type AgentToolsDeps } from './mcp-tools-agents.js';
 import { pluginTools, type PluginToolsDeps } from './mcp-tools-plugins.js';
 import { processTools, type ProcessToolsDeps } from './mcp-tools-processes.js';
 import { flowTools, type FlowToolsDeps } from './mcp-tools-flows.js';
+import { councilTools, type CouncilToolDeps } from './mcp-tools-council.js';
 import { mailTools, type MailToolsDeps } from './mcp-tools-mail.js';
 import { workspaceTabsTools, type WorkspaceTabsToolDeps } from './mcp-tools-workspace-tabs.js';
 import { pagesTools, type PagesToolDeps } from './mcp-tools-pages.js';
@@ -40,6 +41,8 @@ export interface AllToolsDeps {
     readonly pages?: PagesToolDeps;
     /** `playwright` (Tynn #846): what Genie has, and asking it for a version. Absent = not registered (no installer here: the window, doctor mode). */
     readonly playwright?: PlaywrightToolDeps;
+    /** `council` (Tynn #865): this host's councils. Absent = not registered (the window, doctor mode). */
+    readonly council?: CouncilToolDeps;
 }
 
 export function allGenieTools(deps: AllToolsDeps, catalog: Catalog = genieCatalog()): Registration[] {
@@ -69,6 +72,7 @@ export function allGenieTools(deps: AllToolsDeps, catalog: Catalog = genieCatalo
     if (deps.workspaceTabs) bind(workspaceTabsTools(deps.workspaceTabs));
     if (deps.pages) bind(pagesTools(deps.pages));
     if (deps.playwright) bind(playwrightTools(deps.playwright));
+    if (deps.council) bind(councilTools(deps.council));
     bind(pluginTools({ ...deps.plugins, plugins: { ...deps.plugins.plugins, tools: () => refs.filter((ref) => admitted.has(ref.pluginId)) } }));
     return catalog.list('tool').flatMap((d) => {
         const r = handlers.get(String(d.payload.handler));
