@@ -182,7 +182,8 @@ function write(settings: Json, path: string, value: unknown): void {
 
 /**
  * THE ACCOUNT'S SETTINGS WITH WHAT FOLLOWS IN THEM. A value is written while the account holds what Genie last wrote (or, the first
- * time, nothing); one the account changed or took away stays as it is. A list is the account's own entries and the ones that follow.
+ * time, nothing); one the account changed or took away stays as it is. A list is the account's own entries, then the ones that follow in
+ * the main one's order: a rule that comes back later is where it is in the main one, not at the end.
  */
 export function mergeUnits(settings: Json, now: Units, last: Pick<Note, 'values' | 'lists'>): { settings: Json; values: Json; lists: Record<string, readonly string[]> } {
     const out: Json = { ...settings }, values: Json = {}, lists: Record<string, readonly string[]> = {};
@@ -198,7 +199,7 @@ export function mergeUnits(settings: Json, now: Units, last: Pick<Note, 'values'
         const had = last.lists[path] ?? [], next = now.lists.get(path) ?? [];
         const current = strings(read(out, path));
         const gone = had.filter((r) => !current.includes(r));
-        const list = [...new Set([...current.filter((r) => !had.includes(r) || next.includes(r)), ...next.filter((r) => !gone.includes(r))])];
+        const list = [...new Set([...current.filter((r) => !had.includes(r) && !next.includes(r)), ...next.filter((r) => !gone.includes(r))])];
         if (list.length > 0 || current.length > 0) write(out, path, list.length > 0 ? list : undefined);
         if (next.length > 0) lists[path] = next;
     }

@@ -122,6 +122,13 @@ describe('a deny rule that stays behind', () => {
         setMain({ permissions: { ...permissions, deny: ['Read(./.env)'] } }); apply();
         expect(mine().permissions).toEqual({ ...permissions, deny: ['Read(./.env)'] });
     });
+    it('rules held back and let go again are in main\'s order, after the account\'s own; none is lost or doubled', () => {
+        const allow = ['Bash(curl *)', 'Bash(git status)', 'Bash(npm test)'];
+        setMain({ permissions: { allow, deny: [DENY] } }); apply();
+        writeFileSync(join(dir, 'settings.json'), JSON.stringify({ permissions: { allow: ['Bash(git status)', 'Bash(own)', 'Bash(npm test)'] } }));
+        setMain({ permissions: { allow } }); apply(); apply();
+        expect(mine().permissions).toEqual({ allow: ['Bash(own)', ...allow] });
+    });
     it('the person is told that it is a deny rule, and what stayed with it', () => {
         const said = (p: Record<string, unknown>) => { setMain({ permissions: p }); return leftBehind({ choice: { mode: 'same', parts: SAME }, found: findClaudeSettings(main), main: 'Main', on: 'Weekly' }); };
         expect(said(permissions)!.words).toBe('1 deny rule that may hold a key stayed with Main: nothing on Weekly stops what it denies. 4 allow rules and the permission mode that would run it unasked stayed too.');
