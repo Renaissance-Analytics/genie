@@ -136,7 +136,7 @@ export const OBLIGATIONS: readonly Obligation[] = [
 
     // Law: European Union
     {
-        id: 'OBL-GDPR', title: 'GDPR', nature: 'law', ...changing('2026-12-22', '2027-06-30'),
+        id: 'OBL-GDPR', title: 'GDPR', nature: 'law', ...changing('2026-12-22', '2027-01-31'),
         summary: 'The EU\'s law on personal data. It gives duties to the controller, who decides why and how data is used, and to the processor, who handles it for a controller. A SaaS company is usually a processor for its customers\' data and a controller for its own.',
         applies_to: 'Organizations with an establishment in the EU, for the data handled in its activities, wherever the people are and wherever it is handled; and organizations elsewhere that offer goods or services to people in the EU or monitor what they do there.',
         questions: [{ id: 'Q-EU-PERSONAL-DATA', ask: 'Do you handle personal data in the activities of an establishment in the EU, or, from elsewhere, to offer goods or services to people in the EU or to monitor what they do there?', no_means: 'Neither of the two ways the GDPR reaches an organization fits.' }],
@@ -149,33 +149,42 @@ export const OBLIGATIONS: readonly Obligation[] = [
         ],
         answers: [
             { ask: 'Is the breach deadline now 96 hours?', answer: 'No. That is a proposal (the Digital Omnibus), and it was still with the Parliament in December 2026. The law still says 72 hours.', source_ids: ['SRC-EU-OMNIBUS', 'SRC-EU-OMNIBUS-STATUS', 'SRC-GDPR'] },
+            { ask: 'We are under 1,000 people. Do we still need records of processing?', answer: 'Today yes, in nearly every case. A relief for under 1,000 was signed on 16 December 2026 and counts from the twentieth day after its publication, which was still to come when we looked. It leaves out processing that is likely to be a high risk.', source_ids: ['SRC-EU-SMALL-MIDCAP', 'SRC-EU-SMALL-MIDCAP-STATUS', 'SRC-GDPR'] },
             { ask: 'When are we "aware" of a breach?', answer: 'When you have a reasonable degree of certainty that personal data was compromised. A controller is aware once its processor has told it.', source_ids: ['SRC-EDPB-BREACH'] },
         ],
         source_ids: ['SRC-GDPR', 'SRC-EDPB-BREACH', 'SRC-EDPB-TRANSFERS', 'SRC-EU-OMNIBUS', 'SRC-EU-OMNIBUS-STATUS'],
     },
     {
-        id: 'OBL-NIS2', title: 'NIS2', nature: 'law', ...checked('2026-12-22'),
+        id: 'OBL-NIS2', title: 'NIS2', nature: 'law', ...changing('2026-12-22', '2027-03-31'),
         summary: 'The EU\'s directive on cybersecurity for important sectors: measures against risk, a management that answers for them, and reports of significant incidents. Each member state has its own law for it, which can ask for more.',
         applies_to: 'Listed kinds of organizations in the EU. Cloud computing is one, and the directive names SaaS as a form of it. As a rule only medium-sized or larger organizations are in; a few kinds are in whatever their size.',
         questions: [{ id: 'Q-NIS2-ENTITY', ask: 'Do you offer services in the EU in a sector NIS2 lists (cloud and SaaS, managed services, online marketplaces and others), and are you medium-sized or larger, or of a kind that counts whatever its size?', no_means: 'NIS2 is for the kinds and sizes it lists. Customers it covers may still ask things of you by contract.' }],
         deadlines: [
             { who: 'The entity', trigger: 'Becoming aware of a significant incident', notify: 'The CSIRT or the competent authority', within: 'Early warning without undue delay and within 24 hours', source_ids: ['SRC-NIS2'] },
             { who: 'The entity', trigger: 'Becoming aware of a significant incident', notify: 'The CSIRT or the competent authority', within: 'Incident notification without undue delay and within 72 hours', source_ids: ['SRC-NIS2'] },
+            { who: 'The entity, when it provides trust services such as electronic signatures', trigger: 'Becoming aware of a significant incident that affects them', notify: 'The CSIRT or the competent authority', within: 'Incident notification without undue delay and within 24 hours, not 72', source_ids: ['SRC-NIS2'] },
             { who: 'The entity', trigger: 'The incident notification was sent', notify: 'The CSIRT or the competent authority', within: 'Final report within one month of the incident notification', source_ids: ['SRC-NIS2'] },
             { who: 'The entity', trigger: 'A significant incident that is likely to harm the service people receive', notify: 'The recipients of the service, where appropriate', within: 'Without undue delay', source_ids: ['SRC-NIS2'] },
+        ],
+        answers: [
+            { ask: 'Is NIS2 about to change?', answer: 'Two texts would change it, and neither is law. A proposal of January 2026 would take micro and small DNS providers out, count companies up to the small mid-cap size as important and not essential, and ask what is reported about ransomware. The Digital Omnibus would send reports through a national entry point; in the Council\'s text the 24 and 72 hours stay.', source_ids: ['SRC-NIS2-PROPOSAL', 'SRC-NIS2-PROPOSAL-STATUS', 'SRC-EU-OMNIBUS', 'SRC-EU-OMNIBUS-STATUS'] },
         ],
         source_ids: ['SRC-NIS2', 'SRC-NIS2-DIGITAL'],
     },
     {
-        id: 'OBL-DORA', title: 'DORA', nature: 'law', ...checked('2026-12-22'),
+        id: 'OBL-DORA', title: 'DORA', nature: 'law', ...changing('2026-12-22', '2027-06-30'),
         summary: 'The EU\'s law on digital resilience of banks, insurers, investment firms and other financial entities, in use since 17 January 2025. It reaches their software suppliers mostly through the contract, which must have certain terms.',
         applies_to: 'Financial entities in the EU, and through their contracts the companies that give them software and other ICT services.',
         questions: [{ id: 'Q-EU-FINANCE', ask: 'Are you a financial entity in the EU, or do you supply software or other ICT services to one?', no_means: 'DORA is about financial entities in the EU and their ICT suppliers.' }],
         deadlines: [
             { who: 'The financial entity', trigger: 'Classifying an ICT incident as major', notify: 'Its competent authority', within: 'First report within 4 hours of classifying it, and within 24 hours of becoming aware of it', source_ids: ['SRC-DORA-REPORTS'] },
+            { who: 'The financial entity that classifies it later', trigger: 'Classifying an ICT incident as major when more than 24 hours have passed since becoming aware of it', notify: 'Its competent authority', within: 'First report within 4 hours of classifying it', source_ids: ['SRC-DORA-REPORTS'] },
             { who: 'The financial entity', trigger: 'The first report was sent', notify: 'Its competent authority', within: 'Intermediate report within 72 hours of the first one', source_ids: ['SRC-DORA-REPORTS'] },
             { who: 'The financial entity', trigger: 'The intermediate report was sent', notify: 'Its competent authority', within: 'Final report within one month of the intermediate one', source_ids: ['SRC-DORA-REPORTS'] },
             { who: 'The ICT supplier', trigger: 'An incident that affects the service', notify: 'The financial entity', within: 'As the contract says; expect hours, because the customer\'s own clock is short', source_ids: ['SRC-DORA'] },
+        ],
+        answers: [
+            { ask: 'Is DORA about to change?', answer: 'The Digital Omnibus, a proposal, would change Article 19: reports would go with the help of a national entry point. In the Council\'s text the times stay.', source_ids: ['SRC-EU-OMNIBUS', 'SRC-EU-OMNIBUS-STATUS'] },
         ],
         source_ids: ['SRC-DORA', 'SRC-DORA-REPORTS'],
     },
@@ -188,7 +197,7 @@ export const OBLIGATIONS: readonly Obligation[] = [
             { who: 'The provider', trigger: 'The customer\'s notice to switch has ended', notify: 'The customer, who is helped to move', within: 'The move is done within 30 calendar days; the notice itself is at most two months', source_ids: ['SRC-DATA-ACT'] },
             { who: 'The provider', trigger: 'A customer asks to switch, and 30 days is technically unfeasible', notify: 'The customer, with the reasons', within: 'Within 14 working days of the request; the move then takes at most seven months', source_ids: ['SRC-DATA-ACT'] },
         ],
-        source_ids: ['SRC-DATA-ACT'],
+        source_ids: ['SRC-DATA-ACT', 'SRC-EU-OMNIBUS'],
     },
     {
         id: 'OBL-EU-CRA', title: 'EU Cyber Resilience Act', nature: 'law', ...checked('2026-12-22'),

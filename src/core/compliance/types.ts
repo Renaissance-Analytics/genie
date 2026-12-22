@@ -101,6 +101,11 @@ export type Requirement = Sourced & {
     /** Where in the source it stands ("Article 33"). */
     readonly locator: string;
     readonly summary: string;
+    /**
+     * Why this one stays as it is although its obligation is expected to change, or a text it cites is about to: what
+     * the pending change leaves alone. Without a reason such a requirement is volatile too.
+     */
+    readonly steady?: string;
 };
 
 /** The domains, by the middle part of a control's id (`CTRL-IAM-02`). */
@@ -188,6 +193,12 @@ export type Source = Common &
               /** How much of it was read. */
               readonly read: 'full' | 'part' | 'summary' | 'secondary';
               readonly limits?: string;
+              /**
+               * The texts this one would change: a proposal, or something adopted that does not count yet. Named here
+               * and not on the text itself, so one line makes every obligation and requirement that cites it say so.
+               * It goes when the change is in force and the records say what holds then.
+               */
+              readonly amends?: readonly SourceId[];
           }
         | { readonly origin: 'genie'; readonly basis: string }
     );
