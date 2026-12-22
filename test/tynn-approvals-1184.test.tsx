@@ -11,6 +11,7 @@ import { startTynnApprovals, TynnApprovals, type TynnApprovalPorts } from '../sr
 import { MobileShell } from '../src/renderer/components/MobileShell.js';
 import { presentationFixture } from './helpers/features-host-presentation.js';
 import { CALLER_A } from './helpers/features-host-workspace-caller.js';
+import { markupText } from './helpers/markup-text.js';
 import { ApprovalToastStack } from '../src/renderer/components/ApprovalToasts.js';
 
 /**
@@ -72,7 +73,7 @@ describe('the request in the Deck', () => {
         await g.approvals.tick();
         const items = g.approvals.items();
         const html = renderToStaticMarkup(<ApprovalToastStack view={toastView(toastReducer(EMPTY_TOASTS, { kind: 'items', items, dnd: false }), items)} onAnswer={() => {}} onExpand={() => {}} />);
-        const text = html.replace(/<[^>]*>/g, '');
+        const text = markupText(html);
         for (const words of ['planner asks for a new agent: reviewer (Reviewer)', 'Reviews finished Slices.', 'May: reading the project, recording a review', 'May not: accepting or rejecting work, managing releases',
             'It never builds.', 'planner says: Two Slices wait for a review.', 'Genie starts it with its own key']) expect(text).toContain(words);
         expect(html).toContain('data-approval-option="approve"');
@@ -83,7 +84,7 @@ describe('the request in the Deck', () => {
         const g = genie();
         await g.approvals.tick();
         const html = renderToStaticMarkup(<MobileShell host="test" locked={false} refusal={null} items={g.approvals.items()} answering={null} onAnswer={() => {}} onDisconnect={() => {}} />);
-        const text = html.replace(/<[^>]*>/g, '');
+        const text = markupText(html);
         for (const words of ['planner asks for a new agent: reviewer (Reviewer)', 'May not: accepting or rejecting work', 'Two Slices wait for a review.']) expect(text).toContain(words);
         expect(html).toContain('data-approval-option="approve"');
     });
