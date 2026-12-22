@@ -6,15 +6,17 @@
  * PART 1, AT START, THE REAL CLAUDE CODE. An older Claude Code is installed by Anthropic's own installer into a home of this
  * run's own, and an agent on it is recorded as cut off mid-turn by the last quit (so the window resumes it at once). Then
  * Genie is launched on that home:
- *   - the wait window says what the host is updating, and is photographed while it does;
- *   - afterwards `claude --version` in that home is the version the wait window ANNOUNCED (Tynn #795: never a newest read
- *     separately, which a release landing mid-run moves);
- *   - genie-host's lifecycle log has `startup updates: done` BEFORE it composed hosting, opened its process book and
- *     before any agent started — and the agent did start after it (the positive control of that gauge).
+ *   - the host says which update it is making (runtime/startup-updates.json, with its own pid);
+ *   - afterwards `claude --version` in that home is the version it ANNOUNCED (Tynn #795: never a newest read separately,
+ *     which a release landing mid-run moves);
+ *   - THE HOST DOES NOT WAIT FOR IT, AND THE AGENT DOES (Tynn #1153): in genie-host's lifecycle log hosting is composed
+ *     before the update ended, and `provider claude: may start` and the agent's start come after it.
  *
- * PART 2, A MANUAL UPDATE WITH AN AGENT RUNNING. Genie on a second home, pointed at a stub Claude Code that REFUSES its
- * update while any session of it runs (scripts/stub-claude-cli-1067.mjs; an .exe on Windows, stub-cli-exe-1067.cs). An
- * agent is started; then Update on Claude Code's Toolchain row:
+ * PART 2, THE SAME WITH AN UPDATE OF A KNOWN LENGTH, THEN A MANUAL UPDATE WITH AN AGENT RUNNING. Genie on a second home,
+ * pointed at a stub Claude Code that REFUSES its update while any session of it runs (scripts/stub-claude-cli-1067.mjs; an
+ * .exe on Windows, stub-cli-exe-1067.cs). Its update at the start takes a minute: the host serves and the window works
+ * during it, an agent started meanwhile is held with the reason, and starts by itself once the update ended. With that
+ * agent running, Update on Claude Code's Toolchain row:
  *   - the stub's own event log: the session ended, the update ran with no session alive, a NEW session started after;
  *   - the agent runs again, the lifecycle log has the drain's lines in order, the row's result names who was started again;
  *   - a failing update (the stub told to fail) still starts the agent again, and the row says why.
@@ -25,9 +27,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
-import { isHostWaitWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
-import { attach, Cdp, check, failures, hostPid, killHard, launch, makeHome, readOr, sleep, step, until, whyOf, WIN } from './crash-cdp-lib.mjs';
+import { attach, check, failures, hostPid, killHard, launch, makeHome, readOr, sleep, step, until, whyOf, WIN } from './crash-cdp-lib.mjs';
 
 if (process.env.GENIE_TEST_MACHINE !== '1') {
     console.error('cli-drain-real-cdp installs Claude Code and launches Genie: a test machine only (GENIE_TEST_MACHINE=1)');
@@ -83,6 +84,16 @@ function keepLogs(h, part) {
     }
 }
 
+/**
+ * The start's update of Claude Code, as the host says it while it runs (startup-updates-file.ts): which versions, and the pid
+ * of the host that says it. Polled quickly: a real one takes seconds.
+ */
+const saidUpdate = (h, ms) => until(() => {
+    const said = JSON.parse(readOr(join(h.genie, 'runtime', 'startup-updates.json')) || 'null');
+    const m = /Updating Claude Code (\S+) → (\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)/.exec(said?.step ?? '');
+    return m ? { step: said.step, from: m[1], to: m[2], pid: said.pid ?? null } : null;
+}, ms, 100);
+
 async function stopGenie(h, app) {
     const pid = hostPid(h);
     if (app?.child?.pid) killHard(app.child.pid);
@@ -110,29 +121,17 @@ async function partStart() {
     if (!check(before.startsWith(older), `1a. CONTROL: Claude Code ${older} is installed in the run’s home, older than ${latest}`, before || `${installed.status}: ${(installed.stderr || installed.stdout || '').slice(-300)}`)) return;
     seedAgent(h, { interrupted: true });
 
-    step('2', 'Genie launched: the host updates Claude Code before anything starts');
+    step('2', 'Genie launched: the host updates Claude Code beside its start, and holds its agent');
     const app = launch(h, { port: PORT, inspect: INSPECT, label: 'start' });
     cleanups.push(() => { keepLogs(h, 'start'); return stopGenie(h, app); });
-    // The wait window: found by its file, read and photographed while it says what is being updated.
-    let waitText = '';
-    let waitShot = null;
-    await until(async () => {
-        const targets = await (await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(3_000) })).json();
-        const wait = targets.find(isHostWaitWindow);
-        if (!wait) return /startup updates: (done|time limit)/.test(readOr(h.lifecycle)) ? 'over' : null;
-        const c = await Cdp.connect(wait.webSocketDebuggerUrl, 'wait');
-        try {
-            const text = await c.evaluate(`document.body?.innerText ?? ''`, 5_000);
-            if (/Updating Genie’s tools/.test(text)) { waitText = text.replace(/\s+/g, ' '); waitShot = await shoot(c, 'cli-drain-startup-wait', null); return 'shown'; }
-        } finally { await c.closed(2_000); }
-        return null;
-    }, 600_000, 500);
-    check(/Updating Claude Code \S+ → \S+/.test(waitText) && waitShot !== null, '2a. the wait window says Claude Code is being updated, and was photographed', waitText || 'never shown');
+    const said = await saidUpdate(h, 120_000);
     const { cdp } = await attach({ port: PORT, inspect: INSPECT, label: 'start' });
+    check(said !== null && said.from === older && said.pid !== null && said.pid === hostPid(h), '2a. the host that serves says it is updating Claude Code, from the installed version', said ? `${said.step} (pid ${said.pid}; serving host ${hostPid(h)})` : 'never said');
+    await until(() => at(readOr(h.lifecycle), /startup updates: (done|time limit)/) >= 0, 300_000);
     const after = spawnSync(claude, ['--version'], { env: h.env, encoding: 'utf8', timeout: 60_000, windowsHide: true }).stdout.trim();
     // Tynn #795: what was announced is what is installed. A newest read here, apart from Genie's own read, is moved by a
     // release that lands mid-run (1215-194050-22dea1: announced 2.1.347, `claude update` installed 2.1.348).
-    const announced = /Updating Claude Code \S+ → (\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)/.exec(waitText)?.[1] ?? null;
+    const announced = said?.to ?? null;
     check(announced !== null && after.startsWith(`${announced} `), `2b. Claude Code in that home is now the version announced (${announced ?? 'none announced'})`, `${after}; newest read before the launch ${latest}`);
 
     const agentStarted = await until(() => at(readOr(h.lifecycle), /spawn kind=agent|agent start owner=/) >= 0, 120_000);
@@ -140,11 +139,11 @@ async function partStart() {
     const done = at(log, /startup updates: done/);
     const updated = at(log, /startup update: Updating Claude Code/);
     const hosting = at(log, /boot step=hosting/);
-    const book = at(log, /process book open/);
+    const letGo = at(log, /provider claude: may start/);
     const firstAgent = at(log, /spawn kind=agent|agent start owner=/);
     check(updated >= 0 && done > updated, '2c. the lifecycle log says the update ran and the start’s updates were done', lines(log)[updated] ?? 'no update line');
-    check(done >= 0 && hosting > done && (book === -1 || book > done), '2d. hosting and the process book came AFTER the updates', `done@${done} hosting@${hosting} book@${book}`);
-    check(Boolean(agentStarted) && firstAgent > done, '2e. the resumed agent started AFTER the updates (and did start: the positive control)', `done@${done} first agent line@${firstAgent}: ${lines(log)[firstAgent] ?? 'none'}`);
+    check(hosting >= 0 && hosting < updated && letGo > updated, '2d. the host’s start went on during the update, and Claude Code’s agents were held until it had ended', `hosting@${hosting} updated@${updated} may start@${letGo}`);
+    check(Boolean(agentStarted) && letGo >= 0 && firstAgent > letGo, '2e. the resumed agent started once its CLI was let go (and did start: the positive control)', `may start@${letGo} first agent line@${firstAgent}: ${lines(log)[firstAgent] ?? 'none'}`);
 
     await closeWhatsNew((expression) => cdp.evaluate(expression));
     await cdp.evaluate(`window.location.hash = '#genie://toolchain'; true`);
@@ -188,7 +187,8 @@ async function partDrain() {
     const h = makeHome('cli-drain-manual');
     const program = stubCli(stubDir(h));
     const state = join(stubDir(h), 'state');
-    writeFileSync(join(state, 'update-ms'), '8000');
+    // The start's own update: longer than the app takes to come up on either OS, so "during it" is no race.
+    writeFileSync(join(state, 'update-ms'), '60000');
     // FOUND ON PATH as `claude`, as a person's install is, never configured (GENIE2_CLAUDE_BINARY): the health check does not
     // run a configured program's --version (provider-health.ts), so neither the start nor the Toolchain row would know it.
     void program;
@@ -199,14 +199,32 @@ async function partDrain() {
     cleanups.push(() => { keepLogs(h, 'manual'); return stopGenie(h, app); });
     const { cdp } = await attach({ port: PORT, inspect: INSPECT, label: 'manual' });
     await closeWhatsNew((expression) => cdp.evaluate(expression));
+    // THE HOST SERVES FIRST (Tynn #1153): its record is written and this window is on it, with the update still to end.
+    const making = await saidUpdate(h, 60_000);
+    const early = readOr(h.lifecycle);
+    check(making !== null && making.pid === hostPid(h) && at(early, /host serving pid=/) >= 0 && at(early, /startup update(?: failed)?: |startup updates: (?:done|time limit)/) === -1, '3b. the host serves, and the window works, while the update still runs', `${making?.step ?? 'no update said'}; serving@${at(early, /host serving pid=/)}`);
+    // AND HOLDS THE AGENT: a start asked for now is refused with the update's own words, and nothing is launched.
+    await cdp.evaluate((id) => { void window.genieTest.agents.restart(id, 'graceful'); return true; }, AGENT);
+    const held = await until(() => cdp.evaluate((id) => window.genieTest.agentDetail(id).then((d) => (d?.refusal ? { refusal: d.refusal, running: d.session?.running === true } : null)), AGENT), 20_000, 250);
+    const heldLog = readOr(h.lifecycle);
+    const heldWords = `Genie is updating Claude Code ${making?.from} → ${making?.to}; this agent starts by itself when that is done.`;
+    check(held?.refusal === heldWords && held.running === false && at(heldLog, /spawn kind=agent|agent start owner=/) === -1 && at(heldLog, /provider claude: may start/) === -1, '3c. an agent asked for meanwhile is held, with why, and nothing is launched', JSON.stringify(held));
+    await cdp.evaluate((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, AGENT);
+    await sleep(1500);
+    await shoot(cdp, 'cli-drain-start-held');
+    // THEN IT STARTS BY ITSELF: nothing is asked again.
+    const itself = await until(() => cdp.evaluate((id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true && d.session.starting === false), AGENT), 180_000);
+    const freed = readOr(h.lifecycle);
+    const [updatedAtStart, may, began] = [/startup update: Updating Claude Code/, /provider claude: may start/, /spawn kind=agent|agent start owner=/].map((pattern) => at(freed, pattern));
+    check(itself === true && updatedAtStart >= 0 && may > updatedAtStart && began > may, '3d. the update ended, its agents were let go, and that agent started by itself', `updated@${updatedAtStart} may start@${may} agent@${began}`);
+    writeFileSync(join(state, 'update-ms'), '8000');
     for (const line of lines(readOr(h.lifecycle)).filter((l) => /startup update/.test(l))) console.log(`  lifecycle: ${line.slice(0, 220)}`);
     const atStart = events(state);
     const firstSession = atStart.findIndex((l) => / session start/.test(l));
     const startUpdate = atStart.findIndex((l) => / update ok/.test(l));
     check(startUpdate >= 0 && (firstSession === -1 || firstSession > startUpdate), '3a. at start the stub was updated before any session of it began', atStart.slice(0, 4).join(' | '));
 
-    step('4', 'the agent started and given a turn (its Claude Code session is spawned for it); then Update on Claude Code’s row');
-    await cdp.evaluate(`window.genieTest.agents.restart(${JSON.stringify(AGENT)}, "graceful"); true`);
+    step('4', 'the agent given a turn (its Claude Code session is spawned for it); then Update on Claude Code’s row');
     const running = await until(() => cdp.evaluate(`window.genieTest.agentDetail(${JSON.stringify(AGENT)}).then((d) => d?.session?.running === true && d.session.starting === false)`), 60_000);
     // The CLI is spawned for a turn: the first one the stub holds open for 12 s, so the drain has a turn to wait for.
     const prompted = await cdp.evaluate(`(window.genieTest ?? window.genie).prompt(${JSON.stringify(AGENT)}, 'Work on it for a while.').then((r) => JSON.stringify(r))`, 30_000);
