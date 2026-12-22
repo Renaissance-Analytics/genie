@@ -16,13 +16,15 @@ const HOUR = 3_600_000;
 class Chain {
     readonly kept = new Map<string, string>();
     locked = false;
+    /** The end of the log is not kept: what a failed keychain write leaves. */
+    headStuck = false;
     async get(name: SecretName): Promise<KeychainRead> {
         if (this.locked) return { kind: 'unavailable', reason: 'locked' };
         const value = this.kept.get(name);
         return value === undefined ? { kind: 'missing' } : { kind: 'value', value };
     }
     async set(name: SecretName, value: string): Promise<KeychainResult> {
-        if (this.locked) return { ok: false, reason: 'locked' };
+        if (this.locked || (this.headStuck && name.startsWith('council/head/'))) return { ok: false, reason: 'locked' };
         this.kept.set(name, value);
         return { ok: true };
     }
@@ -414,6 +416,26 @@ describe('the event log', () => {
         const again = r.start();
         expect(await again.verify()).toMatchObject({ ok: false });
         await expect(again.setSteward(council.id, 'agent-a')).rejects.toThrow(/changed outside Genie/);
+    });
+
+    // Each check alone: past the head the keychain holds, with the chain and the tables as they should be.
+    it.each([
+        ['a hash that is not its event\'s', 'is not what was written', (row: Row): Row => ({ ...row, hash: digest('another') })],
+        ['an event signed with another key', 'was not signed by this workstation', (row: Row): Row => ({ ...row, signature: signText(row.text, generateKey().secret_key) })],
+    ])('finds %s after the end the keychain knows', async (_name, words, tamper) => {
+        const r = rig(), store = r.start();
+        const { council } = await voting(r, store);
+        r.world.chain.headStuck = true;
+        await store.setSteward(council.id, 'agent-a');
+        const last = r.outside(rows).at(-1)!;
+        expect(JSON.parse(r.world.chain.kept.get(r.world.chain.name('council/head/'))!)).toMatchObject({ seq: last.seq - 1 });
+        // Control: a head one behind is a keychain write that failed, and nothing is wrong with the log.
+        expect(await store.verify()).toEqual({ ok: true });
+        r.stop(store);
+        r.outside((db) => { unlock(db); write(db, tamper(last)); });
+        const again = r.start();
+        expect(await again.verify()).toEqual({ ok: false, reason: `event ${last.seq} ${words}` });
+        await expect(again.setSteward(council.id, null)).rejects.toThrow(`event ${last.seq} ${words}`);
     });
 
     it('notices a row added by another program while Genie runs', async () => {
