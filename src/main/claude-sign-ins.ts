@@ -50,7 +50,7 @@ export interface ClaudeSignInPorts {
     readonly open: (url: string, context: CallContext | undefined) => Promise<void>;
     readonly changed: () => void;
     /** Say how one came out; `retry` when it failed: the same thing again (Tynn #1160). */
-    readonly tell: (words: string, retry?: AccountsAction) => void;
+    readonly tell: (words: string, retry?: AccountsAction, about?: string) => void;
     readonly platform: NodeJS.Platform;
     readonly login: (configDir: string, options: ClaudeLoginOptions) => Promise<{ readonly signedIn: boolean; readonly email?: string; readonly subscriptionType?: string }>;
     readonly logout: (configDir: string, options?: { signal?: AbortSignal }) => Promise<void>;
@@ -358,8 +358,8 @@ export class ClaudeSignIns {
     #sayFailed(running: Running, how: How, reason: string): void {
         // A click that joined it asked for more than the one that started it: Retry is what was asked for in the end.
         const retry: AccountsAction = running.activate && how.retry.kind === 'sign-in' ? { kind: 'switch', id: how.retry.id } : how.retry;
-        this.#failures.set(how.intent, { accountId: running.accountId, label: running.label, reason, retry });
-        this.#quietly(() => this.#p.tell(reason, retry));
+        this.#failures.set(how.intent, { key: how.intent, accountId: running.accountId, label: running.label, reason, retry });
+        this.#quietly(() => this.#p.tell(reason, retry, how.intent));
     }
 
     #say(text: string): void { this.#quietly(() => this.#p.tell(text)); }

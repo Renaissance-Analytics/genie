@@ -306,7 +306,7 @@ describe('the popover shows a refusal with Retry', () => {
     });
 
     it('a sign-in that failed says why, with Retry and Dismiss', async () => {
-        const failure: ClaudeSignInFailure = { accountId: B, label: 'Account 2', reason: 'Signing in to Account 2 did not finish: no answer', retry: { kind: 'sign-in', id: B } };
+        const failure: ClaudeSignInFailure = { key: `account:${B}`, accountId: B, label: 'Account 2', reason: 'Signing in to Account 2 did not finish: no answer', retry: { kind: 'sign-in', id: B } };
         const onAct = vi.fn<Act>(async () => ({ ok: true }));
         render({ onAct, failures: [failure] });
         open();

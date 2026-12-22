@@ -1651,7 +1651,7 @@ async function main(): Promise<void> {
             await ui.openExternal(url);
         },
         changed: () => { void claudeLive.refresh(); accountsChangedNow?.(); },
-        tell: (words, retry) => { say(`[accounts] ${words}`); engine.callback({ name: 'toolSignal', signal: { kind: 'account-notice', title: 'Accounts', body: words, ...(retry ? { retry } : {}) } }); },
+        tell: (words, retry, about) => { say(`[accounts] ${words}`); engine.callback({ name: 'toolSignal', signal: { kind: 'account-notice', title: 'Accounts', body: words, ...(retry ? { retry } : {}), ...(about !== undefined ? { about } : {}) } }); },
         platform: process.platform,
         ...realClaudeLogin(() => realClaudeCliOptions()),
         describe: (configDir) => realDescribeClaude(configDir),
