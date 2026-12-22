@@ -60,7 +60,7 @@ describe('an offer names only signed-in accounts', () => {
 });
 
 describe('whether an account is signed in, by the last read of every account', () => {
-    const record = (id: string, configDir?: string) => ({ id, provider: 'claude', configDir });
+    const record = (id: string, configDir?: string) => ({ id, provider: 'claude' as const, ...(configDir ? { configDir } : {}) });
     const all = [record(A), record(B), record(C, '/g/c')];
     it('is what Claude Code said there; the default home\'s ONE sign-in is another default-home account\'s when it is that one\'s', () => {
         const view = { [A]: { signedIn: true }, [C]: { signedIn: false } };
@@ -320,7 +320,7 @@ describe('the popover shows a refusal with Retry', () => {
     it('an offer with nobody signed in to suggest says so, and has no Switch', () => {
         render({ onAct: async () => ({ ok: true }), offer: offer([]) });
         open();
-        expect(pop().querySelector('[data-switch-offer]')!.textContent).toContain('No other signed-in Claude account has room.');
+        expect(pop().querySelector('[data-switch-offer]')!.textContent).toContain('No other signed-in Claude Code account has room.');
         expect(pop().querySelector('[data-action="switch-offer-switch"]')).toBeNull();
     });
 

@@ -197,7 +197,7 @@ try {
     const switched = await eventually('the switch', async () => { const t = await text('body'); if (!/so Genie switched to Roomy/.test(t ?? '')) return null; activeWhenSaid = active(); return true; }, 90_000);
     check('T6a', Boolean(switched), 'Roomy signed in again: Genie switched to it and says so', await text(LINE));
     check('T6b', activeWhenSaid === ROOMY, 'the book already had Roomy active when it was said', activeWhenSaid);
-    check('T6c', Boolean(await maybe('atlas told', async () => /so Genie switched to Roomy/.test((await text(CHAT)) ?? ''), 20_000)), 'atlas, which it was made for, is told in its own stream');
+    check('T6c', Boolean(await maybe('atlas told', () => page.evaluate(async (id) => { const d = await window.genieTest.agentDetail(id); return JSON.stringify(d?.rows ?? []).includes('so Genie switched to Roomy'); }, atlas.id), 20_000)), 'atlas, which it was made for, is told in its own stream');
     check('T6d', logins().length === signInsAsked, 'still with no sign-in started');
     await shot('06-automatic-switch-happened');
     code = checks.every((c) => c.ok) ? 0 : 1;
