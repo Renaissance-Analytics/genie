@@ -37,6 +37,15 @@
 //! confirmed}]` writes `toolchain-update <pid> <tool>
 //! <version> confirmed=<bool>` and answers `{started}`: the install is the host's, never the launcher's.
 
+//!
+//! Tynn #1153 (a new host is waited for while it moves; a host the launcher ended is no crash): the drain writes
+//! `<runtime>/clean-exit.json` as genie-host does. Modes: `slow-start` writes a step to `<runtime>/host-starting.json` every
+//! 500 ms for 10 s, then serves; `stuck-start` writes one step and hangs; `updates-first` is a host from before #1153: it
+//! writes `<runtime>/startup-updates.json` (no pid) once, updates for 8 s, then serves; `spend-and-hang` takes the clean-exit
+//! marker away and empties running-at-quit.json, then hangs; `crash-signed` signs the marker with its own boot and exits 3.
+//! `engine.activity` answers `<GENIE_HOME>/fake-activity.json` when there is one (else unsupported, as before); its
+//! `safeMode` part is said as the host's `safeMode.event`, before the answer.
+
 use genie_launcher::local::LocalListener;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
@@ -94,6 +103,44 @@ fn main() {
     }
     let runtime = home.join("runtime");
     std::fs::create_dir_all(&runtime).unwrap();
+    let hang = || loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    };
+    let starting = |step: &str| {
+        let _ = std::fs::write(runtime.join("host-starting.json.tmp"), json!({"pid": me, "step": step, "at": 0}).to_string());
+        let _ = std::fs::rename(runtime.join("host-starting.json.tmp"), runtime.join("host-starting.json"));
+    };
+    match mode.as_str() {
+        "slow-start" => {
+            for n in 0..20 {
+                starting(&format!("step {n}"));
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            let _ = std::fs::remove_file(runtime.join("host-starting.json"));
+        }
+        "stuck-start" => {
+            starting("hosting");
+            hang();
+        }
+        "updates-first" => {
+            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+            let _ = std::fs::write(runtime.join("startup-updates.json"), json!({"step": "Updating Codex", "startedAt": at, "limitMs": 180_000}).to_string());
+            std::thread::sleep(std::time::Duration::from_secs(8));
+            let _ = std::fs::remove_file(runtime.join("startup-updates.json"));
+        }
+        "spend-and-hang" => {
+            let _ = std::fs::remove_file(runtime.join("clean-exit.json"));
+            let _ = std::fs::write(runtime.join("running-at-quit.json"), "[]");
+            hang();
+        }
+        "crash-signed" => {
+            let mut v: Value = std::fs::read_to_string(runtime.join("clean-exit.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}));
+            v["boot"] = json!({"pid": me, "build": build, "at": 0});
+            let _ = std::fs::write(runtime.join("clean-exit.json"), v.to_string());
+            std::process::exit(3);
+        }
+        _ => {}
+    }
     let endpoint = if cfg!(windows) { format!(r"\\.\pipe\genie-host-fake-{}", std::process::id()) } else { runtime.join("host.sock").display().to_string() };
     let listener = LocalListener::bind(&endpoint).expect("bind");
     let token = format!("t{}", std::process::id());
@@ -160,6 +207,7 @@ fn main() {
                         journal(&home, &format!("apply-asked {me} {asked}"));
                         let _ = std::fs::remove_file(runtime.join("host.json"));
                         let _ = std::fs::write(home.join("host-clean-exit.txt"), format!("{me}"));
+                        let _ = std::fs::write(runtime.join("clean-exit.json"), json!({"at": 1, "reason": "an update is installing", "pid": me}).to_string());
                         journal(&home, &format!("exit {me}"));
                         std::process::exit(0);
                     }
@@ -211,6 +259,13 @@ fn main() {
                             json!({"phase": "idle", "error": null})
                         };
                         let _ = writeln!(out, "{}", json!({"kind": "result", "id": id, "ok": true, "value": state}));
+                    }
+                    Some("engine.activity") if home.join("fake-activity.json").is_file() => {
+                        let v: Value = std::fs::read_to_string(home.join("fake-activity.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+                        if v["safeMode"].is_boolean() {
+                            let _ = writeln!(out, "{}", json!({"kind": "event", "channel": "safeMode.event", "payload": {"active": v["safeMode"]}}));
+                        }
+                        let _ = writeln!(out, "{}", json!({"kind": "result", "id": id, "ok": true, "value": v}));
                     }
                     Some("engine.ping") => { let _ = writeln!(out, "{}", json!({"kind": "result", "id": id, "ok": true, "value": "pong"})); }
                     Some("engine.shutdown") => {

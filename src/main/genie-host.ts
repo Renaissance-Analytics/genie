@@ -9,7 +9,11 @@ import { personMailPort } from './feature-mail.js';
 import { launcherToolchain } from './launcher-toolchain.js';
 import { FeatureCallers } from './feature-callers.js';
 import { nativeFeatureToolchain, adoptFeatureEnvironment, restoreHostEnvironment } from './feature-native-toolchain.js';
-import { applyStartupUpdates } from './startup-updates-host.js';
+import { applyStartupUpdates, START_PROVIDERS } from './startup-updates-host.js';
+import { ProviderHold, spacedAfterHold } from '../core/provider-hold.js';
+import { RestoreStates } from '../core/restore-states.js';
+import { startProgress } from '../core/start-progress.js';
+import { PROVIDER_TOOL } from '../core/cli-repair.js';
 import { featureWorkspaceFiles } from './feature-workspace-files.js';
 import { syncWorkspaceFiles } from './host-workspace-files.js';
 import { AgentFilesHealth } from '../core/agent-files-health.js';
@@ -175,7 +179,8 @@ import { launcherHostUpdate, launcherUpdaterPort } from './launcher-updates.js';
 import { launcherLink } from '../core/launcher-link.js';
 import { restoresAtBoot } from './boot-restore-owner.js';
 import { restoreAfterRelaunch } from './relaunch-restore.js';
-import { RESUME_AFTER_RESTART } from '../core/upgrade-drain.js';
+import { RESTORE_GAP_MS, RESUME_AFTER_RESTART } from '../core/upgrade-drain.js';
+import { providerName } from '../core/provider-health.js';
 import { FilesWatchHub } from './files-watch-hub.js';
 import { workerWatchSource } from './files-watch-worker.js';
 import { openHostKeychain, type HostKeychain } from './host-keychain.js';
@@ -421,6 +426,9 @@ async function main(): Promise<void> {
     lifecycleLog(`host boot pid=${process.pid} build=${build} endpoint=${endpoint}`);
     // Which host code this is, for the host-update row (Tynn #1036 P6-2): the update's build has a mark, the base's none.
     if (hostMark !== '') lifecycleLog(`host build mark: ${hostMark}`);
+    // ITS START, SAID AS IT GOES (Tynn #1153): the launcher waits for as long as this moves (core/start-progress.ts).
+    const starting = startProgress(runtime, { pid: process.pid, now: Date.now, write: (file, text) => { const temp = `${file}.${process.pid}.tmp`; writeFileSync(temp, text); renameOverSync(temp, file); }, remove: (file) => rmSync(file, { force: true }) });
+    starting.step('begin');
     // THE PIPE ANSWERS ITS OWN USER ONLY (Tynn #398; host-pipe-acl.ts): on Windows, before host.json names it to anyone.
     const pipeAcl = await restrictHostPipe(server, endpoint);
     if (pipeAcl?.ok === true) lifecycleLog(`host pipe: its user and SYSTEM only (${pipeAcl.sddl})`);
@@ -442,7 +450,10 @@ async function main(): Promise<void> {
      */
     // Its cause (cut 3): the newest crash record since the previous host started — its host.json is still here until this one writes its own.
     // Its beat written off this host's thread (Tynn #538): a synchronous one held it 233 ms under a build's disk load.
-    const safeMode = SafeMode.open(runtime, { asyncBeat: true, machineBootedAt: () => Date.now() - uptime() * 1000, log: (line) => { say(line); lifecycleLog(line); }, cause: () => previousRunCause(join(runtime, 'crash'), parseHostRecord(readOrNull(recordFile))?.startedAt ?? null) });
+    // The clean end of the run before stays until this host SERVES (Tynn #1153): a launcher that ends it before that starts the
+    // build before it, and that one is not after a crash. An exit of its own before then is one, and takes the marker along.
+    const safeMode = SafeMode.open(runtime, { asyncBeat: true, untilServed: build, machineBootedAt: () => Date.now() - uptime() * 1000, log: (line) => { say(line); lifecycleLog(line); }, cause: () => previousRunCause(join(runtime, 'crash'), parseHostRecord(readOrNull(recordFile))?.startedAt ?? null) });
+    process.once('exit', () => safeMode.endedBeforeServing());
     const safeNow = () => safeMode.active();
     // THE CRASH STATE (Tynn #386): the previous run's newest record (its host.json is still the old one here) and, after a
     // hang, the reopened window's notice; local windows are told both (crash-state-host.ts).
@@ -509,7 +520,7 @@ async function main(): Promise<void> {
     // WHAT A START SPENDS ITS TIME ON (Tynn #700): each step up to serving, in the lifecycle log, with when it ended.
     const bootStarted = Date.now();
     let stepAt = bootStarted;
-    const bootStep = (name: string, since: number): void => { const at = Date.now(); lifecycleLog(`boot step=${name} ms=${at - since} at=${at - bootStarted}`); stepAt = at; };
+    const bootStep = (name: string, since: number): void => { const at = Date.now(); lifecycleLog(`boot step=${name} ms=${at - since} at=${at - bootStarted}`); stepAt = at; starting.step(name); };
     const settings = await SettingsStore.open(home);
     bootStep('settings', stepAt);
     /*
@@ -543,18 +554,25 @@ async function main(): Promise<void> {
     void missingWorkspaces.start();
     bootStep('registry', stepAt);
     /*
-     * THE START'S DUE UPDATES, BEFORE ANYTHING STARTS (Tynn #1067; the owner: "the genie should be handling cli upgrades
-     * automatically on startup before any other processes start happening"). Here, before hosting is composed (its sites
-     * start), before the process book and the flows open (kept processes, schedules) and before this host serves a window
-     * (which starts agents): no agent runs yet, so a provider CLI is replaced with nothing in use. The toolchain's own
-     * Update (the program the agents run) and PHP's patch source when this build has it, within a limit: past it the host
-     * starts as usual and the log says so. A waiting window shows each step (startup-updates-file.ts).
+     * THE START'S DUE CLI UPDATES, BESIDE THE START (Tynn #1067; the owner: "the genie should be handling cli upgrades
+     * automatically on startup"). Begun here and never waited for (Tynn #1153, issue #840): they used to come before this host
+     * served, took 55 s on the owner's machine, and the launcher ends a host that has not answered in 60 s. Every launcher
+     * installed today does, on every start, so nothing that can take long may come before serving. No agent runs yet, and each
+     * provider is HELD until it is settled, so a CLI is still never replaced with an agent on it. The updates are the
+     * toolchain's own (the program the agents run). PHP's security patches are the live pass's (`phpPatchPass`, below), which
+     * restarts the sites onto them.
      */
-    // Opened here, before the start's updates (Tynn #1067), so their downloads take the OS's proxy routes like every other.
+    const providerHold = new ProviderHold((provider) => {
+        lifecycleLog(`provider ${provider}: may start`);
+        // Whoever asked for one of its agents meanwhile was told it starts by itself.
+        if (!shuttingDown) sessionsForInbox?.launchUnblocked();
+    });
+    /** Where each agent the last host stopped is now (Tynn #1153), for `engine.activity`. */
+    const restoreStates = new RestoreStates({ running: (id) => sessionsForInbox?.probe(id as AgentId)?.running === true, name: (id) => hostRegistry.find(id as AgentId)?.name ?? id, safeMode: safeNow });
+    for (const provider of START_PROVIDERS) providerHold.hold(provider, `Genie is checking ${providerName(provider)} for an update; this agent starts by itself when that is done.`);
+    // Opened here, before the start's updates (Tynn #1067), so what they read takes the OS's proxy routes like every other.
     const proxyMemory = ProxyMemory.open(join(runtime, 'host-proxy.json'), say);
-    // PHP SECURITY PATCHES (Tynn #1066): what Genie installed by itself, or could not, as the person's Deck items. Made
-    // before the start's updates, so a security patch installed there is on the Deck too (no site runs yet: none restarts,
-    // no agent is mailed).
+    // PHP SECURITY PATCHES (Tynn #1066): what Genie installed by itself, or could not, as the person's Deck items.
     const phpPatchNotices = new PhpPatchNotices(() => Date.now());
     // A NEW SECURITY ALERT IS A NOTICE TO ACT ON (Tynn #1118): fed by IssueWatch below; an agent's `checkIssues` handled says so.
     const securityNoticesFile = join(home, 'security-notices.json');
@@ -572,12 +590,13 @@ async function main(): Promise<void> {
         const startupRoutes = (url: string) => startupMemory?.routesFor(url) ?? [{ kind: 'direct' as const }];
         const startupToolchain = nativeFeatureToolchain({ home, providerHealth: startupHealth, busy: () => {},
             download: featureDownload({ proxyRoutes: startupRoutes }),
-            phpPatch: { sites: () => [], notices: phpPatchNotices, tellAgents: async () => {}, log: (line) => { say(line); lifecycleLog(line); } },
             activity: async () => ({ sessions: [], processes: [], engines: [] }) });
         const startupSend = hostHttpsFetch({ proxyRoutes: startupRoutes, log: say });
-        await applyStartupUpdates({
+        void applyStartupUpdates({
             runtime,
             toolchain: startupToolchain,
+            hold: providerHold,
+            stopping: () => shuttingDown,
             check: (provider) => startupHealth.refresh(provider),
             fetchJson: async (url) => {
                 const res = await startupSend(url, { method: 'GET', headers: { Accept: 'application/json', 'User-Agent': 'Genie' }, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15_000) });
@@ -587,9 +606,8 @@ async function main(): Promise<void> {
             log: (line) => { say(line); lifecycleLog(line); },
             env: process.env,
             safeMode: safeNow(),
-        }).catch((error: unknown) => { const line = `startup updates: stopped: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); });
+        }).catch((error: unknown) => { const line = `startup updates: stopped: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); for (const provider of START_PROVIDERS) providerHold.release(provider); });
     }
-    bootStep('startup updates', stepAt);
     const hiddenWorkspaces = () => hostRegistry.workspaceStates().filter((w) => w.asleep === true).map((w) => w.id);
     own.knowledge.setHiddenWorkspaces(hiddenWorkspaces);
     own.inbox.setVisibility((message) => hostRegistry.mailParticipantVisible(message.from) && hostRegistry.mailParticipantVisible(message.to), () => hostRegistry.mailVisibilityVersion());
@@ -866,6 +884,7 @@ async function main(): Promise<void> {
         tuiFor: (record) => providerBinary(record.provider) ?? record.provider,
         // The verdict its agents read, at each click (Tynn #364).
         untrustedNow: (record) => hostUntrustedNow(record),
+        heldNow: (record) => providerHold.words(record.provider),
         onChange: (view) => engineRef?.takeOverEvent(view),
     });
     /** This host's own spawn-host children (no window reaches them): their frames, and their "ready". */
@@ -1560,7 +1579,7 @@ async function main(): Promise<void> {
     // Each Claude account's live state, asked of Claude Code in its own directory (Tynn #1011, prism-acp `describe`/`compare`).
     const claudeLive = new ClaudeAccountsLive({
         accounts: () => accounts.list(),
-        describe: (dir) => realDescribeClaude(dir),
+        describe: (dir) => providerHold.wait('claude').then(() => realDescribeClaude(dir)),
         defaultDir: () => claudeLaunchConfigDir({}),
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
         changed: () => { accountsChangedNow?.(); },
@@ -1578,6 +1597,7 @@ async function main(): Promise<void> {
         // Asked of Claude Code afresh (`claude auth status`, credentials withheld), as a Switch asks: the default home holds ONE
         // sign-in, and is read for a default-home account only while it is that account's.
         canRead: async (account) => {
+            await providerHold.wait(account.provider);
             const signedIn = await claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => realDescribeClaude(dir), defaultDir: () => claudeLaunchConfigDir({}) });
             if (signedIn === true) return null;
             if (signedIn === null) return { code: USAGE_FAILURE.whoUnknown, detail: 'Claude Code could not be asked who is signed in' };
@@ -1717,7 +1737,8 @@ async function main(): Promise<void> {
     let offerReadingNow: ((provider: string, room: Headroom, stamp: ReadingStamp) => void) | null = null;
     let accountsChangedNow: (() => void) | null = null;
     // A SIGN-IN DONE OUTSIDE GENIE (Tynn #854, identity-watch.ts): who is signed in is asked again, the provider's own way.
-    const identityWatch = new IdentityWatch({ refresh: (provider) => accountIdentity.refreshProvider(provider), now: () => Date.now() });
+    // Every read of a CLI waits while that CLI may be being replaced (Tynn #1153): on Windows one that runs cannot be.
+    const identityWatch = new IdentityWatch({ refresh: (provider) => providerHold.wait(provider).then(() => accountIdentity.refreshProvider(provider)), now: () => Date.now() });
     const accountIdentity = new AccountIdentityReader(accounts, () => realProviderHealthPorts(execFileRunner), say, identityReadHooks({
         attribution: readingAttribution,
         activeId: (provider) => accounts.activeFor(provider).id,
@@ -1725,11 +1746,12 @@ async function main(): Promise<void> {
         changed: () => { accountsChangedNow?.(); },
         read: (provider) => { identityWatch.read(provider); },
     }));
-    void accountIdentity.refreshAll();
+    for (const provider of ACP_PROVIDERS) void providerHold.wait(provider).then(() => accountIdentity.refreshProvider(provider));
     // The idle backstop (#854): a provider whose identity was not read for five minutes is read again; checked every minute.
     setInterval(() => { identityWatch.tick(); }, 60_000).unref();
     const providerHealth = new ProviderHealthBook(async provider => {
         if (!isAcpProvider(provider)) throw new Error('Unknown provider account');
+        await providerHold.wait(provider);
         const health = await checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider));
         void accountIdentity.refreshProvider(provider);
         return health;
@@ -1833,6 +1855,8 @@ async function main(): Promise<void> {
             kept: hostBook.kept(),
             browserUp: browserService.up,
             needsYou: needsYouCount(featureDeckItems()),
+            // Where each agent the last host stopped is now (Tynn #1153): the launcher's rollback screen says this, not a guess.
+            restored: restoreStates.now(),
         }),
         heartbeat: hangWatchdog,
         crash: crashState,
@@ -2060,8 +2084,9 @@ async function main(): Promise<void> {
         // The active account, and where a start looks for a conversation the active account's history lacks (Tynn #1131): the
         // same lookup doctor mode's loaded agent gets (session-accounts.ts, Tynn #1142).
         ...sessionAccountsOf(accounts),
-        // Nothing launches in a folder a Claude sign-in is running in (prism-acp: one process per folder; Tynn #1011).
-        launchBlocked: (account) => (account.configDir !== undefined && claudeSignIns.busy(account.configDir) ? 'That account is signing in; it starts once the sign-in is over.' : null),
+        // Nothing launches in a folder a Claude sign-in is running in (prism-acp: one process per folder; Tynn #1011), nor on a
+        // CLI this start may be replacing (Tynn #1153).
+        launchBlocked: (account) => (account.configDir !== undefined && claudeSignIns.busy(account.configDir) ? 'That account is signing in; it starts once the sign-in is over.' : providerHold.words(account.provider)),
         // An account's first use (Tynn #1084): its usage is read when it has none of its own, and the panel's "still on" count moves.
         onAccountUsed: (account) => { void usageProbes.request(account); accountsChangedNow?.(); },
         // An agent turned out to stay on its account (or stopped): the Accounts panel's count changes (Tynn #1084).
@@ -2423,7 +2448,7 @@ async function main(): Promise<void> {
         progress,
         log: (line) => { say(line); lifecycleLog(line); },
     }, update, (outcome) => (outcome.kind === 'repaired' ? null : outcome.reason));
-    const featureNative = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, providerHealth, download: downloadFeature, busy: step => hostFeatures?.busy(step),
+    const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, providerHealth, download: downloadFeature, busy: step => hostFeatures?.busy(step),
         // PHP security patches within a line (Tynn #1066): the php sites, a restart onto the new patch, the person's Deck
         // and the agents of each workspace with a site on it, told by Genie (an app's message, read as data).
         phpPatch: {
@@ -2450,6 +2475,12 @@ async function main(): Promise<void> {
             engines: (await hostingStack?.engineStatuses() ?? []).filter(e => e.status === 'running').map(e => e.instance.containerName ?? `${e.instance.engine} ${e.instance.version}`),
         }),
     });
+    // One update of a CLI at a time: the person's Update waits for the start's own (Tynn #1153).
+    const heldTool = (tool: string): string | null => {
+        const provider = START_PROVIDERS.find((p) => PROVIDER_TOOL[p] === tool);
+        return provider !== undefined && providerHold.words(provider) !== null ? `Genie is already checking or updating ${providerName(provider)}, as it does at every start; try again when that is done` : null;
+    };
+    const featureNative: typeof nativeToolchain = { ...nativeToolchain, update: async (tool, ...rest) => { const held = heldTool(tool); return held !== null ? { kind: 'refused', reason: held } : nativeToolchain.update(tool, ...rest); } };
     // PHP STAYS ON THE NEWEST PATCH OF ITS LINE (Tynn #1066): php.net read and the security patches due applied a minute
     // after start (the sites are up by then, so they are restarted onto it), then every six hours. Never rejects.
     const phpPatchPass = () => { void featureNative.php?.applyDue?.(() => {}); };
@@ -3356,27 +3387,39 @@ async function main(): Promise<void> {
     bootStep('spawn hosts', stepAt);
     // A host started late on purpose, for the real-window test only (host-wait-window.ts testReadyDelayMs).
     await sleepFor(testReadyDelayMs(process.env));
+    // Read before anything can start one: who the last host's end recorded.
+    restoreStates.expect(await Promise.all([registryStore.readRunningAtQuit(), registryStore.readInterruptedAtQuit()]).then((lists) => lists.flat().filter((id) => hostRegistry.find(id) !== null), () => []));
+    // From here on this host is a run of its own (Tynn #1153): its end without a clean one is a crash.
+    safeMode.served();
     // The token first, then the record that points at it: a window that reads the record can always read the token.
     await writeTextPrivate(tokenFile, token);
     if (process.platform !== 'win32') chmodSync(tokenFile, 0o600);
     const record: HostRecord = { pid: process.pid, endpoint, protocol: ENGINE_PROTOCOL, build, startedAt: Date.now() };
     await writeTextPrivate(recordFile, JSON.stringify(record));
+    starting.served();
     say(`serving ${endpoint} (protocol ${ENGINE_PROTOCOL}, build ${build})`);
+    lifecycleLog(`host serving pid=${process.pid} build=${build}`);
     // THE AGENTS COME BACK HERE when the launcher started this host (Tynn #1058 L6, boot-restore-owner.ts): it swaps hosts
     // with no window open, so the record the drain wrote is this host's to restore, once, as the window's boot does
     // without a launcher (§7.6, relaunch-restore.ts: spaced starts, the mid-turn ones resumed, each kept until it started).
     if (restoresAtBoot('host', process.env)) {
+        // An agent whose provider is held (its CLI is being replaced) waits for it, then takes its turn.
+        const turn = spacedAfterHold(providerHold, RESTORE_GAP_MS);
         void restoreAfterRelaunch({
             safeMode: safeNow,
             pending: () => registryStore.beginRestore(),
-            started: async (agentId) => { await registryStore.restoreStarted(agentId); },
+            started: async (agentId) => { restoreStates.started(agentId); await registryStore.restoreStarted(agentId); },
             name: (agentId) => hostRegistry.find(agentId)?.name ?? agentId,
             schedule: (fn, ms) => { setTimeout(fn, ms); },
             start: async (agentId, resume) => {
                 const record = hostRegistry.find(agentId);
                 if (!record) return;
+                await turn(record.provider);
+                // Still on the list the shutdown wrote or kept: the next host starts it.
+                if (shuttingDown) throw new Error('Genie is shutting down');
                 const started = host.start(record, phoneCwd(record));
                 if (!started.ok) {
+                    restoreStates.failed(record.id);
                     if (resume) await host.recordOwed(record.id, RESUME_AFTER_RESTART, 'genie');
                     throw new Error(started.reason);
                 }
@@ -3411,6 +3454,12 @@ async function main(): Promise<void> {
             // ITS TERMINALS (§7.1: nothing Genie spawned outlives it; Tynn #953): this host holds them, so it ends them, never
             // a window asking for it first. An upgrade once jammed on 31 orphaned OpenConsole.exe processes.
             terminalHost.closeAll();
+            // A CLI being replaced is given its end (bounded, under the launcher's own stall bound); one that is still cut off is
+            // checked and repaired at the next start (cli-update-marks.ts).
+            if (START_PROVIDERS.some((p) => providerHold.words(p) !== null)) {
+                stopping.step('tool updates');
+                await Promise.race([Promise.all(START_PROVIDERS.map((p) => providerHold.wait(p))), sleepFor(30_000)]);
+            }
             stopping.step('services');
             files?.close();
             issueWatch.stop();

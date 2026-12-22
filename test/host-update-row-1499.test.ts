@@ -34,10 +34,10 @@ describe('registered as a row: the launcher’s since L6 (Tynn #1058), with its 
      * electron-updater scripts below stay on disk for the bridge release (L9), and no row runs them.
      */
     it('linux.sh: host-update then its rollback, after client-only-update, run by launcher-updates-row.mjs', () => {
-        expect(linuxRows.slice(-6)).toEqual(['client-only-update', 'host-update', 'host-update-rollback', 'launcher-self-update', 'migrate-single-install', 'version-skew']);
+        expect(linuxRows.slice(-8)).toEqual(['client-only-update', 'host-update', 'host-update-rollback', 'host-update-slow-tools', 'host-update-rollback-hung', 'launcher-self-update', 'migrate-single-install', 'version-skew']);
         expect(linuxRow('host-update')).toBe('row_host-update() { need_build && need_tracks && need_display && on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/host-update" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9416 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row host-update; }');
         expect(linuxRow('host-update-rollback')).toBe('row_host-update-rollback() { need_build && need_tracks && need_display && on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/host-update-rollback" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9417 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row host-update-rollback; }');
-        expect(linuxSh).toMatch(/\n\s*client-only-update\|host-update\|host-update-rollback\) echo 1500 ;;/);
+        expect(linuxSh).toMatch(/\n\s*client-only-update\|host-update\|host-update-rollback\|host-update-slow-tools\|host-update-rollback-hung\) echo 1500 ;;/);
         const reaped = /case " ([^"\n]*) " in\n\s*\*" \$name "\*\) reap_leftovers "\$name" ;;/.exec(linuxSh)?.[1]?.split(' ');
         expect(reaped).toContain('host-update');
         expect(reaped).toContain('host-update-rollback');
@@ -45,10 +45,10 @@ describe('registered as a row: the launcher’s since L6 (Tynn #1058), with its 
     });
 
     it('windows.ps1: the same order, their functions, their ceiling; the old script is run by no row', () => {
-        expect(windowsRows.slice(-6)).toEqual(['client-only-update', 'host-update', 'host-update-rollback', 'launcher-self-update', 'migrate-single-install', 'version-skew']);
+        expect(windowsRows.slice(-8)).toEqual(['client-only-update', 'host-update', 'host-update-rollback', 'host-update-slow-tools', 'host-update-rollback-hung', 'launcher-self-update', 'migrate-single-install', 'version-skew']);
         expect(windowsPs1).toContain("function Row-host-update {\n    Need-Build; Need-Tracks; Need-TestMachine\n    Invoke-LauncherUpdatesRow 'host-update' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'host-update'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9416'; LAUNCHER_ROW_DEADLINE_MS = '1620000' }\n}");
         expect(windowsPs1).toContain("function Row-host-update-rollback {\n    Need-Build; Need-Tracks; Need-TestMachine\n    Invoke-LauncherUpdatesRow 'host-update-rollback' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'host-update-rollback'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9417'; LAUNCHER_ROW_DEADLINE_MS = '1620000' }\n}");
-        expect(windowsPs1).toMatch(/\n\s*\{ \$_ -in 'client-only-update', 'host-update', 'host-update-rollback' \} \{ return 1800 \}/);
+        expect(windowsPs1).toMatch(/\n\s*\{ \$_ -in 'client-only-update', 'host-update', 'host-update-rollback', 'host-update-slow-tools', 'host-update-rollback-hung' \} \{ return 1800 \}/);
         expect(windowsPs1).not.toContain('vm-windows-update.ps1');
     });
 

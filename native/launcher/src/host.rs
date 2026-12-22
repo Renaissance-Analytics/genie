@@ -1,13 +1,14 @@
 //! STARTING AND STOPPING THE HOST. `ensure_host`: adopt a live host that answers a `hello` on the engine protocol the
 //! launcher speaks, else start `host.current` from its verified folder, detached, inheriting only its log, and wait for
-//! it to write `host.json` and answer. `stop_host`: the graceful stop (`engine.shutdown`), then wait for its pid.
+//! it to write `host.json` and answer, for as long as its start moves (Tynn #1153). `stop_host`: the graceful stop (`engine.shutdown`), then wait for its pid.
 
 use crate::layout::Roots;
 use ed25519_dalek::VerifyingKey;
 use serde_json::Value;
 use std::time::Duration;
 
-/// How long a new host has to write host.json and answer a hello (the spec's rollback bound, 60 s).
+/// How long a new host's start may stand still before it has written host.json and answered a hello (the spec's rollback
+/// bound, 60 s). Until Tynn #1153 it was the whole of its start.
 pub const HOST_READY: Duration = Duration::from_secs(60);
 /// How long a host has to go after `engine.shutdown` (INSTALL_WAIT_MS's order).
 pub const HOST_GONE: Duration = Duration::from_secs(120);
@@ -54,12 +55,18 @@ fn read_token(roots: &Roots) -> Result<String, String> {
 
 /// One conversation with the host, bounded by `timeout`: hello, then each call in turn. The welcome, then each result.
 fn converse(record: &HostRecord, token: &str, calls: &[(&str, Value)], timeout: Duration) -> Result<Vec<Value>, String> {
+    converse_hearing(record, token, calls, timeout).map(|(answers, _)| answers)
+}
+
+/// `converse`, and whether the host is in safe mode, which it tells every link as it opens (`safeMode.event`).
+fn converse_hearing(record: &HostRecord, token: &str, calls: &[(&str, Value)], timeout: Duration) -> Result<(Vec<Value>, Option<bool>), String> {
     let endpoint = record.endpoint.clone();
     let token = token.to_string();
     let calls: Vec<(String, Value)> = calls.iter().map(|(m, a)| (m.to_string(), a.clone())).collect();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let run = || -> Result<Vec<Value>, String> {
+        let run = || -> Result<(Vec<Value>, Option<bool>), String> {
+            let mut safe = None;
             let stream = LocalStream::connect(&endpoint, timeout).map_err(|e| format!("the host's endpoint did not answer ({e})"))?;
             let mut out = stream.try_clone().map_err(|e| e.to_string())?;
             let mut lines = BufReader::new(stream);
@@ -84,13 +91,16 @@ fn converse(record: &HostRecord, token: &str, calls: &[(&str, Value)], timeout: 
                 out.flush().map_err(|e| e.to_string())?;
                 loop {
                     let v = read(method)?;
+                    if v["kind"] == "event" && v["channel"] == "safeMode.event" {
+                        safe = v["payload"]["active"].as_bool();
+                    }
                     if v["kind"] == "result" && v["id"] == id {
                         answers.push(v);
                         break;
                     }
                 }
             }
-            Ok(answers)
+            Ok((answers, safe))
         };
         let _ = tx.send(run());
     });
@@ -113,13 +123,64 @@ pub fn host_log(roots: &Roots) -> std::path::PathBuf {
 
 /// `{how: adopted|started, pid, build}`, or the person's words.
 pub fn ensure_host(roots: &Roots, keys: &[VerifyingKey]) -> Result<Value, String> {
-    ensure_host_within(roots, keys, ready_bound())
+    ensure_host_within(roots, keys, StartBounds::from_env()).map_err(|e| e.words)
+}
+
+/// How a new host is waited for (Tynn #1153, issue #840), as `StopBounds` is for its stop: as long as its start moves, up to
+/// `max`; one that stands still for `stall` is ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartBounds {
+    pub stall: Duration,
+    pub max: Duration,
+}
+
+impl StartBounds {
+    /// `stall`: `ready_bound`. `max`: ten minutes, or GENIE_LAUNCHER_HOST_START_MAX_MS (a VM row's: with 60 000 this launcher
+    /// waits as one from before #1153 did).
+    pub fn from_env() -> StartBounds {
+        StartBounds { stall: ready_bound(), max: env_ms("GENIE_LAUNCHER_HOST_START_MAX_MS").unwrap_or(Duration::from_secs(10 * 60)) }
+    }
+}
+
+/// How a start did not come up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartFault {
+    /// Nothing was started (no build, a build that does not verify), or a running host does not answer.
+    NotStarted,
+    /// It exited by itself before it answered.
+    Exited,
+    /// This launcher ended it: it stood still, or passed the maximum.
+    Ended,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartError {
+    pub fault: StartFault,
+    /// The pid it had, when it was started.
+    pub pid: Option<u32>,
+    pub words: String,
+}
+
+impl From<String> for StartError {
+    fn from(words: String) -> StartError {
+        StartError { fault: StartFault::NotStarted, pid: None, words }
+    }
+}
+
+impl From<&str> for StartError {
+    fn from(words: &str) -> StartError {
+        words.to_string().into()
+    }
 }
 
 /// How long a new host has to write host.json and answer: HOST_READY, or GENIE_LAUNCHER_HOST_READY_MS (a test's, a VM
 /// row's rollback case).
 pub fn ready_bound() -> Duration {
-    std::env::var("GENIE_LAUNCHER_HOST_READY_MS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|ms| *ms > 0).map(Duration::from_millis).unwrap_or(HOST_READY)
+    env_ms("GENIE_LAUNCHER_HOST_READY_MS").unwrap_or(HOST_READY)
+}
+
+fn env_ms(name: &str) -> Option<Duration> {
+    std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok()).filter(|ms| *ms > 0).map(Duration::from_millis)
 }
 
 /// One call to the running host on the launcher's link: its result's value, or why not.
@@ -131,8 +192,8 @@ pub fn call(roots: &Roots, method: &str, args: Value, timeout: Duration) -> Resu
     if r["ok"] == true { Ok(r["value"].clone()) } else { Err(r["reason"].as_str().unwrap_or("the host refused").to_string()) }
 }
 
-/// `ensure_host`, a new host given `ready` to answer.
-pub fn ensure_host_within(roots: &Roots, keys: &[VerifyingKey], ready: Duration) -> Result<Value, String> {
+/// `ensure_host`, a new host waited for within `bounds`.
+pub fn ensure_host_within(roots: &Roots, keys: &[VerifyingKey], bounds: StartBounds) -> Result<Value, StartError> {
     if let Some(rec) = read_record(roots).filter(|r| pid_alive(r.pid)) {
         let token = read_token(roots)?;
         return match hello(&rec, &token, Duration::from_secs(10)) {
@@ -149,7 +210,7 @@ pub fn ensure_host_within(roots: &Roots, keys: &[VerifyingKey], ready: Duration)
                 }
                 Ok(json!({"how": "adopted", "pid": rec.pid, "build": rec.build}))
             }
-            Err(why) => Err(format!("A host is running (pid {}) that does not answer this launcher: {why}.", rec.pid)),
+            Err(why) => Err(format!("A host is running (pid {}) that does not answer this launcher: {why}.", rec.pid).into()),
         };
     }
     let mut st = state::read(&roots.state_file())?;
@@ -173,11 +234,14 @@ pub fn ensure_host_within(roots: &Roots, keys: &[VerifyingKey], ready: Duration)
         ("GENIE_RESOURCES".to_string(), program.folder().join("resources").display().to_string()),
     ];
     let log = host_log(roots);
+    let launched = unix_ms();
     let pid = start_detached(&program, &[entry.display().to_string()], &env, &log)?;
     let t = Instant::now();
-    while t.elapsed() < ready {
+    let mut moved = Instant::now();
+    let mut last: Option<String> = None;
+    loop {
         if !pid_alive(pid) {
-            return Err(format!("The new host exited before it answered. The host's log: {}", log.display()));
+            return Err(StartError { fault: StartFault::Exited, pid: Some(pid), words: format!("The new host exited before it answered. The host's log: {}", log.display()) });
         }
         if let Some(rec) = read_record(roots).filter(|r| r.pid == pid) {
             if let Ok(token) = read_token(roots) {
@@ -186,10 +250,118 @@ pub fn ensure_host_within(roots: &Roots, keys: &[VerifyingKey], ready: Duration)
                 }
             }
         }
+        // ITS START MOVES: each change of its step is progress, never a clock, so a host stuck in one step is a stall. An
+        // older host's updates are one step for as long as they themselves said they may take.
+        let step = start_step(roots, pid);
+        if step.is_some() && step != last {
+            last = step;
+            moved = Instant::now();
+        } else if older_host_updating(roots, launched) {
+            moved = Instant::now();
+        }
+        let stalled = moved.elapsed() >= bounds.stall;
+        if stalled || t.elapsed() >= bounds.max {
+            end(pid);
+            wait_gone(pid, Duration::from_secs(10));
+            let at = last.map(|s| format!(" (its last step: {s})")).unwrap_or_default();
+            let why = if stalled { format!("made no progress for {} s", bounds.stall.as_secs()) } else { format!("was still starting after {} s", bounds.max.as_secs()) };
+            return Err(StartError { fault: StartFault::Ended, pid: Some(pid), words: format!("The new host {why} as it started{at}, so it was ended. The host's log: {}", log.display()) });
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
-    end(pid);
-    Err(format!("The new host did not start within a minute, so it was ended. The host's log: {}", log.display()))
+}
+
+/// `<runtime>/host-starting.json` as genie-host writes it (src/core/start-progress.ts): the boot step that ended last, when
+/// it is this pid's.
+pub const START_PROGRESS_FILE: &str = "host-starting.json";
+
+fn start_step(roots: &Roots, pid: u32) -> Option<String> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(roots.runtime_dir().join(START_PROGRESS_FILE)).ok()?).ok()?;
+    if v["pid"].as_u64() != Some(pid as u64) {
+        return None;
+    }
+    v["step"].as_str().map(str::to_string)
+}
+
+/// A HOST FROM BEFORE TYNN #1153 updates its tools before it serves and says only that (`<runtime>/startup-updates.json`,
+/// src/main/startup-updates-file.ts, with no pid): within the limit it gives itself it is not stalled. It must be this
+/// start's (written since `launched`), never one a host that died left. A host with a pid in it serves meanwhile.
+fn older_host_updating(roots: &Roots, launched: u64) -> bool {
+    let Some(v) = std::fs::read_to_string(roots.runtime_dir().join("startup-updates.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return false };
+    let (Some(at), Some(limit)) = (v["startedAt"].as_u64(), v["limitMs"].as_u64()) else { return false };
+    v["pid"].is_null() && at >= launched && unix_ms() <= at.saturating_add(limit)
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// genie-host's clean-exit marker (src/core/safe-mode.ts): without it the next host starts in safe mode.
+pub const CLEAN_EXIT_FILE: &str = "clean-exit.json";
+/// The agents the last host's end recorded, for the next to start again (src/main/store.ts).
+const QUIT_LISTS: [&str; 2] = ["running-at-quit.json", "interrupted-at-quit.json"];
+
+/// WHAT A DRAINED HOST LEFT FOR THE NEXT ONE (Tynn #1153, issue #840), read before the new host starts. A new host that dies
+/// partway spends some of it: an older one takes the clean-exit marker at its boot, and one that had begun to restore has
+/// taken the agents it started off the lists. A launcher that goes back puts it back.
+pub struct QuitRecord {
+    lists: Vec<(&'static str, Option<String>)>,
+    clean_exit: Option<String>,
+}
+
+impl QuitRecord {
+    pub fn read(roots: &Roots) -> QuitRecord {
+        let read = |name: &str| std::fs::read_to_string(roots.runtime_dir().join(name)).ok();
+        QuitRecord { lists: QUIT_LISTS.iter().map(|n| (*n, read(n))).collect(), clean_exit: read(CLEAN_EXIT_FILE) }
+    }
+
+    /// The agents: every one the drain recorded, then any the ended host added.
+    pub fn put_back(&self, roots: &Roots) {
+        for (name, was) in &self.lists {
+            let Some(was) = was else { continue };
+            let file = roots.runtime_dir().join(name);
+            let now = std::fs::read_to_string(&file).ok();
+            if now.as_deref() == Some(was.as_str()) {
+                continue;
+            }
+            let ids = |t: &str| serde_json::from_str::<Vec<Value>>(t).ok();
+            let text = match (ids(was), now.as_deref().and_then(ids)) {
+                (Some(mut all), Some(now)) => {
+                    let more: Vec<Value> = now.into_iter().filter(|id| !all.contains(id)).collect();
+                    all.extend(more);
+                    Value::Array(all).to_string()
+                }
+                _ => was.clone(),
+            };
+            write_whole(&file, &text);
+        }
+    }
+
+    /// After a host THIS LAUNCHER ended to go back: that was no crash, so the drained host's clean end counts again (nothing
+    /// is written when it had not ended cleanly).
+    pub fn clean_again(&self, roots: &Roots) {
+        if let Some(was) = &self.clean_exit {
+            write_whole(&roots.runtime_dir().join(CLEAN_EXIT_FILE), was);
+        }
+    }
+}
+
+/// After a new host that exited BY ITSELF before it served: a crash. It keeps the marker of the host before it, signed with
+/// its own boot, until it serves, and an end the host could not see (a native fault) leaves it there; taken away, so the next
+/// host is in safe mode as it always was.
+pub fn crashed_at_boot(roots: &Roots, pid: u32) {
+    let file = roots.runtime_dir().join(CLEAN_EXIT_FILE);
+    let signed = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["boot"]["pid"].as_u64());
+    if signed == Some(pid as u64) {
+        let _ = std::fs::remove_file(&file);
+    }
+}
+
+fn write_whole(file: &std::path::Path, text: &str) {
+    let tmp = file.with_extension("json.launcher.tmp");
+    if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, file)) {
+        eprintln!("genie: {} could not be written: {e}", file.display());
+    }
 }
 
 /// The single-app install's host copy (P6-1's `<data root>/host/`: `runtime-<electron>-host/` and each bundle committed by
@@ -278,9 +450,16 @@ pub fn stop_host_with(roots: &Roots, bounds: StopBounds) -> Result<Value, String
 pub fn activity(roots: &Roots) -> Option<Value> {
     let rec = read_record(roots).filter(|r| pid_alive(r.pid))?;
     let token = read_token(roots).ok()?;
-    let answers = converse(&rec, &token, &[("engine.activity", json!([]))], Duration::from_secs(3)).ok()?;
+    let (answers, safe) = converse_hearing(&rec, &token, &[("engine.activity", json!([]))], Duration::from_secs(3)).ok()?;
     let r = answers.get(1)?;
-    if r["ok"] == true { Some(r["value"].clone()) } else { None }
+    if r["ok"] != true {
+        return None;
+    }
+    let mut v = r["value"].clone();
+    if let (Some(safe), true) = (safe, v.is_object()) {
+        v["safeMode"] = json!(safe);
+    }
+    Some(v)
 }
 
 /// `<runtime>/host-stopping.json` as genie-host writes it (src/core/stop-progress.ts): its pid, its step, what is left.
@@ -289,4 +468,40 @@ pub const STOP_PROGRESS_FILE: &str = "host-stopping.json";
 fn read_progress(file: &std::path::Path) -> Option<(u32, String, u64)> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
     Some((u32::try_from(v["pid"].as_u64()?).ok()?, v["step"].as_str()?.to_string(), v["remaining"].as_u64().unwrap_or(0)))
+}
+
+/// WHERE EACH OF `names` IS NOW, BY THE HOST'S OWN WORD (Tynn #1153): `[{name, state}]`, state `back`, `starting`,
+/// `not-started`, or `unknown` when the host does not answer. A host from before it says who runs, and (to every link, as it
+/// opens) whether it is in safe mode, which starts nobody; whoever else is still to come.
+pub fn agent_states(roots: &Roots, names: &[String]) -> Vec<Value> {
+    let said = activity(roots);
+    // Two agents may have one name: each is matched once.
+    let mut told: Vec<(String, String)> = Vec::new();
+    let mut rest = "unknown";
+    if let Some(a) = &said {
+        let word = |v: &Value| v.as_str().unwrap_or("").to_string();
+        match a["restored"].as_array() {
+            Some(rows) => told.extend(rows.iter().map(|r| (word(&r["name"]), word(&r["state"])))),
+            None => rest = if a["safeMode"] == true { "not-started" } else { "starting" },
+        }
+        for n in a["agentNames"].as_array().into_iter().flatten().map(word) {
+            // Running is back, whatever its restore says; one the host did not have to restore is running too.
+            let restored = a["restored"].is_array();
+            if let Some(i) = told.iter().position(|(name, state)| restored && *name == n && state != "back") {
+                told[i].1 = "back".to_string();
+            } else if !restored || !told.iter().any(|(name, _)| *name == n) {
+                told.push((n, "back".to_string()));
+            }
+        }
+        if a["restored"].is_array() {
+            rest = "not-started";
+        }
+    }
+    names
+        .iter()
+        .map(|name| {
+            let state = told.iter().position(|(n, _)| n == name).map(|i| told.remove(i).1).unwrap_or_else(|| rest.to_string());
+            json!({"name": name, "state": state})
+        })
+        .collect()
 }

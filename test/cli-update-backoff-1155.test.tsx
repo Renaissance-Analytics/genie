@@ -5,6 +5,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderHealth } from '../src/core/provider-health.js';
+import { ProviderHold } from '../src/core/provider-hold.js';
 import type { ToolStatus } from '../src/core/toolchain.js';
 import type { FeatureAction, ToolchainRefusal } from '../src/renderer/features.js';
 import { ToolCardView } from '../src/renderer/components/FeatureSurfaces.js';
@@ -122,6 +123,58 @@ describe('the start’s update after a failure', () => {
         expect(withUpdateFailures([row], h.book())[0]).toMatchObject({ updateFailed: { version: '0.179.0', reason: FAILED.reason } });
         expect(withUpdateFailures([{ ...row, installed: '0.179.0' }], h.book())[0]).not.toHaveProperty('updateFailed');
         expect(withUpdateFailures([{ ...row, tool: 'git' }], h.book())[0]).not.toHaveProperty('updateFailed');
+    });
+});
+
+// The host serves first and holds each provider's agents until its update is settled (Tynn #1153, core/provider-hold.ts).
+describe('the agents held while the start updates', () => {
+    async function holding() {
+        const h = await host();
+        const hold = new ProviderHold(() => {});
+        /** One start with both CLIs due; each installer ends when the test says. */
+        const begin = async () => {
+            for (const p of ['claude', 'codex']) hold.hold(p, `checking ${p}`);
+            const ends: Record<string, () => void> = {};
+            const run = applyStartupUpdates({
+                runtime: h.dir, safeMode: false, env: {}, hold, log: () => {},
+                check: async (p) => ({ ...health(h.state.installed), provider: p }),
+                fetchJson: async () => ({ version: h.state.newest }),
+                toolchain: {
+                    update: async (tool: string, version?: string) => {
+                        await new Promise<void>((ok) => { ends[tool] = ok; });
+                        return tool === 'codex' ? h.update(version) : { kind: 'repaired', from: h.state.installed, to: version };
+                    },
+                    updateHeld: (tool: string, from: string, to: string) => (tool === 'codex' ? h.book().held('codex', from, to) : null),
+                } as never,
+            });
+            return { run, ends };
+        };
+        return { h, hold, begin };
+    }
+
+    it('a failed update lets its agents go once its installer has ended', async () => {
+        const { h, hold, begin } = await holding();
+        const { run, ends } = await begin();
+        await vi.waitFor(() => { expect(ends['claude-code']).toBeDefined(); });
+        ends['claude-code']!();
+        await vi.waitFor(() => { expect(ends['codex']).toBeDefined(); });
+        expect(hold.words('codex')).toMatch(/updating Codex/);
+        ends['codex']!();
+        expect((await run)!.failed.map((f) => f.reason)).toEqual([FAILED.reason]);
+        expect(hold.words('codex')).toBeNull();
+        expect(h.book().latest('codex')).toMatchObject({ to: '0.179.0', times: 1 });
+    });
+
+    it('an update held back holds no agent, not even while another CLI is still updating', async () => {
+        const { h, hold, begin } = await holding();
+        await h.start();
+        const { run, ends } = await begin();
+        await vi.waitFor(() => { expect(ends['claude-code']).toBeDefined(); });
+        expect(hold.words('claude')).toMatch(/updating Claude Code/);
+        expect(hold.words('codex')).toBeNull();
+        ends['claude-code']!();
+        expect((await run)!.failed).toEqual([]);
+        expect(h.ran).toEqual(['0.179.0']);
     });
 });
 

@@ -1,23 +1,29 @@
 import { compareVersions } from './host-version.js';
 import type { ProviderHealth } from './provider-health.js';
+import type { ProviderHold } from './provider-hold.js';
 import type { RepairOutcome } from './toolchain.js';
 
 /**
- * DUE UPDATES AT HOST START, BEFORE ANYTHING ELSE (Tynn #1067; the owner, 2026-11-26: "the genie should be handling cli
- * upgrades automatically on startup before any other processes start happening"). Pure; genie-host supplies the ports.
+ * THE AGENT CLIs' DUE UPDATES AT HOST START (Tynn #1067; the owner, 2026-11-26: "the genie should be handling cli upgrades
+ * automatically on startup"). Pure; genie-host supplies the ports.
  *
- * At boot no agent is running yet, so a provider CLI's update replaces nothing in use — the one moment it can be applied
- * with no drain at all. genie-host runs these before it composes hosting (sites), opens its process book (kept processes,
- * schedules) and its flows, and before it serves a window (which starts agents). Each step is said through `progress` (a
- * file any waiting window reads) and the lifecycle log.
+ * At its start no agent runs yet, so a provider CLI's update replaces nothing in use, with no drain at all. THE HOST DOES NOT
+ * WAIT FOR THEM (Tynn #1153, issue #840): they used to run before it served, and every launcher ends a host that has not
+ * answered in 60 s, which one slow installer passes. It serves at once and each provider's agents are HELD (provider-hold.ts)
+ * until that provider is settled: nothing due, updated, failed, or its installer really ended. Each step is said through
+ * `progress` (a file) and the lifecycle log.
  *
- * THE LIMIT: the host is never held forever. Finding what is due counts against it too (an offline check). At the limit the
- * host starts as usual and the log says so; the step that was running is left to its own limit, and its end is logged.
+ * THE LIMITS: finding what is due holds everybody, so it has its own short one (an offline check): past it nothing updates
+ * on this start. At the whole limit no further update begins, and those providers are let go. The installer that is still
+ * running is left to its own limit, and its provider is held until it has ended: a CLI is never replaced under an agent.
  */
 
 export const STARTUP_UPDATES_LIMIT_MS = 180_000;
+export const STARTUP_CHECK_LIMIT_MS = 30_000;
 
 export interface StartupProgress {
+    /** The host that writes it (Tynn #1153); absent from an older one, whose updates ran before it served. */
+    readonly pid?: number;
     readonly step: string;
     readonly startedAt: number;
     readonly limitMs: number;
@@ -25,6 +31,8 @@ export interface StartupProgress {
 
 export interface StartupUpdateTask {
     readonly label: string;
+    /** Whose CLI it replaces: held while it runs. */
+    readonly provider: string;
     /** Resolves to what it did, in words; throws with why it did not. `say` is the task's own step. */
     run(say: (step: string) => void): Promise<string>;
 }
@@ -34,6 +42,11 @@ export interface StartupUpdatePorts {
     readonly progress: (state: StartupProgress | null) => void;
     readonly log: (line: string) => void;
     readonly now: () => number;
+    /** The providers held for this start, and the hold they are let go from. */
+    readonly providers?: readonly string[];
+    readonly hold?: ProviderHold;
+    /** The host is stopping: no further update begins. */
+    readonly stopping?: () => boolean;
 }
 
 export interface StartupUpdatesReport {
@@ -66,17 +79,30 @@ export interface StartupTaskPorts {
     readonly update: (provider: string, progress: (step: string | null) => void, version: string) => Promise<RepairOutcome | { readonly kind: 'refused'; readonly reason: string }>;
     /** This update failed before and waits (Tynn #1155, core/cli-update-backoff.ts): why, and until when; `null` = run it. */
     readonly held?: (provider: string, from: string, to: string) => { readonly reason: string; readonly until: number } | null;
-    /** PHP's live patch source (php-live): applies the security patches due within each installed line. Absent = not in this build. */
-    readonly php?: (progress: (step: string | null) => void) => Promise<{ readonly updated: readonly string[]; readonly failed: readonly { readonly version: string; readonly reason: string }[] }>;
+    /** The providers whose update a host died in (cli-update-marks.ts), their repair, and that one is settled. */
+    readonly interrupted?: () => readonly string[];
+    readonly repair?: (provider: string, progress: (step: string | null) => void) => Promise<string>;
+    readonly settled?: (provider: string) => void;
     /** Why a CLI is not updated (current, not installed, no newest version, could not be checked), one line each. */
     readonly log?: (line: string) => void;
 }
 
-/** The start's tasks: one per CLI whose update is due (checked side by side), then PHP's patches when the hook is there. */
+/**
+ * The start's tasks: one per CLI whose update is due (checked side by side). A CLI a host died updating, that no longer runs,
+ * is repaired instead. PHP's patches are not here: the host's own pass applies them to a running Genie (php-live).
+ */
 export async function startupTasks(ports: StartupTaskPorts): Promise<StartupUpdateTask[]> {
+    const interrupted = ports.interrupted?.() ?? [];
     const due = await Promise.all(ports.providers.map(async (p) => {
         try {
-            const [health, latest] = await Promise.all([ports.check(p.provider), ports.latest(p.npmPackage)]);
+            const cut = interrupted.includes(p.provider);
+            // A repair needs no newest version, and must not wait for one that cannot be read.
+            const health = await ports.check(p.provider);
+            if (cut && health !== null) {
+                if (!health.installed) return { ...p, repair: true as const };
+                ports.settled?.(p.provider);
+            }
+            const latest = await ports.latest(p.npmPackage);
             if (cliUpdateDue(health, latest)) {
                 const from = cliVersion(health!.version)!, to = cliVersion(latest)!;
                 if (health!.copy?.using === 'chosen') { ports.log?.(`startup updates: ${p.label} ${from}: you chose this program, so it is not updated (latest ${to})`); return null; }
@@ -95,7 +121,15 @@ export async function startupTasks(ports: StartupTaskPorts): Promise<StartupUpda
     const tasks: StartupUpdateTask[] = [];
     for (const d of due) {
         if (d === null) continue;
+        if ('repair' in d) {
+            const repair = ports.repair;
+            if (!repair) continue;
+            ports.log?.(`startup updates: ${d.label} does not run: the last update of it was cut off`);
+            tasks.push({ label: `Repairing ${d.label}`, provider: d.provider, run: async (say) => { const words = await repair(d.provider, (step) => { if (step) say(step); }); ports.settled?.(d.provider); return words; } });
+            continue;
+        }
         tasks.push({
+            provider: d.provider,
             label: `Updating ${d.label} ${d.from} → ${d.to}`,
             run: async (say) => {
                 const outcome = await ports.update(d.provider, (step) => { if (step) say(step); }, d.to);
@@ -105,24 +139,13 @@ export async function startupTasks(ports: StartupTaskPorts): Promise<StartupUpda
             },
         });
     }
-    const php = ports.php;
-    if (php) {
-        tasks.push({
-            label: 'Applying PHP security updates',
-            run: async (say) => {
-                const r = await php((step) => { if (step) say(step); });
-                if (r.failed.length > 0) throw new Error(`${r.failed.map((f) => `${f.version}: ${f.reason}`).join('; ')}${r.updated.length > 0 ? ` (updated: ${r.updated.join(', ')})` : ''}`);
-                return r.updated.length > 0 ? `PHP updated: ${r.updated.join(', ')}` : 'PHP: nothing due';
-            },
-        });
-    }
     return tasks;
 }
 
 const why = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** Run the start's updates within `limitMs`. Never throws; resolves at the latest at the limit. */
-export function runStartupUpdates(ports: StartupUpdatePorts, limitMs: number = STARTUP_UPDATES_LIMIT_MS): Promise<StartupUpdatesReport> {
+/** Run the start's updates within `limitMs`. Never throws; resolves at the latest at the limit. Lets go of every held provider. */
+export function runStartupUpdates(ports: StartupUpdatePorts, limitMs: number = STARTUP_UPDATES_LIMIT_MS, checkLimitMs: number = STARTUP_CHECK_LIMIT_MS): Promise<StartupUpdatesReport> {
     const startedAt = ports.now();
     let closed = false;
     let current = 'Checking for tool updates';
@@ -130,6 +153,8 @@ export function runStartupUpdates(ports: StartupUpdatePorts, limitMs: number = S
     let task = current;
     const ran: { label: string; words: string }[] = [];
     const failed: { label: string; reason: string }[] = [];
+    /** The providers whose update has not begun: at the limit it never will, so nothing holds them any more. */
+    let waiting: string[] = [];
     const say = (step: string): void => {
         current = step;
         if (closed) return;
@@ -137,6 +162,7 @@ export function runStartupUpdates(ports: StartupUpdatePorts, limitMs: number = S
     };
     const clear = (): void => { try { ports.progress(null); } catch { /* as above */ } };
     const log = (line: string): void => { try { ports.log(line); } catch { /* as above */ } };
+    const letGo = (provider: string): void => { ports.hold?.release(provider); };
     log(`startup updates: begin limit=${Math.round(limitMs / 1000)}s`);
 
     return new Promise<StartupUpdatesReport>((resolve) => {
@@ -147,7 +173,8 @@ export function runStartupUpdates(ports: StartupUpdatePorts, limitMs: number = S
             clear();
             const report = { ran: [...ran], failed: [...failed], timedOut, ms: ports.now() - startedAt };
             if (timedOut === null) log(`startup updates: done ms=${report.ms} ran=${ran.length} failed=${failed.length}`);
-            else log(`startup updates: time limit ${Math.round(limitMs / 1000)}s reached during "${timedOut}"; starting as usual`);
+            else log(`startup updates: time limit ${Math.round(limitMs / 1000)}s reached during "${timedOut}"; no further update begins`);
+            for (const provider of waiting.splice(0)) letGo(provider);
             resolve(report);
         };
         // An elapsed timer, as the host-update drain's bound: a wall-clock correction cannot lengthen the wait.
@@ -155,8 +182,25 @@ export function runStartupUpdates(ports: StartupUpdatePorts, limitMs: number = S
         void (async () => {
             say(current);
             let tasks: readonly StartupUpdateTask[] = [];
-            try { tasks = await ports.tasks(); } catch (error) { log(`startup updates: what is due could not be read: ${why(error)}`); }
+            let checkTimer: ReturnType<typeof setTimeout> | undefined;
+            try {
+                const late = new Promise<null>((r) => { checkTimer = setTimeout(() => r(null), Math.min(checkLimitMs, limitMs)); });
+                const found = await Promise.race([ports.tasks(), late]);
+                if (found === null) log(`startup updates: what is due was not known within ${Math.round(Math.min(checkLimitMs, limitMs) / 1000)}s; nothing updates on this start`);
+                else tasks = found;
+            } catch (error) { log(`startup updates: what is due could not be read: ${why(error)}`); }
+            clearTimeout(checkTimer);
+            for (const p of ports.providers ?? []) if (!tasks.some((t) => t.provider === p)) letGo(p);
+            // Said for each before the first begins: the one behind it waits for its own update, not for a check.
+            for (const t of tasks) ports.hold?.hold(t.provider, `Genie is ${t.label.charAt(0).toLowerCase()}${t.label.slice(1)}; this agent starts by itself when that is done.`);
+            waiting = tasks.map((t) => t.provider);
             for (const t of tasks) {
+                if (closed || ports.stopping?.() === true) {
+                    log(`startup updates: ${t.label}: not begun (${closed ? 'the limit was reached' : 'the host is stopping'})`);
+                    letGo(t.provider);
+                    continue;
+                }
+                waiting = waiting.filter((p) => p !== t.provider);
                 task = t.label;
                 say(t.label);
                 try {
@@ -168,6 +212,8 @@ export function runStartupUpdates(ports: StartupUpdatePorts, limitMs: number = S
                     failed.push({ label: t.label, reason: why(error) });
                     log(closed ? `startup updates: after the limit: ${t.label} failed: ${why(error)}` : `startup update failed: ${t.label}: ${why(error)}`);
                 }
+                // Only now: its installer has ended, whatever the limit said meanwhile.
+                letGo(t.provider);
             }
             finish(null);
         })();

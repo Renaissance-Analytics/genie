@@ -1,24 +1,27 @@
-import { runStartupUpdates, startupTasks, STARTUP_UPDATES_LIMIT_MS, type StartupUpdatesReport, type StartupUpdateTask } from '../core/startup-updates.js';
+import type { ProviderHold } from '../core/provider-hold.js';
+import { runStartupUpdates, startupTasks, STARTUP_CHECK_LIMIT_MS, STARTUP_UPDATES_LIMIT_MS, type StartupUpdatesReport, type StartupUpdateTask } from '../core/startup-updates.js';
 import { HOST_TOOLS } from '../core/toolchain.js';
 import { PROVIDER_TOOL } from '../core/cli-repair.js';
 import { providerName } from '../core/provider-health.js';
 import type { FeaturePorts } from './feature-ipc.js';
+import { readCliUpdateMarks, writeCliUpdateMark } from './cli-update-marks.js';
 import { writeStartupProgress } from './startup-updates-file.js';
 
 /**
- * GENIE-HOST'S START, UPDATES FIRST (Tynn #1067) — the host-side half of core/startup-updates.ts. genie-host awaits this
- * before it composes hosting, opens its process book and flows, or serves a window (see its boot). The CLI updates are the
- * toolchain's own (`update`, the same Update a Toolchain row runs: the program the agents run, judged by the version after);
- * PHP's is php-live's `php.applyDue` on the same toolchain port, when this build has it. Progress goes to the file a waiting
- * window reads (startup-updates-file.ts) and every line to the lifecycle log.
+ * GENIE-HOST'S CLI UPDATES AT ITS START (Tynn #1067) — the host-side half of core/startup-updates.ts. genie-host begins them
+ * early in its boot and never waits for them (Tynn #1153): the providers' agents are held instead. The updates are the
+ * toolchain's own (`update`, the same Update a Toolchain row runs: the program the agents run, judged by the version after).
+ * Progress goes to a file (startup-updates-file.ts) and every line to the lifecycle log.
  */
 
 type Toolchain = NonNullable<FeaturePorts['toolchain']>;
-type PhpApplyDue = (progress: (step: string | null) => void) => Promise<{ readonly updated: readonly string[]; readonly failed: readonly { readonly version: string; readonly reason: string }[] }>;
 
 export interface StartupUpdatesHostInput {
     readonly runtime: string;
-    readonly toolchain: Pick<Toolchain, 'update' | 'updateHeld'> & { readonly php?: unknown };
+    readonly toolchain: Pick<Toolchain, 'update' | 'repairCli' | 'updateHeld'>;
+    /** Holds every provider named here until it is settled (`START_PROVIDERS`, held before this is called). */
+    readonly hold?: ProviderHold;
+    readonly stopping?: () => boolean;
     readonly check: Parameters<typeof startupTasks>[0]['check'];
     readonly fetchJson: (url: string) => Promise<unknown>;
     readonly log: (line: string) => void;
@@ -27,12 +30,15 @@ export interface StartupUpdatesHostInput {
     readonly safeMode: boolean;
 }
 
-/** A test machine's stand-in update that takes a known time (GENIE_TEST_STARTUP_UPDATE_MS), for the ordering and limit rows only. */
+/** The providers whose CLI a start may replace. */
+export const START_PROVIDERS: readonly string[] = Object.keys(PROVIDER_TOOL);
+
+/** A test machine's stand-in update that takes a known time (GENIE_TEST_STARTUP_UPDATE_MS), for the ordering and limit rows only: it stands for Codex's. */
 export function testStartupTask(env: Readonly<Record<string, string | undefined>>): StartupUpdateTask | null {
     const raw = env['GENIE_TEST_STARTUP_UPDATE_MS'];
     if (env['GENIE_TEST_MACHINE'] !== '1' || raw === undefined || !/^\d+$/.test(raw)) return null;
     const ms = Math.min(Number(raw), 600_000);
-    return { label: 'Test update', run: (say) => new Promise((done) => { say('Waiting on purpose (GENIE_TEST_STARTUP_UPDATE_MS)'); setTimeout(() => done(`waited ${ms} ms`), ms); }) };
+    return { label: 'Test update', provider: 'codex', run: (say) => new Promise((done) => { say('Waiting on purpose (GENIE_TEST_STARTUP_UPDATE_MS)'); setTimeout(() => done(`waited ${ms} ms`), ms); }) };
 }
 
 /** The limit: three minutes; a test machine may name another (GENIE_TEST_STARTUP_LIMIT_MS). */
@@ -60,9 +66,8 @@ const npmLatest = async (fetchJson: (url: string) => Promise<unknown>, pkg: stri
 };
 
 export async function applyStartupUpdates(input: StartupUpdatesHostInput): Promise<StartupUpdatesReport | null> {
-    if (input.safeMode) { input.log('startup updates: skipped (safe mode)'); return null; }
+    if (input.safeMode) { input.log('startup updates: skipped (safe mode)'); for (const p of START_PROVIDERS) input.hold?.release(p); return null; }
     const test = testStartupTask(input.env);
-    const applyDue = (input.toolchain.php as { applyDue?: PhpApplyDue } | undefined)?.applyDue;
     const providers = Object.entries(PROVIDER_TOOL).flatMap(([provider, tool]) => {
         const npmPackage = HOST_TOOLS.find((t) => t.name === tool)?.npmPackage;
         return npmPackage ? [{ provider, label: providerName(provider), npmPackage }] : [];
@@ -75,10 +80,19 @@ export async function applyStartupUpdates(input: StartupUpdatesHostInput): Promi
             latest: (pkg) => npmLatest(input.fetchJson, pkg),
             update: (provider, progress, version) => input.toolchain.update(PROVIDER_TOOL[provider]!, version, progress),
             held: (provider, from, to) => input.toolchain.updateHeld?.(PROVIDER_TOOL[provider]!, from, to) ?? null,
-            ...(applyDue ? { php: applyDue } : {}),
+            interrupted: () => readCliUpdateMarks(input.runtime),
+            settled: (provider) => { writeCliUpdateMark(input.runtime, provider, false); },
+            ...(input.toolchain.repairCli ? { repair: async (provider: string, progress: (step: string | null) => void) => {
+                const outcome = await input.toolchain.repairCli!(provider, progress);
+                if (outcome.kind !== 'repaired') throw new Error(outcome.reason);
+                return outcome.words;
+            } } : {}),
         })),
-        progress: (state) => { try { writeStartupProgress(input.runtime, state); } catch (error) { input.log(`startup updates: progress not written: ${error instanceof Error ? error.message : String(error)}`); } },
+        progress: (state) => { try { writeStartupProgress(input.runtime, state === null ? null : { ...state, pid: process.pid }); } catch (error) { input.log(`startup updates: progress not written: ${error instanceof Error ? error.message : String(error)}`); } },
         log: input.log,
         now: Date.now,
-    }, startupLimitMs(input.env));
+        providers: START_PROVIDERS,
+        ...(input.hold ? { hold: input.hold } : {}),
+        ...(input.stopping ? { stopping: input.stopping } : {}),
+    }, startupLimitMs(input.env), STARTUP_CHECK_LIMIT_MS);
 }
