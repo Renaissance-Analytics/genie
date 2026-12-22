@@ -1,7 +1,7 @@
 import { CouncilError, generateKey, keyIdOf, publicKeyOf, type Ballot, type Charter, type Impact, type Proposal, type Ruling, type Verdict, type Workflow } from '../core/council/index.js';
 import { instructionShaped } from '../core/instruction-shape.js';
 import { secretIn, type EnvValues } from '../core/secret-scan.js';
-import type { Council, CouncilStore, Member, NewMember, NewProposal, RoundView, Vote } from './council-store.js';
+import type { Council, CouncilStore, Member, NewMember, NewProposal, PutTo, RoundView, Vote } from './council-store.js';
 import type { Keychain, SecretName } from './keychain.js';
 
 /**
@@ -48,9 +48,9 @@ export interface SeenCouncil { readonly council: Council; readonly charter: Char
 export interface CouncilsForAgents {
     list(me: Me): Promise<{ readonly councils: readonly Council[]; readonly waiting: readonly Waiting[] }>;
     get(me: Me, what: { readonly council: string } | { readonly ref: string }): Promise<SeenCouncil | SeenProposal>;
-    propose(me: Me, council: string | undefined, input: ProposalInput): Promise<Proposal>;
+    propose(me: Me, council: string | undefined, input: ProposalInput): Promise<Proposal & PutTo>;
     vote(me: Me, ref: string, vote: Vote): Promise<{ readonly ballot_id: number; readonly proposal: Proposal }>;
-    revise(me: Me, ref: string, approach: string): Promise<Proposal>;
+    revise(me: Me, ref: string, approach: string): Promise<Proposal & PutTo>;
     withdraw(me: Me, ref: string): Promise<Proposal>;
     ruling(me: Me, ref: string): Promise<{ readonly ruling: Ruling; readonly fault: string | null }>;
 }
@@ -140,11 +140,12 @@ export class CouncilDesk implements CouncilsForAgents {
         };
     }
 
-    async propose(me: Me, council: string | undefined, input: ProposalInput): Promise<Proposal> {
+    async propose(me: Me, council: string | undefined, input: ProposalInput): Promise<Proposal & PutTo> {
         const id = council ?? this.#only(me, input);
         const { store } = this.#council(me, id);
         await this.#clean(me, input);
-        return store.initiate(id, { ...input, initiator: me.agent });
+        const proposal = await store.initiate(id, { ...input, initiator: me.agent });
+        return { ...proposal, ...store.putTo(id, proposal.ref) };
     }
 
     async vote(me: Me, ref: string, vote: Vote) {
@@ -156,11 +157,11 @@ export class CouncilDesk implements CouncilsForAgents {
         return { ballot_id, proposal: await this.#settled(store, council, ref) };
     }
 
-    async revise(me: Me, ref: string, approach: string): Promise<Proposal> {
+    async revise(me: Me, ref: string, approach: string): Promise<Proposal & PutTo> {
         const { store, council } = this.#find(me, ref);
         await this.#clean(me, approach);
         await this.#settled(store, council, ref);
-        return store.revise(council, ref, me.agent, approach);
+        return { ...(await store.revise(council, ref, me.agent, approach)), ...store.putTo(council, ref) };
     }
 
     async withdraw(me: Me, ref: string): Promise<Proposal> {

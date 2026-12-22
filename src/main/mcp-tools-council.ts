@@ -2,7 +2,7 @@ import type { JsonObject, McpToolResult } from '@particle-academy/prism-mcp';
 import { CouncilError } from '../core/council/index.js';
 import { builtinToolDefinition, declareBuiltinTool, type BuiltinTool } from './builtin-tool.js';
 import { flagsIn, wordsIn, wordsOf, type CouncilsForAgents, type Me, type ProposalInput, type SeenProposal } from './council-desk.js';
-import type { Vote } from './council-store.js';
+import type { PutTo, Vote } from './council-store.js';
 import { callerFrom } from './mcp-callers.js';
 import { MIRRORED_TERMINAL_ID, type Caller, type Registration } from './mcp-tools.js';
 
@@ -52,6 +52,9 @@ function refusal(action: Action, args: Readonly<Record<string, unknown>>): strin
         if (!takes.has(name)) return `\`${name.slice(0, 40)}\` is not something \`${action}\` takes: it takes ${[...takes.keys()].join(', ') || 'nothing'}. Who you are is your session. Nothing was done`;
         if (TEXT.has(name) && (typeof value !== 'string' || value.trim() === '')) return `\`${name}\` is a text. Nothing was done`;
     }
+    if (action === 'propose' && args.subjects !== undefined && !(Array.isArray(args.subjects) && args.subjects.length && args.subjects.every((s) => typeof s === 'string' && s.trim() !== ''))) {
+        return '`subjects` names at least one thing the proposal touches, in the council’s words: they decide who is asked. Nothing was done';
+    }
     const missing = [...takes].find(([name, needed]) => needed && args[name] === undefined);
     return missing ? `${action} needs \`${missing[0]}\`. Nothing was done` : null;
 }
@@ -63,6 +66,12 @@ function writtenBy(who: string, words: Readonly<Record<string, unknown>>): objec
 }
 
 const standing = (p: { ref: string; state: string; round?: number | undefined }) => ({ ref: p.ref, state: p.state, ...(p.round === undefined ? {} : { round: p.round }) });
+
+/** Who was asked, so that whoever started it sees at once when nobody has to answer. */
+const started = (p: Parameters<typeof standing>[0] & PutTo) => ({
+    ...standing(p), must_vote: p.must_vote, asked: p.asked,
+    ...(p.must_vote.length ? {} : { nobody: 'Nobody has to vote on this: no member depends on these subjects, so the workflow’s `unopposed_rule` decides. If somebody should, withdraw it and name the subjects they depend on' }),
+});
 
 function proposalView({ council, proposal: p, round, tier, voted, ballots, counts }: SeenProposal): object {
     return {
@@ -106,13 +115,13 @@ async function act(councils: CouncilsForAgents, me: Me, action: Action, args: Re
         }
         case 'propose': {
             const input = { pros: [], cons: [], evidence: [], links: [], kind_data: {}, ...given('project', 'kind', 'title', 'summary', 'approach', 'subjects', 'pros', 'cons', 'evidence', 'links', 'kind_data') } as unknown as ProposalInput;
-            return ok(standing(await councils.propose(me, args.council, input)));
+            return ok(started(await councils.propose(me, args.council, input)));
         }
         case 'vote': {
             const { ballot_id, proposal } = await councils.vote(me, args.ref, given('round', 'digest', 'verdict', 'impacts', 'alternative', 'reason') as unknown as Vote);
             return ok({ ...standing({ ref: proposal.ref, state: proposal.state, round: args.round }), ballot_id });
         }
-        case 'revise': return ok(standing(await councils.revise(me, args.ref, args.approach)));
+        case 'revise': return ok(started(await councils.revise(me, args.ref, args.approach)));
         case 'withdraw': return ok(standing(await councils.withdraw(me, args.ref)));
         case 'ruling': {
             const { ruling, fault } = await councils.ruling(me, args.ref);
@@ -150,7 +159,7 @@ export const COUNCIL_TOOL: BuiltinTool = declareBuiltinTool(
     'The councils you are a member of: agents who agree on something shared before it changes. Who you are is your session; your vote is signed for you. '
         + 'Actions: `list` — your councils, and what waits on you. '
         + '`get` {council} — a council, its members and its workflows; {council, project, kind} — one workflow; {ref} — a proposal, with its round, digest and the votes you may see. '
-        + '`propose` {project, kind, title, summary, approach, subjects, pros?, cons?, evidence?, links?, kind_data?, council?} — start one: its workflow opens the first round or puts it to an owner. '
+        + '`propose` {project, kind, title, summary, approach, subjects, pros?, cons?, evidence?, links?, kind_data?, council?} — start one: its workflow opens the first round or puts it to an owner, and the answer says who must vote and who is only asked. '
         + '`vote` {ref, round, digest, verdict, impacts?, alternative?, reason?} — round and digest from `get`; an objection needs `impacts`, an abstention a `reason`; vote again to change it while the round is open. '
         + '`revise` {ref, approach} — the next round’s approach, for whoever started it. '
         + '`withdraw` {ref} — take it back, for whoever started it. '
@@ -169,7 +178,7 @@ export const COUNCIL_TOOL: BuiltinTool = declareBuiltinTool(
             title: { type: 'string', description: 'propose: one line.' },
             summary: { type: 'string', description: 'propose: what and why, short.' },
             approach: { type: 'string', description: 'propose / revise: exactly what is voted on. Each round’s votes are bound to it.' },
-            subjects: { ...texts, description: 'propose: what it touches, in the council’s words. They decide who is asked.' },
+            subjects: { ...texts, minItems: 1, description: 'propose: what it touches, by the subjects `get` {council} shows for it and its members. They decide who is asked; one the council does not know is refused.' },
             pros: texts,
             cons: texts,
             evidence: { type: 'array', description: 'propose: what shows it.' },

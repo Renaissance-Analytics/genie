@@ -242,6 +242,8 @@ const instant = (ms: number): string => new Date(ms).toISOString().replace('.000
 const FINAL: readonly string[] = ['approved', 'rejected', 'withdrawn', 'revoked'];
 /** A ballot as its member gives it; the host adds the rest. */
 export type Vote = Omit<Ballot, 'schema' | 'proposal' | 'nonce'>;
+/** Who a proposal is put to: those who must vote, and those who are only asked. */
+export interface PutTo { readonly must_vote: readonly string[]; readonly asked: readonly string[] }
 export interface RoundView { readonly number: number; readonly digest: string; readonly deadline: string }
 
 export class CouncilStore {
@@ -313,6 +315,14 @@ export class CouncilStore {
     round(council: string, ref: string): RoundView | null {
         const round = this.#round(council, ref);
         return round && { number: round.number, digest: round.digest, deadline: round.extended_until ?? round.closes_at };
+    }
+
+    /** Who the open round asks; before a round opens, whom it would ask as the members stand now. */
+    putTo(council: string, ref: string): PutTo {
+        const proposal = this.#proposal(council, ref);
+        const asked = proposal.state === 'round_open' ? this.#seats(council, ref, proposal.round!) : this.#touched(council, proposal).map((t) => ({ ...t, member: t.is.member }));
+        const names = (tier: string): string[] => asked.filter((m) => m.tier === tier).map((m) => m.member);
+        return { must_vote: names('required'), asked: names('informed') };
     }
 
     /** Whether this agent is a member whose proof holds now. Throws while Genie cannot tell who is signed in. */
@@ -493,6 +503,7 @@ export class CouncilStore {
         const person = this.#ports.owner();
         if (!(person.kind === 'person' && person.id === input.initiator && charter.owners.includes(person.id))) this.#standing(w, council, input.initiator);
         if (!this.workflow(council, input.project, input.kind)) throw new CouncilError(`this council has no workflow for ${input.kind} in ${input.project}`);
+        this.#knownSubjects(council, input);
         const n = this.#all('SELECT 1 FROM proposals WHERE council = ?', council).length + 1;
         const record: Proposal = {
             ...input, schema: 'council/proposal.v1', council, ref: `${slug}-${String(n).padStart(4, '0')}`, state: 'draft',
@@ -744,11 +755,30 @@ export class CouncilStore {
      * who must vote is suspended no round opens, rather than one decided without it.
      */
     #asked(w: LogWrite, council: string, { project, subjects }: Pick<Proposal, 'project' | 'subjects'>): { member: string; tier: 'required' | 'informed' }[] {
-        const touches = (named: Subjects): boolean => (Object.hasOwn(named, project) ? named[project]! : []).some((s) => subjects.includes(s));
-        return this.members(council).filter((m) => m.state !== 'removed').flatMap((m) => {
-            if (touches(m.subjects)) return [{ member: this.#standing(w, council, m.member).member, tier: 'required' as const }];
-            return touches(m.watches) && this.#settleStanding(w, council, m) === null ? [{ member: m.member, tier: 'informed' as const }] : [];
+        return this.#touched(council, { project, subjects }).flatMap(({ is, tier }) => {
+            if (tier === 'required') return [{ member: this.#standing(w, council, is.member).member, tier }];
+            return this.#settleStanding(w, council, is) === null ? [{ member: is.member, tier }] : [];
         });
+    }
+
+    /** The members a proposal touches, whether or not they may vote now. */
+    #touched(council: string, { project, subjects }: Pick<Proposal, 'project' | 'subjects'>): { is: Member; tier: 'required' | 'informed' }[] {
+        const touches = (named: Subjects): boolean => namedIn(named, project).some((s) => subjects.includes(s));
+        return this.members(council).filter((m) => m.state !== 'removed').flatMap((is) => (touches(is.subjects) ? [{ is, tier: 'required' as const }] : touches(is.watches) ? [{ is, tier: 'informed' as const }] : []));
+    }
+
+    /**
+     * Refuses a subject nobody has heard of: it would seat nobody, and an unopposed rule could then approve what those it
+     * touches never saw. Known are the council's own list and what its members name for this project, since those are what
+     * decides who is asked (spec §2.1).
+     */
+    #knownSubjects(council: string, { project, subjects }: Pick<Proposal, 'project' | 'subjects'>): void {
+        const members = this.members(council).filter((m) => m.state !== 'removed');
+        const known = new Set([...this.council(council)!.subjects, ...members.flatMap((m) => [...namedIn(m.subjects, project), ...namedIn(m.watches, project)])]);
+        const strange = subjects.filter((s) => !known.has(s));
+        if (!strange.length) return;
+        const those = known.size ? `It knows ${[...known].join(', ')} for ${project}` : 'It knows none yet: its owner has to list them, or give its members some';
+        throw new CouncilError(`This council does not know the subject ${strange.map((s) => `“${s}”`).join(', ')}, so nobody would be asked about it. ${those}`);
     }
 
     #charterRecord(w: LogWrite, council: Charter['council'], version: number, rules: NewCharter, person: string): Charter {
@@ -798,6 +828,8 @@ export class CouncilStore {
 }
 
 const UNCONFIRMED = 'Genie cannot confirm who is signed in to Tynn right now, so this has to wait';
+
+const namedIn = (named: Subjects, project: string): readonly string[] => (Object.hasOwn(named, project) ? named[project]! : []);
 
 /** Whether this workstation signed that this member of this council is who it says, with the ballot key it says. */
 function boundBy({ signature, ...body }: Admission, council: string, member: string, publicKey: string): boolean {
