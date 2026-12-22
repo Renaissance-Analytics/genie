@@ -11,7 +11,7 @@ import {
 
 /**
  * SAFE MODE, GENIE-HOST'S (Tynn #386; core/safe-mode.ts has the rules). Opened ONCE by the host at its boot, right after
- * it holds the endpoint (a second host that exits never touches the marker): the marker is read and removed, the record
+ * it holds the endpoint (a second host that exits never touches the marker): the marker is read (and removed once this host serves), the record
  * written, and from then on every automatic start in the host asks `active()` — the mail wake and IssueWatch's push, the
  * flows' clocks, the scheduled tasks, the process book's restore, the sites, the engines — and the window's boot restore
  * asks it over the engine link. Leaving re-arms the clocks (the host's listener) and starts nothing.
@@ -39,12 +39,14 @@ export class SafeMode {
         this.#view = view;
     }
 
-    static open(runtimeDir: string, options: { readonly now?: () => number; readonly pid?: number; readonly log?: (line: string) => void; readonly cause?: () => string; readonly asyncBeat?: boolean; readonly machineBootedAt?: () => number } = {}): SafeMode {
+    static open(runtimeDir: string, options: { readonly now?: () => number; readonly pid?: number; readonly log?: (line: string) => void; readonly cause?: () => string; readonly asyncBeat?: boolean; readonly machineBootedAt?: () => number; readonly untilServed?: string } = {}): SafeMode {
         const now = options.now ?? Date.now;
         const log = options.log ?? (() => {});
         mkdirSync(runtimeDir, { recursive: true });
         const read = (name: string): string | null => { try { return readFileSync(join(runtimeDir, name), 'utf8'); } catch { return null; } };
-        const cleanExit = parseCleanExit(read(CLEAN_EXIT_FILE));
+        const marker = parseCleanExit(read(CLEAN_EXIT_FILE));
+        // Signed by a boot of THIS build that never served (below): that boot is the last run, and it did not end cleanly.
+        const cleanExit = marker !== null && options.untilServed !== undefined && marker.boot?.build === options.untilServed ? null : marker;
         let causeRead: string | null = null;
         const causeOf = (): string => {
             if (causeRead !== null) return causeRead;
@@ -62,8 +64,6 @@ export class SafeMode {
             // Only a run that ended with no record of its own: a hang or an exit code is a crash whatever followed it.
             ...(options.cause ? { leftATrace: () => { const c = causeOf(); return c !== crashCause(null) && c !== UNKNOWN_CAUSE; } } : {}),
         });
-        // REMOVED AT BOOT: from here on, only this run's own clean end can write it again.
-        rmSync(join(runtimeDir, CLEAN_EXIT_FILE), { force: true });
         // THE CAUSE (cut 3: crash-records.ts `previousRunCause`), read only for a run that did not end cleanly: a kept crash
         // loop after a clean end has no record of its own to read. Never fatal: an unreadable cause is the unknown one.
         let cause = UNKNOWN_CAUSE;
@@ -73,10 +73,30 @@ export class SafeMode {
             : NOT_SAFE;
         const mode = new SafeMode(runtimeDir, now, options.pid ?? process.pid, log, decision.record, view);
         mode.#asyncBeat = options.asyncBeat === true;
+        // REMOVED AT BOOT: from here on, only this run's own clean end can write it again. genie-host removes it once it SERVES
+        // (`untilServed`, its build; Tynn #1153): until then it is signed, so that a launcher that ends this host and starts
+        // the build before it finds that build's clean end still there.
+        if (cleanExit !== null && options.untilServed !== undefined) {
+            mode.#holdsMarker = true;
+            mode.#writeAtomic(CLEAN_EXIT_FILE, { at: cleanExit.at, reason: cleanExit.reason, pid: cleanExit.pid, boot: { pid: mode.#pid, build: options.untilServed, at: now() } });
+        } else rmSync(join(runtimeDir, CLEAN_EXIT_FILE), { force: true });
         mode.#writeRecord();
         if (view.active) log(`safe mode: the last run did not end cleanly${decision.crashLoop ? ' (a crash loop: kept until the person leaves it)' : ''}; nothing starts by itself`);
         return mode;
     }
+
+    /** The run before this one's marker, kept until this host serves. */
+    #holdsMarker = false;
+
+    /** This host serves from now on: the marker of the run before it goes, and an end without its own is a crash. */
+    served(): void {
+        if (!this.#holdsMarker) return;
+        this.#holdsMarker = false;
+        rmSync(join(this.#dir, CLEAN_EXIT_FILE), { force: true });
+    }
+
+    /** This process exits by itself. Before it served, and with no clean end of its own, that is a crash: it takes the marker along. */
+    endedBeforeServing(): void { this.served(); }
 
     active(): boolean {
         return this.#view.active;
@@ -176,6 +196,7 @@ export class SafeMode {
 
     /** The LAST step of the host's own end. Synchronous: the process exits right after it. */
     writeCleanExit(reason: string): void {
+        this.#holdsMarker = false;
         try {
             writeFileSync(join(this.#dir, CLEAN_EXIT_FILE), JSON.stringify({ at: this.#now(), reason, pid: this.#pid }), 'utf8');
         } catch (error) {

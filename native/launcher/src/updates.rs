@@ -90,6 +90,8 @@ pub struct Shared {
     deferred_launcher: Mutex<Option<String>>,
     /// Where the host's update is kept for the next launcher (Tynn #1129): `<runtime>/host-update.json`.
     kept: Mutex<Option<std::path::PathBuf>>,
+    /// The host's last word on the agents of a host that went back, and when (`with_agent_states`).
+    agent_states: Mutex<Option<(Instant, Vec<Value>)>>,
     /// The host update shown is one an earlier launcher began (`restore`).
     taken_up: AtomicBool,
 }
@@ -505,6 +507,58 @@ pub fn tools_changed(shared: &Shared) {
     *shared.tools.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
+/// How long the host's word on its agents is shown before it is asked again (the window draws once a second).
+const STATES_FRESH: Duration = Duration::from_secs(1);
+
+/// THE HOST WENT BACK: WHERE EACH AGENT IS, asked of the host at each look, never assumed (Tynn #1153, issue #840: every agent
+/// was ticked "back" while none ran). `agents.states` for the window's list, and their count in the sentence.
+fn with_agent_states(shared: &Shared, roots: &Roots, mut h: Value) -> Value {
+    if h["phase"] != "rolled-back" {
+        return h;
+    }
+    let names: Vec<String> = h["agents"]["names"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)).collect();
+    if names.is_empty() {
+        return h;
+    }
+    let mut kept = shared.agent_states.lock().unwrap_or_else(|p| p.into_inner());
+    let states = match kept.as_ref().filter(|(at, s)| at.elapsed() < STATES_FRESH && s.len() == names.len()) {
+        Some((_, s)) => s.clone(),
+        None => {
+            let s = host::agent_states(roots, &names);
+            *kept = Some((Instant::now(), s.clone()));
+            s
+        }
+    };
+    drop(kept);
+    let said = h["said"].as_str().unwrap_or("").to_string();
+    let (head, log) = said.split_once(" The host's log:").map(|(a, b)| (a.to_string(), format!(" The host's log:{b}"))).unwrap_or((said, String::new()));
+    h["said"] = json!(format!("{head} {}{log}", states_words(&states)));
+    h["agents"]["states"] = json!(states);
+    h
+}
+
+/// "All 3 of your agents are back." / "1 of your 3 agents is back, 1 is starting, 1 did not start."
+fn states_words(states: &[Value]) -> String {
+    let count = |s: &str| states.iter().filter(|a| a["state"] == s).count();
+    let (all, back, starting, not, unknown) = (states.len(), count("back"), count("starting"), count("not-started"), count("unknown"));
+    let are = |n: usize| if n == 1 { "is" } else { "are" };
+    if unknown > 0 {
+        return "The host has not said yet which of your agents are back.".to_string();
+    }
+    if back == all {
+        return if all == 1 { "Your agent is back.".to_string() } else { format!("All {all} of your agents are back.") };
+    }
+    let mut words = format!("{back} of your {all} {} {} back", if all == 1 { "agent" } else { "agents" }, are(back));
+    if starting > 0 {
+        words.push_str(&format!(", {starting} {} starting", are(starting)));
+    }
+    if not > 0 {
+        words.push_str(&format!(", {not} did not start"));
+    }
+    words.push('.');
+    words
+}
+
 /// `launcher.updates`: the last check's rows (with what is ready now, and why the launcher's own did not happen), the host
 /// update in flight or last done, and what the next window is told. No network.
 pub fn view_tracks(shared: &Shared, roots: &Roots) -> Value {
@@ -554,7 +608,7 @@ pub fn view_tracks(shared: &Shared, roots: &Roots) -> Value {
     json!({
         "tracks": rows,
         "checkedAt": *shared.checked_at.lock().unwrap_or_else(|p| p.into_inner()),
-        "hostUpdate": shared.host_update(),
+        "hostUpdate": with_agent_states(shared, roots, shared.host_update()),
         "said": shared.said.lock().unwrap_or_else(|p| p.into_inner()).clone(),
         "ready": shared.ready_count(),
     })
@@ -732,8 +786,8 @@ fn point_host(roots: &Roots, host_build: &str, client: Option<&str>) -> Result<(
 }
 
 /// THE SWAP, once the host that drained has said it is going (`launcher.apply {track: host, afterPid}`): wait for its pid,
-/// point the host and its client, start the new host; a new host that does not answer in time is ended and the old one
-/// started again. What every open window is told, when the client moved.
+/// point the host and its client, start the new host; a new host whose start stands still is ended and the old one
+/// started again, with what the drain recorded put back (Tynn #1153). What every open window is told, when the client moved.
 pub fn swap_host(shared: &Shared, roots: &Roots, after_pid: u32) -> Option<Value> {
     let keys = keys::trusted_keys(roots);
     let Ok(st) = state::read(&roots.state_file()) else { return None };
@@ -756,7 +810,8 @@ pub fn swap_host(shared: &Shared, roots: &Roots, after_pid: u32) -> Option<Value
         return None;
     }
     shared.host_phase("starting", from.as_deref(), &to, None);
-    match host::ensure_host_within(roots, &keys, host::ready_bound()) {
+    let drained = host::QuitRecord::read(roots);
+    match host::ensure_host_within(roots, &keys, host::StartBounds::from_env()) {
         Ok(_) => {
             shared.host_phase("done", from.as_deref(), &to, None);
             retain(shared, roots, Track::Host);
@@ -764,6 +819,22 @@ pub fn swap_host(shared: &Shared, roots: &Roots, after_pid: u32) -> Option<Value
             m.with_client.filter(|c| prev_client.as_deref() != Some(c.as_str())).map(|c| json!({"kind": "event", "name": "launcher.updateReady", "track": "client", "build": c}))
         }
         Err(why) => {
+            // A host this launcher ended to go back is no crash: the drained host's clean end counts again. One that exited by
+            // itself is one, and the host gone back to starts in safe mode.
+            if why.fault == host::StartFault::Exited {
+                if let Some(pid) = why.pid {
+                    host::crashed_at_boot(roots, pid);
+                }
+            } else {
+                drained.clean_again(roots);
+            }
+            drained.put_back(roots);
+            let short = match why.fault {
+                host::StartFault::Exited => "closed as it started",
+                host::StartFault::Ended => "did not answer in time",
+                host::StartFault::NotStarted => "could not be started",
+            };
+            let why = why.words;
             eprintln!("genie: the new host {to} did not come up ({why}); going back");
             let log = host::host_log(roots);
             let Some(back) = from.clone() else {
@@ -775,18 +846,19 @@ pub fn swap_host(shared: &Shared, roots: &Roots, after_pid: u32) -> Option<Value
                 shared.host_phase("failed", Some(&back), &to, Some(e));
                 return None;
             }
-            match host::ensure_host_within(roots, &keys, host::HOST_READY) {
+            match host::ensure_host_within(roots, &keys, host::StartBounds::from_env()) {
                 Ok(_) => shared.host_phase(
                     "rolled-back",
                     Some(&back),
                     &to,
-                    Some(format!("The new host did not start within a minute, so Genie went back to {back}. Your agents are back. The host's log: {}", log.display())),
+                    // What its agents do is said as the host says it, at each look (`with_agent_states`).
+                    Some(format!("The new host {short}, so Genie went back to {back}. The host's log: {}", log.display())),
                 ),
                 Err(again) => shared.host_phase(
                     "failed",
                     Some(&back),
                     &to,
-                    Some(format!("The new host did not start within a minute, and {back} did not start again either ({again}). The host's log: {}", log.display())),
+                    Some(format!("The new host {short}, and {back} did not start again either ({}). The host's log: {}", again.words, log.display())),
                 ),
             }
             None

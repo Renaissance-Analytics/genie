@@ -1,5 +1,6 @@
 import { adoptWindowEnv } from './session-engine-server.js';
 import { runCliRepair, runCliUpdate } from './cli-repair.js';
+import { writeCliUpdateMark } from './cli-update-marks.js';
 import { execFileRunner, probeToolLive, probeToolsLive, execFileText } from './toolchain-runner.js';
 import { latestIndex, runUpdate, type CommandRunner, type LanguageUpdatePorts } from './toolchain-prober.js';
 import { pacmanDbPath, pacmanSync, withPacmanLatest } from './pacman.js';
@@ -20,7 +21,7 @@ import { httpFetchOver, installPhpVersion, listPhpVersions, managedPhp, nodePhpV
 import { availableParallelism, userInfo } from 'node:os';
 import { dockerAccount, probeDockerHealth, startDocker, withDockerHealth } from './docker-engine.js';
 import type { ToolStatus } from '../core/toolchain.js';
-import { userHome } from './paths.js';
+import { runtimeDir, userHome } from './paths.js';
 import { join } from 'node:path';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { PhpReleaseFeed } from './php-release-feed.js';
@@ -234,6 +235,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         refreshPath: () => refreshPersistedPath({ platform: process.platform as Platform, run: execFileRunner, env: processEnv }),
         check: (p: string) => providerHealth.refresh(p),
         progress,
+        // A host that dies while it is replaced repairs it at its next start (Tynn #1153).
+        mark: (p: string, on: boolean) => { try { writeCliUpdateMark(runtimeDir(deps.home), p, on); } catch { /* the update goes on; only the next start knows less */ } },
     });
     // An agent CLI's row Update (Tynn #734) updates the program the agents run, read again from the same resolution.
     const AGENT_CLI_PROVIDER: Readonly<Record<string, string>> = { 'claude-code': 'claude', codex: 'codex' };

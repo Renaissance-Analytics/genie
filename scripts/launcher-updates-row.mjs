@@ -4,7 +4,7 @@
  * "What the CI rows become"). One script, four rows, both OSes:
  *
  *   node scripts/launcher-updates-row.mjs --row client-only-update | host-update | host-update-rollback | launcher-self-update
- *                                              | version-skew
+ *                                              | host-update-slow-tools | host-update-rollback-hung | version-skew
  *
  * EVERY ROW starts the same way. A home of its own (HOME, USERPROFILE, APPDATA, LOCALAPPDATA, XDG_CONFIG_HOME,
  * XDG_DATA_HOME), seeded with smoke-seed.mjs. The package-tracks row's signed packages (release/tracks/packages, the build
@@ -91,7 +91,7 @@
  */
 import {
     OS, OwnPids, SYNC_MS, WIN, alive, check, commandLine, contiguous, descends, executableOf, freePort, identityOf, openClient, openLinuxTrayMenu, ownHome,
-    parents, pressKey, processesNamed, providerStarts, providerUnderHost, readJson, readOr, readProcesses, refuse, restoredStream, run, since, shot, sleep, step,
+    parents, pressKey, processesNamed, providerStarts, spawnHostPids, providerUnderHost, readJson, readOr, readProcesses, refuse, restoredStream, run, since, shot, sleep, step,
     testMachineOrRefuse, ticksOf, until, wireAttach, wireCall, wireHello,
 } from './launcher-row-lib.mjs';
 import { ARCH, PLATFORM, startFeed } from './ci/local-track-feed.mjs';
@@ -104,7 +104,18 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readF
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
-const ROWS = ['client-only-update', 'host-update', 'host-update-rollback', 'launcher-self-update', 'version-skew'];
+/*
+ * THE HOST'S START, AS IT WENT WRONG ON 2026-12-21 (Tynn #1153, issue #840):
+ *   host-update-slow-tools     the new host has a Codex update that takes 90 s (GENIE_TEST_STARTUP_UPDATE_MS), and the launcher
+ *                              waits 60 s in all, as every launcher from before #1153 does. The update is done within that,
+ *                              the agents (Codex's) start only once the tool's update has ended, each once.
+ *   host-update-rollback-hung  the new host boots all the way (it takes the clean-exit marker in hand, starts the sites) and
+ *                              never serves: the launcher ends it and goes back. Three agents, a kept process and a site must
+ *                              all run again, with no safe mode, and the screen says each agent's real state.
+ */
+const ROWS = ['client-only-update', 'host-update', 'host-update-rollback', 'host-update-slow-tools', 'host-update-rollback-hung', 'launcher-self-update', 'version-skew'];
+/** How the NEW host fails: it exits at once, or it never serves. */
+const HOST_BREAKS = { 'host-update-rollback': 'exit', 'host-update-rollback-hung': 'hang' };
 const ROW = (() => { const i = process.argv.indexOf('--row'); return i > 0 ? process.argv[i + 1] : null; })();
 run.name = `launcher-updates ${ROW ?? '(no row)'}`;
 step('0.1', `reading the settings (row ${ROW})`);
@@ -213,12 +224,14 @@ const BROKEN_HOST = [
     'process.exit(3);',
     '',
 ].join('\n');
+/** THE HUNG HOST (host-update-rollback-hung): the real host, told to wait two minutes at its last step before it serves. */
+const HUNG_HOST = "/* The hung host of the host-update-rollback-hung row; never shipped. */ process.env.GENIE_TEST_HOST_READY_DELAY_MS = '120000';\n";
 async function brokenHostPackage() {
     const tree = join(HOME, 'broken-host-tree');
     const entry = join(tree, 'app', 'dist', 'main', 'host.js');
     cpSync(join(TREES, 'host'), tree, { recursive: true });
     if (!existsSync(entry)) refuse(`the host's tree has no app/dist/main/host.js to break (${entry})`);
-    writeFileSync(entry, BROKEN_HOST);
+    writeFileSync(entry, HOST_BREAKS[ROW] === 'hang' ? HUNG_HOST + readFileSync(entry, 'utf8') : BROKEN_HOST);
     const dir = await newPackage('host', { from: tree, dir: join(HOME, 'broken-host-package'), notes: `What is new in host ${NEW} (it cannot start).` });
     rmSync(tree, { recursive: true, force: true });
     return dir;
@@ -330,6 +343,8 @@ function finish() {
         'client-only-update': `the client and the browser went to ${NEW} from the launcher's feed while the host and every provider kept their pids and every tick streamed; the next window ran ${NEW}`,
         'host-update': `the host went ${OLD} -> ${NEW} through its own drain and the launcher's swap; every agent came back once`,
         'host-update-rollback': `a host ${NEW} that could not start was ended and Genie went back to ${OLD}; every agent came back once`,
+        'host-update-slow-tools': `a launcher that waits a minute in all took the host ${OLD} -> ${NEW} with a 90 s tool update due; the agents started once it had ended, each once`,
+        'host-update-rollback-hung': `a host ${NEW} that never served was ended and Genie went back to ${OLD}, not in safe mode; the agents, the kept process and the site all run again`,
         'launcher-self-update': `the launcher ${OLD} handed its endpoint to ${NEW}; the host and every provider kept their pids`,
         'version-skew': `the installed client ${NEW} ran against the installed host ${OLD}, and the client ${OLD} against the host ${NEW}, a turn streamed both ways in each`,
     }[ROW];
@@ -395,10 +410,10 @@ try {
         await offer('browser', await newPackage('browser'));
         // The host is offered too, for the tray's "Update host" (NEW in its tooltip) in its screenshot; this row never applies it.
         await offer('host', await newPackage('host'));
-    } else if (ROW === 'host-update' || ROW === 'version-skew') {
+    } else if (['host-update', 'host-update-slow-tools', 'version-skew'].includes(ROW)) {
         await offer('client', await newPackage('client'));
         await offer('host', await newPackage('host'));
-    } else if (ROW === 'host-update-rollback') {
+    } else if (HOST_BREAKS[ROW]) {
         await offer('client', await newPackage('client'));
         await offer('host', await brokenHostPackage());
     } else {
@@ -413,7 +428,9 @@ console.log(`  the feed ${feed.url} offers ${published.map((t) => `${t} ${NEW}`)
 step('0.10', 'the launcher started (serve; its feed, no timer, its tray probe) (≤ 30 s)');
 {
     const log = openSync(LAUNCHER_LOG, 'a');
-    const env = { ...process.env, GENIE_LAUNCHER_FEED: feed.url, GENIE_LAUNCHER_AUTO_CHECK: '0', GENIE_LAUNCHER_TRAY_PROBE: '1', ...(ROW === 'host-update-rollback' ? { GENIE_LAUNCHER_HOST_READY_MS: '20000' } : {}) };
+    const env = { ...process.env, GENIE_LAUNCHER_FEED: feed.url, GENIE_LAUNCHER_AUTO_CHECK: '0', GENIE_LAUNCHER_TRAY_PROBE: '1', ...(HOST_BREAKS[ROW] ? { GENIE_LAUNCHER_HOST_READY_MS: '20000' } : {}),
+        // Both bounds 60 s: the flat minute of a launcher from before Tynn #1153. The host it starts inherits the slow update.
+        ...(ROW === 'host-update-slow-tools' ? { GENIE_LAUNCHER_HOST_READY_MS: '60000', GENIE_LAUNCHER_HOST_START_MAX_MS: '60000', GENIE_TEST_STARTUP_UPDATE_MS: '90000' } : {}) };
     const child = spawn(LAUNCHER, ['serve'], { detached: !WIN, stdio: ['ignore', log, log], windowsHide: false, env });
     if (Number.isInteger(child.pid)) launcherPids.add(child.pid);
     child.unref();
@@ -440,8 +457,10 @@ function ensureHostByCli() {
     try { value = JSON.parse(said.split(/\r?\n/).filter((l) => l.startsWith('{')).pop() ?? 'null'); } catch { /* said below */ }
     return r.status === 0 && value ? { ok: true, value } : { ok: false, reason: `genie ensure-host exited ${r.status}: ${said.slice(0, 300)}` };
 }
-step('0.11', `the host, started through the launcher (${ROW === 'host-update-rollback' ? 'genie ensure-host' : 'launcher.ensureHost'}, ≤ 120 s)`);
-const ensured = ROW === 'host-update-rollback' ? ensureHostByCli() : await wireCall(RUNTIME, 'launcher.ensureHost', [], 120_000);
+/** Its own environment for the NEW host only (a short bound, a slow update): the first host is started by the CLI. */
+const FIRST_BY_CLI = Boolean(HOST_BREAKS[ROW]) || ROW === 'host-update-slow-tools';
+step('0.11', `the host, started through the launcher (${FIRST_BY_CLI ? 'genie ensure-host' : 'launcher.ensureHost'}, ≤ 120 s)`);
+const ensured = FIRST_BY_CLI ? ensureHostByCli() : await wireCall(RUNTIME, 'launcher.ensureHost', [], 120_000);
 if (Number.isInteger(ensured.value?.pid)) hostPids.add(ensured.value.pid);
 if (!ensured.ok || ensured.value?.build !== OLD) await refuseCleanly(`the launcher did not start the host ${OLD}: ${ensured.reason ?? JSON.stringify(ensured.value)}`);
 console.log(`  ${JSON.stringify(ensured.value)}`);
@@ -610,6 +629,7 @@ function watchUpdate() {
     const phases = [];
     let record = [];
     let last = null;
+    let firstBack = null;
     let stopped = false;
     const providers = (async () => {
         while (!stopped) {
@@ -625,6 +645,7 @@ function watchUpdate() {
             const u = await updatesNow();
             if (u?.hostUpdate && typeof u.hostUpdate === 'object') {
                 last = u.hostUpdate;
+                if (last.phase === 'rolled-back') firstBack ??= last;
                 if (phases[phases.length - 1] !== last.phase) { phases.push(last.phase); console.log(`  [${since()}] hostUpdate: ${last.phase}${last.said ? ` — ${last.said}` : ''}`); }
             }
             await sleep(1_000);
@@ -633,11 +654,40 @@ function watchUpdate() {
     return {
         last: () => last,
         phases: () => [...phases],
-        async stop() { stopped = true; await Promise.all([providers, launcher]); return { seen, phases: [...phases], record, last }; },
+        async stop() { stopped = true; await Promise.all([providers, launcher]); return { seen, phases: [...phases], record, last, firstBack }; },
     };
 }
 
+const LIFECYCLE_LOG = join(RUNTIME, 'lifecycle.log');
+/** What the host says of its sites and kept processes, through this client. */
+const runtimeNow = (session) => session.cdp.evaluate(`(window.genieTest ?? window.genie).features.snapshot().then((f) => ({
+    sites: (f.hosting?.sites ?? []).map((s) => ({ id: s.id, name: s.name, state: s.state, port: s.port ?? null })),
+    processes: (f.hosting?.processes ?? []).map((p) => ({ id: p.id, name: p.name, state: p.state, pid: p.pid ?? null })) }))`, 15_000);
+const KEPT = 'row-kept-process';
+const SITE = 'row-site';
+const keptIn = (r) => r?.processes.find((p) => p.name === KEPT);
+const siteIn = (r) => r?.sites.find((s) => s.name === SITE);
+/** A process the person keeps and a static site, both running, made as a person makes them. */
+async function addProcessAndSite(session) {
+    step('9b', `a kept process and a site of the workspace, running (≤ 60 s)`);
+    const act = (action) => session.cdp.evaluate(`(window.genieTest ?? window.genie).features.act(${JSON.stringify(action)}).then(() => 'ok', (e) => String(e?.message ?? e))`, 30_000);
+    const w = (await session.cdp.evaluate('window.genieTest.snapshot()', 15_000)).workspaces[0];
+    const folder = join(w.path, 'repos', 'row-site');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'index.html'), 'the row site');
+    writeFileSync(join(folder, 'keep.cjs'), 'setInterval(() => {}, 1000);\n');
+    const made = await act({ kind: 'hosting.createProcess', workspaceId: w.id, workspacePath: w.path, name: KEPT, command: 'node repos/row-site/keep.cjs', restart: 'on-failure' });
+    const site = await act({ kind: 'hosting.createSite', workspaceId: w.id, repoPath: folder, form: { name: SITE, mode: 'static', devServer: null, hostPort: null, root: '.', spa: false } });
+    const up = await until(async () => { const r = await runtimeNow(session); return keptIn(r)?.state === 'running' && siteIn(r)?.state === 'running' ? r : null; }, 60_000);
+    check(up !== null, '9b. CONTROL: the kept process and the site run before the update', `${made} / ${site}: ${JSON.stringify(up ?? await runtimeNow(session).catch((e) => e.message))}`);
+    return { keptPid: keptIn(up)?.pid ?? null };
+}
+
 async function hostUpdate(broken) {
+    const hung = broken === 'hang';
+    const slow = ROW === 'host-update-slow-tools';
+    const extras = hung ? await addProcessAndSite(a) : null;
+    const lifecycleAt = readOr(LIFECYCLE_LOG).length;
     const expectBuild = broken ? OLD : NEW;
     step('10', 'launcher.check: the host and its client made READY, nothing applied (≤ 600 s)');
     const checked = await wireCall(RUNTIME, 'launcher.check', [{ tools: false }], 600_000);
@@ -679,7 +729,7 @@ async function hostUpdate(broken) {
     await sleep(1_500);
     const during = watch.last()?.phase;
     check(BUSY.includes(during), `12e. the Updates window is photographed while the host is updating (${during})`);
-    shot(broken ? `host-update-rollback-progress-${OS}.png` : `host-update-progress-${OS}.png`);
+    shot(broken ? `${ROW}-progress-${OS}.png` : `host-update-progress-${OS}.png`);
 
     const left = until(() => (!alive(a.app.pid) ? watch.last()?.phase ?? '?' : null), 540_000, 200);
     const finalPhase = broken ? 'rolled-back' : 'done';
@@ -699,7 +749,7 @@ async function hostUpdate(broken) {
         const front = await wireCall(RUNTIME, 'launcher.trayAct', [{ action: 'updates' }], 15_000);
         console.log(`  the Updates window brought forward for the shot: ${front.ok ? 'yes' : front.reason}`);
         await sleep(2_000);
-        shot(`host-update-rollback-${OS}.png`);
+        shot(`${ROW}-${OS}.png`);
     }
 
     step('14', `the host after it: a new pid at ${expectBuild}, the old one gone`);
@@ -715,16 +765,17 @@ async function hostUpdate(broken) {
 
     step('15', 'every agent back ONCE: the providers under the new host (≤ 120 s), then 10 s for a second start to show');
     const newHost = rec?.pid ?? -1;
+    const withSpawnHosts = () => new Set([...hostPids, ...spawnHostPids(readOr(HOST_LOG))]);
     // Agents' providers only: every host start runs the stub once more to read who is signed in to Codex (providerStarts).
-    const underNew = async () => { const m = parents(); return providerStarts(((await processesNamed('stub-codex')) ?? []).filter((p) => !beforeKeys.has(p.key) && descends(p.pid, newHost, m)), hostPids).providers; };
-    await until(async () => ((await underNew()).length >= AGENTS ? true : null), 120_000, 2_000);
+    const underNew = async () => { const m = parents(); return providerStarts(((await processesNamed('stub-codex')) ?? []).filter((p) => !beforeKeys.has(p.key) && descends(p.pid, newHost, m)), withSpawnHosts()).providers; };
+    await until(async () => ((await underNew()).length >= AGENTS ? true : null), slow ? 240_000 : 120_000, 2_000);
     await sleep(10_000);
     const live = (await processesNamed('stub-codex')) ?? [];
     const now = await underNew();
     const saw = await watch.stop();
     // What started while it ran, told apart by parent and command line (1217-093159-cf9bd4: the new host's own read of who is
     // signed in to Codex, its direct child for a moment, was the "4th provider"); the reads are shown, never silently dropped.
-    const started = providerStarts([...saw.seen.values()].filter((p) => !beforeKeys.has(p.key)), hostPids);
+    const started = providerStarts([...saw.seen.values()].filter((p) => !beforeKeys.has(p.key)), withSpawnHosts());
     const fresh = started.providers.map((p) => p.key);
     console.log(`  the hosts' own Codex identity reads seen while it ran (not agents' providers): ${started.identityReads.length} ${JSON.stringify(started.identityReads)}`);
     for (const p of now) restoredPids.add(p.pid);
@@ -734,6 +785,26 @@ async function hostUpdate(broken) {
     check(agents.every((ag) => saw.record.includes(ag.id)), "15d. the drain's record (running-at-quit.json) named every agent while the update ran", JSON.stringify(saw.record));
     const spent = await until(() => (idsIn(RUNNING_AT_QUIT).length === 0 ? true : null), 60_000);
     check(spent === true, '15e. the record is spent: the agents were restored from it', JSON.stringify(idsIn(RUNNING_AT_QUIT)));
+
+    const said = readOr(LIFECYCLE_LOG).slice(lifecycleAt).split(/\r?\n/);
+    const lineOf = (re) => said.findIndex((l) => re.test(l));
+    if (slow) {
+        // Against a launcher that waits a minute in all, with 90 s of update due.
+        const serving = lineOf(/host serving /);
+        const over = lineOf(/startup update: Test update/);
+        const firstStart = lineOf(/restore: ticker-\d+-\d+ started/);
+        check(serving >= 0 && over > serving, '15g. the host served BEFORE its tool update had ended', `${said[serving]} / ${said[over]}`);
+        check(over >= 0 && firstStart > over, '15h. no agent of that tool started before its update had ended', `${said[over]} / ${said[firstStart]}`);
+    }
+    if (broken) {
+        check(lineOf(/safe mode: the last run did not end cleanly/) === -1, '15g. the host gone back to is NOT in safe mode', said.filter((l) => /safe mode/.test(l)).join(' | '));
+        const states = (h) => (h?.agents?.states ?? []).map((s) => s.state);
+        const first = states(saw.firstBack);
+        check(first.length === AGENTS && first.filter((s) => s === 'back').length < AGENTS, '15h. as the host was back, its agents were not all said to be: the starts are 3 s apart', `${JSON.stringify(first)} — ${saw.firstBack?.said}`);
+        const settled = await until(async () => { const h = (await updatesNow())?.hostUpdate; return states(h).length === AGENTS && states(h).every((s) => s === 'back') ? h : null; }, 30_000);
+        check(settled !== null && String(settled.said).includes(`All ${AGENTS} of your agents are back.`), '15i. and once each runs, each is said to be back', JSON.stringify(settled ?? (await updatesNow())?.hostUpdate));
+        shot(`${ROW}-all-back-${OS}.png`);
+    }
 
     step('15f', `the window left when the host installed, and the launcher opened Genie again, on the client ${expectBuild} (≤ 60 s)`);
     const reopened = await until(() => {
@@ -758,6 +829,13 @@ async function hostUpdate(broken) {
             ?? await ticksOf(b.cdp, ag.id).catch(() => null);
         check(Boolean(t?.pids.some((pid) => fresh.has(pid))), `16b. ${ag.name} streams again, from a provider the new host started`,
             `ledger to tick ${t?.max}, pids ${JSON.stringify(t?.pids)}; new providers ${JSON.stringify([...fresh])} (before the update: pid ${ag.pid})`);
+    }
+    if (extras) {
+        step('17', 'the kept process and the site run again (≤ 60 s)');
+        const again = await until(async () => { const r = await runtimeNow(b); return keptIn(r)?.state === 'running' && siteIn(r)?.state === 'running' ? r : null; }, 60_000) ?? await runtimeNow(b);
+        const kept = keptIn(again);
+        check(kept?.state === 'running' && Number.isInteger(kept.pid) && alive(kept.pid) && kept.pid !== extras.keptPid, '17a. the kept process runs again, a new process of the host gone back to', JSON.stringify(again.processes));
+        check(siteIn(again)?.state === 'running', '17b. the site runs again', JSON.stringify(again.sites));
     }
 }
 
@@ -939,8 +1017,8 @@ try {
     const controlFailures = run.failures.slice(before);
     if (controlFailures.length) throw new Error(`the controls failed (${controlFailures.join('; ')}): nothing after them could mean anything`);
     if (ROW === 'client-only-update') await clientOnlyUpdate();
-    else if (ROW === 'host-update') await hostUpdate(false);
-    else if (ROW === 'host-update-rollback') await hostUpdate(true);
+    else if (ROW === 'host-update' || ROW === 'host-update-slow-tools') await hostUpdate(null);
+    else if (HOST_BREAKS[ROW]) await hostUpdate(HOST_BREAKS[ROW]);
     else if (ROW === 'version-skew') await versionSkew();
     else await launcherSelfUpdate();
 } catch (error) {

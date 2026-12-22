@@ -9,12 +9,11 @@ import { readStartupProgress } from '../src/main/startup-updates-file.js';
 const TSX = import.meta.resolve('tsx');
 
 /**
- * NOTHING STARTS BEFORE THE START'S UPDATES (Tynn #1067), read from the real genie-host's own lifecycle log. The host is
- * run as its own process with a test update that takes a known time (GENIE_TEST_STARTUP_UPDATE_MS, honoured only with
- * GENIE_TEST_MACHINE=1): its `startup updates: done` line must come BEFORE the host composes hosting (sites), opens its
- * process book (kept processes, schedules) and its flows, and before it serves any window (host.json), which is what starts
- * agents. While it runs, the progress file says it, for the window that waits. With a limit shorter than the update, the
- * host starts at the limit and says so.
+ * THE HOST SERVES FIRST, THE START'S UPDATES RUN BESIDE IT (Tynn #1153; before it, Tynn #1067 ran them before serving, and a
+ * launcher ends a host that has not answered in 60 s). Read from the real genie-host's own lifecycle log: the host is run as
+ * its own process with a test update that takes a known time (GENIE_TEST_STARTUP_UPDATE_MS, honoured only with
+ * GENIE_TEST_MACHINE=1), which stands for a Codex update. #1067's rule holds by the hold: that provider's agents may start
+ * only after its installer ended, limit or no limit.
  *
  * Runs in the test VMs (spawns the host); never on the owner's desktop.
  */
@@ -34,10 +33,11 @@ afterEach(async () => {
     out = '';
 });
 
-async function boot(env: Record<string, string>): Promise<{ log: () => Promise<string>; served: () => Promise<boolean> }> {
+async function boot(env: Record<string, string>, files: Record<string, string> = {}): Promise<{ log: () => Promise<string>; served: () => Promise<boolean> }> {
     home = await mkdtemp(join(tmpdir(), 'genie-host-startup-'));
     await mkdir(join(home, 'runtime'), { recursive: true });
     await writeFile(join(home, 'runtime', 'workspaces.json'), JSON.stringify([]));
+    for (const [name, text] of Object.entries(files)) await writeFile(join(home, 'runtime', name), text);
     host = spawn(process.execPath, ['--import', TSX, 'src/main/genie-host.ts'], {
         env: { ...process.env, GENIE_HOME: home, GENIE_HOST_BUILD: 'test-build', GENIE_HOST_IDLE_MS: '600000', GENIE_SPAWN_HOST_ENTRY: resolve('src/main/spawn-host.ts'), GENIE_TEST_MACHINE: '1', ...env },
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -60,37 +60,65 @@ async function until(what: string, fn: () => Promise<boolean>, ms: number): Prom
 
 const at = (log: string, pattern: RegExp): number => log.split(/\r?\n/).findIndex((l) => pattern.test(l));
 
-describe('genie-host applies the start’s updates before anything starts', () => {
-    it('ORDER, from the lifecycle log: begin → done, then hosting, the process book, flows, then serving; the wait could read the progress meanwhile', async () => {
-        const h = await boot({ GENIE_TEST_STARTUP_UPDATE_MS: '6000' });
-        // While the update runs the host does not serve, and the progress file names the step (what a waiting window shows).
-        await until('the startup update to begin', async () => /startup updates: begin/.test(await h.log()), 120_000);
-        await until('the progress file', async () => readStartupProgress(join(home, 'runtime'), Date.now()) !== null, 10_000);
+describe('genie-host serves first, and holds what is being updated', () => {
+    it('ORDER, from the lifecycle log: the host serves while the update still runs; its launcher waits 60 s at most (Tynn #1153)', async () => {
+        const h = await boot({ GENIE_TEST_STARTUP_UPDATE_MS: '90000' });
+        const from = Date.now();
+        await until('host.json', h.served, 55_000);
+        // The bound of every launcher already installed, with the update's 90 s still to run.
+        expect(Date.now() - from).toBeLessThan(55_000);
+        await until('the update to begin', async () => /startup updates: begin/.test(await h.log()), 10_000);
+        expect(await h.log()).not.toMatch(/startup updates: (done|time limit)/);
         expect(readStartupProgress(join(home, 'runtime'), Date.now())?.step).toMatch(/test update/i);
-        expect(await h.served()).toBe(false);
-        await until('host.json', h.served, 120_000);
-        await until('the process book to open', async () => /process book open/.test(await h.log()), 60_000);
-        const log = await h.log();
-        const begin = at(log, /startup updates: begin/);
-        const done = at(log, /startup updates: done/);
-        const hosting = at(log, /boot step=hosting/);
-        const book = at(log, /process book open/);
-        expect(begin).toBeGreaterThanOrEqual(0);
-        expect(done).toBeGreaterThan(begin);
-        expect(hosting).toBeGreaterThan(done);
-        expect(book).toBeGreaterThan(done);
-        // No agent started (spawned) before the updates were done (positive control: the gauge finds the done line).
-        expect(log.split(/\r?\n/).slice(0, done).some((l) => /spawn kind=agent|agent start owner=/.test(l))).toBe(false);
-        // Cleared once done: a later window is not told about an update that is over.
+        await until('the update to end', async () => /startup updates: done/.test(await h.log()), 120_000);
         expect(readStartupProgress(join(home, 'runtime'), Date.now())).toBeNull();
+        const log = await h.log();
+        // Codex (whose stand-in update this is) is let go only once it ended; Claude Code, with nothing due, before it.
+        expect(at(log, /provider codex: may start/)).toBeGreaterThan(at(log, /startup update: Test update/));
+        expect(at(log, /provider claude: may start/)).toBeLessThan(at(log, /startup update: Test update/));
+        expect(at(log, /provider claude: may start/)).toBeGreaterThanOrEqual(0);
     }, 240_000);
 
-    it('THE LIMIT: an update longer than it does not hold the host; it starts at the limit and the log says so', async () => {
-        const h = await boot({ GENIE_TEST_STARTUP_UPDATE_MS: '120000', GENIE_TEST_STARTUP_LIMIT_MS: '4000' });
-        await until('host.json', h.served, 120_000);
+    it('THE LIMIT: an installer still running past it keeps its provider held; nothing else begins', async () => {
+        const h = await boot({ GENIE_TEST_STARTUP_UPDATE_MS: '15000', GENIE_TEST_STARTUP_LIMIT_MS: '4000' });
+        await until('host.json', h.served, 55_000);
+        await until('the limit', async () => /startup updates: time limit 4s reached during "Test update"/.test(await h.log()), 60_000);
+        expect(at(await h.log(), /provider codex: may start/)).toBe(-1);
+        await until('codex let go', async () => /provider codex: may start/.test(await h.log()), 60_000);
         const log = await h.log();
-        expect(log).toMatch(/startup updates: time limit 4s reached during "Test update"; starting as usual/);
-        expect(at(log, /boot step=hosting/)).toBeGreaterThan(at(log, /startup updates: time limit/));
-        expect(readStartupProgress(join(home, 'runtime'), Date.now())).toBeNull();
+        expect(at(log, /provider codex: may start/)).toBeGreaterThan(at(log, /startup updates: after the limit: Test update/));
     }, 240_000);
+
+    it('NOTHING OF THE HOST RUNS A CLI THAT IS BEING REPLACED: who is signed in is read once it is let go', async () => {
+        const dir = await mkdtemp(join(tmpdir(), 'genie-host-startup-codex-'));
+        const calls = join(dir, 'calls.log');
+        const codex = join(dir, 'codex.mjs');
+        // The shebang is for Linux; on Windows a configured .mjs is run by node.
+        await writeFile(codex, `#!/usr/bin/env node\nimport { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(calls)}, process.argv.slice(2).join(' ') + '\\n');\n`, { mode: 0o755 });
+        try {
+            const h = await boot({ GENIE_TEST_STARTUP_UPDATE_MS: '15000', GENIE2_CODEX_BINARY: codex });
+            await until('host.json', h.served, 55_000);
+            await until('the update to be over', async () => { const log = await h.log(); if (at(log, /provider codex: may start/) !== -1) return true; expect(await readText(calls)).toBe(''); return false; }, 60_000);
+            // CONTROL: the same read, once it may run.
+            await until('the sign-in read', async () => /app-server/.test(await readText(calls)), 30_000);
+        } finally { await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
+    }, 180_000);
+
+    it('ITS START IS SAID AS IT GOES, for the launcher that waits: host-starting.json with this pid, gone once it serves', async () => {
+        const h = await boot({ GENIE_TEST_HOST_READY_DELAY_MS: '8000' });
+        const file = join(home, 'runtime', 'host-starting.json');
+        await until('the last step before serving', async () => /spawn hosts/.test(await readText(file)), 55_000);
+        expect(JSON.parse(await readText(file))).toMatchObject({ pid: host?.pid, step: 'spawn hosts' });
+        expect(await h.served()).toBe(false);
+        await until('host.json', h.served, 60_000);
+        await until('the file gone', async () => (await readText(file)) === '', 5_000);
+    }, 180_000);
+
+    it('A HOST ENDED BEFORE IT SERVED leaves the last clean end for the build that is started next', async () => {
+        const h = await boot({ GENIE_TEST_HOST_READY_DELAY_MS: '60000' }, { 'clean-exit.json': JSON.stringify({ at: Date.now(), reason: 'an update is installing', pid: 1 }), 'safe-mode.json': JSON.stringify({ uncleanEnds: [], kept: false }) });
+        await until('the last step before serving', async () => /boot step=spawn hosts/.test(await h.log()), 55_000);
+        host?.kill('SIGKILL');
+        await sleep(500);
+        expect(JSON.parse(await readText(join(home, 'runtime', 'clean-exit.json')))).toMatchObject({ reason: 'an update is installing', pid: 1 });
+    }, 120_000);
 });
