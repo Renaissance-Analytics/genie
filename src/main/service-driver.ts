@@ -177,6 +177,7 @@ export class ServiceDriver {
     #live = false;
     #rewatchMs = REWATCH_FIRST_MS;
     #cancelRewatch: (() => void) | null = null;
+    readonly #watchListeners = new Set<(open: boolean) => void>();
     readonly #states = new Map<string, { at: number; value: ContainerState }>();
     readonly #reading = new Map<string, Promise<ContainerState>>();
     #availability: { at: number; value: Availability } | null = null;
@@ -230,13 +231,29 @@ export class ServiceDriver {
             this.#states.clear();
             this.#availability = null;
             if (!this.#events) return;
+            for (const l of this.#watchListeners) l(false);
             const wait = this.#rewatchMs;
             this.#rewatchMs = Math.min(this.#rewatchMs * 2, REWATCH_MAX_MS);
             this.#cancelRewatch = this.#schedule(() => this.#open(), wait);
         };
         this.#live = true;
         mine = events(DOCKER_EVENTS_ARGS, (line) => this.#onEvent(line), ended);
-        if (!over) this.#stream = mine;
+        if (over) return;
+        this.#stream = mine;
+        for (const l of this.#watchListeners) l(true);
+    }
+
+    /** The event stream opened (`true`: Docker may be up, a stream that finds no daemon ends at once) or ended (`false`). */
+    onWatch(listener: (open: boolean) => void): () => void {
+        this.#watchListeners.add(listener);
+        return () => { this.#watchListeners.delete(listener); };
+    }
+
+    /** Asked of Docker now, never the kept answer (Tynn #1156: a start being waited for). */
+    availableNow(): Promise<Availability> {
+        this.#availability = null;
+        this.#checking = null;
+        return this.available();
     }
 
     #onEvent(line: string): void {

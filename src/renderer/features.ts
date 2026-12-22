@@ -7,6 +7,7 @@ import type { IssueWatchPanelView } from '../core/issue-watch.js';
 import type { StorageView, TrashApproval } from '../core/workspace-storage.js';
 import type { AgentFilesReport } from '../core/agent-files-health.js';
 import type { FlowForm, KnowledgeForm, Problem, ServiceForm, SiteForm, SiteFormDefaults } from '../core/forms.js';
+import type { DockerView } from '../core/docker-keeper.js';
 import type { ServiceInstance } from '../core/services.js';
 import type { ToolStatus } from '../core/toolchain.js';
 import type { RepairFinding } from '../core/toolchain-repair.js';
@@ -372,7 +373,7 @@ export interface FeatureData {
     readonly trust?: readonly TrustStepView[];
     readonly hosting: { sites: readonly HostedSite[]; processes: readonly HostedProcess[]; adding: SiteAdding | null; editing?: SiteEditing | null; frontDoor: FrontDoorStatus; /** What the hosting was started without (genie-host's launch inputs), each with its reason. */ problems?: readonly string[]; /** Tynn #860: the process log the person opened. */ processLog?: ProcessLogOpen | null } | null;
     /** `logs`: the one engine log the person opened, or null/absent when none is open. */
-    readonly services: { instances: readonly ServiceView[]; adding: ServiceAdding | null; logs?: ServiceLogs | null; updating?: { serviceId: string; image: string; note: string; dependents: readonly string[] } | null } | null;
+    readonly services: { instances: readonly ServiceView[]; /** Docker being started, or why it is down (Tynn #1156, core/docker-keeper.ts); absent = it answers, or nothing has needed it. */ docker?: DockerView | null; adding: ServiceAdding | null; logs?: ServiceLogs | null; updating?: { serviceId: string; image: string; note: string; dependents: readonly string[] } | null } | null;
     readonly toolchain: ToolchainSection | null;
     readonly inbox: InboxSection | null;
     readonly settings: { values: Readonly<Record<string, boolean | string>> | null };
@@ -553,6 +554,8 @@ export type FeatureAction =
     /** This SHARED engine stops giving the workspace its env; its slice and data stay. */
     | { kind: 'services.detach'; workspaceId: string; serviceId: string }
     | { kind: 'services.start'; serviceId: string }
+    /** The person's Start Docker (Tynn #1156): Genie opens it, whoever closed it. */
+    | { kind: 'services.startDocker' }
     | { kind: 'services.stop'; serviceId: string }
     | { kind: 'services.update'; serviceId: string; consent?: boolean; confirmed?: boolean }
     | { kind: 'services.cancelUpdate' }

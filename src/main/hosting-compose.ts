@@ -7,7 +7,9 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { asleepOnlyEngine, enginesToRelease, enginesToResume } from '../core/hibernate-engines.js';
-import { DEFAULT_READINESS, engineStatuses as engineStatusesOf, readinessHandshake, reconcileEngines, type ReadinessBound, type ReconcileReport } from '../core/engine-reconcile.js';
+import { DockerKeeper } from '../core/docker-keeper.js';
+import type { DockerApp } from './docker-desktop.js';
+import { DEFAULT_READINESS, engineStatuses as engineStatusesOf, readinessHandshake, reconcileEngines, unusedAdopted, type ReadinessBound, type ReconcileReport } from '../core/engine-reconcile.js';
 import { PortAllocator } from '../core/port-allocator.js';
 import { commandWord } from '../core/php-versions.js';
 import type { ServiceInstance } from '../core/services.js';
@@ -116,6 +118,11 @@ export interface HostingOptions {
     readonly portFree?: (port: number) => Promise<boolean>;
     /** Runs `docker <args>`; execFile in production. A missing Docker answers a non-zero exit, never a throw. */
     readonly docker?: DockerRunner;
+    /**
+     * How Docker is started, outside every process Genie ends (main/docker-desktop.ts, Tynn #1156). Absent = this hosting never
+     * starts Docker (every test's composition): it is waited for, and said to be down.
+     */
+    readonly dockerApp?: DockerApp;
     /** ONE readiness probe of an engine on its loopback port; the engine's own handshake over a real socket by default. */
     readonly engineAnswers?: (instance: ServiceInstance) => Promise<boolean>;
     /**
@@ -198,6 +205,8 @@ export interface HostingStack extends HostingApi {
     readonly trust: TrustApi;
     /** Genie Mail's inboxes and the shared Mailpit, for the agents' `mail` tool (G6); null where there is no inbox book. */
     readonly mail: MailPort | null;
+    /** Something Genie runs outside this hosting's supervisor ended (an agent, a terminal): Docker going with it is brought back (Tynn #1156). */
+    processEnded(): void;
     /** Nothing more is started or synced: the hosts sync and the port probe, the docker watch, the workspace watch. */
     quiesce(): void;
     /** The `.env` pass in flight is let finish (compose-env-drain.test.ts): a quit mid-pass cut a write short. */
@@ -234,6 +243,9 @@ interface FrontDoorController {
     /** Shutdown: nothing more is started or synced. */
     close(): void;
 }
+
+/** How long a reopened event stream has to stay open before Docker is asked whether it is back. */
+const REOPENED_MS = 2_000;
 
 const FRONT_DOOR_ID = 'genie-front-door';
 const TRUST_STEP_ID = 'trust';
@@ -535,11 +547,37 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
     const docker: DockerRunner = input.docker ?? dockerRunnerOver(execFileRunner);
     const driver = new ServiceDriver(docker);
     const dockerEvents: DockerEventsPort | undefined = input.dockerEvents ?? (input.docker ? undefined : (args, onLine, onEnd) => lineStreamRunner('docker', args, onLine, onEnd));
+    const wait = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms).unref?.(); });
+    // GENIE STARTS DOCKER ITSELF (Tynn #1156): whoever needs an engine asks here first.
+    const keeper = new DockerKeeper({
+        available: () => driver.availableNow(),
+        canStart: async () => (await input.dockerApp?.canStart()) ?? false,
+        start: async () => { await input.dockerApp?.start(); },
+        safeMode: () => input.safeMode?.() ?? false,
+        cameUp: () => { void lookAtEngines(); },
+        now: Date.now,
+        sleep: input.dockerApp?.sleep ?? wait,
+        log: (line) => console.error(`[genie] ${line}`),
+    });
+    const dockerFor = async (by: 'work' | 'person'): Promise<void> => {
+        const r = await keeper.ensure(by);
+        if (!r.ok) throw new Error(r.reason);
+    };
+    // Docker going away or coming back is heard on its event stream: one that finds no daemon ends at once, so one still open
+    // a moment later found it.
+    // With no engine that wants to run, Docker going away is nobody's business here.
+    let wanted = (): boolean => false;
+    driver.onWatch((open) => {
+        if (!open) { void driver.availableNow().then((r) => (r.ok || !wanted() ? undefined : keeper.lost()), () => undefined); return; }
+        if (keeper.up) return;
+        void wait(REOPENED_MS).then(async () => { if (!keeper.up && (await driver.availableNow()).ok) keeper.seen(); }).catch(() => undefined);
+    });
     if (dockerEvents) driver.watch(dockerEvents);
     // Genie Mail G5: the inbox book's auth directory and each workspace's default inbox credentials, bound once the book opens.
     let mail: MailService | null = null;
     const mailAuthDir = join(runtimeDir(input.userData), 'mailpit-auth');
     const engines = await ServiceRegistry.open(input.userData, driver, {
+        dockerReady: () => dockerFor('work'),
         allocatePort, randomPassword: () => randomBytes(18).toString('base64url'), portFree: input.portFree ?? loopbackPortFree,
         ...(input.mailSecrets ? { mail: { authDir: mailAuthDir, credentialsFor: (workspaceId: string) => mail?.credentialsFor(workspaceId) ?? null } } : {}),
     });
@@ -603,13 +641,15 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
     };
     // Not awaited: readiness is bounded in tens of seconds and nothing else at boot needs it. The readiness clock is
     // the real one, never `input.now` — a fixed test clock would never reach the deadline.
-    const engineReconcile: Promise<ReconcileReport> = reconcileEngines(
+    const useNow = () => ({ chosen: engineUse.chosen, workspaces: engineUse.workspaces() });
+    const runReconcile = (available: () => ReturnType<typeof driver.available>): Promise<ReconcileReport> => reconcileEngines(
         {
             ...enginePorts,
+            available,
             personStopped: () => engineStopped,
             ...(input.safeMode ? { safeMode: input.safeMode } : {}),
             // A hibernated workspace stays asleep through a restart: an engine only sleeping workspaces use is not started.
-            asleepOnly: (i) => asleepOnlyEngine(i, { chosen: engineUse.chosen, workspaces: engineUse.workspaces() }),
+            asleepOnly: (i) => asleepOnlyEngine(i, useNow()),
             start: (id) => engines.start(id),
             // Found running: a shared Redis's workspace users are put back (`start` above does it for one it starts).
             restore: (i) => engines.restoreSlices(i.id),
@@ -629,6 +669,15 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
             return { docker: null, engines: [], error: message };
         },
     );
+    // At this host's start Docker is started only for an engine that wants to run (Tynn #1156), and waited for.
+    wanted = () => engines.list().some((i) => !engineStopped.has(i.id) && !asleepOnlyEngine(i, useNow()) && !unusedAdopted(i));
+    const engineReconcile = runReconcile(() => (wanted() ? keeper.ensure('boot') : driver.available()));
+    // Docker is back after being down: the same look again, after the one in flight. Nothing asks Docker to start here.
+    let looking: Promise<unknown> = engineReconcile;
+    const lookAtEngines = (): Promise<unknown> => (looking = looking.then(() => runReconcile(() => driver.available())));
+    // A process that was STOPPED may have been where Docker was started from. One that crashed is not counted: a worker whose
+    // database went away with a Docker the person closed crashes at that very moment.
+    const stopHearingEnds = supervisor.onChange((s) => { if (s.state === 'stopped') keeper.ended(); });
     const sites = new SiteManager({
         supervisor,
         allocatePort,
@@ -779,6 +828,8 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
     }) ?? (() => {});
     const quiesce = () => {
         stopWatchingWorkspaces();
+        keeper.close();
+        stopHearingEnds();
         driver.unwatch();
         frontDoorCtl.close();
     };
@@ -824,9 +875,14 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
             },
         }),
         hostingProblems: () => [...(input.problems ?? []), ...(input.liveStatusLink && !input.liveStatusLink.up() ? [LIVE_STATUS_PAUSED] : [])],
-        startEngine: async (id) => {
+        startDocker: (by = 'person') => keeper.ensure(by),
+        dockerView: () => keeper.view(),
+        onDockerChange: (listener) => keeper.onChange(listener),
+        processEnded: () => { keeper.ended(); },
+        startEngine: async (id, by = 'person') => {
             // The person wants it running: no longer stopped by them, even if Docker refuses (the refusal is the answer).
             if (engineStopped.delete(id)) await saveEngineStopped();
+            await dockerFor(by === 'person' ? 'person' : 'work');
             await engines.start(id);
         },
         stopEngine: async (id) => {
@@ -838,7 +894,7 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
             toRelease: (workspaceId) => enginesToRelease({ workspaceId, instances: engines.list(), chosen: engineUse.chosen, workspaces: engineUse.workspaces() }),
             toResume: (workspaceId) => enginesToResume({ workspaceId, instances: engines.list(), chosen: engineUse.chosen, personStopped: engineStopped }),
             stop: (id) => engines.stop(id),
-            start: (id) => engines.start(id),
+            start: async (id) => { await dockerFor('work'); await engines.start(id); },
         },
         removeEngine: async (id, options) => {
             await engines.remove(id, options);
