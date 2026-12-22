@@ -42,6 +42,9 @@ export class HostRegistry {
         return this.listAgents().find((a) => a.id === id) ?? null;
     }
 
+    /** Whether Genie has this agent at all: one asleep in a hibernated workspace is still registered (Tynn #864). */
+    registered(id: string): boolean { return this.#agents.some((a) => a.id === id); }
+
     listWorkspaces(): readonly WorkspaceRecord[] {
         return this.#workspaces.filter((workspace) => workspace.asleep !== true);
     }

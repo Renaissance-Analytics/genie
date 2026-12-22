@@ -306,6 +306,7 @@ import { ChatDraftStore } from './chat-draft-store.js';
 import { readV1Settings } from './v1-settings.js';
 import { Store } from './store.js';
 import { HostRegistry } from './host-registry.js';
+import { HostCouncils, councilOwner } from './host-councils.js';
 import { nodeMissingWorkspaces } from './missing-workspaces.js';
 import { hostAgentWake, wireHostMailWake } from './host-mail-wake.js';
 import { wireHostPlanKeepalive, type HostPlanKeepalive } from './host-plan-keepalive.js';
@@ -944,6 +945,10 @@ async function main(): Promise<void> {
     /** This host's Tynn account once open (Tynn #552): a relay connection asks it synchronously whether it is signed in. */
     let tynnAccountNow: TynnAccount | null = null;
     void tynnOpening.then((account) => { tynnAccountNow = account; }, () => {});
+    // THE COUNCILS (Tynn #864). A member's proof is its agent here and the person signed in, so each change of either is looked at.
+    const councils = new HostCouncils({ home, keychain, registered: (id) => hostRegistry.registered(id), owner: () => councilOwner(tynnAccountNow), log: say });
+    void tynnOpening.then((account) => { account.onChange(() => { void councils.recheck(); }); void councils.recheck(); }, () => {});
+    workspacesListeners.add(() => { void councils.recheck(); });
     // GITHUB'S ACCOUNT (P3.4 cut c): its tokens and the authenticated git are here, and never cross to a window.
     const githubOpening = proxyMemory.then((memory) => {
         const send = hostHttpsFetch({ proxyRoutes: (url) => memory.routesFor(url), log: say, followSameOrigin: 5 });
@@ -3547,6 +3552,7 @@ async function main(): Promise<void> {
             approvals.cancelAll('Genie is shutting down');
             hostFeatures?.close();
             own.knowledge.close();
+            councils.close();
             // THEN EVERYTHING THIS HOST SUPERVISES (P5a.3): its sites, the front door's Caddy, the kept processes — stopped, then
             // the hosting's own part, then the spawn-host children end. The engines' containers keep running: databases
             // outlive "Shut down everything", and the next host's reconcile finds them (host-shutdown.ts).

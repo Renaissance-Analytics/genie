@@ -54,6 +54,17 @@ export function generateKey(): CouncilKey {
     return { secret_key: secret, public_key: publicKey, key_id: keyIdOf(publicKey) };
 }
 
+/** The Ed25519 signature of a text's UTF-8 bytes, base64. The text says what it is (a `schema`), so one kind never passes for another. */
+export function signText(text: string, secretKey: string): string {
+    return sign(null, Buffer.from(text, 'utf8'), privateKey(secretKey)).toString('base64');
+}
+
+export function verifyText(text: string, signature: string, publicKey: string): boolean {
+    const bytes = bytesOf(signature, 64);
+    const key = createPublicKey({ key: Buffer.concat([SPKI, keyBytes(publicKey)]), format: 'der', type: 'spki' });
+    return bytes !== null && verify(null, Buffer.from(text, 'utf8'), key, bytes);
+}
+
 /** The record with its `key_id` and signature. Throws a CouncilError, naming each problem, rather than sign an invalid one. */
 export function signRecord<K extends SignedKind>(kind: K, record: Unsigned<K>, secretKey: string): RecordOf[K] {
     const field = signatureField(record);
@@ -61,8 +72,7 @@ export function signRecord<K extends SignedKind>(kind: K, record: Unsigned<K>, s
     delete body[field];
     const problems = validateRecord(kind, body, { unsigned: true });
     if (problems.length) throw new CouncilError(`this ${kind} cannot be signed`, problems);
-    const signature = sign(null, Buffer.from(signedText(body), 'utf8'), privateKey(secretKey)).toString('base64');
-    return { ...body, [field]: signature } as unknown as RecordOf[K];
+    return { ...body, [field]: signText(signedText(body), secretKey) } as unknown as RecordOf[K];
 }
 
 /**
@@ -75,8 +85,7 @@ export function verifyRecord<K extends SignedKind>(kind: K, value: unknown, publ
     const record = value as RecordOf[K];
     const trusted = publicKeys.find((k) => keyIdOf(k) === record.key_id);
     if (trusted === undefined) return { ok: false, reason: 'unknown_key', problems: [] };
-    const signature = bytesOf((record as unknown as Record<string, string>)[signatureField(record)]!, 64);
-    const key = createPublicKey({ key: Buffer.concat([SPKI, keyBytes(trusted)]), format: 'der', type: 'spki' });
-    if (!signature || !verify(null, Buffer.from(signedText(record), 'utf8'), key, signature)) return { ok: false, reason: 'bad_signature', problems: [] };
+    const signature = (record as unknown as Record<string, string>)[signatureField(record)]!;
+    if (!verifyText(signedText(record), signature, trusted)) return { ok: false, reason: 'bad_signature', problems: [] };
     return { ok: true, record, key_id: record.key_id };
 }
