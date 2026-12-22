@@ -25,7 +25,9 @@ import type { TerminalHost } from './terminal-host.js';
  * CLAUDE DESIGN (#1081): `start(DESIGN_LOGIN)` opens the interactive `claude` itself — no arguments; `/design-login` as an
  * argument is undocumented, and Genie has no tested way to type into a terminal once it is ready — so the window's notice
  * says to type it. It has no status command: when that terminal ends, `onDesignLoginEnded` tells the agents that waited
- * to retry, and a retry refused again raises the prompt again.
+ * to retry, and a retry refused again raises the prompt again. It opens as the ACTIVE Claude account, in that account's own
+ * folder as its agents' launches do, and its window names it (Tynn #1161). Whether Claude Design keeps its authorization per
+ * folder or per machine is not measured.
  */
 /**
  * SIGNED IN THROUGH GENIE: the agents the provider signed out are restarted, and — the account may be another one now (Tynn
@@ -48,10 +50,10 @@ export function loginTerminalOf(route: string): string | null {
 }
 
 /** The Take Over window's route for a sign-in terminal: the window only shows it (Tynn #479). */
-export function loginRoute(terminalId: string, provider: string, switching = false, choose?: string): string {
+export function loginRoute(terminalId: string, provider: string, switching = false, choose?: string, account?: string): string {
     // A switch may name the account to choose (Tynn #483); the window's steps say it.
     const named = switching && choose ? `&choose=${encodeURIComponent(choose)}` : '';
-    return `genie://takeover/${terminalId}?login=${encodeURIComponent(provider)}${switching ? '&switch=1' : ''}${named}`;
+    return `genie://takeover/${terminalId}?login=${encodeURIComponent(provider)}${switching ? '&switch=1' : ''}${named}${account ? `&account=${encodeURIComponent(account)}` : ''}`;
 }
 
 export interface LoginHostOptions {
@@ -60,12 +62,14 @@ export interface LoginHostOptions {
     /** Run a status command in `cwd` through the shell, in the provider's normal home; resolves with its exit code. */
     runStatus: (command: string, cwd: string) => Promise<number>;
     /** The host book's account, to refuse a provider it does not know; it sets no environment (Tynn #753). */
-    accountFor?: (provider: string, accountId?: string) => (ProviderAccountHome & { id?: string; configDir?: string; method?: 'subscription' | 'console'; identity?: { readonly email: string | null } }) | null;
+    accountFor?: (provider: string, accountId?: string) => (ProviderAccountHome & { id?: string; label?: string; configDir?: string; method?: 'subscription' | 'console'; identity?: { readonly email: string | null } }) | null;
     onSignedIn: (provider: string, accountId?: string) => void;
     /** An account switch's login is over (Tynn #482): `signedIn` is the provider's status answer. Called once per switch. */
     onSwitchEnded?: ((provider: string, signedIn: boolean) => void) | undefined;
     /** The Claude Design login window ended (there is no status to ask): the agents that waited are told to retry. */
     onDesignLoginEnded?: (() => void) | undefined;
+    /** Whether a Claude sign-in is running in that account folder: one Claude Code signs in to a folder at a time (Tynn #1011). */
+    folderBusy?: ((configDir: string) => boolean) | undefined;
     /** The provider CLI's resolved path, when it is not simply on PATH (`providerBinary`). */
     binaryFor?: ((provider: string) => string | null) | undefined;
     /** The workspace a login terminal belongs to: Genie's own, not a project's. */
@@ -80,6 +84,8 @@ interface Live {
     provider: string;
     /** The account signed in to; `undefined` when no book is composed. */
     accountId?: string | undefined;
+    /** The account a Claude Design sign-in opened as, named by its window (Tynn #1161). */
+    account?: string | undefined;
     terminalId: string;
     scratch: string;
     /** An account switch (Tynn #753): the provider's own login, in its one home, with the steps on screen. */
@@ -121,28 +127,33 @@ export class LoginHost {
         });
     }
 
-    start(provider: string, accountId?: string): { ok: true; terminalId: string } | { ok: false; reason: string } {
+    start(provider: string, accountId?: string): { ok: true; terminalId: string; account?: string } | { ok: false; reason: string } {
         const design = provider === DESIGN_LOGIN;
         const known = design ? null : providerLogin(provider);
         if (!design && !PLAIN_NAME.test(provider)) return { ok: false, reason: 'That provider’s login could not start: its name is not one Genie can run.' };
         // Claude Design's login runs in Claude Code's own CLI.
         const cli = design ? 'claude' : provider;
         let resolvedId: string | undefined;
+        let as: { label?: string; configDir?: string } = {};
         if (this.#options.accountFor) {
             const account = this.#options.accountFor(cli, design ? undefined : accountId);
             if (!account || account.provider !== cli) return { ok: false, reason: 'The provider account is unavailable; reconnect Genie’s host before logging in.' };
             resolvedId = account.id;
+            if (design) as = account;
         }
         // NO TERMINAL FOR A CLAUDE SIGN-IN (Tynn #1011; the owner: "I should not see any terminals nor do we store login keys"):
         // every one is prism-acp's hidden login, Anthropic's page in the person's browser (main/claude-sign-ins.ts).
         if (!design && provider === 'claude') return { ok: false, reason: CLAUDE_SIGNS_IN_IN_THE_BROWSER };
         // One sign-in per ACCOUNT: two clicks on one account join it; another account of the provider gets its own (Tynn #479).
-        const key = design ? DESIGN_LOGIN : resolvedId ?? provider;
+        // Claude Design's too: after a switch it opens for the account active now, beside one still open for the old one (Tynn #1161).
+        const key = design ? `${DESIGN_LOGIN}:${resolvedId ?? ''}` : resolvedId ?? provider;
+        const named = as.label !== undefined ? { account: as.label } : {};
         const existing = this.#live.get(key);
         if (existing) {
             this.#options.openWindow(this.#route(existing));
-            return { ok: true, terminalId: existing.terminalId };
+            return { ok: true, terminalId: existing.terminalId, ...named };
         }
+        if (as.configDir !== undefined && this.#options.folderBusy?.(as.configDir)) return { ok: false, reason: `${as.label ?? 'That account'} is being signed in right now. Finish or cancel that first.` };
         const binary = this.#options.binaryFor?.(cli) ?? null;
         if (binary !== null && !quotable(binary)) return { ok: false, reason: `The ${known?.name ?? provider} login could not start: the path set for it has a character Genie will not put in a command.` };
         const program = binary === null ? cli : `"${binary}"`;
@@ -156,15 +167,15 @@ export class LoginHost {
         }
         let opened: { id: string };
         try {
-            opened = this.#options.terminals.open({ workspaceId: this.#options.workspaceId ?? OS_WORKSPACE, cwd: scratch, command, shell: true, limited: false });
+            opened = this.#options.terminals.open({ workspaceId: this.#options.workspaceId ?? OS_WORKSPACE, cwd: scratch, command, shell: true, limited: false, ...(as.configDir !== undefined ? { env: { CLAUDE_CONFIG_DIR: as.configDir } } : {}) });
         } catch (error) {
             rmSync(scratch, { recursive: true, force: true });
             return { ok: false, reason: `The ${known?.name ?? provider} login could not start: ${(error as Error).message}` };
         }
-        const live: Live = { key, provider, ...(resolvedId !== undefined ? { accountId: resolvedId } : {}), terminalId: opened.id, scratch };
+        const live: Live = { key, provider, ...(resolvedId !== undefined ? { accountId: resolvedId } : {}), ...named, terminalId: opened.id, scratch };
         this.#live.set(key, live);
         this.#options.openWindow(this.#route(live));
-        return { ok: true, terminalId: opened.id };
+        return { ok: true, terminalId: opened.id, ...named };
     }
 
     /**
@@ -234,7 +245,7 @@ export class LoginHost {
     }
 
     #route(live: Live): string {
-        return loginRoute(live.terminalId, live.provider, live.switching === true);
+        return loginRoute(live.terminalId, live.provider, live.switching === true, undefined, live.account);
     }
 
     async #finish(live: Live): Promise<void> {

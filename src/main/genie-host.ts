@@ -2237,6 +2237,7 @@ async function main(): Promise<void> {
             if (!isAcpProvider(provider)) return null;
             return accountId === undefined ? accounts.activeFor(provider) : accounts.get(accountId);
         },
+        folderBusy: (configDir) => claudeSignIns.busy(configDir),
         scratch: () => hostScratch.directory(),
         terminals: terminalHost,
         // Where the window shows it is the window's: a person's click opens the route this returns the terminal for.

@@ -78,7 +78,7 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                     </ul>
                     {/* USE ANOTHER ACCOUNT (Tynn #850): the provider's own login naming no account, even with one known. */}
                     <Button type="button" size="xs" variant="ghost" icon="user-plus" data-action="account-use-another" className="self-start" onClick={() => onSwitch?.(p.provider)}>Use another account</Button>
-                    {p.provider === 'claude' && snapshot.design ? <DesignAuthRow design={snapshot.design} onSignIn={onDesignSignIn} /> : null}
+                    {p.provider === 'claude' && snapshot.design ? <DesignAuthRow design={snapshot.design} account={p.accounts.find((a) => a.active)?.label} onSignIn={onDesignSignIn} /> : null}
                 </div>
             ))}
         </section>

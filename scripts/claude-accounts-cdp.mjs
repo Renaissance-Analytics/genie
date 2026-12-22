@@ -15,7 +15,9 @@
  *   Sign in, not Switch → Switch on another account makes it active with one click (the chip and the book follow; no login
  *   window opens) → Add Console (API) adds an account waiting for its sign-in → Sign in is shown DISABLED until
  *   prism-acp's hidden login ships (the owner: "I should not see any terminals"): a click opens no window, runs no login.
+ *   Design sign-in opens Claude Code in the ACTIVE account's folder, and its window names that account (Tynn #1161; Linux).
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { spawn } from 'node:child_process';
@@ -110,6 +112,8 @@ if (args[0] === 'auth' && args[1] === 'logout') {
     console.log('Successfully logged out from your Anthropic account.');
     process.exit(0);
 }
+// The interactive CLI (Claude Design's sign-in opens it with no arguments): it stays open, as the real one does.
+if (args.length === 0) { console.log('stand-in claude, interactive, in ' + dir); setInterval(() => {}, 60_000); return; }
 console.log('stand-in claude: ' + args.join(' '));
 `);
 chmodSync(fakeCjs, 0o755);
@@ -345,6 +349,29 @@ try {
     await cdp.shot('claude-accounts-1011-signed-in.png');
     const statusCalls = (existsSync(join(root, 'standin-calls.log')) ? readFileSync(join(root, 'standin-calls.log'), 'utf8') : '').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.args[1] === 'status');
     check([dirOf(WORK), dirOf(LAB)].every((d) => statusCalls.some((c) => c.dir === d)), '21. the host asked each account\'s OWN directory (describe), never only the default', `${statusCalls.length} status calls`);
+
+    // DESIGN SIGN-IN (Tynn #1161): as the active account, Lab, in Lab's own folder, and it says so before and after the click.
+    // Linux only: the stand-in is a script, which cmd.exe does not run from a typed command as the real claude.exe is.
+    if (process.platform === 'linux') {
+        await openPopover(cdp);
+        const inPage = async (page, fn, ...values) => { const f = await callFunction((method, params) => page.send(method, params), fn, values); return f?.result?.result?.value; };
+        const says = await inPage(cdp, (sel) => document.querySelector(sel)?.getAttribute('data-design-account') ?? null, `${POP} [data-design-auth] [data-design-account]`);
+        check(says === 'Lab', '26. the Design row says it opens with Lab, the active account', String(says));
+        await inPage(cdp, (sel) => document.querySelector(sel)?.scrollIntoView({ block: 'nearest' }), `${POP} [data-design-auth]`);
+        await cdp.shot('claude-accounts-1161-design-row.png');
+        const clicked = await inPage(cdp, (sel) => { const el = document.querySelector(sel); el?.click(); return Boolean(el); }, `${POP} [data-action="design-sign-in"]`);
+        check(clicked === true, '27. Design sign-in takes a click');
+        const design = await Cdp.connect((all) => all.find((t) => t.type === 'page' && /login=claude-design/.test(t.url)) ?? null);
+        let named = null;
+        for (const until = Date.now() + 20_000; Date.now() < until && !named; await sleep(300)) named = await inPage(design, () => document.querySelector('[data-login-notice="claude-design"] [data-design-account]')?.textContent ?? null);
+        check(named === 'Lab', '28. its window says Claude Code opened with Lab', String(named));
+        let ran = null;
+        for (const until = Date.now() + 20_000; Date.now() < until && !ran; await sleep(300)) ran = calls().find((c) => c.args.length === 0) ?? null;
+        check(ran?.dir === dirOf(LAB), '29. Claude Code runs in Lab\'s own folder', JSON.stringify(ran));
+        await sleep(1_500);
+        await design.shot('claude-accounts-1161-design-sign-in.png');
+        design.close();
+    }
 } catch (error) {
     check(false, 'the run did not finish', error instanceof Error ? error.message : String(error));
 } finally {
