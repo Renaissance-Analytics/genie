@@ -141,6 +141,10 @@ describe('links', () => {
 
     it('go to the kind they name', () => {
         expect(broken((c) => { c.controls[0].requirement_ids.push('OBL-EXAMPLE'); })).toEqual(['link CTRL-IR-01 requirement_ids[1]']);
+        expect(broken((c) => { c.obligations[0].deadlines[0].source_ids.push('REQ-EXAMPLE-01'); })).toEqual(['link OBL-EXAMPLE deadlines[0].source_ids[1]']);
+        expect(broken((c) => { c.obligations[0].answers[0].source_ids.push('REQ-EXAMPLE-01'); })).toEqual(['link OBL-EXAMPLE answers[0].source_ids[1]']);
+        expect(broken((c) => { c.guides[0].steps[0].refs.push('SRC-GENIE'); })).toEqual(['link GUIDE-INCIDENT steps[0].refs[3]']);
+        expect(broken((c) => { c.forms[0].about.push('GUIDE-INCIDENT'); })).toEqual(['link FORM-INCIDENT about[1]']);
     });
 
     it('never go to the record itself', () => {
@@ -300,6 +304,8 @@ describe('the graph is derived from the links', () => {
         expect(controls('REQ-EXAMPLE-01')).toEqual(['CTRL-IR-01']);
         expect(controls('REQ-EXAMPLE-02')).toEqual([]);
         expect(graph.from('CTRL-IR-01').map((l) => l.to)).toEqual(['SRC-GENIE', 'REQ-EXAMPLE-01']);
+        // Cited twice by the obligation, listed once.
+        expect(graph.to('SRC-EXAMPLE-ACT').map((l) => l.from)).toEqual(['OBL-EXAMPLE', 'REQ-EXAMPLE-01', 'REQ-EXAMPLE-02']);
     });
 });
 
