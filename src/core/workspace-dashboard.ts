@@ -94,7 +94,7 @@ export function workspaceDashboard(input: {
         const feed = feeds[row.id] ?? null;
         const status = statusOf(row);
         // Stopped only when its feed SAYS it has no session — and an agent waiting or broken is that first.
-        const stopped = feed !== null && !feed.running && row.state !== 'waiting' && row.state !== 'broken';
+        const stopped = feed !== null && !feed.running && !row.coming && row.state !== 'waiting' && row.state !== 'broken';
         const items: LaneFeedItem[] = (feed?.items ?? []).map((i) => ({ ...i, age: ageOf(i.at, now) }));
         // A FILED handoff joins the feed at its time (it is shown only when one is filed).
         if (row.handoff) {
@@ -118,7 +118,7 @@ export function workspaceDashboard(input: {
             stopped,
             inState: feed && feed.since !== null && !stopped ? ageOf(feed.since, now) : null,
             lastActive: stopped && feed!.lastAt !== null ? ageOf(feed!.lastAt, now) : null,
-            detail: row.state === 'broken' ? row.reason : row.state === 'waiting' ? row.ask : null,
+            detail: row.coming && row.state === 'stopped' ? row.coming.words : row.state === 'broken' ? row.reason : row.state === 'waiting' ? row.ask : null,
             heartbeat: bars,
             beats: bars ? bars.reduce((s, n) => s + n, 0) : 0,
             plan,

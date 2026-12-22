@@ -44,7 +44,8 @@ import type { DeletePlan, ProviderSwitchState } from '../../core/agent-ops.js';
 import type { Diagnosis, Repair } from '../../core/workspace-model.js';
 import { approvalPlacement, approvalPolicySentence, budgetFor, parkedDivider, planFor, statePill, tabsFor } from '../../core/agent-view.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
-import type { Fidelity } from '../../core/dashboard-view.js';
+import { comingStatus, type Fidelity } from '../../core/dashboard-view.js';
+import type { ComingAgent } from '../../core/restore-states.js';
 import { inspectorFor } from '../../core/inspector.js';
 import type { LiveSession } from '../../core/roster.js';
 import type { AgentPermissions } from '../../core/identity.js';
@@ -347,6 +348,8 @@ export interface AgentViewProps {
     startRefusal?: string | null | undefined;
     /** It is a hold (`AgentDetail.refusalHeld`): the agent starts by itself, so it is drawn as progress. */
     startHeld?: boolean | undefined;
+    /** What the host will do with it while it does not run, from its row (Tynn #1164): the header says it, as the Dashboard does. */
+    coming?: ComingAgent | null | undefined;
     /** Its provider's CLI says it is signed out (Tynn #698): Log in is offered beside Start. */
     providerSignedOut?: boolean | undefined;
     /** The Settings tab's sub-tab — controlled, for tests that render server-side; otherwise the view keeps its own (General first). */
@@ -410,7 +413,7 @@ export const AgentView = stableView(AgentViewBody, 'AgentView');
 function AgentViewBody({
     agent, session, rows, tab, lanes, at, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
     chatSubject, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, bar, chatInView = false, ops,
-    startRefusal, startHeld = false, providerSignedOut, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onAccountRetry, onDesignLogin, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
+    startRefusal, startHeld = false, coming: comingSaid = null, providerSignedOut, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onAccountRetry, onDesignLogin, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
 }: AgentViewProps) {
     countRender('AgentView');
     // Tynn #1084: the fresh restart of an agent that cannot move is asked first.
@@ -484,7 +487,10 @@ function AgentViewBody({
         const off = files.subscribe ? files.subscribe(workspace.id, {}, (event) => { if (!event.git) read(); }) : files.onChange((id) => { if (id === workspace.id) read(); });
         return () => { live = false; off(); };
     }, [files, workspace, agent.name]);
-    const pill = statePill(session, now ?? (() => Date.now()), { turns, takeOver: agent.fidelity === 'observed' ? takeOver : null });
+    // The row can lag the session: an agent that runs is not about to start.
+    const coming = session?.running === true ? null : comingSaid;
+    const heldWords = startHeld && startRefusal ? startRefusal : coming?.phase === 'starting' && !startRefusal ? coming.words : null;
+    const pill = statePill(session, now ?? (() => Date.now()), { turns, coming, takeOver: agent.fidelity === 'observed' ? takeOver : null });
     const actions = headerActions(session, agent.fidelity, providerSignedOut === true);
     // A CALL THAT HAS GONE SILENT (Tynn #950): in the stream, at the call's own entry — never in the bar, which carries the
     // agent's state only (the owner on beta.65). Stop this call is #855's, unchanged; a read-only share sees no button.
@@ -536,7 +542,7 @@ function AgentViewBody({
     const personaShown = personaView(personaTextProp !== undefined ? personaTextProp : personaRead.text);
     const personaError = personaTextProp !== undefined ? personaErrorProp : personaRead.error;
     const personaGitShown = personaTextProp !== undefined ? personaGitProp ?? null : personaRead.git ?? null;
-    const note = contextNote(session, rows, pill.tone);
+    const note = contextNote(session, rows, coming ? 'muted' : pill.tone);
     // THE RAIL COLLAPSE (§4.2): the root's width, measured; below 1100 px the column is a strip with a door to a popover.
     const rootRef = useRef<HTMLDivElement | null>(null);
     const [measured, setMeasured] = useState<number | null>(null);
@@ -728,7 +734,7 @@ function AgentViewBody({
                 const barEnd = (
                     <>
                         <span data-bar-status="" className="flex min-w-0 shrink items-center gap-2 overflow-hidden">
-                    <FidelityDot fidelity={agent.fidelity} state={pill.tone === 'ok' ? 'working' : pill.tone === 'cool' ? 'cooling' : pill.tone === 'warn' ? 'waiting' : pill.tone === 'bad' ? 'broken' : 'idle'} />
+                    <FidelityDot fidelity={agent.fidelity} state={coming ? comingStatus(coming).state : pill.tone === 'ok' ? 'working' : pill.tone === 'cool' ? 'cooling' : pill.tone === 'warn' ? 'waiting' : pill.tone === 'bad' ? 'broken' : 'idle'} />
                     <span data-provider-chip={agent.provider} title={`${providerName(agent.provider)} · ${agent.fidelity === 'observed' ? 'pty' : 'ACP'}`} className="flex shrink-0 items-center text-[var(--fg-3)]"><ProviderLogo provider={agent.provider} size="xs" className="text-[var(--fg-2)]" /></span>
                     <span data-pill={pill.word} title={pill.title ?? pill.word} className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs ${PILL_TONE[pill.tone]}`}>
                         <span className="size-1.5 rounded-full bg-current" />
@@ -1099,7 +1105,7 @@ function AgentViewBody({
                              * THE ERROR CARD (the board): the turn did not finish. The last tool call has no result,
                              * and nothing after the break was received. Inline, at the end — where the reader is.
                              */}
-                            {startHeld && startRefusal ? <StartHeld words={startRefusal} className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
+                            {heldWords ? <StartHeld words={heldWords} className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
                                 : <ProviderStartRefusal reason={startRefusal} {...(ops?.onChooseProviderProgram ? { onChoose: (provider: string) => ops.onChooseProviderProgram!(provider).then((r) => { if (r.ok) onStart?.(agent.id); return r; }) } : {})} />}
                             {session?.failure ? (
                                 <div data-stream-error="" className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-[12px]">

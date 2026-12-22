@@ -19,7 +19,7 @@
  * person given no instructions must reach the Dashboard without a keyboard shortcut.
  */
 
-import type { AgentRow } from './dashboard-view.js';
+import { rankOf, type AgentRow } from './dashboard-view.js';
 import { processTitle, processTone, siteTitle, siteTone, workingAgents, type ProcessTone, type SiteTone } from './rail-indicators.js';
 
 /** A workspace as the rail receives it. */
@@ -138,7 +138,7 @@ export function railWorkspaces(
             path: w.path,
             ...named,
             count: mine.length,
-            alert: mine.some((r) => r.state === 'waiting' || r.state === 'broken'),
+            alert: mine.some((r) => { const rank = rankOf(r); return rank === 'waiting' || rank === 'broken'; }),
             working: workingAgents(mine, w.id),
             ...indicators,
             ...governed,
