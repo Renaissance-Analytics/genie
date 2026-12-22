@@ -27,6 +27,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
+import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { attach, check, failures, hostPid, killHard, launch, makeHome, readOr, sleep, step, until, whyOf, WIN } from './crash-cdp-lib.mjs';
 
@@ -47,6 +48,14 @@ const cleanups = [];
 const npm = (args) => execFileSync(WIN ? 'npm.cmd' : 'npm', args, { encoding: 'utf8', timeout: 120_000, shell: WIN, windowsHide: true }).trim();
 const lines = (text) => text.split(/\r?\n/);
 const at = (text, pattern) => lines(text).findIndex((l) => pattern.test(l));
+
+/** A function run in the page with its arguments (cdp-call.mjs); this library's evaluate takes code text only. */
+async function inPage(cdp, fn, ...args) {
+    const f = await callFunction((method, params) => cdp.send(method, params), fn, args);
+    if (f.error) throw new Error(`the page: ${JSON.stringify(f.error)}`);
+    if (f.result.exceptionDetails) throw new Error(`the page threw: ${f.result.exceptionDetails.exception?.description ?? f.result.exceptionDetails.text ?? '?'}`);
+    return f.result.result.value;
+}
 
 /** Claude Code's card in view, so the picture shows its card and its progress. Never clicked: a card's first button can be Update. */
 const focusClaude = (cdp) => cdp.evaluate(`(() => { const li = document.querySelector('li[data-tool="claude-code"]'); if (!li) return false; li.scrollIntoView({ block: 'center' }); return true; })()`).catch(() => false);
@@ -204,16 +213,16 @@ async function partDrain() {
     const early = readOr(h.lifecycle);
     check(making !== null && making.pid === hostPid(h) && at(early, /host serving pid=/) >= 0 && at(early, /startup update(?: failed)?: |startup updates: (?:done|time limit)/) === -1, '3b. the host serves, and the window works, while the update still runs', `${making?.step ?? 'no update said'}; serving@${at(early, /host serving pid=/)}`);
     // AND HOLDS THE AGENT: a start asked for now is refused with the update's own words, and nothing is launched.
-    await cdp.evaluate((id) => { void window.genieTest.agents.restart(id, 'graceful'); return true; }, AGENT);
-    const held = await until(() => cdp.evaluate((id) => window.genieTest.agentDetail(id).then((d) => (d?.refusal ? { refusal: d.refusal, running: d.session?.running === true } : null)), AGENT), 20_000, 250);
+    await inPage(cdp, (id) => { void window.genieTest.agents.restart(id, 'graceful'); return true; }, AGENT);
+    const held = await until(() => inPage(cdp, (id) => window.genieTest.agentDetail(id).then((d) => (d?.refusal ? { refusal: d.refusal, running: d.session?.running === true } : null)), AGENT), 20_000, 250);
     const heldLog = readOr(h.lifecycle);
     const heldWords = `Genie is updating Claude Code ${making?.from} → ${making?.to}; this agent starts by itself when that is done.`;
     check(held?.refusal === heldWords && held.running === false && at(heldLog, /spawn kind=agent|agent start owner=/) === -1 && at(heldLog, /provider claude: may start/) === -1, '3c. an agent asked for meanwhile is held, with why, and nothing is launched', JSON.stringify(held));
-    await cdp.evaluate((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, AGENT);
+    await inPage(cdp, (id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, AGENT);
     await sleep(1500);
     await shoot(cdp, 'cli-drain-start-held');
     // THEN IT STARTS BY ITSELF: nothing is asked again.
-    const itself = await until(() => cdp.evaluate((id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true && d.session.starting === false), AGENT), 180_000);
+    const itself = await until(() => inPage(cdp, (id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true && d.session.starting === false), AGENT), 180_000);
     const freed = readOr(h.lifecycle);
     const [updatedAtStart, may, began] = [/startup update: Updating Claude Code/, /provider claude: may start/, /spawn kind=agent|agent start owner=/].map((pattern) => at(freed, pattern));
     check(itself === true && updatedAtStart >= 0 && may > updatedAtStart && began > may, '3d. the update ended, its agents were let go, and that agent started by itself', `updated@${updatedAtStart} may start@${may} agent@${began}`);
