@@ -36,6 +36,9 @@ ci-out/
 
 # What scripts/ci/windows.ps1 reads for its rows when In-Session cannot pass them (Tynn #692)
 ci-rows.txt
+# The cases scripts/ci/published-host-update.{ps1,sh} run, and a drafted round's packages put in the tree for them (Tynn #1153)
+ci-published.txt
+/candidate/
 # Opt-in measurement settings read inside the logged-on test session (Tynn #671).
 ci-measure671.json
 # The changed paths the CI caller writes before a run, read by scripts/ci/linux.sh (Tynn #692)
