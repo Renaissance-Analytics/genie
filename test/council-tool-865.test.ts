@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PRESETS, canonicalize, generateKey, keyIdOf, signRecord, verifyRecord, verifyText, type Ballot, type SignedBallot } from '../src/core/council/index.js';
+import type { AgentId } from '../src/core/identity.js';
 import type { CouncilOwner, NewCharter, NewMember, NewWorkflow } from '../src/main/council-store.js';
 import { HostCouncils } from '../src/main/host-councils.js';
 import type { KeychainRead, KeychainResult, SecretName } from '../src/main/keychain.js';
@@ -54,7 +55,7 @@ async function rig(over: { charter?: Partial<NewCharter>; workflow?: Partial<New
         home, keychain, registered: (id) => world.agents.has(id), owner: () => world.owner, now: () => world.now, log: (line) => { world.logs.push(line); }, env: (workspace) => world.env(workspace),
     });
     open.push(councils);
-    const callers: Record<string, Caller> = Object.fromEntries(['a', 'b', 'c', 'x'].map((n) => [`key-${n}`, { agentId: `agent-${n}`, agentName: n, workspaceId: `ws-${n}`, workspacePath: `/ws-${n}` }]));
+    const callers: Record<string, Caller> = Object.fromEntries(['a', 'b', 'c', 'x'].map((n) => [`key-${n}`, { agentId: `agent-${n}` as AgentId, agentName: n, workspaceId: `ws-${n}`, workspacePath: `/ws-${n}` }]));
     callers['flow-b'] = { ...callers['key-b']!, kind: 'flow' };
     callers['app-b'] = { ...callers['key-b']!, kind: 'app' };
     const [tool] = councilTools({ resolveCaller: (key) => callers[key] ?? null, councils: councils.forAgents });
@@ -355,7 +356,7 @@ describe('what a member may see', () => {
         expect(seen.counts).toEqual({ approve: 1, object: 0, abstain: 1 });
         expect(JSON.stringify(seen)).not.toContain('only the owner reads this');
         // Control: it is there for the member who said it, and for the owner.
-        expect((await r.a({ action: 'get', ref })).ballots).toMatchObject([{ member: 'agent-a', reason: 'only the owner reads this' }]);
+        expect((await r.a({ action: 'get', ref })).ballots).toMatchObject([{ member: 'agent-a', written_by: { reason: 'only the owner reads this' } }]);
         expect(r.store.ballotsFor(r.council.id, ref, PERSON).ballots).toHaveLength(2);
         await vote(r.c);
         const { ruling, verified } = await r.b({ action: 'ruling', ref });
@@ -582,11 +583,11 @@ describe('a ruling', () => {
     };
     it.each([
         ['the ruling itself', edit('rulings', (x) => { x.flags.approved_with_notes = true; }), /signature/],
-        ['a ballot it counts', edit('ballots', (x) => { x.ballot.verdict = 'abstain'; x.ballot.reason = 'x'; }), /ballot/],
-        ['a ballot it counts, gone', (db: DatabaseSync) => db.exec('DELETE FROM ballots WHERE id = 1'), /ballot/],
-        ['the charter it was decided under', edit('charters', (x) => { x.default_weight = 5; }), /charter/],
-        ['the workflow it was decided under', edit('workflows', (x) => { x.blocking_threshold = 9; }), /workflow/],
-        ['a weight it was decided by', (db: DatabaseSync) => db.exec('UPDATE petitions SET weight = 7'), /tally/],
+        ['a ballot it counts', edit('ballots', (x) => { x.ballot.verdict = 'abstain'; x.ballot.reason = 'x'; }), /^ballot 1 is not one its member cast here/],
+        ['a ballot it counts, gone', (db: DatabaseSync) => db.exec('DELETE FROM ballots WHERE id = 1'), /^ballot 1 is not one its member cast here/],
+        ['the charter it was decided under', edit('charters', (x) => { x.default_weight = 5; }), /^the charter it was decided under/],
+        ['the workflow it was decided under', edit('workflows', (x) => { x.blocking_threshold = 9; }), /^the workflow it was decided under/],
+        ['a weight it was decided by', (db: DatabaseSync) => db.exec('UPDATE petitions SET weight = 7'), /^the tally of its ballots/],
     ])('does not check out when somebody changed %s', async (_name, tamper, words) => {
         const { r, ref } = await approved();
         expect(await r.b({ action: 'ruling', ref })).toMatchObject({ verified: true });
@@ -700,7 +701,7 @@ describe('a workstation with no council', () => {
         dirs.push(home);
         const councils = new HostCouncils({ home, keychain: {} as never, registered: () => true, owner: () => ({ kind: 'person', id: PERSON }), log: () => {}, env: async () => [] });
         open.push(councils);
-        const [tool] = councilTools({ resolveCaller: () => ({ agentId: 'agent-a', agentName: 'a', workspaceId: 'w', workspacePath: '/w' }), councils: councils.forAgents });
+        const [tool] = councilTools({ resolveCaller: () => ({ agentId: 'agent-a' as AgentId, agentName: 'a', workspaceId: 'w', workspacePath: '/w' }), councils: councils.forAgents });
         const r = await tool!.handler({ action: 'list' }, { server: 'genie', tool: 'council', headers: { 'genie-session': 'k' } });
         expect(JSON.parse(r.text)).toMatchObject({ ok: true, councils: [], waiting: [] });
         expect(readdirSync(home)).toEqual([]);

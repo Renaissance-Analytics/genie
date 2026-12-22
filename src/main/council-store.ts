@@ -320,7 +320,7 @@ export class CouncilStore {
     /** Who the open round asks; before a round opens, whom it would ask as the members stand now. */
     putTo(council: string, ref: string): PutTo {
         const proposal = this.#proposal(council, ref);
-        const asked = proposal.state === 'round_open' ? this.#seats(council, ref, proposal.round!) : this.#touched(council, proposal).map((t) => ({ ...t, member: t.is.member }));
+        const asked: readonly { member: string; tier: string }[] = proposal.state === 'round_open' ? this.#seats(council, ref, proposal.round!) : this.#touched(council, proposal).map((t) => ({ ...t, member: t.is.member }));
         const names = (tier: string): string[] => asked.filter((m) => m.tier === tier).map((m) => m.member);
         return { must_vote: names('required'), asked: names('informed') };
     }
@@ -755,7 +755,7 @@ export class CouncilStore {
      * who must vote is suspended no round opens, rather than one decided without it.
      */
     #asked(w: LogWrite, council: string, { project, subjects }: Pick<Proposal, 'project' | 'subjects'>): { member: string; tier: 'required' | 'informed' }[] {
-        return this.#touched(council, { project, subjects }).flatMap(({ is, tier }) => {
+        return this.#touched(council, { project, subjects }).flatMap(({ is, tier }): { member: string; tier: 'required' | 'informed' }[] => {
             if (tier === 'required') return [{ member: this.#standing(w, council, is.member).member, tier }];
             return this.#settleStanding(w, council, is) === null ? [{ member: is.member, tier }] : [];
         });
@@ -764,7 +764,7 @@ export class CouncilStore {
     /** The members a proposal touches, whether or not they may vote now. */
     #touched(council: string, { project, subjects }: Pick<Proposal, 'project' | 'subjects'>): { is: Member; tier: 'required' | 'informed' }[] {
         const touches = (named: Subjects): boolean => namedIn(named, project).some((s) => subjects.includes(s));
-        return this.members(council).filter((m) => m.state !== 'removed').flatMap((is) => (touches(is.subjects) ? [{ is, tier: 'required' as const }] : touches(is.watches) ? [{ is, tier: 'informed' as const }] : []));
+        return this.members(council).filter((m) => m.state !== 'removed').flatMap((is): { is: Member; tier: 'required' | 'informed' }[] => (touches(is.subjects) ? [{ is, tier: 'required' }] : touches(is.watches) ? [{ is, tier: 'informed' }] : []));
     }
 
     /**
