@@ -134,3 +134,14 @@ export interface ClaudeSignInView {
     /** Only while a code is asked for: what the code is sent back against. Never the code. */
     readonly requestId?: string;
 }
+
+/**
+ * A sign-in that did not finish (Tynn #1160): why, and the same thing again for its Retry. An account added for it is gone by
+ * then, so that one's Retry is "use another", never its id. Kept until it is tried again or dismissed (`cancel-sign-in`).
+ */
+export interface ClaudeSignInFailure {
+    readonly accountId: string;
+    readonly label: string;
+    readonly reason: string;
+    readonly retry: import('./account-settings.js').AccountsAction;
+}

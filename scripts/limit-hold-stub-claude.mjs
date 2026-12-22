@@ -9,6 +9,7 @@
  *    seven_day window `rejected`, the assistant's `error: "rate_limit"` with "You've hit your weekly limit · resets …", and an
  *    errored result;
  *  - an agent turn anywhere else: "got: <what it was sent>", so the row can see the message arrive in THAT folder.
+ * `broken`: that folder's `auth status` prints no JSON, so nobody can say who is signed in (Tynn #1160). `auth login` always fails.
  * `initDelayMs`: the folder's CLI answers `initialize` that much later (a start that can be seen). Every launch and every
  * message received is written to `calls.jsonl` beside this file.
  */
@@ -29,9 +30,12 @@ if (args[0] === '--version' || args[0] === '-v') { console.log('2.1.330 (Claude 
 if (args[0] === 'auth' && args[1] === 'status') {
     const s = status()[dir ?? ''];
     if (!s) { console.log(JSON.stringify({ loggedIn: false, authMethod: 'none', ...(dir ? { configDirectory: dir } : {}) })); process.exit(1); }
+    if (s.broken === true) { console.log('stand-in: not answering'); process.exit(2); }
     const { spent: _spent, initDelayMs: _delay, used: _used, ...shown } = s;
     console.log(JSON.stringify(shown)); process.exit(0);
 }
+
+if (args[0] === 'auth' && args[1] === 'login') { console.error('stand-in: the sign-in page did not answer'); process.exit(1); }
 
 const CLI_VERSION = '2.1.330';
 const SESSION = '5b0c6a1e-84d2-4c3f-9e7a-1089aaaa0001';

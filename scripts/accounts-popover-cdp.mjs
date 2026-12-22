@@ -310,13 +310,14 @@ try {
  */
 // Main is the default home's account, as the first seed's active one is: a book with no default-home Claude account showed no window.
 const MAIN = 'account_legacy_claude', WEEKLY = hex('2'), NEVER = hex('3');
+const dir1070 = (id) => join(home, '.genie', 'accounts', 'claude', id);
 const book1070 = (active) => ({
     version: 1,
     active: { claude: active },
     accounts: [
         account(MAIN, 'Main', 'main@example.invalid', 'max 20x', true),
-        account(WEEKLY, 'Weekly', 'weekly@example.invalid', 'max 5x'),
-        account(NEVER, 'Never read', 'never@example.invalid', 'pro'),
+        { ...account(WEEKLY, 'Weekly', 'weekly@example.invalid', 'max 5x'), configDir: dir1070(WEEKLY), method: 'subscription' },
+        { ...account(NEVER, 'Never read', 'never@example.invalid', 'pro'), configDir: dir1070(NEVER), method: 'subscription' },
         account('account_legacy_codex', 'Account 1', null, null, true, 'codex'),
     ],
 });
@@ -327,6 +328,28 @@ const board1070 = { format: 2, readings: [
 ] };
 // A standing offer made when Main had 4 % left: it must say the bar's figure now (0 %), not the one it was made with.
 const offer1070 = { offered: { [`${MAIN}|5h`]: main5h.resetsAtMs }, pending: [{ id: `switch-offer:${MAIN}:5h:${main5h.resetsAtMs}`, provider: 'claude', accountId: MAIN, label: 'Main', window: '5h', leftPct: 4, over: false, resetsAtMs: main5h.resetsAtMs }] };
+/**
+ * Everybody is signed in, by a stand-in Claude Code that answers `auth status` and nothing else: an offer names only signed-in
+ * accounts (Tynn #1160). A usage read ends at once with no reading, so each account keeps the one seeded.
+ */
+function standIn1070() {
+    const signedIn = { '': 'main@example.invalid', [dir1070(WEEKLY)]: 'weekly@example.invalid', [dir1070(NEVER)]: 'never@example.invalid' };
+    for (const id of [WEEKLY, NEVER]) mkdirSync(dir1070(id), { recursive: true });
+    writeFileSync(join(root, 'signed-in.json'), JSON.stringify(signedIn));
+    const file = join(root, 'claude-1070.mjs');
+    writeFileSync(file, `#!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const args = process.argv.slice(2), dir = process.env.CLAUDE_CONFIG_DIR || '';
+if (args[0] === '--version' || args[0] === '-v') { console.log('2.1.330 (Claude Code)'); process.exit(0); }
+const email = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'signed-in.json'), 'utf8'))[dir];
+if (args[0] !== 'auth' || args[1] !== 'status' || !email) process.exit(1);
+console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email, subscriptionType: 'max', ...(dir ? { configDirectory: dir } : {}) }));
+`);
+    chmodSync(file, 0o755);
+    env.GENIE2_CLAUDE_BINARY = file;
+}
 function seed1070(active) {
     writeFileSync(join(home, '.genie', 'runtime', 'accounts.json'), JSON.stringify(book1070(active), null, 2));
     writeFileSync(join(home, '.genie', 'headroom-board.json'), JSON.stringify(board1070));
@@ -347,6 +370,7 @@ async function phase1070(active, tag) {
     PORT += 1;
     mkdirSync(join(home, '.genie', 'runtime'), { recursive: true });
     seed1070(active);
+    standIn1070();
     const app2 = launch();
     let c = null;
     try {
@@ -370,6 +394,8 @@ async function phase1070(active, tag) {
         check(active === MAIN ? pill.includes('100% used') && pill.includes('5h') : pill.includes('50% used') && pill.includes('7d fable'), `${tag} 6b. the chip headlines the account's TIGHTEST window, as the share used`, pill);
         const unknown = await c.evaluate(textOf(`${POP} [data-account="${NEVER}"] [data-account-usage-unknown]`, null));
         check(never.length === 0 && /unknown/.test(String(unknown)), `${tag} 7. the account never read says unknown, with no bars`, `${JSON.stringify(never)} ${unknown}`);
+        // Who is signed in is asked of Claude Code as the window opens: the suggestions come with its answer.
+        if (active === MAIN) for (const end = Date.now() + 30_000; Date.now() < end && !String(await c.evaluate(textOf(`${POP} [data-switch-offer]`, null))).includes('Weekly');) await sleep(300);
         const callout = await c.evaluate(textOf(`${POP} [data-switch-offer]`, null));
         if (active === MAIN) {
             check(String(callout).includes('Main: 100% used in the 5-hour window.') && !/window window|of its/.test(String(callout)), `${tag} 8. the switch offer says the bar's figure, in words that read`, String(callout));

@@ -38,7 +38,11 @@ export function nearLimit(r: WindowReading): boolean {
     return !r.refreshed && (r.over || r.leftPct <= SWITCH_OFFER_LEFT_PCT);
 }
 
-export interface KnownAccount { readonly id: string; readonly provider: string; readonly label: string }
+/**
+ * `signedIn` (Tynn #1160): whether the provider's CLI says somebody is signed in to it, `null` when that is not known. Absent for
+ * a provider whose switch IS its own login (Codex's one home), where no other account can be signed in at the same time.
+ */
+export interface KnownAccount { readonly id: string; readonly provider: string; readonly label: string; readonly signedIn?: boolean | null }
 
 /**
  * An account the offer suggests, and what is known of its room in the window: `reported` (its last reading, with the figure),
@@ -76,7 +80,8 @@ export interface SwitchOffer {
  * window is not limited by a 5 h window, and one whose per-model weekly cap is spent is near however free its week is. Those
  * with more room than the near window and not near themselves, best first; one whose every window has reset since its last
  * reading counts as full. Then (the coordinator, 2026-11-16) the accounts never read, marked room unknown, in the book's
- * order: a second account that has never been active is exactly the one the person would switch to.
+ * order: a second account that has never been active is exactly the one the person would switch to. ONLY SIGNED-IN ACCOUNTS
+ * (Tynn #1160): one that is signed out, or not known to be signed in, is not a switch but a sign-in, and is not suggested.
  */
 export function switchTargets(
     from: { provider: string; accountId: string; window: string; leftPct: number },
@@ -87,6 +92,7 @@ export function switchTargets(
     const unknown: SwitchTarget[] = [];
     for (const account of known) {
         if (account.provider !== from.provider || account.id === from.accountId) continue;
+        if (account.signedIn !== undefined && account.signedIn !== true) continue;
         const windows = readings.find((x) => x.provider === from.provider && x.accountId === account.id)?.windows ?? [];
         if (windows.length === 0) { unknown.push({ accountId: account.id, label: account.label, room: 'unknown', leftPct: null, resetsAtMs: null, window: null }); continue; }
         const live = windows.filter((w): w is Extract<WindowReading, { refreshed: false }> => !w.refreshed);

@@ -20,6 +20,7 @@ export type AccountsAction =
     | { readonly kind: 'switch'; readonly id: string }
     /** Tynn #1011: sign in in the browser (prism-acp login()); never a terminal. */
     | { readonly kind: 'sign-in'; readonly id: string }
+    /** Stop it, or put away one that already failed (Tynn #1160). */
     | { readonly kind: 'cancel-sign-in'; readonly id: string }
     /** The code the CLI asked for, straight back to it; Genie keeps it nowhere. */
     | { readonly kind: 'submit-code'; readonly requestId: string; readonly code: string }

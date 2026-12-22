@@ -73,7 +73,7 @@ import { clientSoundValues } from './client-sound-settings.js';
 import { limitAlertSound } from '../core/limit-alerts.js';
 import { accountSwitchOutcomeOf, accountSwitchToast } from '../core/account-switch.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
-import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
+import { accountsActionOf, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
 import { AgentWindows, connectRemote, type RemoteClient, type RemoteState } from './remote-bridge.js';
 import { redialer } from './remote-redial.js';
 import { hostReconnect, type HostHold } from './host-reconnect.js';
@@ -1362,14 +1362,19 @@ function DesktopApp({ bridge }: AppProps) {
     const designSignIn = useCallback(() => {
         void resolvedBridge?.designSignIn?.().then((r) => { if (!r.ok) { showAlert({ title: 'Design sign-in could not start', body: r.reason }); return; } openCompanion(r, 'Design sign-in'); }, () => {});
     }, [resolvedBridge, showAlert, openCompanion]);
-    const switchAccount = useCallback((provider: string, choose?: string) => {
-        void resolvedBridge?.switchAccount?.(provider, choose).then((r) => { if (!r.ok) { showAlert({ title: 'The switch could not start', body: r.reason }); return; } openCompanion(r, 'Switch account'); }, () => {});
+    const switchAccount = useCallback((provider: string, choose?: string): void => {
+        void resolvedBridge?.switchAccount?.(provider, choose).then((r) => { if (!r.ok) { showAlert({ title: 'The switch could not start', body: r.reason, action: { label: 'Retry', run: () => switchAccount(provider, choose) } }); return; } openCompanion(r, 'Switch account'); }, () => {});
     }, [resolvedBridge, showAlert, openCompanion]);
     const accountsAct = useCallback(async (action: AccountsAction): Promise<AccountsActResult> => {
         const r = (await resolvedBridge?.accountsAct?.(action)) ?? { ok: false as const, reason: 'Genie’s host is not connected yet.' };
         readAccounts();
         return r;
     }, [resolvedBridge, readAccounts]);
+    /** An account action from outside the Accounts popover: refused, it says why, with Retry (Tynn #1160). */
+    const actOnAccounts = useCallback((action: AccountsAction, title: string): void => {
+        const refused = (reason: string) => showAlert({ title, body: reason, action: { label: 'Retry', run: () => actOnAccounts(action, title) } });
+        void accountsAct(action).then((r) => { if (!r.ok) refused(r.reason); }, (error: unknown) => refused(error instanceof Error ? error.message : String(error)));
+    }, [accountsAct, showAlert]);
     const dismissSwitchOffer = useCallback((id: string) => { void resolvedBridge?.dismissSwitchOffer?.(id).then(() => readAccounts(), () => {}); }, [resolvedBridge, readAccounts]);
     useEffect(() => {
         const handle = (action: BridgeAction): void => {
@@ -1391,7 +1396,9 @@ function DesktopApp({ bridge }: AppProps) {
             }
             // HOW A CLAUDE SIGN-IN OR SIGN-OUT CAME OUT (Tynn #1011).
             if (action.kind === 'account-notice') {
-                showAlert({ title: action.title ?? 'Accounts', body: action.body ?? '' });
+                // One that failed carries the same thing again as its Retry (Tynn #1160).
+                const retry = accountsActionOf(action.retry);
+                showAlert({ title: action.title ?? 'Accounts', body: action.body ?? '', ...(retry ? { action: { label: 'Retry', run: () => actOnAccounts(retry, 'Accounts') } } : {}) });
                 return;
             }
             // HOW AN ACCOUNT SWITCH CAME OUT (Tynn #482): the account now active, or nothing changed with Retry (one click, again).
@@ -1416,7 +1423,7 @@ function DesktopApp({ bridge }: AppProps) {
         const activityLog = resolvedBridge?.activityLog;
         if (probe) probe.genieSoundProbe = (action) => { handle(action); void activityLog?.probe?.({ action }); };
         return () => { off?.(); if (probe) delete probe.genieSoundProbe; };
-    }, [resolvedBridge, showAlert]);
+    }, [resolvedBridge, showAlert, actOnAccounts]);
     // MAIL BETWEEN AGENTS ON THE BOARD (genie#1209): a send starts a signal, a read marks it, a tick lets it go.
     const [mailSignalList, setMailSignalList] = useState<readonly MailSignal[]>([]);
     const [outsideTick, setOutsideTick] = useState(0);
@@ -2530,7 +2537,7 @@ function DesktopApp({ bridge }: AppProps) {
             onRestartAndSend={restartAndSend}
             onSendAllKept={sendAllKept}
             sendAll={chatThread && sendAllState?.agentId === chatThread.agentId ? sendAllState.state : null}
-            onSwitchToAccount={(accountId) => { void accountsAct({ kind: 'switch', id: accountId }).then((r) => { if (!r.ok) showAlert({ title: 'Switch account', body: r.reason }); }, () => {}); }}
+            onSwitchToAccount={(accountId) => actOnAccounts({ kind: 'switch', id: accountId }, 'Switch account')}
             onDiscardDraft={discardDraft}
             // Withdraw / Edit a queued message (Tynn #843): the host takes it back, here and from a client window alike.
             onResolveQueued={chatThread && resolvedBridge ? (promptId, action) => resolvedBridge.resolvePrompt(chatThread.agentId, promptId, action) : undefined}

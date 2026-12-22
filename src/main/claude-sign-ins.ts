@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { claudeAccounts, claudeSignInUrl, type ClaudeAccountOptions } from '@particle-academy/prism-acp';
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { forgetRefusal } from '../core/account-settings.js';
-import { claudeEmailHint, isClaudeSignInUrl, type ClaudeSignInView } from '../core/claude-accounts.js';
+import type { AccountsAction } from '../core/account-settings.js';
+import { claudeEmailHint, isClaudeSignInUrl, type ClaudeSignInFailure, type ClaudeSignInView } from '../core/claude-accounts.js';
 import type { CallContext } from '../core/remote-protocol.js';
 import { afterSignedIn } from './login-host.js';
 
@@ -48,7 +49,8 @@ export interface ClaudeSignInPorts {
     /** Open a URL in the person's browser, on the machine of the window that asked (or this machine's). */
     readonly open: (url: string, context: CallContext | undefined) => Promise<void>;
     readonly changed: () => void;
-    readonly tell: (words: string) => void;
+    /** Say how one came out; `retry` when it failed: the same thing again (Tynn #1160). */
+    readonly tell: (words: string, retry?: AccountsAction) => void;
     readonly platform: NodeJS.Platform;
     readonly login: (configDir: string, options: ClaudeLoginOptions) => Promise<{ readonly signedIn: boolean; readonly email?: string; readonly subscriptionType?: string }>;
     readonly logout: (configDir: string, options?: { signal?: AbortSignal }) => Promise<void>;
@@ -86,6 +88,8 @@ interface How {
     readonly replaces?: string;
     /** The account was added for this sign-in: if it does not end signed in, it goes again with its folder. */
     readonly created?: boolean;
+    /** The same thing again, when it fails (Tynn #1160). */
+    readonly retry: AccountsAction;
 }
 
 type Result = { ok: true } | { ok: false; reason: string };
@@ -137,12 +141,19 @@ export class ClaudeSignIns {
     readonly #running = new Map<string, Running>();
     /** Each intent being started or running, by its key: the answer every click on it gets. */
     readonly #intents = new Map<string, Promise<Result>>();
+    /** The sign-ins that did not finish, by intent (Tynn #1160): until tried again, or put away. */
+    readonly #failures = new Map<string, ClaudeSignInFailure>();
 
     constructor(ports: ClaudeSignInPorts) { this.#p = ports; }
 
     /** What windows show: each sign-in in the browser, and whether the CLI asked for a code. Never the code. */
     view(): ClaudeSignInView[] {
         return [...this.#running.values()].map((r) => ({ accountId: r.accountId, label: r.label, state: r.code ? 'code' : 'browser', ...(r.code ? { requestId: r.code.requestId } : {}) }));
+    }
+
+    /** The sign-ins that did not finish, each with its reason and its Retry (Tynn #1160). */
+    failures(): ClaudeSignInFailure[] {
+        return [...this.#failures.values()];
     }
 
     /** A folder a sign-in is running in: nothing is launched there meanwhile. */
@@ -161,10 +172,11 @@ export class ClaudeSignIns {
         // A click that asks for it to become active, on one already signing in, is heard.
         const flying = this.#running.get(id);
         if (flying && how.activate === true) flying.activate = true;
+        const retry: AccountsAction = { kind: how.activate === true ? 'switch' : 'sign-in', id };
         return this.#once(`account:${id}`, async (intent) => {
-            if (account.configDir !== undefined) return this.#start(account, context, { activate: how.activate === true, intent });
+            if (account.configDir !== undefined) return this.#start(account, context, { activate: how.activate === true, intent, retry });
             const fresh = await this.#p.addClaude({ method: 'subscription', label: account.label });
-            return this.#start(fresh, context, { activate: true, intent, email: account.identity.email ?? undefined, replaces: account.id, created: true });
+            return this.#start(fresh, context, { activate: true, intent, email: account.identity.email ?? undefined, replaces: account.id, created: true, retry });
         });
     }
 
@@ -173,7 +185,7 @@ export class ClaudeSignIns {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         return this.#once(`another:${method}`, async (intent) => {
             const fresh = await this.#p.addClaude({ method });
-            return this.#start(fresh, context, { activate: true, intent, created: true });
+            return this.#start(fresh, context, { activate: true, intent, created: true, retry: { kind: 'use-another', method } });
         });
     }
 
@@ -181,17 +193,23 @@ export class ClaudeSignIns {
      * SWITCH TO AN ACCOUNT, BY ITS ID (the review of #2139). Claude Code is asked whether THAT account is signed in: one that
      * is becomes the active account, with no login and no new folder; one that is not is signed in in the browser and is
      * active once it is. When Claude Code cannot be asked nothing is guessed: it is said, and nothing changes.
+     *
+     * `signIn: false` is the switch Genie makes by itself (Tynn #1160): a signed-out account is refused with that reason. It
+     * opens no page nobody asked for, and joins no sign-in the person is in the middle of.
      */
-    async switchTo(id: string, context?: CallContext): Promise<Result> {
+    async switchTo(id: string, context?: CallContext, how: { readonly signIn?: false } = {}): Promise<Result> {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         const account = this.#p.get(id);
         if (!account || account.provider !== 'claude') return { ok: false, reason: 'Genie does not know that account.' };
         if (this.#p.activeId() === id) return { ok: true };
         // Already signing in: this click joins it, and it is active once it is in.
-        if (this.#running.has(id) || this.#intents.has(`account:${id}`)) return this.signIn(id, context, { activate: true });
+        const signingIn = this.#running.has(id) || this.#intents.has(`account:${id}`);
+        if (signingIn && how.signIn === false) return { ok: false, reason: `${account.label} is still being signed in.` };
+        if (signingIn) return this.signIn(id, context, { activate: true });
         let signedIn: boolean | null;
         try { signedIn = await this.#p.signedInNow(account); } catch { signedIn = null; }
         if (signedIn === null) return { ok: false, reason: `Genie could not ask Claude Code whether ${account.label} is signed in. Try again in a moment.` };
+        if (!signedIn && how.signIn === false) return { ok: false, reason: `${account.label} is not signed in.` };
         if (!signedIn) return this.signIn(id, context, { activate: true });
         try { await this.#p.setActive(id); } catch (error) { return { ok: false, reason: words(error) }; }
         this.#p.activated('claude', id);
@@ -200,7 +218,13 @@ export class ClaudeSignIns {
 
     cancel(id: string): boolean {
         const r = this.#running.get(id);
-        if (!r) return false;
+        if (!r) {
+            // Not running: one that failed is put away.
+            const failed = [...this.#failures].filter(([, f]) => f.accountId === id);
+            for (const [intent] of failed) this.#failures.delete(intent);
+            if (failed.length > 0) this.#p.changed();
+            return failed.length > 0;
+        }
         r.abort.abort();
         r.code?.reject(new Error('cancelled'));
         return true;
@@ -226,6 +250,7 @@ export class ClaudeSignIns {
     #once(intent: string, run: (intent: string) => Promise<Result>): Promise<Result> {
         const flying = this.#intents.get(intent);
         if (flying) return flying;
+        this.#failures.delete(intent);
         const started = (async (): Promise<Result> => {
             let result: Result;
             try { result = await run(intent); } catch (error) { result = { ok: false, reason: words(error) }; }
@@ -286,7 +311,7 @@ export class ClaudeSignIns {
     async #finished(running: Running, account: AccountRecord, how: How, status: { readonly signedIn: boolean; readonly email?: string; readonly subscriptionType?: string }): Promise<void> {
         if (!status.signedIn) {
             const kept = how.created ? await this.#discard(account) : null;
-            this.#say(`${account.label} is not signed in. Sign in again when you are ready.${kept ? ` ${kept}` : ''}`);
+            this.#sayFailed(running, how, `${account.label} is not signed in. Sign in again when you are ready.${kept ? ` ${kept}` : ''}`);
             return;
         }
         // Who it is. A book that cannot be written now does not undo the sign-in: the next read of its state records it.
@@ -308,10 +333,11 @@ export class ClaudeSignIns {
     async #failed(running: Running, account: AccountRecord, how: How, error: unknown): Promise<void> {
         const code = (error as { code?: unknown } | null)?.code;
         const kept = how.created ? await this.#discard(account) : null;
-        const said = code === 'aborted' || code === 'cancelled' || running.abort.signal.aborted ? `Signing in to ${account.label} was cancelled.`
-            : code === 'timeout' ? `Signing in to ${account.label} took too long and was stopped. Sign in again when you are ready.`
+        // The person's own Cancel is no failure: said, with nothing to retry.
+        if (code === 'aborted' || code === 'cancelled' || running.abort.signal.aborted) { this.#say(`Signing in to ${account.label} was cancelled.${kept ? ` ${kept}` : ''}`); return; }
+        const said = code === 'timeout' ? `Signing in to ${account.label} took too long and was stopped. Sign in again when you are ready.`
             : `Signing in to ${account.label} did not finish: ${words(error)}`;
-        this.#say(`${said}${kept ? ` ${kept}` : ''}`);
+        this.#sayFailed(running, how, `${said}${kept ? ` ${kept}` : ''}`);
     }
 
     /**
@@ -326,6 +352,14 @@ export class ClaudeSignIns {
         if (!removed.ok) return `The account made for it is still listed: ${removed.reason}`;
         try { await this.#p.forget(account.id); } catch (error) { return `The account made for it is still listed: ${words(error)}`; }
         return null;
+    }
+
+    /** Said, and kept for the Accounts popover with its Retry (Tynn #1160). */
+    #sayFailed(running: Running, how: How, reason: string): void {
+        // A click that joined it asked for more than the one that started it: Retry is what was asked for in the end.
+        const retry: AccountsAction = running.activate && how.retry.kind === 'sign-in' ? { kind: 'switch', id: how.retry.id } : how.retry;
+        this.#failures.set(how.intent, { accountId: running.accountId, label: running.label, reason, retry });
+        this.#quietly(() => this.#p.tell(reason, retry));
     }
 
     #say(text: string): void { this.#quietly(() => this.#p.tell(text)); }

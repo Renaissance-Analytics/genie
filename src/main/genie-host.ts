@@ -62,7 +62,7 @@ import { CrashStateHost } from './crash-state-host.js';
 import { crashHeader, exitRecordOf, previousRunCause, previousRunRecord, readLifecycleTail, writeCrashRecord } from './crash-records.js';
 import { runningAgentNote } from '../core/crash-record.js';
 import { claudeLaunchConfigDir, providerBinary, realClaudeCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
-import { ClaudeAccountsLive, claudeSignedInNow } from './claude-accounts-live.js';
+import { ClaudeAccountsLive, claudeSignedInByView, claudeSignedInNow } from './claude-accounts-live.js';
 import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, realClaudeLogin } from './claude-sign-ins.js';
 import { removeAccountDir, signInFolderRefusal } from './claude-account-dirs.js';
 import { HostRegistryStore } from './agent-stores-replica.js';
@@ -1570,6 +1570,7 @@ async function main(): Promise<void> {
     // Switch offers (Tynn #481): made from the rate-limit board, composed with it below.
     let switchOffersNow: SwitchOfferService | null = null;
     let activeOutNow: ActiveOutService | null = null;
+    let checkActiveOutNow: (() => void) | null = null;
     /** The session host, once made (below): what ActiveOutService reads and tells (Tynn #1089). */
     let activeOutHost: SessionHost | null = null;
     let headroomFeedNow: HeadroomFeed | null = null;
@@ -1583,9 +1584,15 @@ async function main(): Promise<void> {
         describe: (dir) => providerHold.wait('claude').then(() => realDescribeClaude(dir)),
         defaultDir: () => claudeLaunchConfigDir({}),
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
-        changed: () => { accountsChangedNow?.(); },
+        // Who is signed in decides which account the active-out rule may switch to (Tynn #1160): it looks again.
+        changed: () => { accountsChangedNow?.(); checkActiveOutNow?.(); },
     });
     void claudeLive.refresh();
+    /** Every known account, and for Claude whether somebody is signed in to it, by the last read (Tynn #1160). */
+    const accountsToSwitchTo = () => {
+        const all = accounts.list(), view = claudeLive.view();
+        return all.map((a) => ({ id: a.id, provider: a.provider, label: a.label, ...(a.provider === 'claude' ? { signedIn: claudeSignedInByView(a, all, view) } : {}) }));
+    };
     /*
      * EACH ACCOUNT'S USAGE, READ WHEN IT IS NEEDED (Tynn #1084). A Claude reading only came from an agent's turn in that account's
      * folder, so an account switched to with no agent on it yet read "Usage unknown" for good. A switch, an account's first use
@@ -1644,7 +1651,7 @@ async function main(): Promise<void> {
             await ui.openExternal(url);
         },
         changed: () => { void claudeLive.refresh(); accountsChangedNow?.(); },
-        tell: (words) => { say(`[accounts] ${words}`); engine.callback({ name: 'toolSignal', signal: { kind: 'account-notice', title: 'Accounts', body: words } }); },
+        tell: (words, retry) => { say(`[accounts] ${words}`); engine.callback({ name: 'toolSignal', signal: { kind: 'account-notice', title: 'Accounts', body: words, ...(retry ? { retry } : {}) } }); },
         platform: process.platform,
         ...realClaudeLogin(() => realClaudeCliOptions()),
         describe: (configDir) => realDescribeClaude(configDir),
@@ -1728,7 +1735,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), claudeLive.current(20_000), { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider); return out ? { ...v, activeOut: out } : v; }), offers: switchOffersNow?.offers() ?? [], design: designAuthNow?.view(), signIns: claudeSignIns.view() });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), claudeLive.current(20_000), { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider); return out ? { ...v, activeOut: out } : v; }), offers: switchOffersNow?.offers() ?? [], design: designAuthNow?.view(), signIns: claudeSignIns.view(), signInFailures: claudeSignIns.failures() });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
@@ -2030,7 +2037,7 @@ async function main(): Promise<void> {
         load: () => { try { return JSON.parse(readFileSync(switchOffersFile, 'utf8')); } catch { return undefined; } },
         save: (state) => { try { writeFileSync(switchOffersFile, JSON.stringify(state)); } catch (error) { say(`switch offers: could not save them: ${error instanceof Error ? error.message : String(error)}`); } },
         readings: () => headroomFeed.accounts(),
-        known: () => accounts.list().map((a) => ({ id: a.id, provider: a.provider, label: a.label })),
+        known: accountsToSwitchTo,
         active: () => Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])),
         choice: () => settings.snapshot()[SWITCH_OFFER_WINDOWS_SETTING],
     });
@@ -2038,23 +2045,35 @@ async function main(): Promise<void> {
     /*
      * WHEN THE ACTIVE ACCOUNT RUNS OUT (Tynn #1089; core/active-out.ts): an agent held on the spent active account, another
      * with room. The person's setting decides: Ask me (the line where it is held and beside the Accounts chip, one click to
-     * switch) or Switch (the normal switch, `accountsAct` switch, made once per reset, and said). Whether an account has
+     * switch) or Switch (the normal switch, but never a sign-in, made once per reset, and said once it happened, to the agents
+     * it was made for; Tynn #1160). Whether an account has
      * room is `roomOf` alone: its own last reading today; Tynn #1091's turn-free read can feed it later.
      */
     const roomOf = (accountId: string): AccountRoom => accountRoom(headroomFeed.accounts().find((r) => r.accountId === accountId)?.room ?? null, Date.now(), activeOutHost?.refusedUntil('claude', accountId) ?? null);
+    let switchedFor: readonly AgentId[] = [];
     const activeOut = new ActiveOutService({
         providers: () => ['claude'],
-        known: () => accounts.list().map((a) => ({ id: a.id, provider: a.provider, label: a.label })),
+        known: accountsToSwitchTo,
         activeId: (provider) => accounts.activeFor(provider as (typeof ACP_PROVIDERS)[number]).id,
         room: roomOf,
         choice: () => (settings.snapshot()[ACTIVE_OUT_SETTING] === 'switch' ? 'switch' : 'ask'),
         // The host is made further down: until then no agent runs, so none is held (and `host` is not read before it exists).
         heldOnActive: (provider) => activeOutHost?.heldOnActive(provider) ?? false,
-        switchTo: (id) => accountsAct({ kind: 'switch', id }),
+        switchTo: async (id) => {
+            switchedFor = activeOutHost?.heldOnActiveIds('claude') ?? [];
+            const switched = await claudeSignIns.switchTo(id, undefined, { signIn: false });
+            if (!switched.ok) say(`[accounts] when the active account runs out: no switch: ${switched.reason}`);
+            // Refused: who is signed in is read again, so an account that is signed out is not chosen next.
+            if (!switched.ok) void claudeLive.refresh();
+            accountsChangedNow?.();
+            return switched;
+        },
         tell: (provider, out) => {
             const view = out === null ? null : activeOutView(out, provider);
             if (view === null) activeOutViews.delete(provider); else activeOutViews.set(provider, view);
             activeOutHost?.setActiveOut(provider, view);
+            // It has happened, so nobody is held on the active account any more: the agents it was made for are told.
+            if (out?.kind === 'switch' && view !== null) for (const id of switchedFor) activeOutHost?.notice(id, view.words);
             accountsChangedNow?.();
         },
         // Tynn #807: "no room" asks for the other accounts' usage again, as the Accounts panel opening does; each reading
@@ -2065,6 +2084,7 @@ async function main(): Promise<void> {
     });
     activeOutNow = activeOut;
     const checkActiveOut = (): void => { void activeOut.check().catch((error: unknown) => say(`when the active account runs out: ${error instanceof Error ? error.message : String(error)}`)); };
+    checkActiveOutNow = checkActiveOut;
     headroomFeed.subscribe(() => { limitAlerts.check(); switchOffers.check(); checkActiveOut(); });
     bootStep('remote and genie 1 imports', stepAt);
     await lockIdentity;
