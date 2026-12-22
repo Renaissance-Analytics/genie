@@ -1,0 +1,16 @@
+{
+  "id": "consent",
+  "member_silence_policy": "escalate",
+  "workflow": {
+    "decision_method": "consent",
+    "blocking_threshold": 1,
+    "blocking_severities": ["blocker", "major"],
+    "quorum": "none",
+    "rounds": 2,
+    "round_hours": [72, 48],
+    "extension_hours": 24,
+    "silence_outcomes": ["silent", "unreachable", "undelivered", "invalid"],
+    "unopposed_rule": "escalate",
+    "after": ["notify"]
+  }
+}

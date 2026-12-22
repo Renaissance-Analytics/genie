@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Renaissance-Analytics/genie/src/core/council/schemas/proposal.v1.schema.json",
+  "title": "council/proposal.v1",
+  "description": "What a council decides. project and kind select the workflow. The approach is frozen per round by its digest, sha256 of its UTF-8 bytes. A field a reader does not know is ignored, unless must_understand names it. No object key anywhere may be a decimal integer.",
+  "type": "object",
+  "required": ["schema", "ref", "project", "kind", "title", "summary", "approach", "subjects", "initiator", "pros", "cons", "evidence", "links", "kind_data", "state", "flags"],
+  "properties": {
+    "schema": { "const": "council/proposal.v1" },
+    "must_understand": { "description": "Names of top-level fields a reader must know to read this record. A reader refuses the record if it does not know one; it ignores any other field it does not know.", "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+    "ref": { "description": "<council-slug>-NNNN, unique within the council.", "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*-[0-9]{4,}$" },
+    "council": { "description": "The council's id. Present on anything that crosses councils.", "$ref": "#/$defs/id" },
+    "project": { "$ref": "#/$defs/id" },
+    "kind": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
+    "title": { "type": "string", "pattern": "\\S" },
+    "summary": { "type": "string" },
+    "approach": { "type": "string", "pattern": "\\S" },
+    "subjects": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "initiator": { "$ref": "#/$defs/id" },
+    "pros": { "type": "array", "items": { "type": "string" } },
+    "cons": { "type": "array", "items": { "type": "string" } },
+    "evidence": { "type": "array" },
+    "links": { "type": "array", "items": { "type": "string" } },
+    "kind_data": { "type": "object" },
+    "state": { "enum": ["draft", "awaiting_owner", "round_open", "awaiting_revision", "escalated", "approved", "rejected", "withdrawn", "revoked"] },
+    "round": { "description": "The open round. Required when state is round_open.", "type": "integer", "minimum": 1 },
+    "flags": {
+      "type": "object",
+      "required": ["approved_unopposed", "approved_with_notes", "blocking_below_threshold"],
+      "properties": { "approved_unopposed": { "type": "boolean" }, "approved_with_notes": { "type": "boolean" }, "blocking_below_threshold": { "type": "boolean" } }
+    }
+  },
+  "if": { "properties": { "state": { "const": "round_open" } }, "required": ["state"] },
+  "then": { "required": ["round"] },
+  "$defs": { "id": { "type": "string", "pattern": "^\\S+$", "maxLength": 200 } }
+}
