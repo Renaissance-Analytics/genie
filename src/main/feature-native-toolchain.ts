@@ -1,5 +1,6 @@
 import { adoptWindowEnv } from './session-engine-server.js';
 import { runCliRepair, runCliUpdate } from './cli-repair.js';
+import { occupiedRefusal } from '../core/cli-repair.js';
 import { CliUpdateFailures, recordedCliUpdate, withUpdateFailures } from './cli-update-failures.js';
 import { cliVersion } from '../core/startup-updates.js';
 import { writeCliUpdateMark } from './cli-update-marks.js';
@@ -82,6 +83,12 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         genieNode: () => managedNode({ platform: process.platform as NodeVersionsPorts['platform'], root: nodeVersionsRoot(toolchainDataDir()), fs: nodePhpVersionsFs() })[0] ?? null,
         // Tynn #970: the account Docker's install adds to the docker group.
         dockerAccount: () => dockerAccount(execFileRunner, linuxUser()),
+        // An agent CLI's Install runs the vendor's installer, as its Repair does (Tynn #1185).
+        occupied: async (tool) => {
+            const provider = AGENT_CLI_PROVIDER[tool];
+            const found = provider === undefined ? undefined : (await providerHealth.measureNow(provider))?.occupied;
+            return found === undefined ? null : occupiedRefusal(provider!, found, 'Install');
+        },
     });
     // PHP'S LIVE RELEASE DATA (Tynn #1066): php.net's versions and security releases, cached, stored for an offline start.
     const silentNotices = new PhpPatchNotices(Date.now);

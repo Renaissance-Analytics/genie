@@ -91,6 +91,8 @@ export interface ToolchainOpsPorts {
     readonly pacman?: PacmanSync;
     /** Tynn #970: who Genie runs as on Linux, and whether the group database has them in `docker`. Absent = Docker is not offered. */
     readonly dockerAccount?: () => Promise<DockerAccount>;
+    /** Tynn #1185: why this agent CLI's installer may not run (a file that is not Genie's is where it writes), or `null`. */
+    readonly occupied?: (tool: string) => Promise<string | null>;
 }
 
 export type InstallOutcome =
@@ -168,6 +170,8 @@ export async function installTool(tool: string, consent: boolean, ports: Toolcha
 
     const before = await measure();
     if (before !== null) return { kind: 'already-installed', version: def ? before : null };
+    const occupied = await ports.occupied?.(tool) ?? null;
+    if (occupied !== null) return { kind: 'refused', reason: occupied };
     // Docker on Linux (Tynn #970): the account its install adds to the docker group, read before anything is asked.
     const account = tool === 'docker' && ports.platform === 'linux' ? await ports.dockerAccount?.() : undefined;
     const plan = planInstall({ tool, platform: ports.platform, packageManager: await ports.packageManager(), ...(account ? { account } : {}) });

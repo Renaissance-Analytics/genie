@@ -1,4 +1,4 @@
-import { closeSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import { ACP_PROVIDERS } from '../core/engine.js';
 import { type ProviderAccountHome } from '../core/accounts.js';
@@ -6,7 +6,7 @@ import { judgeProviderHealth, type CommandAnswer, type ProgramFile, type Provide
 import { providerLogin } from '../core/provider-login.js';
 import type { CopyUsed } from '../core/provider-copies.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
-import { providerCopy, providerOnPath, resolveProviderProgram } from '../core/provider-program.js';
+import { occupiedBy, providerCopy, providerOnPath, resolveProviderProgram } from '../core/provider-program.js';
 import { platformArgv, type Platform } from '../core/toolchain.js';
 
 /**
@@ -30,6 +30,8 @@ export interface ProviderHealthPorts {
     readonly readHead: (path: string) => Uint8Array | null;
     /** Where a link leads (the path itself when it is not one). */
     readonly realpath: (path: string) => string;
+    /** What a link names, there or not; `null` when it is no link. */
+    readonly linkTarget?: (path: string) => string | null;
     /** The program the person chose for this provider (Tynn #577), or `null`. */
     readonly chosen: (provider: string) => string | null;
     readonly now: () => number;
@@ -124,7 +126,9 @@ export function argvFor(provider: string, program: ProgramFile, args: readonly s
 /** Provider command failures are measurements; a mismatched account is refused before running. */
 export async function checkProviderHealth(provider: string, ports: ProviderHealthPorts, account?: ProviderAccountHome): Promise<ProviderHealth> {
     const program = locateProviderProgram(provider, ports);
-    const health = await measure(provider, ports, program, account);
+    const measured = await measure(provider, ports, program, account);
+    const occupied = occupiedBy(provider, ports);
+    const health = occupied === null ? measured : { ...measured, occupied };
     if (program === null || program.configured === true) return health;
     return { ...health, copy: providerCopy(provider, program.using ?? 'path', program.via ?? program.path, program.path, ports) };
 }
@@ -217,6 +221,7 @@ export function realProviderHealthPorts(run: ProviderHealthPorts['run'], env: Re
         readText: (path) => { try { return statSync(path).size <= 65_536 ? readFileSync(path, 'utf8') : ''; } catch { return ''; } },
         readHead,
         realpath: (path) => { try { return realpathSync(path); } catch { return path; } },
+        linkTarget: (path) => { try { return readlinkSync(path); } catch { return null; } },
         chosen: (provider) => readProviderChoice(providerChoiceFile(), provider),
         now: Date.now, run,
     };
