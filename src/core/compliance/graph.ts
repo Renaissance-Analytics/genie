@@ -5,7 +5,7 @@ import { COMPLIANCE_KINDS, type ComplianceContent, type ComplianceKind, type Com
  * `linksOf` is the one place that knows which fields are links; the validator checks exactly those.
  */
 
-export type LinkType = 'cites' | 'part_of' | 'supports' | 'uses' | 'about';
+export type LinkType = 'cites' | 'amends' | 'part_of' | 'supports' | 'uses' | 'about';
 
 export interface Link {
     readonly from: RecordId;
@@ -24,7 +24,10 @@ export function linksOf(record: ComplianceRecord): readonly WrittenLink[] {
     const add = (type: LinkType, kinds: readonly ComplianceKind[], path: string, ids: readonly RecordId[] | undefined) =>
         ids?.forEach((to, i) => links.push({ from: record.id, to, type, kinds, path: `${path}[${i}]` }));
 
-    if ('origin' in record) return links;
+    if ('origin' in record) {
+        if (record.origin === 'published') add('amends', ['sources'], 'amends', record.amends);
+        return links;
+    }
     add('cites', ['sources'], 'source_ids', record.source_ids);
     record.answers?.forEach((a, i) => add('cites', ['sources'], `answers[${i}].source_ids`, a.source_ids));
     if ('deadlines' in record) record.deadlines.forEach((d, i) => add('cites', ['sources'], `deadlines[${i}].source_ids`, d.source_ids));
