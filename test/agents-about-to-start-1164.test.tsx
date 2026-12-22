@@ -8,6 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dashboardRows, rankOf, shownState, statusOf, summaryChips, type AgentRow } from '../src/core/dashboard-view.js';
+import { chatThreadFrom } from '../src/core/chat-view.js';
 import type { AgentId } from '../src/core/identity.js';
 import { ProviderHold } from '../src/core/provider-hold.js';
 import { Baton, PairingPins } from '../src/core/remote.js';
@@ -20,6 +21,8 @@ import { Registry } from '../src/main/registry.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost, type HostApi } from '../src/main/remote-host.js';
 import { Store } from '../src/main/store.js';
+import { ActivityTab } from '../src/renderer/components/ActivityTab.js';
+import { SoundCuesContext } from '../src/renderer/sound-cues-context.js';
 import { Dashboard } from '../src/renderer/components/Dashboard.js';
 import { MobileAgent, MobileAgentList } from '../src/renderer/components/MobileShell.js';
 import { Shell } from '../src/renderer/Shell.js';
@@ -281,5 +284,36 @@ describe('the agent’s own page says what its row says', () => {
         expect(phone(starting('atlas'), { session: up }).word.textContent).toBe('running');
         // The phone's app gives it from the snapshot its list reads.
         expect(readFileSync('src/renderer/App.tsx', 'utf8')).toMatch(/<MobileAgent\s[^]*?coming=\{comingOf\(snapshot, agentId\)\}/);
+    });
+});
+
+describe('its chat’s status line, and its dot in the activity list, say the same', () => {
+    const detail = (session: LiveSession | null = null) => ({ agent: { id: 'atlas', name: 'atlas', provider: 'claude', fidelity: 'declared' as const }, session, rows: [] });
+    const line = (r: AgentRow, session: LiveSession | null = null) => chatThreadFrom(detail(session), 'atlas', [r], () => 0, undefined, r.coming).context;
+    const up = { running: true, turnState: 'idle', startedAt: 1, pendingApproval: null, failure: null, plan: null } as unknown as LiveSession;
+
+    it('the chat: starting with the hold’s words, or could not start with why', () => {
+        expect(line(starting('atlas'))).toEqual({ text: `Starting · ${HELD}`, tone: 'muted', title: HELD });
+        expect(line(failed('atlas'))).toEqual({ text: `Could not start · ${WHY}`, tone: 'bad', title: WHY });
+        expect(line(starting('atlas'), { ...up, running: false } as LiveSession)?.text).toMatch(/^Starting · /);
+        // CONTROL: nothing to say, and one that runs though its row lags.
+        expect(line(row('atlas'))).toEqual({ text: 'Not started', tone: 'muted' });
+        expect(line(starting('atlas'), up)?.text).toBe('Idle');
+    });
+    it('every window’s chat is given it from the snapshot', () => {
+        const app = readFileSync('src/renderer/App.tsx', 'utf8');
+        expect(app).toMatch(/const chatComing = chatDetail === null \? null : comingOf\(snapshot, chatDetail\.agent\.id\)/);
+        expect(app).toMatch(/chatThreadFrom\(chatDetail, chatSubject, chatAgents, Date\.now, chatLines, chatComing\)/);
+    });
+    it('the activity list’s dot', () => {
+        const dot = (r: AgentRow) => {
+            const cue = { id: 'c1', kind: 'replied', workspaceId: 'docs', agentId: r.id, who: r.name, detail: 'Replied', at: Date.now() - 60_000, seen: false } as never;
+            const box = document.createElement('div');
+            box.innerHTML = renderToStaticMarkup(<SoundCuesContext.Provider value={{ cues: [cue], osAgentId: null, onSee: () => {}, onSeeAll: () => {} }}><ActivityTab rows={[r]} /></SoundCuesContext.Provider>);
+            return box.querySelector('[data-activity-state]')?.getAttribute('data-activity-state');
+        };
+        expect(dot(starting('atlas'))).toBe('starting');
+        expect(dot(failed('atlas'))).toBe('broken');
+        expect(dot(row('atlas'))).toBe('stopped');
     });
 });
