@@ -40,6 +40,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     activity(): Promise<ToolchainActivity>; busy(step: string | null): void; download(url: string): Promise<Response>;
     /** Tynn #1067: genie-host's drain of a provider's running agents around its CLI's update. Absent = such an update is refused. */
     cliDrain?: NonNullable<FeaturePorts['toolchain']>['cliDrain'];
+    /** Tynn #1163: a scan's own run of an agent CLI (`claude --version`) takes its turn with that CLI's updates. Absent = at once. */
+    cliReading?: <T>(provider: string, read: () => Promise<T>) => Promise<T>;
 
     /**
      * PHP security patches within a line (Tynn #1066, main/php-patch-keeper.ts): the php sites, their restart, the
@@ -235,13 +237,19 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         isFile: (path: string) => { try { return statSync(path).isFile(); } catch { return false; } },
         run: (binary: string, args: readonly string[], options: { readonly timeoutMs: number }) => execFileRunner(binary, args, { timeoutMs: options.timeoutMs }),
         refreshPath: () => refreshPersistedPath({ platform: process.platform as Platform, run: execFileRunner, env: processEnv }),
-        check: (p: string) => providerHealth.refresh(p),
+        // Its own check, inside the update that holds the CLI (Tynn #1163).
+        check: (p: string) => providerHealth.measureNow(p),
         progress,
         // A host that dies while it is replaced repairs it at its next start (Tynn #1153).
         mark: (p: string, on: boolean) => { try { writeCliUpdateMark(runtimeDir(deps.home), p, on); } catch { /* the update goes on; only the next start knows less */ } },
     });
     // An agent CLI's row Update (Tynn #734) updates the program the agents run, read again from the same resolution.
     const AGENT_CLI_PROVIDER: Readonly<Record<string, string>> = { 'claude-code': 'claude', codex: 'codex' };
+    const probeRunner: typeof execFileRunner = (binary, args, options) => {
+        const provider = Object.values(AGENT_CLI_PROVIDER).find((p) => [binary, ...args].some((word) => new RegExp(`(?:^|[\\\\/])${p}(?:\\.cmd|\\.exe)?$`, 'i').test(word)));
+        const run = () => execFileRunner(binary, args, options);
+        return provider !== undefined && deps.cliReading ? deps.cliReading(provider, run) : run();
+    };
     // One that failed is not run again at every start, and its row says so (Tynn #1155).
     const cliFailures = new CliUpdateFailures(join(toolchainDataDir(), 'cli-update-failures.json'));
     const agentRows = async (statuses: ToolStatus[]): Promise<ToolStatus[]> => withDocker(withUpdateFailures(withProviderHealth(statuses, await providerHealth.refreshAll()), cliFailures));
@@ -250,10 +258,10 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             repairCli: (provider, progress) => runCliRepair(provider, cliPorts(progress)),
             // Not signed in on the Toolchain: the provider's own login, as the Agent view's Log in opens it (Tynn #698).
             // An agent CLI the health check finds cannot run reads Broken, with why (Tynn #698).
-            probe: async () => agentRows(await probeToolsLive(latestFor)),
+            probe: async () => agentRows(await probeToolsLive(latestFor, probeRunner)),
             // Tynn #714: one tool, for the one-at-a-time "Check for updates".
             probeTool: async (name) => {
-                const status = await probeToolLive(name, latestFor);
+                const status = await probeToolLive(name, latestFor, probeRunner);
                 if (status === null) throw new Error('Genie does not manage this tool');
                 return (await agentRows([status]))[0]!;
             },
