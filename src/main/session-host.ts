@@ -17,7 +17,7 @@ import type { McpServerReport } from '../core/mcp-missing.js';
 import type { StartRefused } from '../core/start-refused.js';
 import type { Comms } from '../core/comms.js';
 import { supervisorFailureWords } from '../core/supervisor-failure.js';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { providerProgramProblem, resolveProviderProgram, type ProviderProgramPorts } from '../core/provider-program.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
 import { deferredDriverFactory } from './deferred-driver.js';
@@ -279,7 +279,8 @@ export function providerBinary(
     const configured = env[`GENIE2_${provider.toUpperCase()}_BINARY`];
     const trimmed = configured?.trim();
     if (trimmed) return trimmed;
-    // Behind a batch wrapper the driver would refuse: the real program, found once here for every start (Tynn #577).
+    // Genie's copy when there are several (Tynn #1155), or the real program behind a batch wrapper the driver would refuse
+    // (Tynn #577): found once here for every start.
     const program = resolveProviderProgram(provider, ports);
     return program.kind === 'found' ? program.path : undefined;
 }
@@ -290,6 +291,7 @@ function realProgramPorts(env: Record<string, string | undefined>): ProviderProg
         isFile: (path) => { try { return statSync(path).isFile(); } catch { return false; } },
         readText: (path) => { try { return statSync(path).size <= 65_536 ? readFileSync(path, 'utf8') : ''; } catch { return ''; } },
         chosen: (provider) => readProviderChoice(providerChoiceFile(), provider),
+        realpath: (path) => { try { return realpathSync(path); } catch { return path; } },
     };
 }
 

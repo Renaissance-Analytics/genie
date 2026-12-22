@@ -14,7 +14,7 @@ import { runCliUpdate } from '../src/main/cli-repair.js';
  */
 
 const NATIVE = '/home/u/.local/bin/claude';
-const health = (over: Partial<ProviderHealth> = {}): ProviderHealth => ({ provider: 'claude', ok: true, installed: true, signedIn: true, version: '2.1.340 (Claude Code)', program: NATIVE, fault: null, words: null, checkedAt: 1, ...over });
+const health = (over: Partial<ProviderHealth> = {}): ProviderHealth => ({ provider: 'claude', ok: true, installed: true, signedIn: true, version: '2.1.340 (Claude Code)', program: NATIVE, fault: null, words: null, checkedAt: 1, copy: { using: 'genie', path: NATIVE, others: [] }, ...over });
 
 /** The vendor: what is newest NOW, which moves; an update with no version takes it, one with a version takes that. */
 function vendor(newestAtInstall: string, from = '2.1.340') {
@@ -79,12 +79,12 @@ describe('an update asked for a version installs that version', () => {
 
     it('Claude Code\'s installer (an npm copy replaced) is handed the version: install.sh and install.ps1 both take it', () => {
         const npm = '/usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude';
-        const linux = planCliUpdate({ provider: 'claude', platform: 'linux', health: health({ program: npm }), version: '2.1.347' });
+        const linux = planCliUpdate({ provider: 'claude', platform: 'linux', health: health({ program: npm, copy: { using: 'npm', path: npm, others: [] } }), version: '2.1.347' });
         expect(Array.isArray(linux) && linux[0]!.args.at(-1)).toMatch(/bash "\$f" 2\.1\.347$/);
-        const win = planCliUpdate({ provider: 'claude', platform: 'win32', health: health({ program: 'C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe' }), version: '2.1.347' });
+        const win = planCliUpdate({ provider: 'claude', platform: 'win32', health: health({ program: 'C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe', copy: { using: 'npm', path: 'C:\\npm\\claude.cmd', others: [] } }), version: '2.1.347' });
         expect(Array.isArray(win) && win[0]!.args.at(-1)).toMatch(/\$installer\)\) 2\.1\.347$/);
         // CONTROL: no version, the installer as before (its newest).
-        const plain = planCliUpdate({ provider: 'claude', platform: 'linux', health: health({ program: npm }) });
+        const plain = planCliUpdate({ provider: 'claude', platform: 'linux', health: health({ program: npm, copy: { using: 'npm', path: npm, others: [] } }) });
         expect(Array.isArray(plain) && plain[0]!.args.at(-1)).toMatch(/bash "\$f"$/);
     });
 

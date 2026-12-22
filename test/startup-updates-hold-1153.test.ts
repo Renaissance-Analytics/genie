@@ -110,7 +110,7 @@ describe('restored agents wait for their provider, then start spaced', () => {
     });
 });
 
-const health = (installed: boolean, version: string | null): ProviderHealth => ({ provider: 'claude', ok: installed, installed, signedIn: installed, version, program: '/home/u/.local/bin/claude', fault: null, words: installed ? null : 'Claude Code does not run', checkedAt: 1 });
+const health = (installed: boolean, version: string | null): ProviderHealth => ({ provider: 'claude', ok: installed, installed, signedIn: installed, version, program: '/home/u/.local/bin/claude', fault: null, words: installed ? null : 'Claude Code does not run', checkedAt: 1, copy: { using: 'genie', path: '/home/u/.local/bin/claude', others: [] } });
 
 describe('an update never leaves its CLI unable to run', () => {
     /** A CLI an update can break: `broken` until the vendor's installer (bash) runs again, when `repairs`. */

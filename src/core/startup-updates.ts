@@ -77,6 +77,8 @@ export interface StartupTaskPorts {
     readonly latest: (npmPackage: string) => Promise<string | null>;
     /** Installs `version`, the one read (`latest`) and announced in the task's label (Tynn #795), never whatever is newest later. */
     readonly update: (provider: string, progress: (step: string | null) => void, version: string) => Promise<RepairOutcome | { readonly kind: 'refused'; readonly reason: string }>;
+    /** This update failed before and waits (Tynn #1155, core/cli-update-backoff.ts): why, and until when; `null` = run it. */
+    readonly held?: (provider: string, from: string, to: string) => { readonly reason: string; readonly until: number } | null;
     /** The providers whose update a host died in (cli-update-marks.ts), their repair, and that one is settled. */
     readonly interrupted?: () => readonly string[];
     readonly repair?: (provider: string, progress: (step: string | null) => void) => Promise<string>;
@@ -101,7 +103,13 @@ export async function startupTasks(ports: StartupTaskPorts): Promise<StartupUpda
                 ports.settled?.(p.provider);
             }
             const latest = await ports.latest(p.npmPackage);
-            if (cliUpdateDue(health, latest)) return { ...p, from: cliVersion(health!.version)!, to: cliVersion(latest)! };
+            if (cliUpdateDue(health, latest)) {
+                const from = cliVersion(health!.version)!, to = cliVersion(latest)!;
+                if (health!.copy?.using === 'chosen') { ports.log?.(`startup updates: ${p.label} ${from}: you chose this program, so it is not updated (latest ${to})`); return null; }
+                const held = ports.held?.(p.provider, from, to) ?? null;
+                if (held) { ports.log?.(`startup updates: ${p.label} ${from} → ${to} failed before (${held.reason}); not tried again before ${new Date(held.until).toISOString()}, or by Retry in Toolchain`); return null; }
+                return { ...p, from, to };
+            }
             const installed = health?.installed ? cliVersion(health.version) : null;
             ports.log?.(`startup updates: ${!health?.installed ? `${p.label} is not installed` : installed === null ? `${p.label}'s version could not be read` : latest === null ? `${p.label} ${installed}: no newest version could be read` : `${p.label} ${installed} is current (latest ${cliVersion(latest) ?? latest})`}`);
             return null;
