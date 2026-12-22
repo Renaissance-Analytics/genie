@@ -23,7 +23,7 @@ import type { CreateSiteInput, SiteInfo } from './site-manager.js';
  */
 
 /** What the actions need from the composition — the real one in Genie and in the tests. */
-export type HostingServices = Pick<ComposedServices, 'engines' | 'envelopeSites' | 'sites' | 'supervisor' | 'routes' | 'engineStatuses' | 'startEngine' | 'stopEngine' | 'removeEngine' | 'engineDependents' | 'updateEngine'>;
+export type HostingServices = Pick<ComposedServices, 'engines' | 'envelopeSites' | 'sites' | 'supervisor' | 'routes' | 'engineStatuses' | 'startEngine' | 'startDocker' | 'stopEngine' | 'removeEngine' | 'engineDependents' | 'updateEngine'>;
 
 /** What the form defaults are derived from: the repo's top-level files plus one level of built dirs, and package.json scripts. */
 async function repoFacts(repoPath: string): Promise<{ files: string[]; packageScripts: Record<string, string> }> {

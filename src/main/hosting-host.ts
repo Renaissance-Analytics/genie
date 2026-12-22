@@ -1,4 +1,6 @@
 import type { DeckItem } from '../core/deck.js';
+import type { DockerAvailability } from '../core/engine-reconcile.js';
+import type { DockerBy, DockerView } from '../core/docker-keeper.js';
 import type { EngineStatusView, ReconcileReport } from '../core/engine-reconcile.js';
 import { WAITING_FOR_A_WINDOW, elevationWaitingDeckItem } from '../core/elevation-waiting.js';
 import { notAvailableHere } from '../core/host-runtime.js';
@@ -45,7 +47,14 @@ export interface HostingApi {
     /** Every engine with its status for the Services tab — `docker-not-running`, with Docker's reason, when Docker is not there to ask. */
     engineStatuses(): Promise<EngineStatusView[]>;
     /** The PERSON's start / stop / remove of an engine: recorded (machine-local), so a restart keeps a stopped engine stopped. */
-    startEngine(id: string): Promise<void>;
+    startEngine(id: string, by?: DockerBy): Promise<void>;
+    /**
+     * DOCKER ITSELF (Tynn #1156, core/docker-keeper.ts). `startEngine` and a new engine start it when it is down; `startDocker` is
+     * the plain ask, answered once Docker answers. `by` = `work` for an agent, which never opens a Docker the person closed.
+     */
+    startDocker(by?: DockerBy): Promise<DockerAvailability>;
+    dockerView(): DockerView | null;
+    onDockerChange(listener: () => void): () => void;
     stopEngine(id: string): Promise<void>;
     /**
      * A hibernating or waking workspace's engines (parity audit #12, core/hibernate-engines.ts): which to release and

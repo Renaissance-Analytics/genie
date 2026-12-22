@@ -65,7 +65,7 @@ const tail = (text: string): string => {
 
 /** Start Docker: enable and start it, and the group when the account is not in it, under ONE prompt; then measured. */
 export async function startDocker(ports: { readonly platform: Platform; readonly run: CommandRunner; readonly user: string; readonly elevate?: Elevate | undefined }): Promise<DockerStartOutcome> {
-    if (ports.platform !== 'linux') return { kind: 'refused', reason: 'Genie starts Docker itself only on Linux; open Docker Desktop to start it' };
+    if (ports.platform !== 'linux') return { kind: 'refused', reason: 'Docker Desktop is started from the Services tab (Start Docker); nothing was changed' };
     if (!ports.elevate) return { kind: 'refused', reason: 'starting Docker needs your password, and no Genie window here can ask for it; nothing was changed' };
     const batch = dockerStartBatch(await dockerAccount(ports.run, ports.user));
     if ('refused' in batch) return { kind: 'refused', reason: batch.refused };

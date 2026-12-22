@@ -217,9 +217,9 @@ describe('Start Docker, run', () => {
         const r = await startDocker({ platform: 'linux', run: m.run, user: 'genie', elevate: async () => ({ kind: 'ran', exitCode: 0, output: '', failedStep: null }) });
         expect(r).toEqual({ kind: 'not-started', reason: 'the steps ran, and Docker still does not answer (“Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?”)' });
     });
-    it('not Linux: refused (Docker Desktop starts itself)', async () => {
+    it('not Linux: refused (the Services tab starts Docker Desktop, Tynn #1156)', async () => {
         const m = linux({ daemon: 'down', userGroups: 'genie', session: 'genie' });
-        expect(await startDocker({ platform: 'win32', run: m.run, user: 'genie', elevate: m.elevate })).toEqual({ kind: 'refused', reason: 'Genie starts Docker itself only on Linux; open Docker Desktop to start it' });
+        expect(await startDocker({ platform: 'win32', run: m.run, user: 'genie', elevate: m.elevate })).toEqual({ kind: 'refused', reason: 'Docker Desktop is started from the Services tab (Start Docker); nothing was changed' });
         expect(m.batches).toEqual([]);
     });
 });

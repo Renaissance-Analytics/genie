@@ -62,6 +62,8 @@ import { makePrivate, PRIVATE_FILE, readJson, writeJsonAtomic } from './store.js
  */
 
 export interface RegistryDeps {
+    /** Before a new engine is made: Docker started and answering (Tynn #1156), or a throw with why it is not. */
+    readonly dockerReady?: () => Promise<void>;
     readonly allocatePort: () => number;
     /** base64url — the closed alphabet a password must be in to be put on a SQL or redis-cli command line. */
     readonly randomPassword: () => string;
@@ -263,6 +265,7 @@ export class ServiceRegistry {
         if (existing) return { kind: 'exists', instance: input.workspaceId !== undefined ? await this.#useSlice(existing.id, input.workspaceId) : existing };
         if (def.adoptOnly) throw new Error(`${input.engine} can only be taken over from Genie 1, not added: its images are no longer published`);
 
+        await this.#deps.dockerReady?.();
         const image = await this.#driver.ensureImage(input.custom ? input.custom.image : imageFor(def, input.major, input.variant), { consent: input.consent });
         if (image.kind === 'needs-consent') return { kind: 'needs-consent', image: image.image, note: image.note ?? '' };
 

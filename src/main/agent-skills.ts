@@ -164,7 +164,7 @@ Neither is a process that must keep running (a queue worker, a watcher): add it 
         description: 'Use when the workspace needs a database, Redis, mail, WebSockets or a site served in Genie: Genie runs them, never docker.',
         body: `# Services and sites
 
-Genie sets up, starts and stops the workspace's service engines and sites. Never run docker, docker compose, or a database or web server of your own for them. Only in a workspace the person has trusted: in another, its agents cannot change services or sites.
+Genie sets up, starts and stops the workspace's service engines and sites. Never run docker, docker compose, or a database or web server of your own for them. If your work itself needs Docker and it is not running, ask with \`services\` action \`startDocker\`; never start it from a shell, because what your shell starts ends when you are stopped. Only in a workspace the person has trusted: in another, its agents cannot change services or sites.
 
 - \`services\` with action \`catalog\` lists the engines and versions; \`list\` shows this workspace's engines and the shared ones with their live status; \`env\` shows the variables every process here gets, secrets masked.
 - \`services\` with action \`add\` (engine, version, scope) asks the person first, and they see the image Genie will pull. \`start\` and \`stop\` act at once. \`remove\` asks the person and always keeps the data.
