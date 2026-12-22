@@ -17,13 +17,14 @@
  *   → Sign in runs prism-acp's hidden login, the CLI's code is pasted back; no terminal, no window.
  *   Design sign-in opens Claude Code in the ACTIVE account's folder, and its window names that account (Tynn #1161).
  *   Settings: a signed-out account is signed in again from its row; its other actions are in the row's menu (Tynn #1181).
+ *   The person's own Claude Code settings follow into every account's folder, but not a key planted in them (Tynn #1182).
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -431,6 +432,53 @@ try {
         check(await press(cdp, '[data-settings-add-account] [data-action="account-add"]') && await waitFor(cdp, `Boolean(document.querySelector('[data-settings-add-account] [data-add-account]'))`, 5_000), '39. Add account opens the same form in Settings');
         await cdp.evaluate(`document.querySelector('[data-settings-add-account]')?.scrollIntoView({ block: 'center' }); true`);
         await cdp.shot('claude-accounts-1181-settings-add-form.png');
+        await press(cdp, '[data-settings-add-account] [data-action="account-add-cancel"]');
+    }
+
+    // SETTINGS THAT FOLLOW A SWITCH (Tynn #1182): the person's own Claude Code folder gets settings now, a key among them.
+    {
+        const PLANTED = 'PLANTEDSECRET', mainDir = join(home, '.claude');
+        const put = (file, text) => { mkdirSync(join(mainDir, file, '..'), { recursive: true }); writeFileSync(join(mainDir, file), text); };
+        put('CLAUDE.md', 'Fixture instructions.\n');
+        put('skills/fixture/SKILL.md', '---\nname: fixture\ndescription: A fixture.\n---\n');
+        put('settings.json', JSON.stringify({ language: 'French', enabledPlugins: { 'one@fixture': true, 'two@fixture': true }, env: { FIXTURE_TOKEN: PLANTED }, apiKeyHelper: `echo ${PLANTED}`,
+            permissions: { allow: ['Bash(npm test:*)', 'Bash(git status)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done' }] }] }, statusLine: { type: 'command', command: 'echo line' } }));
+        const own = (id) => { try { return JSON.parse(readFileSync(join(dirOf(id), 'settings.json'), 'utf8')); } catch { return {}; } };
+        const until = async (ok, ms = 20_000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) if (ok()) return true; return ok(); };
+        const FOLLOW = '[data-account-settings-follow="claude"]';
+        const pick = (words) => cdp.evaluate(`(() => { const b = [...document.querySelectorAll(${q(`${FOLLOW} button, ${FOLLOW} [role="radio"]`)})].find((e) => e.textContent.trim() === ${q(words)}); b?.click(); return Boolean(b); })()`);
+        const modeIs = (mode) => waitFor(cdp, `document.querySelector(${q(FOLLOW)})?.getAttribute('data-mode') === ${q(mode)}`, 15_000);
+        const show = () => cdp.evaluate(`document.querySelector(${q(FOLLOW)})?.scrollIntoView({ block: 'center' }); true`);
+        check(await waitFor(cdp, `Boolean(document.querySelector(${q(FOLLOW)}))`, 15_000) && await modeIs('same'), '40. Settings has the choice of what follows a switch, and it is Same on every account');
+        await show();
+        await cdp.shot('claude-accounts-1182-same.png');
+        // What was found is read at most every ten seconds.
+        await sleep(10_500);
+        check(await pick('Choose') && await modeIs('choose'), '41. Choose takes a click');
+        const parts = await cdp.evaluate(`JSON.stringify([...document.querySelectorAll(${q(`${FOLLOW} [data-follow-part]`)})].map((p) => [p.getAttribute('data-follow-part'), p.getAttribute('data-on'), p.querySelector('[data-follow-found]')?.textContent ?? '']))`);
+        check(parts === JSON.stringify([['instructions', 'true', 'Found'], ['skills', 'true', '1 found'], ['plugins', 'true', '2 found'], ['permissions', 'true', '2 rules'], ['look', 'true', ''], ['hooks', 'false', '2 found']]), '42. it lists the parts with what was found; hooks and the status line are off', parts);
+        await show();
+        await cdp.shot('claude-accounts-1182-choose.png');
+        check(await until(() => own(LAB).language === 'French' && own(TEAM).language === 'French'), '43. every account\'s own folder has the settings that follow', JSON.stringify(own(LAB)));
+        check(JSON.stringify(Object.keys(own(LAB)).sort()) === JSON.stringify(['enabledPlugins', 'language', 'permissions']) && !lstatSync(join(dirOf(LAB), 'settings.json')).isSymbolicLink(), '44. and nothing else of the main file: no hook, variable or key command', JSON.stringify(own(LAB)));
+        check(readFileSync(join(mainDir, 'settings.json'), 'utf8').includes(PLANTED) && ['settings.json', '.genie-follow.json', 'CLAUDE.md'].every((f) => !readFileSync(join(dirOf(LAB), f), 'utf8').includes(PLANTED)), '45. the key planted in the main settings is in none of its files');
+        check(lstatSync(join(dirOf(LAB), 'skills')).isSymbolicLink() && existsSync(join(dirOf(LAB), 'skills', 'fixture', 'SKILL.md')), '46. the skills are there, through a link');
+        await cdp.evaluate(`document.querySelector(${q(`${FOLLOW} [data-follow-part="plugins"] input, ${FOLLOW} [data-follow-part="plugins"] [role="checkbox"]`)})?.click(); true`);
+        check(await until(() => own(LAB).enabledPlugins === undefined) && own(LAB).language === 'French', '47. Plugins unticked: they go from the account, the rest stays', JSON.stringify(own(LAB)));
+        check(await pick('Separate') && await modeIs('separate') && await until(() => Object.keys(own(LAB)).length === 0 && !existsSync(join(dirOf(LAB), 'skills'))), '48. Separate takes away what Genie put there');
+        check(existsSync(join(mainDir, 'skills', 'fixture', 'SKILL.md')) && JSON.parse(readFileSync(join(mainDir, 'settings.json'), 'utf8')).enabledPlugins['one@fixture'] === true, '49. the main folder still has everything');
+        await show();
+        await cdp.shot('claude-accounts-1182-separate.png');
+        check(await pick('Same on every account') && await modeIs('same') && await until(() => own(LAB).language === 'French'), '50. Same on every account puts it back');
+        await cdp.evaluate(`window.location.hash = '#genie://dashboard'; true`);
+        await sleep(500);
+        await openPopover(cdp);
+        const LEFT = `${POP} [data-settings-left="claude"]`;
+        check(await waitFor(cdp, `/^1 hook and the status line stayed with .+, so agents on Lab run without them\\./.test(document.querySelector(${q(LEFT)})?.textContent ?? '')`, 15_000), '51. the popover says what stayed behind', await cdp.evaluate(`document.querySelector(${q(LEFT)})?.textContent ?? 'nothing'`));
+        await cdp.shot('claude-accounts-1182-left-behind.png');
+        check(await press(cdp, `${LEFT} [data-action="settings-left-choose"]`) && await waitFor(cdp, `Boolean(document.querySelector(${q(FOLLOW)}))`, 15_000), '52. Choose what follows opens it in Settings');
+        await openPopover(cdp);
+        check(await press(cdp, `${LEFT} [data-action="settings-left-dismiss"]`) && await waitFor(cdp, `!document.querySelector(${q(LEFT)})`, 15_000), '53. Dismiss puts it away');
     }
 } catch (error) {
     check(false, 'the run did not finish', error instanceof Error ? error.message : String(error));

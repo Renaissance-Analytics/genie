@@ -104,3 +104,18 @@ Per-account login orchestration and person-confirmed switching remain S6/S9.
 These tests prove environment selection and host wiring with inert process
 ports. They do not prove real subscription isolation or Design authorization;
 the owner-arranged VM measurements retain those claims.
+
+## Settings that follow a switch (Tynn #1182)
+
+A Claude account Genie adds has a configuration folder of its own, so Claude Code there does not see the person's settings in the
+main folder. `src/main/claude-settings-follow.ts` passes on an allow-list, before each launch and when the choice changes:
+
+- `CLAUDE.md` as one line that imports the main file; `rules/`, `skills/`, `commands/`, `agents/`, `output-styles/` and `workflows/`
+  as links to the main folders;
+- the main plugin folder by `CLAUDE_CODE_PLUGIN_CACHE_DIR`, and `enabledPlugins` in the account's own settings;
+- permission rules, model and look (and, only when chosen, hooks and the status line) as keys in the account's own `settings.json`.
+
+`settings.json` is never linked or copied. `env`, `apiKeyHelper` and the other key commands, MCP servers, sign-ins and any key not
+on the list never follow, and a rule or hook that looks as if it holds a key stays behind and is said. What the account changed is
+kept: `.genie-follow.json` in its folder notes what Genie wrote. The choice is one per provider (`account_settings_follow`); a
+provider without a follower has none. A plugin or a skill that follows can bring hooks or MCP servers of its own.

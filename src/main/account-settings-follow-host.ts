@@ -1,0 +1,105 @@
+import type { AccountRecord } from '../core/accounts.js';
+import {
+    ACCOUNT_SETTINGS_FOLLOW_SETTING, ACCOUNT_SETTINGS_LEFT_SETTING, followChoiceOf, followProvider, foundWords, leftBehind, leftSeen, withFollowChoice, withLeftSeen,
+    type AccountSettingsFollowView, type FollowFound, type FollowMode, type FollowPartId,
+} from '../core/account-settings-follow.js';
+import { applyClaudeFollow, findClaudeSettings } from './claude-settings-follow.js';
+
+/**
+ * THE PERSON'S SETTINGS, FOLLOWING A SWITCH (Tynn #1182): the choice kept, the accounts' folders made to match it, and what the
+ * windows show. A folder is made ready just before each launch in it, so a change in the main one reaches the next agent start.
+ *
+ * ONE FOLLOWER PER PROVIDER: what its parts are on disk. A provider without one has no choice and nothing passed on; another is
+ * added here and in core/account-settings-follow.ts, and nothing else changes.
+ */
+export interface SettingsFollower {
+    readonly apply: (input: { readonly main: string; readonly dir: string; readonly parts: readonly FollowPartId[] }) => { env: Record<string, string>; problems: string[] };
+    readonly find: (main: string) => FollowFound;
+}
+export const SETTINGS_FOLLOWERS: Readonly<Record<string, SettingsFollower>> = { claude: { apply: applyClaudeFollow, find: findClaudeSettings } };
+
+export interface SettingsFollowPorts {
+    readonly followers?: Readonly<Record<string, SettingsFollower>>;
+    /** The folder the provider's CLI was first set up in. */
+    readonly main: (provider: string) => string | null;
+    readonly accounts: () => readonly AccountRecord[];
+    readonly activeId: (provider: string) => string;
+    readonly setting: (key: string) => unknown;
+    readonly save: (key: string, value: string) => Promise<void>;
+    readonly log: (line: string) => void;
+    readonly now?: () => number;
+}
+
+const FOUND_MS = 10_000;
+
+export class SettingsFollow {
+    readonly #p: SettingsFollowPorts;
+    readonly #followers: Readonly<Record<string, SettingsFollower>>;
+    readonly #found = new Map<string, { at: number; found: FollowFound }>();
+    readonly #said = new Map<string, string>();
+
+    constructor(ports: SettingsFollowPorts) { this.#p = ports; this.#followers = ports.followers ?? SETTINGS_FOLLOWERS; }
+
+    #of(provider: string): { follower: SettingsFollower; main: string } | null {
+        const follower = Object.hasOwn(this.#followers, provider) ? this.#followers[provider]! : null;
+        const main = follower && followProvider(provider) ? this.#p.main(provider) : null;
+        return follower && main !== null ? { follower, main } : null;
+    }
+
+    /** The account's folder made to match the choice; the variables a launch in it needs. The main folder is never touched. */
+    prepare(account: AccountRecord): Record<string, string> {
+        const it = account.configDir !== undefined ? this.#of(account.provider) : null;
+        if (it === null) return {};
+        try {
+            const { env, problems } = it.follower.apply({ main: it.main, dir: account.configDir!, parts: followChoiceOf(this.#p.setting(ACCOUNT_SETTINGS_FOLLOW_SETTING), account.provider).parts });
+            // Said once for each account until it changes: a launch asks every time.
+            const words = problems.join('; ');
+            if (words !== (this.#said.get(account.id) ?? '')) { this.#said.set(account.id, words); if (words) this.#p.log(`[accounts] settings that follow ${account.id}: ${words}`); }
+            return env;
+        } catch (error) {
+            this.#p.log(`[accounts] settings that follow ${account.id}: ${error instanceof Error ? error.message : String(error)}`);
+            return {};
+        }
+    }
+
+    /** Every account's folder, at the host's start and when the choice changes. */
+    prepareAll(provider?: string): void {
+        for (const account of this.#p.accounts()) if (provider === undefined || account.provider === provider) this.prepare(account);
+    }
+
+    async choose(provider: string, mode: FollowMode, parts?: readonly FollowPartId[]): Promise<void> {
+        await this.#p.save(ACCOUNT_SETTINGS_FOLLOW_SETTING, withFollowChoice(this.#p.setting(ACCOUNT_SETTINGS_FOLLOW_SETTING), provider, { mode, parts }));
+        this.prepareAll(provider);
+    }
+
+    async dismiss(provider: string, key: string): Promise<void> {
+        await this.#p.save(ACCOUNT_SETTINGS_LEFT_SETTING, withLeftSeen(this.#p.setting(ACCOUNT_SETTINGS_LEFT_SETTING), provider, key));
+    }
+
+    /** What the windows draw, or `null`: a provider with no choice, or with no account in a folder of its own to follow to. */
+    view(provider: string): AccountSettingsFollowView | null {
+        const it = this.#of(provider), known = followProvider(provider);
+        const accounts = this.#p.accounts().filter((a) => a.provider === provider);
+        if (it === null || known === null || !accounts.some((a) => a.configDir !== undefined)) return null;
+        const choice = followChoiceOf(this.#p.setting(ACCOUNT_SETTINGS_FOLLOW_SETTING), provider);
+        const found = this.#look(provider, it);
+        const home = accounts.find((a) => a.configDir === undefined && a.identity.email !== null);
+        const main = home?.label ?? 'the first account';
+        const active = accounts.find((a) => a.id === this.#p.activeId(provider));
+        const left = active?.configDir !== undefined ? leftBehind({ choice, found, main, on: active.label }) : null;
+        return {
+            mode: choice.mode, main,
+            parts: known.parts.map((p) => ({ id: p.id, on: choice.parts.includes(p.id), found: foundWords(p.id, found) })),
+            ...(left !== null && left.key !== leftSeen(this.#p.setting(ACCOUNT_SETTINGS_LEFT_SETTING), provider) ? { left } : {}),
+        };
+    }
+
+    /** Read at most every ten seconds: a window asks for its accounts often. */
+    #look(provider: string, it: { follower: SettingsFollower; main: string }): FollowFound {
+        const now = (this.#p.now ?? Date.now)(), last = this.#found.get(provider);
+        if (last && now - last.at < FOUND_MS) return last.found;
+        const found = it.follower.find(it.main);
+        this.#found.set(provider, { at: now, found });
+        return found;
+    }
+}

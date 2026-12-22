@@ -1,0 +1,77 @@
+import { Button, Callout, Checkbox, Icon, MultiSwitch } from '@particle-academy/react-fancy';
+import { useState } from 'react';
+import { followProvider, isFollowMode, type AccountSettingsFollowView, type FollowMode, type FollowPartId } from '../../core/account-settings-follow.js';
+import type { AccountsAction, AccountsActResult } from '../../core/account-settings.js';
+import { AccountFailure } from './AccountFailure.js';
+
+/**
+ * WHICH SETTINGS FOLLOW A SWITCH (Tynn #1182), one choice for every account of the provider, under its accounts in Settings; and the
+ * line in the Accounts popover when something stayed behind. Drawn for any provider whose host says it has the choice.
+ */
+const MODES: ReadonlyArray<{ value: FollowMode; label: string }> = [
+    { value: 'same', label: 'Same on every account' },
+    { value: 'choose', label: 'Choose' },
+    { value: 'separate', label: 'Separate' },
+];
+const words = (mode: FollowMode, main: string, stays: string): string => (mode === 'separate'
+    ? `Each account has settings of its own. On another account, agents do not have your settings from ${main}.`
+    : `When you switch accounts, your agents keep these settings from ${main}.${mode === 'same' ? ` ${stays} stay with ${main}.` : ''}`);
+
+export function AccountSettingsFollow({ provider, view, onAct }: { provider: string; view: AccountSettingsFollowView; onAct: (action: AccountsAction) => Promise<AccountsActResult> }) {
+    const [refused, setRefused] = useState<{ action: AccountsAction; reason: string } | null>(null);
+    const known = followProvider(provider);
+    if (known === null) return null;
+    const act = (action: AccountsAction) => {
+        setRefused(null);
+        void onAct(action).then((r) => { if (!r.ok) setRefused({ action, reason: r.reason }); }, (e: unknown) => setRefused({ action, reason: e instanceof Error ? e.message : String(e) }));
+    };
+    const on = view.parts.filter((p) => p.on).map((p) => p.id);
+    // Choose begins from what follows now; from Separate, from the usual parts.
+    const choose = (mode: string) => { if (isFollowMode(mode) && mode !== view.mode) act({ kind: 'follow', provider, mode, ...(mode === 'choose' ? { parts: on.length > 0 ? on : known.parts.filter((p) => p.on).map((p) => p.id) } : {}) }); };
+    const toggle = (id: FollowPartId, checked: boolean) => act({ kind: 'follow', provider, mode: 'choose', parts: checked ? [...on, id] : on.filter((x) => x !== id) });
+    return (
+        <div data-account-settings-follow={provider} data-mode={view.mode} className="mt-3 flex flex-col gap-3 border-t border-[var(--border-1)] pt-3 text-xs">
+            <div className="flex flex-wrap items-start gap-3">
+                <div className="flex min-w-48 flex-1 flex-col gap-0.5">
+                    <span className="text-sm font-medium">{known.title}</span>
+                    <span className="text-[var(--fg-3)]">{`${words(view.mode, view.main, known.stays)} Agents use a change the next time they start.`}</span>
+                </div>
+                <MultiSwitch size="sm" list={MODES.map((m) => ({ value: m.value, label: m.label }))} value={view.mode} onValueChange={choose} aria-label={`${known.title} when you switch accounts`} />
+            </div>
+            {refused ? <AccountFailure reason={refused.reason} onRetry={() => act(refused.action)} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.action.kind }} /> : null}
+            {view.mode === 'choose' ? (
+                <ul className="flex flex-col divide-y divide-[var(--border-1)]">
+                    {known.parts.map((part) => {
+                        const now = view.parts.find((p) => p.id === part.id);
+                        return (
+                            <li key={part.id} data-follow-part={part.id} data-on={now?.on ? 'true' : 'false'} className="flex items-center gap-3 py-2">
+                                <Checkbox checked={now?.on === true} label={part.label} onCheckedChange={(checked) => toggle(part.id, checked)} />
+                                <span className="min-w-0 flex-1 text-[var(--fg-3)]">{part.detail}</span>
+                                {now?.found ? <span data-follow-found="" className="shrink-0 text-[var(--fg-4)]">{now.found}</span> : null}
+                            </li>
+                        );
+                    })}
+                </ul>
+            ) : null}
+            {view.mode === 'choose' ? (
+                <div data-follow-never="" className="flex items-start gap-2 text-[var(--fg-3)]">
+                    <Icon name="lock" size="xs" className="mt-0.5 shrink-0" />
+                    <span><span className="font-medium text-[var(--fg-2)]">Never shared.</span> {known.never}</span>
+                </div>
+            ) : null}
+        </div>
+    );
+}
+
+/** In the popover, after a switch: what stayed behind, until it is put away or something else stays. */
+export function SettingsLeftBehind({ provider, left, onAct, onChoose }: { provider: string; left: { readonly key: string; readonly words: string }; onAct: (action: AccountsAction) => void; onChoose?: (() => void) | undefined }) {
+    return (
+        <Callout color="amber" icon={<Icon name="info" size="sm" />} data-settings-left={provider}>
+            <p>{left.words}</p>
+            <div className="mt-1.5 flex gap-1.5">
+                {onChoose ? <Button type="button" size="xs" data-action="settings-left-choose" onClick={onChoose}>Choose what follows</Button> : null}
+                <Button type="button" size="xs" variant="ghost" data-action="settings-left-dismiss" onClick={() => onAct({ kind: 'dismiss-left', provider, key: left.key })}>Dismiss</Button>
+            </div>
+        </Callout>
+    );
+}

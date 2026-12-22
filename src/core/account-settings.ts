@@ -1,3 +1,4 @@
+import { followProvider, isFollowMode, knownParts, type FollowMode, type FollowPartId } from './account-settings-follow.js';
 import type { AccountView } from './accounts-view.js';
 
 /**
@@ -35,7 +36,11 @@ export type AccountsAction =
      */
     | { readonly kind: 'read-usage'; readonly provider: string; readonly id?: string; readonly manual?: true }
     /** Tynn #1084: "Restart on <active> now": the provider's agents still on another account move now (one, by `agentId`). */
-    | { readonly kind: 'move-now'; readonly provider: string; readonly agentId?: string; readonly fresh?: true };
+    | { readonly kind: 'move-now'; readonly provider: string; readonly agentId?: string; readonly fresh?: true }
+    /** Tynn #1182: which of the person's settings follow a switch, for every account of the provider; `parts` with `choose`. */
+    | { readonly kind: 'follow'; readonly provider: string; readonly mode: FollowMode; readonly parts?: readonly FollowPartId[] }
+    /** Tynn #1182: the notice about what stayed behind, put away until something else stays. */
+    | { readonly kind: 'dismiss-left'; readonly provider: string; readonly key: string };
 
 export type AccountsActResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
@@ -65,6 +70,15 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
         const code = typeof v['code'] === 'string' ? v['code'].trim() : '';
         if (typeof v['requestId'] !== 'string' || v['requestId'] === '' || code === '' || code.length > 512 || /[\x00-\x1f\x7f]/.test(code)) return null;
         return { kind: 'submit-code', requestId: v['requestId'], code };
+    }
+    // Tynn #1182: only for a provider whose settings Genie passes on, and only its parts.
+    if (v['kind'] === 'follow' || v['kind'] === 'dismiss-left') {
+        const provider = v['provider'];
+        if (typeof provider !== 'string' || followProvider(provider) === null) return null;
+        if (v['kind'] === 'dismiss-left') return typeof v['key'] === 'string' && v['key'] !== '' && v['key'].length <= 300 ? { kind: 'dismiss-left', provider, key: v['key'] } : null;
+        const mode = v['mode'];
+        if (!isFollowMode(mode)) return null;
+        return mode === 'choose' ? { kind: 'follow', provider, mode, parts: knownParts(provider, v['parts']) } : { kind: 'follow', provider, mode };
     }
     // Tynn #1084: only these fields are kept.
     if (v['kind'] === 'read-usage' || v['kind'] === 'move-now') {

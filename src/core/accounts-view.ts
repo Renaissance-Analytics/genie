@@ -56,6 +56,8 @@ export interface ProviderAccountsView {
     readonly accounts: readonly AccountView[];
     /** Tynn #1084: agents still on another account than the active one; absent or empty = every agent is on it. */
     readonly stillOn?: readonly StillOnAccount[];
+    /** Tynn #1182: which settings follow a switch, for a provider that has the choice and more than one place to follow to. */
+    readonly follow?: import('./account-settings-follow.js').AccountSettingsFollowView;
 }
 
 /** What the host adds to the book (Tynn #1084): each account's usage read, and the agents not yet on the active account. */

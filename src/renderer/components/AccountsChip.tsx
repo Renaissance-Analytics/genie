@@ -6,6 +6,7 @@ import { limitLevel, usedPct, usedWords, resetsIn, windowWords, type LimitLevel,
 import { offerWords, targetWords, type SwitchOffer } from '../../core/switch-offer.js';
 import { rankSwitchNext } from '../../core/switch-next.js';
 import { AccountFailure } from './AccountFailure.js';
+import { SettingsLeftBehind } from './AccountSettingsFollow.js';
 import { AddAccountForm } from './AddAccountForm.js';
 import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
 import { DesignAuthRow } from './DesignAuthRow.js';
@@ -41,6 +42,8 @@ export interface AccountsChipProps {
     readonly signIns?: readonly ClaudeSignInView[] | undefined;
     /** Tynn #1160: the Claude sign-ins that did not finish, each with its reason and its Retry. */
     readonly signInFailures?: readonly ClaudeSignInFailure[] | undefined;
+    /** Tynn #1182: Settings → Providers, where what follows a switch is chosen. */
+    readonly onOpenSettings?: (() => void) | undefined;
 }
 
 /** The footer's row (Add account, or Use another account): full width, icon and words from the left edge. */
@@ -62,7 +65,7 @@ function tightest(account: AccountView): LiveWindow | null {
     return live.reduce((a, b) => ((b.over ? -1 : b.leftPct) < (a.over ? -1 : a.leftPct) ? b : a));
 }
 
-export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, design, onDesignSignIn, onAccountsAct: perform, signIns, signInFailures }: AccountsChipProps) {
+export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, design, onDesignSignIn, onAccountsAct: perform, signIns, signInFailures, onOpenSettings }: AccountsChipProps) {
     const [open, setOpen] = useState(false);
     // Tynn #1084: the fresh restart of agents that cannot move is asked first.
     const [askFresh, setAskFresh] = useState(false);
@@ -189,6 +192,9 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                         <AccountFailure key={f.accountId} reason={f.reason} onRetry={() => { void onAccountsAct(f.retry); }} onDismiss={() => { void onAccountsAct({ kind: 'cancel-sign-in', id: f.accountId }); }} mark={{ 'data-sign-in-failed': f.accountId }} />
                     )) : null}
                     {(signIns ?? []).filter((s) => view.accounts.some((a) => a.id === s.accountId) || provider === 'claude').map((s) => <SignInPending key={s.accountId} signIn={s} onAct={onAccountsAct} />)}
+                    {view.follow?.left && onAccountsAct ? (
+                        <SettingsLeftBehind provider={provider} left={view.follow.left} onAct={(action) => { void onAccountsAct(action); }} onChoose={onOpenSettings ? () => { setOpen(false); onOpenSettings(); } : undefined} />
+                    ) : null}
                     {view.stillOn && view.stillOn.length > 0 ? (
                         /*
                          * AGENTS NOT YET ON THE ACTIVE ACCOUNT (Tynn #1084). One that moves at its next idle says so, and Restart moves it
