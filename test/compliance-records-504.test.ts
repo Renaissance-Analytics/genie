@@ -1,0 +1,316 @@
+import { readdirSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { complianceGraph } from '../src/core/compliance/graph.js';
+import type { ComplianceContent, Control, Dated } from '../src/core/compliance/types.js';
+import { validateCompliance } from '../src/core/compliance/validate.js';
+
+/**
+ * WHAT HOLDS FOR EVERY COMPLIANCE RECORD (Tynn #504): one id each, links that resolve, a source and a date, a recheck
+ * date on what changes, no claim, and a graph derived from the links. The records here are invented; the real ones come
+ * with their own Slices, and are then held to the same validator.
+ */
+
+const valid = (): ComplianceContent => ({
+    obligations: [
+        {
+            id: 'OBL-EXAMPLE',
+            title: 'Example Data Act',
+            nature: 'law',
+            as_of: '2026-11-03',
+            volatile: true,
+            recheck_by: '2027-01-31',
+            summary: 'Asks a service to report incidents.',
+            applies_to: 'Services sold in Exampleland.',
+            questions: [{ id: 'Q-EXAMPLELAND', ask: 'Do you have an office in Exampleland, or sell there?', no_means: 'Nothing is sold in Exampleland.' }],
+            deadlines: [{ who: 'The service', trigger: 'It becomes aware of an incident', notify: 'The example authority', within: '72 hours', source_ids: ['SRC-EXAMPLE-ACT'] }],
+            source_ids: ['SRC-EXAMPLE-ACT'],
+            answers: [{ ask: 'Is a report under the act a certification?', answer: 'No: it is a notice to the authority.', source_ids: ['SRC-EXAMPLE-FAQ'] }],
+        },
+    ],
+    requirements: [
+        { id: 'REQ-EXAMPLE-01', title: 'Report incidents', obligation_id: 'OBL-EXAMPLE', locator: 'Article 3', summary: 'Tell the authority about an incident.', as_of: '2026-11-03', volatile: false, source_ids: ['SRC-EXAMPLE-ACT'] },
+        { id: 'REQ-EXAMPLE-02', title: 'Keep a register', obligation_id: 'OBL-EXAMPLE', locator: 'Article 4', summary: 'Keep a register of incidents.', as_of: '2026-11-03', volatile: false, source_ids: ['SRC-EXAMPLE-ACT'] },
+    ],
+    controls: [
+        {
+            id: 'CTRL-IR-01',
+            title: 'Incident contacts',
+            as_of: '2026-11-03',
+            volatile: false,
+            implementation: 'Keep a list of who is told, and by whom.',
+            evidence: 'The list, with its date.',
+            cadence: 'Every quarter',
+            repo_signals: ['A runbook that names the contacts'],
+            not_in_a_repo: ['Whether the people on the list answer'],
+            verification: { method: 'Send a test notice to each contact.', synthetic_target: 'A notice marked as a drill', positive_control: 'A contact known to work receives it', needs_your_go: true },
+            requirement_ids: ['REQ-EXAMPLE-01'],
+            source_ids: ['SRC-GENIE'],
+        },
+    ],
+    guides: [
+        {
+            id: 'GUIDE-INCIDENT',
+            title: 'We had an incident',
+            as_of: '2026-11-03',
+            volatile: false,
+            when: 'Something happened and a clock may be running.',
+            steps: [{ title: 'Which clocks', text: 'Read the deadlines, then fill the log.', refs: ['OBL-EXAMPLE', 'CTRL-IR-01', 'FORM-INCIDENT'] }],
+            source_ids: ['SRC-GENIE'],
+        },
+    ],
+    forms: [
+        {
+            id: 'FORM-INCIDENT',
+            title: 'Incident log',
+            as_of: '2026-11-03',
+            volatile: false,
+            purpose: 'What happened, and when.',
+            fields: [
+                { key: 'first_alert', label: 'First alert', required: true, type: 'date' },
+                { key: 'state', label: 'State', required: true, type: 'choice', options: ['Open', 'Closed'] },
+            ],
+            about: ['REQ-EXAMPLE-01'],
+            source_ids: ['SRC-GENIE'],
+        },
+    ],
+    sources: [
+        { id: 'SRC-EXAMPLE-ACT', title: 'Example Data Act', as_of: '2026-11-03', volatile: false, origin: 'published', publisher: 'Exampleland', url: 'https://law.example/act', read: 'full' },
+        // The address has one of the words in it: an address is not a sentence.
+        { id: 'SRC-EXAMPLE-FAQ', title: 'Questions about the act', as_of: '2026-11-03', volatile: false, origin: 'published', publisher: 'Exampleland', url: 'https://law.example/be-compliant/faq', read: 'part' },
+        { id: 'SRC-GENIE', title: 'Our own judgement', as_of: '2026-11-03', volatile: false, origin: 'genie', basis: 'Engineering practice; no outside source.' },
+    ],
+});
+
+// A fixture broken on purpose, past what the types allow.
+type Loose = Record<string, any>;
+const broken = (edit: (content: Loose) => void) => {
+    const content = structuredClone(valid()) as Loose;
+    edit(content);
+    return validateCompliance(content as ComplianceContent).map((p) => `${p.code} ${p.id} ${p.path}`.trim());
+};
+
+describe('a valid set', () => {
+    it('has no problems', () => {
+        expect(validateCompliance(valid())).toEqual([]);
+    });
+});
+
+describe('an empty set is a problem', () => {
+    const empty: ComplianceContent = { obligations: [], requirements: [], controls: [], guides: [], forms: [], sources: [] };
+
+    it('one for each kind with no records', () => {
+        expect(validateCompliance(empty).map((p) => `${p.code} ${p.path}`)).toEqual(['empty obligations', 'empty requirements', 'empty controls', 'empty guides', 'empty forms', 'empty sources']);
+    });
+
+    it('kinds that ship later can be left out, and only by naming the ones that ship', () => {
+        const some = { ...empty, sources: valid().sources };
+        expect(validateCompliance(some, ['sources'])).toEqual([]);
+        expect(validateCompliance(some, ['obligations', 'sources']).map((p) => p.path)).toEqual(['obligations']);
+        expect(validateCompliance(some, []).map((p) => p.code)).toEqual(['empty']);
+    });
+});
+
+describe('ids', () => {
+    it('are unique', () => {
+        expect(broken((c) => c.requirements.push(structuredClone(c.requirements[0])))).toEqual(['duplicate REQ-EXAMPLE-01 id']);
+    });
+
+    it('have the shape of their kind', () => {
+        expect(broken((c) => { c.requirements[1].id = 'OBL-SECOND'; })).toEqual(['id OBL-SECOND id']);
+        expect(broken((c) => { c.requirements[1].id = 'REQ-example'; })).toEqual(['id REQ-example id']);
+    });
+
+    it('of a control name a domain there is', () => {
+        expect(broken((c) => { c.controls.push({ ...structuredClone(c.controls[0]), id: 'CTRL-MAGIC-01' }); })).toEqual(['id CTRL-MAGIC-01 id']);
+    });
+});
+
+describe('links', () => {
+    it.each([
+        ['a record\'s source', (c: Loose) => { c.controls[0].source_ids.push('SRC-GONE'); }, 'link CTRL-IR-01 source_ids[1]'],
+        ['an answer\'s source', (c: Loose) => { c.obligations[0].answers[0].source_ids.push('SRC-GONE'); }, 'link OBL-EXAMPLE answers[0].source_ids[1]'],
+        ['a deadline\'s source', (c: Loose) => { c.obligations[0].deadlines[0].source_ids.push('SRC-GONE'); }, 'link OBL-EXAMPLE deadlines[0].source_ids[1]'],
+        ['a requirement\'s obligation', (c: Loose) => { c.requirements[0].obligation_id = 'OBL-GONE'; }, 'link REQ-EXAMPLE-01 obligation_id'],
+        ['a control\'s requirement', (c: Loose) => { c.controls[0].requirement_ids.push('REQ-GONE'); }, 'link CTRL-IR-01 requirement_ids[1]'],
+        ['a guide\'s step', (c: Loose) => { c.guides[0].steps[0].refs.push('FORM-GONE'); }, 'link GUIDE-INCIDENT steps[0].refs[3]'],
+        ['what a form is about', (c: Loose) => { c.forms[0].about.push('CTRL-IR-09'); }, 'link FORM-INCIDENT about[1]'],
+        ['an id in a sentence', (c: Loose) => { c.guides[0].steps[0].text = 'Then do CTRL-IR-09.'; }, 'link GUIDE-INCIDENT steps[0].text'],
+    ])('%s resolves', (_what, edit, problem) => {
+        expect(broken(edit)).toEqual([problem]);
+    });
+
+    it('go to the kind they name', () => {
+        expect(broken((c) => { c.controls[0].requirement_ids.push('OBL-EXAMPLE'); })).toEqual(['link CTRL-IR-01 requirement_ids[1]']);
+        expect(broken((c) => { c.obligations[0].deadlines[0].source_ids.push('REQ-EXAMPLE-01'); })).toEqual(['link OBL-EXAMPLE deadlines[0].source_ids[1]']);
+        expect(broken((c) => { c.obligations[0].answers[0].source_ids.push('REQ-EXAMPLE-01'); })).toEqual(['link OBL-EXAMPLE answers[0].source_ids[1]']);
+        expect(broken((c) => { c.guides[0].steps[0].refs.push('SRC-GENIE'); })).toEqual(['link GUIDE-INCIDENT steps[0].refs[3]']);
+        expect(broken((c) => { c.forms[0].about.push('GUIDE-INCIDENT'); })).toEqual(['link FORM-INCIDENT about[1]']);
+    });
+
+    it('never go to the record itself', () => {
+        expect(broken((c) => { c.guides[0].steps[0].refs.push('GUIDE-INCIDENT'); })).toEqual(['link GUIDE-INCIDENT steps[0].refs[3]']);
+    });
+
+    it('CONTROL: an id in a sentence that resolves is fine', () => {
+        expect(broken((c) => { c.guides[0].steps[0].text = 'Then do CTRL-IR-01.'; })).toEqual([]);
+    });
+});
+
+describe('sources', () => {
+    it.each(['obligations', 'requirements', 'controls', 'guides', 'forms'])('every record has one: %s', (kind) => {
+        const at = (valid() as Loose)[kind][0].id;
+        expect(broken((c) => { c[kind][0].source_ids = []; })).toEqual([`source ${at} source_ids`]);
+        expect(broken((c) => { delete c[kind][0].source_ids; })).toEqual([`source ${at} source_ids`]);
+    });
+
+    it('so does every deadline and every answer', () => {
+        expect(broken((c) => { c.obligations[0].deadlines[0].source_ids = []; })).toEqual(['source OBL-EXAMPLE deadlines[0].source_ids']);
+        expect(broken((c) => { c.obligations[0].answers[0].source_ids = []; })).toEqual(['source OBL-EXAMPLE answers[0].source_ids']);
+    });
+
+    it('a rule is never our own judgement: it needs a published one', () => {
+        expect(broken((c) => { c.obligations[0].source_ids = ['SRC-GENIE']; })).toEqual(['source OBL-EXAMPLE source_ids']);
+        expect(broken((c) => { c.requirements[0].source_ids = ['SRC-GENIE']; })).toEqual(['source REQ-EXAMPLE-01 source_ids']);
+        expect(broken((c) => { c.obligations[0].deadlines[0].source_ids = ['SRC-GENIE']; })).toEqual(['source OBL-EXAMPLE deadlines[0].source_ids']);
+        expect(broken((c) => { c.requirements[0].source_ids.push('SRC-GENIE'); })).toEqual([]);
+    });
+
+    it.each(['', 'http://law.example/act', 'not an address', 'javascript:alert(1)'])('a published one has an https address: "%s"', (url) => {
+        expect(broken((c) => { c.sources[0].url = url; })).toEqual(['source SRC-EXAMPLE-ACT url']);
+    });
+});
+
+describe('dates', () => {
+    it.each([undefined, '', '2026-13-01', '2026-02-30', '3 Nov 2026', '2026-11-03T00:00:00Z'])('as_of is a real day: %s', (day) => {
+        expect(broken((c) => { c.requirements[0].as_of = day; })).toEqual(['date REQ-EXAMPLE-01 as_of']);
+        expect(broken((c) => { c.sources[0].as_of = day; })).toEqual(['date SRC-EXAMPLE-ACT as_of']);
+    });
+
+    it('a record says whether it is volatile', () => {
+        expect(broken((c) => { delete c.controls[0].volatile; })).toEqual(['recheck CTRL-IR-01 volatile']);
+    });
+
+    it('a volatile one says when to look again, on a real day after as_of', () => {
+        const problem = ['recheck OBL-EXAMPLE recheck_by'];
+        expect(broken((c) => { delete c.obligations[0].recheck_by; })).toEqual(problem);
+        expect(broken((c) => { c.obligations[0].recheck_by = 'next year'; })).toEqual(problem);
+        expect(broken((c) => { c.obligations[0].recheck_by = '2026-11-03'; })).toEqual(problem);
+    });
+
+    it('one that is not volatile has no recheck date to contradict it', () => {
+        expect(broken((c) => { c.controls[0].recheck_by = '2027-01-31'; })).toEqual(['recheck CTRL-IR-01 recheck_by']);
+    });
+});
+
+describe('claims', () => {
+    it.each([
+        ['a title', (c: Loose) => { c.controls[0].title = 'Compliant contacts'; }, 'claim CTRL-IR-01 title'],
+        ['a nested sentence', (c: Loose) => { c.guides[0].steps[0].text = 'Now you are certified.'; }, 'claim GUIDE-INCIDENT steps[0].text'],
+        ['an option', (c: Loose) => { c.forms[0].fields[1].options[1] = 'Audited'; }, 'claim FORM-INCIDENT fields[1].options[1]'],
+        ['a source\'s title', (c: Loose) => { c.sources[1].title = 'How to be exempt'; }, 'claim SRC-EXAMPLE-FAQ title'],
+        ['a field no type names', (c: Loose) => { c.obligations[0].note = 'This is secure.'; }, 'claim OBL-EXAMPLE note'],
+    ])('are found in %s', (_where, edit, problem) => {
+        expect(broken(edit)).toEqual([problem]);
+    });
+
+    it('a declared sentence passes, with a reason that holds', () => {
+        const sentence = 'The authority never calls a product certified.';
+        const say = (c: Loose) => { c.obligations[0].summary = `Asks for reports. ${sentence}`; };
+        expect(broken(say)).toEqual(['claim OBL-EXAMPLE summary']);
+        expect(broken((c) => { say(c); c.obligations[0].not_claims = [{ sentence, because: 'denies' }]; })).toEqual([]);
+        expect(broken((c) => { say(c); c.obligations[0].not_claims = [{ sentence, because: 'asks' }]; })).toEqual(['not-a-claim OBL-EXAMPLE not_claims[0]']);
+    });
+
+    it('a declaration for a sentence the record does not have is refused', () => {
+        expect(broken((c) => { c.obligations[0].not_claims = [{ sentence: 'Nothing is certified by it.', because: 'denies' }]; })).toEqual(['not-a-claim OBL-EXAMPLE not_claims[0]']);
+    });
+});
+
+describe('the rest of a record', () => {
+    it('no text is blank', () => {
+        expect(broken((c) => { c.controls[0].verification.positive_control = ' '; })).toEqual(['blank CTRL-IR-01 verification.positive_control']);
+    });
+
+    it.each([
+        ['an obligation asks what decides it', (c: Loose) => { c.obligations[0].questions = []; }, 'blank OBL-EXAMPLE questions'],
+        ['a control says what no repo can show', (c: Loose) => { c.controls[0].not_in_a_repo = []; }, 'blank CTRL-IR-01 not_in_a_repo'],
+        ['a guide has steps', (c: Loose) => { c.guides[0].steps = []; }, 'blank GUIDE-INCIDENT steps'],
+        ['a form has fields', (c: Loose) => { c.forms[0].fields = []; }, 'blank FORM-INCIDENT fields'],
+    ])('%s', (_what, edit, problem) => {
+        expect(broken(edit)).toEqual([problem]);
+    });
+
+    it('CONTROL: a control no repo shows anything about has no repo signals', () => {
+        expect(broken((c) => { c.controls[0].repo_signals = []; })).toEqual([]);
+    });
+
+    it('a question two obligations share has the same words in both', () => {
+        const second = (c: Loose) => {
+            const o = { ...structuredClone(c.obligations[0]), id: 'OBL-SECOND' };
+            c.obligations.push(o);
+            return o;
+        };
+        expect(broken((c) => { second(c); })).toEqual([]);
+        expect(broken((c) => { second(c).questions[0].ask = 'Do you sell in Exampleland?'; })).toEqual(['question OBL-SECOND questions[0]']);
+        // Why a no rules it out is each obligation's own.
+        expect(broken((c) => { second(c).questions[0].no_means = 'It is for sellers there.'; })).toEqual([]);
+    });
+
+    it('a question is asked once in an obligation', () => {
+        expect(broken((c) => { c.obligations[0].questions.push(c.obligations[0].questions[0]); })).toEqual(['question OBL-EXAMPLE questions[1]']);
+    });
+
+    it('a form\'s fields have one key each', () => {
+        expect(broken((c) => { c.forms[0].fields[1].key = 'first_alert'; })).toEqual(['field FORM-INCIDENT fields[1].key']);
+    });
+});
+
+describe('the types say the same before anything runs', () => {
+    it('a volatile record without its recheck date, and a link to the wrong kind, do not typecheck', () => {
+        // @ts-expect-error a volatile record needs recheck_by
+        const dated: Dated = { as_of: '2026-11-03', volatile: true };
+        // @ts-expect-error a control supports requirements, not obligations
+        const ids: Control['requirement_ids'] = ['OBL-EXAMPLE'];
+        expect([dated.volatile, ids.length]).toEqual([true, 1]);
+    });
+});
+
+describe('the graph is derived from the links', () => {
+    const graph = complianceGraph(valid());
+
+    it('has every record, and each link once', () => {
+        expect([...graph.records.keys()]).toEqual(['OBL-EXAMPLE', 'REQ-EXAMPLE-01', 'REQ-EXAMPLE-02', 'CTRL-IR-01', 'GUIDE-INCIDENT', 'FORM-INCIDENT', 'SRC-EXAMPLE-ACT', 'SRC-EXAMPLE-FAQ', 'SRC-GENIE']);
+        // The obligation cites the act for itself and again for its deadline.
+        expect(graph.links.map((l) => `${l.from} ${l.type} ${l.to}`)).toEqual([
+            'OBL-EXAMPLE cites SRC-EXAMPLE-ACT',
+            'OBL-EXAMPLE cites SRC-EXAMPLE-FAQ',
+            'REQ-EXAMPLE-01 cites SRC-EXAMPLE-ACT',
+            'REQ-EXAMPLE-01 part_of OBL-EXAMPLE',
+            'REQ-EXAMPLE-02 cites SRC-EXAMPLE-ACT',
+            'REQ-EXAMPLE-02 part_of OBL-EXAMPLE',
+            'CTRL-IR-01 cites SRC-GENIE',
+            'CTRL-IR-01 supports REQ-EXAMPLE-01',
+            'GUIDE-INCIDENT cites SRC-GENIE',
+            'GUIDE-INCIDENT uses OBL-EXAMPLE',
+            'GUIDE-INCIDENT uses CTRL-IR-01',
+            'GUIDE-INCIDENT uses FORM-INCIDENT',
+            'FORM-INCIDENT cites SRC-GENIE',
+            'FORM-INCIDENT about REQ-EXAMPLE-01',
+        ]);
+    });
+
+    it('answers both ways: which controls support a requirement, and which requirement has none', () => {
+        const controls = (id: 'REQ-EXAMPLE-01' | 'REQ-EXAMPLE-02') => graph.to(id).filter((l) => l.type === 'supports').map((l) => l.from);
+        expect(controls('REQ-EXAMPLE-01')).toEqual(['CTRL-IR-01']);
+        expect(controls('REQ-EXAMPLE-02')).toEqual([]);
+        expect(graph.from('CTRL-IR-01').map((l) => l.to)).toEqual(['SRC-GENIE', 'REQ-EXAMPLE-01']);
+        // Cited twice by the obligation, listed once.
+        expect(graph.to('SRC-EXAMPLE-ACT').map((l) => l.from)).toEqual(['OBL-EXAMPLE', 'REQ-EXAMPLE-01', 'REQ-EXAMPLE-02']);
+    });
+});
+
+describe('what ships', () => {
+    it('no records yet. Adding the first ones replaces this test with validateCompliance over the shipped set', () => {
+        expect(readdirSync('src/core/compliance').sort()).toEqual(['claims.ts', 'graph.ts', 'types.ts', 'validate.ts']);
+    });
+});
