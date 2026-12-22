@@ -44,6 +44,17 @@ export async function claudeSignedInNow(account: AccountRecord, ports: Pick<Clau
     }
 }
 
+/**
+ * WHETHER AN ACCOUNT IS SIGNED IN BY THE LAST READ OF ALL OF THEM (Tynn #1160), for what is offered; a Switch asks afresh. The
+ * default home holds ONE sign-in, so when it is one default-home account's the others there are signed out. `null`: not known.
+ */
+export function claudeSignedInByView(account: Pick<AccountRecord, 'id' | 'provider' | 'configDir'>, accounts: readonly Pick<AccountRecord, 'id' | 'provider' | 'configDir'>[], view: Readonly<Record<string, { readonly signedIn: boolean }>>): boolean | null {
+    const own = view[account.id];
+    if (own) return own.signedIn;
+    if (account.configDir !== undefined) return null;
+    return accounts.some((a) => a.provider === 'claude' && a.configDir === undefined && view[a.id]?.signedIn === true) ? false : null;
+}
+
 export class ClaudeAccountsLive {
     readonly #p: ClaudeAccountsLivePorts;
     #view: Readonly<Record<string, ClaudeAccountLive>> = {};

@@ -42,7 +42,7 @@ ROWS=(
     deps electron-binary
     typecheck unit build bundles sounds
     seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles host-update-offer chat-long-lines ftq-survives-restart
-    trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
+    trust-step accounts-popover claude-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
     flows zip64 host-plain-node mailpit launcher-unit
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
@@ -578,6 +578,8 @@ row_esc-unsend() { need_build && need_display && on_display timeout 240 node scr
 # Tynn #1084: after a switch the new account's usage is read at once; agents say which account they are really on.
 row_usage-on-switch() { need_build && need_display && on_display timeout 480 node scripts/usage-on-switch-cdp.mjs; }
 row_limit-hold() { need_build && need_display && on_display timeout 480 node scripts/limit-hold-cdp.mjs; }
+# Tynn #1160: offers name signed-in accounts, a refusal shows with Retry, an automatic switch is said only once it happened.
+row_account-switch-truth() { need_build && need_display && on_display timeout 480 node scripts/account-switch-truth-cdp.mjs; }
 row_site-panel() { need_app && need_keyring && timeout 280 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/site-panel-cdp.mjs; }
 row_site-panel-locked() { need_app && SITE_PANEL_LOCKED=1 CDP_PORT=9408 timeout 120 node scripts/site-panel-cdp.mjs; }
 # "Open in your browser" on a site row, a panel bar and the Genie browser, and the row's reach word from the real trust store
@@ -880,6 +882,7 @@ ceiling() {
         esc-unsend) echo 300 ;;
         usage-on-switch) echo 540 ;;
         limit-hold) echo 540 ;;
+        account-switch-truth) echo 540 ;;
         files-watch) echo 240 ;;
         chat-drafts|artboard) echo 420 ;;
         ui-lag|renderer-crash) echo 480 ;;
@@ -1092,7 +1095,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

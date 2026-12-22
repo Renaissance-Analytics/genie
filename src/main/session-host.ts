@@ -1777,6 +1777,11 @@ export class SessionHost {
         return false;
     }
 
+    /** The agents a switch off the ACTIVE account is made for (Tynn #1160): read before it, told once it has happened. */
+    heldOnActiveIds(provider: string): AgentId[] {
+        return [...this.#running].filter(([, entry]) => this.#heldOnActiveRun(entry, provider)).map(([id]) => id);
+    }
+
     #heldOnActiveRun(entry: Running, provider: string): boolean {
         return entry.provider === provider && entry.session.held && entry.session.running && this.#movesTo(entry) === null;
     }

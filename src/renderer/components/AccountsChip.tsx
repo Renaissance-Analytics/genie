@@ -9,7 +9,7 @@ import { DesignAuthRow } from './DesignAuthRow.js';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { MoveFreshConfirm } from './MoveFreshConfirm.js';
 import type { AccountsAction, AccountsActResult } from '../../core/account-settings.js';
-import { mismatchWords, type ClaudeAccountLive, type ClaudeSignInView } from '../../core/claude-accounts.js';
+import { mismatchWords, type ClaudeAccountLive, type ClaudeSignInFailure, type ClaudeSignInView } from '../../core/claude-accounts.js';
 import type { DesignAuthView } from '../../core/design-auth.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { UsageFailureNote } from './UsageFailureNote.js';
@@ -36,6 +36,8 @@ export interface AccountsChipProps {
     readonly onAccountsAct?: ((action: AccountsAction) => Promise<AccountsActResult> | void) | undefined;
     /** Tynn #1011: the Claude sign-ins running now (in the browser, or waiting for a code the CLI asked for). */
     readonly signIns?: readonly ClaudeSignInView[] | undefined;
+    /** Tynn #1160: the Claude sign-ins that did not finish, each with its reason and its Retry. */
+    readonly signInFailures?: readonly ClaudeSignInFailure[] | undefined;
 }
 
 /** The footer's rows (Add subscription, Add Console, Use another account): full width, icon and words from the left edge. */
@@ -57,7 +59,7 @@ function tightest(account: AccountView): LiveWindow | null {
     return live.reduce((a, b) => ((b.over ? -1 : b.leftPct) < (a.over ? -1 : a.leftPct) ? b : a));
 }
 
-export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, design, onDesignSignIn, onAccountsAct, signIns }: AccountsChipProps) {
+export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, design, onDesignSignIn, onAccountsAct: perform, signIns, signInFailures }: AccountsChipProps) {
     const [open, setOpen] = useState(false);
     // Tynn #1084: the fresh restart of agents that cannot move is asked first.
     const [askFresh, setAskFresh] = useState(false);
@@ -65,8 +67,8 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
      * THE PANEL ASKS FOR READINGS (Tynn #1084): when it opens, and every 5 min while it stays open, the host reads each account
      * that has no reading of its own in 15 min (its probe's rules). Never on a timer while closed.
      */
-    const act = useRef(onAccountsAct);
-    act.current = onAccountsAct;
+    const act = useRef(perform);
+    act.current = perform;
     useEffect(() => {
         if (!open) return undefined;
         const ask = () => { void act.current?.({ kind: 'read-usage', provider: view.provider }); };
@@ -75,6 +77,20 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
         return () => clearInterval(timer);
     }, [open, view.provider]);
     const active = activeAccountOf(view);
+    // A REFUSAL IS SHOWN, WITH RETRY (Tynn #1160): every action of the popover goes through here. It stays until the next action,
+    // Dismiss, or another account being the active one (what was refused was about the old one).
+    const [refused, setRefused] = useState<{ kind: AccountsAction['kind']; retry: AccountsAction | null; reason: string } | null>(null);
+    const activeId = active?.id;
+    useEffect(() => { setRefused(null); }, [activeId]);
+    const onAccountsAct = perform ? async (action: AccountsAction): Promise<void> => {
+        setRefused(null);
+        // A code the CLI asked for is kept nowhere, this refusal included: the code field sends it again, never a Retry.
+        const refuse = (reason: string) => { setRefused({ kind: action.kind, retry: action.kind === 'submit-code' ? null : action, reason }); setOpen(true); };
+        try {
+            const r = await perform(action);
+            if (r && !r.ok) refuse(r.reason);
+        } catch (error) { refuse(error instanceof Error ? error.message : String(error)); }
+    } : undefined;
     if (!active) return null;
     const provider = view.provider;
     const name = providerName(provider);
@@ -150,13 +166,19 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                             <p>{offerWords(offer)}</p>
                             {offer.targets.length > 0
                                 ? <p className="text-[var(--fg-3)]">Room: {offer.targets.map(targetWords).join(', ')}</p>
-                                : <p className="text-[var(--fg-3)]">No other {name} account has room.</p>}
+                                : <p className="text-[var(--fg-3)]">No other {provider === 'claude' ? 'signed-in ' : ''}{name} account has room.</p>}
                             <div className="mt-1.5 flex gap-1.5">
                                 {offer.targets.length > 0 ? <Button type="button" size="xs" icon="arrow-right-left" data-action="switch-offer-switch" onClick={switchToOffer}>Switch</Button> : null}
                                 <Button type="button" size="xs" variant="ghost" data-action="switch-offer-dismiss" onClick={() => onDismissOffer?.(offer.id)}>Not now</Button>
                             </div>
                         </Callout>
                     ) : null}
+                    {refused ? (
+                        <AccountFailure reason={refused.reason} onRetry={refused.retry ? () => { void onAccountsAct?.(refused.retry!); } : undefined} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.kind }} />
+                    ) : null}
+                    {provider === 'claude' && onAccountsAct ? (signInFailures ?? []).map((f) => (
+                        <AccountFailure key={f.accountId} reason={f.reason} onRetry={() => { void onAccountsAct(f.retry); }} onDismiss={() => { void onAccountsAct({ kind: 'cancel-sign-in', id: f.accountId }); }} mark={{ 'data-sign-in-failed': f.accountId }} />
+                    )) : null}
                     {(signIns ?? []).filter((s) => view.accounts.some((a) => a.id === s.accountId) || provider === 'claude').map((s) => <SignInPending key={s.accountId} signIn={s} onAct={onAccountsAct} />)}
                     {view.stillOn && view.stillOn.length > 0 ? (
                         /*
@@ -229,6 +251,19 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
     );
 }
 
+/** What did not happen, why, and the same thing again (Tynn #1160). */
+function AccountFailure({ reason, onRetry, onDismiss, mark }: { reason: string; onRetry?: (() => void) | undefined; onDismiss: () => void; mark: Readonly<Record<string, string>> }) {
+    return (
+        <Callout color="red" icon={<Icon name="triangle-alert" size="sm" />} role="alert" {...mark}>
+            <p className="break-words">{reason}</p>
+            <div className="mt-1.5 flex gap-1.5">
+                {onRetry ? <Button type="button" size="xs" icon="rotate-cw" data-action="account-retry" onClick={onRetry}>Retry</Button> : null}
+                <Button type="button" size="xs" variant="ghost" data-action="account-dismiss" onClick={onDismiss}>Dismiss</Button>
+            </div>
+        </Callout>
+    );
+}
+
 /** The plan chip, only when the plan is known (Tynn #988: a chip reading "unknown" told the person nothing). */
 function PlanChip({ plan }: { plan: string | null }) {
     return plan ? <Badge size="sm" variant="soft" color="violet" data-account-plan="">{plan}</Badge> : null;
@@ -290,7 +325,7 @@ function OtherAccount({ account, rank, now, action, onCheck }: { account: Accoun
  * A SIGN-IN IN THE BROWSER (Tynn #1011): finish it there, or Cancel. A code field ONLY when the CLI asked for a pasted code;
  * Send hands it straight back to the CLI (Genie keeps it nowhere) and the field empties.
  */
-function SignInPending({ signIn, onAct }: { signIn: ClaudeSignInView; onAct: AccountsChipProps['onAccountsAct'] }) {
+function SignInPending({ signIn, onAct }: { signIn: ClaudeSignInView; onAct: ((action: AccountsAction) => Promise<void>) | undefined }) {
     const [code, setCode] = useState('');
     const send = () => {
         const value = code.trim();

@@ -6,7 +6,9 @@ import type { Headroom } from './headroom.js';
  * accounts had room). The person sets the rule — a framework, not a policy:
  * - `ask` (the default): where the held agent is, and on the Accounts chip, "<active> is out until <reset> · <other> has
  *   room." with one click, "Switch to <other>" — the normal switch;
- * - `switch`: Genie switches the active account through that same normal switch, once per reset, and says so.
+ * - `switch`: Genie switches the active account through that same normal switch, once per reset, and says so once it has; a
+ *   switch that is refused is said with its reason, never as a switch (Tynn #1160).
+ * An account Claude Code says is signed out is never switched to nor offered (Tynn #1160): Genie opens no sign-in by itself.
  * With no other account with room it says so plainly, with the reset; what the person sends waits and goes then.
  *
  * WHETHER AN ACCOUNT HAS ROOM IS ONE FUNCTION (`accountRoom`). Today it is fed the account's own last reading (the headroom
@@ -40,22 +42,28 @@ export function accountRoom(reading: Headroom | null | undefined, nowMs: number,
     return { state: 'room', leftPct: Math.min(...windows.map((w) => w.leftPct)) };
 }
 
+/** An account the rule may choose. `signedIn` false: known to be signed out; `null` or absent: not known, so the switch asks. */
+export interface ActiveOutAccount { readonly id: string; readonly provider: string; readonly label: string; readonly signedIn?: boolean | null }
+
 interface Named { readonly id: string; readonly label: string }
 
 export type ActiveOut =
     | { readonly kind: 'fine' }
     | { readonly kind: 'ask' | 'switch'; readonly active: Named; readonly resetsAtMs: number | null; readonly other: Named & { readonly leftPct: number } }
-    | { readonly kind: 'no-room'; readonly active: Named; readonly resetsAtMs: number | null };
+    /** The automatic switch was refused, with why (Tynn #1160). */
+    | { readonly kind: 'failed'; readonly active: Named; readonly resetsAtMs: number | null; readonly other: Named & { readonly leftPct: number }; readonly reason: string }
+    /** `signedOut`: an account that has room, but nobody is signed in to it. */
+    | { readonly kind: 'no-room'; readonly active: Named; readonly resetsAtMs: number | null; readonly signedOut?: Named };
 
 export interface ActiveOutInput {
     readonly provider: string;
     readonly activeId: string;
-    readonly known: readonly { readonly id: string; readonly provider: string; readonly label: string }[];
+    readonly known: readonly ActiveOutAccount[];
     readonly choice: ActiveOutChoice;
     readonly room: (accountId: string) => AccountRoom;
 }
 
-/** What the setting does now: nothing while the active account has room; else the other account with the MOST room. */
+/** What the setting does now: nothing while the active account has room; else the other account with the MOST room that is not signed out. */
 export function whenActiveOut(input: ActiveOutInput): ActiveOut {
     const activeRoom = input.room(input.activeId);
     if (activeRoom.state !== 'spent') return { kind: 'fine' };
@@ -63,12 +71,16 @@ export function whenActiveOut(input: ActiveOutInput): ActiveOut {
     const activeRecord = mine.find((a) => a.id === input.activeId);
     const active = { id: input.activeId, label: activeRecord?.label ?? input.activeId };
     let best: (Named & { leftPct: number }) | null = null;
+    let signedOut: (Named & { leftPct: number }) | null = null;
     for (const a of mine) {
         if (a.id === input.activeId) continue;
         const r = input.room(a.id);
-        if (r.state === 'room' && r.leftPct > 0 && (best === null || r.leftPct > best.leftPct)) best = { id: a.id, label: a.label, leftPct: r.leftPct };
+        if (r.state !== 'room' || r.leftPct <= 0) continue;
+        const it = { id: a.id, label: a.label, leftPct: r.leftPct };
+        if (a.signedIn === false) { if (signedOut === null || it.leftPct > signedOut.leftPct) signedOut = it; }
+        else if (best === null || it.leftPct > best.leftPct) best = it;
     }
-    if (best === null) return { kind: 'no-room', active, resetsAtMs: activeRoom.resetsAtMs };
+    if (best === null) return { kind: 'no-room', active, resetsAtMs: activeRoom.resetsAtMs, ...(signedOut ? { signedOut: { id: signedOut.id, label: signedOut.label } } : {}) };
     return { kind: input.choice, active, resetsAtMs: activeRoom.resetsAtMs, other: best };
 }
 
@@ -78,12 +90,15 @@ const PROVIDER_NAMES: Readonly<Record<string, string>> = { claude: 'Claude', cod
 export function activeOutWords(out: ActiveOut, provider = 'claude'): string {
     if (out.kind === 'fine') return '';
     const until = out.resetsAtMs === null ? 'its reset' : shortDateTime(out.resetsAtMs);
-    if (out.kind === 'no-room') return `No ${PROVIDER_NAMES[provider] ?? provider} account has room: ${out.active.label} is out until ${until}. What you send waits and goes then.`;
+    const name = PROVIDER_NAMES[provider] ?? provider;
+    if (out.kind === 'no-room' && out.signedOut) return `No signed-in ${name} account has room: ${out.active.label} is out until ${until}. ${out.signedOut.label} has room but is not signed in. What you send waits and goes then.`;
+    if (out.kind === 'no-room') return `No ${name} account has room: ${out.active.label} is out until ${until}. What you send waits and goes then.`;
+    if (out.kind === 'failed') return `${out.active.label} is out until ${until}. Genie could not switch to ${out.other.label}: ${out.reason}`;
     if (out.kind === 'ask') return `${out.active.label} is out until ${until} · ${out.other.label} has room.`;
     return `${out.active.label} is out until ${until}, so Genie switched to ${out.other.label}, which has room (your setting: When the active account runs out).`;
 }
 
-/** What the chat line and the Accounts chip are given: the words, and the account `Switch to` names (Ask me only). */
+/** What the chat line and the Accounts chip are given: the words, and the account `Switch to` names (Ask me, or a switch that failed). */
 export interface ActiveOutView {
     readonly words: string;
     readonly switchTo?: { readonly id: string; readonly label: string };
@@ -91,7 +106,7 @@ export interface ActiveOutView {
 
 export function activeOutView(out: ActiveOut, provider = 'claude'): ActiveOutView | null {
     if (out.kind === 'fine') return null;
-    return { words: activeOutWords(out, provider), ...(out.kind === 'ask' ? { switchTo: { id: out.other.id, label: out.other.label } } : {}) };
+    return { words: activeOutWords(out, provider), ...(out.kind === 'ask' || out.kind === 'failed' ? { switchTo: { id: out.other.id, label: out.other.label } } : {}) };
 }
 
 export interface ActiveOutPorts {
@@ -102,7 +117,7 @@ export interface ActiveOutPorts {
     readonly choice: () => ActiveOutChoice;
     /** Whether any agent is held on the limit on this provider's ACTIVE account: a spent account nobody waits on is left alone. */
     readonly heldOnActive: (provider: string) => boolean;
-    /** The normal switch (`accounts.act` switch): the person's own, done for them only under `switch`. */
+    /** The normal switch, done for the person only under `switch`; it never opens a sign-in: a signed-out account is refused. */
     readonly switchTo: (accountId: string) => Promise<{ ok: boolean; reason?: string }>;
     /** What the held agents and the Accounts chip show now; `null` = nothing. */
     readonly tell: (provider: string, out: ActiveOut | null) => void;
@@ -116,28 +131,31 @@ export interface ActiveOutPorts {
 
 /**
  * The setting, acted on. `check()` after a reading or a hold changes. Under `switch` the switch is made ONCE per active
- * account and reset (a switch that is refused is said, never retried in a loop); under `ask` it is only said.
+ * account and reset, and said only once it HAS happened (Tynn #1160). One that is refused is said with its reason and that
+ * account is not tried again in that reset, unless it is read signed in since; another account may be. Under `ask` it is only said.
  */
 export class ActiveOutService {
     readonly #ports: ActiveOutPorts;
+    /** Active account and reset already switched away from: back on it is the person's own choice, so they are asked. */
     readonly #switched = new Set<string>();
+    /** The accounts that refused, per active account and reset: why, and whether it read as signed in then. */
+    readonly #refused = new Map<string, { readonly reason: string; signedIn: boolean | null }>();
+    /** Providers whose switch is being made now: nothing is said, and no second one made, until it has an answer. */
+    readonly #switching = new Set<string>();
     readonly #told = new Map<string, string>();
 
     constructor(ports: ActiveOutPorts) { this.#ports = ports; }
 
     async check(): Promise<void> {
         for (const provider of this.#ports.providers()) {
+            if (this.#switching.has(provider)) continue;
             const out = this.#ports.heldOnActive(provider)
                 ? whenActiveOut({ provider, activeId: this.#ports.activeId(provider), known: this.#ports.known(), choice: this.#ports.choice(), room: this.#ports.room })
                 : { kind: 'fine' as const };
+            // One that refused while it still read as signed in, and reads signed out since, may be tried once it is signed in again.
+            for (const a of this.#ports.known()) if (a.signedIn === false) for (const [key, was] of this.#refused) if (key.endsWith(`\u0000${a.id}`)) was.signedIn = false;
             if (out.kind === 'switch') {
-                const key = `${provider}\u0000${out.active.id}\u0000${out.resetsAtMs ?? ''}`;
-                if (this.#switched.has(key)) continue;
-                this.#switched.add(key);
-                this.#say(provider, out);
-                const result = await this.#ports.switchTo(out.other.id);
-                // Refused (a sign-in it needs, the account gone): the person is asked instead, with the reason.
-                if (!result.ok) this.#say(provider, { ...out, kind: 'ask' });
+                await this.#switch(provider, out);
                 continue;
             }
             if (out.kind === 'no-room') {
@@ -150,10 +168,26 @@ export class ActiveOutService {
         }
     }
 
+    async #switch(provider: string, out: Extract<ActiveOut, { readonly kind: 'ask' | 'switch' }>): Promise<void> {
+        const spent = `${provider}\u0000${out.active.id}\u0000${out.resetsAtMs ?? ''}`;
+        if (this.#switched.has(spent)) { this.#say(provider, { ...out, kind: 'ask' }); return; }
+        const key = `${spent}\u0000${out.other.id}`;
+        const signedIn = this.#ports.known().find((a) => a.id === out.other.id)?.signedIn ?? null;
+        const before = this.#refused.get(key);
+        if (before && !(signedIn === true && before.signedIn !== true)) { this.#say(provider, { ...out, kind: 'failed', reason: before.reason }); return; }
+        this.#switching.add(provider);
+        let result: { ok: boolean; reason?: string };
+        try { result = await this.#ports.switchTo(out.other.id); } finally { this.#switching.delete(provider); }
+        if (result.ok) { this.#switched.add(spent); this.#say(provider, out); return; }
+        const reason = result.reason ?? 'it was refused.';
+        this.#refused.set(key, { reason, signedIn });
+        this.#say(provider, { ...out, kind: 'failed', reason });
+    }
+
     #say(provider: string, out: ActiveOut | null): void {
         // WHAT IS SAID, not the figures under it: another account's share moves with every reading, and each change would
         // say the line again in every held agent's stream.
-        const key = out === null || out.kind === 'fine' ? '' : `${out.kind}|${out.active.id}|${'other' in out ? out.other.id : ''}|${out.resetsAtMs ?? ''}`;
+        const key = out === null || out.kind === 'fine' ? '' : `${out.kind}|${out.active.id}|${'other' in out ? out.other.id : out.signedOut?.id ?? ''}|${out.resetsAtMs ?? ''}|${out.kind === 'failed' ? out.reason : ''}`;
         if ((this.#told.get(provider) ?? '') === key) return;
         this.#told.set(provider, key);
         this.#ports.tell(provider, out);
