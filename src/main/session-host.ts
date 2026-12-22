@@ -690,6 +690,7 @@ export class SessionHost {
     readonly #onMcpServers: ((agentId: AgentId, reports: readonly McpServerReport[]) => void) | undefined;
     /** The workspace's managed-service variables now, for a session starting (serviceEnvDriverOptions). Absent = none. */
     readonly #serviceEnvFor: ((workspaceId: string) => Readonly<Record<string, string>>) | undefined;
+    readonly #prepareAccount: ((account: AccountRecord) => void) | undefined;
     readonly #clock: () => number;
     readonly #running = new Map<AgentId, Running>();
     /** Sessions stopped whose writes may still be in flight — what `settled()` waits for besides the running ones. */
@@ -854,6 +855,8 @@ export class SessionHost {
         /** Each MCP server's state as an agent's provider reports it (genie#1202): main decides whether one is missing. */
         onMcpServers?: (agentId: AgentId, reports: readonly McpServerReport[]) => void;
         serviceEnvFor?: (workspaceId: string) => Readonly<Record<string, string>>;
+        /** Make that account's folder ready for a launch in it (Tynn #1182). Never throws. */
+        prepareAccount?: (account: AccountRecord) => void;
         /**
          * Who this agent exchanged AgentInbox mail with since `since` (its session start) — the Dashboard's comms
          * cell and the collaborator reveal (core/comms.ts). Late-bound: the inbox exists after the host. Absent or
@@ -923,6 +926,7 @@ export class SessionHost {
         this.#onDesignAuth = options.onDesignAuth;
         this.#onMcpServers = options.onMcpServers;
         this.#serviceEnvFor = options.serviceEnvFor;
+        this.#prepareAccount = options.prepareAccount;
         this.#clock = options.clock ?? (() => Date.now());
         this.#processTree = options.processTree;
         this.#stopGraceMs = options.stopGraceMs ?? STOP_GRACE_MS;
@@ -1294,6 +1298,8 @@ export class SessionHost {
         };
         const mcpServers = withBuiltIn(this.#mcpServersFor?.(record) ?? []);
         const serviceEnv = this.#serviceEnvFor?.(record.workspaceId) ?? {};
+        // Its account's folder follows the main one (Tynn #1182): made ready now, so a change there reaches this start.
+        if (account) this.#prepareAccount?.(account);
         // WHERE A START HAS GOT TO (Tynn #558): told to the lifecycle log, and to the person if it does not come up.
         const startPhase = (phase: AgentStartPhase): void => { const run = this.#running.get(record.id)?.run; if (run !== undefined) this.#lifecycle?.phase?.(record.id, run, phase); };
         const deferred = this.#prepareMcpServers !== undefined || this.#untrustedFilesFor !== undefined;

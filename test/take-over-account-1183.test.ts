@@ -13,7 +13,7 @@ import type { TerminalOptions } from '../src/main/terminal-host.js';
 const OWN = '/genie/accounts/claude/own', NEXT = '/genie/accounts/claude/next';
 const account = (over: Partial<ProviderAccountHome> = {}): ProviderAccountHome => ({ provider: 'claude', home: '/home/fixture/.claude', legacy: false, ...over });
 
-function world(first: ProviderAccountHome, mcp = true) {
+function world(first: ProviderAccountHome, mcp = true, prepareAccount?: (opened: number) => void) {
     const opened: TerminalOptions[] = [], closed: string[] = [];
     let active = first, exit: (id: string, code: number) => void = () => {};
     const host = new TakeOverHost({
@@ -25,6 +25,7 @@ function world(first: ProviderAccountHome, mcp = true) {
             onExit: ((l: typeof exit) => { exit = l; return () => {}; }) as never,
         },
         openWindow: () => {},
+        ...(prepareAccount ? { prepareAccount: () => prepareAccount(opened.length) } : {}),
         ...(mcp ? { mcp: () => ({ mcpUrl: 'http://127.0.0.1:4242/mcp', token: 'tok' }) } : {}),
     });
     const agent = (provider: 'claude' | 'codex' = 'claude') => agentRecord({ id: mintAgentId(), workspaceId: 'fixture', provider, name: 'fixture' });
@@ -48,6 +49,15 @@ describe('Take Over opens the TUI as the active account', () => {
         w.use(account({ configDir: NEXT }));
         w.host.start(w.agent(), '/work', 'claude');
         expect(w.opened.map((o) => o.env!.CLAUDE_CONFIG_DIR)).toEqual([OWN, NEXT]);
+    });
+    it('its folder is made ready first, with the settings that follow a switch (Tynn #1182); the default account\'s is never touched', () => {
+        const asked: number[] = [];
+        const w = world(account({ configDir: OWN }), true, (opened) => asked.push(opened));
+        w.host.start(w.agent(), '/work', 'claude');
+        expect(asked).toEqual([0]);
+        w.use(account());
+        w.host.start(w.agent(), '/work', 'claude');
+        expect(asked).toEqual([0]);
     });
     it('CONTROL: the default account, and another provider, name no folder', () => {
         const w = world(account());
