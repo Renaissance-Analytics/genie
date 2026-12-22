@@ -24,8 +24,6 @@ export interface ProviderCopy {
     readonly path: string;
     /** The other copies on this machine, in PATH order. */
     readonly others: readonly string[];
-    /** Something else sits in the vendor's place (an npm link, a script): its installer would replace it. */
-    readonly occupied?: string;
 }
 
 export interface CopyPorts {
@@ -35,6 +33,8 @@ export interface CopyPorts {
     readonly isFile: (path: string) => boolean;
     readonly readText: (path: string) => string;
     readonly realpath?: ((path: string) => string) | undefined;
+    /** What a link names, whether or not that is there; `null` when it is no link. Absent = a link whose target is gone is not seen. */
+    readonly linkTarget?: ((path: string) => string | null) | undefined;
 }
 
 /** Where each vendor's installer puts its program (read from the installers: install.ps1, install.sh). */
@@ -65,6 +65,19 @@ export function genieCopy(provider: string, ports: CopyPorts): { readonly file: 
     const real = ports.realpath?.(place.file) ?? place.file;
     const ours = !inNodeModules(real) && (ports.platform === 'win32' || VENDOR_STORE.test(real) || (real === place.file && !ports.readText(real).startsWith('#!')));
     return { file: place.file, ours };
+}
+
+/**
+ * What sits in the vendor's place and is not Genie's (an npm link, a person's script): its installer would replace it. Asked
+ * before every run of that installer (an update, a repair, an install; Tynn #1185), whether or not PATH leads there, and also
+ * of a link whose target is gone: it is still the person's, unless it leads to the vendor's own version folders.
+ */
+export function occupiedPlace(provider: string, ports: CopyPorts): string | null {
+    const copy = genieCopy(provider, ports);
+    if (copy !== null) return copy.ours ? null : copy.file;
+    const place = vendorPlace(provider, ports);
+    const target = place === null ? null : ports.linkTarget?.(place.file) ?? null;
+    return target === null || (VENDOR_STORE.test(target) && !inNodeModules(target)) ? null : place!.file;
 }
 
 /** Every copy of the CLI here: the first in each PATH folder (`onPath`, in order), then the vendor's place. One file is one copy. */

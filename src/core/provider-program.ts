@@ -1,5 +1,5 @@
 import { posix, win32 } from 'node:path';
-import { genieCopy, inNodeModules, otherCopies, type CopyPorts, type CopyUsed, type ProviderCopy } from './provider-copies.js';
+import { genieCopy, inNodeModules, occupiedPlace, otherCopies, type CopyPorts, type CopyUsed, type ProviderCopy } from './provider-copies.js';
 import { PROVIDER_PROGRAM_PROBLEM, isProviderProgramProblem, providerOfProgramProblem } from './provider-program-words.js';
 
 export { isProviderProgramProblem, providerOfProgramProblem };
@@ -21,6 +21,8 @@ export interface ProviderProgramPorts {
     readonly chosen: (provider: string) => string | null;
     /** Where a link leads (the path itself when it is not one). Absent = no link is followed. */
     readonly realpath?: (path: string) => string;
+    /** What a link names, there or not; `null` when it is no link (provider-copies.ts `occupiedPlace`). */
+    readonly linkTarget?: (path: string) => string | null;
 }
 
 export type ProviderProgram =
@@ -45,7 +47,7 @@ function variable(env: ProviderProgramPorts['env'], name: string): string | unde
 }
 
 const copyPorts = (ports: ProviderProgramPorts): CopyPorts => ({
-    platform: ports.platform, isFile: ports.isFile, readText: ports.readText, realpath: ports.realpath,
+    platform: ports.platform, isFile: ports.isFile, readText: ports.readText, realpath: ports.realpath, linkTarget: ports.linkTarget,
     variable: (name) => (ports.platform === 'win32' ? variable(ports.env, name) : ports.env[name]),
 });
 
@@ -81,13 +83,14 @@ export function providerOnPath(provider: string, ports: Pick<ProviderProgramPort
 /** Which copy `used` is, and the others here. `path` is the file that runs; `used` the name that led to it. */
 export function providerCopy(provider: string, using: CopyUsed, used: string, path: string, ports: ProviderProgramPorts): ProviderCopy {
     const at = copyPorts(ports);
-    const place = genieCopy(provider, at);
     return {
         using: using === 'path' && inNodeModules(path) ? 'npm' : using, path: used,
         others: otherCopies(provider, used, [...onPath(provider, ports)], at),
-        ...(place && !place.ours ? { occupied: place.file } : {}),
     };
 }
+
+/** The file in the vendor's place that is not Genie's, or `null` (provider-copies.ts). */
+export const occupiedBy = (provider: string, ports: ProviderProgramPorts): string | null => occupiedPlace(provider, copyPorts(ports));
 
 /** The program or script a wrapper names, read from its text: the first that exists and is not an interpreter or a batch file. */
 function namedByWrapper(file: string, text: string, ports: ProviderProgramPorts): string | null {

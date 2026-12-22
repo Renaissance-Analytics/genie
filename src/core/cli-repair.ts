@@ -36,12 +36,18 @@ function installerSteps(provider: string, platform: Platform, version?: string):
     return [{ label: `Running ${name}’s installer`, binary: installer.argv[0]!, args: installer.argv.slice(1), timeoutMs: INSTALLER_TIMEOUT_MS }];
 }
 
+/** Why the vendor's installer is not run over a file that is not Genie's; `press` = the button that asked. One rule for all three. */
+export function occupiedRefusal(provider: string, occupied: string, press: 'Update' | 'Repair' | 'Install'): string {
+    return `${occupied} is not Genie’s, and ${providerName(provider)}’s installer would replace it. ${press === 'Install' ? 'Repair' : press} it the way you installed it, or remove it and press ${press}`;
+}
+
 export function planCliRepair(input: { provider: string; platform: Platform; health: ProviderHealth }): RepairStep[] | { readonly refused: string } {
     const name = providerName(input.provider);
     const tool = PROVIDER_TOOL[input.provider];
     if (!tool) return { refused: `Genie does not know how to repair ${input.provider}` };
     if (input.health.installed && input.health.fault === 'signed-out') return { refused: `${name} runs; it is not signed in. Log in to ${name}, which is not a repair` };
     if (input.health.installed) return { refused: `${name} runs; there is nothing to repair` };
+    if (input.health.occupied !== undefined) return { refused: occupiedRefusal(input.provider, input.health.occupied, 'Repair') };
     return installerSteps(input.provider, input.platform);
 }
 
@@ -65,7 +71,7 @@ export function planCliUpdate(input: { provider: string; platform: Platform; hea
     if (!input.health.installed) return { refused: `${name} does not run, so Repair it first: an update cannot start it` };
     const { program, copy } = input.health;
     if (copy?.using === 'chosen') return { refused: `you chose the ${name} at ${copy.path}, so Genie leaves its version to you` };
-    if (copy?.occupied !== undefined) return { refused: `${copy.occupied} is not Genie’s, and ${name}’s installer would replace it. Update it the way you installed it, or remove it and press Update` };
+    if (input.health.occupied !== undefined) return { refused: occupiedRefusal(input.provider, input.health.occupied, 'Update') };
     if (input.provider === 'claude' && copy?.using === 'genie' && program !== null) return [{ label: `Updating ${name}`, binary: program, args: version !== undefined ? ['install', version] : ['update'], timeoutMs: INSTALLER_TIMEOUT_MS }];
     return installerSteps(input.provider, input.platform, version);
 }
