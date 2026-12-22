@@ -108,7 +108,9 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/gen-ca/', false, 'the .gen certificate authority, with its private key', { names: ['ca.crt', 'ca.key', 'leaf.crt', 'leaf.key', 'adopted.json', 'trust-prompt.json'] }),
     state('runtime/workspace-trust.json', false, 'which workspaces the person trusted, on this machine'),
     state('runtime/accounts.json', false, 'the provider accounts and which is active', { atStart: true }),
-    state('accounts/', false, 'each provider account’s own folder: the provider keeps its login there', { names: ['.claude.json'] }),
+    // `.genie-follow.json` is what Genie last put in that folder from the main one (Tynn #1182): kept WITH the settings beside
+    // it, or the next pass would take what it passed on for the person's own and never take it away again.
+    state('accounts/', false, 'each provider account’s own folder: the provider keeps its login there, and Genie the settings that follow a switch', { names: ['.claude.json', '.genie-follow.json', 'keybindings.json', 'installed_plugins.json', 'known_marketplaces.json'] }),
     state('browser/', false, 'the Genie browser’s profiles, one per workspace: the sites’ logins'),
     state('secrets/', false, 'the sealed secrets of a host that keeps them in files, having no OS keychain'),
     state('v1-import.json', false, 'that Genie 1’s data was imported here, once'),

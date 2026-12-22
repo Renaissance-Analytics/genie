@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { renameOverSync } from '../core/atomic-rename.js';
 import { mayHoldKey, type FollowFound, type FollowPartId } from '../core/account-settings-follow.js';
 
 /**
@@ -55,7 +56,7 @@ function readObject(file: string): Json | null {
 function writeWhole(file: string, text: string): void {
     const tmp = `${file}.${randomUUID().slice(0, 8)}.tmp`;
     writeFileSync(tmp, text, { mode: 0o600 });
-    try { renameSync(tmp, file); } catch (error) { unlinkSync(tmp); throw error; }
+    renameOverSync(tmp, file);
 }
 
 /** The hooks that may follow: whole entries, and only those with no sign of a key. */

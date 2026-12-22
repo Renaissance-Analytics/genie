@@ -91,7 +91,7 @@ describe('the two lists', () => {
     it('a secret or a login that lives in the root is state that does NOT travel; the work itself does', async () => {
         const { classifyDataPath } = await dataRoot();
         const travels = (p: string): boolean | undefined => classifyDataPath(p)?.travels;
-        const stays = ['accounts/claude/acct-1/.credentials.json', 'runtime/gen-ca/ca.key', 'runtime/services.json', 'browser/ws-1/main/Cookies', 'secrets/ab.secret', 'credentials/tynn.json', 'github.json',
+        const stays = ['accounts/claude/acct-1/.credentials.json', 'accounts/claude/acct-1/.genie-follow.json', 'accounts/claude/acct-1/plugins/installed_plugins.json', 'runtime/gen-ca/ca.key', 'runtime/services.json', 'browser/ws-1/main/Cookies', 'secrets/ab.secret', 'credentials/tynn.json', 'github.json',
             'agent-credentials/agents.json', 'runtime/device-hosts.json', 'runtime/remote-devices.json', 'runtime/mail-inboxes.json', 'runtime/workspace-trust.json'];
         const goes = ['runtime/agents.json', 'runtime/sessions/0123abcd.jsonl', 'runtime/inbox/mail.json', 'runtime/flows.json', 'runtime/knowledge.db'];
         expect(stays.filter((p) => travels(p) !== false)).toEqual([]);
