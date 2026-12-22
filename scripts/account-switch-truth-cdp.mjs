@@ -167,8 +167,14 @@ try {
     check('T2c', await press(`${FAILED} [data-action="account-retry"]`), 'Retry takes a click');
     check('T2d', Boolean(await maybe('a second login', async () => logins().length === before + 1, 20_000)), 'Retry runs the sign-in again', `${before} -> ${logins().length}`);
     await eventually('the second failure', () => there(FAILED), 30_000);
+    // ONE NOTICE FOR IT (Tynn #1165), however often it fails; Dismiss in the popover puts that away too.
+    const notices = () => page.evaluate(() => [...document.querySelectorAll('[data-alert-toast]')].map((t) => t.textContent ?? '').filter((t) => /Signing in to Away did not finish/.test(t)).length);
+    const seenOnce = await maybe('its notice', async () => (await notices()) > 0, 10_000); await sleep(1_500);
+    check('T2f', Boolean(seenOnce) && await notices() === 1, 'failed twice, it has one notice', String(await notices()));
+    await shot('02b-one-notice');
     await press(`${FAILED} [data-action="account-dismiss"]`);
     check('T2e', Boolean(await eventually('dismissed', async () => !(await there(FAILED)), 15_000)), 'Dismiss puts it away');
+    check('T2g', Boolean(await maybe('no notice', async () => (await notices()) === 0, 10_000)), 'and its notice with it', String(await notices()));
     const signInsAsked = logins().length;
 
     // T3: a refused switch.
@@ -180,6 +186,22 @@ try {
     check('T3c', active() === SPENT, 'Spent is still the active account');
     await shot('03-refusal-retry');
     await closePopover();
+
+    // T3 in Settings (Tynn #1165): the same refusal, with Retry, in the account's row.
+    await page.evaluate(() => { window.location.hash = '#genie://settings/providers'; });
+    const ROW = `[data-settings-account="${ROOMY}"]`;
+    await until('the accounts in Settings', () => there(ROW), 30_000);
+    check('T3d', await press(`${ROW} [data-action="account-switch"]`), 'Switch to Roomy in Settings takes a click');
+    const inSettings = await maybe('the refusal in Settings', () => text(`${ROW} [data-account-refused]`), 30_000);
+    check('T3e', /could not ask Claude Code whether Roomy is signed in/.test(inSettings ?? '') && /Retry/.test(inSettings ?? ''), 'refused: the row says why, with Retry', inSettings);
+    await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'center' }), ROW);
+    await shot('03b-refusal-in-settings');
+    const probes = () => calls().filter((c) => c.args?.[0] === 'auth' && c.args?.[1] === 'status').length;
+    const probed = probes();
+    check('T3f', await press(`${ROW} [data-account-refused] [data-action="account-retry"]`) && Boolean(await maybe('asked again', async () => probes() > probed && /could not ask/.test((await text(`${ROW} [data-account-refused]`)) ?? ''), 30_000)), 'Retry asks Claude Code again, and is refused again', `${probed} -> ${probes()}`);
+    check('T3g', await press(`${ROW} [data-account-refused] [data-action="account-dismiss"]`) && !(await there(`${ROW} [data-account-refused]`)), 'Dismiss puts it away');
+    await page.evaluate((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; }, atlas.id);
+    await until('atlas with its composer again', () => there(FIELD), 30_000);
 
     // T4: the automatic switch fails.
     await page.evaluate(async () => { await (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'when_active_account_out', value: 'switch' }); });

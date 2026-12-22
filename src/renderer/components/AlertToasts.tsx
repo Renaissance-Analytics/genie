@@ -20,6 +20,8 @@ export interface AlertToast {
     readonly color?: string | undefined;
     /** One click that does the thing the toast is about (Tynn #722: Show terminal). Absent = the toast only informs. */
     readonly action?: { readonly label: string; readonly run: () => void } | undefined;
+    /** What it is about (a failed sign-in's key, Tynn #1165): a later one about the same takes its place (alert-list.ts). */
+    readonly about?: string | undefined;
 }
 
 export function AlertToasts({ toasts, onDismiss }: { toasts: readonly AlertToast[]; onDismiss: (id: string) => void }) {
