@@ -482,12 +482,12 @@ try {
         await show();
         await cdp.shot('claude-accounts-1182-choose.png');
         check(await until(() => own(LAB).language === 'French' && own(TEAM).language === 'French'), '43. every account\'s own folder has the settings that follow', JSON.stringify(own(LAB)));
-        check(JSON.stringify(Object.keys(own(LAB)).sort()) === JSON.stringify(['enabledPlugins', 'language', 'permissions']) && !lstatSync(join(dirOf(LAB), 'settings.json')).isSymbolicLink(), '44. and nothing else of the main file: no hook, variable or key command', JSON.stringify(own(LAB)));
+        check(JSON.stringify(Object.keys(own(LAB)).sort()) === JSON.stringify(['cleanupPeriodDays', 'enabledPlugins', 'language', 'permissions']) && !lstatSync(join(dirOf(LAB), 'settings.json')).isSymbolicLink(), '44. and nothing else but the days Genie keeps history for (Tynn #1011): no hook, variable or key command', JSON.stringify(own(LAB)));
         check(readFileSync(join(mainDir, 'settings.json'), 'utf8').includes(PLANTED) && ['settings.json', '.genie-follow.json', 'CLAUDE.md'].every((f) => !readFileSync(join(dirOf(LAB), f), 'utf8').includes(PLANTED)), '45. the key planted in the main settings is in none of its files');
         check(lstatSync(join(dirOf(LAB), 'skills')).isSymbolicLink() && existsSync(join(dirOf(LAB), 'skills', 'fixture', 'SKILL.md')), '46. the skills are there, through a link');
         await press(cdp, `${FOLLOW} [data-follow-part="plugins"] input, ${FOLLOW} [data-follow-part="plugins"] [role="checkbox"]`);
         check(await until(() => own(LAB).enabledPlugins === undefined) && own(LAB).language === 'French', '47. Plugins unticked: they go from the account, the rest stays', JSON.stringify(own(LAB)));
-        check(await pick('Separate') && await modeIs('separate') && await until(() => Object.keys(own(LAB)).length === 0 && !existsSync(join(dirOf(LAB), 'skills'))), '48. Separate takes away what Genie put there');
+        check(await pick('Separate') && await modeIs('separate') && await until(() => JSON.stringify(own(LAB)) === JSON.stringify({ cleanupPeriodDays: 30 }) && !existsSync(join(dirOf(LAB), 'skills'))), '48. Separate takes away what followed, and only that', JSON.stringify(own(LAB)));
         check(existsSync(join(mainDir, 'skills', 'fixture', 'SKILL.md')) && JSON.parse(readFileSync(join(mainDir, 'settings.json'), 'utf8')).enabledPlugins['one@fixture'] === true, '49. the main folder still has everything');
         await show();
         await cdp.shot('claude-accounts-1182-separate.png');
