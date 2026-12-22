@@ -18,7 +18,7 @@ export type SignInAnswer = { ok: true; terminalId: string; route: string } | { o
 
 export interface SignInPorts {
     /** LoginHost.start: the provider's own login, its active account's (or the one named). */
-    readonly login: (provider: string, accountId?: string) => { ok: true; terminalId: string } | { ok: false; reason: string };
+    readonly login: (provider: string, accountId?: string) => { ok: true; terminalId: string; account?: string } | { ok: false; reason: string };
     /** A switch of account: the provider's own login in its one home, with the steps on screen (Tynn #753). */
     readonly switchLogin: (provider: string) => { ok: true; terminalId: string } | { ok: false; reason: string };
     /** The provider an agent runs on; null = no such agent. */
@@ -50,9 +50,9 @@ function chooseOf(raw: unknown): string | undefined {
 }
 
 export function hostSignIns(ports: SignInPorts): HostSignIns {
-    const shown = (started: { ok: true; terminalId: string } | { ok: false; reason: string }, route: (terminalId: string) => string, context: CallContext | undefined): SignInAnswer => {
+    const shown = (started: { ok: true; terminalId: string; account?: string } | { ok: false; reason: string }, route: (terminalId: string, account?: string) => string, context: CallContext | undefined): SignInAnswer => {
         if (!started.ok) return { ok: false, reason: started.reason };
-        const at = route(started.terminalId);
+        const at = route(started.terminalId, started.account);
         ports.openWindow(context, at, () => ports.cancel(started.terminalId));
         return { ok: true, terminalId: started.terminalId, route: at };
     };
@@ -61,7 +61,7 @@ export function hostSignIns(ports: SignInPorts): HostSignIns {
         return r.ok ? { ok: true, browser: true } : r;
     };
     const loginFor = async (provider: string, context?: CallContext): Promise<SignInAnswer> =>
-        provider === 'claude' && ports.claudeBrowser ? browser(undefined, context, false) : shown(ports.login(provider), (id) => loginRoute(id, provider), context);
+        provider === 'claude' && ports.claudeBrowser ? browser(undefined, context, false) : shown(ports.login(provider), (id, account) => loginRoute(id, provider, false, undefined, account), context);
     return {
         loginFor,
         providerLogin: async (agentId, context) => {
@@ -69,7 +69,7 @@ export function hostSignIns(ports: SignInPorts): HostSignIns {
             if (provider === null) return { ok: false, reason: 'No agent named.' };
             return loginFor(provider, context);
         },
-        // One design sign-in for the machine (Tynn #480): the interactive `claude` in its one home.
+        // Claude Design's sign-in (Tynn #480): the interactive `claude` as the active account, which the route names (Tynn #1161).
         design: async (context) => loginFor(DESIGN_LOGIN, context),
         switchAccount: async (provider, choose, context) => {
             if (typeof provider !== 'string' || provider === '') return { ok: false, reason: 'No provider named.' };

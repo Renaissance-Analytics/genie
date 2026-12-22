@@ -32,13 +32,15 @@ export interface TakeOverWindowProps {
     switching?: boolean | undefined;
     /** The account the person pressed Switch on (Tynn #483), named in the steps. */
     choose?: string | undefined;
+    /** The account a Claude Design sign-in opened as (Tynn #1161), named in the notice. */
+    account?: string | undefined;
 }
 
 /**
  * THE LOGIN NOTICE (the owner, 2026-10-18: "make sure the window … includes a loud notice that tells the user what to do"):
  * what is running in the terminal below, and every step. A provider Genie has no login for gets the steps by hand.
  */
-function LoginNotice({ provider, switching, choose }: { provider: string; switching?: boolean | undefined; choose?: string | undefined }) {
+function LoginNotice({ provider, switching, choose, account }: { provider: string; switching?: boolean | undefined; choose?: string | undefined; account?: string | undefined }) {
     // SWITCH ACCOUNT (Tynn #753): the steps are the provider's own, and the agents are not stopped.
     const steps = switching ? accountSwitchSteps(provider, choose) : [];
     if (steps.length > 0) {
@@ -58,7 +60,7 @@ function LoginNotice({ provider, switching, choose }: { provider: string; switch
             <section data-login-notice={provider} className="shrink-0 border-b-2 border-[var(--warning)] bg-[var(--warning)]/15 px-5 py-3 text-[var(--fg-1)]">
                 <h1 className="text-base font-semibold">Log in to Claude Design</h1>
                 <ol className="mt-1.5 list-decimal space-y-0.5 pl-5 text-[13px]">
-                    <li>Genie has opened Claude Code in the terminal below, in a scratch folder of its own.</li>
+                    <li>Genie has opened Claude Code in the terminal below{account ? <>, with your active Claude account, <strong data-design-account={account}>{account}</strong></> : null}, in a scratch folder of its own.</li>
                     <li>Type <code className="font-mono">/design-login</code> and press Enter, then follow it. A browser may open: sign in there, then come back to this window.</li>
                     <li>When it says you are logged in, close this window. Genie tells the agents that were waiting to try again.</li>
                 </ol>
@@ -88,7 +90,7 @@ function LoginNotice({ provider, switching, choose }: { provider: string; switch
     );
 }
 
-export function TakeOverWindow({ terminalId, terminals, login, switching, choose }: TakeOverWindowProps) {
+export function TakeOverWindow({ terminalId, terminals, login, switching, choose, account }: TakeOverWindowProps) {
     // Batched, kept to the cap, and written as appended (Tynn #544): see terminal-output-view.ts.
     const [stream, setStream] = useState<OutputStream | null>(null);
     const [exited, setExited] = useState<number | null>(null);
@@ -111,7 +113,7 @@ export function TakeOverWindow({ terminalId, terminals, login, switching, choose
     return (
         <main data-surface="takeover" data-terminal={terminalId} className="flex h-screen w-screen flex-col bg-[var(--bg-0)]">
             {terminalError ? <p role="alert" className="p-2 text-sm text-[var(--danger)]">{terminalError}</p> : null}
-            {login ? <LoginNotice provider={login} switching={switching} choose={choose} /> : null}
+            {login ? <LoginNotice provider={login} switching={switching} choose={choose} account={account} /> : null}
             <div className="relative min-h-0 flex-1">
             {Pane ? (
                 <Pane
