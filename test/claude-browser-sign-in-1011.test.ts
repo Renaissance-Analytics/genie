@@ -270,6 +270,13 @@ describe('Sign out and remove never pulls a folder from under a running agent (r
         expect(r).toEqual({ ok: false, reason: '1 agent is still using this account; it can be removed when it finishes its turn.' });
     });
 
+    it('a Take Over window open on it keeps it too, in its own words (Tynn #1183)', async () => {
+        const w = world({ inUse: () => 0, takeOversIn: (dir) => (dir === OWN.configDir ? 1 : 0) });
+        expect(await w.s.signOut(OWN.id)).toEqual({ ok: false, reason: 'A Take Over window is open on this account. Close it first.' });
+        expect(w.calls).toEqual([]);
+        expect(w.book.has(OWN.id)).toBe(true);
+    });
+
     it('CONTROL: with nobody in the folder it is signed out and removed', async () => {
         const w = world({ inUse: () => 0 });
         expect(await w.s.signOut(OWN.id)).toEqual({ ok: true });

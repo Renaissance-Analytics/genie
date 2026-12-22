@@ -14,11 +14,12 @@
  *      its reason; never "switched", no sign-in started, Spent still active (shot 04)
  *   T5 Roomy is signed out too: no switch, no sign-in, and the line says which account is not signed in (shot 05)
  *   T6 Roomy is signed in again: Genie switches, and says it only once the account book has Roomy active (shot 06)
+ *   T7 Take Over on atlas: Claude Code opens in Roomy's own folder, the active account's (Tynn #1183)
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -79,6 +80,16 @@ try {
     const stubDir = join(root, 'stub'); mkdirSync(stubDir);
     const stub = join(stubDir, 'claude.mjs');
     copyFileSync(resolve('scripts/limit-hold-stub-claude.mjs'), stub); chmodSync(stub, 0o755);
+    let binary = stub;
+    if (WIN) {
+        // A Take Over types the CLI's path into a terminal, where a script does not run as itself: an .exe, as the real one is (Tynn #1183).
+        writeFileSync(join(stubDir, 'node-path.txt'), process.execPath);
+        writeFileSync(join(stubDir, 'stub-claude-cli-1067.mjs'), "import './claude.mjs';\n");
+        binary = join(stubDir, 'claude.exe');
+        const csc = join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+        const built = spawnSync(csc, ['/nologo', '/target:exe', '/platform:x64', `/out:${binary}`, resolve('scripts', 'stub-cli-exe-1067.cs')], { encoding: 'utf8', timeout: 120_000, windowsHide: true });
+        demand(built.status === 0, `csc could not build the stand-in .exe: ${((built.stdout ?? '') + (built.stderr ?? '')).slice(-400)}`);
+    }
     const spentDir = join(genie, 'accounts', 'claude', SPENT), roomyDir = join(genie, 'accounts', 'claude', ROOMY), awayDir = join(genie, 'accounts', 'claude', AWAY);
     mkdirSync(spentDir, { recursive: true }); mkdirSync(roomyDir, { recursive: true }); mkdirSync(awayDir, { recursive: true });
     const roomyIn = { loggedIn: true, authMethod: 'claude.ai', email: 'roomy@example.invalid', subscriptionType: 'max', configDirectory: roomyDir, used: 0.35 };
@@ -90,7 +101,7 @@ try {
     const logins = () => calls().filter((c) => c.args?.[0] === 'auth' && c.args?.[1] === 'login');
     const bookFile = join(runtime, 'accounts.json');
     const active = () => json(bookFile)?.active?.claude;
-    const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: genie, GENIE_PAGE_PROBE: '1', GENIE2_CLAUDE_BINARY: stub };
+    const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: genie, GENIE_PAGE_PROBE: '1', GENIE2_CLAUDE_BINARY: binary };
     for (const key of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN']) delete env[key];
     execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
     const atlas = (json(join(runtime, 'agents.json')) ?? []).find((a) => a.name === 'atlas' && a.provider === 'claude');
@@ -200,6 +211,12 @@ try {
     check('T6c', Boolean(await maybe('atlas told', () => page.evaluate(async (id) => { const d = await window.genieTest.agentDetail(id); return JSON.stringify(d?.rows ?? []).includes('so Genie switched to Roomy'); }, atlas.id), 20_000)), 'atlas, which it was made for, is told in its own stream');
     check('T6d', logins().length === signInsAsked, 'still with no sign-in started');
     await shot('06-automatic-switch-happened');
+
+    // T7: the TUI of a Take Over is the active account's too. The stand-in logs each launch with its folder; only a TUI has no arguments.
+    const opened = await page.evaluate(async (id) => window.genieTest.takeOver(id), atlas.id);
+    check('T7a', opened?.ok === true, 'Take Over opens', opened);
+    const tui = await maybe('the TUI', async () => calls().find((c) => c.args?.length === 0), 30_000);
+    check('T7b', tui?.dir === roomyDir, 'Claude Code runs in Roomy\'s own folder', tui?.dir ?? String(tui && 'the default folder'));
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
