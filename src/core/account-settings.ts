@@ -9,8 +9,6 @@ import type { AccountView } from './accounts-view.js';
 export type AccountsAction =
     | { readonly kind: 'rename'; readonly id: string; readonly label: string }
     | { readonly kind: 'forget'; readonly id: string }
-    /** Tynn #1011: a Claude account of its own (a configuration directory); the person then signs in to it. */
-    | { readonly kind: 'add-claude'; readonly method: 'subscription' | 'console'; readonly label?: string }
     /** Tynn #1011: make it the provider's active account; every agent draws on it from its next turn, on the same thread. */
     | { readonly kind: 'set-active'; readonly id: string }
     /**
@@ -26,8 +24,11 @@ export type AccountsAction =
     | { readonly kind: 'submit-code'; readonly requestId: string; readonly code: string }
     /** Tynn #1011: prism-acp logout() for that folder, then the account and its folder go. */
     | { readonly kind: 'sign-out'; readonly id: string }
-    /** Tynn #1011: a new account, signed in in the browser, active once it is. */
-    | { readonly kind: 'use-another'; readonly method: 'subscription' | 'console' }
+    /**
+     * Tynn #1011: a new account, signed in in the browser. Add account (Tynn #1181) names it (`label`), and leaves the active
+     * account as it is with `activate: false`; without that it becomes the active one once it is signed in.
+     */
+    | { readonly kind: 'use-another'; readonly method: 'subscription' | 'console'; readonly label?: string; readonly activate?: false }
     /**
      * Tynn #1084: read the provider's accounts' usage. From the panel opening (and every 5 min while open): each account under
      * the probe's 15-min rules. With an id and `manual` ("Check usage now"): that account, at once.
@@ -54,12 +55,11 @@ export function forgetRefusal(account: Pick<AccountView, 'active' | 'label'>): s
 export function accountsActionOf(value: unknown): AccountsAction | null {
     if (typeof value !== 'object' || value === null) return null;
     const v = value as Record<string, unknown>;
-    if (v['kind'] === 'add-claude') {
-        if (v['method'] !== 'subscription' && v['method'] !== 'console') return null;
+    if (v['kind'] === 'use-another') {
         // Only these fields are kept: anything else a window sent (a key, a token) never reaches the host.
-        return typeof v['label'] === 'string' && v['label'].trim() !== '' ? { kind: 'add-claude', method: v['method'], label: v['label'] } : { kind: 'add-claude', method: v['method'] };
+        const label = typeof v['label'] === 'string' ? v['label'].trim() : '';
+        return { kind: 'use-another', method: v['method'] === 'console' ? 'console' : 'subscription', ...(label !== '' ? { label } : {}), ...(v['activate'] === false ? { activate: false as const } : {}) };
     }
-    if (v['kind'] === 'use-another') return { kind: 'use-another', method: v['method'] === 'console' ? 'console' : 'subscription' };
     if (v['kind'] === 'submit-code') {
         // A code is one short line: anything else is not a code, and is never handed on.
         const code = typeof v['code'] === 'string' ? v['code'].trim() : '';

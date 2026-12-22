@@ -180,12 +180,17 @@ export class ClaudeSignIns {
         });
     }
 
-    /** "Use another account": a new folder, signed in in the browser, active once it is. */
-    async useAnother(method: 'subscription' | 'console', context?: CallContext): Promise<Result> {
+    /**
+     * A NEW ACCOUNT: a new folder, signed in in the browser, active once it is. Add account (Tynn #1181) names it, so it has that
+     * name while it signs in and after a Retry, and may leave the active account as it is. Each name is an intent of its own.
+     */
+    async useAnother(method: 'subscription' | 'console', context?: CallContext, how: { readonly label?: string | undefined; readonly activate?: boolean | undefined } = {}): Promise<Result> {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
-        return this.#once(`another:${method}`, async (intent) => {
-            const fresh = await this.#p.addClaude({ method });
-            return this.#start(fresh, context, { activate: true, intent, created: true, retry: { kind: 'use-another', method } });
+        const named = how.label !== undefined ? { label: how.label } : {};
+        const activate = how.activate !== false;
+        return this.#once(`another:${method}${how.label !== undefined ? `:${how.label}` : ''}`, async (intent) => {
+            const fresh = await this.#p.addClaude({ method, ...named });
+            return this.#start(fresh, context, { activate, intent, created: true, retry: { kind: 'use-another', method, ...named, ...(activate ? {} : { activate: false as const }) } });
         });
     }
 

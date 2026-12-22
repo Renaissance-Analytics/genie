@@ -1705,11 +1705,10 @@ async function main(): Promise<void> {
             if (action.kind === 'rename') await accounts.rename(action.id, action.label);
             else if (action.kind === 'sign-in') return await claudeSignIns.signIn(action.id, context);
             else if (action.kind === 'switch') { const switched = await claudeSignIns.switchTo(action.id, context); accountsChangedNow?.(); return switched; }
-            else if (action.kind === 'use-another') return await claudeSignIns.useAnother(action.method, context);
+            else if (action.kind === 'use-another') return await claudeSignIns.useAnother(action.method, context, { label: action.label, activate: action.activate });
             else if (action.kind === 'cancel-sign-in') { claudeSignIns.cancel(action.id); }
             else if (action.kind === 'submit-code') { if (!claudeSignIns.submitCode(action.requestId, action.code)) return { ok: false, reason: 'That sign-in is no longer waiting for a code.' }; }
             else if (action.kind === 'sign-out') return await claudeSignIns.signOut(action.id);
-            else if (action.kind === 'add-claude') { await accounts.addClaude(action.label !== undefined ? { method: action.method, label: action.label } : { method: action.method }); accountsChangedNow?.(); }
             else if (action.kind === 'set-active') {
                 // SWITCH = CHOOSE (Tynn #1011): the account becomes the active one; every agent draws on it from its next clean idle,
                 // on the same thread (SessionHost.accountChanged). Readings from then on are this account's.

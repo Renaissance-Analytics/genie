@@ -3,20 +3,25 @@ import { useEffect, useRef, useState } from 'react';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { chooseWords, type AccountView, type AccountsSnapshot, type AccountWindowRow } from '../../core/accounts-view.js';
 import { forgetRefusal, SWITCH_OFFER_WINDOW_CHOICES, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
+import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import { shortDateTime } from '../../core/clock-words.js';
 import { usedWords } from '../../core/headroom.js';
 import { parseSwitchOfferWindows } from '../../core/switch-offer.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { AccountFailure } from './AccountFailure.js';
+import { AddAccountForm } from './AddAccountForm.js';
+import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
 import { DesignAuthRow } from './DesignAuthRow.js';
+import { RowMenu } from './RowMenu.js';
+import type { RowAction } from './hosting-rows.js';
 import { UsageFailureNote } from './UsageFailureNote.js';
 
 /**
  * SETTINGS → PROVIDERS → ACCOUNTS (Tynn #484, Accounts S11). Every known account of each provider with its usage, the one
- * signed in on the host marked (every agent of the provider uses it, Tynn #751); Switch on any other (one click: the provider's
- * own login, naming the account, S9/S10), Rename, and Forget, which is refused for the signed-in account and says so; under
- * each provider, always, "Use another account" (Tynn #850: the same login naming no account, for a new one). Above
- * them, the windows that make Genie offer a switch (S8). There is no per-agent account: agents use the signed-in one.
+ * signed in on the host marked Active (every agent of the provider uses it, Tynn #751). A row has ONE button: Switch, or Sign in
+ * again for a Claude account Claude Code says is signed out (Tynn #1181); the rest is in its menu (Rename, Check usage now, Forget,
+ * which is refused for the active account and says so, Sign out and remove). Under them, always, the way to a new one: Add
+ * account for Claude, "Use another account" (Tynn #850) for a provider with a login of its own. Above them, the windows that make Genie offer a switch (S8). There is no per-agent account: agents use the signed-in one.
  */
 /** The choices of `when_active_account_out`, in the words of its setting. */
 const WHEN_OUT_CHOICES: ReadonlyArray<{ value: 'ask' | 'switch'; label: string }> = [
@@ -75,10 +80,14 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                 <div key={p.provider} data-settings-accounts-provider={p.provider} className="flex flex-col">
                     <ProviderLogo provider={p.provider} size="md" className="mb-1 text-[var(--fg-1)]" />
                     <ul className="divide-y divide-[var(--border-1)]">
-                        {p.accounts.map((a) => <AccountRow key={a.id} account={a} now={at} onSwitch={onSwitch} onAct={onAct} />)}
+                        {p.accounts.map((a) => <AccountRow key={a.id} account={a} now={at} onSwitch={onSwitch} onAct={onAct}
+                            signIn={p.provider === 'claude' ? snapshot.signIns?.find((x) => x.accountId === a.id) : undefined}
+                            failure={p.provider === 'claude' ? snapshot.signInFailures?.find((x) => x.accountId === a.id) : undefined} />)}
                     </ul>
-                    {/* USE ANOTHER ACCOUNT (Tynn #850): the provider's own login naming no account, even with one known. */}
-                    <Button type="button" size="xs" variant="ghost" icon="user-plus" data-action="account-use-another" className="self-start" onClick={() => onSwitch?.(p.provider)}>Use another account</Button>
+                    {p.provider === 'claude' && onAct
+                        ? <AddAccount onAct={onAct} failures={(snapshot.signInFailures ?? []).filter((f) => !p.accounts.some((a) => a.id === f.accountId))} />
+                        /* USE ANOTHER ACCOUNT (Tynn #850): the provider's own login naming no account, even with one known. */
+                        : <Button type="button" size="xs" variant="ghost" icon="user-plus" data-action="account-use-another" className="self-start" onClick={() => onSwitch?.(p.provider)}>Use another account</Button>}
                     {p.provider === 'claude' && snapshot.design ? <DesignAuthRow design={snapshot.design} account={p.accounts.find((a) => a.active)?.label} onSignIn={onDesignSignIn} /> : null}
                 </div>
             ))}
@@ -92,7 +101,29 @@ function usageWords(w: AccountWindowRow, now: number): string {
     return `${usedWords(w)} · ${shortDateTime(w.resetsAtMs)}`;
 }
 
-function AccountRow({ account, now, onSwitch, onAct }: { account: AccountView; now: number; onSwitch: AccountsSettingsProps['onSwitch']; onAct: AccountsSettingsProps['onAct'] }) {
+/**
+ * ADD ACCOUNT (Tynn #1181): the popover's form, here. A sign-in that failed for an account that is gone again (it was added for that
+ * sign-in) is said here, since it has no row; its Retry carries the name.
+ */
+function AddAccount({ onAct, failures }: { onAct: NonNullable<AccountsSettingsProps['onAct']>; failures: readonly ClaudeSignInFailure[] }) {
+    const [adding, setAdding] = useState(false);
+    const [refused, setRefused] = useState<{ action: AccountsAction; reason: string } | null>(null);
+    const act = (action: AccountsAction) => {
+        setRefused(null);
+        void onAct(action).then((r) => { if (!r.ok) setRefused({ action, reason: r.reason }); }, (e: unknown) => setRefused({ action, reason: e instanceof Error ? e.message : String(e) }));
+    };
+    return (
+        <div data-settings-add-account="" className="flex flex-col gap-2 py-1 text-xs">
+            {refused ? <AccountFailure reason={refused.reason} onRetry={() => act(refused.action)} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.action.kind }} /> : null}
+            {failures.map((f) => <AccountFailure key={f.key} reason={f.reason} onRetry={() => act(f.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: f.accountId })} mark={{ 'data-sign-in-failed': f.accountId }} />)}
+            {adding
+                ? <AddAccountForm onCancel={() => setAdding(false)} onAdd={(action) => { setAdding(false); act(action); }} />
+                : <Button type="button" size="xs" variant="ghost" icon="plus" data-action="account-add" className="self-start" onClick={() => setAdding(true)}>Add account</Button>}
+        </div>
+    );
+}
+
+function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { account: AccountView; now: number; signIn?: ClaudeSignInView | undefined; failure?: ClaudeSignInFailure | undefined; onSwitch: AccountsSettingsProps['onSwitch']; onAct: AccountsSettingsProps['onAct'] }) {
     const [renaming, setRenaming] = useState<string | null>(null);
     // A REFUSAL, WITH RETRY AND DISMISS, as in the popover (Tynn #1165). It stays until the row's next action, or Dismiss.
     const [refused, setRefused] = useState<{ kind: AccountsAction['kind']; reason: string } | null>(null);
@@ -116,6 +147,25 @@ function AccountRow({ account, now, onSwitch, onAct }: { account: AccountView; n
         act({ kind: 'forget', id: account.id });
     };
     const retry = () => { const action = refusedAction.current; if (action?.kind === 'forget') forget(); else if (action) act(action); };
+    // Only an account Claude Code SAID is signed out is said to be; one not asked yet has Switch, and the host asks (#2139).
+    const claude = account.provider === 'claude' && onAct !== undefined;
+    const signedOut = claude && account.live?.signedIn === false;
+    const menu: readonly RowAction[] = [
+        ...(claude && !signedOut ? [{ id: 'sign-in', label: signInWords(account), icon: 'log-in', acts: [] }] : []),
+        { id: 'rename', label: 'Rename', icon: 'pencil', acts: [] },
+        ...(onAct ? [{ id: 'check-usage', label: 'Check usage now', icon: 'refresh-cw', acts: [], disabled: account.usage?.state === 'reading' }] : []),
+        { id: 'forget', label: 'Forget', icon: 'user-minus', acts: [] },
+        // SIGN OUT AND REMOVE (Tynn #1011): prism-acp's logout() for an account with a folder of its own, not the one every
+        // agent uses; then the account and its folder go. No window, no terminal.
+        ...(account.ownDirectory === true && !account.active ? [{ id: 'sign-out', label: 'Sign out and remove', icon: 'log-out', acts: [], danger: true }] : []),
+    ];
+    const run = (id: string) => {
+        if (id === 'sign-in') act({ kind: 'sign-in', id: account.id });
+        else if (id === 'rename') { setRefused(null); setRenaming(account.label); }
+        else if (id === 'check-usage') act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true });
+        else if (id === 'forget') forget();
+        else if (id === 'sign-out') act({ kind: 'sign-out', id: account.id });
+    };
     return (
         <li data-settings-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex min-w-0 flex-col gap-1 py-2 text-sm">
             <div className="flex flex-wrap items-center gap-2">
@@ -126,34 +176,36 @@ function AccountRow({ account, now, onSwitch, onAct }: { account: AccountView; n
                     <Input size="sm" value={renaming} onValueChange={setRenaming} data-account-rename-input="" aria-label={`New name for ${account.label}`} className="w-48" />
                 )}
                 {account.email && account.email !== account.label ? <span className="truncate text-xs text-[var(--fg-3)]">{account.email}</span> : null}
-                <Badge size="sm" variant="soft" color={account.plan ? 'violet' : 'zinc'} data-account-plan="">{account.plan ?? 'unknown'}</Badge>
-                {account.active ? <Badge size="sm" variant="outline" color="green" dot data-account-active="">Signed in</Badge> : null}
-                <span className="ml-auto flex items-center gap-1.5">
-                    {!account.active ? <Button type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} onClick={switchTo}>Switch</Button> : null}
-                    {renaming === null
-                        ? <Button type="button" size="xs" variant="ghost" data-action="account-rename" onClick={() => { setRefused(null); setRenaming(account.label); }}>Rename</Button>
-                        : <>
-                            <Button type="button" size="xs" data-action="account-rename-save" disabled={!renaming.trim()} onClick={() => act({ kind: 'rename', id: account.id, label: renaming.trim() })}>Save</Button>
-                            <Button type="button" size="xs" variant="ghost" data-action="account-rename-cancel" onClick={() => setRenaming(null)}>Cancel</Button>
-                        </>}
-                    <Button type="button" size="xs" variant="ghost" data-action="account-forget" onClick={forget}>Forget</Button>
-                    {/* SIGN OUT AND REMOVE (Tynn #1011): prism-acp's logout() for an account with a folder of its own, not the
-                        one every agent uses; then the account and its folder go. No window, no terminal. */}
-                    {onAct ? <Button type="button" size="xs" variant="ghost" icon="refresh-cw" data-action="check-usage" disabled={account.usage?.state === 'reading'} onClick={() => act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true })}>Check usage now</Button> : null}
-                    {account.ownDirectory === true && !account.active
-                        ? <Button type="button" size="xs" variant="ghost" icon="log-out" data-action="account-sign-out" onClick={() => act({ kind: 'sign-out', id: account.id })}>Sign out and remove</Button>
-                        : null}
-                </span>
+                {account.plan ? <Badge size="sm" variant="soft" color="violet" data-account-plan="">{account.plan}</Badge> : null}
+                {account.active ? <Badge size="sm" variant="outline" color="blue" data-account-active="">Active</Badge> : null}
+                {account.live ? <LiveBadge live={account.live} /> : null}
+                {renaming !== null ? (
+                    <span className="ml-auto flex items-center gap-1.5">
+                        <Button type="button" size="xs" data-action="account-rename-save" disabled={!renaming.trim()} onClick={() => act({ kind: 'rename', id: account.id, label: renaming.trim() })}>Save</Button>
+                        <Button type="button" size="xs" variant="ghost" data-action="account-rename-cancel" onClick={() => setRenaming(null)}>Cancel</Button>
+                    </span>
+                ) : signIn ? null : (
+                    <span className="ml-auto flex items-center gap-1.5">
+                        {signedOut
+                            ? <Button type="button" size="xs" icon="log-in" data-action="account-sign-in" aria-label={`${signInWords(account)} to ${account.label}`} onClick={() => run('sign-in')}>{signInWords(account)}</Button>
+                            : !account.active ? <Button type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} onClick={switchTo}>Switch</Button> : null}
+                        <RowMenu items={menu} onRun={(item) => run(item.id)} label={`More for ${account.label}`} />
+                    </span>
+                )}
             </div>
+            {signIn ? <div className="pl-7 text-xs"><SignInPending signIn={signIn} onAct={onAct} /></div> : null}
+            {signedOut && !signIn ? <div data-account-signed-out="" className="pl-7 text-xs text-[var(--warning)]">{`${signInWords(account)} before agents can use it.`}</div> : null}
             <div className="flex flex-wrap gap-3 pl-7 text-xs text-[var(--fg-3)]">
                 {/* Tynn #1070: an account never read says so; one read lists the windows IT has, and only those. */}
                 {/* Tynn #1084: being read now, or why it could not be; "Check usage now" reads it at once. */}
                 {account.usage?.state === 'reading'
                     ? <span data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})}>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span>
                     : account.read === false ? <span data-account-usage-unknown="">Usage unknown: not read yet</span> : null}
-                {account.usage?.state === 'failed' ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} /> : null}
+                {/* Signed out is why it could not be read, and the line above says that. */}
+                {account.usage?.state === 'failed' && !signedOut ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} /> : null}
                 {account.windows.map((w) => <span key={w.window} data-account-usage={w.window}><span className="text-[var(--fg-2)]">{w.window}</span> {usageWords(w, now)}</span>)}
             </div>
+            {failure ? <div className="pl-7 text-xs"><AccountFailure reason={failure.reason} onRetry={() => act(failure.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: failure.accountId })} mark={{ 'data-sign-in-failed': failure.accountId }} /></div> : null}
             {refused ? <div className="pl-7 text-xs"><AccountFailure reason={refused.reason} onRetry={retry} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.kind }} /></div> : null}
         </li>
     );
