@@ -37,7 +37,7 @@ const BLOCKER = [{ target: 'app', severity: 'blocker', note: 'breaks the diff' }
 type Answer = Record<string, any>;
 
 /** A workstation with one council: agent-a and agent-b must vote on `style`, agent-c watches it, agent-x is no member. */
-async function rig(over: { charter?: Partial<NewCharter>; workflow?: Partial<NewWorkflow>; members?: readonly NewMember[] } = {}) {
+async function rig(over: { charter?: Partial<NewCharter>; workflow?: Partial<NewWorkflow>; members?: readonly NewMember[]; subjects?: readonly string[] } = {}) {
     const home = mkdtempSync(join(tmpdir(), 'genie-council-tool-'));
     dirs.push(home);
     const kept = new Map<string, string>();
@@ -66,7 +66,7 @@ async function rig(over: { charter?: Partial<NewCharter>; workflow?: Partial<New
         return { ...(JSON.parse(r.text) as Answer), isError: r.isError };
     };
     const store = councils.store();
-    const council = await store.createCouncil({ name: 'UI kit', domain: 'the UI kit', subjects: ['style'], charter: charter(over.charter) });
+    const council = await store.createCouncil({ name: 'UI kit', domain: 'the UI kit', subjects: over.subjects ?? ['style'], charter: charter(over.charter) });
     await store.setWorkflow(council.id, workflow(over.workflow));
     for (const m of over.members ?? [
         { agent: 'agent-a', subjects: { ui: ['style'] } }, { agent: 'agent-b', subjects: { ui: ['style', 'icons'] } }, { agent: 'agent-c', watches: { ui: ['style'] } },
@@ -154,6 +154,68 @@ describe('a proposal, from start to ruling', () => {
         expect(council.workflows).toMatchObject([{ project: 'ui', kind: 'convention' }]);
         expect(await r.b({ action: 'get', council: r.council.id, project: 'ui', kind: 'convention' })).toMatchObject({ workflow: { decision_method: 'consent' } });
         expect(await r.b({ action: 'get', council: r.council.id, project: 'ui', kind: 'other' })).toMatchObject({ isError: true });
+    });
+});
+
+describe('who a proposal is put to', () => {
+    const only = (agent: string, ui: string[]): NewMember[] => [{ agent: 'agent-a' }, { agent, subjects: { ui } }];
+
+    it('A SUBJECT THE COUNCIL DOES NOT KNOW IS REFUSED, by its name and with those it knows: a misspelt one would be approved with nobody asked', async () => {
+        const r = await rig({ workflow: { unopposed_rule: 'approve' } });
+        for (const subjects of [['stlye'], ['style', 'stlye']]) {
+            const refused = await r.a({ ...PROPOSAL, subjects });
+            expect(refused).toMatchObject({ isError: true, error: expect.stringContaining('“stlye”') });
+            expect(refused.error).toContain('style, icons');
+        }
+        expect(r.store.proposals(r.council.id)).toEqual([]);
+        expect(await r.a(PROPOSAL)).toMatchObject({ ok: true, state: 'round_open' });
+    });
+
+    it('a subject only a member names is known, in the project it is named for: refusing it would leave out the one who depends on it', async () => {
+        const r = await rig({ members: [{ agent: 'agent-a' }, { agent: 'agent-b', subjects: { ui: ['icons'], docs: ['tone'] } }, { agent: 'agent-c', watches: { ui: ['motion'] } }] });
+        expect(await r.a({ ...PROPOSAL, subjects: ['icons'] })).toMatchObject({ ok: true, must_vote: ['agent-b'] });
+        expect(await r.a({ ...PROPOSAL, subjects: ['motion'] })).toMatchObject({ ok: true, must_vote: [], asked: ['agent-c'] });
+        expect(await r.a({ ...PROPOSAL, subjects: ['tone'] })).toMatchObject({ isError: true, error: expect.stringContaining('“tone”') });
+        await r.councils.desk.remove(r.council.id, 'agent-b');
+        expect(await r.a({ ...PROPOSAL, subjects: ['icons'] })).toMatchObject({ isError: true });
+    });
+
+    it('where the council lists none, what its members name is what is known; where nobody names any, its owner has to', async () => {
+        const named = await rig({ subjects: [], members: only('agent-b', ['icons']) });
+        expect(await named.a({ ...PROPOSAL, subjects: ['icons'] })).toMatchObject({ ok: true, must_vote: ['agent-b'] });
+        expect(await named.a(PROPOSAL)).toMatchObject({ isError: true, error: expect.stringContaining('“style”') });
+        const none = await rig({ subjects: [], members: [{ agent: 'agent-a' }] });
+        expect(await none.a(PROPOSAL)).toMatchObject({ isError: true, error: expect.stringMatching(/owner has to list/) });
+    });
+
+    it.each([[[]], ['style'], [[' ']], [[1]]])('A PROPOSAL NAMES WHAT IT TOUCHES: subjects %j is refused', async (subjects) => {
+        const r = await rig();
+        expect(await r.a({ ...PROPOSAL, subjects })).toMatchObject({ isError: true, error: expect.stringMatching(/`subjects` names at least one/) });
+        expect(r.store.proposals(r.council.id)).toEqual([]);
+    });
+
+    it('propose and revise say who must vote and who is only asked, before an owner lets it start too', async () => {
+        const who = { must_vote: ['agent-a', 'agent-b'], asked: ['agent-c'] };
+        const r = await rig();
+        const { ref, vote } = await r.proposed();
+        const said = await r.a(PROPOSAL);
+        expect(said).toMatchObject(who);
+        expect(said).not.toHaveProperty('nobody');
+        await vote(r.a);
+        await vote(r.c);
+        await vote(r.b, { verdict: 'object', impacts: BLOCKER });
+        await r.councils.desk.remove(r.council.id, 'agent-c');
+        expect(await r.a({ action: 'revise', ref, approach: 'Tabs in new files.' })).toMatchObject({ round: 2, must_vote: ['agent-a', 'agent-b'], asked: [] });
+        const gate = await rig({ workflow: { initiation: 'owner_gate' } });
+        expect(await gate.a(PROPOSAL)).toMatchObject({ state: 'awaiting_owner', ...who });
+    });
+
+    it('a known subject nobody is behind is said at once, and the workflow’s unopposed rule decides it', async () => {
+        const r = await rig({ subjects: ['style', 'legal'], workflow: { unopposed_rule: 'approve' } });
+        const said = await r.a({ ...PROPOSAL, subjects: ['legal'] });
+        expect(said).toMatchObject({ ok: true, state: 'round_open', must_vote: [], asked: [], nobody: expect.stringMatching(/[Nn]obody has to vote/) });
+        r.world.now = Date.parse(r.store.round(r.council.id, said.ref)!.deadline);
+        expect(await r.a({ action: 'ruling', ref: said.ref })).toMatchObject({ verified: true, ruling: { state: 'approved', flags: { approved_unopposed: true } } });
     });
 });
 
@@ -545,7 +607,8 @@ describe('no secret gets in', () => {
     it('the two texts are the same size', () => expect(CLEAN).toHaveLength(SECRET.length));
 
     it.each(places)('a proposal with one in its %s is refused, naming the rule and never the text; a clean one of the same size is kept', async (_name, put) => {
-        const r = await rig();
+        // A subject has to be one the council knows; the scan comes first.
+        const r = await rig(_name === 'subjects' ? { subjects: ['style', CLEAN] } : {});
         const refused = await r.a({ ...PROPOSAL, ...put(SECRET) });
         expect(refused).toMatchObject({ isError: true, error: expect.stringMatching(/a GitHub token/) });
         expect(JSON.stringify([refused, r.world.logs])).not.toContain(SECRET.slice(4, 20));
