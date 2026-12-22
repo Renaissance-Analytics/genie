@@ -836,11 +836,17 @@ export function Shell({
             {/* SOMEONE IS CONNECTED TO THIS MACHINE (Tynn #726): on the machine being reached, never on a window driving another. */}
             {remote ? null : <ConnectedHereBanner remote={features.remote} onAction={onFeature} onNavigate={onNavigate} />}
 
-            {/* SAFE MODE (Tynn #386): after an unclean end nothing was started; each thing that ran has its own Start. */}
+            {/* SAFE MODE (Tynn #386): after an unclean end nothing was started; one line, Start everything, and Choose… for each thing that ran (#841). */}
             {scoped ? null : <>
             <SafeModeBanner
                 view={snapshot.safeMode}
-                agentName={(id) => snapshot.agents.find((a) => a.id === id)?.name ?? (snapshot.osAgent?.id === id ? snapshot.osAgent.name : id)}
+                estate={{
+                    workspaces: [...(snapshot.workspaces ?? []).map((w) => ({ id: w.id, name: w.name ?? folderName(w.path), color: w.color })), ...(snapshot.osAgent ? [{ id: snapshot.osAgent.workspaceId, name: 'Genie' }] : [])],
+                    agents: snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents,
+                    processes: features.hosting?.processes ?? [],
+                    sites: features.hosting?.sites ?? [],
+                    agentsRead: snapshot.workspaces !== null,
+                }}
                 onStart={async (kind, id) => {
                     if (kind === 'agent') return onSafeModeStartAgent ? onSafeModeStartAgent(id) : { ok: false, reason: 'Genie is not connected.' };
                     const done = (await onFeature(kind === 'process' ? { kind: 'hosting.restartProcess', processId: id } : { kind: 'hosting.startSite', siteId: id })) as ActOutcome | undefined;
