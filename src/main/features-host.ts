@@ -42,7 +42,7 @@ export interface HostFeatureMachinePorts {
 /** The canonical host dependencies for service/site/process reads and actions. */
 export interface HostFeatureHostingPorts {
     readonly api: Pick<HostingApi, 'sites' | 'envelopeSites' | 'engines' | 'routes' | 'trust' | 'engineStatuses'
-        | 'startEngine' | 'stopEngine' | 'removeEngine' | 'engineDependents' | 'updateEngine' | 'hostingProblems'
+        | 'startEngine' | 'startDocker' | 'dockerView' | 'onDockerChange' | 'stopEngine' | 'removeEngine' | 'engineDependents' | 'updateEngine' | 'hostingProblems'
         | 'externalFrontDoor' | 'onFrontDoorChange' | 'syncHosts' | 'retryFrontDoor' | 'trustCertificate'>;
     readonly supervisor: SupervisorApi;
     readonly processes: ProcessBookApi;
@@ -178,6 +178,7 @@ export class HostFeatures {
         this.#hosting = h ? {
             sites: h.api.sites, engines: h.api.engines, envelopeSites: h.api.envelopeSites, supervisor: h.supervisor,
             routes: () => h.api.routes(), engineStatuses: () => h.api.engineStatuses(),
+            startDocker: () => h.api.startDocker('person'), dockerView: () => h.api.dockerView(),
             startEngine: id => h.api.startEngine(id), stopEngine: id => h.api.stopEngine(id),
             removeEngine: (id, options) => h.api.removeEngine(id, options),
             engineDependents: id => h.api.engineDependents(id), updateEngine: (id, options) => h.api.updateEngine(id, options),
@@ -202,7 +203,7 @@ export class HostFeatures {
         this.#mail = ports.mail ? new PersonMail(ports.mail, changed) : null;
         this.#offs = [ports.settings.onChange(changed), ports.flows.onChange(changed), ports.inbox.onSend(changed), ports.inbox.onRead(changed)];
         if (h) this.#offs.push(h.api.engines.onChange(changed), h.api.sites.onChange(changed), h.processes.onChange(changed),
-            h.supervisor.onChange(changed), h.supervisor.onOutput(changed), h.api.onFrontDoorChange(changed), h.api.trust.onVerdict(changed));
+            h.supervisor.onChange(changed), h.supervisor.onOutput(changed), h.api.onFrontDoorChange(changed), h.api.onDockerChange(changed), h.api.trust.onVerdict(changed));
         if (m) this.#offs.push(m.onChange(changed));
     }
 

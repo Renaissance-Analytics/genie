@@ -329,6 +329,8 @@ export async function composeWith(input: ComposeInput): Promise<WindowServices> 
         engineStatuses: () => hosting.engineStatuses(),
         engineDependents: (id) => hosting.engineDependents(id),
         startEngine: (id) => hosting.startEngine(id),
+        startDocker: (by) => hosting.startDocker(by),
+        dockerView: () => hosting.dockerView(),
         stopEngine: (id) => hosting.stopEngine(id),
         hibernationEngines: hosting.hibernationEngines,
         removeEngine: (id, options) => hosting.removeEngine(id, options),

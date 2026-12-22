@@ -821,6 +821,7 @@ async function main(): Promise<void> {
     const terminalsClient = new SpawnHostClient({ entry: '', link: { send: (frame) => relay?.send('terminals', frame) }, log: lifecycleLog });
     const terminalHost = new TerminalHost(terminalsClient.ptyPort(), { terminals: (workspaceId) => limitOf(settings.snapshotFor(workspaceId), 'terminals') });
     const terminalsService = new TerminalsService(terminalHost);
+    terminalHost.onExit(() => { hostingNow?.processEnded(); });
     // TAKE OVER'S ONE OWNER (Tynn #553, P5d.5c): who has a TUI open. This host opens no window; whoever clicked opens its own.
     const takeOverHost = new TakeOverHost({
         accountFor: record => accounts.activeFor(record.provider),
@@ -2137,6 +2138,7 @@ async function main(): Promise<void> {
             // WHY each run started (Tynn #1085): one line per run, so a restart of every agent at once can be traced.
             starting: (agentId, run, why) => { lifecycleLog(agentRunLine(agentId, run, why)); },
             ended: (agentId, run, verdict) => {
+                hostingNow?.processEnded();
                 if (verdict.verified) {
                     spawnLedger.forget('agent', agentId, run);
                     lifecycleLog(`exit kind=agent owner=${agentId} run=${run} verified ended=${verdict.ended}`);
@@ -3247,7 +3249,8 @@ async function main(): Promise<void> {
                 supervisor: processSupervisor,
                 routes: () => hostingStack.routes(),
                 engineStatuses: () => hostingStack.engineStatuses(),
-                startEngine: (id: string) => hostingStack.startEngine(id),
+                startEngine: (id: string) => hostingStack.startEngine(id, 'work'),
+                startDocker: () => hostingStack.startDocker('work'),
                 stopEngine: (id: string) => hostingStack.stopEngine(id),
                 removeEngine: (id: string, options: { deleteData: boolean; workspaceId?: string }) => hostingStack.removeEngine(id, options),
                 engineDependents: (id: string) => hostingStack.engineDependents(id),

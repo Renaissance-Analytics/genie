@@ -15,7 +15,7 @@ import {
 
 /** The hosting business surface genie-host's features read and act on (HostFeatures, over its own hosting stack). */
 export interface HostingFeatureServices extends HostingServices, Pick<HostingApi,
-    'externalFrontDoor' | 'hostingProblems' | 'trustCertificate' | 'syncHosts' | 'retryFrontDoor'> {
+    'dockerView' | 'externalFrontDoor' | 'hostingProblems' | 'trustCertificate' | 'syncHosts' | 'retryFrontDoor'> {
     trustSteps(): NonNullable<FeatureData['trust']>;
     workspaceVisible(workspaceId: string): boolean;
 }
@@ -106,7 +106,7 @@ export async function hostingFeatureSnapshot(services: HostingFeatureServices, s
         // Stopped kept processes remain listed, with the supervisor's bounded output tail.
         hosting: { sites: sitesWithLogs(services), processes: withLogTails(services, ports.processes ? ports.processes.list().filter((p) => services.workspaceVisible(p.workspaceId)) : []), adding: state.siteAdding ?? null, editing: state.siteEditing ?? null, frontDoor: services.externalFrontDoor, problems: services.hostingProblems(), ...(await openProcessLog(state, ports)) },
         // The first status read is real; a later slow read uses the last answer until its change invalidates it.
-        services: { instances: await timed('engines', () => engineStatusesWithin(services, ports)), adding: state.serviceAdding ?? null, logs: state.serviceLogs ?? null, ...(state.serviceUpdating !== undefined ? { updating: state.serviceUpdating } : {}) },
+        services: { instances: await timed('engines', () => engineStatusesWithin(services, ports)), ...(services.dockerView() !== null ? { docker: services.dockerView() } : {}), adding: state.serviceAdding ?? null, logs: state.serviceLogs ?? null, ...(state.serviceUpdating !== undefined ? { updating: state.serviceUpdating } : {}) },
         browser: { url: state.browserUrl ?? null, routes: services.routes(), canGoBack: state.browserCanGoBack ?? false, canGoForward: state.browserCanGoForward ?? false, ...(state.browserHandedOff ? { handedOff: state.browserHandedOff } : {}) },
     };
 }
@@ -287,6 +287,10 @@ export async function applyHostingFeatureAction(services: HostingFeatureServices
             break;
         case 'services.detach':
             await detachService(services, action.workspaceId, action.serviceId);
+            break;
+        case 'services.startDocker':
+            // Minutes, on a cold machine: it runs on, and the tab shows it (`services.docker`).
+            void services.startDocker().catch(() => undefined);
             break;
         case 'services.start':
             await startService(services, action.serviceId);

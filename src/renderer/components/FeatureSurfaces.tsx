@@ -39,6 +39,7 @@ import type { KnownHost } from '../remote-session.js';
 import { agoText } from '../../core/remote-window.js';
 import type { HostUpgradeStep } from '../../core/host-upgrade.js';
 import type { TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
+import type { DockerView } from '../../core/docker-keeper.js';
 import type { ConnectProgress } from '../../core/connect-machine.js';
 import { TynnWorkstationRows, useOpenProgress } from './ConnectMenu.js';
 import type { Problem, ServiceForm, SiteFormDefaults } from '../../core/forms.js';
@@ -957,6 +958,39 @@ export function DeleteDataConfirm({ instance, workspaces, onAction, onCancel }: 
     );
 }
 
+/** DOCKER, WHILE IT IS DOWN OR COMING UP (Tynn #1156): Genie starting it, with the time so far; or why it is closed, and Start. */
+function DockerLine({ docker, onAction }: { docker: DockerView; onAction: SurfaceProps['onAction'] }) {
+    const starting = docker.state === 'starting';
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        if (!starting) return undefined;
+        setNow(Date.now());
+        const tick = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(tick);
+    }, [starting]);
+    if (docker.state === 'starting') {
+        return (
+            <div data-services-docker="starting" className="flex flex-col gap-1.5 border-b border-[var(--border-1)] px-5 py-2 text-sm">
+                <div className="flex items-center gap-2">
+                    <Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />
+                    <span>Starting Docker. Your services start once it answers.</span>
+                    <span data-docker-elapsed="" className="ml-auto shrink-0 font-mono text-xs text-[var(--fg-3)]">{formatElapsed(Math.max(0, now - docker.since))}</span>
+                </div>
+                <Progress indeterminate size="sm" color="blue" aria-label="Starting Docker" />
+            </div>
+        );
+    }
+    const said = docker.why === 'quit' ? 'Docker was closed, so Genie leaves it closed. Services need it to run.'
+        : docker.why === 'held' ? 'Docker is not running. Genie is in safe mode, so nothing starts by itself.'
+        : `${docker.reason}.`;
+    return (
+        <div data-services-docker={docker.why} className="flex items-center gap-2 border-b border-[var(--border-1)] px-5 py-2 text-sm text-[var(--warning)]">
+            <span>{said}</span>
+            <Button type="button" size="xs" color="blue" className="ml-auto shrink-0" data-action="services-start-docker" onClick={() => onAction({ kind: 'services.startDocker' })}>Start Docker</Button>
+        </div>
+    );
+}
+
 /**
  * SERVICE ENGINES (§6.6). Each row: engine and version, scope, status as Docker reported it, the
  * loopback port. The active version is marked; another version offers "Make active" with the data
@@ -970,9 +1004,11 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
     const logs = services.logs ?? null;
     // Tynn #970: a service waits on Docker; the Toolchain's Docker card says why and starts it.
     const dockerDown = services.instances.some((s) => s.status === 'docker-not-running');
+    // Genie is starting Docker or offers to: said once, on top, and no row asks the person to start it themselves.
+    const dockerLine = services.docker && (services.docker.state === 'starting' || services.docker.canStart) ? services.docker : null;
     return (
         <div className="flex flex-col">
-            {dockerDown ? (
+            {dockerLine ? <DockerLine docker={dockerLine} onAction={onAction} /> : dockerDown ? (
                 <p data-services-docker-down="" className="flex items-center gap-2 border-b border-[var(--border-1)] px-5 py-2 text-sm text-[var(--warning)]">
                     <span>Docker is not running, so these services cannot start.</span>
                     <Button type="button" size="xs" variant="ghost" className="ml-auto" data-action="services-open-docker" onClick={() => onNavigate('genie://settings/toolchain')}>Docker in Toolchain</Button>
@@ -1019,7 +1055,7 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                                     </span>
                                 </div>
                                 {warning ? <p className="text-xs text-[var(--warning)]">{warning}</p> : null}
-                                {(status === 'docker-not-running' || status === 'unknown') && note ? <p className="text-xs text-[var(--warning)]">{note}</p> : null}
+                                {((status === 'docker-not-running' && !dockerLine) || status === 'unknown') && note ? <p className="text-xs text-[var(--warning)]">{note}</p> : null}
                                 {confirming === i.id ? <DeleteDataConfirm instance={i} workspaces={workspaces} onAction={onAction} onCancel={() => setConfirming(null)} /> : null}
                                 {services.updating?.serviceId === i.id ? (
                                     <div data-service-update-confirm={i.id} className="flex flex-col gap-2 rounded-md border border-[var(--border-1)] p-3 text-sm">
