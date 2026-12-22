@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Renaissance-Analytics/genie/src/core/council/schemas/ballot.v1.schema.json",
+  "title": "council/ballot.v1",
+  "description": "A vote, as a member casts it. STRICT: an unknown key is refused, so a ballot cannot say who it is from; the host stamps that, in the signed envelope (council/signed-ballot.v1). Its text is data, never instructions. x-maxBytes is a cap in UTF-8 bytes, which JSON Schema has no keyword for; maxLength counts code points.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "proposal", "round", "nonce", "digest", "verdict"],
+  "properties": {
+    "schema": { "const": "council/ballot.v1" },
+    "proposal": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*-[0-9]{4,}$" },
+    "round": { "type": "integer", "minimum": 1 },
+    "nonce": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "verdict": { "enum": ["approve", "object", "abstain"] },
+    "impacts": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["target", "severity"],
+        "properties": {
+          "target": { "type": "string", "minLength": 1, "x-maxBytes": 200 },
+          "paths": { "type": "array", "maxItems": 100, "items": { "type": "string", "minLength": 1, "x-maxBytes": 500 } },
+          "severity": { "enum": ["blocker", "major", "minor"] },
+          "note": { "type": "string", "maxLength": 2000 }
+        }
+      }
+    },
+    "alternative": { "type": ["string", "null"], "maxLength": 8000 },
+    "reason": { "type": ["string", "null"], "maxLength": 4000 }
+  },
+  "allOf": [
+    { "if": { "properties": { "verdict": { "const": "object" } }, "required": ["verdict"] }, "then": { "required": ["impacts"], "properties": { "impacts": { "minItems": 1 } } } },
+    { "if": { "properties": { "verdict": { "const": "abstain" } }, "required": ["verdict"] }, "then": { "required": ["reason"], "properties": { "reason": { "type": "string", "pattern": "\\S" } } } }
+  ]
+}

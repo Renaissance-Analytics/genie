@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Renaissance-Analytics/genie/src/core/council/schemas/workflow.v1.schema.json",
+  "title": "council/workflow.v1",
+  "description": "How one project runs one kind of proposal. Every rule is required and has no default, the quorum included. STRICT, as the charter is. Also checked by a reader, because JSON Schema cannot say it: round_hours has one entry per round; quorum and blocking_threshold fractions are at most 1; the majority fraction is below 1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "project", "kind", "version", "initiation", "rounds", "round_hours", "extension_hours", "decision_method", "quorum", "silence_outcomes", "unopposed_rule", "escalate_to", "after", "key_id", "signature"],
+  "properties": {
+    "schema": { "const": "council/workflow.v1" },
+    "project": { "$ref": "#/$defs/id" },
+    "kind": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
+    "version": { "type": "integer", "minimum": 1 },
+    "initiation": {
+      "description": "Who may start a proposal of this kind directly: every member, nobody (owner_gate), or the members named. Anyone else waits at the owner gate.",
+      "anyOf": [
+        { "enum": ["all_members", "owner_gate"] },
+        { "type": "object", "additionalProperties": false, "required": ["members"], "properties": { "members": { "$ref": "#/$defs/ids" } } }
+      ]
+    },
+    "rounds": { "type": "integer", "minimum": 1 },
+    "round_hours": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/windowHours" } },
+    "extension_hours": { "description": "One extension per round for silent required members; 0 for none.", "type": "integer", "minimum": 0, "maximum": 87600 },
+    "decision_method": { "enum": ["consent", "majority", "unanimous"] },
+    "majority": { "description": "For majority only: the approving weight must be MORE than this fraction of the counted weight.", "$ref": "#/$defs/fraction" },
+    "blocking_threshold": { "description": "For consent only: a weight, or a fraction of the required weight, rounded up.", "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 1000000000 }, { "$ref": "#/$defs/fraction" }] },
+    "blocking_severities": { "description": "For consent only.", "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["blocker", "major", "minor"] } },
+    "quorum": {
+      "description": "none; a counted required weight; a fraction of the required weight, rounded up; or every required member. No default.",
+      "anyOf": [
+        { "enum": ["none", "all_required"] },
+        { "type": "object", "additionalProperties": false, "required": ["count"], "properties": { "count": { "type": "integer", "minimum": 1, "maximum": 1000000000 } } },
+        { "$ref": "#/$defs/fraction" }
+      ]
+    },
+    "silence_outcomes": { "type": "array", "uniqueItems": true, "items": { "enum": ["silent", "unreachable", "undelivered", "invalid"] } },
+    "unopposed_rule": {
+      "description": "When a proposal has no required member.",
+      "anyOf": [
+        { "enum": ["approve", "escalate"] },
+        { "type": "object", "additionalProperties": false, "required": ["approve_unless_stale"], "properties": { "approve_unless_stale": { "type": "object", "additionalProperties": false, "required": ["max_age_days"], "properties": { "max_age_days": { "type": "integer", "minimum": 1, "maximum": 36500 } } } } }
+      ]
+    },
+    "escalate_to": {
+      "description": "Only persons decide; agents are informed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["persons"],
+      "properties": { "persons": { "$ref": "#/$defs/ids" }, "agents": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" } } }
+    },
+    "after": { "description": "Actions on a ruling. notify is always on, so it is always listed.", "type": "array", "uniqueItems": true, "contains": { "const": "notify" }, "items": { "enum": ["notify", "attach_to_tynn", "record_fact", "export"] } },
+    "key_id": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+    "signature": { "type": "string", "pattern": "^[A-Za-z0-9+/]{86}==$" }
+  },
+  "allOf": [
+    { "if": { "properties": { "decision_method": { "const": "consent" } }, "required": ["decision_method"] }, "then": { "required": ["blocking_threshold", "blocking_severities"] }, "else": { "allOf": [{ "not": { "required": ["blocking_threshold"] } }, { "not": { "required": ["blocking_severities"] } }] } },
+    { "if": { "properties": { "decision_method": { "const": "majority" } }, "required": ["decision_method"] }, "then": { "required": ["majority"] }, "else": { "not": { "required": ["majority"] } } }
+  ],
+  "$defs": {
+    "id": { "type": "string", "pattern": "^\\S+$", "maxLength": 200 },
+    "ids": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+    "windowHours": { "type": "integer", "minimum": 1, "maximum": 87600 },
+    "fraction": { "type": "object", "additionalProperties": false, "required": ["num", "den"], "properties": { "num": { "type": "integer", "minimum": 1, "maximum": 1000000 }, "den": { "type": "integer", "minimum": 1, "maximum": 1000000 } } }
+  }
+}

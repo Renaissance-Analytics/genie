@@ -1,0 +1,15 @@
+{
+  "id": "majority",
+  "member_silence_policy": "proceed_and_notify",
+  "workflow": {
+    "decision_method": "majority",
+    "majority": { "num": 1, "den": 2 },
+    "quorum": { "num": 1, "den": 2 },
+    "rounds": 1,
+    "round_hours": [72],
+    "extension_hours": 0,
+    "silence_outcomes": ["silent"],
+    "unopposed_rule": "escalate",
+    "after": ["notify"]
+  }
+}

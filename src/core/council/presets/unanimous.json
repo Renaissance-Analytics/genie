@@ -1,0 +1,14 @@
+{
+  "id": "unanimous",
+  "member_silence_policy": "escalate",
+  "workflow": {
+    "decision_method": "unanimous",
+    "quorum": "all_required",
+    "rounds": 1,
+    "round_hours": [72],
+    "extension_hours": 24,
+    "silence_outcomes": ["silent", "unreachable", "undelivered", "invalid"],
+    "unopposed_rule": "escalate",
+    "after": ["notify"]
+  }
+}
