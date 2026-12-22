@@ -197,7 +197,7 @@ describe('Claude sign-ins: an automatic switch never signs in, and a failed sign
             open: async (url) => { opened.push(url); }, changed: () => {}, tell: (words, retry) => { said.push([words, retry]); }, platform: 'linux',
             login: (dir, options) => new Promise((resolve, reject) => { logins.push({ dir, options, resolve, reject }); }),
             logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, signedInNow: async () => false,
-            prepare: () => {}, ended: () => {}, signedInActive: () => {}, ...over,
+            prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {}, ...over,
         });
         return { s, logins, calls, opened, said };
     };

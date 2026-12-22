@@ -45,7 +45,7 @@ export function RowMenu({ items, onRun, label = 'More actions', disabled = false
                                 disabled={item.disabled === true}
                                 onClick={() => (typeof item.confirm === 'object' ? setAsking({ ...item, confirm: item.confirm }) : onRun(item))}
                             >
-                                <span className="flex items-center gap-2 whitespace-nowrap"><Icon name={item.icon} size="sm" />{item.label}</span>
+                                <span data-row-item={item.id} className="flex items-center gap-2 whitespace-nowrap"><Icon name={item.icon} size="sm" />{item.label}</span>
                             </Dropdown.Item>
                         </Fragment>
                     ))}

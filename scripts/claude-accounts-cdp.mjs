@@ -13,9 +13,10 @@
  *   the chip names the active account → the popover shows its live state (Signed in, Subscription, its org) → an account
  *   signed in with a Console key where a subscription was chosen shows a typed Mismatch → an account not signed in offers
  *   Sign in, not Switch → Switch on another account makes it active with one click (the chip and the book follow; no login
- *   window opens) → Add Console (API) adds an account waiting for its sign-in → Sign in is shown DISABLED until
- *   prism-acp's hidden login ships (the owner: "I should not see any terminals"): a click opens no window, runs no login.
+ *   window opens) → Add account takes a name and signs it in in the browser; cancelled, nothing of it is left (Tynn #1181)
+ *   → Sign in runs prism-acp's hidden login, the CLI's code is pasted back; no terminal, no window.
  *   Design sign-in opens Claude Code in the ACTIVE account's folder, and its window names that account (Tynn #1161).
+ *   Settings: a signed-out account is signed in again from its row; its other actions are in the row's menu (Tynn #1181).
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
@@ -212,8 +213,10 @@ class Cdp {
             this.#ws.send(JSON.stringify({ id, method, params }));
         });
     }
-    async evaluate(expression) {
-        const f = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    /** Page code as fixed text, or a FUNCTION with the values it needs as its arguments (cdp-call.mjs): never text with values in it. */
+    async evaluate(what, ...values) {
+        const f = typeof what === 'function' ? await callFunction((method, params) => this.send(method, params), what, values)
+            : await this.send('Runtime.evaluate', { expression: what, returnByValue: true, awaitPromise: true });
         if (f.error) throw new Error(`CDP: ${JSON.stringify(f.error)}`);
         if (f.result.exceptionDetails) throw new Error(`page threw: ${f.result.exceptionDetails.exception?.description ?? '?'}`);
         return f.result.result.value;
@@ -226,12 +229,19 @@ class Cdp {
     }
     close() { this.#ws.close(); }
 }
-async function waitFor(cdp, expression, ms = 30_000) {
-    for (const until = Date.now() + ms; Date.now() < until;) { if (await cdp.evaluate(expression)) return true; await sleep(200); }
+/** `what`: fixed page text, or `[fn, ...values]`. */
+async function waitFor(cdp, what, ms = 30_000) {
+    for (const until = Date.now() + ms; Date.now() < until;) { if (await cdp.evaluate(...[what].flat())) return true; await sleep(200); }
     return false;
 }
+// What the checks ask the page, each of a selector handed in.
+const has = (sel) => Boolean(document.querySelector(sel));
+const gone = (sel) => !document.querySelector(sel);
+const textOf = (sel) => document.querySelector(sel)?.textContent ?? '';
+const liveReady = (sel) => document.querySelector(sel)?.getAttribute('data-account-live') === 'ready';
+const toMiddle = (sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'center' }); return true; };
 async function click(cdp, selector) {
-    const at = await cdp.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const at = await cdp.evaluate((sel) => { const el = document.querySelector(sel); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, selector);
     if (!at) return false;
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
         await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
@@ -244,9 +254,8 @@ async function click(cdp, selector) {
  * on the text above it and switched nothing. The element is what is pressed, as usage-on-switch-cdp.mjs does.
  */
 async function press(cdp, selector) {
-    return cdp.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el || el.disabled) return false; el.scrollIntoView({ block: 'nearest' }); el.click(); return true; })()`);
+    return cdp.evaluate((sel) => { const el = document.querySelector(sel); if (!el || el.disabled) return false; el.scrollIntoView({ block: 'nearest' }); el.click(); return true; }, selector);
 }
-const q = (s) => JSON.stringify(s);
 const CHIP = '[data-title-bar] [data-account-chip="claude"]';
 const POP = '[data-account-popover="claude"]';
 /** What the page shows of the chip and its popover (fixed text: the selectors are the two above, written out). */
@@ -268,23 +277,28 @@ const POPOVER_STATE = `(async () => {
 /** What's new closed first with the shared helper (Tynn #1009; its home is seeded as seen, so normally none opens), then the popover. */
 async function openPopover(cdp) {
     await closeWhatsNew((expression) => cdp.evaluate(expression));
-    if (!(await cdp.evaluate(`Boolean(document.querySelector(${q(POP)}))`))) await click(cdp, CHIP);
-    const opened = await waitFor(cdp, `(() => { const r = document.querySelector(${q(POP)})?.getBoundingClientRect(); return Boolean(r && r.left >= 0 && r.top >= 0); })()`, 8_000);
+    if (!(await cdp.evaluate(has, POP))) await click(cdp, CHIP);
+    const opened = await waitFor(cdp, [(sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return Boolean(r && r.left >= 0 && r.top >= 0); }, POP], 8_000);
     // Gate 1217-061100-948601 (beta.68): the one failure in ~93 runs, with the popover's content readable a moment later.
     // When it does not open on screen, say what the page shows, so the next one names its cause. The check is unchanged.
     if (!opened) console.log(`  not open on screen: ${await cdp.evaluate(POPOVER_STATE).catch((e) => `unreadable: ${e.message}`)}`);
     return opened;
 }
-const seenOf = (cdp) => cdp.evaluate(`JSON.stringify((() => {
-    const pop = document.querySelector(${q(POP)});
+/** Put away as a person does before working in the page under it: it lies over Settings. */
+async function closePopover(cdp) {
+    if (await cdp.evaluate(has, POP)) await click(cdp, CHIP);
+    return waitFor(cdp, [gone, POP], 8_000);
+}
+const seenOf = (cdp) => cdp.evaluate((sel, work, lab, team) => {
+    const pop = document.querySelector(sel);
     if (!pop) return null;
     const row = (id) => { const s = pop.querySelector('[data-account="' + id + '"]'); if (!s) return null; const live = s.querySelector('[data-account-live]');
         return { pane: s.closest('[data-accounts-pane]')?.getAttribute('data-accounts-pane'), live: live?.getAttribute('data-account-live') ?? null, differences: live?.getAttribute('data-differences') ?? null,
             title: live?.getAttribute('title') ?? null, billing: s.querySelector('[data-account-billing]')?.textContent ?? null, org: s.querySelector('[data-account-org]')?.textContent ?? null,
             switch: Boolean(s.querySelector('[data-action="account-switch"]')), signIn: Boolean(s.querySelector('[data-action="account-sign-in"]')), text: s.textContent.slice(0, 160) }; };
-    return { work: row(${q(WORK)}), lab: row(${q(LAB)}), team: row(${q(TEAM)}), ids: [...pop.querySelectorAll('[data-account]')].map((s) => s.getAttribute('data-account')),
-        add: Boolean(pop.querySelector('[data-action="account-add-console"]')) && Boolean(pop.querySelector('[data-action="account-add-subscription"]')) };
-})())`).then(JSON.parse);
+    return { work: row(work), lab: row(lab), team: row(team), ids: [...pop.querySelectorAll('[data-account]')].map((s) => s.getAttribute('data-account')),
+        add: pop.querySelectorAll('[data-accounts-add] button').length === 1 && Boolean(pop.querySelector('[data-accounts-add] [data-action="account-add"]')) };
+}, POP, WORK, LAB, TEAM);
 
 console.log('\nCLAUDE ACCOUNTS OF THEIR OWN — what a person sees and does, in the real app\n');
 let app = launch();
@@ -292,8 +306,8 @@ let cdp = null;
 try {
     cdp = await Cdp.connect();
     check(await waitFor(cdp, `Boolean(document.querySelector('[data-route]'))`, 60_000), '0. the app is up, on a seeded home of its own');
-    check(await waitFor(cdp, `Boolean(document.querySelector(${q(CHIP)}))`, 30_000), '1. the title bar has the Claude account chip');
-    check((await cdp.evaluate(`document.querySelector(${q(CHIP)})?.textContent ?? ''`)).includes('Work'), '2. the chip names the active account, Work');
+    check(await waitFor(cdp, [has, CHIP], 30_000), '1. the title bar has the Claude account chip');
+    check((await cdp.evaluate(textOf, CHIP)).includes('Work'), '2. the chip names the active account, Work');
     check(await openPopover(cdp), '3. a click on the chip opens the popover (What\'s new closed first)');
     // The live state is asked of the stand-in CLI by the host; it arrives with a re-read of the accounts.
     let seen = null;
@@ -309,54 +323,72 @@ try {
     check(seen?.lab?.live === 'mismatch' && seen.lab.differences === 'method', '6. Lab, signed in with a Console key where a subscription was chosen, is a typed Mismatch (method)', JSON.stringify(seen?.lab));
     check(seen?.lab?.billing === 'API usage', '7. and its billing reads API usage', String(seen?.lab?.billing));
     check(seen?.team?.signIn === true && seen.team.switch === false, '8. Team API, not signed in, offers Sign in, not Switch', JSON.stringify(seen?.team));
-    check(seen?.add === true, '9. Add subscription and Add Console (API) are there');
+    check(seen?.add === true, '9. one Add account button is there, and no other way to add one');
     await cdp.shot('claude-accounts-1011-popover.png');
 
     // SWITCH: one click, no login window. The chip and the book follow.
     const pagesBefore = (await targets()).filter((t) => t.type === 'page').length;
     check(await press(cdp, `${POP} [data-account="${LAB}"] [data-action="account-switch"]`), '10. Switch on Lab takes a click');
-    const switched = await waitFor(cdp, `(document.querySelector(${q(CHIP)})?.textContent ?? '').includes('Lab')`, 15_000);
-    check(switched, '11. the chip names Lab now', await cdp.evaluate(`document.querySelector(${q(CHIP)})?.textContent ?? ''`));
+    const switched = await waitFor(cdp, [(sel) => (document.querySelector(sel)?.textContent ?? '').includes('Lab'), CHIP], 15_000);
+    check(switched, '11. the chip names Lab now', await cdp.evaluate(textOf, CHIP));
     const stored = JSON.parse(readFileSync(join(home, '.genie', 'runtime', 'accounts.json'), 'utf8'));
     check(stored.active?.claude === LAB, '12. the host\'s book has Lab as the active Claude account', JSON.stringify(stored.active));
     check((await targets()).filter((t) => t.type === 'page').length === pagesBefore, '13. no login window opened for the switch (no terminal, no TUI)');
     await openPopover(cdp);
     await cdp.shot('claude-accounts-1011-after-switch.png');
 
-    // ADD: a Console account, waiting for its sign-in.
-    check(await press(cdp, `${POP} [data-action="account-add-console"]`), '14. Add Console (API) takes a click');
-    const added = await waitFor(cdp, `(() => { const pop = document.querySelector(${q(POP)}); return pop ? pop.querySelectorAll('[data-account]').length >= 4 : false; })()`, 15_000)
-        || (await openPopover(cdp) && await waitFor(cdp, `document.querySelectorAll(${q(POP + ' [data-account]')}).length >= 4`, 10_000));
-    const book2 = JSON.parse(readFileSync(join(home, '.genie', 'runtime', 'accounts.json'), 'utf8'));
-    const newOne = book2.accounts.find((a) => ![WORK, LAB, TEAM, 'account_legacy_claude', 'account_legacy_codex'].includes(a.id));
-    check(Boolean(newOne) && newOne.method === 'console' && typeof newOne.configDir === 'string', '15. the book has a new Console account with a directory of its own', JSON.stringify(newOne ?? null));
+    // ADD ACCOUNT (Tynn #1181): named, a Console account, not to be switched to. Its form is in the popover's left pane.
+    const readBook = () => JSON.parse(readFileSync(join(home, '.genie', 'runtime', 'accounts.json'), 'utf8'));
+    const seeded = [WORK, LAB, TEAM, 'account_legacy_claude', 'account_legacy_codex'];
+    const FORM = `${POP} [data-add-account]`;
+    /** Fill the form in, as a person does: the name typed, Console chosen, the tick taken off. */
+    const fillAdd = async (form, name) => {
+        await click(cdp, `${form} input[data-add-account-name], ${form} [data-add-account-name] input`);
+        await cdp.send('Input.insertText', { text: name });
+        await cdp.evaluate((sel) => { const f = document.querySelector(sel); [...f.querySelectorAll('[data-add-account-method] button, [data-add-account-method] [role="radio"]')].find((el) => /Console/.test(el.textContent))?.click(); f.querySelector('[data-add-account-activate] input, [data-add-account-activate] [role="checkbox"]')?.click(); return true; }, form);
+        await sleep(300);
+    };
+    check(await press(cdp, `${POP} [data-action="account-add"]`) && await waitFor(cdp, [has, FORM], 5_000), '14. Add account opens its form in the popover');
+    check(await cdp.evaluate((sel) => document.querySelector(sel)?.disabled === true, `${FORM} [data-action="account-add-sign-in"]`), '14b. with no name, Sign in cannot be pressed');
+    await fillAdd(FORM, 'Studio');
+    await cdp.shot('claude-accounts-1181-add-form.png');
+    check(await press(cdp, `${FORM} [data-action="account-add-sign-in"]`), '15. Sign in in browser takes a click');
+    check(await waitFor(cdp, [(sel) => /for Studio|to Studio in your browser/.test(document.querySelector(sel)?.textContent ?? ''), `${POP} [data-sign-in-pending]`], 20_000), '15b. the popover says Studio is being signed in');
+    const newOne = readBook().accounts.find((a) => !seeded.includes(a.id));
+    check(newOne?.label === 'Studio' && newOne.method === 'console' && typeof newOne.configDir === 'string', '15c. the book has Studio, a Console account with a directory of its own', JSON.stringify(newOne ?? null));
     check(Boolean(newOne) && existsSync(join(newOne.configDir, 'projects')), '16. its directory links its session history to the shared store (projects)');
-    check(added, '17. the popover lists it');
+    await cdp.shot('claude-accounts-1181-signing-in.png');
+    check(await press(cdp, `${POP} [data-sign-in-pending="${newOne?.id}"] [data-action="sign-in-cancel"]`), '17. Cancel takes a click');
+    check(await waitFor(cdp, [gone, `${POP} [data-sign-in-pending]`], 20_000) && readBook().accounts.every((a) => seeded.includes(a.id)) && !existsSync(newOne?.configDir ?? root), '17b. the account it added is gone again, folder and all');
+    check(readBook().active?.claude === LAB, '17c. Lab is still the active account');
 
-    // SIGN IN, NOT YET (the owner: "I should not see any terminals nor do we store login keys"): shown, disabled, with why;
-    // a click opens no window and runs no login. prism-acp's hidden login (Anthropic's page in the browser) comes next.
     await openPopover(cdp);
     // SIGN IN IN THE BROWSER (prism-acp 0.47.0 login(), the stand-in CLI above): no terminal, no login window. The page is handed
     // to the browser; the stand-in, like Claude Code with no browser return, asks for the code, which the person pastes.
     const before = (await targets()).filter((t) => t.type === 'page').length;
     const calls = () => (existsSync(join(root, 'standin-calls.log')) ? readFileSync(join(root, 'standin-calls.log'), 'utf8') : '').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    // Work is signed out in Claude Code, outside Genie: the host hears of it when it asks again, after this sign-in (30b, in Settings).
+    { const t = JSON.parse(readFileSync(tableFile, 'utf8')); delete t[dirOf(WORK)]; writeFileSync(tableFile, JSON.stringify(t)); }
     check(await press(cdp, `${POP} [data-account="${TEAM}"] [data-action="account-sign-in"]`), '18. Sign in on Team API takes a click');
-    check(await waitFor(cdp, `/Finish signing in to Team API in your browser|asks for the code/.test(document.querySelector(${q(POP)})?.innerText ?? '')`, 15_000), '19. the popover says to finish signing in in the browser, with Cancel');
+    check(await waitFor(cdp, [(sel) => /Finish signing in to Team API in your browser|asks for the code/.test(document.querySelector(sel)?.innerText ?? ''), POP], 15_000), '19. the popover says to finish signing in in the browser, with Cancel');
     let login = null;
-    for (const until = Date.now() + 15_000; Date.now() < until && !login; await sleep(300)) login = calls().find((c) => c.args[0] === 'auth' && c.args[1] === 'login') ?? null;
+    for (const until = Date.now() + 15_000; Date.now() < until && !login; await sleep(300)) login = calls().find((c) => c.args[0] === 'auth' && c.args[1] === 'login' && c.dir === dirOf(TEAM)) ?? null;
     check(login?.args.join(' ') === 'auth login --console --email team@example.invalid' || login?.args.join(' ') === 'auth login --console', '20. prism-acp ran Claude Code\'s own login, hidden, in Team API\'s own folder, the Console way', JSON.stringify(login));
     check(login?.dir === dirOf(TEAM), '20b. in Team API\'s own folder', String(login?.dir));
     const field = `${POP} [data-sign-in-pending="${TEAM}"] [data-sign-in-code] input`;
-    check(await waitFor(cdp, `Boolean(document.querySelector(${q(field)}))`, 20_000), '21. the CLI asked for the code: a code field shows (and only now)');
+    check(await waitFor(cdp, [has, field], 20_000), '21. the CLI asked for the code: a code field shows (and only now)');
     await cdp.shot('claude-accounts-1011-sign-in-code.png');
     await click(cdp, field);
     await cdp.send('Input.insertText', { text: 'stand-in-code-123' });
     check(await press(cdp, `${POP} [data-action="sign-in-send-code"]`), '22. Send takes a click');
-    check(await waitFor(cdp, `(() => { const live = document.querySelector(${q(`${POP} [data-account="${TEAM}"] [data-account-live]`)}); return live?.getAttribute('data-account-live') === 'ready'; })()`, 30_000)
-        || (await openPopover(cdp) && await waitFor(cdp, `document.querySelector(${q(`${POP} [data-account="${TEAM}"] [data-account-live]`)})?.getAttribute('data-account-live') === 'ready'`, 15_000)),
+    check(await waitFor(cdp, [liveReady, `${POP} [data-account="${TEAM}"] [data-account-live]`], 30_000)
+        || (await openPopover(cdp) && await waitFor(cdp, [liveReady, `${POP} [data-account="${TEAM}"] [data-account-live]`], 15_000)),
         '23. the code reached the CLI and Team API now reads Signed in, from describe in its own folder');
     check(calls().some((c) => c.args[0] === 'code-received' && c.dir === dirOf(TEAM)), '23b. the stand-in CLI got the code (its value is in no log)');
     check(!readFileSync(join(home, '.genie', 'runtime', 'accounts.json'), 'utf8').includes('stand-in-code-123'), '23c. the code is not in the account book');
+    // Its usage is asked for again (Tynn #1181): what the read before the sign-in said is not left beside "Signed in".
+    const TEAM_CARD = `${POP} [data-account="${TEAM}"]`;
+    check(await waitFor(cdp, [(sel) => { const text = document.querySelector(sel)?.textContent ?? ''; return text !== '' && !/isn't signed in to Claude Code/.test(text); }, TEAM_CARD], 30_000), '23d. and nothing on it says it is not signed in', await cdp.evaluate(textOf, TEAM_CARD));
     const browserSaw = existsSync(opened) ? readFileSync(opened, 'utf8').trim() : '';
     console.log(`  the browser was handed: ${browserSaw || '(nothing recorded: this desktop session does not route xdg-open to $BROWSER)'}`);
     check(!browserSaw || /^https:\/\/claude\.ai\/oauth\/authorize/.test(browserSaw), '24. only Anthropic\'s sign-in page was handed to the browser', browserSaw);
@@ -368,7 +400,8 @@ try {
     // DESIGN SIGN-IN (Tynn #1161): as the active account, Lab, in Lab's own folder, and it says so before and after the click.
     {
         await openPopover(cdp);
-        const inPage = async (page, fn, ...values) => { const f = await callFunction((method, params) => page.send(method, params), fn, values); return f?.result?.result?.value; };
+        // The sign-in window is still loading at first: no answer yet is asked again.
+        const inPage = (page, fn, ...values) => page.evaluate(fn, ...values).catch(() => undefined);
         const says = await inPage(cdp, (sel) => document.querySelector(sel)?.getAttribute('data-design-account') ?? null, `${POP} [data-design-auth] [data-design-account]`);
         check(says === 'Lab', '26. the Design row says it opens with Lab, the active account', String(says));
         await inPage(cdp, (sel) => document.querySelector(sel)?.scrollIntoView({ block: 'nearest' }), `${POP} [data-design-auth]`);
@@ -385,6 +418,41 @@ try {
         await sleep(1_500);
         await design.shot('claude-accounts-1161-design-sign-in.png');
         design.close();
+    }
+
+    // SETTINGS (Tynn #1181): a signed-out account says so and is signed in again there; the other actions are in its menu.
+    {
+        check(await closePopover(cdp), '29b. a click on the chip puts the popover away');
+        // Room enough for Settings beside the chat, as on a person's screen.
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
+        await cdp.evaluate(`window.location.hash = '#genie://settings/providers'; true`);
+        const ROW = (id) => `[data-settings-account="${id}"]`;
+        check(await waitFor(cdp, [has, ROW(WORK)], 30_000), '30. Settings lists the accounts');
+        check(await waitFor(cdp, [has, `${ROW(WORK)} [data-account-signed-out]`], 60_000), '30b. Work, signed out in Claude Code, is said to be');
+        const row = await cdp.evaluate((sel) => { const r = document.querySelector(sel); return JSON.stringify({ says: r?.querySelector('[data-account-signed-out]')?.textContent ?? null, buttons: [...(r?.querySelectorAll('button') ?? [])].map((b) => b.getAttribute('data-action') ?? b.getAttribute('aria-label')) }); }, ROW(WORK));
+        check(JSON.stringify(JSON.parse(row)) === JSON.stringify({ says: 'Sign in again before agents can use it.', buttons: ['account-sign-in', 'More for Work'] }), '31. signed out, Work says so with one button, Sign in again, beside its menu', row);
+        await cdp.evaluate(toMiddle, ROW(WORK));
+        await cdp.shot('claude-accounts-1181-settings-signed-out.png');
+        check(await press(cdp, `${ROW(TEAM)} [data-row-menu]`), '32. the menu of Team API takes a click');
+        const items = await waitFor(cdp, `document.querySelectorAll('[data-row-item]').length > 0`, 5_000) ? JSON.parse(await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('[data-row-item]')].map((e) => e.textContent.trim()))`)) : [];
+        check(JSON.stringify(items) === JSON.stringify(['Sign in again', 'Rename', 'Check usage now', 'Forget', 'Sign out and remove']), '33. it holds everything else', JSON.stringify(items));
+        await cdp.shot('claude-accounts-1181-settings-menu.png');
+        await press(cdp, `${ROW(TEAM)} [data-row-menu]`);
+        const loginsOfWork = () => calls().filter((c) => c.args[0] === 'auth' && c.args[1] === 'login' && c.dir === dirOf(WORK)).length;
+        check(await press(cdp, `${ROW(WORK)} [data-action="account-sign-in"]`), '34. Sign in again takes a click');
+        const codeField = `${ROW(WORK)} [data-sign-in-pending="${WORK}"] [data-sign-in-code] input`;
+        check(await waitFor(cdp, [has, codeField], 30_000) && loginsOfWork() === 1, '35. its row says it is being signed in, in its own folder, and asks for the code the CLI asked for');
+        await cdp.shot('claude-accounts-1181-settings-signing-in.png');
+        await click(cdp, codeField);
+        await cdp.send('Input.insertText', { text: 'stand-in-code-456' });
+        check(await press(cdp, `${ROW(WORK)} [data-action="sign-in-send-code"]`), '36. Send takes a click');
+        check(await waitFor(cdp, [(sel) => { const r = document.querySelector(sel); return Boolean(r) && !r.querySelector('[data-sign-in-pending]') && !r.querySelector('[data-account-signed-out]') && r.querySelector('[data-account-live]')?.getAttribute('data-account-live') !== 'signedOut'; }, ROW(WORK)], 30_000), '37. Work is signed in again');
+        check(readBook().active?.claude === LAB, '38. and Lab is still the active account');
+        check(await press(cdp, '[data-settings-add-account] [data-action="account-add"]') && await waitFor(cdp, `Boolean(document.querySelector('[data-settings-add-account] [data-add-account]'))`, 5_000), '39. Add account opens the same form in Settings');
+        // The notice of the sign-in just done lies over the foot of the page until it goes by itself.
+        await waitFor(cdp, `!document.body.innerText.includes('Work is signed in.')`, 20_000);
+        await cdp.evaluate(toMiddle, '[data-settings-add-account]');
+        await cdp.shot('claude-accounts-1181-settings-add-form.png');
     }
 } catch (error) {
     check(false, 'the run did not finish', error instanceof Error ? error.message : String(error));

@@ -1,4 +1,4 @@
-import { Avatar, Badge, Button, Callout, Icon, Input, Popover, Progress } from '@particle-academy/react-fancy';
+import { Avatar, Badge, Button, Callout, Icon, Popover, Progress } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState } from 'react';
 import { activeAccountOf, chooseWords, type AccountView, type AccountWindowRow, type ProviderAccountsView } from '../../core/accounts-view.js';
 import { shortDateTime } from '../../core/clock-words.js';
@@ -6,11 +6,13 @@ import { limitLevel, usedPct, usedWords, resetsIn, windowWords, type LimitLevel,
 import { offerWords, targetWords, type SwitchOffer } from '../../core/switch-offer.js';
 import { rankSwitchNext } from '../../core/switch-next.js';
 import { AccountFailure } from './AccountFailure.js';
+import { AddAccountForm } from './AddAccountForm.js';
+import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
 import { DesignAuthRow } from './DesignAuthRow.js';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { MoveFreshConfirm } from './MoveFreshConfirm.js';
 import type { AccountsAction, AccountsActResult } from '../../core/account-settings.js';
-import { mismatchWords, type ClaudeAccountLive, type ClaudeSignInFailure, type ClaudeSignInView } from '../../core/claude-accounts.js';
+import type { ClaudeAccountLive, ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import type { DesignAuthView } from '../../core/design-auth.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { UsageFailureNote } from './UsageFailureNote.js';
@@ -21,8 +23,8 @@ import { UsageFailureNote } from './UsageFailureNote.js';
  * account large on the left, the others in a column on the right in the order to switch to them) lists every known account:
  * its name, its plan (a chip only when known), one bar per window with the share left and the local reset time ("unknown" for a window not reported,
  * "Refreshed" past its reset, "Usage unavailable" when the read since failed, Tynn #789), and, on every account but the signed-in one, one click to switch: the provider's own login, in
- * its one home (S9). Below them, always, "Use another account" (Tynn #850): the same login naming no account, for one Genie
- * does not know yet. A standing switch offer (S8) leads the popover and marks the chip. Every action is a react-fancy Button.
+ * its one home (S9). Below them, always, the way to one Genie does not know yet: for Claude, Add account (Tynn #1181), whose
+ * form takes the left pane; for another provider, "Use another account" (Tynn #850), the same login naming no account. A standing switch offer (S8) leads the popover and marks the chip. Every action is a react-fancy Button.
  */
 export interface AccountsChipProps {
     readonly view: ProviderAccountsView;
@@ -41,7 +43,7 @@ export interface AccountsChipProps {
     readonly signInFailures?: readonly ClaudeSignInFailure[] | undefined;
 }
 
-/** The footer's rows (Add subscription, Add Console, Use another account): full width, icon and words from the left edge. */
+/** The footer's row (Add account, or Use another account): full width, icon and words from the left edge. */
 const FOOTER_ROW = 'w-full justify-start';
 
 const LEVEL_TEXT:Readonly<Record<LimitLevel, string>> = { ok: 'text-[var(--fg-2)]', warning: 'text-[var(--warning)]', danger: 'text-[var(--danger)]' };
@@ -64,6 +66,8 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
     const [open, setOpen] = useState(false);
     // Tynn #1084: the fresh restart of agents that cannot move is asked first.
     const [askFresh, setAskFresh] = useState(false);
+    // ADD ACCOUNT (Tynn #1181): its form is in the left pane, in place of the active account.
+    const [adding, setAdding] = useState(false);
     /*
      * THE PANEL ASKS FOR READINGS (Tynn #1084): when it opens, and every 5 min while it stays open, the host reads each account
      * that has no reading of its own in 15 min (its probe's rules). Never on a timer while closed.
@@ -119,6 +123,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
         if (provider === 'claude' && onAccountsAct) return { kind: 'switch', run: () => { void onAccountsAct({ kind: 'switch', id: a.id }); } };
         return { kind: 'switch', run: () => switchTo(chooseWords(a)) };
     };
+    const signingIn = (id: string): boolean => (signIns ?? []).some((x) => x.accountId === id);
     // The offer's Switch: for Claude, the account it suggests BY ID (two accounts may share an email); else the provider's login.
     const switchToOffer = () => {
         if (provider === 'claude' && onAccountsAct && firstTarget) void onAccountsAct({ kind: 'switch', id: firstTarget.accountId });
@@ -162,6 +167,9 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                         <ProviderLogo provider={provider} size="md" />
                         <span className="text-[var(--fg-3)]">{name}</span>
                     </div>
+                    {adding && onAccountsAct ? (
+                        <AddAccountForm onCancel={() => setAdding(false)} onAdd={(action) => { setAdding(false); void onAccountsAct(action); }} />
+                    ) : <>
                     {offer ? (
                         <Callout color="amber" icon={<Icon name="arrow-right-left" size="sm" />} data-switch-offer={offer.id}>
                             <p>{offerWords(offer)}</p>
@@ -207,8 +215,9 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                             ) : null}
                         </Callout>
                     ) : null}
-                    <ActiveAccount account={active} now={now} onCheck={onAccountsAct ? () => { void onAccountsAct({ kind: 'read-usage', provider, id: active.id, manual: true }); } : undefined} onSignIn={provider === 'claude' && onAccountsAct && active.ownDirectory === true && active.live?.signedIn !== true ? () => { void onAccountsAct({ kind: 'sign-in', id: active.id }); } : undefined} />
+                    <ActiveAccount account={active} now={now} onCheck={onAccountsAct ? () => { void onAccountsAct({ kind: 'read-usage', provider, id: active.id, manual: true }); } : undefined} onSignIn={provider === 'claude' && onAccountsAct && active.ownDirectory === true && active.live?.signedIn !== true && !signingIn(active.id) ? () => { void onAccountsAct({ kind: 'sign-in', id: active.id }); } : undefined} />
                     {design && provider === 'claude' ? <DesignAuthRow design={design} account={active.label} onSignIn={onDesignSignIn} /> : null}
+                    </>}
                 </div>
                 <div data-accounts-pane="others" className="flex w-60 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--bg-1)]">
                     {/* The list scrolls; Use another account stays below it, always in view (measured in the real app: at a
@@ -216,20 +225,14 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                     <div data-accounts-others-list="" className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-3">
                         <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--fg-3)]">{others.length > 0 ? 'Switch to next' : 'Other accounts'}</span>
                         {others.length === 0 ? <span className="text-[var(--fg-3)]">No other {name} account yet.</span> : null}
-                        {others.map((a, i) => <OtherAccount key={a.id} account={a} rank={i + 1} now={now} action={choose(a)} onCheck={onAccountsAct ? () => { void onAccountsAct({ kind: 'read-usage', provider, id: a.id, manual: true }); } : undefined} />)}
+                        {others.map((a, i) => <OtherAccount key={a.id} account={a} rank={i + 1} now={now} action={choose(a)} signingIn={signingIn(a.id)} onCheck={onAccountsAct ? () => { void onAccountsAct({ kind: 'read-usage', provider, id: a.id, manual: true }); } : undefined} />)}
                     </div>
-                    {/* USE ANOTHER ACCOUNT (Tynn #850): always here, even with one known account. The provider's own login,
-                        naming no account: the person picks or creates a different one, and Genie reads who it is afterwards. */}
-                    <div className="flex shrink-0 flex-col gap-1 border-t border-[var(--border-1)] p-2">
-                        {/* ADD AN ACCOUNT OF ITS OWN (Tynn #1011): a directory of its own; the person then signs in with Claude Code's
-                            own login (a claude.ai plan, or a Console account billed per token). */}
-                        {provider === 'claude' && onAccountsAct ? (
-                            <div data-accounts-add="" className="flex flex-col gap-1">
-                                <Button type="button" size="xs" variant="ghost" icon="plus" data-action="account-add-subscription" className={FOOTER_ROW} onClick={() => { void onAccountsAct({ kind: 'add-claude', method: 'subscription' }); }}>Add subscription</Button>
-                                <Button type="button" size="xs" variant="ghost" icon="plus" data-action="account-add-console" className={FOOTER_ROW} onClick={() => { void onAccountsAct({ kind: 'add-claude', method: 'console' }); }}>Add Console (API)</Button>
-                            </div>
-                        ) : null}
-                        <Button type="button" size="xs" variant="ghost" icon="user-plus" data-action="account-use-another" className={FOOTER_ROW} onClick={() => { if (provider === 'claude' && onAccountsAct) void onAccountsAct({ kind: 'use-another', method: 'subscription' }); else switchTo(); }}>Use another account</Button>
+                    {/* ADD ACCOUNT (Tynn #1181), always here, even with one known account: one button; its form asks the name and who
+                        pays. Another provider signs in in its own login, naming no account (Use another account, Tynn #850). */}
+                    <div data-accounts-add="" className="flex shrink-0 flex-col gap-1 border-t border-[var(--border-1)] p-2">
+                        {provider === 'claude' && onAccountsAct
+                            ? <Button type="button" size="xs" variant="ghost" icon="plus" data-action="account-add" className={FOOTER_ROW} onClick={() => setAdding(true)}>Add account</Button>
+                            : <Button type="button" size="xs" variant="ghost" icon="user-plus" data-action="account-use-another" className={FOOTER_ROW} onClick={() => switchTo()}>Use another account</Button>}
                     </div>
                 </div>
                 </div>
@@ -281,7 +284,7 @@ function ActiveAccount({ account, now, onSignIn, onCheck }: { account: AccountVi
                     {account.live?.loginExpiresAt ? <span data-account-login-expires="" className="text-[11px] text-[var(--fg-4)]">Sign-in good until {shortDateTime(Date.parse(account.live.loginExpiresAt))}</span> : null}
                 </div>
             </div>
-            {onSignIn ? <Button type="button" size="sm" icon="log-in" data-action="account-sign-in" className="self-start" onClick={onSignIn}>Sign in</Button> : null}
+            {onSignIn ? <Button type="button" size="sm" icon="log-in" data-action="account-sign-in" className="self-start" onClick={onSignIn}>{signInWords(account)}</Button> : null}
             <div className="flex min-w-0 flex-col gap-2.5 border-t border-[var(--border-1)] pt-3">
                 <UsageState account={account} onCheck={onCheck} />
                 {account.windows.map((w) => <WindowRow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} />)}
@@ -291,7 +294,7 @@ function ActiveAccount({ account, now, onSignIn, onCheck }: { account: AccountVi
 }
 
 /** THE RIGHT COLUMN: another account, compact: its name, plan, a line per window and its Switch. */
-function OtherAccount({ account, rank, now, action, onCheck }: { account: AccountView; rank: number; now: number; action: { kind: 'switch' | 'sign-in'; run: () => void }; onCheck?: (() => void) | undefined }) {
+function OtherAccount({ account, rank, now, action, signingIn, onCheck }: { account: AccountView; rank: number; now: number; signingIn: boolean; action: { kind: 'switch' | 'sign-in'; run: () => void }; onCheck?: (() => void) | undefined }) {
     return (
         <section data-account={account.id} data-active="false" data-switch-rank={rank} className="flex min-w-0 flex-col gap-1.5 rounded-md border border-[var(--border-1)] bg-[var(--surface-raised)] p-2">
             <div className="flex items-center gap-1.5">
@@ -302,52 +305,13 @@ function OtherAccount({ account, rank, now, action, onCheck }: { account: Accoun
             {account.live ? <div className="flex flex-wrap gap-1"><LiveBadge live={account.live} /><BillingChip live={account.live} /></div> : null}
             <UsageState account={account} onCheck={onCheck} />
             {account.windows.map((w) => <CompactWindow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} />)}
-            {action.kind === 'switch'
+            {signingIn
+                ? <span data-account-signing-in="" className="self-end text-[11px] text-[var(--fg-3)]">Signing in…</span>
+                : action.kind === 'switch'
                 ? <Button type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} className="self-end" onClick={action.run}>Switch</Button>
-                : <Button type="button" size="xs" icon="log-in" data-action="account-sign-in" aria-label={`Sign in to ${account.label}`} className="self-end" onClick={action.run}>Sign in</Button>}
+                : <Button type="button" size="xs" icon="log-in" data-action="account-sign-in" aria-label={`${signInWords(account)} to ${account.label}`} className="self-end" onClick={action.run}>{signInWords(account)}</Button>}
         </section>
     );
-}
-
-/**
- * A SIGN-IN IN THE BROWSER (Tynn #1011): finish it there, or Cancel. A code field ONLY when the CLI asked for a pasted code;
- * Send hands it straight back to the CLI (Genie keeps it nowhere) and the field empties.
- */
-function SignInPending({ signIn, onAct }: { signIn: ClaudeSignInView; onAct: ((action: AccountsAction) => Promise<void>) | undefined }) {
-    const [code, setCode] = useState('');
-    const send = () => {
-        const value = code.trim();
-        if (!value || !signIn.requestId) return;
-        setCode('');
-        void onAct?.({ kind: 'submit-code', requestId: signIn.requestId, code: value });
-    };
-    return (
-        <Callout color="blue" icon={<Icon name="log-in" size="sm" />} data-sign-in-pending={signIn.accountId}>
-            {signIn.state === 'code'
-                ? <p>Claude Code asks for the code from the sign-in page for {signIn.label}. Paste it here.</p>
-                : <p>Finish signing in to {signIn.label} in your browser.</p>}
-            {signIn.state === 'code' ? (
-                <div data-sign-in-code="" className="mt-1.5 flex items-center gap-1.5">
-                    <Input size="sm" value={code} onValueChange={setCode} aria-label={`Sign-in code for ${signIn.label}`} autoComplete="off" className="flex-1" />
-                    <Button type="button" size="xs" data-action="sign-in-send-code" disabled={!code.trim()} onClick={send}>Send</Button>
-                </div>
-            ) : null}
-            <div className="mt-1.5 flex gap-1.5">
-                <Button type="button" size="xs" variant="ghost" data-action="sign-in-cancel" onClick={() => { void onAct?.({ kind: 'cancel-sign-in', id: signIn.accountId }); }}>Cancel</Button>
-            </div>
-        </Callout>
-    );
-}
-
-/** What Claude Code reports for the account now (prism-acp): ready, not signed in, or a typed mismatch with what was chosen. */
-function LiveBadge({ live }: { live: ClaudeAccountLive }) {
-    const { state, differences } = live.check;
-    if (state === 'mismatch') {
-        return <Badge size="sm" variant="soft" color="amber" data-account-live="mismatch" data-differences={differences.join(' ')} title={`Not what was chosen: ${mismatchWords(differences)}.`}>Mismatch</Badge>;
-    }
-    return state === 'ready'
-        ? <Badge size="sm" variant="outline" color="green" dot data-account-live="ready">Signed in</Badge>
-        : <Badge size="sm" variant="outline" color="zinc" data-account-live="signedOut">Not signed in</Badge>;
 }
 
 /** Who pays, as the CLI reports it: the plan, or per-token API usage. Nothing for an unknown. */

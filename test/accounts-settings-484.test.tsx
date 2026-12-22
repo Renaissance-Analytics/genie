@@ -123,14 +123,20 @@ describe('S11: the Accounts block in Settings → Providers', () => {
         act(() => root.render(<AccountsSettings {...props} />));
         return props;
     };
+    /** An action of the row's "⋯" menu (Tynn #1181). */
+    const menu = async (id: string, item: string) => {
+        await click(row(id).querySelector('[data-row-menu]')!);
+        await click(document.querySelector(`[data-row-item="${item}"]`)!.closest('[role="menuitem"]')!);
+    };
     const row = (id: string) => host.querySelector(`[data-settings-account="${id}"]`) as HTMLElement;
 
-    it('lists every known account with its usage: name, plan or unknown, and its windows', () => {
+    it('lists every known account with its usage: name, plan when known, and its windows', () => {
         render();
         expect([...host.querySelectorAll('[data-settings-account]')].map((r) => r.getAttribute('data-settings-account'))).toEqual([A, B]);
         expect(row(A).textContent).toContain('Work Max');
         expect(row(A).querySelector('[data-account-plan]')!.textContent).toBe('max');
-        expect(row(B).querySelector('[data-account-plan]')!.textContent).toBe('unknown');
+        // An unknown plan draws no chip, as in the popover (Tynn #988, #1181).
+        expect(row(B).querySelector('[data-account-plan]')).toBeNull();
         expect(row(A).querySelector('[data-account-usage="5h"]')!.textContent).toContain('60% used');
         // Tynn #1070: B was never read: its usage is unknown, and no window row is made up for it.
         expect(row(B).querySelector('[data-account-usage]')).toBeNull();
@@ -138,7 +144,7 @@ describe('S11: the Accounts block in Settings → Providers', () => {
     });
     it('Forget on the signed-in account is refused, says so, and never asks the host', async () => {
         const p = render();
-        await click(row(A).querySelector('[data-action="account-forget"]')!);
+        await menu(A, 'forget');
         expect(row(A).querySelector('[data-account-refused] p')!.textContent).toBe(forgetRefusal(SNAP.providers[0]!.accounts[0]!));
         expect(row(A).querySelector('[data-account-refused]')!.textContent).toMatch(/signed in/i);
         // The host is asked for nothing but the page's usage read when it was shown (Tynn #1084): never the forget.
@@ -146,9 +152,9 @@ describe('S11: the Accounts block in Settings → Providers', () => {
     });
     it('Forget on another account asks the host; Rename saves the typed name', async () => {
         const p = render();
-        await click(row(B).querySelector('[data-action="account-forget"]')!);
+        await menu(B, 'forget');
         expect(p.onAct).toHaveBeenCalledWith({ kind: 'forget', id: B });
-        await click(row(B).querySelector('[data-action="account-rename"]')!);
+        await menu(B, 'rename');
         const input = row(B).querySelector('input[data-account-rename-input]') as HTMLInputElement;
         await act(async () => {
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Personal Pro');

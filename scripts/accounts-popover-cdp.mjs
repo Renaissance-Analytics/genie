@@ -12,7 +12,7 @@
  *
  *   the title bar's Claude chip → a click opens the popover → it is wide, two panes side by side → the left is the signed-in
  *   account with its email, plan and a bar per window → the right lists the others in switch-next order (a close call goes
- *   to the earliest reset; a spent one last) → an account with no plan has no "unknown" chip → Use another account is there.
+ *   to the earliest reset; a spent one last) → an account with no plan has no "unknown" chip → Add account is there.
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
@@ -244,7 +244,7 @@ try {
         const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
         const left = pop.querySelector('[data-accounts-pane="active"]');
         const right = pop.querySelector('[data-accounts-pane="others"]');
-        const another = pop.querySelector('[data-action="account-use-another"]');
+        const another = pop.querySelector('[data-action="account-add"]');
         return {
             layout: pop.getAttribute('data-layout'),
             pop: box(pop), left: box(left), right: box(right), viewport: window.innerWidth,
@@ -278,7 +278,7 @@ try {
     check(seen.switches === 4, '15. each other account has its ONE action: Switch, or (not signed in now) Sign in in the browser (Tynn #1011)', String(seen.switches));
     check(!seen.sparePlan && !seen.plans.includes('unknown'), '16. no "unknown" plan chip: an account with no plan has none', JSON.stringify(seen.plans));
     check(seen.plans.includes('pro'), '17. CONTROL: a known plan does draw its chip', JSON.stringify(seen.plans));
-    check(Boolean(seen.another && seen.another.width > 0 && seen.another.bottom <= seen.pop.bottom + 1), '18. Use another account is there, inside the popover', JSON.stringify(seen.another));
+    check(Boolean(seen.another && seen.another.width > 0 && seen.another.bottom <= seen.pop.bottom + 1), '18. Add account is there, inside the popover', JSON.stringify(seen.another));
     console.log(`  Claude Design section: ${seen.design ? 'shown' : 'not shown (the host reports no Design state)'}`);
     // A picture for the person: what this run saw.
     try {
