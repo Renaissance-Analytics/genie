@@ -1,4 +1,5 @@
 import type { AlertKind } from './alerts.js';
+import { TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
 import { noticeClass, type DeckItem } from './deck.js';
 
 /**
@@ -28,7 +29,7 @@ export interface AlertSnapshot {
 
 function kindOf(item: DeckItem): AlertKind | null {
     if (item.id.startsWith('q_')) return 'question';
-    if (item.id.startsWith('appr_') || item.id.startsWith('approval:')) return 'approval';
+    if (item.id.startsWith('appr_') || item.id.startsWith('approval:') || item.id.startsWith(TYNN_APPROVAL_DECK_PREFIX)) return 'approval';
     if (item.id.startsWith('msg_')) return 'mail';
     // A notice of Genie's own that waits on the person sounds as one (Tynn #1068); one that only tells adds no alert here.
     if (item.source === 'genie' && noticeClass(item) === 'action') return 'genieneeds';

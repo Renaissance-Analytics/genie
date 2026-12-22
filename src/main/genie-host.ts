@@ -173,6 +173,7 @@ import { limitOf } from '../core/shell-limits.js';
 import { resolveAddress as resolveOnRoster } from '../core/inbox.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { createThroughAddAgent } from './mcp-tools-agents.js';
+import { startTynnApprovals, TynnApprovals } from './tynn-approvals.js';
 import { tynnApprovedAgent } from './tynn-approved-agent.js';
 import { pidAlive } from './engine-launch.js';
 import { hostBrowserStart } from './host-browser-start.js';
@@ -2347,10 +2348,31 @@ async function main(): Promise<void> {
     // A person's choice (workspaces.setColor, `set`) is still written here.
     followWorkspaceColors(phoneRegistry, workspaceColors);
     const phoneAgents = () => Object.fromEntries(hostRegistry.listAgents().map((a) => [a.id as string, { name: a.name, workspaceId: a.workspaceId }]));
+    /*
+     * WHAT AGENTS ASKED TYNN FOR, DECIDED IN THE DECK (Tynn #1184). Its `answer` is handed to the features' deck alone (the
+     * person's click), never to the MCP server below. Making and starting the agent are the person's own Add agent and Start.
+     */
+    const tynnApprovals = new TynnApprovals({
+        tynn: { signedIn: () => tynnAccountNow?.status().signedIn === true, credentialId: () => tynnAccountNow?.credentialId() ?? null, request: (path, init) => tynnRequest(path, init) },
+        workspaceOf: (projectId) => hostRegistry.listWorkspaces().find((w) => w.asleep !== true && tynnProjectOf(w.path) === projectId)?.id ?? null,
+        agentNamed: (workspaceId, name) => hostRegistry.listAgents().find((a) => a.workspaceId === workspaceId && a.name === name) ?? null,
+        create: async (workspaceId, agent) => {
+            if (!phoneApi) return { ok: false, reason: 'Genie’s agents are still starting' };
+            const made = await phoneApi.invoke('addAgent', [workspaceId, { ...agent, provider: String(settings.snapshotFor(workspaceId).default_agent ?? 'claude') }]) as { ok: true; id: string } | { ok: false; reason: string };
+            return made;
+        },
+        start: async (agentId) => {
+            if (host.probe(agentId as AgentId)?.running === true) { tynnRecovery?.kick(); return { ok: true }; }
+            if (!phoneApi) return { ok: false, reason: 'Genie’s agents are still starting' };
+            const started = await phoneApi.invoke('agents.restart', [agentId, 'graceful']) as { ok: boolean; reason?: string } | null;
+            return started?.ok === false ? { ok: false, reason: started.reason ?? 'it could not be started' } : { ok: true };
+        },
+        log: say,
+    });
     const featureDeckItems = () => assembleDeckItems({
         workspaces: hostRegistry.listWorkspaces(),
         workspaceName: workspaceNameFor,
-        approvals: approvals.deckItems(),
+        approvals: [...approvals.deckItems(), ...tynnApprovals.items()],
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
@@ -2365,6 +2387,7 @@ async function main(): Promise<void> {
     phpPatchNotices.onChange(() => phoneRegistry.touch());
     // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.
     securityNotices.onChange(() => phoneRegistry.touch());
+    tynnApprovals.onChange(() => phoneRegistry.touch());
     // What this host can measure itself: mail agents have not collected, the OS agent working, and GitHub blocking (its own
     // GitHub account, Tynn #959). Flows in flight are the window's to say (Tynn #551 notes it); with no window they read none.
     phoneRegistry.setSignals(() => ({
@@ -2594,7 +2617,7 @@ async function main(): Promise<void> {
         featureChanges.add(listener);
         const offs = [featureTynn.onEvent(listener), featureGithub.onEvent(listener), featureKeyring.onEvent(listener),
             pluginsService.onEvent(listener), catalogService.onEvent(listener), remoteAccessHost.onChange(listener),
-            own.attention.onChange(listener), limitNotices.onChange(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), securityNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
+            own.attention.onChange(listener), limitNotices.onChange(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
         return () => { featureChanges.delete(listener); for (const off of offs) off(); };
     };
     hostFeatures = new HostFeatures({ lifecycleLog, signIn: (provider, context) => signIns.loginFor(provider, context), elevation: hostElevation, slowPart: { ms: 1_000, log: (part, ms) => lifecycleLog(`features slow part=${part} ms=${ms}`) }, settings, knowledge: own.knowledge, inbox: own.inbox, attention: own.attention, flows: hostFlows,
@@ -2627,7 +2650,7 @@ async function main(): Promise<void> {
         } : null; },
         system: { safeMode: { leave: async () => { safeMode.leave(); return { ok: true }; } }, hangNotice: {
             dismiss: async () => { crashState.dismiss(); return { ok: true }; }, stopAll: async () => { await host.stopAll(); return { ok: true }; } } },
-        deck: { attention: own.attention, approvals, inbox: own.inbox, deckItems: featureDeckItems,
+        deck: { attention: own.attention, approvals, tynnApprovals, inbox: own.inbox, deckItems: featureDeckItems,
             limitNotices,
             attach: attachHost,
             playwrightNotices: { retry: (id) => playwrightInstaller.retry(id), dismiss: (id) => playwrightInstaller.dismiss(id) },
@@ -3026,6 +3049,7 @@ async function main(): Promise<void> {
     let processBookNow: ProcessBook | null = null;
     /** The host's clocks, once they exist: stopped first at "Shut down everything" (P5a.3, host-shutdown.ts). */
     const clocks: Array<{ stop(): void }> = [marketplacePlugins];
+    void tynnOpening.then((account) => { clocks.push(startTynnApprovals(tynnApprovals, (listener) => account.onChange(listener))); }, () => {});
     // PROOF-OF-DONE (Tynn #742): this host's key signs for the signed-in Tynn user; a HITL claim waits on the Deck as an approval.
     const podCaller: import('./mcp-tools.js').Caller = { agentId: 'genie-proof-of-done' as AgentId, agentName: 'Genie', workspaceId: '', workspacePath: '' };
     void tynnOpening.then((account) => {

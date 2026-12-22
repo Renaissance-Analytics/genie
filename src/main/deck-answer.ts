@@ -8,6 +8,8 @@ import { HUMAN } from '../core/inbox.js';
 import type { AttentionStore } from './attention-store.js';
 import type { HostsSyncResult } from './hosts-file.js';
 import type { InboxStore } from './inbox-store.js';
+import type { TynnApprovals } from './tynn-approvals.js';
+import { TYNN_APPROVE } from '../core/tynn-approvals.js';
 import { runReachSetup } from './site-reach-open.js';
 
 /**
@@ -27,6 +29,8 @@ export interface DeckAnswerPorts {
     readonly attention: Pick<AttentionStore, 'answer' | 'pending'> & { readonly lists: Pick<AttentionStore['lists'], 'done'> };
     /** As the window's approvals API types it (a replica may answer later); read exactly as the feature action always did. */
     readonly approvals: { resolve(id: string, choice: 'allow' | 'deny'): boolean | Promise<boolean>; dismissExpired?(id: string): boolean | Promise<boolean> };
+    /** What agents asked Tynn for (Tynn #1184). Absent or undefined = this caller may not decide one. */
+    readonly tynnApprovals?: Pick<TynnApprovals, 'answer' | 'isWaiting'> | undefined;
     readonly inbox: Pick<InboxStore, 'unread' | 'receive'>;
     readonly deliverToAgent?: ((agentId: string, text: string) => boolean | Promise<boolean>) | undefined;
     readonly trustCertificate?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -117,6 +121,18 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             }
             if (!ports.approvals.resolve(command.approvalId, command.choice)) throw new Error(`no pending approval ${command.approvalId}`);
             if (text !== null && !(await ports.deliverToAgent!(item.agentId!, text))) throw new Error(`answered — but ${item.agentName ?? 'the agent'} is not running, so your note was not delivered`);
+            break;
+        }
+        case 'answer-tynn-approval': {
+            // THE PERSON DECIDES IT IN TYNN FROM HERE (Tynn #1184), and this is the only way Genie does.
+            if (!ports.tynnApprovals) throw new Error('only the owner of this Genie, signed in to Tynn here, can answer this');
+            const approve = command.optionId === TYNN_APPROVE;
+            const text = ports.tynnApprovals.isWaiting(command.id) && item.agentId
+                ? approvalNoteText({ what: `“${item.title}”`, outcome: approve ? 'allowed' : 'denied', option: command.optionId, note: command.note }) : null;
+            // Tynn keeps a decline's reason; a note with an approval has only the agent to go to.
+            if (approve && command.note !== '' && (text === null || !ports.deliverToAgent)) throw new Error('the agent that asked is not here, so a note cannot reach it; approve without one');
+            await ports.tynnApprovals.answer(command.id, command.optionId, command.note);
+            if (text !== null && !(await ports.deliverToAgent?.(item.agentId!, text)) && approve) throw new Error(`approved — but ${item.agentName ?? 'the agent'} is not running, so your note was not delivered`);
             break;
         }
         // An approval nobody answered in time (Tynn #1006): its notice goes; there is no verdict to give any more.

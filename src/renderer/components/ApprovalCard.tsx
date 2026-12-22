@@ -2,6 +2,7 @@ import { Button, Icon, Input } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { AUTONOMY_UNTRUSTED } from '../../core/agent-ops.js';
 import type { Approval, OptionTone } from '../../core/approval.js';
+import type { DeckLine } from '../../core/deck.js';
 import { visibleApprovalText } from '../../core/approval-text.js';
 
 /**
@@ -34,6 +35,8 @@ export interface ApprovalCardProps {
     approval: Approval;
     /** The option id in flight for THIS approval (core/approval-answering.ts), so its buttons refuse a second press; `null` = none. */
     answering: string | null;
+    /** What is said under the question, a line each, its label in bold (Tynn #1184). */
+    lines?: readonly DeckLine[] | undefined;
     /** The host's refusal of the last answer to THIS approval, in words; said on the card, since a refusal only in the console is nothing happening. */
     refusal?: string | null | undefined;
     /** `note`: the person's words with the answer (beta.33 item 16) — Genie delivers them to the agent; '' = none. */
@@ -87,7 +90,7 @@ export function ApprovalText({ text }: { text: string }) {
     return <>{visibleApprovalText(text).map((part, i) => (part.named ? <span key={i} data-approval-named="" className="rounded bg-[var(--warning)]/15 px-0.5 font-semibold text-[var(--warning)]">{part.text}</span> : part.text))}</>;
 }
 
-export function ApprovalCardView({ approval, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false }: ApprovalCardProps & { note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void }) {
+export function ApprovalCardView({ approval, lines, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false }: ApprovalCardProps & { note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void }) {
     // Asked ONLY because the workspace isn't trusted, on a surface that can trust it: the way out is offered right here.
     const canTrust = approval.why === AUTONOMY_UNTRUSTED && onTrustWorkspace !== undefined;
     // The board's heading and meta, each only when the request reported the piece; the question itself always.
@@ -117,6 +120,11 @@ export function ApprovalCardView({ approval, answering, refusal = null, onAnswer
                         <ApprovalText text={approval.question} />
                     </span>
                 </div>
+                {lines && lines.length > 0 ? (
+                    <div data-approval-lines="" className="mt-2 grid gap-1.5 text-xs leading-snug text-[var(--fg-2)] [overflow-wrap:anywhere]">
+                        {lines.map((line, i) => <p key={i}>{line.label ? <b className="font-semibold text-[var(--fg-1)]"><ApprovalText text={line.label} />: </b> : null}<ApprovalText text={line.text} /></p>)}
+                    </div>
+                ) : null}
                 {approval.command && approval.command !== approval.question ? (
                     <pre data-approval-command="" className="mt-2 whitespace-pre-wrap rounded-md bg-[var(--bg-2)] px-2.5 py-1.5 font-mono text-[11px] leading-[17px] text-[var(--fg-2)] [overflow-wrap:anywhere]"><ApprovalText text={approval.command} /></pre>
                 ) : approval.command ? (
