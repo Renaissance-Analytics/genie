@@ -1,4 +1,5 @@
-import { win32 } from 'node:path';
+import { posix, win32 } from 'node:path';
+import { genieCopy, inNodeModules, otherCopies, type CopyPorts, type CopyUsed, type ProviderCopy } from './provider-copies.js';
 import { PROVIDER_PROGRAM_PROBLEM, isProviderProgramProblem, providerOfProgramProblem } from './provider-program-words.js';
 
 export { isProviderProgramProblem, providerOfProgramProblem };
@@ -8,6 +9,8 @@ export { isProviderProgramProblem, providerOfProgramProblem };
  * an npm shim. Any other batch file it refuses, rightly: running one needs cmd.exe, which interprets its arguments. People
  * have those (pnpm, Volta, Scoop, a hand-made wrapper), so Genie finds the program behind the wrapper and passes its whole
  * path. It reads the wrapper and never runs it, and it never answers with a batch file.
+ *
+ * Before any of that, on every platform: which COPY, when a machine has several (Tynn #1155, the rule in provider-copies.ts).
  */
 export interface ProviderProgramPorts {
     readonly platform: NodeJS.Platform;
@@ -16,11 +19,13 @@ export interface ProviderProgramPorts {
     readonly readText: (path: string) => string;
     /** The program the person chose for this provider, or `null`. */
     readonly chosen: (provider: string) => string | null;
+    /** Where a link leads (the path itself when it is not one). Absent = no link is followed. */
+    readonly realpath?: (path: string) => string;
 }
 
 export type ProviderProgram =
     | { kind: 'default' }
-    | { kind: 'found'; path: string }
+    | { kind: 'found'; path: string; using: CopyUsed }
     | { kind: 'wrapper'; file: string };
 
 const WHOLE = /^[A-Za-z]:[\\/]|^\\\\/;
@@ -39,23 +44,49 @@ function variable(env: ProviderProgramPorts['env'], name: string): string | unde
     return Object.entries(env).find(([key]) => key.toLowerCase() === lower)?.[1];
 }
 
-/** The first thing the driver would find on PATH for this name, as it searches: absolute entries only, by PATHEXT. */
-function firstOnPath(provider: string, ports: ProviderProgramPorts): string | null {
+const copyPorts = (ports: ProviderProgramPorts): CopyPorts => ({
+    platform: ports.platform, isFile: ports.isFile, readText: ports.readText, realpath: ports.realpath,
+    variable: (name) => (ports.platform === 'win32' ? variable(ports.env, name) : ports.env[name]),
+});
+
+/** What the driver would find for this name in each PATH folder, as it searches: absolute entries only, by PATHEXT on Windows. */
+function* onPath(provider: string, ports: ProviderProgramPorts): Generator<string> {
+    if (ports.platform !== 'win32') {
+        for (const directory of (ports.env['PATH'] ?? '').split(':')) {
+            if (directory.startsWith('/') && ports.isFile(posix.join(directory, provider))) yield posix.join(directory, provider);
+        }
+        return;
+    }
     const extensions = (variable(ports.env, 'pathext') ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
     for (const raw of (variable(ports.env, 'path') ?? '').split(';')) {
         const directory = raw.replace(/^"(.*)"$/, '$1');
         if (!WHOLE.test(directory)) continue;
         for (const extension of extensions) {
             const candidate = win32.join(directory, `${provider}${extension.toLowerCase()}`);
-            if (ports.isFile(candidate)) return candidate;
+            if (ports.isFile(candidate)) { yield candidate; break; }
         }
     }
+}
+
+function firstOnPath(provider: string, ports: ProviderProgramPorts): string | null {
+    for (const file of onPath(provider, ports)) return file;
     return null;
 }
 
-/** What `<provider>` on PATH is on Windows (an .exe, or a shim), as the driver searches; `null` elsewhere or when nothing is. */
+/** What `<provider>` on PATH is (on Windows an .exe or a shim), as the driver searches; `null` when nothing is. */
 export function providerOnPath(provider: string, ports: Pick<ProviderProgramPorts, 'platform' | 'env' | 'isFile'>): string | null {
-    return ports.platform === 'win32' ? firstOnPath(provider, ports as ProviderProgramPorts) : null;
+    return firstOnPath(provider, ports as ProviderProgramPorts);
+}
+
+/** Which copy `used` is, and the others here. `path` is the file that runs; `used` the name that led to it. */
+export function providerCopy(provider: string, using: CopyUsed, used: string, path: string, ports: ProviderProgramPorts): ProviderCopy {
+    const at = copyPorts(ports);
+    const place = genieCopy(provider, at);
+    return {
+        using: using === 'path' && inNodeModules(path) ? 'npm' : using, path: used,
+        others: otherCopies(provider, used, [...onPath(provider, ports)], at),
+        ...(place && !place.ours ? { occupied: place.file } : {}),
+    };
 }
 
 /** The program or script a wrapper names, read from its text: the first that exists and is not an interpreter or a batch file. */
@@ -90,22 +121,26 @@ function installed(provider: string, ports: ProviderProgramPorts): string | null
 }
 
 /**
- * What to run for a provider. `default`: leave it to the driver (not Windows, an .exe or npm shim comes first on PATH, or
+ * What to run for a provider: the person's choice, then Genie's copy (provider-copies.ts), then what PATH has.
+ * `default`: leave it to the driver (not Windows, an .exe or npm shim comes first on PATH, or
  * nothing is there, which the driver says in its own words). `wrapper`: a batch file Genie found nothing behind.
  */
 export function resolveProviderProgram(provider: string, ports: ProviderProgramPorts): ProviderProgram {
-    if (ports.platform !== 'win32') return { kind: 'default' };
-    const chosen = ports.chosen(provider);
-    if (chosen !== null && WHOLE.test(chosen) && PROGRAM.test(chosen) && ports.isFile(chosen)) return { kind: 'found', path: chosen };
+    const win = ports.platform === 'win32';
+    const mine = genieCopy(provider, copyPorts(ports));
+    const chosen = win ? ports.chosen(provider) : null;
+    if (chosen !== null && WHOLE.test(chosen) && PROGRAM.test(chosen) && ports.isFile(chosen)) return { kind: 'found', path: chosen, using: mine?.file.toLowerCase() === chosen.toLowerCase() ? 'genie' : 'chosen' };
+    if (mine?.ours) return { kind: 'found', path: mine.file, using: 'genie' };
+    if (!win) return { kind: 'default' };
     const first = firstOnPath(provider, ports);
     if (first === null || !/\.(cmd|bat)$/i.test(first)) return { kind: 'default' };
     const text = ports.readText(first);
     if (NPM_SHIM.test(text)) return { kind: 'default' };
     const home = variable(ports.env, 'userprofile');
     const native = home ? `${home}\\.local\\bin\\${provider}.exe` : null;
-    if (native !== null && ports.isFile(native)) return { kind: 'found', path: native };
+    if (native !== null && ports.isFile(native)) return { kind: 'found', path: native, using: 'path' };
     const path = namedByWrapper(first, text, ports) ?? installed(provider, ports);
-    return path !== null ? { kind: 'found', path } : { kind: 'wrapper', file: first };
+    return path !== null ? { kind: 'found', path, using: 'path' } : { kind: 'wrapper', file: first };
 }
 
 /** What is wrong when a wrapper hides the program, naming the file; `null` when nothing is. Ends without a full stop: callers go on. */

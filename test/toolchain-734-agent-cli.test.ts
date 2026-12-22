@@ -16,7 +16,7 @@ const core = async () => { const path: string = '../src/core/toolchain.js'; retu
 const tooOld = async () => { const path: string = '../src/core/claude-cli-version.js'; return import(path) as Promise<any>; };
 const healthMain = async () => { const path: string = '../src/main/provider-health.js'; return import(path) as Promise<any>; };
 
-const health = (over: Record<string, unknown>) => ({ provider: 'claude', ok: true, installed: true, signedIn: true, version: '2.1.316', program: NATIVE, fault: null, words: null, checkedAt: 1, ...over });
+const health = (over: Record<string, unknown>) => ({ provider: 'claude', ok: true, installed: true, signedIn: true, version: '2.1.316', program: NATIVE, fault: null, words: null, checkedAt: 1, copy: { using: 'genie', path: NATIVE, others: [] }, ...over });
 const NATIVE = 'C:\\Users\\u\\.local\\bin\\claude.exe';
 const NPM_COPY = 'C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe';
 
@@ -40,11 +40,10 @@ describe('Update plans from the program the agent runs', () => {
         expect(steps[0]).toMatchObject({ binary: NATIVE, args: ['update'] });
     });
 
-    it('an npm copy is replaced by the native install, then the npm package is removed (as a repair does)', async () => {
+    it('an npm copy: the native install is made, which the agents run from then on; the npm package stays (Tynn #1155)', async () => {
         const { planCliUpdate } = await coreCli();
-        const steps = planCliUpdate({ provider: 'claude', platform: 'win32', health: health({ program: NPM_COPY }) });
-        expect(steps.map((s: { binary: string }) => s.binary)).toEqual(['powershell.exe', 'npm']);
-        expect(steps[1]).toMatchObject({ args: ['uninstall', '-g', '@anthropic-ai/claude-code'] });
+        const steps = planCliUpdate({ provider: 'claude', platform: 'win32', health: health({ program: NPM_COPY, copy: { using: 'npm', path: NPM_COPY, others: [] } }) });
+        expect(steps.map((s: { binary: string }) => s.binary)).toEqual(['powershell.exe']);
     });
 
     it('Codex updates by its installer; a CLI that cannot run is a Repair, not an Update', async () => {

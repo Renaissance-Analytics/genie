@@ -597,7 +597,7 @@ row_safe-mode() { need_build && need_display && on_display timeout 540 node scri
 row_hang() { need_build && need_display && on_display timeout 540 node scripts/hang-cdp.mjs; }
 row_renderer-crash() { need_build && need_display && on_display timeout 420 node scripts/renderer-crash-cdp.mjs; }
 # CLI UPDATES IN THE REAL APP (Tynn #1067): at start, an older Claude Code (its own installer, the row's own home) is updated
-# before anything starts; then a manual Update with an agent running drains it around the update and starts it again.
+# beside the host's start, its agents held meanwhile; then a manual Update with an agent running drains it around the update and starts it again.
 row_cli-drain() { need_build && need_display && on_display timeout 1500 env CLI_DRAIN_CDP_PORT=9471 CLI_DRAIN_INSPECT=9472 node scripts/cli-drain-real-cdp.mjs; }
 # Move workspace with an agent running: it resumes its conversation in the new folder; a link's target outside is untouched (Tynn #1133).
 row_move-workspace() { need_build && need_display && on_display timeout 1200 env MOVE_WS_CDP_PORT=9475 MOVE_WS_INSPECT=9476 node scripts/move-workspace-cdp.mjs; }
