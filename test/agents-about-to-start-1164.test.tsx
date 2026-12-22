@@ -21,7 +21,10 @@ import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost, type HostApi } from '../src/main/remote-host.js';
 import { Store } from '../src/main/store.js';
 import { Dashboard } from '../src/renderer/components/Dashboard.js';
-import { MobileAgentList } from '../src/renderer/components/MobileShell.js';
+import { MobileAgent, MobileAgentList } from '../src/renderer/components/MobileShell.js';
+import { Shell } from '../src/renderer/Shell.js';
+import { EMPTY_SNAPSHOT, type AgentDetail } from '../src/renderer/bridge.js';
+import { agentStatusStyle } from '../src/renderer/agent-status-color.js';
 import { AgentWindows, connectRemote } from '../src/renderer/remote-bridge.js';
 import { allowEveryPairing } from './support/allow-every-pairing.js';
 
@@ -209,5 +212,74 @@ describe('on screen', () => {
         expect(html).toContain('Could not start');
         expect(html).toContain('1 starting');
         expect(html).not.toMatch(/Stopped|stopped</);
+    });
+});
+
+describe('the agent’s own page says what its row says', () => {
+    const detail = (over: Partial<AgentDetail> = {}): AgentDetail => ({ agent: { id: 'atlas', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w', workspaceId: 'docs' }, session: null, rows: [], turns: 3, cost: null, refusal: null, ...over });
+    const up = { running: true, turnState: 'idle', startedAt: 1, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null, plan: null } as unknown as LiveSession;
+    /** This machine's window and a remote one draw the same Shell from the host's snapshot. */
+    const page = (r: AgentRow, over: Partial<AgentDetail> = {}, os = false) => {
+        const box = document.createElement('div');
+        box.innerHTML = renderToStaticMarkup(
+            <Shell route="genie://agent/atlas?tab=stream" snapshot={{ ...EMPTY_SNAPSHOT, agents: os ? [] : [r], osAgent: os ? r : null, workspaces: [{ id: 'docs', path: '/w', agentsKnown: true }] }} servable={['dashboard', 'agent']}
+                agentDetail={detail(over)} agentResolved selectedRowId={null} chatThread={null} pinned={null} onNavigate={() => {}} onOpenAgent={() => {}} onAddAgent={() => {}} onAddWorkspace={() => {}}
+                onOpenPalette={() => {}} onSelectRow={() => {}} onSend={() => {}} onCloseChat={() => {}} answeringApproval={null} onAnswerApproval={() => {}} onAnswerDeckItem={() => {}} />);
+        const bar = box.querySelector('[data-bar-status]')!;
+        return { box, pill: bar.querySelector('[data-pill]')!, dot: bar.querySelector('[data-fidelity]')!.outerHTML };
+    };
+    const colour = (state: 'starting' | 'broken' | 'idle') => Object.values(agentStatusStyle(state))[0] as string;
+
+    it('starting: the header’s word, its dot’s colour, and the hold’s words with the spinner a held start has', () => {
+        for (const os of [false, true]) {
+            const { box, pill, dot } = page(starting('atlas'), {}, os);
+            expect(pill.getAttribute('data-pill')).toBe(statusOf(starting('atlas')).word);
+            expect(pill.getAttribute('title')).toBe(HELD);
+            expect(pill.className).not.toMatch(/--danger|--warning/);
+            expect(dot).toContain(`--agent-status:${colour('starting')}`);
+            expect(box.querySelector('[data-start-held]')?.textContent).toContain(HELD);
+            expect(box.querySelector('[data-start-refusal]')).toBeNull();
+        }
+    });
+    it('could not start: the header says so, with why, in red; the reason stands in the page once', () => {
+        const { box, pill, dot } = page(failed('atlas'), { refusal: WHY });
+        expect(pill.getAttribute('data-pill')).toBe('Could not start');
+        expect(pill.getAttribute('title')).toBe(WHY);
+        expect(pill.className).toContain('--danger');
+        expect(dot).toContain(`--agent-status:${colour('broken')}`);
+        expect(box.querySelector('[data-start-refusal]')?.textContent).toContain(WHY);
+        expect(box.querySelector('[data-start-held]')).toBeNull();
+    });
+    it('a session that was up before and is not running now: its row’s word still', () => {
+        expect(page(starting('atlas'), { session: { ...up, running: false } as LiveSession }).pill.getAttribute('data-pill')).toBe('Starting');
+    });
+    it('CONTROL: nothing to say, or running already though the row lags: its own words, no spinner', () => {
+        const quit = page(row('atlas'));
+        expect(quit.pill.getAttribute('data-pill')).toBe('Not started');
+        expect(quit.dot).toContain(`--agent-status:${colour('idle')}`);
+        const running = page(starting('atlas'), { session: up });
+        expect(running.pill.getAttribute('data-pill')).toBe('Idle');
+        expect(running.box.querySelector('[data-start-held]')).toBeNull();
+    });
+
+    const phone = (r: AgentRow, over: Partial<AgentDetail> = {}) => {
+        const box = document.createElement('div');
+        box.innerHTML = renderToStaticMarkup(<MobileAgent detail={detail(over)} coming={r.coming} sending={false} onBack={() => {}} onSend={() => {}} onStart={() => {}} onResumeLimit={() => {}} needs={[]} answering={null} onAnswer={() => {}} />);
+        return { box, word: box.querySelector('header [data-running]')! };
+    };
+    it('the phone’s page: the same words', () => {
+        const wait = phone(starting('atlas'));
+        expect(wait.word.textContent).toBe('Starting');
+        expect(wait.word.className).not.toMatch(/--danger|--success/);
+        expect(wait.box.querySelector('[data-start-held]')?.textContent).toContain(HELD);
+        const no = phone(failed('atlas'), { refusal: WHY });
+        expect(no.word.textContent).toBe('Could not start');
+        expect(no.word.className).toContain('--danger');
+        expect(no.box.querySelector('[data-refusal]')?.textContent).toContain(WHY);
+        // CONTROL
+        expect(phone(row('atlas')).word.textContent).toBe('not running');
+        expect(phone(starting('atlas'), { session: up }).word.textContent).toBe('running');
+        // The phone's app gives it from the snapshot its list reads.
+        expect(readFileSync('src/renderer/App.tsx', 'utf8')).toMatch(/<MobileAgent\s[^]*?coming=\{comingOf\(snapshot, agentId\)\}/);
     });
 });
