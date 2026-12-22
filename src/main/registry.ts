@@ -4,6 +4,7 @@ import type { CarryOver } from '../core/carry-over.js';
 import { OS_AGENT_NAME, agentRecord, mintAgentId, type AgentRecord, type AgentId, type AgentPermissions, type PlanStepRecord, threadIdIsResumable } from '../core/identity.js';
 import type { IssueWatchSetting } from '../core/issue-watch.js';
 import { agentRowFor, type LiveSession } from '../core/roster.js';
+import type { ComingAgent } from '../core/restore-states.js';
 import type { DeckItem, SignalState } from '../core/deck.js';
 import type { GenieSnapshot } from '../renderer/bridge.js';
 import { Store, type RecordChange, type RecordPatch, type WorkspaceRecord } from './store.js';
@@ -64,6 +65,7 @@ export class Registry {
     readonly #mailVisibility = new WorkspaceMailVisibility();
     #probe: SessionProbe = () => null;
     #observed: (id: AgentId) => TakeOverProbe | null = () => null;
+    #coming: (id: AgentId) => ComingAgent | null = () => null;
     #handoff: (id: AgentId) => { text: string; at: number } | null = () => null;
     #listeners = new Set<(snapshot: GenieSnapshot) => void>();
     #recordListeners = new Set<(agentId: AgentId) => void>();
@@ -278,6 +280,16 @@ export class Registry {
         this.#observed = probe;
     }
 
+    /** What the host will do with an agent that does not run (Tynn #1164): said beside its stopped row, in every snapshot. */
+    setComing(coming: (id: AgentId) => ComingAgent | null): void {
+        this.#coming = coming;
+    }
+
+    #withComing(row: AgentRow): AgentRow {
+        const coming = row.state === 'stopped' ? this.#coming(row.id as AgentId) : null;
+        return coming ? { ...row, coming } : row;
+    }
+
     /** An agent's last finished turn's handoff (the attention store's record), for the workspace dashboard (q_09d1f4a0). */
     setHandoffProbe(probe: (id: AgentId) => { text: string; at: number } | null): void {
         this.#handoff = probe;
@@ -329,7 +341,7 @@ export class Registry {
                 // else, and the row says so (§4.1). Otherwise the declared row as before.
                 .map((record) => {
                     const observed = this.#observed(record.id);
-                    const row = observed ? observedRowFor(record, observed, now()) : agentRowFor(record, this.#probe(record.id), now);
+                    const row = observed ? observedRowFor(record, observed, now()) : this.#withComing(agentRowFor(record, this.#probe(record.id), now));
                     return { ...row, handoff: this.#handoff(record.id) };
                 }),
             // GENIE'S OWN ROW, beside the workspace agents (the design mockup's `genie · default agent · not in a workspace`
@@ -338,7 +350,7 @@ export class Registry {
                 const os = this.osAgent();
                 if (!os) return null;
                 const observed = this.#observed(os.id);
-                return observed ? observedRowFor(os, observed, now()) : agentRowFor(os, this.#probe(os.id), now);
+                return observed ? observedRowFor(os, observed, now()) : this.#withComing(agentRowFor(os, this.#probe(os.id), now));
             })(),
             // `agentsKnown` is TRUE only once the store has actually been read. Before that the
             // rail must render no counts at all: a `0` on first paint says "this workspace is

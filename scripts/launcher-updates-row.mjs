@@ -687,6 +687,53 @@ async function addProcessAndSite(session) {
     return { keptPid: keptIn(up)?.pid ?? null };
 }
 
+/** 15f: the launcher opened Genie again after the swap. Its window has no debugger port: it is ended, and the row opens a client of its own. */
+async function reopenedByLauncher(logAt, expectBuild) {
+    step('15f', `the window left when the host installed, and the launcher opened Genie again, on the client ${expectBuild} (≤ 60 s)`);
+    const reopened = await until(() => {
+        const m = /Genie opened again after the host's update \((\{.*\})\)/.exec(readOr(LAUNCHER_LOG).slice(logAt));
+        try { return m ? JSON.parse(m[1]) : null; } catch { return null; }
+    }, 60_000);
+    if (Number.isInteger(reopened?.pid)) installedClientPids.add(reopened.pid);
+    check(reopened?.program === expectBuild, `15f. the launcher opened Genie again after the swap, on the client ${expectBuild} ("drain and swap the host, then refresh the UI")`, JSON.stringify(reopened));
+    if (Number.isInteger(reopened?.pid)) { endPid(reopened.pid); await until(() => (!alive(reopened.pid) ? true : null), 15_000); }
+}
+
+/** What the open Dashboard says (Tynn #1164): each agent's row, and whether the board says that it shows none. */
+async function dashboardNow(session, ids) {
+    const frame = await callFunction((method, params) => session.cdp.send(method, params, 15_000), (wanted) => {
+        document.querySelector('[data-nav="genie://dashboard"]')?.click();
+        return {
+            none: document.body.textContent.includes('No agents shown'),
+            rows: wanted.map((id) => {
+                const row = [...document.querySelectorAll('[role="row"][data-agent]')].find((r) => r.dataset.agent === id);
+                return { id, state: row?.dataset.state ?? null, status: row?.querySelector('[data-column="status"]')?.textContent ?? null };
+            }),
+        };
+    }, [ids]);
+    return frame?.result?.result?.value ?? { none: null, rows: [], error: JSON.stringify(frame?.error ?? frame?.result?.exceptionDetails ?? frame) };
+}
+/** The Dashboard as the page draws it: another window over it (the launcher's Updates) is not in the picture. */
+async function dashboardShot(session, name) {
+    const frame = await session.cdp.send('Page.captureScreenshot', { format: 'png' }, 30_000);
+    const data = frame?.result?.data;
+    if (check(typeof data === 'string', `the Dashboard was photographed (${name})`, JSON.stringify(frame?.error ?? ''))) writeFileSync(join(run.out, name), Buffer.from(data, 'base64'));
+}
+/**
+ * WHILE THE NEW HOST HOLDS ITS AGENTS (Tynn #1164, issue #850): a client opened during the hold shows each of them in the
+ * Dashboard's rows as starting, in the hold's words. It stays open, to be read again once they run.
+ */
+async function dashboardDuringHold(hostBuild) {
+    step('14h', 'the Dashboard while the agents wait for the tool update (≤ 20 s)');
+    const held = keep(await openClient({ label: 'held', id: '14h', port: PORT, launcherExe: LAUNCHER, hostBuild }));
+    const ids = agents.map((ag) => ag.id);
+    const asWanted = (d) => d.none === false && d.rows.length === AGENTS && d.rows.every((r) => r.state === 'starting' && /^Starting/.test(r.status ?? '') && /starts by itself/.test(r.status));
+    const board = await until(async () => { const d = await dashboardNow(held, ids).catch(() => null); return d && asWanted(d) ? d : null; }, 20_000) ?? await dashboardNow(held, ids);
+    check(asWanted(board), `14h. all ${AGENTS} agents are in the Dashboard's rows as starting, in the hold's words, and it does not say that none are shown`, JSON.stringify(board));
+    await dashboardShot(held, `host-update-slow-tools-held-${OS}.png`);
+    return held;
+}
+
 async function hostUpdate(broken) {
     const hung = broken === 'hang';
     const slow = ROW === 'host-update-slow-tools';
@@ -767,6 +814,9 @@ async function hostUpdate(broken) {
     if (broken) check(st.host?.current === OLD && st.client?.current === OLD, `14d. state.json went back: host ${OLD}, client ${OLD}`, JSON.stringify(st));
     else check(st.host?.current === NEW && st.host?.previous === OLD && st.client?.current === NEW, `14d. state.json: host ${NEW} (previous ${OLD}), client ${NEW}`, JSON.stringify(st));
 
+    if (slow) await reopenedByLauncher(logAt, expectBuild);
+    const held = slow ? await dashboardDuringHold(rec?.build ?? expectBuild) : null;
+
     step('15', 'every agent back ONCE: the providers under the new host (≤ 120 s), then 10 s for a second start to show');
     const newHost = rec?.pid ?? -1;
     const withSpawnHosts = () => new Set([...hostPids, ...spawnHostPids(readOr(HOST_LOG))]);
@@ -792,6 +842,15 @@ async function hostUpdate(broken) {
 
     const said = readOr(LIFECYCLE_LOG).slice(lifecycleAt).split(/\r?\n/);
     const lineOf = (re) => said.findIndex((l) => re.test(l));
+    if (held) {
+        // The same window, never reloaded: each row went from starting to running by the host's own word.
+        const ids = agents.map((ag) => ag.id);
+        const running = (d) => d.none === false && d.rows.length === AGENTS && d.rows.every((r) => ['working', 'cooling', 'idle'].includes(r.state));
+        const board = await until(async () => { const d = await dashboardNow(held, ids).catch(() => null); return d && running(d) ? d : null; }, 30_000) ?? await dashboardNow(held, ids);
+        check(running(board), `15j. the Dashboard that said starting now shows all ${AGENTS} agents running`, JSON.stringify(board));
+        await dashboardShot(held, `host-update-slow-tools-after-${OS}.png`);
+        await endClient(held);
+    }
     if (slow) {
         // Against a launcher that waits a minute in all, with 90 s of update due.
         const serving = lineOf(/host serving /);
@@ -810,15 +869,7 @@ async function hostUpdate(broken) {
         shot(`${ROW}-all-back-${OS}.png`);
     }
 
-    step('15f', `the window left when the host installed, and the launcher opened Genie again, on the client ${expectBuild} (≤ 60 s)`);
-    const reopened = await until(() => {
-        const m = /Genie opened again after the host's update \((\{.*\})\)/.exec(readOr(LAUNCHER_LOG).slice(logAt));
-        try { return m ? JSON.parse(m[1]) : null; } catch { return null; }
-    }, 60_000);
-    if (Number.isInteger(reopened?.pid)) installedClientPids.add(reopened.pid);
-    check(reopened?.program === expectBuild, `15f. the launcher opened Genie again after the swap, on the client ${expectBuild} ("drain and swap the host, then refresh the UI")`, JSON.stringify(reopened));
-    // Its window has no debugger port: it is ended, and step 16 reads the agents in a client of this row's own.
-    if (Number.isInteger(reopened?.pid)) { endPid(reopened.pid); await until(() => (!alive(reopened.pid) ? true : null), 15_000); }
+    if (!slow) await reopenedByLauncher(logAt, expectBuild);
 
     step('16', `each agent's session runs again, read in a new client linked to the host ${expectBuild}`);
     await endClient(a);
