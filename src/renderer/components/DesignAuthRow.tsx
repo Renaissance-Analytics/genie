@@ -2,10 +2,10 @@ import { Badge, Button } from '@particle-academy/react-fancy';
 import type { DesignAuthView } from '../../core/design-auth.js';
 
 /**
- * CLAUDE DESIGN'S AUTHORIZATION (Tynn #480), where the Claude accounts are. Genie keeps one state for it; whether Claude Code
- * keeps one sign-in per machine or per account is not measured, so the row does not say (Tynn #1165). Its state (Authorized
- * only after the call that needed it succeeded) and one-click Design sign-in, which opens Claude Code as the active
- * account (named here before the click, Tynn #1161) for the person to type /design-login.
+ * CLAUDE DESIGN'S AUTHORIZATION (Tynn #480), where the Claude accounts are: the ACTIVE account's, kept per account, so it
+ * changes with a switch (Tynn #1161). Whether Claude Code keeps one sign-in per machine or per account is not measured, so the
+ * row does not say (Tynn #1165). Its state (Authorized only after the call that needed it succeeded) and one-click Design
+ * sign-in, which opens Claude Code as the active account (named here before the click, Tynn #1161) for the person to type /design-login.
  */
 export function DesignAuthRow({ design, account, onSignIn }: { design: DesignAuthView; account?: string | undefined; onSignIn?: (() => void) | undefined }) {
     return (

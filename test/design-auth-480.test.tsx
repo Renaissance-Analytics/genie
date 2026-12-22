@@ -11,8 +11,8 @@ import { RateLimitPills } from '../src/renderer/components/Dashboard.js';
 import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
 
 /**
- * ACCOUNTS S7 (Tynn #480): CLAUDE DESIGN SIGN-IN, MACHINE-WIDE (decision 5: per-home Design authorization is undocumented
- * and unmeasured, and Claude Design's own refusal says it is per machine). One "Design sign-in" in the one provider home.
+ * ACCOUNTS S7 (Tynn #480): CLAUDE DESIGN SIGN-IN. Its state is kept per account and the active one's is shown (Tynn #1161;
+ * design-per-account-1161.test.ts); one "Design sign-in", for the active account.
  * Genie says "Authorized" only after the operation that needed it succeeds, never because the Design terminal closed: closing
  * it without success leaves "Not authorized", and the next success of that same operation marks it. Fixtures name no person.
  */
@@ -62,16 +62,18 @@ describe('S7: which operation it was, across a tool call\'s updates', () => {
     });
 });
 
-describe('S7: one state for the machine, kept across a restart', () => {
+describe('S7: the state is kept across a restart', () => {
+    const ID = `account_${'a'.repeat(32)}`;
     it('applied, saved, and read back', () => {
         let saved: unknown;
         const book = new DesignAuthBook(() => undefined, (s) => { saved = JSON.parse(JSON.stringify(s)); });
-        book.apply({ kind: 'refused', operation: 'DesignSync' });
-        book.apply({ kind: 'login-ended' });
-        expect(new DesignAuthBook(() => saved, () => {}).view()).toMatchObject({ state: 'login-ran', authorized: false });
+        book.apply({ kind: 'refused', operation: 'DesignSync' }, ID);
+        book.apply({ kind: 'login-ended' }, ID);
+        expect(new DesignAuthBook(() => saved, () => {}).view(ID)).toMatchObject({ state: 'login-ran', authorized: false });
     });
     it('CONTROL: a saved state that is not one is Not checked', () => {
-        expect(new DesignAuthBook(() => 'garbage', () => {}).view()).toMatchObject({ state: 'unknown', authorized: false });
+        expect(new DesignAuthBook(() => 'garbage', () => {}).view(ID)).toMatchObject({ state: 'unknown', authorized: false });
+        expect(new DesignAuthBook(() => ({ accounts: { [ID]: { state: 'signed' } } }), () => {}).view(ID)).toMatchObject({ state: 'unknown', authorized: false });
     });
 });
 
@@ -117,9 +119,9 @@ describe('S7: wired through', () => {
         const host = source('src/main/genie-host.ts');
         // Not '...auth.json': the credential guard (account-credential-guard-477) rightly flags any such name under src/. Gate 1116-230736-6aebb1.
         expect(host).toContain("join(home, 'claude-design-state.json')");
-        expect(host).toMatch(/onDesignLoginEnded: \(\) => \{ designAuth\.apply\(\{ kind: 'login-ended' \}\);/);
-        expect(host).toMatch(/onDesignAuth: \(_agentId, event\) => designAuth\.apply\(event\)/);
-        expect(host).toMatch(/design: designAuthNow\?\.view\(\)/);
+        expect(host).toMatch(/onDesignLoginEnded: \(accountId\) => \{ designAuth\.apply\(\{ kind: 'login-ended' \}, accountId/);
+        expect(host).toMatch(/onDesignAuth: \(_agentId, event, accountId\) => designAuth\.apply\(event, accountId\)/);
+        expect(host).toMatch(/design: designAuthNow\?\.view\(accounts\.activeFor\('claude'\)\.id\)/);
         // The machine's one design sign-in is genie-host's, for the client that asked (Tynn #896).
         expect(source('src/main/host-sign-ins.ts')).toMatch(/design: async \(context\) => loginFor\(DESIGN_LOGIN, context\)/);
         expect(source('src/renderer/remote-bridge.ts')).toMatch(/designSignIn: \(\) => answer<SignInResult>\('logins\.design'\)/);
