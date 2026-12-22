@@ -59,7 +59,7 @@ export function claimsIn(text: string, notClaims: readonly NotAClaim[] = []): re
 
 const NEGATION = /(?<![a-z])(?:not|never|no|nor|neither|none|nobody|nothing|cannot|without|[a-z]+n['’]t)(?![a-z])/i;
 const QUOTED = /"[^"]*"|“[^”]*”/g;
-const ABOUT_SOMEBODY = /(?<![a-z])(?:you|your|yours|we|our|ours|genie|this (?:repo|repository|project|workspace|codebase|app|application|product|service|company))(?![a-z])/i;
+const ABOUT_SOMEBODY = /(?<![a-z])(?:you|your|yours|we|our|ours|genie|(?:this|the) (?:repo|repository|project|workspace|codebase|app|application|product|service|software|system|site|platform|company))(?![a-z])/i;
 
 /**
  * Why a declared reason does not hold, or null. It stops the plain mistakes, not a determined writer: "nobody doubts it
@@ -76,6 +76,6 @@ export function wrongReason({ sentence, because }: NotAClaim): string | null {
         case 'quotes':
             return wordsIn(sentence.replace(QUOTED, '')).length === 0 ? null : 'a word stands outside the quotes';
         case 'rule':
-            return ABOUT_SOMEBODY.test(sentence) ? 'it speaks of the reader, Genie or this workspace, not of what a law or scheme says' : null;
+            return ABOUT_SOMEBODY.test(sentence) ? 'it speaks of the reader, Genie or one product, not of what a law or scheme says' : null;
     }
 }
