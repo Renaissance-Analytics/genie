@@ -1,4 +1,5 @@
 import type { AccountRecord } from './accounts.js';
+import type { CliReading } from './cli-readings.js';
 import type { Headroom } from './headroom.js';
 import { usageFailureCode, type UsageFailure } from './usage-failure.js';
 
@@ -18,7 +19,12 @@ export interface UsageProbePorts {
      * THE ONE READ (Tynn #1084): the account's own limits, as its provider reports them. Today a one-turn probe in its folder
      * (main/claude-usage-read.ts); prism-acp's own read when it has one, with nothing else here changing.
      */
-    readonly read: (account: AccountRecord) => Promise<Headroom>;
+    readonly read: (account: AccountRecord, reading?: CliReading) => Promise<Headroom>;
+    /**
+     * Its turn on the provider's CLI (Tynn #1163, core/cli-readings.ts): not while that CLI is being replaced, and done again,
+     * whole, when an update had to end it, so whose home it is is asked again too. Absent: at once.
+     */
+    readonly turn?: <T>(account: AccountRecord, read: (reading: CliReading) => Promise<T>) => Promise<T>;
     /**
      * Why this account cannot be read here now (the default home is signed in to another), or `null` when it can. It may ask
      * Claude Code afresh (a live state not read yet must not refuse the account the person is signed in to).
@@ -72,9 +78,15 @@ export class UsageProbes {
 
     async #read(account: AccountRecord): Promise<UsageProbeOutcome> {
         try {
-            const refused = await this.#p.canRead(account);
-            if (refused !== null) { this.#failed.set(account.id, { code: refused.code, reason: refused.detail, at: this.#p.now() }); return 'failed'; }
-            const room = await this.#p.read(account);
+            const once = async (reading?: CliReading): Promise<{ refused: UsageFailure } | { room: Headroom }> => {
+                const refused = await this.#p.canRead(account);
+                if (refused !== null) return { refused };
+                reading?.signal.throwIfAborted();
+                return { room: await this.#p.read(account, reading) };
+            };
+            const got = await (this.#p.turn ? this.#p.turn(account, once) : once());
+            if ('refused' in got) { const { refused } = got; this.#failed.set(account.id, { code: refused.code, reason: refused.detail, at: this.#p.now() }); return 'failed'; }
+            const { room } = got;
             this.#failed.delete(account.id);
             this.#p.offer(account, room);
             return 'read';

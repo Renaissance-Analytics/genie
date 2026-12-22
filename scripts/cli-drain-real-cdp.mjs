@@ -19,6 +19,8 @@
  * agent running, Update on Claude Code's Toolchain row:
  *   - the stub's own event log: the session ended, the update ran with no session alive, a NEW session started after;
  *   - the agent runs again, the lifecycle log has the drain's lines in order, the row's result names who was started again;
+ *   - A USAGE READING OF GENIE'S OWN IS MID-TURN AT THE CLICK (Tynn #1163): it is a run of the same program, so the update
+ *     waits for it and then ends it, and it is read again after, with no failure ever shown for it;
  *   - a failing update (the stub told to fail) still starts the agent again, and the row says why.
  * The Toolchain row is photographed during the drain and after each result, at 1280x800.
  *
@@ -188,6 +190,8 @@ function stubCli(dir) {
     return file;
 }
 
+/** The agent's own sessions and turns; Genie's usage readings are `reading …` lines of their own (stub-claude-cli-1067.mjs). */
+const pidOf = (line) => / pid=(\d+) /.exec(line ?? '')?.[1] ?? null;
 const events = (state) => lines(readOr(join(state, 'events.log'))).filter(Boolean);
 const card = (cdp) => cdp.evaluate(`(() => { const li = document.querySelector('li[data-tool="claude-code"]'); return li ? { text: li.innerText.replace(/\\s+/g, ' ').slice(0, 300), updating: li.querySelector('[data-tool-updating]')?.textContent.trim() ?? null, refusal: li.querySelector('[data-tool-refusal]')?.textContent.trim() ?? null } : null; })()`);
 
@@ -233,15 +237,27 @@ async function partDrain() {
     writeFileSync(join(state, 'update-ms'), '8000');
     for (const line of lines(readOr(h.lifecycle)).filter((l) => /startup update/.test(l))) console.log(`  lifecycle: ${line.slice(0, 220)}`);
     const atStart = events(state);
-    const firstSession = atStart.findIndex((l) => / session start/.test(l));
+    const firstSession = atStart.findIndex((l) => / (?:session|reading) start/.test(l));
     const startUpdate = atStart.findIndex((l) => / update ok/.test(l));
     check(startUpdate >= 0 && (firstSession === -1 || firstSession > startUpdate), '3a. at start the stub was updated before any session of it began', atStart.slice(0, 4).join(' | '));
 
     step('4', 'the agent given a turn (its Claude Code session is spawned for it); then Update on Claude Code’s row');
     const running = await until(() => cdp.evaluate(`window.genieTest.agentDetail(${JSON.stringify(AGENT)}).then((d) => d?.session?.running === true && d.session.starting === false)`), 60_000);
+    // GENIE'S OWN USAGE READING, ON PURPOSE (Tynn #1163): asked for as the panel's "Check usage now" asks, and still in its turn
+    // when Update is clicked and when the agent has been stopped: longer than the agent's 12 s and the update's wait together.
+    const usage = () => inPage(cdp, () => window.genieTest.accounts().then((a) => (a?.providers ?? []).filter((p) => p.provider === 'claude').flatMap((p) => p.accounts.map((x) => ({ id: x.id, read: x.read, state: x.usage?.state ?? null })))));
+    await until(async () => (await usage()).some((a) => a.state === null || a.state === 'failed'), 30_000);
+    const readBefore = events(state).length;
+    writeFileSync(join(state, 'reading-ms'), '45000');
+    const account = (await usage())[0]?.id ?? null;
+    await inPage(cdp, (id) => window.genieTest.accountsAct({ kind: 'read-usage', provider: 'claude', id, manual: true }), account);
+    const readingTurn = await until(() => events(state).slice(readBefore).find((l) => / reading turn 1$/.test(l)) ?? null, 30_000, 200);
+    const readingPid = pidOf(readingTurn);
     // The CLI is spawned for a turn: the first one the stub holds open for 12 s, so the drain has a turn to wait for.
     const prompted = await cdp.evaluate(`(window.genieTest ?? window.genie).prompt(${JSON.stringify(AGENT)}, 'Work on it for a while.').then((r) => JSON.stringify(r))`, 30_000);
-    const live = await until(() => events(state).some((l) => / session start/.test(l)), 60_000);
+    const agentLine = await until(() => events(state).find((l) => / session start/.test(l)) ?? null, 60_000);
+    const live = agentLine !== null;
+    const agentPid = pidOf(agentLine);
     if (!check(running === true && Boolean(live), '4a. CONTROL: the agent runs, and a session of the stub runs for its turn', `running ${running}; prompt ${prompted}; ${events(state).filter((l) => / session start/.test(l)).length} session(s)`)) {
         console.log(`  agent: ${await whyOf(cdp, AGENT)}`);
         console.log(`  stub: ${events(state).join(' | ').slice(0, 1200)}`);
@@ -249,6 +265,11 @@ async function partDrain() {
     await cdp.evaluate(`window.location.hash = '#genie://toolchain'; true`);
     await until(() => cdp.evaluate(`Boolean(document.querySelector('li[data-tool="claude-code"]'))`), 120_000);
     const mark = events(state).length;
+    const stillReading = readingPid !== null && !events(state).some((l) => pidOf(l) === readingPid && / reading (?:turn 1 ended|end)$/.test(l));
+    check(stillReading, '4j. CONTROL: a usage reading of Genie’s own is in its turn when Update is clicked', readingTurn ?? `no reading; accounts ${JSON.stringify(await usage())}`);
+    const readingStates = [];
+    let watching = true;
+    const watch = (async () => { while (watching) { try { readingStates.push((await usage()).find((a) => a.id === account)?.state ?? 'none'); } catch { /* the page is busy */ } await sleep(400); } })();
     await cdp.evaluate(`(window.genieTest ?? window.genie).features.act({ kind: 'toolchain.update', tool: 'claude-code' }).then((r) => { window.__cliDrain = r?.toolchain ?? r; }, (e) => { window.__cliDrain = { error: String(e) }; }); true`);
     const waiting = await until(async () => { const c = await card(cdp); return c?.updating && /finish its turn|Stopping atlas/.test(c.updating) ? c : null; }, 60_000, 200);
     check(Boolean(waiting), '4b. the row says it asks atlas to finish its turn (the drain waits for the safe point)', waiting?.updating ?? 'not shown');
@@ -258,16 +279,24 @@ async function partDrain() {
     await shoot(cdp, 'cli-drain-manual-updating');
     const result = await until(() => cdp.evaluate(`window.__cliDrain ?? null`), 300_000, 500);
     const ev = events(state).slice(mark);
-    const ended = ev.findIndex((l) => / session end/.test(l));
+    const ended = ev.findIndex((l) => pidOf(l) === agentPid && / session end/.test(l));
     const ok = ev.findIndex((l) => / update ok/.test(l));
-    const turnEnded = ev.findIndex((l) => / turn 1 ended/.test(l));
+    const turnEnded = ev.findIndex((l) => pidOf(l) === agentPid && / turn 1 ended/.test(l));
     check(!ev.some((l) => / update refused/.test(l)) && ok >= 0, '4d. the update ran, and the stub never found a session alive at it', ev.join(' | '));
     check(ended >= 0 && ok > ended && (turnEnded === -1 || turnEnded < ended), '4e. the stub’s order: its turn ended at the safe point, the session ended, THEN the update', ev.join(' | '));
     const runningAgain = await until(() => cdp.evaluate(`window.genieTest.agentDetail(${JSON.stringify(AGENT)}).then((d) => d?.session?.running === true)`), 60_000);
     check(runningAgain === true, '4f. the agent runs again', String(runningAgain));
+    // THE READING (Tynn #1163): cut short for the update (it never ended its turn), read again by itself after it, and the person
+    // was never told it failed.
+    const readAgain = await until(() => { const now = events(state).slice(mark); const done = now.findIndex((l) => / update ok/.test(l)); return done >= 0 && now.slice(done + 1).some((l) => / reading turn 1 ended/.test(l)); }, 60_000);
+    const readOk = await until(async () => { const a = (await usage()).find((x) => x.id === account); return a?.read === true && a.state === null ? a : null; }, 30_000);
+    watching = false;
+    await watch;
+    check(readAgain === true && !events(state).some((l) => pidOf(l) === readingPid && / reading turn 1 ended/.test(l)), '4k. that reading was ended for the update, and read again after it', events(state).slice(mark).filter((l) => / reading |update/.test(l)).map((l) => l.slice(0, 90)).join(' | '));
+    check(readOk !== null && readingStates.length > 0 && !readingStates.includes('failed'), '4l. it was never shown as failed, and the account’s usage is read', `${[...new Set(readingStates)].join(', ')}; now ${JSON.stringify(await usage())}`);
     check(/Stopped and started again: atlas/.test(String(result?.result ?? '')), '4g. the result names who was started again', String(result?.result ?? JSON.stringify(result)).slice(0, 300));
     const log = readOr(h.lifecycle);
-    const order = [/cli drain provider=claude agents=atlas/, /cli drain provider=claude stopped=atlas/, /cli drain provider=claude update=ok/, /cli drain provider=claude restarted=atlas/].map((p) => at(log, p));
+    const order = [/cli drain provider=claude agents=atlas/, /cli drain provider=claude stopped=atlas/, /cli readings provider=claude: 1 running/, /cli readings provider=claude: ended/, /cli drain provider=claude update=ok/, /cli drain provider=claude restarted=atlas/].map((p) => at(log, p));
     check(order.every((n, i) => n >= 0 && (i === 0 || n > order[i - 1])), '4h. the lifecycle log has the drain’s lines in order', order.join(' < '));
     // ON ITS CONVERSATION: the session started again after the update is the UPDATED CLI, resuming the stub's session id
     // (`--resume`; the restart starts it at once), and a turn asked of it now is answered by that same session.
@@ -275,9 +304,9 @@ async function partDrain() {
     const updatedAt = after.findIndex((l) => / update ok/.test(l));
     const resumed = after.slice(updatedAt + 1).find((l) => / session start/.test(l)) ?? null;
     const updatedTo = / to=(\S+)/.exec(after[updatedAt] ?? '')?.[1] ?? '?';
-    const turnsBefore = events(state).filter((l) => / turn \d+$/.test(l)).length;
+    const turnsBefore = events(state).filter((l) => / \d+ pid=\d+ turn \d+$/.test(` ${l}`)).length;
     await cdp.evaluate(`(window.genieTest ?? window.genie).prompt(${JSON.stringify(AGENT)}, 'Carry on.').then((r) => JSON.stringify(r))`, 30_000);
-    const answered = await until(() => events(state).filter((l) => / turn \d+$/.test(l)).length > turnsBefore, 60_000);
+    const answered = await until(() => events(state).filter((l) => / \d+ pid=\d+ turn \d+$/.test(` ${l}`)).length > turnsBefore, 60_000);
     check(Boolean(resumed) && String(resumed).includes(`version=${updatedTo}`) && /--resume 5c1e7a2d/.test(String(resumed)) && Boolean(answered), '4i. the agent came back on the updated CLI, resuming its conversation, and answers the next turn', `${String(resumed).slice(0, 300)}; next turn answered ${Boolean(answered)}`);
     await shoot(cdp, 'cli-drain-manual-done');
 

@@ -148,11 +148,12 @@ async function measure(provider: string, ports: ProviderHealthPorts, program: Lo
  * check has answered it claims nothing (installed, signed in), as before; a check that throws leaves it not measured.
  */
 export class ProviderHealthBook {
-    readonly #check: (provider: string) => Promise<ProviderHealth>;
+    readonly #check: (provider: string, own: boolean) => Promise<ProviderHealth>;
     readonly #latest = new Map<string, ProviderHealth>();
     readonly #inFlight = new Map<string, Promise<ProviderHealth | null>>();
 
-    constructor(check: (provider: string) => Promise<ProviderHealth>) {
+    /** `own`: asked by the update or repair that holds the CLI, which must not wait for that hold (Tynn #1163). */
+    constructor(check: (provider: string, own: boolean) => Promise<ProviderHealth>) {
         this.#check = check;
     }
 
@@ -172,12 +173,20 @@ export class ProviderHealthBook {
     refresh(provider: string): Promise<ProviderHealth | null> {
         const running = this.#inFlight.get(provider);
         if (running) return running;
-        const run = this.#check(provider).then(
+        const run = this.#check(provider, false).then(
             (health) => { this.#latest.set(provider, health); return health; },
             () => { this.#latest.delete(provider); return null; },
         ).finally(() => this.#inFlight.delete(provider));
         this.#inFlight.set(provider, run);
         return run;
+    }
+
+    /** Measure it now, for the update or repair of that CLI: beside a check that waits for the update to end. */
+    measureNow(provider: string): Promise<ProviderHealth | null> {
+        return this.#check(provider, true).then(
+            (health) => { this.#latest.set(provider, health); return health; },
+            () => { this.#latest.delete(provider); return null; },
+        );
     }
 
     refreshAll(providers: readonly string[] = ACP_PROVIDERS): Promise<Array<ProviderHealth | null>> {

@@ -17,6 +17,10 @@ export interface ClaudeUsageReadOptions {
     readonly parentEnv?: Readonly<Record<string, string | undefined>>;
     readonly allowEnv?: readonly string[];
     readonly timeoutMs?: number;
+    /** End it now: this CLI is about to be replaced (Tynn #1163). It rejects as `ended`. */
+    readonly signal?: AbortSignal;
+    /** Told what settles once the process and all it started have left: the answer comes before that. */
+    readonly gone?: (left: Promise<unknown>) => void;
 }
 
 /**
@@ -47,10 +51,15 @@ export function readClaudeUsage(options: ClaudeUsageReadOptions): Promise<Headro
             if (settled) return;
             settled = true;
             clearTimeout(timer);
-            try { driver?.kill(); } catch { /* already gone */ }
+            options.signal?.removeEventListener('abort', stopped);
+            // Ended at once, with all it started; `stop` settles when nothing of it is left (`kill` does not say).
+            try { if (driver) { const left = driver.stop({ graceMs: 0 }); left.catch(() => {}); options.gone?.(left); } } catch { /* already gone */ }
             if ('room' in outcome) resolve(outcome.room); else reject(new UsageReadError(outcome.code, outcome.error));
         };
         const timer = setTimeout(() => finish({ code: USAGE_FAILURE.timeout, error: 'Claude Code did not answer in time' }), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+        const stopped = () => finish({ code: USAGE_FAILURE.ended, error: 'Claude Code is being updated, so this reading was ended' });
+        if (options.signal?.aborted) return stopped();
+        options.signal?.addEventListener('abort', stopped);
         try {
             driver = new ClaudeDriver({
                 cwd: options.cwd,
