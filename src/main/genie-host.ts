@@ -868,6 +868,7 @@ async function main(): Promise<void> {
     // TAKE OVER'S ONE OWNER (Tynn #553, P5d.5c): who has a TUI open. This host opens no window; whoever clicked opens its own.
     const takeOverHost = new TakeOverHost({
         accountFor: record => accounts.activeFor(record.provider),
+        accountEnvFor: (record) => settingsFollow.prepare(accounts.activeFor(record.provider)),
         terminals: terminalHost,
         openWindow: () => {},
         mcp: () => { const e = mcp?.endpoint() ?? null; return e ? { mcpUrl: e.url, token: e.token } : null; },

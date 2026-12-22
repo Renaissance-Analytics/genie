@@ -119,13 +119,13 @@ describe('settings that follow a switch (Tynn #1182)', () => {
     it.each([false, true])('a launch gets what the account\'s folder needs, over the workspace\'s own variable of that name (deferred %s)', async (deferred) => {
         const dir = await directory(), a = account('claude'), asked: string[] = [];
         const f = hostFixture(dir, a, deferred, {
-            serviceEnvFor: () => ({ DB_PORT: '4312', CLAUDE_CODE_PLUGIN_CACHE_DIR: '/workspace/other' }),
-            accountEnvFor: (it) => { asked.push(it.id); return { CLAUDE_CODE_PLUGIN_CACHE_DIR: '/main/plugins' }; },
+            serviceEnvFor: () => ({ DB_PORT: '4312', CLAUDE_CODE_PLUGIN_SEED_DIR: '/workspace/other' }),
+            accountEnvFor: (it) => { asked.push(it.id); return { CLAUDE_CODE_PLUGIN_SEED_DIR: '/main/plugins' }; },
         });
         f.host.start(agentRecord({ id: mintAgentId(), workspaceId: 'fixture', provider: 'claude', name: 'fixture' }), dir);
         await vi.waitFor(() => expect(f.seen).toHaveLength(1));
         expect(asked).toEqual([a.id]);
-        expect(f.seen[0]!.env).toMatchObject({ DB_PORT: '4312', CLAUDE_CODE_PLUGIN_CACHE_DIR: '/main/plugins' });
+        expect(f.seen[0]!.env).toMatchObject({ DB_PORT: '4312', CLAUDE_CODE_PLUGIN_SEED_DIR: '/main/plugins' });
     });
 });
 

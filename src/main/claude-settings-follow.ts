@@ -11,10 +11,14 @@ import { mayHoldKey, type FollowFound, type FollowPartId } from '../core/account
  *
  * - instructions: `CLAUDE.md` as ONE line that imports the main one (so what it imports is found from there); `rules/` linked;
  * - skills: `skills/`, `commands/`, `agents/`, `output-styles/`, `workflows/` linked as folders;
- * - plugins: the main plugin folder NAMED to Claude Code at launch (CLAUDE_CODE_PLUGIN_CACHE_DIR), never linked: through a link, an
- *   update from the account made the main records point into the account's folder, which goes when the account is removed. Which are
- *   on is `enabledPlugins`, in the account's own settings, so turning one off there is that account's;
+ * - plugins: the main plugin folder NAMED to Claude Code at launch as a SEED (CLAUDE_CODE_PLUGIN_SEED_DIR: loaded in place, never
+ *   written to), so an account cannot change it and what a plugin keeps for itself (`plugins/data`, where a key can be) is each
+ *   account's own. Never linked (an update from the account made the main records point into its folder) and not the shared root
+ *   CLAUDE_CODE_PLUGIN_CACHE_DIR (that shares `data`). Which are on is `enabledPlugins`, in the account's own settings;
  * - permission rules, model and look, hooks and status line: those keys, checked one by one, in the account's own settings.
+ *
+ * A PLUGIN'S OWN HOOKS COME WITH IT. `disableAllHooks` is the only switch for them, and in an account's settings it also turns off the
+ * project's hooks, Genie's own Stop hook among them (config-sync-targets.ts), so it is not set and the choice says so instead.
  *
  * WHAT THE ACCOUNT CHANGED IS THE ACCOUNT'S. Genie notes what it wrote (`.genie-follow.json`, only allowed values) and touches that
  * again only while it is still what Genie wrote. A folder or file the account has of its own is left. A part that no longer follows
@@ -28,7 +32,7 @@ const LOOK_KEYS = ['model', 'effortLevel', 'alwaysThinkingEnabled', 'outputStyle
 const RULE_LISTS = ['allow', 'deny', 'ask', 'additionalDirectories'] as const;
 const MODES: readonly unknown[] = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions'];
 const PLUGIN_ID = /^[\w.-]{1,100}@[\w.-]{1,100}$/;
-export const PLUGIN_DIR_VARIABLE = 'CLAUDE_CODE_PLUGIN_CACHE_DIR';
+export const PLUGIN_DIR_VARIABLE = 'CLAUDE_CODE_PLUGIN_SEED_DIR';
 const NOTE = '.genie-follow.json';
 
 type Json = Record<string, unknown>;

@@ -89,9 +89,14 @@ describe('what follows, part by part', () => {
         expect(importLine('C:\\my home\\CLAUDE.md')).toBe('@C:/my\\ home/CLAUDE.md\n');
         for (const name of ['rules', 'skills', 'agents']) expect(lstatSync(join(dir, name)).isSymbolicLink(), name).toBe(true);
         expect(readFileSync(join(dir, 'skills', 's', 'SKILL.md'), 'utf8')).toBe('S');
-        expect(env).toEqual({ CLAUDE_CODE_PLUGIN_CACHE_DIR: join(main, 'plugins') });
+        expect(env).toEqual({ CLAUDE_CODE_PLUGIN_SEED_DIR: join(main, 'plugins') });
         expect(existsSync(join(dir, 'plugins'))).toBe(false);
         expect(mine().enabledPlugins).toEqual({ 'p@m': true, 'q@m': false });
+    });
+    it('Genie never turns hooks off in an account: that would stop its own Stop hook in the project too', () => {
+        setMain({ disableAllHooks: true, theme: 'dark' });
+        apply();
+        expect(mine()).toEqual({ theme: 'dark' });
     });
     it('hooks and the status line stay unless ticked', () => {
         setMain({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] }, statusLine: { type: 'command', command: 'line' }, theme: 'dark' });
@@ -194,7 +199,7 @@ describe('the choice, per provider', () => {
         const { s, accounts } = host();
         s.prepareAll();
         expect(mine()).toEqual({ language: 'French' });
-        expect(Object.keys(s.prepare(accounts[1]!))).toEqual(['CLAUDE_CODE_PLUGIN_CACHE_DIR']);
+        expect(Object.keys(s.prepare(accounts[1]!))).toEqual(['CLAUDE_CODE_PLUGIN_SEED_DIR']);
         // The main account, and a provider Genie passes nothing on for, get nothing.
         expect([s.prepare(accounts[0]!), s.prepare(accounts[2]!)]).toEqual([{}, {}]);
         await s.choose('claude', 'separate');
@@ -235,7 +240,11 @@ describe('on screen', () => {
         const onAct = vi.fn<Act>(async () => ({ ok: true }));
         const block = settings(view('same', SAME), onAct);
         expect(block.textContent).toContain('your agents keep these settings from Main');
-        expect(block.textContent).toContain('Hooks, the status line, environment variables and your own MCP servers stay with Main.');
+        expect(block.textContent).toContain('Your own hooks, the status line, environment variables and your own MCP servers stay with Main.');
+        // Hooks a plugin or skill brings come with it: never promised away, and not said when neither follows.
+        expect(block.textContent).toContain('A plugin or skill that follows can still run hooks of its own.');
+        expect(settings(view('choose', ['look']), onAct).textContent).not.toContain('hooks of its own');
+        settings(view('same', SAME), onAct);
         expect(block.querySelectorAll('[data-follow-part]')).toHaveLength(0);
         await click([...block.querySelectorAll('button, [role="radio"]')].find((b) => b.textContent?.trim() === 'Choose'));
         expect(asked(onAct)).toEqual([{ kind: 'follow', provider: 'claude', mode: 'choose', parts: SAME }]);

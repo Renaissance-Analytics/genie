@@ -13,7 +13,7 @@ import type { TerminalOptions } from '../src/main/terminal-host.js';
 const OWN = '/genie/accounts/claude/own', NEXT = '/genie/accounts/claude/next';
 const account = (over: Partial<ProviderAccountHome> = {}): ProviderAccountHome => ({ provider: 'claude', home: '/home/fixture/.claude', legacy: false, ...over });
 
-function world(first: ProviderAccountHome, mcp = true) {
+function world(first: ProviderAccountHome, mcp = true, accountEnvFor?: () => Record<string, string>) {
     const opened: TerminalOptions[] = [], closed: string[] = [];
     let active = first, exit: (id: string, code: number) => void = () => {};
     const host = new TakeOverHost({
@@ -25,6 +25,7 @@ function world(first: ProviderAccountHome, mcp = true) {
             onExit: ((l: typeof exit) => { exit = l; return () => {}; }) as never,
         },
         openWindow: () => {},
+        ...(accountEnvFor ? { accountEnvFor } : {}),
         ...(mcp ? { mcp: () => ({ mcpUrl: 'http://127.0.0.1:4242/mcp', token: 'tok' }) } : {}),
     });
     const agent = (provider: 'claude' | 'codex' = 'claude') => agentRecord({ id: mintAgentId(), workspaceId: 'fixture', provider, name: 'fixture' });
@@ -48,6 +49,11 @@ describe('Take Over opens the TUI as the active account', () => {
         w.use(account({ configDir: NEXT }));
         w.host.start(w.agent(), '/work', 'claude');
         expect(w.opened.map((o) => o.env!.CLAUDE_CONFIG_DIR)).toEqual([OWN, NEXT]);
+    });
+    it('with the settings that follow a switch, as its agents have (Tynn #1182); the folder is still the account\'s', () => {
+        const w = world(account({ configDir: OWN }), true, () => ({ FOLLOWS: 'yes', CLAUDE_CONFIG_DIR: '/elsewhere' }));
+        w.host.start(w.agent(), '/work', 'claude');
+        expect(w.opened[0]!.env).toMatchObject({ FOLLOWS: 'yes', CLAUDE_CONFIG_DIR: OWN });
     });
     it('CONTROL: the default account, and another provider, name no folder', () => {
         const w = world(account());

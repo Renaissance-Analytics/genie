@@ -23,6 +23,8 @@ export interface FollowProvider {
     readonly parts: readonly FollowPart[];
     /** With `same`: what stays with the main account all the same, as a sentence's start. */
     readonly stays: string;
+    /** What comes along with a part that follows, whatever is off: said wherever that part is on. */
+    readonly brings: { readonly with: readonly FollowPartId[]; readonly words: string };
     /** What never follows, whatever is chosen. */
     readonly never: string;
 }
@@ -36,9 +38,10 @@ const FOLLOW: Readonly<Record<string, FollowProvider>> = {
             { id: 'plugins', label: 'Plugins', detail: 'The plugins you installed, on or off as you set them', on: true },
             { id: 'permissions', label: 'Permission rules', detail: 'What Claude Code may do without asking', on: true },
             { id: 'look', label: 'Model and look', detail: 'Default model, effort, output style, language, theme, shortcuts', on: true },
-            { id: 'hooks', label: 'Hooks and status line', detail: 'Commands Claude Code runs by itself. They can contain a key.', on: false },
+            { id: 'hooks', label: 'Your own hooks and status line', detail: 'Commands Claude Code runs by itself. They can contain a key.', on: false },
         ],
-        stays: 'Hooks, the status line, environment variables and your own MCP servers',
+        stays: 'Your own hooks, the status line, environment variables and your own MCP servers',
+        brings: { with: ['skills', 'plugins'], words: 'A plugin or skill that follows can still run hooks of its own.' },
         never: 'Sign-ins, keys and the commands that fetch them. Environment variables and your own MCP servers can hold keys too, so they stay with the account they were set up in.',
     },
 };

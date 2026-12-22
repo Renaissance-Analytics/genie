@@ -112,10 +112,14 @@ main folder. `src/main/claude-settings-follow.ts` passes on an allow-list, befor
 
 - `CLAUDE.md` as one line that imports the main file; `rules/`, `skills/`, `commands/`, `agents/`, `output-styles/` and `workflows/`
   as links to the main folders;
-- the main plugin folder by `CLAUDE_CODE_PLUGIN_CACHE_DIR`, and `enabledPlugins` in the account's own settings;
+- the main plugin folder as a read-only seed (`CLAUDE_CODE_PLUGIN_SEED_DIR`), and `enabledPlugins` in the account's own settings;
 - permission rules, model and look (and, only when chosen, hooks and the status line) as keys in the account's own `settings.json`.
 
 `settings.json` is never linked or copied. `env`, `apiKeyHelper` and the other key commands, MCP servers, sign-ins and any key not
 on the list never follow, and a rule or hook that looks as if it holds a key stays behind and is said. What the account changed is
 kept: `.genie-follow.json` in its folder notes what Genie wrote. The choice is one per provider (`account_settings_follow`); a
-provider without a follower has none. A plugin or a skill that follows can bring hooks or MCP servers of its own.
+provider without a follower has none.
+
+A plugin or a skill that follows brings its own hooks and MCP servers, whatever is chosen for hooks. Claude Code's only switch for
+them, `disableAllHooks`, would also turn off the project's hooks, Genie's Stop hook among them, so it is not used and Settings says
+so. What a plugin keeps for itself, and its MCP sign-ins, stay per account. The text of `CLAUDE.md` and skills is not scanned.

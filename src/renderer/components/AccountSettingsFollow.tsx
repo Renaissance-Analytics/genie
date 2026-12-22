@@ -26,6 +26,7 @@ export function AccountSettingsFollow({ provider, view, onAct }: { provider: str
         void onAct(action).then((r) => { if (!r.ok) setRefused({ action, reason: r.reason }); }, (e: unknown) => setRefused({ action, reason: e instanceof Error ? e.message : String(e) }));
     };
     const on = view.parts.filter((p) => p.on).map((p) => p.id);
+    const brings = known.brings.with.some((id) => on.includes(id)) ? ` ${known.brings.words}` : '';
     // Choose begins from what follows now; from Separate, from the usual parts.
     const choose = (mode: string) => { if (isFollowMode(mode) && mode !== view.mode) act({ kind: 'follow', provider, mode, ...(mode === 'choose' ? { parts: on.length > 0 ? on : known.parts.filter((p) => p.on).map((p) => p.id) } : {}) }); };
     const toggle = (id: FollowPartId, checked: boolean) => act({ kind: 'follow', provider, mode: 'choose', parts: checked ? [...on, id] : on.filter((x) => x !== id) });
@@ -34,7 +35,7 @@ export function AccountSettingsFollow({ provider, view, onAct }: { provider: str
             <div className="flex flex-wrap items-start gap-3">
                 <div className="flex min-w-48 flex-1 flex-col gap-0.5">
                     <span className="text-sm font-medium">{known.title}</span>
-                    <span className="text-[var(--fg-3)]">{`${words(view.mode, view.main, known.stays)} Agents use a change the next time they start.`}</span>
+                    <span className="text-[var(--fg-3)]">{`${words(view.mode, view.main, known.stays)}${brings} Agents use a change the next time they start.`}</span>
                 </div>
                 <MultiSwitch size="sm" list={MODES.map((m) => ({ value: m.value, label: m.label }))} value={view.mode} onValueChange={choose} aria-label={`${known.title} when you switch accounts`} />
             </div>
