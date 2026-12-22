@@ -14,7 +14,7 @@ import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js
  * THE POPOVER FOR CLAUDE ACCOUNTS OF THEIR OWN (Tynn #1011), on the two panes of Tynn #988. Each account's live state is what
  * Claude Code reports now (prism-acp `describe`), and a mismatch is prism's typed comparison (`check`): never text parsed.
  * An account with its own directory is switched to with ONE click (no terminal, no login TUI); one not signed in yet offers
- * Sign in (Claude Code's own login, in a window the person sees). Add account: subscription or Console. Every action is a
+ * Sign in (Claude Code's own login, in the browser). Add account: accounts-add-named-1181.test.tsx. Every action is a
  * react-fancy Button. Fixtures name no person.
  */
 const NOW = new Date(2026, 10, 21, 18, 0).getTime();
@@ -69,10 +69,10 @@ describe('the popover: live state, one-click switch, sign in, add', () => {
         expect(left.textContent).not.toMatch(/\bActive\b/);
     });
 
-    it('the footer\'s three rows (Add subscription, Add Console, Use another account) line up from the left edge', () => {
-        const pop = open();
-        const rows = ['account-add-subscription', 'account-add-console', 'account-use-another'].map((a) => pop.querySelector(`[data-action="${a}"]`)!);
-        for (const row of rows) { expect(row).not.toBeNull(); expect(row.className).toContain('justify-start'); expect(row.className).toContain('w-full'); }
+    it('the footer has one row, Add account, lined up from the left edge', () => {
+        const rows = [...open().querySelectorAll('[data-accounts-add] button')];
+        expect(rows.map((r) => r.getAttribute('data-action'))).toEqual(['account-add']);
+        expect(rows[0]!.className).toContain('justify-start'); expect(rows[0]!.className).toContain('w-full');
     });
 
     it('a mismatch is a badge saying which typed difference it is', () => {
@@ -123,23 +123,6 @@ describe('the popover: live state, one-click switch, sign in, add', () => {
         act(() => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; set.call(field, 'abc-123'); field.dispatchEvent(new Event('input', { bubbles: true })); });
         click(pop.querySelector('[data-action="sign-in-send-code"]'));
         expect(onAct).toHaveBeenCalledWith({ kind: 'submit-code', requestId: 'req-1', code: 'abc-123' });
-    });
-
-    it('Use another account (Claude) is the browser sign-in of a new account, not the provider\'s login window', () => {
-        const onAct = vi.fn<Act>(async () => ({ ok: true }));
-        const onSwitch = vi.fn<(provider: string, choose?: string) => void>();
-        click(open({ onAct, onSwitch }).querySelector('[data-action="account-use-another"]'));
-        expect(onAct).toHaveBeenCalledWith({ kind: 'use-another', method: 'subscription' });
-        expect(onSwitch).not.toHaveBeenCalled();
-    });
-
-    it('Add account offers a subscription or a Console (API-billed) account', () => {
-        const onAct = vi.fn<Act>(async () => ({ ok: true }));
-        const pop = open({ onAct });
-        click(pop.querySelector('[data-action="account-add-subscription"]'));
-        click(pop.querySelector('[data-action="account-add-console"]'));
-        // Opening the popover asks for its accounts' usage first (Tynn #1084).
-        expect(onAct.mock.calls.map((c) => c[0])).toEqual([{ kind: 'read-usage', provider: 'claude' }, { kind: 'add-claude', method: 'subscription' }, { kind: 'add-claude', method: 'console' }]);
     });
 
     it('every action in the chip is a react-fancy Button (source guard)', () => {

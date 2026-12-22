@@ -59,7 +59,8 @@ describe('on screen', () => {
     it('Forget refused for the active account: Retry looks again, so after a switch away it forgets', async () => {
         const onAct = vi.fn<Act>(async () => ({ ok: true }));
         settings(onAct, A);
-        await click(A, '[data-action="account-forget"]');
+        await click(A, '[data-row-menu]');
+        await act(async () => { document.querySelector<HTMLElement>('[data-row-item="forget"]')!.closest<HTMLElement>('[role="menuitem"]')!.click(); await flush(); });
         expect(row(A).querySelector('[data-account-refused]')!.textContent).toContain(forgetRefusal({ active: true, label: 'Account 1' })!);
         await click(A, '[data-account-refused] [data-action="account-retry"]');
         expect(asked(onAct)).toEqual([]);

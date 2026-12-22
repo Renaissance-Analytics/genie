@@ -125,18 +125,15 @@ describe('claudeLiveOf: what the popover shows of an account, from describe and 
 });
 
 describe('accountsActionOf: the new account actions, checked', () => {
-    it('accepts add (subscription or console) and switch', () => {
-        expect(accountsActionOf({ kind: 'add-claude', method: 'console' })).toEqual({ kind: 'add-claude', method: 'console' });
-        expect(accountsActionOf({ kind: 'add-claude', method: 'subscription', label: 'Work' })).toEqual({ kind: 'add-claude', method: 'subscription', label: 'Work' });
+    it('accepts sign in and switch', () => {
         // Signing in is the browser one (prism-acp login(), Tynn #1011): an account action, no window, no terminal.
         expect(accountsActionOf({ kind: 'sign-in', id: 'account_x' })).toEqual({ kind: 'sign-in', id: 'account_x' });
         expect(accountsActionOf({ kind: 'set-active', id: 'account_x' })).toEqual({ kind: 'set-active', id: 'account_x' });
     });
     it('refuses anything else', () => {
-        expect(accountsActionOf({ kind: 'add-claude', method: 'oauth-token' })).toBeNull();
-        expect(accountsActionOf({ kind: 'add-claude' })).toBeNull();
+        // An account is only ever added by signing it in (Tynn #1181): the action that added an empty one is gone.
+        expect(accountsActionOf({ kind: 'add-claude', method: 'console' })).toBeNull();
         expect(accountsActionOf({ kind: 'set-active' })).toBeNull();
-        expect(accountsActionOf({ kind: 'add-claude', method: 'console', key: 'sk-ant-x' })).toEqual({ kind: 'add-claude', method: 'console' });
     });
 });
 
