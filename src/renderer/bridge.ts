@@ -323,7 +323,7 @@ export interface GenieBridge {
     accountRetry?(agentId: string): Promise<{ ok: true } | { ok: false; reason: string }>;
     /** `Log in to Claude Design` (#1081): the interactive `claude` in the login window on this machine. Absent on an older host. */
     designLogin?(agentId: string): Promise<SignInResult>;
-    /** Design sign-in for the machine (Tynn #480), from the accounts popover or Settings: no agent needed. Absent on an older host. */
+    /** Design sign-in, as the active Claude account (Tynn #480, #1161), from the accounts popover or Settings: no agent needed. Absent on an older host. */
     designSignIn?(): Promise<SignInResult>;
     /**
      * `ok: false` = not sent; the renderer KEEPS the text (and its files) as an undelivered draft (§4.4). `reason` says

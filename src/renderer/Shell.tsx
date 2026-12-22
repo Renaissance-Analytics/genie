@@ -149,7 +149,7 @@ export interface ShellProps {
     onSwitchAccount?: ((provider: string, choose?: string) => void) | undefined;
     /** Rename or forget a known account (Tynn #484). */
     onAccountsAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
-    /** Design sign-in for the machine (Tynn #480). */
+    /** Design sign-in, as the active Claude account (Tynn #480, #1161). */
     onDesignSignIn?: (() => void) | undefined;
     /** Not now on a switch offer (S8). */
     onDismissSwitchOffer?: ((id: string) => void) | undefined;
