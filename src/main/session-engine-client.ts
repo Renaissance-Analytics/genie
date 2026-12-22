@@ -1,5 +1,6 @@
 import type { StreamEvent } from '../core/stream-event.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
+import type { StartRefused } from '../core/start-refused.js';
 import type { StartWhy } from '../core/start-why.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import type { readTynnPage } from './tynn-page-client.js';
@@ -863,7 +864,12 @@ export class SessionEngineClient {
         return !r || r.ledger === null || r.partial || r.view.historyPending === true;
     }
 
-    start(record: AgentRecord, cwd: string, how: { readonly why?: StartWhy } = {}): Promise<{ ok: true } | { ok: false; reason: string }> {
+    /** Whether that refusal is a hold (SessionHost.startHeld, Tynn #1159). */
+    startHeld(agentId: AgentId): boolean {
+        return this.#agents.get(agentId)?.view.refusalHeld === true;
+    }
+
+    start(record: AgentRecord, cwd: string, how: { readonly why?: StartWhy } = {}): Promise<{ ok: true } | StartRefused> {
         const env = Object.fromEntries(Object.entries((this.#options.env ?? (() => process.env))()).filter((e): e is [string, string] => typeof e[1] === 'string'));
         // The third place was the window's service env until Tynn #1044; it carries why the start was asked now (Tynn #1085).
         return this.#value('engine.start', [record, cwd, how.why ? { why: how.why } : {}, env], { ok: false, reason: NOT_CONNECTED });

@@ -26,6 +26,7 @@ import { MobileKeep, type MobileKeepProps } from './MobileKeep.js';
 import { ChatMessages } from './ChatFlyout.js';
 import { ChatProse } from './ChatProse.js';
 import { ProviderLogo } from './ProviderLogo.js';
+import { StartHeld } from './StartHeld.js';
 import { QuestionForm } from './QuestionForm.js';
 import { Stream } from './Stream.js';
 import { personLine } from '../../core/person-text.js';
@@ -491,7 +492,8 @@ export function MobileAgent({ detail, sending, onBack, onSend, onStart, onResume
                 </Tabs>
             </nav>
             {reconnecting ? <Reconnecting /> : null}
-            {detail.refusal ? <p data-refusal className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--danger)]">{detail.refusal}</p> : null}
+            {detail.refusal && detail.refusalHeld === true ? <StartHeld words={detail.refusal} className="shrink-0 border-b border-[var(--border-1)] px-4 py-2" />
+                : detail.refusal ? <p data-refusal className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--danger)]">{detail.refusal}</p> : null}
             {held ? (
                 <div data-mobile-limit className="flex shrink-0 items-center gap-3 border-b border-[var(--border-1)] px-4 py-2 text-xs">
                     <span className="text-[var(--warning)]" {...(limitTitle(detail.session?.limit) ? { title: limitTitle(detail.session?.limit)! } : {})}>Paused · {held}</span>

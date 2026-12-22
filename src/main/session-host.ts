@@ -14,6 +14,7 @@ import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
 import { resetsIn, type Headroom, type ReadingStamp } from '../core/headroom.js';
 import type { McpServerReport } from '../core/mcp-missing.js';
+import type { StartRefused } from '../core/start-refused.js';
 import type { Comms } from '../core/comms.js';
 import { supervisorFailureWords } from '../core/supervisor-failure.js';
 import { readFileSync, statSync } from 'node:fs';
@@ -649,12 +650,13 @@ export class SessionHost {
     readonly #threadInAccount: (threadId: string, configDir: string | null) => 'present' | 'absent' | 'indeterminate';
     readonly #accountsOf: ((provider: string) => readonly AccountRecord[]) | undefined;
     readonly #launchBlocked: ((account: AccountRecord) => string | null) | undefined;
+    readonly #launchHeld: ((provider: string) => string | null) | undefined;
     readonly #onAccountUsed: ((account: AccountRecord) => void) | undefined;
     readonly #onMovesChanged: (() => void) | undefined;
     /** Tynn #1089: an agent's limit hold began or ended (what the active-out rule acts on). */
     readonly #onHeldChanged: ((provider: string) => void) | undefined;
     /** Starts a sign-in in their account's folder refused (Tynn #1011), as they were asked: started when the sign-in is over (`launchUnblocked`). */
-    readonly #blockedStarts = new Map<AgentId, { readonly record: AgentRecord; readonly cwd: string; readonly how: StartHow; readonly reason: string }>();
+    readonly #blockedStarts = new Map<AgentId, { readonly record: AgentRecord; readonly cwd: string; readonly how: StartHow; readonly reason: string; readonly held: boolean }>();
     /** The Claude folder of each run that is stopping, or that a stop could not end: its process is in that folder until it has ended. */
     readonly #stoppingIn = new Map<AgentId, string>();
     /** Agents being moved to the active account now (Tynn #1011): one move at a time per agent. */
@@ -834,6 +836,8 @@ export class SessionHost {
         accountsOf?: (provider: string) => readonly AccountRecord[];
         /** Why nothing may launch in that account's folder now (a sign-in is running there, Tynn #1011), or `null`. */
         launchBlocked?: (account: AccountRecord) => string | null;
+        /** Why that provider's agents wait for now (its CLI may be replaced, Tynn #1153), or `null`: progress, not a failure (Tynn #1159). */
+        launchHeld?: (provider: string) => string | null;
         /** An agent launched on this account (Tynn #1084): its first use, so its usage can be read (the probe's own rules apply). */
         onAccountUsed?: (account: AccountRecord) => void;
         /** An agent turned out to stay on its account, or stopped staying (Tynn #1084): the Accounts panel's count changed. */
@@ -895,6 +899,7 @@ export class SessionHost {
         this.#threadInAccount = options.threadInAccount ?? realThreadInAccount;
         this.#accountsOf = options.accountsOf;
         this.#launchBlocked = options.launchBlocked;
+        this.#launchHeld = options.launchHeld;
         this.#onAccountUsed = options.onAccountUsed;
         this.#onMovesChanged = options.onMovesChanged;
         this.#onHeldChanged = options.onHeldChanged;
@@ -1210,7 +1215,7 @@ export class SessionHost {
         for (const [id, entry] of this.#running) { entry.session.releaseWork(); this.#emit(id); }
     }
 
-    start(record: AgentRecord, cwd: string, how: StartHow = {}): { ok: true } | { ok: false; reason: string } {
+    start(record: AgentRecord, cwd: string, how: StartHow = {}): { ok: true } | StartRefused {
         const existing = this.#running.get(record.id);
         // This start is the newest word on the agent: one a sign-in refused earlier no longer waits to be started.
         this.#blockedStarts.delete(record.id);
@@ -1270,12 +1275,15 @@ export class SessionHost {
         const staysFrom = stayed?.from ?? null;
         if (stayed !== null) account = stayed.on;
         // Never a launch in a folder a sign-in is running in (prism-acp: one process per folder at a time; Tynn #1011).
-        const blocked = account ? this.#launchBlocked?.(account) ?? null : null;
+        const signingIn = account ? this.#launchBlocked?.(account) ?? null : null;
+        // Nor on a CLI that may be being replaced (Tynn #1153): that one is a hold, marked as one (Tynn #1159).
+        const blocked = signingIn ?? this.#launchHeld?.(record.provider) ?? null;
         if (blocked !== null) {
+            const held = signingIn === null;
             // "It starts once the sign-in is over": kept as it was asked, and started then (`launchUnblocked`).
-            this.#blockedStarts.set(record.id, { record, cwd, how, reason: blocked });
+            this.#blockedStarts.set(record.id, { record, cwd, how, reason: blocked, held });
             this.refusals.set(record.id, blocked); this.#emit(record.id);
-            return { ok: false, reason: blocked };
+            return { ok: false, reason: blocked, ...(held ? { held: true as const } : {}) };
         }
         // Genie's provided servers after the rest (Tynn #1017), unless off for this agent or its workspace, read per launch.
         const withBuiltIn = (servers: readonly McpServer[]): readonly McpServer[] => {
@@ -1640,6 +1648,14 @@ export class SessionHost {
     }
 
     /**
+     * WHETHER THE AGENT'S REFUSAL (`refusals`) IS A HOLD (Tynn #1159): it starts by itself once its CLI is settled. Every
+     * start forgets it first, so a real refusal after one is never read as a hold.
+     */
+    startHeld(agentId: AgentId): boolean {
+        return this.#blockedStarts.get(agentId)?.held === true;
+    }
+
+    /**
      * A SIGN-IN IN AN ACCOUNT'S FOLDER IS OVER, however it ended (Tynn #1011; the review of #2139). A start it refused said "it
      * starts once the sign-in is over", so it starts now: as it was asked, for the agent's record as it is now (one removed
      * meanwhile is not started), under every refusal a start has; its sign-in refusal is gone either way. One whose folder is
@@ -1906,7 +1922,7 @@ export class SessionHost {
         const first = respawnDecision({ ...base, store: 'absent' });
         if (first.kind === 'stay' || first.kind === 'wait') return;
         // The new account's folder is signing in: the move waits for its end (the next change asks again).
-        if (this.#launchBlocked?.(active) != null) return;
+        if (this.#launchBlocked?.(active) != null || this.#launchHeld?.(active.provider) != null) return;
         // Only now is the store asked: it is the one look before anything is stopped.
         // FRESH (Tynn #1084): the person chose a new conversation on the active account; its thread is not asked for.
         const store = threadId === null || fresh ? null : this.#threadInAccount(threadId, activeConfigDir);

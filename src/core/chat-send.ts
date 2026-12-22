@@ -18,14 +18,14 @@ import type { Attachment } from './prompt-content.js';
  *
  * PURE: the host is reached through the ports.
  */
-export type ChatSendOutcome = { kind: 'sent' } | { kind: 'kept' } | { kind: 'failed'; reason: string };
+export type ChatSendOutcome = { kind: 'sent' } | { kind: 'kept' } | { kind: 'failed'; reason: string; /** Its agent is held and starts by itself (core/start-refused.ts). */ held?: true };
 
 /** Where the composer sends (core/chat-view.ts `chatSendFor`). */
 export type ChatRoute = { kind: 'prompt' } | { kind: 'inbox'; to: string };
 
 export interface ChatDeliveryPorts {
     /** Prompt the agent's session; `null` = this window is not connected to Genie. */
-    prompt: ((text: string, attachments: readonly Attachment[]) => Promise<{ ok: boolean; reason?: string | null }>) | null;
+    prompt: ((text: string, attachments: readonly Attachment[]) => Promise<{ ok: boolean; reason?: string | null; held?: true }>) | null;
     /** Mail a Take Over window's inbox. Rejects when it was not sent. */
     mail: (to: string, text: string) => Promise<unknown>;
     /** Keep the message in the thread as not delivered: the agent is not running (genie#1238). */
@@ -57,7 +57,7 @@ export async function deliverChat(route: ChatRoute, text: string, attachments: r
             ports.keepUndelivered();
             return { kind: 'kept' };
         }
-        return { kind: 'failed', reason: r.reason };
+        return { kind: 'failed', reason: r.reason, ...(r.held ? { held: true as const } : {}) };
     } catch (error) {
         return { kind: 'failed', reason: errorWords(error) };
     }

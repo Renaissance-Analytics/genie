@@ -48,6 +48,7 @@ import { dockHolder, pinPanel, routeAfterPin, type DockNotice, type PinnedPanel 
 import { approvalChoice, chatAction, globalAction, isTypingTarget } from '../core/keys.js';
 import { chatAgentsKey, chatSendFor, chatThreadFrom, observedMail, rememberThread, withDrafts, type Draft } from '../core/chat-view.js';
 import { deliverChat, type ChatSendOutcome } from '../core/chat-send.js';
+import type { StartRefused } from '../core/start-refused.js';
 import { sendAll, type SendAllItem, type SendAllState, type SendOutcome } from '../core/send-all.js';
 import type { Attachment } from '../core/prompt-content.js';
 import { copyToClipboard } from './clipboard.js';
@@ -1050,7 +1051,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                     setSendRefusal(null);
                     void Promise.all(files.map(photoForChat))
                         .then((attachments) => bridge.prompt(agentId, text, attachments.length > 0 ? attachments : undefined))
-                        .then((r) => { if (!r.ok) setSendRefusal(r.reason ?? `${detail?.agent.name ?? 'The agent'} is not running; nothing was sent`); }, (error: unknown) => setSendRefusal((error as Error).message))
+                        .then((r) => { if (!r.ok) setSendRefusal((r.held ? null : r.reason) ?? `${detail?.agent.name ?? 'The agent'} is not running; nothing was sent`); }, (error: unknown) => setSendRefusal((error as Error).message))
                         .finally(() => setSending(false));
                 }}
                 // The phone's Start is the one restart too (genie#1238).
@@ -1205,7 +1206,7 @@ function DesktopApp({ bridge }: AppProps) {
      * broken row and lane, the chat — calls this, and it is main's `restartAgent(…, 'graceful')`: it works from every
      * state (a Broken agent starts again; a stopped or never-started one starts) and sends what the agent is owed.
      */
-    const restartOne = (agentId: string): Promise<{ ok: true } | { ok: false; reason: string }> =>
+    const restartOne = (agentId: string): Promise<{ ok: true } | StartRefused> =>
         resolvedBridge ? resolvedBridge.agents.restart(agentId, 'graceful') : Promise.resolve({ ok: false, reason: 'Genie is not connected.' });
     const snapshot = useSnapshot(resolvedBridge);
     // THE CONNECTED MACHINE'S QUESTIONS (Tynn #726): driving another machine, its live questions reach THIS machine's
@@ -1970,6 +1971,10 @@ function DesktopApp({ bridge }: AppProps) {
         const t = setTimeout(() => setDockNotice(null), 8_000);
         return () => clearTimeout(t);
     }, [dockNotice]);
+    // A held Start's notice (Tynn #1159) goes the moment its agent runs.
+    useEffect(() => {
+        if (dockNotice?.kind === 'held' && snapshot.agents.some((a) => a.id === dockNotice.agentId && a.state !== 'stopped')) setDockNotice(null);
+    }, [dockNotice, snapshot.agents]);
     // Which workspace's file panel holds the dock when files are pinned (§4.3). One panel per workspace.
     const [filesWorkspaceId, setFilesWorkspaceId] = useState<string | null>(null);
     // The panels in their own windows (§4.3): the host's list, pushed; a remote bridge has none.
@@ -2098,10 +2103,10 @@ function DesktopApp({ bridge }: AppProps) {
     // Undelivered drafts (§4.4): a prompt the host refused because the agent was not running is KEPT here, shown in
     // the thread as not delivered, and sent by the chat's Restart (genie#1238). Never dropped, never shown as sent.
     const [drafts, setDrafts] = useState<readonly Draft[]>([]);
-    const [draftProblems, setDraftProblems] = useState<Readonly<Record<string, string>>>({});
-    const draftAction = (id: string, action: Promise<{ ok: boolean; reason?: string }>): void => {
-        const problem = (text?: string) => setDraftProblems((p) => { const next = { ...p }; if (text) next[id] = text; else delete next[id]; return next; });
-        void action.then((r) => problem(r.ok ? undefined : r.reason ?? 'The draft could not be sent. Try again.'),
+    const [draftProblems, setDraftProblems] = useState<Readonly<Record<string, { text: string; held: boolean }>>>({});
+    const draftAction = (id: string, action: Promise<{ ok: boolean; reason?: string; held?: true }>): void => {
+        const problem = (text?: string, held = false) => setDraftProblems((p) => { const next = { ...p }; if (text) next[id] = { text, held }; else delete next[id]; return next; });
+        void action.then((r) => problem(r.ok ? undefined : r.reason ?? 'The draft could not be sent. Try again.', r.held === true),
             (error: unknown) => problem(error instanceof Error ? error.message : String(error)));
     };
     const [paletteOpen, setPaletteOpen] = useState(false);
@@ -2215,7 +2220,7 @@ function DesktopApp({ bridge }: AppProps) {
         : withDrafts(chatBase.fidelity === 'observed' ? { ...chatBase, ...observedMail(observedRecent, chatBase.agentId, chatBase.name, chatAgents) } : chatBase, drafts, { running: chatRunning }), [chatBase, observedRecent, chatAgents, drafts, chatRunning]);
     const chatThread: ChatThread | null = useMemo(() => (chatDrafts === null || Object.keys(draftProblems).length === 0 ? chatDrafts : { ...chatDrafts, messages: chatDrafts.messages.map((m) => {
         const problem = draftProblems[m.id];
-        return problem ? { ...m, draftProblem: problem } : m;
+        return problem ? { ...m, draftProblem: problem.text, draftHeld: problem.held } : m;
     }) }), [chatDrafts, draftProblems]);
     const typing = useTypingMirror(resolvedBridge, chatThread?.agentId ?? null);
     const discardDraft = (draftId: string): void => {
@@ -2669,7 +2674,7 @@ function DesktopApp({ bridge }: AppProps) {
             {...(resolvedBridge?.crashReport ? { crashReport: { draft: () => resolvedBridge.crashReport!.draft(), send: (text: string, notes: string) => resolvedBridge.crashReport!.send(text, notes), copy: (text: string) => copyToClipboard({ plain: text }) } } : {})}
             {...(resolvedBridge?.scratchTerminal ? { onOpenScratchTerminal: (workspaceId: string) => resolvedBridge.scratchTerminal!(workspaceId).then((r) => { if (r.ok) openCompanion(r, 'Terminal'); return r; }) } : {})}
             // The Dashboard's broken-row Restart and every Start: the one restart (genie#1238). A refusal is logged, never dropped silently.
-            onRestartAgent={(agentId) => { void restartOne(agentId).then((r) => { if (!r.ok) setDockNotice({ kind: 'refused', reason: r.reason, workspaceId: null }); }, (error: unknown) => setDockNotice({ kind: 'refused', reason: error instanceof Error ? error.message : String(error), workspaceId: null })); }}
+            onRestartAgent={(agentId) => { void restartOne(agentId).then((r) => { if (!r.ok) setDockNotice(r.held ? { kind: 'held', reason: r.reason, agentId } : { kind: 'refused', reason: r.reason, workspaceId: null }); }, (error: unknown) => setDockNotice({ kind: 'refused', reason: error instanceof Error ? error.message : String(error), workspaceId: null })); }}
             onStopAgent={(agentId) => { resolvedBridge?.stopAgent(agentId); }}
             onCancelTurn={(agentId, intent) => { void resolvedBridge?.cancelTurn(agentId, intent); }}
             // Stop this call (Tynn #855): a refusal (no process of its own, not running) is said, never dropped.
@@ -2680,7 +2685,7 @@ function DesktopApp({ bridge }: AppProps) {
             onDesignLogin={(agentId) => { void resolvedBridge?.designLogin?.(agentId).then((r) => { if (r.ok) openCompanion(r, 'Design sign-in'); else showAlert({ title: 'Design sign-in', body: r.reason }); }, () => {}); }}
             onMoveNow={(agentId, options) => { void accountsAct({ kind: 'move-now', provider: 'claude', agentId, ...(options?.fresh ? { fresh: true as const } : {}) }).then((r) => { if (!r.ok) showAlert({ title: 'Restart on the active account', body: r.reason }); }, () => {}); }}
             onChooseProviderProgram={chooseProviderProgram ?? undefined}
-            onStartAgent={(agentId) => { void restartOne(agentId).then((r) => { if (!r.ok) setDockNotice({ kind: 'refused', reason: r.reason, workspaceId: null }); }, (error: unknown) => setDockNotice({ kind: 'refused', reason: error instanceof Error ? error.message : String(error), workspaceId: null })); }}
+            onStartAgent={(agentId) => { void restartOne(agentId).then((r) => { if (!r.ok) setDockNotice(r.held ? { kind: 'held', reason: r.reason, agentId } : { kind: 'refused', reason: r.reason, workspaceId: null }); }, (error: unknown) => setDockNotice({ kind: 'refused', reason: error instanceof Error ? error.message : String(error), workspaceId: null })); }}
             onSafeModeStartAgent={restartOne}
             onSelectRow={setSelectedRowId}
             // The title bar's search icon (left of GApps; the box until beta.65) opens the Command Window (Tynn #757), as Ctrl/Cmd+K does.

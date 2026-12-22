@@ -41,6 +41,7 @@ import { applyChatInsert, type ChatInsert, type DraftHandle } from '../../core/p
 import { TurnStop } from './TurnStop.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { ProviderQuote } from './ProviderQuote.js';
+import { StartHeld } from './StartHeld.js';
 import { WorkspaceSwatch, useAgentColor, wsStyle } from '../workspace-colors.js';
 
 /**
@@ -68,7 +69,7 @@ import { WorkspaceSwatch, useAgentColor, wsStyle } from '../workspace-colors.js'
  */
 
 /** One message as the chat draws it (`core/chat-view.ts`'s `ChatMessage`, its optional parts optional). */
-export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'carried' | 'withdrawn' | 'movingTo' | 'queuedForReturn'>>;
+export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'movingTo' | 'queuedForReturn'>>;
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to at its next idle. */
@@ -250,6 +251,8 @@ export function ChatDeliveryRow(_props: { m: ChatThreadMessage; onOpenMail?: ((m
 export interface ChatFlyoutProps {
     /** The chat's agent is mid-turn (Tynn #745): a message typed now waits out the undo window (core/send-grace.ts). */
     busy?: boolean | undefined;
+    /** The chat's agent runs: a send its hold kept back is no longer held (Tynn #1159). */
+    agentRunning?: boolean | undefined;
     /** Pick the .exe for a provider hidden behind a batch wrapper (Tynn #577). */
     onChooseProviderProgram?: ((provider: string) => Promise<ProviderProgramChosen>) | undefined;
     thread: ChatThread | null;
@@ -404,10 +407,12 @@ function withSendError(errors: Readonly<Record<string, string>>, chat: string, e
 /**
  * WHY A SEND WAS NOT SENT, SEEN (react-fancy 5.70.0): the composer kept the draft, and this line under it says why —
  * never a send that silently did nothing. react-fancy's own `role="alert"` is visually hidden and is the one announced,
- * so this line is not a second alert. Gone with the chat's next send.
+ * so this line is not a second alert. Gone with the chat's next send. An agent HELD while its CLI is updated is no error
+ * (Tynn #1159): the same words as progress, gone once the agent runs; the draft stays in the composer.
  */
-export function ComposerSendError({ chat, error, onChooseProviderProgram }: { chat: string; error: string | null; onChooseProviderProgram?: ((provider: string) => Promise<ProviderProgramChosen>) | undefined }) {
+export function ComposerSendError({ chat, error, held = false, agentRunning = false, onChooseProviderProgram }: { chat: string; error: string | null; held?: boolean | undefined; agentRunning?: boolean | undefined; onChooseProviderProgram?: ((provider: string) => Promise<ProviderProgramChosen>) | undefined }) {
     if (!error) return null;
+    if (held) return agentRunning ? null : <StartHeld words={`Not sent yet: ${error}`} className="px-1 pt-1.5" />;
     // A first message starts the agent: its refused start is met here first (Tynn #577).
     const provider = onChooseProviderProgram ? providerOfProgramProblem(error) : null;
     return (
@@ -434,7 +439,7 @@ function restoreHeld(held: Map<string, File>, entry: ChatDraftFile): File | unde
 export const ChatFlyout = stableView(ChatFlyoutBody, 'ChatFlyout');
 
 function ChatFlyoutBody({
-    busy = false, onChooseProviderProgram,
+    busy = false, agentRunning = false, onChooseProviderProgram,
     thread, onWindowLines, contextUsage = null, approval, approvalInToast = false, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
     onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onAccountRetry, onDesignLogin, onMoveNow, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
 }: ChatFlyoutProps) {
@@ -680,6 +685,8 @@ function ChatFlyoutBody({
     } : undefined;
     // Why each chat's last send was not sent (react-fancy's `onSubmitError`), until its next send.
     const [sendErrors, setSendErrors] = useState<Readonly<Record<string, string>>>({});
+    /** The chats whose last send its agent's hold kept back (the outcome's `held`), beside the words above. */
+    const [heldSends, setHeldSends] = useState<Readonly<Record<string, boolean>>>({});
     const applied = useRef<number | null>(null);
     useEffect(() => {
         if (!insert || drafts === 'loading' || applied.current === insert.seq) return;
@@ -1122,6 +1129,7 @@ function ChatFlyoutBody({
                          */
                         onSubmit={(text, picked) => {
                             setSendErrors((e) => withSendError(e, chat, null));
+                            setHeldSends((h) => (h[chat] === true ? { ...h, [chat]: false } : h));
                             // To a busy agent: held for the undo window, files and all; the composer empties now (Tynn #745,
                             // #1029). Its draft as sent is what an unsend puts back; its Files wait here for that.
                             if (holdsSend({ busy, files: picked.length }) && (text.trim() !== '' || picked.length > 0)) {
@@ -1134,7 +1142,11 @@ function ChatFlyoutBody({
                             }
                             return submitFromComposer({
                                 read: () => readAttachments(namePastedImages(text, picked), keeper ? (ref) => keeper.readRef(ref) : undefined),
-                                send: (files) => onSend(text, files, chat),
+                                send: async (files) => {
+                                    const outcome = await onSend(text, files, chat);
+                                    if (outcome?.kind === 'failed' && outcome.held === true) setHeldSends((h) => ({ ...h, [chat]: true }));
+                                    return outcome ?? { kind: 'sent' };
+                                },
                                 release: () => keeper?.sent(chat, sentRefs(picked)),
                             });
                         }}
@@ -1145,7 +1157,7 @@ function ChatFlyoutBody({
                 </ChatComposers>
                 </Toast.Provider>
                 ) : null}
-                <ComposerSendError chat={activeChat ?? ''} error={activeChat !== null ? sendErrors[activeChat] ?? null : null} onChooseProviderProgram={onChooseProviderProgram} />
+                <ComposerSendError chat={activeChat ?? ''} error={activeChat !== null ? sendErrors[activeChat] ?? null : null} held={activeChat !== null && heldSends[activeChat] === true} agentRunning={agentRunning} onChooseProviderProgram={onChooseProviderProgram} />
             </div>
         </aside>
     );
@@ -1265,7 +1277,7 @@ export function ChatMessages({ messages, thread, refs: replyRefs, mailOnly, onOp
                             <div data-chat-undelivered={m.id} className="flex flex-col items-end gap-1.5">
                                 {/* What is true NOW: an agent running again was not running when it was written — it is not "not running". */}
                                 <span className="text-[12px] text-[var(--danger)]">Not delivered. {m.reason ?? (m.promptId ? 'Kept for you to send again.' : m.resend === 'send' ? `${thread?.name ?? 'the agent'} was not running when you sent it.` : `${thread?.name ?? 'the agent'} is not running.`)}</span>
-                                {m.draftProblem ? <span role="alert" className="text-[12px] text-[var(--danger)]">{m.draftProblem}</span> : null}
+                                {m.draftProblem && m.draftHeld ? (m.resend === 'send' ? null : <StartHeld words={m.draftProblem} />) : m.draftProblem ? <span role="alert" className="text-[12px] text-[var(--danger)]">{m.draftProblem}</span> : null}
                                 {/* One message sent by mistake comes out here; sending is the queue bar's one action (Tynn #702). */}
                                 {onDiscardDraft ? <Button size="xs" variant="ghost" type="button" data-action="remove-draft" data-draft={m.id} aria-label="Remove this message" title="Remove this message" onClick={() => onDiscardDraft(m.id)} className="h-auto px-1 py-0 text-[13px] leading-none text-[var(--fg-3)] hover:text-[var(--fg-1)]">×</Button> : null}
                             </div>

@@ -838,6 +838,7 @@ export class SessionEngineServer {
             turnsEndedThisRun: host.turnsEndedThisRun(id),
             recentStderr: [...host.recentStderrFor(id)],
             refusal: host.refusals.get(id) ?? null,
+            refusalHeld: host.startHeld(id),
             unusableThreadId: host.unusableThreadIds.get(id) ?? null,
             models: host.modelCaps(id),
             deliverable: host.deliverable(id),

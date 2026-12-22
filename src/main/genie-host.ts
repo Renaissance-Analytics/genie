@@ -2085,9 +2085,10 @@ async function main(): Promise<void> {
         // The active account, and where a start looks for a conversation the active account's history lacks (Tynn #1131): the
         // same lookup doctor mode's loaded agent gets (session-accounts.ts, Tynn #1142).
         ...sessionAccountsOf(accounts),
-        // Nothing launches in a folder a Claude sign-in is running in (prism-acp: one process per folder; Tynn #1011), nor on a
-        // CLI this start may be replacing (Tynn #1153).
-        launchBlocked: (account) => (account.configDir !== undefined && claudeSignIns.busy(account.configDir) ? 'That account is signing in; it starts once the sign-in is over.' : providerHold.words(account.provider)),
+        // Nothing launches in a folder a Claude sign-in is running in (prism-acp: one process per folder; Tynn #1011).
+        launchBlocked: (account) => (account.configDir !== undefined && claudeSignIns.busy(account.configDir) ? 'That account is signing in; it starts once the sign-in is over.' : null),
+        // Nor on a CLI this start may be replacing (Tynn #1153): held, and shown as progress (Tynn #1159).
+        launchHeld: (provider) => providerHold.words(provider),
         // An account's first use (Tynn #1084): its usage is read when it has none of its own, and the panel's "still on" count moves.
         onAccountUsed: (account) => { void usageProbes.request(account); accountsChangedNow?.(); },
         // An agent turned out to stay on its account (or stopped): the Accounts panel's count changes (Tynn #1084).

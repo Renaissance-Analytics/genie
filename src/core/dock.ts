@@ -133,4 +133,6 @@ export const DOCK_SLOTS = 1;
  */
 export type DockNotice =
     | { kind: 'replaced'; replaced: DockPanel; pinned: DockPanel | null }
-    | { kind: 'refused'; reason: string; workspaceId: string | null };
+    | { kind: 'refused'; reason: string; workspaceId: string | null }
+    /** A Start that waits and goes ahead by itself (core/start-refused.ts): progress, gone once that agent runs. */
+    | { kind: 'held'; reason: string; agentId: string };

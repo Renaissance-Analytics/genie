@@ -820,7 +820,7 @@ export function Shell({
             {/* THE DOCK'S NOTICE (§4.4): a second pin replaces the first VISIBLY; a refusal says why and offers pop-out. */}
             {dockNotice ? (
                 <div data-dock-notice={dockNotice.kind} className="flex h-8 shrink-0 items-center gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 text-[12px] text-[var(--fg-2)]">
-                    <Icon name={dockNotice.kind === 'refused' ? 'circle-alert' : 'arrow-right-left'} size="xs" className={dockNotice.kind === 'refused' ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'} />
+                    <Icon name={dockNotice.kind === 'refused' ? 'circle-alert' : dockNotice.kind === 'held' ? 'loader' : 'arrow-right-left'} size="xs" className={dockNotice.kind === 'refused' ? 'text-[var(--warning)]' : dockNotice.kind === 'held' ? 'animate-spin text-[var(--fg-3)]' : 'text-[var(--fg-3)]'} />
                     <span className="min-w-0 flex-1 truncate">
                         {dockNotice.kind === 'replaced'
                             ? `The ${PANEL_NAME[dockNotice.replaced]} is no longer pinned; the ${dockNotice.pinned ? PANEL_NAME[dockNotice.pinned] : 'dock'} took the dock.`
@@ -1088,6 +1088,7 @@ export function Shell({
                                 agent={agentDetail.agent}
                                 session={agentDetail.session}
                                 startRefusal={agentDetail.refusal}
+                                startHeld={agentDetail.refusalHeld === true}
                                 providerSignedOut={agentDetail.providerSignedOut === true}
                                 rows={agentDetail.rows}
                                 tab={parsed.tab}
@@ -1322,6 +1323,7 @@ export function Shell({
                     <ChatFlyout
                         // Mid-turn: a message typed now waits out the undo window first (Tynn #745).
                         busy={chatSession?.running === true && chatSession.turnState === 'working'}
+                        agentRunning={chatSession?.running === true}
                         onChooseProviderProgram={onChooseProviderProgram}
                         thread={chatThread}
                         drafts={chatDrafts}
