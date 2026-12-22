@@ -131,10 +131,10 @@ export class SafeMode {
         this.#emit();
     }
 
-    /** The agents a quit or an upgrade recorded (kept, not acted on): added to those the last beat saw running. */
+    /** The agents a quit or an upgrade recorded (kept, not acted on): added to those the last beat saw running. One cut off mid-turn is on both records (Tynn #841). */
     wasRunning(agents: readonly string[]): void {
         if (!this.#view.active) return;
-        const more = agents.filter((a) => !this.#view.agents.includes(a));
+        const more = [...new Set(agents)].filter((a) => !this.#view.agents.includes(a));
         if (more.length === 0) return;
         this.#view = { ...this.#view, agents: [...this.#view.agents, ...more] };
         this.#emit();

@@ -7,7 +7,7 @@
  *
  * The spec (JSON):
  *   { "width": 1600, "height": 900,
- *     "seed": { "workspaces": [{ "id", "name" }], "agents": [{ "id", "workspaceId", "name" }], "settings": { ... } },
+ *     "seed": { "workspaces": [{ "id", "name", "project": { more project.json keys } }], "agents": [{ "id", "workspaceId", "name" }], "settings": { ... } },
  *     "steps": [ { "route": "genie://..." }            set the window's address
  *                { "waitfor": "<selector>", "ms": n }  wait until it is in the page (a FAIL when it never is)
  *                { "hover": "<selector>" }             the pointer moves onto its middle
@@ -15,6 +15,7 @@
  *                { "eval": "<js>" }                    run in the page (setup only; its value is logged)
  *                { "check": "<name>", "expr": "<js>" } a check: the expression must be truthy; its value is kept
  *                { "wait": ms }
+ *                { "size": [width, height] }           the page is made this size (a narrow window)
  *                { "checkFile": "<name>", "file": "<in out-dir>", "contains": [..], "lacks": [..] }   what a stub wrote
  *                { "shot": "<name>" } ] }             <out>/<name>.png
  * Agents are seeded as stub-codex agents (scripts/stub-codex.mjs), or Claude ones (`"provider": "claude"`) run by the stub the
@@ -64,7 +65,7 @@ const seed = spec.seed ?? {};
 const workspaces = (seed.workspaces ?? []).map((w) => {
     const path = join(homedir(), 'projects', w.name);
     mkdirSync(path, { recursive: true });
-    writeFileSync(join(path, 'project.json'), `${JSON.stringify({ name: w.name }, null, 2)}\n`);
+    writeFileSync(join(path, 'project.json'), `${JSON.stringify({ name: w.name, ...(w.project ?? {}) }, null, 2)}\n`);
     return { id: w.id, path };
 });
 writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify(workspaces, null, 2));
@@ -223,6 +224,7 @@ try {
             const missing = has.filter((t) => !text.includes(t)), present = not.filter((t) => text.includes(t));
             check(step.checkFile, missing.length === 0 && present.length === 0, { file: step.file, lines: text.split('\n').filter(Boolean).length, missing, present, tail: text.trim().split('\n').slice(-2) });
         }
+        else if (step.size) { await cdp.send('Emulation.setDeviceMetricsOverride', { width: step.size[0], height: step.size[1], deviceScaleFactor: 1, mobile: false }); await sleep(700); }
         else if (step.wait) await sleep(step.wait);
         else if (step.shot) await shot(step.shot);
     }

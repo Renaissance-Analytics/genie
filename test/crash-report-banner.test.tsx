@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SafeModeView } from '../src/core/safe-mode.js';
+import { EMPTY_ESTATE } from '../src/core/safe-mode-start.js';
 import { SafeModeBanner } from '../src/renderer/components/SafeModeBanner.js';
 
 /**
@@ -36,7 +37,7 @@ function render(answer: { ok: true; issueUrl: string } | { ok: false; reason: st
         send: async (text: string, notes: string) => { sent.push({ text, notes }); return answer; },
         copy: async (text: string) => { copied.push(text); return true; },
     };
-    act(() => root.render(<SafeModeBanner view={view} agentName={(id) => id} onStart={async () => ({ ok: true })} onLeave={async () => ({ ok: true })} {...({ crashReport } as Record<string, unknown>)} />));
+    act(() => root.render(<SafeModeBanner view={view} estate={EMPTY_ESTATE} onStart={async () => ({ ok: true })} onLeave={async () => ({ ok: true })} {...({ crashReport } as Record<string, unknown>)} />));
 }
 
 describe('Send a crash report', () => {

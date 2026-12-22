@@ -51,7 +51,7 @@ const LEGACY = new Map<string, number>([
     ['question-maximize-cdp.mjs', 5],
     ['quit-keeps-host-cdp.mjs', 10],
     ['renderer-crash-cdp.mjs', 1],
-    ['safe-mode-cdp.mjs', 6],
+    ['safe-mode-cdp.mjs', 4],
     ['site-panel-cdp.mjs', 11],
     ['smoke-cdp.mjs', 73],
     ['sound-cues-cdp.mjs', 7],
