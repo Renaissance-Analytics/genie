@@ -22,7 +22,6 @@ const LEGACY = new Map<string, number>([
     ['agents-hold-no-pty-cdp.mjs', 9],
     ['browser-process-cdp.mjs', 4],
     ['chat-drafts-cdp.mjs', 1],
-    ['claude-accounts-cdp.mjs', 15],
     ['cli-drain-real-cdp.mjs', 6],
     ['comms-arcs-proof.mjs', 3],
     ['crash-cdp-lib.mjs', 6],

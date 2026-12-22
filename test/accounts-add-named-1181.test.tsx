@@ -34,7 +34,7 @@ describe('in the host: named from the start, and on Retry', () => {
             open: async () => {}, changed: () => {}, tell: () => {}, platform: 'linux',
             login: () => new Promise((resolve, reject) => { logins.push({ resolve, reject }); }),
             logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, signedInNow: async () => false,
-            prepare: () => {}, ended: () => {}, signedInActive: () => {},
+            prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {},
         });
         const over = () => vi.waitFor(() => expect(s.view()).toEqual([]));
         return { s, book, added, active, logins, over };

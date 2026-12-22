@@ -147,12 +147,22 @@ describe('Settings → Accounts: "Sign out and remove" (prism-acp logout(), no w
         const onAct = vi.fn(async (_a: AccountsAction): Promise<AccountsActResult> => ({ ok: true }));
         act(() => root.render(<AccountsSettings snapshot={snapshot} offerWindows="both" onSetOfferWindows={() => {}} onAct={onAct} />));
         const row = (id: string) => host.querySelector(`[data-settings-account="${id}"]`)!;
-        expect(row(A).querySelector('[data-action="account-sign-out"]')).toBeNull();
-        expect(row(HOME).querySelector('[data-action="account-sign-out"]')).toBeNull();
-        const button = row(C).querySelector('[data-action="account-sign-out"]')!;
-        expect(button.textContent).toBe('Sign out and remove');
-        act(() => { button.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-        expect(onAct).toHaveBeenCalledWith({ kind: 'sign-out', id: C });
+        // The row's "⋯" menu holds both (Tynn #1181); a second press on it puts it away.
+        const press = (el: Element) => { act(() => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); }); };
+        const menuOf = (id: string) => { press(row(id).querySelector('[data-row-menu]')!); return [...document.querySelectorAll('[data-row-item]')]; };
+        const close = (id: string) => { press(row(id).querySelector('[data-row-menu]')!); expect(document.querySelector('[data-row-item]')).toBeNull(); };
+        for (const id of [A, HOME]) {
+            const items = menuOf(id).map((e) => e.getAttribute('data-row-item'));
+            expect(items, id).toContain('forget');
+            expect(items, id).not.toContain('sign-out');
+            close(id);
+        }
+        const items = menuOf(C);
+        expect(items.slice(-2).map((e) => e.getAttribute('data-row-item'))).toEqual(['forget', 'sign-out']);
+        expect(items.at(-1)!.textContent).toBe('Sign out and remove');
+        expect(host.querySelector('[data-action="account-sign-out"]')).toBeNull();
+        press(items.at(-1)!.closest('[role="menuitem"]')!);
+        expect(onAct.mock.calls.filter(([a]) => a.kind !== 'read-usage')).toEqual([[{ kind: 'sign-out', id: C }]]);
     });
 });
 
@@ -210,9 +220,12 @@ describe('Switch names the account by its id; Sign in only for an account known 
         const row = (id: string) => host.querySelector(`[data-settings-account="${id}"]`)!;
         click(row(C).querySelector('[data-action="account-switch"]'));
         click(row(D).querySelector('[data-action="account-switch"]'));
-        click(row(B).querySelector('[data-action="account-switch"]'));
-        // The page asks for its accounts' usage when shown (Tynn #1084); then exactly the three switches, by id.
-        expect(onAct.mock.calls).toEqual([[{ kind: 'read-usage', provider: 'claude' }], [{ kind: 'switch', id: C }], [{ kind: 'switch', id: D }], [{ kind: 'switch', id: B }]]);
+        // B, which Claude Code said is signed out, is not switched to: its one button signs it in, by id (Tynn #1181).
+        expect(row(B).querySelector('[data-action="account-switch"]')).toBeNull();
+        expect(row(C).querySelector('[data-action="account-sign-in"]')).toBeNull();
+        click(row(B).querySelector('[data-action="account-sign-in"]'));
+        // The page asks for its accounts' usage when shown (Tynn #1084); then exactly these three, by id.
+        expect(onAct.mock.calls).toEqual([[{ kind: 'read-usage', provider: 'claude' }], [{ kind: 'switch', id: C }], [{ kind: 'switch', id: D }], [{ kind: 'sign-in', id: B }]]);
         expect(onSwitch).not.toHaveBeenCalled();
     });
 

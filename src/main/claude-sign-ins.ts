@@ -67,6 +67,8 @@ export interface ClaudeSignInPorts {
     readonly ended: (configDir: string) => void;
     /** The ACTIVE account has just been signed in: health and attribution are read again, its signed-out agents come back. */
     readonly signedInActive: (provider: string, id: string) => void;
+    /** ANY account has just been signed in, its folder free again: its usage is read again (Tynn #1181). */
+    readonly signedIn: (id: string) => void;
 }
 
 interface Running {
@@ -79,6 +81,8 @@ interface Running {
     activate: boolean;
     /** Set when the sign-in ended with the ACTIVE account signed in: told once the folder is free again. */
     signedInActive: boolean;
+    /** Set when the sign-in ended with the account signed in, active or not. */
+    signedIn: boolean;
     code: { requestId: string; resolve: (code: string) => void; reject: (e: unknown) => void } | null;
 }
 
@@ -285,7 +289,7 @@ export class ClaudeSignIns {
             if (how.created) void this.#discard(account);
             return { ok: false, reason: words(error) };
         }
-        const running: Running = { accountId: account.id, label: account.label, configDir, abort: new AbortController(), intent: how.intent, activate: how.activate, signedInActive: false, code: null };
+        const running: Running = { accountId: account.id, label: account.label, configDir, abort: new AbortController(), intent: how.intent, activate: how.activate, signedInActive: false, signedIn: false, code: null };
         this.#running.set(account.id, running);
         this.#p.changed();
         // Only an email prism-acp will take as the hint; any other and the sign-in runs without one.
@@ -318,6 +322,7 @@ export class ClaudeSignIns {
                 this.#quietly(() => this.#p.ended(configDir));
                 // Only now, with the folder free: the agents it had signed out start in it, and a start is refused while it is busy.
                 if (running.signedInActive) this.#quietly(() => this.#p.signedInActive('claude', account.id));
+                if (running.signedIn) this.#quietly(() => this.#p.signedIn(account.id));
             });
         return { ok: true };
     }
@@ -328,6 +333,7 @@ export class ClaudeSignIns {
             this.#sayFailed(running, how, `${account.label} is not signed in. Sign in again when you are ready.${kept ? ` ${kept}` : ''}`);
             return;
         }
+        running.signedIn = true;
         // Who it is. A book that cannot be written now does not undo the sign-in: the next read of its state records it.
         if (status.email) await this.#p.recordIdentity(account.id, { name: null, email: status.email, plan: status.subscriptionType ?? null }).catch(() => undefined);
         if (running.activate) {
