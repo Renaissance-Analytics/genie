@@ -14,6 +14,7 @@ import { findBatchFile, type LookupPorts } from './program-lookup.js';
 import { phpAdvisoryText } from './php-advisories.js';
 import type { ElevatedStep } from './elevation.js';
 import { dockerServiceSteps, type DockerAccount, type DockerDaemon } from './docker-engine.js';
+import type { ProviderCopy } from './provider-copies.js';
 import { onInstalledLine } from './toolchain-update.js';
 
 export type Platform = 'win32' | 'darwin' | 'linux';
@@ -168,6 +169,10 @@ export interface ToolStatus {
     readonly problem?: string;
     /** An agent CLI that runs and says it is signed out (Tynn #698): "Not signed in" and Log in, never Broken. */
     readonly signedOut?: boolean;
+    /** An agent CLI with several copies on this machine (Tynn #1155): which one Genie runs, and the others. */
+    readonly copies?: Pick<ProviderCopy, 'using' | 'path' | 'others'>;
+    /** An agent CLI whose last update failed, still on the version it failed from (Tynn #1155): said once, with Retry. */
+    readonly updateFailed?: { readonly version: string; readonly reason: string };
     /**
      * Docker on Linux (Tynn #970): its HEALTH beside its version, when it is not simply running. `not-running` and
      * `no-access` offer Start; `needs-login` is a group just added that this session does not have yet.
@@ -183,10 +188,12 @@ const PROVIDER_TOOL: Readonly<Record<string, string>> = { claude: 'claude-code',
  * its version print said (an npm placeholder answers nothing; another copy on PATH answered 2.1.316). Signed out is a login
  * matter, not the tool's state: that row keeps its tone and is marked `signedOut` ("Not signed in", Log in).
  */
-export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[], health: ReadonlyArray<{ readonly provider: string; readonly installed: boolean; readonly signedIn: boolean | null; readonly words: string | null; readonly version?: string | null } | null>): T[] {
-    return statuses.map((status) => {
-        const found = health.find((h) => h !== null && PROVIDER_TOOL[h.provider] === status.tool) ?? null;
-        if (found === null) return status;
+export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[], health: ReadonlyArray<{ readonly provider: string; readonly installed: boolean; readonly signedIn: boolean | null; readonly words: string | null; readonly version?: string | null; readonly copy?: ProviderCopy } | null>): T[] {
+    return statuses.map((plain) => {
+        const found = health.find((h) => h !== null && PROVIDER_TOOL[h.provider] === plain.tool) ?? null;
+        if (found === null) return plain;
+        const { copy } = found;
+        const status: T = copy && copy.others.length > 0 ? { ...plain, copies: { using: copy.using, path: copy.path, others: copy.others } } : plain;
         if (found.installed) {
             // The version of the program the AGENTS run (Tynn #734), not of whichever `claude` cmd.exe found first: with two copies
             // on one machine the row read the old one while the agent refused to start on it.

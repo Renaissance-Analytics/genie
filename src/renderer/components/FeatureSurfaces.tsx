@@ -19,7 +19,7 @@ import { PairGuide } from './PairGuide.js';
 import { toneLabel, type ToolStatus } from '../../core/toolchain.js';
 import { isLineBound, type LineBoundTool } from '../../core/toolchain-update.js';
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
-import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
+import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, copiesWords, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
 import { ToolLogo } from './ToolLogo.js';
 import { NAV_GROUPS, NEW_PROJECT_DEFAULTS, sectionOf, type SectionId } from '../../core/settings-nav.js';
 import { SETTINGS, searchSettings, type SettingDef } from '../../core/settings.js';
@@ -39,6 +39,7 @@ import type { KnownHost } from '../remote-session.js';
 import { agoText } from '../../core/remote-window.js';
 import type { HostUpgradeStep } from '../../core/host-upgrade.js';
 import type { TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
+import type { DockerView } from '../../core/docker-keeper.js';
 import type { ConnectProgress } from '../../core/connect-machine.js';
 import { TynnWorkstationRows, useOpenProgress } from './ConnectMenu.js';
 import type { Problem, ServiceForm, SiteFormDefaults } from '../../core/forms.js';
@@ -957,6 +958,39 @@ export function DeleteDataConfirm({ instance, workspaces, onAction, onCancel }: 
     );
 }
 
+/** DOCKER, WHILE IT IS DOWN OR COMING UP (Tynn #1156): Genie starting it, with the time so far; or why it is closed, and Start. */
+function DockerLine({ docker, onAction }: { docker: DockerView; onAction: SurfaceProps['onAction'] }) {
+    const starting = docker.state === 'starting';
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        if (!starting) return undefined;
+        setNow(Date.now());
+        const tick = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(tick);
+    }, [starting]);
+    if (docker.state === 'starting') {
+        return (
+            <div data-services-docker="starting" className="flex flex-col gap-1.5 border-b border-[var(--border-1)] px-5 py-2 text-sm">
+                <div className="flex items-center gap-2">
+                    <Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />
+                    <span>Starting Docker. Your services start once it answers.</span>
+                    <span data-docker-elapsed="" className="ml-auto shrink-0 font-mono text-xs text-[var(--fg-3)]">{formatElapsed(Math.max(0, now - docker.since))}</span>
+                </div>
+                <Progress indeterminate size="sm" color="blue" aria-label="Starting Docker" />
+            </div>
+        );
+    }
+    const said = docker.why === 'quit' ? 'Docker was closed, so Genie leaves it closed. Services need it to run.'
+        : docker.why === 'held' ? 'Docker is not running. Genie is in safe mode, so nothing starts by itself.'
+        : `${docker.reason}.`;
+    return (
+        <div data-services-docker={docker.why} className="flex items-center gap-2 border-b border-[var(--border-1)] px-5 py-2 text-sm text-[var(--warning)]">
+            <span>{said}</span>
+            <Button type="button" size="xs" color="blue" className="ml-auto shrink-0" data-action="services-start-docker" onClick={() => onAction({ kind: 'services.startDocker' })}>Start Docker</Button>
+        </div>
+    );
+}
+
 /**
  * SERVICE ENGINES (§6.6). Each row: engine and version, scope, status as Docker reported it, the
  * loopback port. The active version is marked; another version offers "Make active" with the data
@@ -970,9 +1004,11 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
     const logs = services.logs ?? null;
     // Tynn #970: a service waits on Docker; the Toolchain's Docker card says why and starts it.
     const dockerDown = services.instances.some((s) => s.status === 'docker-not-running');
+    // Genie is starting Docker or offers to: said once, on top, and no row asks the person to start it themselves.
+    const dockerLine = services.docker && (services.docker.state === 'starting' || services.docker.canStart) ? services.docker : null;
     return (
         <div className="flex flex-col">
-            {dockerDown ? (
+            {dockerLine ? <DockerLine docker={dockerLine} onAction={onAction} /> : dockerDown ? (
                 <p data-services-docker-down="" className="flex items-center gap-2 border-b border-[var(--border-1)] px-5 py-2 text-sm text-[var(--warning)]">
                     <span>Docker is not running, so these services cannot start.</span>
                     <Button type="button" size="xs" variant="ghost" className="ml-auto" data-action="services-open-docker" onClick={() => onNavigate('genie://settings/toolchain')}>Docker in Toolchain</Button>
@@ -1019,7 +1055,7 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                                     </span>
                                 </div>
                                 {warning ? <p className="text-xs text-[var(--warning)]">{warning}</p> : null}
-                                {(status === 'docker-not-running' || status === 'unknown') && note ? <p className="text-xs text-[var(--warning)]">{note}</p> : null}
+                                {((status === 'docker-not-running' && !dockerLine) || status === 'unknown') && note ? <p className="text-xs text-[var(--warning)]">{note}</p> : null}
                                 {confirming === i.id ? <DeleteDataConfirm instance={i} workspaces={workspaces} onAction={onAction} onCancel={() => setConfirming(null)} /> : null}
                                 {services.updating?.serviceId === i.id ? (
                                     <div data-service-update-confirm={i.id} className="flex flex-col gap-2 rounded-md border border-[var(--border-1)] p-3 text-sm">
@@ -1710,6 +1746,9 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
                     ))}
                 </span>
             ) : null}
+            {t && copiesWords(t.copies) !== null ? (
+                <span data-tool-copies={t.tool} title={`Used: ${t.copies!.path}\nOthers:\n${t.copies!.others.join('\n')}`} className="w-full text-[11px] text-[var(--fg-3)]">{copiesWords(t.copies)}</span>
+            ) : null}
             {check ? <CheckStateMark tool={t?.tool ?? card.key} check={check} /> : null}
             {/* A SECURITY UPDATE is not a badge colour away from "update available" (PHP2Shell, 2026-10-22): the danger colour, and the advisory in words. */}
             {t?.tone === 'security-update' ? <span data-tool-security={t.tool} className="self-start rounded-md bg-[var(--danger)] px-1.5 py-0.5 text-xs font-medium text-white">{toneLabel(t.tone)}</span> : null}
@@ -1722,6 +1761,13 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
             ) : (
                 <div data-card-actions="" className="ml-auto flex flex-wrap items-center gap-1.5 @min-[440px]:ml-0 @min-[440px]:mt-auto [&_.ml-auto]:ml-0">{actions}</div>
             )}
+            {/* An update that failed on its own at a start (Tynn #1155): once, with why and Retry; a click's own refusal replaces it. */}
+            {t?.updateFailed && !refusal && !progress && updating?.tool !== t.tool ? (
+                <span data-tool-update-failed={t.tool} title={t.updateFailed.reason} className="flex w-full flex-wrap items-start gap-2 text-xs text-[var(--danger)]">
+                    <span className="min-w-0 shrink grow basis-28 break-words">{`Update to ${t.updateFailed.version} failed: ${plainRefusal(t.updateFailed.reason).text}`}</span>
+                    <Button type="button" size="xs" disabled={busy} data-action="toolchain-retry" data-version={t.updateFailed.version} onClick={() => onAction({ kind: 'toolchain.update', tool: t.tool, version: t.updateFailed!.version })}>Retry</Button>
+                </span>
+            ) : null}
             {refusal && t && (t.installed === null || t.tone === 'broken' || t.daemon !== undefined) ? <RefusalLine reason={refusal.reason} attrs={{ 'data-tool-refusal': t.tool }} className="w-full" busy={busy} systemUpdate={refusal.systemUpdate ? { tool: t.tool, title: card.title, offer: refusal.systemUpdate, alternative: genieOwn, onAction } : undefined} /> : null}
             {refusal && !t && card.systemTool ? <RefusalLine reason={refusal.reason} attrs={{ 'data-tool-refusal': card.systemTool }} className="w-full" busy={busy} systemUpdate={refusal.systemUpdate ? { tool: card.systemTool, title: card.title, offer: refusal.systemUpdate, alternative: genieOwn, onAction } : undefined} /> : null}
         </li>

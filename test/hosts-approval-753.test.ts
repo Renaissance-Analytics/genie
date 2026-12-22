@@ -53,7 +53,7 @@ function agentTools(r: HostingRig, trusted: (workspaceId: string) => boolean = (
     const s = r.stack;
     const services: HostingServices = {
         sites: s.sites, envelopeSites: s.envelopeSites, engines: s.engines, supervisor: r.supervisor,
-        routes: () => s.routes(), engineStatuses: () => s.engineStatuses(), startEngine: (id) => s.startEngine(id), stopEngine: (id) => s.stopEngine(id),
+        routes: () => s.routes(), engineStatuses: () => s.engineStatuses(), startEngine: (id) => s.startEngine(id), startDocker: (by) => s.startDocker(by), stopEngine: (id) => s.stopEngine(id),
         removeEngine: (id, o) => s.removeEngine(id, o), engineDependents: (id) => s.engineDependents(id), updateEngine: (id, o) => s.updateEngine(id, o),
     } as HostingServices;
     const tools = hostingTools({

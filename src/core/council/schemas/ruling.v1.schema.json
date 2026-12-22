@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Renaissance-Analytics/genie/src/core/council/schemas/ruling.v1.schema.json",
+  "title": "council/ruling.v1",
+  "description": "A signed decision: counts, references and signatures, never free text from a ballot. The tally only ever approves; approving after an escalation, rejecting and revoking are an owner's acts. A field a reader does not know is ignored but is still signed, unless must_understand names it, which refuses the ruling. Also checked by a reader: decided_at is a real time; override.by is decided_by and override.decision matches the state.",
+  "type": "object",
+  "required": ["schema", "council", "project", "workflow", "proposal", "state", "flags", "decided_by", "decided_at", "rounds", "voters", "override", "kind_data", "ledger_head", "key_id", "signature"],
+  "properties": {
+    "schema": { "const": "council/ruling.v1" },
+    "must_understand": { "description": "Names of top-level fields a reader must know to read this record. A reader refuses the record if it does not know one; it ignores any other field it does not know.", "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+    "council": {
+      "type": "object",
+      "required": ["id", "scope", "charter_version", "charter_digest"],
+      "properties": { "id": { "$ref": "#/$defs/id" }, "scope": { "enum": ["local", "regional", "global"] }, "charter_version": { "$ref": "#/$defs/positive" }, "charter_digest": { "$ref": "#/$defs/digest" } }
+    },
+    "project": { "$ref": "#/$defs/id" },
+    "workflow": {
+      "type": "object",
+      "required": ["kind", "version", "digest"],
+      "properties": { "kind": { "$ref": "#/$defs/kind" }, "version": { "$ref": "#/$defs/positive" }, "digest": { "$ref": "#/$defs/digest" } }
+    },
+    "proposal": {
+      "type": "object",
+      "required": ["ref", "kind"],
+      "properties": { "ref": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*-[0-9]{4,}$" }, "kind": { "$ref": "#/$defs/kind" } }
+    },
+    "state": { "enum": ["approved", "rejected", "revoked"] },
+    "flags": {
+      "type": "object",
+      "required": ["approved_unopposed", "approved_with_notes", "blocking_below_threshold"],
+      "properties": { "approved_unopposed": { "type": "boolean" }, "approved_with_notes": { "type": "boolean" }, "blocking_below_threshold": { "type": "boolean" } }
+    },
+    "decided_by": { "type": "string", "pattern": "^(tally|owner:\\S+)$" },
+    "decided_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+    "rounds": {
+      "description": "Empty for a solo owner approval.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["number", "digest", "outcomes", "weighing"],
+        "properties": {
+          "number": { "$ref": "#/$defs/positive" },
+          "digest": { "$ref": "#/$defs/digest" },
+          "outcomes": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["approve", "object", "abstain", "silent", "unreachable", "undelivered", "invalid"],
+            "properties": { "approve": { "$ref": "#/$defs/count" }, "object": { "$ref": "#/$defs/count" }, "abstain": { "$ref": "#/$defs/count" }, "silent": { "$ref": "#/$defs/count" }, "unreachable": { "$ref": "#/$defs/count" }, "undelivered": { "$ref": "#/$defs/count" }, "invalid": { "$ref": "#/$defs/count" } }
+          },
+          "weighing": {
+            "description": "below_threshold and advisory count ballots; the others are weights. threshold is null unless the method is consent; quorum is null when the workflow's is none.",
+            "type": "object",
+            "required": ["method", "blocking_weight", "threshold", "below_threshold", "advisory", "approve_weight", "counted", "quorum"],
+            "properties": {
+              "method": { "enum": ["consent", "majority", "unanimous"] },
+              "blocking_weight": { "$ref": "#/$defs/count" },
+              "threshold": { "type": ["integer", "null"], "minimum": 1 },
+              "below_threshold": { "$ref": "#/$defs/count" },
+              "advisory": { "$ref": "#/$defs/count" },
+              "approve_weight": { "$ref": "#/$defs/count" },
+              "counted": { "$ref": "#/$defs/count" },
+              "quorum": { "type": ["integer", "null"], "minimum": 0 },
+              "required_weight": { "$ref": "#/$defs/count" },
+              "majority_of": { "description": "For majority: the weight the approvals were measured against.", "type": ["integer", "null"], "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "voters": {
+      "description": "By the charter's ballot_visibility: who voted what (members), or ballot hashes only (owner_only).",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          { "type": "object", "required": ["ballot_id", "member", "coa", "verdict", "ballot_sig"], "properties": { "ballot_id": { "$ref": "#/$defs/positive" }, "member": { "$ref": "#/$defs/id" }, "coa": { "type": "string" }, "verdict": { "enum": ["approve", "object", "abstain"] }, "ballot_sig": { "$ref": "#/$defs/signature" } } },
+          { "type": "object", "additionalProperties": false, "required": ["ballot_id", "ballot_hash", "ballot_sig"], "properties": { "ballot_id": { "$ref": "#/$defs/positive" }, "ballot_hash": { "$ref": "#/$defs/digest" }, "ballot_sig": { "$ref": "#/$defs/signature" } } }
+        ]
+      }
+    },
+    "override": {
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["by", "decision", "reason_digest", "acknowledged", "step_up_evidence_hash"],
+          "properties": {
+            "by": { "type": "string", "pattern": "^owner:\\S+$" },
+            "decision": { "enum": ["approve", "reject"] },
+            "reason_digest": { "$ref": "#/$defs/digest" },
+            "acknowledged": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/positive" } },
+            "step_up_evidence_hash": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/digest" }] }
+          }
+        }
+      ]
+    },
+    "kind_data": { "type": "object" },
+    "ledger_head": { "type": "string", "minLength": 1 },
+    "key_id": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+    "signature": { "$ref": "#/$defs/signature" }
+  },
+  "if": { "properties": { "decided_by": { "const": "tally" } }, "required": ["decided_by"] },
+  "then": { "properties": { "state": { "const": "approved" }, "override": { "type": "null" }, "rounds": { "minItems": 1 } } },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^\\S+$", "maxLength": 200 },
+    "kind": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
+    "positive": { "type": "integer", "minimum": 1 },
+    "count": { "type": "integer", "minimum": 0 },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "signature": { "type": "string", "pattern": "^[A-Za-z0-9+/]{86}==$" }
+  }
+}

@@ -1,5 +1,7 @@
 import { adoptWindowEnv } from './session-engine-server.js';
 import { runCliRepair, runCliUpdate } from './cli-repair.js';
+import { CliUpdateFailures, recordedCliUpdate, withUpdateFailures } from './cli-update-failures.js';
+import { cliVersion } from '../core/startup-updates.js';
 import { writeCliUpdateMark } from './cli-update-marks.js';
 import { execFileRunner, probeToolLive, probeToolsLive, execFileText } from './toolchain-runner.js';
 import { latestIndex, runUpdate, type CommandRunner, type LanguageUpdatePorts } from './toolchain-prober.js';
@@ -240,21 +242,26 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     });
     // An agent CLI's row Update (Tynn #734) updates the program the agents run, read again from the same resolution.
     const AGENT_CLI_PROVIDER: Readonly<Record<string, string>> = { 'claude-code': 'claude', codex: 'codex' };
+    // One that failed is not run again at every start, and its row says so (Tynn #1155).
+    const cliFailures = new CliUpdateFailures(join(toolchainDataDir(), 'cli-update-failures.json'));
+    const agentRows = async (statuses: ToolStatus[]): Promise<ToolStatus[]> => withDocker(withUpdateFailures(withProviderHealth(statuses, await providerHealth.refreshAll()), cliFailures));
     return {
             // A Broken agent CLI's Repair (Tynn #698): the vendor's installer, step by step, judged by checking it again.
             repairCli: (provider, progress) => runCliRepair(provider, cliPorts(progress)),
             // Not signed in on the Toolchain: the provider's own login, as the Agent view's Log in opens it (Tynn #698).
             // An agent CLI the health check finds cannot run reads Broken, with why (Tynn #698).
-            probe: async () => withDocker(withProviderHealth(await probeToolsLive(latestFor), await providerHealth.refreshAll())),
+            probe: async () => agentRows(await probeToolsLive(latestFor)),
             // Tynn #714: one tool, for the one-at-a-time "Check for updates".
             probeTool: async (name) => {
                 const status = await probeToolLive(name, latestFor);
                 if (status === null) throw new Error('Genie does not manage this tool');
-                return (await withDocker(withProviderHealth([status], await providerHealth.refreshAll())))[0]!;
+                return (await agentRows([status]))[0]!;
             },
             update: async (tool, version, progress, elevate, options) => AGENT_CLI_PROVIDER[tool] !== undefined
-                ? runCliUpdate(AGENT_CLI_PROVIDER[tool]!, cliPorts((step) => { busyLine(step); if (step) progress?.(step); }), version ?? null)
+                ? recordedCliUpdate(cliFailures, AGENT_CLI_PROVIDER[tool]!, cliVersion(providerHealth.latest(AGENT_CLI_PROVIDER[tool]!)?.version ?? null), version ?? null,
+                    () => runCliUpdate(AGENT_CLI_PROVIDER[tool]!, cliPorts((step) => { busyLine(step); if (step) progress?.(step); }), version ?? null))
                 : runUpdate(tool, { platform: process.platform as Platform, packageManager: await packageManager(), pacman }, longRunner, version ?? null, languageUpdates(progress), elevate, { ...(options?.systemUpdate === true ? { systemUpdate: true } : {}), progress }),
+            updateHeld: (tool, from, to) => (AGENT_CLI_PROVIDER[tool] !== undefined ? cliFailures.held(AGENT_CLI_PROVIDER[tool]!, from, to) : null),
             // The row's in-progress state, pushed: which update, and its step (genie#1306).
             now: Date.now,
             // THE UPDATE GUARD's input, read at the moment of the click: running sessions with their provider, Genie-run

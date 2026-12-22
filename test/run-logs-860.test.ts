@@ -249,7 +249,7 @@ describe('the Log button reads the kept output in Hosting (Tynn #860)', () => {
     const row: HostedProcess = { id: 'p1', workspaceId: WS.id, name: 'worker', state: 'stopped', pid: null, exitCode: null, restarts: 0, since: 0, durable: true, reason: 'stopped by restart (restart: never); use Start to run it again', log: { text: 'from before', lines: 1, dropped: 0 } };
     const services = {
         trustSteps: () => [], sites: { list: () => [] }, supervisor: { readLog: () => null }, externalFrontDoor: { state: 'off' }, hostingProblems: () => [],
-        workspaceVisible: () => true, engineStatuses: async () => [], routes: () => [],
+        workspaceVisible: () => true, engineStatuses: async () => [], routes: () => [], dockerView: () => null,
     } as never;
     const ports = { processes: { list: () => [row], owns: (id: string) => id === 'p1', log: async (id: string) => (id === 'p1' ? { text: 'all of it', lines: 1, dropped: 0 } : null) } } as never;
 

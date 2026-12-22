@@ -74,7 +74,9 @@ describe('finding the real program behind a batch wrapper', () => {
     it('CONTROL: an .exe first on PATH, an npm shim, nothing on PATH, and any other platform are left to the driver', async () => {
         const { resolveProviderProgram } = await load();
         expect(resolveProviderProgram('claude', ports({ [`${BIN}\\claude.exe`]: '', [WRAPPER]: 'x' }))).toEqual({ kind: 'default' });
-        expect(resolveProviderProgram('claude', ports({ ...wrapper(NPM_SHIM_TEXT), [NATIVE]: '' }))).toEqual({ kind: 'default' });
+        expect(resolveProviderProgram('claude', ports({ ...wrapper(NPM_SHIM_TEXT) }))).toEqual({ kind: 'default' });
+        // …unless Genie's copy is there too: that is the one updated, so it is the one run (Tynn #1155).
+        expect(resolveProviderProgram('claude', ports({ ...wrapper(NPM_SHIM_TEXT), [NATIVE]: '' }))).toEqual({ kind: 'found', path: NATIVE, using: 'genie' });
         expect(resolveProviderProgram('claude', ports({}))).toEqual({ kind: 'default' });
         expect(resolveProviderProgram('claude', { ...ports({ ...wrapper(), [NATIVE]: '' }), platform: 'linux' })).toEqual({ kind: 'default' });
     });

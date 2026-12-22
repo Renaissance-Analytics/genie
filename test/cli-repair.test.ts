@@ -6,8 +6,8 @@ import { describe, expect, it } from 'vitest';
  * own installer, and Anthropic's fix for a broken npm copy is: install with the native installer, then uninstall the npm
  * package (code.claude.com/docs/en/troubleshoot-install, "Fix an npm 12 install"). Codex documents its standalone installer
  * the same way (github.com/openai/codex, README). So Genie installs, updates and repairs them with the vendors' installers,
- * removes a broken npm copy after the installer succeeded, puts the installer's folder on its PATH, and judges the result by
- * checking the CLI again, never by an exit code. Each step is said while it runs.
+ * puts the installer's folder on its PATH, and judges the result by checking the CLI again, never by an exit code. Each step is
+ * said while it runs. An npm copy is left where it is (Tynn #1155): Genie runs the installer's copy ahead of it.
  */
 const plan = async () => { const path: string = '../src/core/cli-repair.js'; return import(path) as Promise<any>; };
 const runner = async () => { const path: string = '../src/main/cli-repair.js'; return import(path) as Promise<any>; };
@@ -102,14 +102,13 @@ describe('the vendors\' installers, from Genie\'s own table', () => {
 });
 
 describe('planning a repair from what the health check found', () => {
-    it('a broken npm copy: the vendor installer first, then the npm package removed', async () => {
+    it('a broken npm copy: the vendor installer, and the npm package left alone (Tynn #1155)', async () => {
         const { planCliRepair } = await plan();
         const steps = planCliRepair({ provider: 'claude', platform: 'win32', health: health({ fault: 'placeholder', program: NPM_CLAUDE_WIN }) });
-        expect(steps.map((s: any) => [s.binary, s.args])).toEqual([[CLAUDE_WIN[0], CLAUDE_WIN.slice(1)], ['npm', ['uninstall', '-g', '@anthropic-ai/claude-code']]]);
+        expect(steps.map((s: any) => [s.binary, s.args])).toEqual([[CLAUDE_WIN[0], CLAUDE_WIN.slice(1)]]);
         expect(steps[0].label).toMatch(/Claude Code/);
-        expect(steps[1].label).toMatch(/npm/);
         const codex = planCliRepair({ provider: 'codex', platform: 'linux', health: health({ provider: 'codex', fault: 'not-runnable', program: NPM_CODEX_LINUX }) });
-        expect(codex.map((s: any) => [s.binary, s.args])).toEqual([[CODEX_LINUX[0], CODEX_LINUX.slice(1)], ['npm', ['uninstall', '-g', '@openai/codex']]]);
+        expect(codex.map((s: any) => [s.binary, s.args])).toEqual([[CODEX_LINUX[0], CODEX_LINUX.slice(1)]]);
     });
 
     it('nothing installed, or a native copy that cannot run: the installer alone', async () => {
@@ -161,10 +160,9 @@ describe('running a repair', () => {
         const outcome = await runCliRepair('claude', f.ports);
         expect(outcome).toMatchObject({ kind: 'repaired', version: '2.1.322' });
         expect(outcome.words).toMatch(/Claude Code 2\.1\.322/);
-        // The installer as its constants; npm through cmd.exe (npm is a batch file on Windows), after the installer.
+        // The installer as its constants, and nothing after it.
         expect(f.calls.map(([b, a]) => [b, a])).toEqual([
             [CLAUDE_WIN[0], CLAUDE_WIN.slice(1)],
-            ['cmd.exe', ['/d', '/s', '/c', 'npm', 'uninstall', '-g', '@anthropic-ai/claude-code']],
         ]);
         // Every step has a limit; none waits forever.
         for (const [, , timeoutMs] of f.calls) expect(timeoutMs).toBeGreaterThan(0);
@@ -174,7 +172,7 @@ describe('running a repair', () => {
         expect(f.env.get('PATH')!.split(';')[0]).toBe('C:\\Users\\u\\.local\\bin');
     });
 
-    it('a step that fails stops the repair there: the npm copy is never removed after a failed install', async () => {
+    it('a step that fails ends the repair, with what it said', async () => {
         const { runCliRepair } = await runner();
         const f = fakes({ fail: 'install.ps1' });
         const outcome = await runCliRepair('claude', f.ports);

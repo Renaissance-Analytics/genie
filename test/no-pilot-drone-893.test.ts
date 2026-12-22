@@ -67,7 +67,14 @@ function hitsAllowing(file: string, code: string, allow: readonly Allow[]): stri
     const stripped = literals.reduce((c, w) => c.replace(new RegExp(`(["'\`])${w}\\1`, 'g'), '$1$1'), code);
     return hitsIn(file, stripped);
 }
-const hits = (file: string, text: string, allow: readonly Allow[] = []) => hitsAllowing(file, codeOf(file, text), allow);
+const parsedHits = (file: string, text: string, allow: readonly Allow[] = []) => hitsAllowing(file, codeOf(file, text), allow);
+/**
+ * COULD `text` HOLD A HIT? Parsing all of src/ took this test to its time limit (4.5 to 5.3 s of 5), and a hit's letters are
+ * in the file as they are, or spelt with an escape (`\u0070`, `\u{70}`, `\x70`) or a JSX entity (`&#112;`). Any file with one of
+ * those is parsed; no other can hold a hit.
+ */
+const mayHit = (text: string) => /pilot|drone|\\[ux]|&#?[a-z0-9]+;/i.test(text);
+const hits = (file: string, text: string, allow: readonly Allow[] = []) => (mayHit(text) ? parsedHits(file, text, allow) : []);
 
 describe('the guard catches the old roles wherever they are planted', () => {
     const PLANTED: ReadonlyArray<[string, string]> = [
@@ -78,10 +85,22 @@ describe('the guard catches the old roles wherever they are planted', () => {
         ['a template string', 'export const t = (m: string) => `${m} is now a Pilot`;'],
         ['a plural', "export const s = 'two drones';"],
         ['an attribute', 'export const A = () => <div data-role="drone" />;'],
+        ['an identifier spelt with an escape', 'export const \\u0070ilot = 1;'],
+        ['an identifier spelt with a braced escape', 'export const on\\u{44}rone = 1;'],
     ];
     for (const [what, code] of PLANTED) {
         it(`fails on ${what}`, () => expect(hits('src/renderer/planted.tsx', code).length, code).toBeGreaterThan(0));
     }
+
+    it('answers as a full parse does, however the word is spelt', () => {
+        const SPELT = [
+            ...PLANTED.map(([, code]) => code),
+            "export const s = '\\x70ilot';", "export const s = '\\u0070ilot';", 'export const s = `\\u{64}rone`;', "export const s = 'pi\\\nlot';",
+            'export const E = () => <b>&#112;ilot</b>;', 'export const E = () => <b>&#x70;ilot &amp; co</b>;', 'export const E = () => <b title="&#100;rone" />;',
+            "export const s = 'PILOT' + 'pi' + 'lot';", 'export const re = /drone/;', 'export const n = 1; // drone',
+        ];
+        for (const code of SPELT) expect(hits('src/renderer/planted.tsx', code), code).toEqual(parsedHits('src/renderer/planted.tsx', code));
+    });
 
     it('passes comments, and words that only contain the letters', () => {
         expect(hits('src/core/x.ts', '/** A Pilot reaches its drone. */\n// the drone\nexport const autopilot = 1; export const dronesque_ = 2;')).toEqual([]);

@@ -251,6 +251,10 @@ export function hostingTools(deps: HostingToolsDeps): Registration[] {
                 i.scope.kind === 'dedicated' ? null : `${i.engine} ${i.version} is shared by every workspace on this machine; stopping or removing it is the person’s, from the Services tab`;
             const statusOf = async (id: string) => (await s.engineStatuses()).find((v) => v.instance.id === id);
             switch (action) {
+                case 'startDocker': {
+                    const r = await s.startDocker('work');
+                    return r.ok ? ok({ ok: true, docker: 'running', version: r.version }) : err(r.reason);
+                }
                 case 'catalog':
                     return ok({
                         ok: true,
@@ -450,7 +454,7 @@ export function hostingTools(deps: HostingToolsDeps): Registration[] {
                     return ok({ ok: true, removed: i.id, dataKept: true });
                 }
                 default:
-                    return err(`unknown action ${JSON.stringify(action)}; the actions are catalog, list, env, logs, exec, add, createDatabase, use, detach, start, stop, update, remove`);
+                    return err(`unknown action ${JSON.stringify(action)}; the actions are catalog, list, env, logs, exec, add, createDatabase, use, detach, start, startDocker, stop, update, remove`);
             }
         }),
     };
@@ -653,12 +657,13 @@ export const SERVICES_TOOL: BuiltinTool = declareBuiltinTool(
         + '`use` {id} — make this engine the one of its kind this workspace’s env comes from (attaches a detached shared one again); the person approves it. '
         + '`detach` {id} — a SHARED engine stops giving this workspace its env; its database and data stay; the person approves it. '
         + '`start` / `stop` {id} — this workspace’s own engines (a shared one is started, never stopped, by an agent). '
+        + '`startDocker` — if YOU need Docker and it is not running, ask here: Genie starts it and answers once it is up. Never start Docker Desktop from a shell: what your shell starts ends when you are stopped, and every workspace’s databases with it. '
         + '`remove` {id} — the person approves it; the data is ALWAYS kept (deleting data is the person’s alone, in the Services tab). On the shared WebSockets engine it removes only THIS workspace’s app.',
     {
         type: 'object',
         properties: {
             terminalId: MIRRORED_TERMINAL_ID,
-            action: { type: 'string', enum: ['catalog', 'list', 'env', 'logs', 'exec', 'add', 'createDatabase', 'use', 'detach', 'start', 'stop', 'update', 'remove'] },
+            action: { type: 'string', enum: ['catalog', 'list', 'env', 'logs', 'exec', 'add', 'createDatabase', 'use', 'detach', 'start', 'startDocker', 'stop', 'update', 'remove'] },
             command: { type: 'string', description: 'exec: the command line to run, as you would type it (&&, pipes and quoting work).' },
             cwd: { type: 'string', description: 'exec: the folder to run it in, inside this workspace (default the workspace root).' },
             engine: { type: 'string', description: 'add: the engine, as `catalog` names it (postgres, mysql, mariadb, redis, mongo, mailpit, websockets, meilisearch, seaweedfs, custom).' },

@@ -1,3 +1,4 @@
+import { dockerApp } from './docker-desktop.js';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Platform } from '../core/toolchain.js';
@@ -93,6 +94,8 @@ export async function hostHostingOptions(paths: HostMachinePaths, log: (line: st
     }
     return {
         caddyBin,
+        // Only genie-host's own hosting can start Docker (Tynn #1156): a test's composition is never given this.
+        dockerApp: dockerApp(),
         siteProbe: (port, options) => siteAnswers(port, options),
         phpWorkerEnv: () => phpWorkerEnv(processEnv),
         phpSystemRoots: () => systemRootsPem(platform, (p) => { try { return readFileSync(p, 'utf8'); } catch { return null; } }, toolchainPaths(toolchainDataDir).bundle),
