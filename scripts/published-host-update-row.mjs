@@ -326,7 +326,7 @@ async function installClis(id) {
 
 // ================================================================================================================ the update
 /** The launcher's phases as they pass, and the first moment a NEW host has answered, both from the click on. */
-function watchUpdate(oldPid) {
+function watchUpdate(oldPid, earlier) {
     const t0 = Date.now();
     const at = {};
     let last = null;
@@ -337,7 +337,9 @@ function watchUpdate(oldPid) {
         while (!stopped) {
             const rec = hostRecord();
             if (served === null && rec && rec.pid !== oldPid && alive(rec.pid)) { served = { at: secs(), pid: rec.pid, build: rec.build }; hostPids.add(rec.pid); console.log(`  [${since()}] host.json: ${JSON.stringify(served)}`); }
-            const u = (await updatesNow())?.hostUpdate;
+            // The launcher keeps the update before this one until its first step: that word is not about this click.
+            const word = (await updatesNow())?.hostUpdate;
+            const u = word && JSON.stringify(word) === earlier ? null : word;
             if (u && u.phase !== last?.phase) { at[u.phase] ??= secs(); console.log(`  [${since()}] hostUpdate ${u.phase}${u.said ? ` — ${u.said}` : ''}`); }
             if (u) last = u;
             await sleep(400);
@@ -362,7 +364,7 @@ async function updateHost(id, to) {
     check(providers.length >= AGENTS, `${id}a. CONTROL: Codex's processes run under the host ${before.pid}`, `${providers.length}`);
     slow?.setRate(SLOW_BYTES_PER_S);
     step(id, `the tray's "Update host" to ${to}, the line now ${SLOW_BYTES_PER_S} bytes a second (≤ 540 s)`);
-    const watch = watchUpdate(before.pid);
+    const watch = watchUpdate(before.pid, JSON.stringify((await updatesNow())?.hostUpdate));
     const clicked = await wireCall(RUNTIME, 'launcher.trayAct', [{ action: 'installHostUpdate' }], 15_000);
     check(clicked.ok, `${id}b. the tray's offer was chosen`, clicked.reason ?? '');
     await until(() => (watch.at.starting !== undefined || ['done', 'rolled-back', 'failed'].includes(watch.last()?.phase) ? true : null), 300_000, 300);
@@ -494,7 +496,14 @@ async function upgrade() {
     const versions = cliVersions();
     console.log(`  CLI VERSIONS AFTER: ${JSON.stringify(versions)}; the registry's newest ${JSON.stringify(LATEST)}`);
     check(versions.claude === LATEST.claude, `${id}17. Claude Code is the newest`, JSON.stringify(versions));
-    check(versions.codexStandalone === LATEST.codex && versions.codexNpm === null, `${id}18. Codex is the newest, and no older npm copy runs before it`, JSON.stringify(versions));
+    // Since Tynn #1155 a host runs and updates the copy in the vendor's own place and leaves every other copy alone.
+    check(versions.codexStandalone === LATEST.codex, `${id}18. the Codex in its vendor's place is the newest`, JSON.stringify(versions));
+    check(versions.codexNpm === (CLI === 'due' ? OLD_CODEX : null), `${id}18b. the person's own npm copy is left as it was`, JSON.stringify(versions));
+    const tree = parents();
+    const ran = [];
+    for (const p of ((await processesNamed('app-server')) ?? []).filter((q) => descends(q.pid, hostRecord()?.pid, tree))) ran.push(executableOf(p.pid));
+    const programs = [...new Set(ran)].map((file) => ({ file, version: versionOf(file) }));
+    check(ran.length >= AGENTS && programs.every((q) => q.version === LATEST.codex && !/node_modules/.test(q.file)), `${id}18c. every agent runs that newest Codex, and none the npm copy`, JSON.stringify({ processes: ran.length, programs }));
     if (CLI === 'due') {
         const downloads = slow.log().slice(downloaded).filter((d) => d.slowed && d.bytes > 20_000_000);
         check(downloads.length >= 2, `${id}19. CONTROL: the slow line carried both CLIs' downloads`, JSON.stringify(downloads));
