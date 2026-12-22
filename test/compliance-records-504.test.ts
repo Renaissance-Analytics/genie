@@ -1,4 +1,3 @@
-import { readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { complianceGraph } from '../src/core/compliance/graph.js';
 import type { ComplianceContent, Control, Dated } from '../src/core/compliance/types.js';
@@ -6,8 +5,8 @@ import { validateCompliance } from '../src/core/compliance/validate.js';
 
 /**
  * WHAT HOLDS FOR EVERY COMPLIANCE RECORD (Tynn #504): one id each, links that resolve, a source and a date, a recheck
- * date on what changes, no claim, and a graph derived from the links. The records here are invented; the real ones come
- * with their own Slices, and are then held to the same validator.
+ * date on what changes, no claim, and a graph derived from the links. The records here are invented; the real ones are
+ * held to the same validator, and what ships to its exact files, in compliance-content-505.test.ts.
  */
 
 const valid = (): ComplianceContent => ({
@@ -231,6 +230,33 @@ describe('the rest of a record', () => {
         expect(broken((c) => { c.controls[0].verification.positive_control = ' '; })).toEqual(['blank CTRL-IR-01 verification.positive_control']);
     });
 
+    // Past the types: content that is read, not compiled, has only this check (review of Tynn #504).
+    it.each([
+        ['obligations', 'OBL-EXAMPLE', ['title', 'nature', 'summary', 'applies_to', 'questions', 'questions[0].id', 'questions[0].ask', 'questions[0].no_means', 'deadlines', 'deadlines[0].who', 'deadlines[0].trigger', 'deadlines[0].notify', 'deadlines[0].within', 'answers[0].ask', 'answers[0].answer']],
+        ['requirements', 'REQ-EXAMPLE-01', ['title', 'locator', 'summary']],
+        ['controls', 'CTRL-IR-01', ['title', 'implementation', 'evidence', 'cadence', 'repo_signals', 'not_in_a_repo', 'requirement_ids', 'verification', 'verification.method', 'verification.synthetic_target', 'verification.positive_control']],
+        ['guides', 'GUIDE-INCIDENT', ['title', 'when', 'steps', 'steps[0].title', 'steps[0].text', 'steps[0].refs']],
+        ['forms', 'FORM-INCIDENT', ['title', 'purpose', 'about', 'fields', 'fields[0].key', 'fields[0].label', 'fields[0].type']],
+        ['sources', 'SRC-EXAMPLE-ACT', ['title', 'origin', 'publisher', 'read']],
+    ])('required text that is missing, or is no text, is reported: %s', (kind, id, paths) => {
+        for (const path of paths) {
+            const steps = path.split(/[.[\]]+/).filter(Boolean);
+            const last = steps.pop()!;
+            const at = (c: Loose) => steps.reduce((v, step) => v[step], c[kind][0]);
+            expect(broken((c) => { delete at(c)[last]; }), path).toContain(`missing ${id} ${path}`);
+            expect(broken((c) => { at(c)[last] = 7; }), path).toContain(`missing ${id} ${path}`);
+        }
+    });
+
+    it('a source of our own says on what it rests, and a choice what can be chosen', () => {
+        expect(broken((c) => { delete c.sources[2].basis; })).toContain('missing SRC-GENIE basis');
+        expect(broken((c) => { delete c.forms[0].fields[1].options; })).toContain('missing FORM-INCIDENT fields[1].options');
+    });
+
+    it('CONTROL: what is optional can be left out', () => {
+        expect(broken((c) => { delete c.obligations[0].answers; delete c.forms[0].fields[0].help; })).toEqual([]);
+    });
+
     it.each([
         ['an obligation asks what decides it', (c: Loose) => { c.obligations[0].questions = []; }, 'blank OBL-EXAMPLE questions'],
         ['a control says what no repo can show', (c: Loose) => { c.controls[0].not_in_a_repo = []; }, 'blank CTRL-IR-01 not_in_a_repo'],
@@ -306,11 +332,5 @@ describe('the graph is derived from the links', () => {
         expect(graph.from('CTRL-IR-01').map((l) => l.to)).toEqual(['SRC-GENIE', 'REQ-EXAMPLE-01']);
         // Cited twice by the obligation, listed once.
         expect(graph.to('SRC-EXAMPLE-ACT').map((l) => l.from)).toEqual(['OBL-EXAMPLE', 'REQ-EXAMPLE-01', 'REQ-EXAMPLE-02']);
-    });
-});
-
-describe('what ships', () => {
-    it('no records yet. Adding the first ones replaces this test with validateCompliance over the shipped set', () => {
-        expect(readdirSync('src/core/compliance').sort()).toEqual(['claims.ts', 'graph.ts', 'types.ts', 'validate.ts']);
     });
 });
