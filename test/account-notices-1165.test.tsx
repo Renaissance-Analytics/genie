@@ -92,7 +92,7 @@ describe('one notice for one sign-in that failed', () => {
             open: async () => {}, changed: () => {}, tell: (...said_: unknown[]) => { said.push({ retry: said_[1] as AccountsAction, about: said_[2] as string }); }, platform: 'linux',
             login: async () => { throw new Error('no answer'); },
             logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, signedInNow: async () => false,
-            prepare: () => {}, ended: () => {}, signedInActive: () => {},
+            prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {},
         });
         const fail = async (run: () => Promise<unknown>) => { const before = said.length; await run(); await vi.waitFor(() => expect(said.length).toBe(before + 1)); await vi.waitFor(() => expect(s.view()).toEqual([])); return said.at(-1)!.about; };
         const first = await fail(() => s.useAnother('subscription'));

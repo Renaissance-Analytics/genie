@@ -1677,6 +1677,8 @@ async function main(): Promise<void> {
         prepare: (configDir) => { const refusal = signInFolderRefusal(accounts.prepareClaudeDir(configDir)); if (refusal !== null) throw new Error(refusal); },
         // The folder is free: the launches the sign-in refused start, and a move that waited on it is asked again.
         ended: () => { host.launchUnblocked(); },
+        // What its last usage read said ("This account isn't signed in…") is over: asked again at once (Tynn #1181).
+        signedIn: (id) => { const account = accounts.get(id); if (account) void usageProbes.request(account, { manual: true }); },
         // The account every agent runs on has just been signed in: read again, and its signed-out agents come back.
         signedInActive: claudeSignedInActive({
             attribution: (provider) => { readingAttribution.signedIn(provider); },
