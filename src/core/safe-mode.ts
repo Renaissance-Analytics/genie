@@ -3,8 +3,8 @@
  * need a way to make sure crashes are detected and we come up in safe mode, with no agents auto starting").
  *
  * THE CLEAN-EXIT MARKER is genie-host's: `runtime/clean-exit.json`, written LAST by the host's own end (a quit and "Shut
- * down everything" — the window asks the host to end —, an update's install, the idle exit, a SIGTERM) and removed at its
- * boot. A window is not a run: "Just close the UI" leaves the host, its agents, sites and processes running, so that run
+ * down everything" — the window asks the host to end —, an update's install, the idle exit, a SIGTERM) and removed by the
+ * next one once it serves (Tynn #1153: a new host the launcher ends before that is not a crash of the host before it). A window is not a run: "Just close the UI" leaves the host, its agents, sites and processes running, so that run
  * has not ended and nothing is written. A window that hangs while the host lives on is the hang watchdog's (cut 3), which
  * puts the same state on with its own cause.
  *
@@ -35,6 +35,8 @@ export interface CleanExit {
     readonly at: number;
     readonly reason: string;
     readonly pid: number;
+    /** The host that booted on this clean end and has not served yet (Tynn #1153). Never written by an older Genie. */
+    readonly boot?: { readonly pid: number; readonly build: string };
 }
 
 export interface Alive {
@@ -86,7 +88,11 @@ const objectOf = (raw: string | null): Record<string, unknown> | null => {
 export function parseCleanExit(raw: string | null): CleanExit | null {
     const o = objectOf(raw);
     if (!o || !isNumber(o.at)) return null;
-    return { at: o.at, reason: typeof o.reason === 'string' ? o.reason : '', pid: isNumber(o.pid) ? o.pid : 0 };
+    const boot = o.boot !== null && typeof o.boot === 'object' ? (o.boot as { pid?: unknown; build?: unknown }) : null;
+    return {
+        at: o.at, reason: typeof o.reason === 'string' ? o.reason : '', pid: isNumber(o.pid) ? o.pid : 0,
+        ...(boot && typeof boot.build === 'string' ? { boot: { pid: isNumber(boot.pid) ? boot.pid : 0, build: boot.build } } : {}),
+    };
 }
 
 export function parseAlive(raw: string | null): Alive | null {

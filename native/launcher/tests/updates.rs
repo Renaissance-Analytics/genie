@@ -334,8 +334,134 @@ fn a_new_host_that_never_answers_is_ended_and_the_old_one_comes_back_with_the_ag
     assert_eq!(updates["hostUpdate"]["phase"], "rolled-back", "{updates}");
     assert_eq!(updates["hostUpdate"]["steps"], json!(["draining", "stopping", "swapping", "starting", "rolling-back", "rolled-back"]), "every step, in order: {updates}");
     let said = updates["hostUpdate"]["said"].as_str().unwrap_or("");
-    assert!(said.contains(&format!("The new host did not start within a minute, so Genie went back to {OLD}. Your agents are back.")), "{said}");
+    assert!(said.contains(&format!("so Genie went back to {OLD}.")), "{said}");
+    assert!(said.contains("did not answer in time"), "why, in words: {said}");
+    assert!(!said.contains("agents are back"), "this host never said its agents run, so the launcher does not either: {said}");
     assert!(said.contains("genie-host.log"), "the host's log is named: {said}");
+}
+
+// --- a new host is waited for while it moves, and one the launcher ended is no crash (Tynn #1153) ----------------------
+
+/// The host update applied, and the phase it ended in.
+fn swapped(w: &mut Wire) -> Value {
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    wait_for("the swap ended", 60, || matches!(ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["phase"].as_str(), Some("done" | "rolled-back" | "failed")));
+    ok(&w.call("launcher.updates", json!([])))["hostUpdate"].clone()
+}
+
+fn millis() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+}
+
+#[test]
+fn a_new_host_whose_start_moves_is_waited_for_past_the_bound() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, _old) = host_update_ready("u-start-moves", &[("GENIE_LAUNCHER_HOST_READY_MS", "4000")], Some("slow-start"));
+    assert_eq!(swapped(&mut w)["phase"], "done");
+    assert_eq!(host_build(&r).as_deref(), Some(NEW));
+}
+
+#[test]
+fn a_host_from_before_that_updates_its_tools_first_is_waited_for() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, _old) = host_update_ready("u-start-updates", &[("GENIE_LAUNCHER_HOST_READY_MS", "4000")], Some("updates-first"));
+    assert_eq!(swapped(&mut w)["phase"], "done");
+    assert_eq!(host_build(&r).as_deref(), Some(NEW));
+}
+
+#[test]
+fn a_start_that_stands_still_or_never_ends_is_ended_and_so_is_one_beside_a_stale_file() {
+    let _one = one_at_a_time();
+    for (name, mode, extra) in [
+        ("u-start-stuck", "stuck-start", ("GENIE_LAUNCHER_HOST_READY_MS", "4000")),
+        ("u-start-stale", "hang", ("GENIE_LAUNCHER_HOST_READY_MS", "4000")),
+        ("u-start-max", "slow-start", ("GENIE_LAUNCHER_HOST_START_MAX_MS", "4000")),
+    ] {
+        let (_base, r, _key, _feed, _l, mut w, _old) = host_update_ready(name, &[extra], Some(mode));
+        if name == "u-start-stale" {
+            // Another start's file: begun before this one, its limit still ahead.
+            std::fs::write(r.runtime_dir().join("startup-updates.json"), json!({"step": "Updating Codex", "startedAt": millis() - 30_000, "limitMs": 180_000}).to_string()).unwrap();
+        }
+        let t = std::time::Instant::now();
+        assert_eq!(swapped(&mut w)["phase"], "rolled-back", "{name}");
+        assert!(t.elapsed() < Duration::from_secs(30), "{name}: bounded ({:?})", t.elapsed());
+        assert_eq!(host_build(&r).as_deref(), Some(OLD), "{name}");
+    }
+}
+
+#[test]
+fn the_host_gone_back_to_may_update_its_tools_first_too() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, _old) = host_update_ready("u-back-updates", &[("GENIE_LAUNCHER_HOST_READY_MS", "4000")], Some("hang"));
+    std::fs::write(r.data.join(format!("fake-host-mode-{OLD}.txt")), "updates-first").unwrap();
+    assert_eq!(swapped(&mut w)["phase"], "rolled-back");
+    assert_eq!(host_build(&r).as_deref(), Some(OLD));
+}
+
+#[test]
+fn a_host_ended_for_a_rollback_leaves_the_clean_end_and_the_agents_of_the_one_before_it() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, old) = host_update_ready("u-back-clean", &[("GENIE_LAUNCHER_HOST_READY_MS", "4000")], Some("spend-and-hang"));
+    assert_eq!(swapped(&mut w)["phase"], "rolled-back");
+    let marker: Value = serde_json::from_str(&std::fs::read_to_string(r.runtime_dir().join("clean-exit.json")).expect("the marker is back")).unwrap();
+    assert_eq!((marker["reason"].as_str(), marker["pid"].as_u64()), (Some("an update is installing"), Some(old as u64)), "the drained host's own: {marker}");
+    wait_for("the agents were restored", 20, || verbs(&r).iter().any(|v| v == "restore"));
+    let restored = journal(&r).into_iter().find(|(v, _, _)| v == "restore").unwrap().2;
+    assert!(restored.contains("Researcher") && restored.contains("Reviewer"), "the drain's record, not what the ended host left: {restored}");
+}
+
+#[test]
+fn a_new_host_that_crashed_is_still_a_crash() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, _old) = host_update_ready("u-back-crash", &[("GENIE_LAUNCHER_HOST_READY_MS", "4000")], Some("crash-signed"));
+    let update = swapped(&mut w);
+    assert_eq!(update["phase"], "rolled-back");
+    assert!(update["said"].as_str().unwrap_or("").contains("closed as it started"), "{update}");
+    assert!(!r.runtime_dir().join("clean-exit.json").exists(), "it ended by itself, before it served: the next host reads a crash");
+}
+
+#[test]
+fn an_agent_the_ended_host_had_started_is_put_back_on_the_list() {
+    let (_base, r, _key) = setup("u-quit-record");
+    std::fs::create_dir_all(r.runtime_dir()).unwrap();
+    let file = |n: &str| r.runtime_dir().join(n);
+    std::fs::write(file("running-at-quit.json"), r#"["a","b"]"#).unwrap();
+    std::fs::write(file("interrupted-at-quit.json"), r#"["b"]"#).unwrap();
+    let kept = genie_launcher::host::QuitRecord::read(&r);
+    std::fs::write(file("running-at-quit.json"), r#"["b","c"]"#).unwrap();
+    std::fs::write(file("interrupted-at-quit.json"), "[]").unwrap();
+    kept.put_back(&r);
+    let read = |n: &str| serde_json::from_str::<Value>(&std::fs::read_to_string(file(n)).unwrap()).unwrap();
+    assert_eq!(read("running-at-quit.json"), json!(["a", "b", "c"]));
+    assert_eq!(read("interrupted-at-quit.json"), json!(["b"]));
+    assert!(!file("clean-exit.json").exists(), "no clean end is invented where there was none");
+}
+
+#[test]
+fn after_a_rollback_each_agents_state_is_what_the_host_says() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, _old) = host_update_ready("u-back-truth", &[("GENIE_LAUNCHER_HOST_READY_MS", "4000")], Some("hang"));
+    let says = |v: Value| std::fs::write(r.data.join("fake-activity.json"), v.to_string()).unwrap();
+    says(json!({"agents": 3, "agentNames": ["Researcher", "Builder", "Reviewer"]}));
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    says(json!({"agents": 1, "agentNames": ["Researcher"], "restored": [
+        {"name": "Researcher", "state": "back"}, {"name": "Builder", "state": "starting"}, {"name": "Reviewer", "state": "not-started"}]}));
+    wait_for("the host went back", 60, || ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["phase"] == "rolled-back");
+    let mut now = |want: Value| {
+        wait_for(&format!("the states {want}"), 15, || ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["agents"]["states"].as_array().map(|a| a.iter().map(|s| s["state"].clone()).collect::<Vec<_>>()) == want.as_array().cloned());
+        ok(&w.call("launcher.updates", json!([])))["hostUpdate"].clone()
+    };
+    let one = now(json!(["back", "starting", "not-started"]));
+    let said = one["said"].as_str().unwrap_or("");
+    assert!(said.contains("1 of your 3 agents is back, 1 is starting, 1 did not start."), "{said}");
+    // An older host has no `restored`: who runs is by its names, the rest by whether it is in safe mode.
+    says(json!({"agents": 1, "agentNames": ["Researcher"], "safeMode": true}));
+    let safe = now(json!(["back", "not-started", "not-started"]));
+    assert!(safe["said"].as_str().unwrap_or("").contains("1 of your 3 agents is back, 2 did not start."), "{safe}");
+    says(json!({"agents": 1, "agentNames": ["Builder"], "safeMode": false}));
+    now(json!(["starting", "back", "starting"]));
+    says(json!({"agents": 3, "agentNames": ["Reviewer", "Builder", "Researcher"], "safeMode": false}));
+    assert!(now(json!(["back", "back", "back"]))["said"].as_str().unwrap_or("").contains("All 3 of your agents are back."));
 }
 
 // --- the launcher's own update: the pipe handed over, or the old one kept ---------------------------------------------

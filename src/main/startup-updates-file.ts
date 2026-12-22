@@ -4,9 +4,9 @@ import { renameOverSync } from '../core/atomic-rename.js';
 import type { StartupProgress } from '../core/startup-updates.js';
 
 /**
- * THE START'S UPDATES, FOR A WAITING WINDOW (Tynn #1067). genie-host serves no window until its boot is done, and the due
- * updates come first in it, so the window that waits for the host (host-wait-window.ts) reads what it is doing from this
- * file in Genie's runtime folder. The host writes it at each step and removes it when it is done or at its limit. A file
+ * THE START'S UPDATES, FOR A WAITING WINDOW (Tynn #1067). genie-host's due CLI updates, said in
+ * a file in Genie's runtime folder for the window that waits for it (host-wait-window.ts). They run beside its start since
+ * Tynn #1153, so that window seldom waits; a launcher reads an OLDER host's (no pid in it), which updated before it served. The host writes it at each step and removes it when it is done or at its limit. A file
  * older than its own limit (plus a minute) is from a host that died mid-update and is not shown.
  */
 

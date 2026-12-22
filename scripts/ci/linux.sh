@@ -51,6 +51,8 @@ ROWS=(
     client-only-update
     host-update
     host-update-rollback
+    host-update-slow-tools
+    host-update-rollback-hung
     launcher-self-update
     migrate-single-install
     version-skew
@@ -779,6 +781,8 @@ row_client-no-host() { need_tracks && need_display && timeout 840 bash scripts/v
 #                         once (host-update-progress-linux.png)
 #   host-update-rollback  the new host exits at boot: Genie goes back to the old build, every agent restored once
 #                         (host-update-rollback-linux.png)
+#   host-update-slow-tools     the new host has a 90 s tool update due and the launcher waits a minute in all (Tynn #1153)
+#   host-update-rollback-hung  the new host never serves: the agents, a kept process and a site all run again, no safe mode
 #   launcher-self-update  a second launcher built at the next build: the endpoint handed over, ~/.local/bin/genie repointed,
 #                         the host and the providers untouched (tray-after-handover-linux.png)
 # The two first names are the electron-updater rows' they replace (the spec's "What the CI rows become"). Those rows'
@@ -792,6 +796,8 @@ row_logon() { need_tracks && need_display && timeout 840 bash scripts/vm-logon-l
 # A host update drains and swaps (Tynn #1036 P6-2), from the launcher since L6; and its rollback (see client-only-update).
 row_host-update() { need_build && need_tracks && need_display && on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/host-update" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9416 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row host-update; }
 row_host-update-rollback() { need_build && need_tracks && need_display && on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/host-update-rollback" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9417 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row host-update-rollback; }
+row_host-update-slow-tools() { need_build && need_tracks && need_display && on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/host-update-slow-tools" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9436 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row host-update-slow-tools; }
+row_host-update-rollback-hung() { need_build && need_tracks && need_display && on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/host-update-rollback-hung" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9437 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row host-update-rollback-hung; }
 # THE LAUNCHER UPDATES ITSELF (see client-only-update): a second launcher, built here as package-tracks builds the first but
 # at the next build (GENIE_TRACK_BUILD) and trusting the same throwaway key, into target-l6 so the first is kept.
 row_launcher-self-update() {
@@ -895,7 +901,7 @@ ceiling() {
         packed-tree-client|packed-tree-browser|packed-tree-host|track-manifest) echo 300 ;;
         launcher-install) echo 900 ;;
         client-no-host) echo 900 ;;
-        client-only-update|host-update|host-update-rollback) echo 1500 ;;
+        client-only-update|host-update|host-update-rollback|host-update-slow-tools|host-update-rollback-hung) echo 1500 ;;
         launcher-self-update) echo 2400 ;;
         migrate-single-install) echo 3300 ;;
         version-skew) echo 1680 ;;
@@ -1086,7 +1092,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts usage-on-switch limit-hold sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

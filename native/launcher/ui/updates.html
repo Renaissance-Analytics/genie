@@ -21,7 +21,11 @@ html,body{height:100%;overflow:hidden;user-select:none}
 .body{position:relative;z-index:3;box-sizing:border-box;width:100%;max-width:520px;margin:0 auto}
 #s-list .ulist{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0 -6px;padding:0 6px}
 .foot{flex:none}
-.body .agents{flex:0 1 auto;min-height:0;overflow-y:auto}
+/* THE AGENTS' LIST IS THE ONLY PART THAT GIVES (Tynn #1153): with 15 agents or more the hero, the progress bar and the foot were
+   squeezed with it. */
+.body>*{flex:none}
+.body>.agents{flex:0 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent}
+.body>.agents li{flex:none}
 .u-head .check{margin-left:auto;font-size:13px}
 .urow{flex:none}
 .urow .grow{min-width:0}
@@ -360,28 +364,42 @@ html,body{height:100%;overflow:hidden;user-select:none}
     var phs = $('phases').children;
     for (var i = 0; i < phs.length; i++) phs[i].className = 'ph' + (i === step ? ' now' : i < step ? ' done' : '');
     $('host-build').textContent = (h.from || '') + ' → ' + (h.to || '');
-    var ul = $('host-agents'); ul.textContent = '';
-    names.forEach(function (name) {
-      var paused = phase !== 'draining';
+    // Ticked = paused, which has happened. Coming back is only on its way.
+    var coming = phase === 'starting' || phase === 'rolling-back';
+    var paused = !coming && phase !== 'draining';
+    drawAgents($('host-agents'), names.map(function (name) {
       var li = el('li', paused ? 'done' : 'now');
       li.appendChild(el('span', 'av', initial(name)));
-      var g = el('span', 'grow', name); g.appendChild(el('span', 'muted tiny block', phase === 'starting' ? 'Coming back…' : paused ? 'Paused safely' : 'Finishing up…')); li.appendChild(g);
+      var g = el('span', 'grow', name); g.appendChild(el('span', 'muted tiny block', coming ? 'Coming back…' : paused ? 'Paused safely' : 'Finishing up…')); li.appendChild(g);
       var st = el('span', 'st'); if (paused) st.appendChild(icon('i-check')); li.appendChild(st);
-      ul.appendChild(li);
-    });
+      return li;
+    }));
   }
 
+  // A list of agents drawn in place, as the updates' rows are: emptied and built again once a second, it went back to its
+  // top each time, and the end of a long one could not be read (Tynn #1153).
+  function drawAgents(ul, rows) {
+    rows.forEach(function (li, i) { var was = ul.childNodes[i]; if (was) morph(was, li); else ul.appendChild(li); });
+    while (ul.childNodes.length > rows.length) ul.removeChild(ul.lastChild);
+  }
+
+  // EACH AGENT AS THE HOST SAYS IT IS (Tynn #1153, issue #840): `agents.states`, asked of the host at each look. One it says
+  // nothing of is not called back.
+  var STATE_WORDS = { back: 'back', starting: 'starting…', 'not-started': 'not started' };
+
   function renderBack(h) {
-    $('back-said').textContent = (h.said || '').replace(/ The host's log: .*$/, '');
-    var ul = $('back-agents'); ul.textContent = '';
-    agentNames(h).forEach(function (name) {
-      var li = el('li', 'done');
+    setText($('back-said'), (h.said || '').replace(/ The host's log: .*$/, ''));
+    var states = (h.agents && h.agents.states) || [];
+    drawAgents($('back-agents'), agentNames(h).map(function (name, i) {
+      var state = states[i] && states[i].name === name ? states[i].state : 'unknown';
+      var li = el('li', state === 'back' ? 'done' : state === 'starting' ? 'now' : '');
+      li.setAttribute('data-state', state);
       li.appendChild(el('span', 'av', initial(name)));
       li.appendChild(el('span', 'grow', name));
-      li.appendChild(el('span', 'muted tiny', 'back'));
-      var st = el('span', 'st'); st.appendChild(icon('i-check')); li.appendChild(st);
-      ul.appendChild(li);
-    });
+      li.appendChild(el('span', 'muted tiny agent-state', STATE_WORDS[state] || 'asking the host…'));
+      var st = el('span', 'st'); if (state === 'back') st.appendChild(icon('i-check')); li.appendChild(st);
+      return li;
+    }));
   }
 
   function redraw() { if (data) window.render(data); }
