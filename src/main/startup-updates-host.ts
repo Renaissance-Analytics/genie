@@ -18,7 +18,7 @@ type PhpApplyDue = (progress: (step: string | null) => void) => Promise<{ readon
 
 export interface StartupUpdatesHostInput {
     readonly runtime: string;
-    readonly toolchain: Pick<Toolchain, 'update'> & { readonly php?: unknown };
+    readonly toolchain: Pick<Toolchain, 'update' | 'updateHeld'> & { readonly php?: unknown };
     readonly check: Parameters<typeof startupTasks>[0]['check'];
     readonly fetchJson: (url: string) => Promise<unknown>;
     readonly log: (line: string) => void;
@@ -74,6 +74,7 @@ export async function applyStartupUpdates(input: StartupUpdatesHostInput): Promi
             log: input.log,
             latest: (pkg) => npmLatest(input.fetchJson, pkg),
             update: (provider, progress, version) => input.toolchain.update(PROVIDER_TOOL[provider]!, version, progress),
+            held: (provider, from, to) => input.toolchain.updateHeld?.(PROVIDER_TOOL[provider]!, from, to) ?? null,
             ...(applyDue ? { php: applyDue } : {}),
         })),
         progress: (state) => { try { writeStartupProgress(input.runtime, state); } catch (error) { input.log(`startup updates: progress not written: ${error instanceof Error ? error.message : String(error)}`); } },

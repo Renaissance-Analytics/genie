@@ -23,7 +23,7 @@
  * Exit 0 every check passed; 1 a check failed; 2 not a test machine.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
 import { isHostWaitWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
@@ -78,7 +78,7 @@ function seedAgent(h, { interrupted }) {
 function keepLogs(h, part) {
     const dir = join(OUT, `cli-drain-${part}-${OS}`);
     mkdirSync(dir, { recursive: true });
-    for (const [from, to] of [[h.lifecycle, 'lifecycle.log'], [h.hostLog, 'genie-host.log'], [join(h.root, `electron-${part}.log`), 'electron.log'], [join(h.root, 'stub-bin', 'state', 'events.log'), 'stub-events.log']]) {
+    for (const [from, to] of [[h.lifecycle, 'lifecycle.log'], [h.hostLog, 'genie-host.log'], [join(h.root, `electron-${part}.log`), 'electron.log'], [join(stubDir(h), 'state', 'events.log'), 'stub-events.log']]) {
         try { if (existsSync(from)) copyFileSync(from, join(dir, to)); } catch { /* a held file */ }
     }
 }
@@ -155,17 +155,23 @@ async function partStart() {
 }
 
 // --------------------------------------------------------------------------- part 2: a manual update, an agent running
-function stubCli(root) {
-    const dir = join(root, 'stub-bin');
+// In the place Claude Code's own installer writes, `~/.local/bin`: the copy Genie runs and updates (Tynn #1155). A `claude`
+// anywhere else on PATH is somebody else's, and its update would fetch the real one.
+const stubDir = (h) => join(h.home, '.local', 'bin');
+function stubCli(dir) {
     mkdirSync(dir, { recursive: true });
     copyFileSync(resolve('scripts', 'stub-claude-cli-1067.mjs'), join(dir, 'stub-claude-cli-1067.mjs'));
     mkdirSync(join(dir, 'state'), { recursive: true });
     writeFileSync(join(dir, 'node-path.txt'), process.execPath);
     if (!WIN) {
-        const file = join(dir, 'claude');
+        // As the installer lays it out on Linux: a link in ~/.local/bin to a file in its versions folder.
+        const versions = join(dir, '..', 'share', 'claude', 'versions');
+        mkdirSync(versions, { recursive: true });
+        const file = join(versions, 'stub');
         writeFileSync(file, `#!/bin/sh\nexec "${process.execPath}" "${join(dir, 'stub-claude-cli-1067.mjs')}" "$@"\n`);
         chmodSync(file, 0o755);
-        return file;
+        symlinkSync(file, join(dir, 'claude'));
+        return join(dir, 'claude');
     }
     const csc = join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
     const file = join(dir, 'claude.exe');
@@ -180,13 +186,13 @@ const card = (cdp) => cdp.evaluate(`(() => { const li = document.querySelector('
 async function partDrain() {
     step('3', 'Genie on a stub Claude Code that refuses its update while a session of it runs');
     const h = makeHome('cli-drain-manual');
-    const program = stubCli(h.root);
-    const state = join(h.root, 'stub-bin', 'state');
+    const program = stubCli(stubDir(h));
+    const state = join(stubDir(h), 'state');
     writeFileSync(join(state, 'update-ms'), '8000');
     // FOUND ON PATH as `claude`, as a person's install is, never configured (GENIE2_CLAUDE_BINARY): the health check does not
     // run a configured program's --version (provider-health.ts), so neither the start nor the Toolchain row would know it.
     void program;
-    h.env = { ...h.env, PATH: `${join(h.root, 'stub-bin')}${delimiter}${h.env.PATH ?? h.env.Path ?? ''}` };
+    h.env = { ...h.env, PATH: `${stubDir(h)}${delimiter}${h.env.PATH ?? h.env.Path ?? ''}` };
     delete h.env.GENIE2_CLAUDE_BINARY;
     seedAgent(h, { interrupted: false });
     const app = launch(h, { port: PORT, inspect: INSPECT, label: 'manual' });

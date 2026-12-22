@@ -11,6 +11,8 @@
  * name and words a person can act on. `main/provider-health.ts` measures; this file judges.
  */
 
+import type { ProviderCopy } from './provider-copies.js';
+
 export type ProviderFault =
     /** Nothing to run: no program on PATH. */
     | 'missing'
@@ -75,6 +77,8 @@ export interface ProviderHealth {
     /** The fault in words, or `null`. */
     readonly words: string | null;
     readonly checkedAt: number;
+    /** Which copy of the CLI this is, and the others here (Tynn #1155); absent when none was found. */
+    readonly copy?: ProviderCopy;
 }
 
 export type ProgramKind = { readonly kind: 'native'; readonly arch: string } | { readonly kind: 'placeholder' } | { readonly kind: 'script' } | { readonly kind: 'unknown' };

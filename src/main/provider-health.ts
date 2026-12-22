@@ -4,8 +4,9 @@ import { ACP_PROVIDERS } from '../core/engine.js';
 import { type ProviderAccountHome } from '../core/accounts.js';
 import { judgeProviderHealth, type CommandAnswer, type ProgramFile, type ProviderHealth } from '../core/provider-health.js';
 import { providerLogin } from '../core/provider-login.js';
+import type { CopyUsed } from '../core/provider-copies.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
-import { providerOnPath, resolveProviderProgram } from '../core/provider-program.js';
+import { providerCopy, providerOnPath, resolveProviderProgram } from '../core/provider-program.js';
 import { platformArgv, type Platform } from '../core/toolchain.js';
 
 /**
@@ -56,7 +57,7 @@ export function npmShimTarget(shimText: string): string | undefined {
 const RUNS_DIRECTLY =/\.(exe|com)$/i;
 const CLAUDE_NPM_PROGRAM = /[\\/]node_modules[\\/]@anthropic-ai[\\/]claude-code[\\/]bin[\\/]claude(\.exe)?$/i;
 
-type Located = (ProgramFile & { readonly configured?: boolean }) | null;
+type Located = (ProgramFile & { readonly configured?: boolean; readonly using?: CopyUsed }) | null;
 
 function variable(env: ProviderHealthPorts['env'], name: string): string | undefined {
     const lower = name.toLowerCase();
@@ -83,9 +84,13 @@ function file(path: string, ports: ProviderHealthPorts, via?: string): ProgramFi
 export function locateProviderProgram(provider: string, ports: ProviderHealthPorts): Located {
     const configured = variable(ports.env, `GENIE2_${provider.toUpperCase()}_BINARY`)?.trim();
     if (configured) return { path: configured, exists: ports.isFile(configured), head: null, configured: true };
+    // THE SAME RESOLUTION AN AGENT'S START USES (session-host.ts providerBinary), so what is measured is what runs.
+    const program = resolveProviderProgram(provider, ports);
+    const first = providerOnPath(provider, ports);
+    if (program.kind === 'found' && program.using !== 'path') {
+        return { ...file(ports.platform === 'win32' ? program.path : ports.realpath(program.path), ports, program.path), using: program.using };
+    }
     if (ports.platform === 'win32') {
-        const program = resolveProviderProgram(provider, ports);
-        const first = providerOnPath(provider, ports);
         if (program.kind === 'found') return file(program.path, ports, first ?? undefined);
         if (program.kind === 'wrapper') return file(program.file, ports);
         if (first === null) return null;
@@ -93,12 +98,7 @@ export function locateProviderProgram(provider: string, ports: ProviderHealthPor
         const target = npmShimTarget(ports.readText(first));
         return target ? file(win32.join(win32.dirname(first), target), ports, first) : file(first, ports);
     }
-    for (const dir of (variable(ports.env, 'PATH') ?? '').split(':')) {
-        if (!dir.startsWith('/')) continue;
-        const candidate = posix.join(dir, provider);
-        if (ports.isFile(candidate)) return file(ports.realpath(candidate), ports, candidate);
-    }
-    return null;
+    return first === null ? null : file(ports.realpath(first), ports, first);
 }
 
 async function answer(ports: ProviderHealthPorts, binary: string, args: readonly string[], timeoutMs: number, env?: Readonly<Record<string, string>>): Promise<CommandAnswer> {
@@ -123,9 +123,15 @@ export function argvFor(provider: string, program: ProgramFile, args: readonly s
 
 /** Provider command failures are measurements; a mismatched account is refused before running. */
 export async function checkProviderHealth(provider: string, ports: ProviderHealthPorts, account?: ProviderAccountHome): Promise<ProviderHealth> {
+    const program = locateProviderProgram(provider, ports);
+    const health = await measure(provider, ports, program, account);
+    if (program === null || program.configured === true) return health;
+    return { ...health, copy: providerCopy(provider, program.using ?? 'path', program.via ?? program.path, program.path, ports) };
+}
+
+async function measure(provider: string, ports: ProviderHealthPorts, program: Located, account?: ProviderAccountHome): Promise<ProviderHealth> {
     if (account && account.provider !== provider) throw new Error('The status probe needs an account of its provider');
     const base = { provider, arch: ports.arch, checkedAt: ports.now() };
-    const program = locateProviderProgram(provider, ports);
     const before = judgeProviderHealth({ ...base, program, version: null, status: null });
     if (program === null || program.configured === true || (before.fault !== null && !before.installed)) return before;
     const version = await answer(ports, ...argvFor(provider, program, ['--version'], ports), VERSION_TIMEOUT_MS);
