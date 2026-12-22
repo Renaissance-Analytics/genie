@@ -558,6 +558,8 @@ async function main(): Promise<void> {
     const registryStore = new Store(home);
     // What a quit or an upgrade recorded is KEPT in safe mode (never taken), and listed on the banner with its own Start.
     if (safeMode.active()) void Promise.all([registryStore.readRunningAtQuit(), registryStore.readInterruptedAtQuit()]).then(([running, interrupted]) => safeMode.wasRunning([...running, ...interrupted]), () => {});
+    /** Set once the phone registry is built, below: a notice said before then has no snapshot to push yet. */
+    let phoneRegistryNow: Registry | null = null;
     const hostRegistry = new HostRegistry(registryStore);
     await hostRegistry.refresh();
     // A workspace whose folder is gone is flagged missing, never dropped (P7): looked at now, at each registry write and on a timer.
@@ -578,7 +580,8 @@ async function main(): Promise<void> {
         lifecycleLog(`provider ${provider}: may start`);
         // Whoever asked for one of its agents meanwhile was told it starts by itself.
         if (!shuttingDown) sessionsForInbox?.launchUnblocked();
-    });
+        // The words beside the agents about to start (Tynn #1164).
+    }, () => { phoneRegistryNow?.touch(); });
     // GENIE'S OWN RUNS OF THOSE CLIs (Tynn #1163): usage, who is signed in, identity, models, health. Each waits while its CLI may
     // be being replaced, and an update waits for, then ends, those running: one left running failed the update as in use.
     const cliReadings = new CliReadings(providerHold, (line) => { say(line); lifecycleLog(line); });
@@ -592,7 +595,7 @@ async function main(): Promise<void> {
         },
         ...(toolchain.repairCli ? { repairCli: (provider, progress) => cliReadings.updating(provider, `Genie is repairing ${providerName(provider)}; this agent starts by itself when that is done.`, () => toolchain.repairCli!(provider, progress), () => progress(`Waiting for Genie to finish reading ${providerName(provider)}`)) } : {}),
     });
-    /** Where each agent the last host stopped is now (Tynn #1153), for `engine.activity`. */
+    /** Where each agent the last host stopped is now (Tynn #1153), for `engine.activity` and beside its row (Tynn #1164). */
     const restoreStates = new RestoreStates({ running: (id) => sessionsForInbox?.probe(id as AgentId)?.running === true, name: (id) => hostRegistry.find(id as AgentId)?.name ?? id, safeMode: safeNow });
     for (const provider of START_PROVIDERS) providerHold.hold(provider, `Genie is checking ${providerName(provider)} for an update; this agent starts by itself when that is done.`);
     // Opened here, before the start's updates (Tynn #1067), so what they read takes the OS's proxy routes like every other.
@@ -644,8 +647,6 @@ async function main(): Promise<void> {
      * process's engine link, joins the remote hub below as this machine's own window. A tunnelled connection's feature
      * effects (a page to open, a sign-in, the browser pane) are asked of the window process that owns it.
      */
-    /** Set once the phone registry is built, below: a notice said before then has no snapshot to push yet. */
-    let phoneRegistryNow: Registry | null = null;
     const protocolTunnels = new ProtocolTunnels({
         onBound: (connectionId, binding, browser) => {
             featureCallers.bindConnection(connectionId, binding.owner, (id, method, args) => (engineRef ? engineRef.featureEffect(binding.owner, id, method, args) : Promise.reject(new Error('Genie’s window link is not ready'))));
@@ -2342,6 +2343,8 @@ async function main(): Promise<void> {
     phoneRegistry.setProbe(withComms((id) => host.probe(id), (id) => own.inbox.involving(id, 2000)));
     phoneRegistry.setHandoffProbe((id) => own.attention.lastHandoff(id));
     phoneRegistry.setSafeMode(() => safeMode.view());
+    // AN AGENT THIS HOST IS ABOUT TO START IS NOT STOPPED (Tynn #1164): said beside its row to every window, station and phone.
+    phoneRegistry.setComing((id) => restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? ''), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
     // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
     // line, a plan's step), and each snapshot against the last for the Deck's and the board's events, as a window's diff did.
     activityAgentNow = (agentId) => {
@@ -3482,15 +3485,18 @@ async function main(): Promise<void> {
                 if (shuttingDown) throw new Error('Genie is shutting down');
                 const started = host.start(record, phoneCwd(record));
                 if (!started.ok) {
-                    restoreStates.failed(record.id);
+                    restoreStates.failed(record.id, started.reason);
+                    phoneRegistryNow?.touch();
                     if (resume) await host.recordOwed(record.id, RESUME_AFTER_RESTART, 'genie');
                     throw new Error(started.reason);
                 }
                 if (resume && !host.prompt(record.id, RESUME_AFTER_RESTART, 'genie')) await host.recordOwed(record.id, RESUME_AFTER_RESTART, 'genie');
             },
             log: (line) => { say(line); lifecycleLog(line); },
-        });
-    }
+        }).then((outcome) => { if (outcome === 'held') restoreStates.nothingStarts(); });
+    } else restoreStates.nothingStarts();
+    // Whoever connected before the list was read sees them starting now.
+    phoneRegistryNow?.touch();
 
     async function shutdown(why: string): Promise<void> {
         if (shuttingDown) return;

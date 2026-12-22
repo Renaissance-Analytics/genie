@@ -8,12 +8,13 @@ export class ProviderHold {
     readonly #words = new Map<string, string>();
     readonly #waiting = new Map<string, Array<() => void>>();
     readonly #released: (provider: string) => void;
+    readonly #changed: () => void;
 
-    /** `released`: told once per provider let go, before those that wait on it go on. */
-    constructor(released: (provider: string) => void) { this.#released = released; }
+    /** `released`: told once per provider let go, before those that wait on it go on. `changed`: who is held, or why, is not what it was. */
+    constructor(released: (provider: string) => void, changed: () => void = () => {}) { this.#released = released; this.#changed = changed; }
 
     /** Held, or held for another reason: `words` is what a person who asks for it reads. */
-    hold(provider: string, words: string): void { this.#words.set(provider, words); }
+    hold(provider: string, words: string): void { this.#words.set(provider, words); this.#changed(); }
 
     /** Why it may not start now, or `null`. */
     words(provider: string): string | null { return this.#words.get(provider) ?? null; }
@@ -21,6 +22,7 @@ export class ProviderHold {
     release(provider: string): void {
         if (!this.#words.delete(provider)) return;
         this.#released(provider);
+        this.#changed();
         const waiting = this.#waiting.get(provider) ?? [];
         this.#waiting.delete(provider);
         for (const go of waiting) go();

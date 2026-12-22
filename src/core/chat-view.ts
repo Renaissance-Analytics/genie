@@ -3,7 +3,8 @@ import { chatPlanView, type ChatPlanView } from './chat-plan.js';
 import { planSteps } from './agent-view.js';
 import { isSleeping } from './agent-status.js';
 import { stalledWords } from './hung-call.js';
-import type { AgentRow, Fidelity } from './dashboard-view.js';
+import { comingStatus, type AgentRow, type Fidelity } from './dashboard-view.js';
+import type { ComingAgent } from './restore-states.js';
 import type { LiveSession } from './roster.js';
 import type { ProviderStopState } from './provider-stops.js';
 import { repeatsCompaction, type TimedEvent } from './stream-view.js';
@@ -198,9 +199,15 @@ export interface ChatDetail {
     rowsPending?: boolean | undefined;
 }
 
-export function chatContext(detail: ChatDetail): ChatContext {
+/** `coming`: what the host will do with it while it does not run, from its row (Tynn #1164): the chat says what the Dashboard does. */
+export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): ChatContext {
     if (detail.agent.fidelity === 'observed') return { text: `Observed · ${detail.agent.provider} runs in a terminal`, tone: 'muted' };
     const s = detail.session;
+    // The row can lag the session: an agent that runs is not about to start.
+    if (coming && s?.running !== true) {
+        const { word, detail: words, tone } = comingStatus(coming).cell;
+        return { text: `${word} · ${words}`, tone, title: words };
+    }
     if (!s) return { text: 'Not started', tone: 'muted' };
     if (s.accountPaused) return { text: `Account paused · ${s.accountPaused.words}`, tone: 'bad' };
     if (s.signedOut) return { text: 'Signed out · log in to continue', tone: 'warn' };
@@ -417,9 +424,9 @@ export function chatTailStart(ledger: readonly TimedEvent[], lines: number): num
 
 /**
  * The chat thread for a subject. `lines`: derive only the last `lines` lines' worth of the ledger (from
- * {@link chatTailStart}) — what an update while Following Live needs; absent = the whole history.
+ * {@link chatTailStart}) — what an update while Following Live needs; absent = the whole history. `coming`: {@link chatContext}.
  */
-export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, rows: readonly AgentRow[], _now: () => number, lines?: number): ChatThreadView {
+export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, rows: readonly AgentRow[], _now: () => number, lines?: number, coming?: ComingAgent | null): ChatThreadView {
     const row = rows.find((r) => r.id === subjectId || r.name === subjectId) ?? null;
     // Only the SUBJECT's detail is its conversation (a route may name it by id or, for genie, by name). A detail still
     // loaded for another agent is never drawn under this one's name.
@@ -436,7 +443,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         fidelity: detail?.agent.fidelity ?? row?.fidelity ?? 'declared',
         unread: null,
         messages,
-        context: detail ? chatContext(detail) : null,
+        context: detail ? chatContext(detail, coming) : null,
         loaded: conversation !== null,
         earlier: start > 0,
         arriving: conversation ? arrivingMessageId(conversation, messages) : null,

@@ -4,6 +4,7 @@ import { fullPlanView, type ChatPlanView } from './chat-plan.js';
 import { limitTitle, limitWords } from './limit-words.js';
 import type { GateView } from './rate-limit-gate.js';
 import type { CommsLink } from './comms.js';
+import type { ComingAgent } from './restore-states.js';
 /**
  * THE DASHBOARD'S DECISIONS, with no React in sight.
  *
@@ -42,7 +43,11 @@ export type Fidelity =
  * and colour, and it is WORKING for every order, group and count on the board (`rankOf`), so an agent between turns does
  * not jump; the move to Idle 15 s later is the only reorder.
  */
-export type AgentState = 'waiting' | 'broken' | 'working' | 'cooling' | 'idle' | 'sleeping' | 'stopped' | 'remote';
+/**
+ * `starting` (Tynn #1164) is what a row SHOWS, never its `state`: the host says beside a stopped row that it is about to start
+ * (`AgentRow.coming`), so a window that does not know the field reads Stopped, as before.
+ */
+export type AgentState = 'waiting' | 'broken' | 'working' | 'cooling' | 'starting' | 'idle' | 'sleeping' | 'stopped' | 'remote';
 
 /** The Dashboard is one alphabetical list. Sleeping and Stopped are independent display filters. */
 export function dashboardRows(rows: readonly AgentRow[], show: { sleeping: boolean; stopped: boolean }): readonly AgentRow[] {
@@ -64,6 +69,8 @@ export interface Delivery {
 }
 
 export interface AgentRow {
+    /** What the host will do with it while it does not run (Tynn #1164). Absent = nothing: a stopped agent is stopped. */
+    coming?: ComingAgent | null | undefined;
     /** Its provider login's rate-limit gate (Tynn #794); absent/`null` = not reported. */
     limit?: GateView | null | undefined;
     /** Signed out of its provider (the login refused, #967): `Log in` fixes it. Absent = not reported. */
@@ -81,7 +88,7 @@ export interface AgentRow {
     provider: string;
     workspaceId: string;
     fidelity: Fidelity;
-    state: AgentState;
+    state: Exclude<AgentState, 'starting'>;
     /** `Working 12m` / `Idle 42m` — the duration half. */
     duration: string | null;
     /** The question text, when waiting. */
@@ -138,7 +145,7 @@ export const CONTEXT_DANGER_AT = 180_000;
  * waiting on a human is the only state where the human is the bottleneck, so it leads.
  */
 const STATE_ORDER: Record<AgentState, number> = {
-    waiting: 0, broken: 1, working: 2, cooling: 2, idle: 3, sleeping: 4, stopped: 5, remote: 6,
+    waiting: 0, broken: 1, working: 2, cooling: 2, starting: 3, idle: 4, sleeping: 5, stopped: 6, remote: 7,
 };
 
 /**
@@ -150,9 +157,22 @@ const STATE_ORDER: Record<AgentState, number> = {
  * Background work is Working here too (the owner, genie#1528: "an agent that is working in the background is not an idle
  * agent, just an idle chat"). This is the board's rank only: `row.state` stays `idle`, as its chat is.
  */
-export function rankOf(row: Pick<AgentRow, 'state' | 'fidelity' | 'background'>): Exclude<AgentState, 'cooling'> {
-    if (workingInBackground(row)) return 'working';
-    return row.state === 'cooling' ? 'working' : row.state;
+export function rankOf(row: Pick<AgentRow, 'state' | 'fidelity' | 'background' | 'coming'>): Exclude<AgentState, 'cooling'> {
+    const shown = shownState(row);
+    return shown === 'cooling' ? 'working' : shown;
+}
+
+/** AN AGENT ABOUT TO START, OR THAT COULD NOT (Tynn #1164): one state and one word, for its row and for its own page's header. */
+export function comingStatus(coming: ComingAgent): { readonly state: 'starting' | 'broken'; readonly cell: { readonly word: string; readonly detail: string; readonly tone: 'muted' | 'bad' } } {
+    return coming.phase === 'starting'
+        ? { state: 'starting', cell: { word: 'Starting', detail: coming.words, tone: 'muted' } }
+        : { state: 'broken', cell: { word: 'Could not start', detail: coming.words, tone: 'bad' } };
+}
+
+/** What the snapshot says of one agent that does not run, Genie's own included; `null` = nothing. */
+export function comingOf(snapshot: { readonly agents: readonly AgentRow[]; readonly osAgent?: AgentRow | null | undefined }, id: string): ComingAgent | null {
+    const row = snapshot.agents.find((a) => a.id === id) ?? (snapshot.osAgent?.id === id ? snapshot.osAgent : null);
+    return row?.state === 'stopped' ? row.coming ?? null : null;
 }
 
 /** What the background rule reads. The state is a string for the tab strip's roster, and a row with no fidelity is not declared. */
@@ -160,6 +180,7 @@ interface BackgroundFacts<S extends string = string> {
     readonly state: S;
     readonly fidelity?: Fidelity | undefined;
     readonly background?: number | null | undefined;
+    readonly coming?: ComingAgent | null | undefined;
 }
 
 /**
@@ -174,10 +195,12 @@ function workingInBackground(row: BackgroundFacts): boolean {
 }
 
 /**
- * THE STATE A ROW'S DOT SHOWS: its own, except background work, which is Working. Unlike `rankOf`, Cooling keeps its own
+ * THE STATE A ROW'S DOT SHOWS: its own, except background work, which is Working, and a stopped agent the host is about to
+ * start (Starting) or could not start (Broken: it needs the person; Tynn #1164). Unlike `rankOf`, Cooling keeps its own
  * colour. Display only: anything deciding behaviour reads the session, and `row.state` is unchanged.
  */
-export function shownState<S extends string>(row: BackgroundFacts<S>): S | 'working' {
+export function shownState<S extends string>(row: BackgroundFacts<S>): S | 'working' | 'starting' | 'broken' {
+    if (row.state === 'stopped' && row.coming) return comingStatus(row.coming).state;
     return workingInBackground(row) ? 'working' : row.state;
 }
 
@@ -200,6 +223,8 @@ export interface StatusCell {
  * see bytes and nothing else, so `Active` — the grammar carries the epistemology.
  */
 export function statusOf(row: AgentRow): StatusCell {
+    // ABOUT TO START BY ITSELF, or could not (Tynn #1164): the host's own words, and no error for one that only waits.
+    if (row.state === 'stopped' && row.coming) return comingStatus(row.coming).cell;
     if (row.state === 'stopped') return { word: 'Stopped', detail: null, tone: 'bad' };
     if (row.fidelity === 'remote') {
         return { word: 'Unreachable', detail: row.reason, tone: 'muted' };
@@ -530,9 +555,9 @@ export interface SummaryChip {
  */
 export function summaryChips(rows: readonly AgentRow[]): readonly SummaryChip[] {
     const label: Record<Exclude<AgentState, 'cooling'>, string> = {
-        waiting: 'waiting on you', broken: 'broken', working: 'working', idle: 'idle', sleeping: 'sleeping', stopped: 'stopped', remote: 'unreachable',
+        waiting: 'waiting on you', broken: 'broken', working: 'working', starting: 'starting', idle: 'idle', sleeping: 'sleeping', stopped: 'stopped', remote: 'unreachable',
     };
-    const order: Exclude<AgentState, 'cooling'>[] = ['waiting', 'broken', 'working', 'idle', 'sleeping', 'stopped', 'remote'];
+    const order: Exclude<AgentState, 'cooling'>[] = ['waiting', 'broken', 'working', 'starting', 'idle', 'sleeping', 'stopped', 'remote'];
 
     return order.flatMap((state) => {
         const n = rows.filter((r) => rankOf(r) === state).length;
@@ -553,8 +578,8 @@ export interface StatusGroup {
  * state with no agents — an empty heading would be a count of zero wearing a label.
  */
 export function groupByStatus(rows: readonly AgentRow[]): readonly StatusGroup[] {
-    const label: Record<Exclude<AgentState, 'cooling'>, string> = { waiting: 'Waiting on you', broken: 'Broken', working: 'Working', idle: 'Idle', sleeping: 'Sleeping', stopped: 'Stopped', remote: 'Unreachable' };
-    const order: Exclude<AgentState, 'cooling'>[] = ['waiting', 'broken', 'working', 'idle', 'sleeping', 'stopped', 'remote'];
+    const label: Record<Exclude<AgentState, 'cooling'>, string> = { waiting: 'Waiting on you', broken: 'Broken', working: 'Working', starting: 'Starting', idle: 'Idle', sleeping: 'Sleeping', stopped: 'Stopped', remote: 'Unreachable' };
+    const order: Exclude<AgentState, 'cooling'>[] = ['waiting', 'broken', 'working', 'starting', 'idle', 'sleeping', 'stopped', 'remote'];
     return order.flatMap((state) => {
         // In the order given: a row going Working -> Cooling keeps its place in the Working group.
         const mine = rows.filter((r) => rankOf(r) === state);

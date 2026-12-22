@@ -69,7 +69,7 @@ import { TynnTooOldContext, useTynnTooOldFocusRecheck, type TynnTooOldView } fro
 import type { ProviderStatus } from './components/FeatureSurfaces.js';
 import { openFileRoute } from '../core/files-panel.js';
 import { bindingsFrom } from '../core/hotkeys.js';
-import type { WorkspaceFault } from '../core/dashboard-view.js';
+import { comingOf, type WorkspaceFault } from '../core/dashboard-view.js';
 import { answeringFor, refusalFor, type ApprovalAnswering, type ApprovalRefusal } from '../core/approval-answering.js';
 import type { Approval } from '../core/approval.js';
 import type { RepoCommit } from '../core/commits.js';
@@ -1091,6 +1091,7 @@ export function Shell({
                                 session={agentDetail.session}
                                 startRefusal={agentDetail.refusal}
                                 startHeld={agentDetail.refusalHeld === true}
+                                coming={comingOf(snapshot, agentDetail.agent.id)}
                                 providerSignedOut={agentDetail.providerSignedOut === true}
                                 rows={agentDetail.rows}
                                 tab={parsed.tab}
