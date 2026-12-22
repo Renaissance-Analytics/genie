@@ -1678,7 +1678,7 @@ async function main(): Promise<void> {
             void claudeLive.refresh();
         },
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
-        forget: async (id) => { await accounts.forget(id); headroomFeedNow?.forget(id); saveBoardNow?.(); },
+        forget: async (id) => { await accounts.forget(id); headroomFeedNow?.forget(id); designAuthNow?.forget(id); saveBoardNow?.(); },
         removeDir: (configDir) => removeAccountDir(configDir, join(home, 'accounts', 'claude')),
         open: async (url, context) => {
             const ui = context ? featureCallers.presentation(context) : null;
@@ -1693,6 +1693,7 @@ async function main(): Promise<void> {
         // "Sign out and remove" never takes a folder a run is still in (after a switch an agent stays there until its turn ends).
         inUse: (configDir) => host.runningIn(configDir),
         takeOversIn: (configDir) => takeOverHost.openIn(configDir),
+        designSignInsIn: (configDir) => logins?.openIn(configDir) ?? 0,
         // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not.
         signedInNow: (account) => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => cliReadings.run('claude', () => realDescribeClaude(dir)), defaultDir: () => claudeLaunchConfigDir({}) }),
         // Its history is the shared one again before the CLI runs in it (a removal that stopped half-way).
@@ -1765,7 +1766,7 @@ async function main(): Promise<void> {
                 if (moved === 0) return { ok: false, reason: 'No agent is waiting to move to the active account.' };
                 accountsChangedNow?.();
             }
-            else { await accounts.forget(action.id); headroomFeedNow?.forget(action.id); usageProbes.forget(action.id); saveBoardNow?.(); }
+            else { await accounts.forget(action.id); headroomFeedNow?.forget(action.id); usageProbes.forget(action.id); designAuthNow?.forget(action.id); saveBoardNow?.(); }
             return { ok: true };
         } catch (error) {
             return { ok: false, reason: error instanceof Error ? error.message : String(error) };
@@ -1774,7 +1775,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), claudeLive.current(20_000), { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], design: designAuthNow?.view(), signIns: claudeSignIns.view(), signInFailures: claudeSignIns.failures() });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), claudeLive.current(20_000), { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], design: designAuthNow?.view(accounts.activeFor('claude').id), signIns: claudeSignIns.view(), signInFailures: claudeSignIns.failures() });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
@@ -2011,12 +2012,12 @@ async function main(): Promise<void> {
     // A reading as shown: to this board and to the window's (main's), stamped with whose it is (readingAttribution above).
     const offerReading = (provider: string, room: Headroom, stamp?: ReadingStamp): void => { headroomFeed.offer(provider, room, stamp); engineHostOptions.onHeadroom(provider, room, stamp); };
     offerReadingNow = offerReading;
-    // CLAUDE DESIGN'S AUTHORIZATION, ONE FOR THE MACHINE (Tynn #480, core/design-auth.ts): Authorized only after the call
-    // that needed it succeeds. Kept on disk; a change tells the windows to read the accounts again.
+    // CLAUDE DESIGN'S AUTHORIZATION, EACH ACCOUNT'S OWN (Tynn #480, #1161, core/design-auth.ts): Authorized only after the call
+    // that needed it succeeds on that account. Kept on disk; a change tells the windows to read the accounts again.
     const designAuthFile = join(home, 'claude-design-state.json');
     const designAuth = new DesignAuthBook(
         () => { try { return JSON.parse(readFileSync(designAuthFile, 'utf8')); } catch { return undefined; } },
-        (state) => { try { writeFileSync(designAuthFile, JSON.stringify(state)); } catch (error) { say(`Claude Design: could not save its state: ${error instanceof Error ? error.message : String(error)}`); } },
+        (saved) => { try { writeFileSync(designAuthFile, JSON.stringify(saved)); } catch (error) { say(`Claude Design: could not save its state: ${error instanceof Error ? error.message : String(error)}`); } },
     );
     designAuthNow = designAuth;
     designAuth.onChange(() => { engine.callback({ name: 'toolSignal', signal: { kind: 'accounts-changed' } }); });
@@ -2170,7 +2171,7 @@ async function main(): Promise<void> {
             if ((kind === 'limited' || kind === 'replied') && activeOutNow) void activeOutNow.check().catch((error: unknown) => say(`when the active account runs out: ${error instanceof Error ? error.message : String(error)}`));
         },
         onTurnEnd: (agentId, cause) => { planKeepalive?.turnEnded(agentId, cause); },
-        onDesignAuth: (_agentId, event) => designAuth.apply(event),
+        onDesignAuth: (_agentId, event, accountId) => designAuth.apply(event, accountId),
         onPersonTurn: (agentId) => { planKeepalive?.personTurn(agentId); },
         serviceEnvFor: (workspaceId) => ({ ...engineHostOptions.serviceEnvFor(workspaceId), ...playwrightHost.envFor(workspaceId) }),
         // Interrupt or Stop this turn ends the agent's own Genie tool calls at once (Tynn #702).
@@ -2321,7 +2322,7 @@ async function main(): Promise<void> {
             });
         },
         // CLAUDE DESIGN (#1081): no status to ask, so the agents that waited are told it was RUN and to retry.
-        onDesignLoginEnded: () => { designAuth.apply({ kind: 'login-ended' }); tellDesignLoginRan(host); },
+        onDesignLoginEnded: (accountId) => { designAuth.apply({ kind: 'login-ended' }, accountId ?? accounts.activeFor('claude').id); tellDesignLoginRan(host); },
         // A switch's login is over (Tynn #482): the flow reads who is signed in and says so.
         onSwitchEnded: (provider, signedIn) => { void switchFlow?.settle(provider, signedIn); },
     });

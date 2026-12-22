@@ -188,7 +188,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('activity-log.json', 'the Activity history: what sounded, its context, and what each person has seen (Tynn #1139)'),
     machine('security-notices.json', 'the GitHub security alerts raised, an agent’s word and GitHub’s state on each, and those dismissed (Tynn #1118)'),
     machine('switch-offers.json', 'the account switches offered'),
-    machine('claude-design-state.json', 'a sign-in to Claude Design that is under way'),
+    machine('claude-design-state.json', 'what was last seen of each account’s Claude Design authorization'),
 ];
 
 /** What a write left half-done beside a file: `x.json.<pid>.<n>.tmp`, `x.json.<uuid>.tmp`, `x.json.tmp`, and a file set aside as unreadable. */

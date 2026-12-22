@@ -2,10 +2,9 @@ import { designLoginRefused } from './design-login.js';
 import type { StreamEvent } from './stream-event.js';
 
 /**
- * CLAUDE DESIGN'S AUTHORIZATION, ONE FOR THE MACHINE (Tynn #480, Accounts S7; decision 5). Per-home Design authorization is
- * undocumented and unmeasured (spec M3), and Claude Design's own refusal says it is per machine ("headless and SDK runs here
- * then reuse that authorization"), so Genie keeps ONE state, offers ONE "Design sign-in" in the provider's one home (Tynn
- * #753), and says so. It never claims more than it saw:
+ * CLAUDE DESIGN'S AUTHORIZATION, KEPT PER ACCOUNT (Tynn #480; #1161). Whether Claude Code keeps it per account folder or per
+ * machine is not measured (its own refusal speaks of the machine). So Genie says of an account only what was seen on THAT
+ * account: one nothing was seen on is Not checked, whatever another one is. It never claims more than it saw:
  *
  *  - a call refused for want of `/design-login` is `needed` (Not authorized), and remembers WHICH operation it was;
  *  - the Design terminal ending is `login-ran`: still Not authorized, because a closed window proves nothing;
@@ -82,28 +81,51 @@ function designAuthOf(raw: unknown): DesignAuth {
     return { state, operation };
 }
 
-/** The machine's one state, in genie-host, kept across a restart. A saved state that is not one is Not checked. */
+/** What is kept on disk: each account's own state, by the account's id. */
+export interface DesignAuthSaved { readonly accounts: Readonly<Record<string, DesignAuth>> }
+
+/**
+ * Each account's state, in genie-host, kept across a restart. A saved state that is not one is Not checked, and so is the
+ * single state an older Genie kept for the machine: it does not say whose it was, so no account is given it.
+ */
 export class DesignAuthBook {
-    #state: DesignAuth;
-    readonly #save: (state: DesignAuth) => void;
+    readonly #states = new Map<string, DesignAuth>();
+    readonly #save: (saved: DesignAuthSaved) => void;
     readonly #listeners = new Set<() => void>();
 
-    constructor(load: () => unknown, save: (state: DesignAuth) => void) {
+    constructor(load: () => unknown, save: (saved: DesignAuthSaved) => void) {
         this.#save = save;
-        this.#state = designAuthOf(((): unknown => { try { return load(); } catch { return undefined; } })());
+        const raw = ((): unknown => { try { return load(); } catch { return undefined; } })();
+        const accounts = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>)['accounts'] : undefined;
+        if (typeof accounts !== 'object' || accounts === null) return;
+        for (const [id, saved] of Object.entries(accounts)) {
+            const state = designAuthOf(saved);
+            if (state.state !== 'unknown') this.#states.set(id, state);
+        }
     }
 
-    apply(event: DesignAuthEvent): void {
+    /** What happened on ONE account: the one the agent's run, or the sign-in window, is on, whichever is active now. */
+    apply(event: DesignAuthEvent, accountId: string): void {
+        const state = this.#states.get(accountId) ?? DESIGN_AUTH_UNKNOWN;
         // A completed call is only evidence while one is awaited: anything else costs a comparison.
-        if (event.kind === 'tool-completed' && this.#state.state !== 'needed' && this.#state.state !== 'login-ran') return;
-        const next = designAuthNext(this.#state, event);
-        if (next.state === this.#state.state && next.operation === this.#state.operation) return;
-        this.#state = next;
-        try { this.#save(next); } catch { /* the host logs its own write failures */ }
+        if (event.kind === 'tool-completed' && state.state !== 'needed' && state.state !== 'login-ran') return;
+        const next = designAuthNext(state, event);
+        if (next.state === state.state && next.operation === state.operation) return;
+        this.#states.set(accountId, next);
+        this.#changed();
+    }
+
+    /** That account is gone from Genie, and its state with it. */
+    forget(accountId: string): void {
+        if (this.#states.delete(accountId)) this.#changed();
+    }
+
+    view(accountId: string): DesignAuthView { return designAuthView(this.#states.get(accountId) ?? DESIGN_AUTH_UNKNOWN); }
+
+    #changed(): void {
+        try { this.#save({ accounts: Object.fromEntries(this.#states) }); } catch { /* the host logs its own write failures */ }
         for (const l of [...this.#listeners]) l();
     }
-
-    view(): DesignAuthView { return designAuthView(this.#state); }
 
     onChange(listener: () => void): () => void {
         this.#listeners.add(listener);

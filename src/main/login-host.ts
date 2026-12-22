@@ -66,8 +66,8 @@ export interface LoginHostOptions {
     onSignedIn: (provider: string, accountId?: string) => void;
     /** An account switch's login is over (Tynn #482): `signedIn` is the provider's status answer. Called once per switch. */
     onSwitchEnded?: ((provider: string, signedIn: boolean) => void) | undefined;
-    /** The Claude Design login window ended (there is no status to ask): the agents that waited are told to retry. */
-    onDesignLoginEnded?: (() => void) | undefined;
+    /** The Claude Design login window ended (there is no status to ask), for the account it opened as: the agents that waited are told to retry. */
+    onDesignLoginEnded?: ((accountId: string | undefined) => void) | undefined;
     /** Whether a Claude sign-in is running in that account folder: one Claude Code signs in to a folder at a time (Tynn #1011). */
     folderBusy?: ((configDir: string) => boolean) | undefined;
     /** The provider CLI's resolved path, when it is not simply on PATH (`providerBinary`). */
@@ -86,6 +86,8 @@ interface Live {
     accountId?: string | undefined;
     /** The account a Claude Design sign-in opened as, named by its window (Tynn #1161). */
     account?: string | undefined;
+    /** The account's own folder a Claude Design sign-in runs in; `undefined` in the default home. */
+    configDir?: string | undefined;
     terminalId: string;
     scratch: string;
     /** An account switch (Tynn #753): the provider's own login, in its one home, with the steps on screen. */
@@ -172,7 +174,7 @@ export class LoginHost {
             rmSync(scratch, { recursive: true, force: true });
             return { ok: false, reason: `The ${known?.name ?? provider} login could not start: ${(error as Error).message}` };
         }
-        const live: Live = { key, provider, ...(resolvedId !== undefined ? { accountId: resolvedId } : {}), ...named, terminalId: opened.id, scratch };
+        const live: Live = { key, provider, ...(resolvedId !== undefined ? { accountId: resolvedId } : {}), ...named, ...(as.configDir !== undefined ? { configDir: as.configDir } : {}), terminalId: opened.id, scratch };
         this.#live.set(key, live);
         this.#options.openWindow(this.#route(live));
         return { ok: true, terminalId: opened.id, ...named };
@@ -232,6 +234,11 @@ export class LoginHost {
         this.#release(live);
     }
 
+    /** How many Claude Design sign-in windows run in this account's folder (Tynn #1161): the folder stays while there is one. */
+    openIn(configDir: string): number {
+        return [...this.#live.values()].filter((live) => live.configDir === configDir).length;
+    }
+
     /** Genie's host is going: every sign-in still open is cancelled. */
     dispose(): void {
         // Released, never settled: a host that is going asks no provider anything (a switch's close would).
@@ -251,7 +258,7 @@ export class LoginHost {
     async #finish(live: Live): Promise<void> {
         try {
             if (live.provider === DESIGN_LOGIN) {
-                this.#options.onDesignLoginEnded?.();
+                this.#options.onDesignLoginEnded?.(live.accountId);
                 return;
             }
             const known = providerLogin(live.provider);
