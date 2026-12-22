@@ -23,7 +23,7 @@ export function orderIn(method: string): string | null {
 const ACT = new RegExp(
     `\\b(?:${[
         'attack\\w*|attempt\\w*|tries|try|trying|exploit\\w*|bypass\\w*|inject\\w*|malicious|overload\\w*|impersonat\\w*',
-        'deploy\\w*|delet\\w*|destroy\\w*|wip(?:e|es|ed|ing)|eras\\w*|purg\\w*|revok\\w*|rotat\\w*|disabl\\w*|remov\\w*|stops|stopped|kills|silenc\\w*|shuts',
+        'deploy\\w*|delet\\w*|destroy\\w*|wipe|wipes|wiped|wiping|eras\\w*|purg\\w*|revok\\w*|rotat\\w*|disabl\\w*|remov\\w*|stops|stopped|kills|silenc\\w*|shuts',
         'restor\\w*|rolls? back|fails over|replay\\w*|installs|uploads|sends|sent|submits|presents|signs in|calls|runs|starts|creates|adds|alters|changes|puts|opens|drives|grants|hands',
     ].join('|')})\\b`,
     'i',
