@@ -334,8 +334,16 @@ const NOT_THE_ROOTS: ReadonlyArray<{ readonly why: string; readonly names: reado
     { why: 'a protocol method’s name (host.lock, remote.lock), not a file', names: ['host.lock', 'remote.lock'] },
 ];
 
+/**
+ * THE COUNCIL CORE'S OWN SCHEMAS AND PRESETS (Tynn #863) are source modules, bundled into the app. Only this exact form is
+ * excepted: a static JSON import, in src/core/council/, from its schemas/ or presets/. The same name anywhere else, or used
+ * there in any other way, is a data file like any other.
+ */
+const COUNCIL_MODULE = /^\s*import \w+ from '\.\/(?:schemas|presets)\/[\w.-]+\.json' with \{ type: 'json' \};\s*$/;
+const isCouncilModule = (file: string, text: string): boolean => /^src\/core\/council\/[\w-]+\.ts$/.test(file) && COUNCIL_MODULE.test(text);
+
 describe('completeness 2: every data file host-side code names is in a list, or is named here as not the root’s', () => {
-    const literals = (): Array<{ file: string; line: number; name: string; literal: string }> => hostSide().flatMap((f) => codeLines(f).flatMap((l) => [...l.text.matchAll(DATA_NAME)]
+    const literals = (): Array<{ file: string; line: number; name: string; literal: string }> => hostSide().flatMap((f) => codeLines(f).filter((l) => !isCouncilModule(rel(f), l.text)).flatMap((l) => [...l.text.matchAll(DATA_NAME)]
         // An absolute path is the OS's or a container's (`/etc/ssl/cert.pem`, `/data/mailpit.db`): never under the root.
         .filter((m) => !m[1]!.startsWith('/'))
         .map((m) => ({ file: rel(f), line: l.line, literal: m[1]!, name: m[1]!.split('/').pop()! }))));
@@ -344,6 +352,17 @@ describe('completeness 2: every data file host-side code names is in a list, or 
         const names = new Set(literals().map((l) => l.name));
         expect(names.size).toBeGreaterThan(80);
         for (const known of ['agents.json', 'workspaces.json', 'mail.json', 'flows.json', 'host.token', 'knowledge.db', 'project.json']) expect(names).toContain(known);
+    });
+
+    it('the council core’s JSON imports are excepted, and nothing else is by that rule', () => {
+        const excepted = hostSide().flatMap((f) => codeLines(f).filter((l) => isCouncilModule(rel(f), l.text)).map(() => rel(f)));
+        expect([...new Set(excepted)].sort()).toEqual(['src/core/council/presets.ts', 'src/core/council/validate.ts']);
+        const line = "import ballot from './schemas/ballot.v1.schema.json' with { type: 'json' };";
+        expect(isCouncilModule('src/core/council/validate.ts', line)).toBe(true);
+        expect(isCouncilModule('src/main/council-store.ts', line)).toBe(false);
+        for (const other of ["const file = join(dir, 'votes.json');", "import x from './votes.json' with { type: 'json' };", `${line} join(dir, 'votes.json');`]) {
+            expect(isCouncilModule('src/core/council/validate.ts', other), other).toBe(false);
+        }
     });
 
     it('each name is a listed file’s, or a named exception’s', async () => {

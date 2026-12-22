@@ -1,13 +1,13 @@
 import { claimsIn, wrongReason } from './claims.js';
 import { linksOf } from './graph.js';
-import { COMPLIANCE_KINDS, CONTROL_DOMAINS, type ComplianceContent, type ComplianceKind, type ComplianceRecord, type SourceId } from './types.js';
+import { COMPLIANCE_KINDS, CONTROL_DOMAINS, type ComplianceContent, type ComplianceKind, type ComplianceRecord, type Form, type SourceId } from './types.js';
 
 /**
  * WHAT HOLDS FOR EVERY COMPLIANCE RECORD (Tynn #504), pure: it stands in for the checksums the raw material came with.
  * Checksums say the text did not change; this says it is fit to be shown. Every problem is reported, not the first one.
  */
 
-export type ProblemCode = 'empty' | 'id' | 'duplicate' | 'blank' | 'date' | 'recheck' | 'source' | 'link' | 'claim' | 'not-a-claim' | 'question' | 'field';
+export type ProblemCode = 'empty' | 'id' | 'duplicate' | 'missing' | 'blank' | 'date' | 'recheck' | 'source' | 'link' | 'claim' | 'not-a-claim' | 'question' | 'field';
 
 export interface Problem {
     readonly code: ProblemCode;
@@ -28,6 +28,48 @@ const ID: Readonly<Record<ComplianceKind, RegExp>> = {
     sources: new RegExp(`^SRC-${NAME}$`),
 };
 const ID_IN_TEXT = new RegExp(`(?<![A-Za-z0-9])(?:OBL|REQ|CTRL|GUIDE|FORM|SRC)-${NAME}`, 'g');
+
+/**
+ * The text every record of a kind must have, for content that is read and not compiled: a missing one would be shown as
+ * nothing. `x[]` is a list there must be (it may be empty), `x?[]` one there may be. What has a rule of its own below
+ * (dates, sources, a source's address) is not repeated here.
+ */
+const EVERY = ['title', 'not_claims?[].sentence', 'not_claims?[].because'];
+const ANSWERS = ['answers?[].ask', 'answers?[].answer'];
+const REQUIRED: Readonly<Record<ComplianceKind, readonly string[]>> = {
+    obligations: [...EVERY, ...ANSWERS, 'nature', 'summary', 'applies_to', 'questions[].id', 'questions[].ask', 'questions[].no_means', 'deadlines[].who', 'deadlines[].trigger', 'deadlines[].notify', 'deadlines[].within'],
+    requirements: [...EVERY, ...ANSWERS, 'locator', 'summary'],
+    controls: [...EVERY, ...ANSWERS, 'implementation', 'evidence', 'cadence', 'repo_signals[]', 'not_in_a_repo[]', 'requirement_ids[]', 'verification.method', 'verification.synthetic_target', 'verification.positive_control'],
+    guides: [...EVERY, ...ANSWERS, 'when', 'steps[].title', 'steps[].text', 'steps[].refs[]'],
+    forms: [...EVERY, ...ANSWERS, 'purpose', 'about[]', 'fields[].key', 'fields[].label', 'fields[].type'],
+    sources: [...EVERY, 'origin'],
+};
+
+/** Where text that must be there is missing or is something else. */
+function missingIn(record: ComplianceRecord, kind: ComplianceKind): ReadonlySet<string> {
+    const missing = new Set<string>();
+    const look = (value: unknown, [step, ...rest]: readonly string[], path: string): void => {
+        if (step === undefined) {
+            if (typeof value !== 'string') missing.add(path);
+            return;
+        }
+        if (typeof value !== 'object' || value === null) {
+            missing.add(path);
+            return;
+        }
+        const key = step.replace(/\??(?:\[\])?$/, '');
+        const next = (value as Record<string, unknown>)[key];
+        const at = path === '' ? key : `${path}.${key}`;
+        if (!step.endsWith('[]')) look(next, rest, at);
+        else if (Array.isArray(next)) next.forEach((item, i) => look(item, rest, `${at}[${i}]`));
+        else if (next !== undefined || !step.endsWith('?[]')) missing.add(at);
+    };
+    const paths = [...REQUIRED[kind]];
+    if ('origin' in record) paths.push(...(record.origin === 'published' ? ['publisher', 'read'] : record.origin === 'genie' ? ['basis'] : []));
+    for (const path of paths) look(record, path.split('.'), '');
+    if (kind === 'forms' && missing.size === 0) (record as Form).fields.forEach((f, i) => { if (f.type === 'choice') look(f, ['options[]'], `fields[${i}]`); });
+    return missing;
+}
 
 function realDay(day: unknown): day is string {
     if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
@@ -87,6 +129,11 @@ export function validateCompliance(content: ComplianceContent, expects: readonly
             else if (record.volatile) {
                 if (!realDay(record.recheck_by) || record.recheck_by <= record.as_of) report('recheck', id, 'recheck_by', 'a volatile record needs a day after as_of to look again');
             } else if (record.recheck_by !== undefined) report('recheck', id, 'recheck_by', 'a recheck date on a record that says it is not volatile');
+
+            // The rules below read these fields, so they wait until the record has them.
+            const missing = missingIn(record, kind);
+            for (const path of missing) report('missing', id, path, 'there must be text here, and there is none');
+            if (missing.size > 0) continue;
 
             if ('origin' in record) {
                 if (record.origin === 'published' && !(URL.canParse(record.url) && new URL(record.url).protocol === 'https:')) report('source', id, 'url', 'not an https address');

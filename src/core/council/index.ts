@@ -10,6 +10,6 @@ export * from './types.js';
 export { CanonicalError, canonicalize, parseCouncilJson, type CanonicalFault } from './canonical.js';
 export { approachDigest, digest, recordDigest } from './digest.js';
 export { PRESETS, type Preset } from './presets.js';
-export { generateKey, keyIdOf, publicKeyOf, signRecord, verifyRecord, type CouncilKey, type VerifyFailure, type VerifyResult } from './sign.js';
+export { generateKey, keyIdOf, publicKeyOf, signRecord, signText, verifyRecord, verifyText, type CouncilKey, type VerifyFailure, type VerifyResult } from './sign.js';
 export { tally, type CastBallot, type Round, type RoundResult, type Seat, type SeatResult, type TallyInput, type TallyReason, type TallyResult } from './tally.js';
 export { SCHEMAS, isInstant, validateRecord, type ValidateOptions } from './validate.js';
