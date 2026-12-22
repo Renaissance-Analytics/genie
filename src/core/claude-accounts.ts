@@ -140,6 +140,8 @@ export interface ClaudeSignInView {
  * then, so that one's Retry is "use another", never its id. Kept until it is tried again or dismissed (`cancel-sign-in`).
  */
 export interface ClaudeSignInFailure {
+    /** Which sign-in this is about, the same each time it is tried (an added account's id is new each time). Its notice carries it (Tynn #1165). */
+    readonly key: string;
     readonly accountId: string;
     readonly label: string;
     readonly reason: string;

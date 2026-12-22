@@ -13,6 +13,7 @@ import { sendKeyFrom } from '../core/send-key.js';
 import { setSendKey } from './send-key-store.js';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import type { AlertToast } from './components/AlertToasts.js';
+import { goneKeys, withAlert, withoutAbout } from './alert-list.js';
 import { TERMINAL_NEEDS_YOU, showTerminalRoute } from '../core/terminal-surface.js';
 import { slugsFor } from '../core/address.js';
 import { ChatDraftKeeper } from '../core/chat-draft-keeper.js';
@@ -1297,14 +1298,14 @@ function DesktopApp({ bridge }: AppProps) {
     // An alert's toast (genie#1211): Genie in front → its own, bottom-left, clear of the chat; behind → the OS notification.
     const [alertToasts, setAlertToasts] = useState<readonly AlertToast[]>([]);
     const dismissAlert = useCallback((id: string) => setAlertToasts((prev) => prev.filter((t) => t.id !== id)), []);
-    const showAlert = useCallback((toast: { title: string; body: string; color?: string; action?: AlertToast['action']; osOnly?: boolean }) => {
+    const showAlert = useCallback((toast: { title: string; body: string; color?: string; action?: AlertToast['action']; about?: string; osOnly?: boolean }) => {
         // `osOnly` (Tynn #1068): what the alert is about already has its own toast here (a notice), so only the OS notification.
         const { osOnly, ...shown } = toast;
         const delivery = alertDelivery(typeof document !== 'undefined' && document.hasFocus(), { osOnly: osOnly === true });
         if (delivery === 'none') return;
         if (delivery === 'in-app') {
             const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            setAlertToasts((prev) => [...prev.slice(-7), { id, ...shown }]);
+            setAlertToasts((prev) => withAlert(prev, { id, ...shown }));
             setTimeout(() => dismissAlert(id), shown.action ? ALERT_ACTION_TOAST_MS : ALERT_TOAST_MS);
         } else if (typeof Notification !== 'undefined' && Notification.permission !== 'denied') {
             try { new Notification(toast.title, { body: toast.body }); } catch { /* no notification surface here */ }
@@ -1384,6 +1385,15 @@ function DesktopApp({ bridge }: AppProps) {
         const refused = (reason: string) => showAlert({ title, body: reason, action: { label: 'Retry', run: () => actOnAccounts(action, title) } });
         void accountsAct(action).then((r) => { if (!r.ok) refused(r.reason); }, (error: unknown) => refused(error instanceof Error ? error.message : String(error)));
     }, [accountsAct, showAlert]);
+    // A FAILED SIGN-IN TRIED AGAIN OR PUT AWAY, in any window, takes its notice here with it (Tynn #1165).
+    const failedSignIns = useRef<readonly string[]>([]);
+    const signInFailures = accountsSnapshot?.signInFailures;
+    useEffect(() => {
+        const now = (signInFailures ?? []).map((f) => f.key);
+        const gone = goneKeys(failedSignIns.current, now);
+        failedSignIns.current = now;
+        if (gone.length > 0) setAlertToasts((prev) => withoutAbout(prev, gone));
+    }, [signInFailures]);
     const dismissSwitchOffer = useCallback((id: string) => { void resolvedBridge?.dismissSwitchOffer?.(id).then(() => readAccounts(), () => {}); }, [resolvedBridge, readAccounts]);
     useEffect(() => {
         const handle = (action: BridgeAction): void => {
@@ -1407,7 +1417,7 @@ function DesktopApp({ bridge }: AppProps) {
             if (action.kind === 'account-notice') {
                 // One that failed carries the same thing again as its Retry (Tynn #1160).
                 const retry = accountsActionOf(action.retry);
-                showAlert({ title: action.title ?? 'Accounts', body: action.body ?? '', ...(retry ? { action: { label: 'Retry', run: () => actOnAccounts(retry, 'Accounts') } } : {}) });
+                showAlert({ title: action.title ?? 'Accounts', body: action.body ?? '', ...(typeof action.about === 'string' ? { about: action.about } : {}), ...(retry ? { action: { label: 'Retry', run: () => actOnAccounts(retry, 'Accounts') } } : {}) });
                 return;
             }
             // HOW AN ACCOUNT SWITCH CAME OUT (Tynn #482): the account now active, or nothing changed with Retry (one click, again).

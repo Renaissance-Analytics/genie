@@ -89,14 +89,14 @@ describe('S7: where the person sees it and signs in, one click', () => {
     beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
     afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
     const click = (el: Element) => act(() => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    it('the Claude popover says Not authorized, for this machine, with one-click Design sign-in', () => {
+    it('the Claude popover says Not authorized, with one-click Design sign-in, and claims nothing about the machine (Tynn #1165: not measured)', () => {
         const onDesignSignIn = vi.fn();
         act(() => root.render(<RateLimitPills limits={{}} accounts={snapshot} now={NOW} onDesignSignIn={onDesignSignIn} />));
         click(host.querySelector('[data-account-chip="claude"]')!);
         const row = document.querySelector('[data-account-popover="claude"] [data-design-auth]')!;
         expect(row.getAttribute('data-design-auth')).toBe('needed');
         expect(row.textContent).toMatch(/Not authorized/);
-        expect(row.textContent).toMatch(/this machine/i);
+        expect(row.textContent).not.toMatch(/machine/i);
         click(row.querySelector('[data-action="design-sign-in"]')!);
         expect(onDesignSignIn).toHaveBeenCalledTimes(1);
     });

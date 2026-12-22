@@ -1,0 +1,24 @@
+import type { AlertToast } from './components/AlertToasts.js';
+
+/**
+ * GENIE'S OWN NOTICES, AS A LIST (Tynn #1165). A notice may say what it is ABOUT (a sign-in that failed). A later one about the
+ * same thing takes its place, so one account that fails twice has one notice, with the latest reason; and when that thing is
+ * over (tried again, or put away in the Accounts popover) its notice goes with it. One about nothing in particular is only
+ * ever added.
+ */
+const KEPT = 8;
+
+export function withAlert(list: readonly AlertToast[], toast: AlertToast): readonly AlertToast[] {
+    return [...(toast.about === undefined ? list : list.filter((t) => t.about !== toast.about)), toast].slice(-KEPT);
+}
+
+/** The list without the notices about these; the same list when there is none. */
+export function withoutAbout(list: readonly AlertToast[], gone: readonly string[]): readonly AlertToast[] {
+    const left = list.filter((t) => t.about === undefined || !gone.includes(t.about));
+    return left.length === list.length ? list : left;
+}
+
+/** What was there before and is there no more. */
+export function goneKeys(before: readonly string[], now: readonly string[]): string[] {
+    return before.filter((k) => !now.includes(k));
+}
