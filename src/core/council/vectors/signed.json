@@ -1,0 +1,1539 @@
+{
+  "about": [
+    "Signed records (council core, Tynn #863). Made by scripts/gen-council-vectors.py: Python and the openssl command line, not Genie's code.",
+    "No key here is a secret: a key's 32-byte Ed25519 seed is sha256 of its label. `trusted` lists the keys a reader trusts here.",
+    "valid: each record verifies, its `digest` is the record's digest (sha256 of the canonical form of everything but the signature, key_id included), and signing it again with the key its key_id names gives the same signature.",
+    "BYTE FLIPS: in the canonical UTF-8 bytes of each valid record, flip the lowest bit of any one byte; what comes out must never verify (it is not UTF-8, not JSON, not a valid record, or its signature fails).",
+    "rejects: verifying gives `reason`: invalid (not a well-formed record of that kind), unknown_key or bad_signature."
+  ],
+  "keys": [
+    {
+      "label": "genie council test key: council, not a secret",
+      "public_key": "GZMd3qAfTdjUamKGq5m8NEKhc9k7Ze48SzgrbKUabBs=",
+      "key_id": "65a7957aa67e08b7"
+    },
+    {
+      "label": "genie council test key: member, not a secret",
+      "public_key": "UW6w3w6UYsWn+rQyQpWspq30IX6rPLxTox8pSTCukQ0=",
+      "key_id": "59ecbb240ba13c71"
+    },
+    {
+      "label": "genie council test key: stranger, not a secret",
+      "public_key": "EkiXKj2Pv4/bbBFuHqqMwaGJO7OuiQIRef3ou0++Q4k=",
+      "key_id": "bd06311957ddccec"
+    }
+  ],
+  "trusted": [
+    "65a7957aa67e08b7",
+    "59ecbb240ba13c71"
+  ],
+  "approach": {
+    "text": "Use one button.\n\n\u201cPrimary\u201d everywhere \u2014 \ud83d\ude00",
+    "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d"
+  },
+  "valid": [
+    {
+      "name": "a charter",
+      "kind": "charter",
+      "record": {
+        "schema": "council/charter.v1",
+        "protocol": 1,
+        "council": {
+          "id": "cnc_1",
+          "name": "UI kit \u65e5\u672c",
+          "domain": "shared components",
+          "scope": "local"
+        },
+        "version": 1,
+        "owners": [
+          "person-1"
+        ],
+        "admission": {
+          "by": "owner"
+        },
+        "default_weight": 1,
+        "default_silence_policy": "escalate",
+        "ballot_visibility": "members",
+        "owner_votes": false,
+        "owner_step_up": {
+          "override": "required",
+          "revoke": "required",
+          "rules_change": "not_required",
+          "member_change": "not_required"
+        },
+        "amendment": "owners",
+        "key_id": "65a7957aa67e08b7",
+        "signature": "knKs53uPwB0B1+PUAYZDtAA8yP352byJKu6HdxVNYO0Xnz+dx7wo+FF12NV1465+nJ9D4dSePLKCrNLKyQL6Aw=="
+      },
+      "digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b",
+      "signed_bytes_sha256": "d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+    },
+    {
+      "name": "a workflow",
+      "kind": "workflow",
+      "record": {
+        "schema": "council/workflow.v1",
+        "project": "project-1",
+        "kind": "convention",
+        "version": 1,
+        "initiation": "all_members",
+        "rounds": 2,
+        "round_hours": [
+          72,
+          48
+        ],
+        "extension_hours": 24,
+        "decision_method": "consent",
+        "blocking_threshold": 1,
+        "blocking_severities": [
+          "blocker",
+          "major"
+        ],
+        "quorum": "none",
+        "silence_outcomes": [
+          "silent"
+        ],
+        "unopposed_rule": "escalate",
+        "escalate_to": {
+          "persons": [
+            "person-1"
+          ]
+        },
+        "after": [
+          "notify"
+        ],
+        "key_id": "65a7957aa67e08b7",
+        "signature": "qA+9NXJhgoR7CctR6Bae2hP8A4gN1svTZK8X8hLdSZJoaVdHuWLE7ewAB5EPjYh+vU2PVgvzl/wJ8zEFoifzBQ=="
+      },
+      "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871",
+      "signed_bytes_sha256": "5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+    },
+    {
+      "name": "a ballot in its envelope",
+      "kind": "signed-ballot",
+      "record": {
+        "schema": "council/signed-ballot.v1",
+        "council": "cnc_1",
+        "member": "agent-1",
+        "ballot_seq": 1,
+        "signed_at": "2026-01-05T00:00:00Z",
+        "ballot": {
+          "schema": "council/ballot.v1",
+          "proposal": "ui-kit-0001",
+          "round": 1,
+          "nonce": "0123456789abcdef",
+          "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+          "verdict": "object",
+          "alternative": null,
+          "reason": "Too wide \u2028 on a phone",
+          "impacts": [
+            {
+              "target": "app",
+              "paths": [
+                "src/a.ts"
+              ],
+              "severity": "minor",
+              "note": "\"quoted\" \\ and / and \u0001"
+            }
+          ]
+        },
+        "key_id": "59ecbb240ba13c71",
+        "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+      },
+      "digest": "sha256:3c12e136dd73741e675957a0ba73ed478e3ce205f937febe986dab8ee33150c6",
+      "signed_bytes_sha256": "3c12e136dd73741e675957a0ba73ed478e3ce205f937febe986dab8ee33150c6"
+    },
+    {
+      "name": "a ruling",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/ruling.v1",
+        "council": {
+          "id": "cnc_1",
+          "scope": "local",
+          "charter_version": 1,
+          "charter_digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+        },
+        "project": "project-1",
+        "workflow": {
+          "kind": "convention",
+          "version": 1,
+          "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+        },
+        "proposal": {
+          "ref": "ui-kit-0001",
+          "kind": "convention"
+        },
+        "state": "approved",
+        "flags": {
+          "approved_unopposed": false,
+          "approved_with_notes": true,
+          "blocking_below_threshold": false
+        },
+        "decided_by": "tally",
+        "decided_at": "2026-01-10T00:00:00Z",
+        "rounds": [
+          {
+            "number": 1,
+            "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+            "outcomes": {
+              "approve": 0,
+              "object": 1,
+              "abstain": 0,
+              "silent": 0,
+              "unreachable": 0,
+              "undelivered": 0,
+              "invalid": 0
+            },
+            "weighing": {
+              "method": "consent",
+              "blocking_weight": 0,
+              "threshold": 1,
+              "below_threshold": 0,
+              "advisory": 0,
+              "approve_weight": 0,
+              "counted": 1,
+              "quorum": null
+            }
+          }
+        ],
+        "voters": [
+          {
+            "ballot_id": 1,
+            "member": "agent-1",
+            "coa": "local",
+            "verdict": "object",
+            "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+          }
+        ],
+        "override": null,
+        "kind_data": {
+          "\ud83d\ude00": 2,
+          "\uff5e": 1,
+          "empty": {},
+          "none": []
+        },
+        "ledger_head": "head",
+        "key_id": "65a7957aa67e08b7",
+        "signature": "CWTmc/9qRX3BnEp2pgqxTgiKQ+vvLD9HpApf9RzWo8XJ1SVNQsHx5Xl8iyw+k/ovP3/2tP4Br6H/JRIb5m5iDA=="
+      },
+      "digest": "sha256:714371092524ff668a6dc3250eee6abc58c00068df82c7ce4e755401a301d7eb",
+      "signed_bytes_sha256": "714371092524ff668a6dc3250eee6abc58c00068df82c7ce4e755401a301d7eb"
+    },
+    {
+      "name": "a ruling with ballot hashes only",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/ruling.v1",
+        "council": {
+          "id": "cnc_1",
+          "scope": "local",
+          "charter_version": 1,
+          "charter_digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+        },
+        "project": "project-1",
+        "workflow": {
+          "kind": "convention",
+          "version": 1,
+          "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+        },
+        "proposal": {
+          "ref": "ui-kit-0001",
+          "kind": "convention"
+        },
+        "state": "approved",
+        "flags": {
+          "approved_unopposed": false,
+          "approved_with_notes": true,
+          "blocking_below_threshold": false
+        },
+        "decided_by": "tally",
+        "decided_at": "2026-01-10T00:00:00Z",
+        "rounds": [
+          {
+            "number": 1,
+            "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+            "outcomes": {
+              "approve": 0,
+              "object": 1,
+              "abstain": 0,
+              "silent": 0,
+              "unreachable": 0,
+              "undelivered": 0,
+              "invalid": 0
+            },
+            "weighing": {
+              "method": "consent",
+              "blocking_weight": 0,
+              "threshold": 1,
+              "below_threshold": 0,
+              "advisory": 0,
+              "approve_weight": 0,
+              "counted": 1,
+              "quorum": null
+            }
+          }
+        ],
+        "voters": [
+          {
+            "ballot_id": 1,
+            "ballot_hash": "sha256:6c90681bb3ea7965b86fd283a3aaf1c47196d87ad0d00773b5935035791ab5e8",
+            "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+          }
+        ],
+        "override": null,
+        "kind_data": {
+          "\ud83d\ude00": 2,
+          "\uff5e": 1,
+          "empty": {},
+          "none": []
+        },
+        "ledger_head": "head",
+        "key_id": "65a7957aa67e08b7",
+        "signature": "veCxqP4HrmnoGzdStbzqO1w4tZfVaHQLyDWlFcLbUhXkOih99pc1Su8ONYNnB8w983paLtbNgmBikVi/LiUZBA=="
+      },
+      "digest": "sha256:672bc7c694271e5da044daef8e2f30db2af345193fdd8f39aec8ae825663e5cc",
+      "signed_bytes_sha256": "672bc7c694271e5da044daef8e2f30db2af345193fdd8f39aec8ae825663e5cc"
+    },
+    {
+      "name": "a ruling with a field this version does not know",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/ruling.v1",
+        "council": {
+          "id": "cnc_1",
+          "scope": "local",
+          "charter_version": 1,
+          "charter_digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+        },
+        "project": "project-1",
+        "workflow": {
+          "kind": "convention",
+          "version": 1,
+          "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+        },
+        "proposal": {
+          "ref": "ui-kit-0001",
+          "kind": "convention"
+        },
+        "state": "approved",
+        "flags": {
+          "approved_unopposed": false,
+          "approved_with_notes": true,
+          "blocking_below_threshold": false
+        },
+        "decided_by": "tally",
+        "decided_at": "2026-01-10T00:00:00Z",
+        "rounds": [
+          {
+            "number": 1,
+            "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+            "outcomes": {
+              "approve": 0,
+              "object": 1,
+              "abstain": 0,
+              "silent": 0,
+              "unreachable": 0,
+              "undelivered": 0,
+              "invalid": 0
+            },
+            "weighing": {
+              "method": "consent",
+              "blocking_weight": 0,
+              "threshold": 1,
+              "below_threshold": 0,
+              "advisory": 0,
+              "approve_weight": 0,
+              "counted": 1,
+              "quorum": null
+            }
+          }
+        ],
+        "voters": [
+          {
+            "ballot_id": 1,
+            "member": "agent-1",
+            "coa": "local",
+            "verdict": "object",
+            "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+          }
+        ],
+        "override": null,
+        "kind_data": {
+          "\ud83d\ude00": 2,
+          "\uff5e": 1,
+          "empty": {},
+          "none": []
+        },
+        "ledger_head": "head",
+        "key_id": "65a7957aa67e08b7",
+        "later_field": "signed, and not understood",
+        "signature": "KzRls2IEh68S5LxC+LNjIzgucDkD4Bd2TYD02gmeJVkI2IOTE+mz5hJHN6KD/ccbVgdzyb9dkP/ytxfbYvwYAw=="
+      },
+      "digest": "sha256:04828232a5b34c6036ce3e6a8d8cbc754053e1230a6e249b3b3df66aa3299e87",
+      "signed_bytes_sha256": "04828232a5b34c6036ce3e6a8d8cbc754053e1230a6e249b3b3df66aa3299e87"
+    }
+  ],
+  "rejects": [
+    {
+      "name": "a changed state",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/ruling.v1",
+        "council": {
+          "id": "cnc_1",
+          "scope": "local",
+          "charter_version": 1,
+          "charter_digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+        },
+        "project": "project-1",
+        "workflow": {
+          "kind": "convention",
+          "version": 1,
+          "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+        },
+        "proposal": {
+          "ref": "ui-kit-0001",
+          "kind": "convention"
+        },
+        "state": "revoked",
+        "flags": {
+          "approved_unopposed": false,
+          "approved_with_notes": true,
+          "blocking_below_threshold": false
+        },
+        "decided_by": "owner:person-1",
+        "decided_at": "2026-01-10T00:00:00Z",
+        "rounds": [
+          {
+            "number": 1,
+            "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+            "outcomes": {
+              "approve": 0,
+              "object": 1,
+              "abstain": 0,
+              "silent": 0,
+              "unreachable": 0,
+              "undelivered": 0,
+              "invalid": 0
+            },
+            "weighing": {
+              "method": "consent",
+              "blocking_weight": 0,
+              "threshold": 1,
+              "below_threshold": 0,
+              "advisory": 0,
+              "approve_weight": 0,
+              "counted": 1,
+              "quorum": null
+            }
+          }
+        ],
+        "voters": [
+          {
+            "ballot_id": 1,
+            "member": "agent-1",
+            "coa": "local",
+            "verdict": "object",
+            "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+          }
+        ],
+        "override": null,
+        "kind_data": {
+          "\ud83d\ude00": 2,
+          "\uff5e": 1,
+          "empty": {},
+          "none": []
+        },
+        "ledger_head": "head",
+        "key_id": "65a7957aa67e08b7",
+        "signature": "CWTmc/9qRX3BnEp2pgqxTgiKQ+vvLD9HpApf9RzWo8XJ1SVNQsHx5Xl8iyw+k/ovP3/2tP4Br6H/JRIb5m5iDA=="
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "a changed count",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/ruling.v1",
+        "council": {
+          "id": "cnc_1",
+          "scope": "local",
+          "charter_version": 1,
+          "charter_digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+        },
+        "project": "project-1",
+        "workflow": {
+          "kind": "convention",
+          "version": 1,
+          "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+        },
+        "proposal": {
+          "ref": "ui-kit-0001",
+          "kind": "convention"
+        },
+        "state": "approved",
+        "flags": {
+          "approved_unopposed": false,
+          "approved_with_notes": true,
+          "blocking_below_threshold": false
+        },
+        "decided_by": "tally",
+        "decided_at": "2026-01-10T00:00:00Z",
+        "rounds": [
+          {
+            "number": 1,
+            "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+            "outcomes": {
+              "approve": 9,
+              "object": 1,
+              "abstain": 0,
+              "silent": 0,
+              "unreachable": 0,
+              "undelivered": 0,
+              "invalid": 0
+            },
+            "weighing": {
+              "method": "consent",
+              "blocking_weight": 0,
+              "threshold": 1,
+              "below_threshold": 0,
+              "advisory": 0,
+              "approve_weight": 0,
+              "counted": 1,
+              "quorum": null
+            }
+          }
+        ],
+        "voters": [
+          {
+            "ballot_id": 1,
+            "member": "agent-1",
+            "coa": "local",
+            "verdict": "object",
+            "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+          }
+        ],
+        "override": null,
+        "kind_data": {
+          "\ud83d\ude00": 2,
+          "\uff5e": 1,
+          "empty": {},
+          "none": []
+        },
+        "ledger_head": "head",
+        "key_id": "65a7957aa67e08b7",
+        "signature": "CWTmc/9qRX3BnEp2pgqxTgiKQ+vvLD9HpApf9RzWo8XJ1SVNQsHx5Xl8iyw+k/ovP3/2tP4Br6H/JRIb5m5iDA=="
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "a vote turned round",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/ruling.v1",
+        "council": {
+          "id": "cnc_1",
+          "scope": "local",
+          "charter_version": 1,
+          "charter_digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+        },
+        "project": "project-1",
+        "workflow": {
+          "kind": "convention",
+          "version": 1,
+          "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+        },
+        "proposal": {
+          "ref": "ui-kit-0001",
+          "kind": "convention"
+        },
+        "state": "approved",
+        "flags": {
+          "approved_unopposed": false,
+          "approved_with_notes": true,
+          "blocking_below_threshold": false
+        },
+        "decided_by": "tally",
+        "decided_at": "2026-01-10T00:00:00Z",
+        "rounds": [
+          {
+            "number": 1,
+            "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+            "outcomes": {
+              "approve": 0,
+              "object": 1,
+              "abstain": 0,
+              "silent": 0,
+              "unreachable": 0,
+              "undelivered": 0,
+              "invalid": 0
+            },
+            "weighing": {
+              "method": "consent",
+              "blocking_weight": 0,
+              "threshold": 1,
+              "below_threshold": 0,
+              "advisory": 0,
+              "approve_weight": 0,
+              "counted": 1,
+              "quorum": null
+            }
+          }
+        ],
+        "voters": [
+          {
+            "ballot_id": 1,
+            "member": "agent-1",
+            "coa": "local",
+            "verdict": "approve",
+            "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+          }
+        ],
+        "override": null,
+        "kind_data": {
+          "\ud83d\ude00": 2,
+          "\uff5e": 1,
+          "empty": {},
+          "none": []
+        },
+        "ledger_head": "head",
+        "key_id": "65a7957aa67e08b7",
+        "signature": "CWTmc/9qRX3BnEp2pgqxTgiKQ+vvLD9HpApf9RzWo8XJ1SVNQsHx5Xl8iyw+k/ovP3/2tP4Br6H/JRIb5m5iDA=="
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "a field added after signing",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/ruling.v1",
+        "council": {
+          "id": "cnc_1",
+          "scope": "local",
+          "charter_version": 1,
+          "charter_digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+        },
+        "project": "project-1",
+        "workflow": {
+          "kind": "convention",
+          "version": 1,
+          "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+        },
+        "proposal": {
+          "ref": "ui-kit-0001",
+          "kind": "convention"
+        },
+        "state": "approved",
+        "flags": {
+          "approved_unopposed": false,
+          "approved_with_notes": true,
+          "blocking_below_threshold": false
+        },
+        "decided_by": "tally",
+        "decided_at": "2026-01-10T00:00:00Z",
+        "rounds": [
+          {
+            "number": 1,
+            "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+            "outcomes": {
+              "approve": 0,
+              "object": 1,
+              "abstain": 0,
+              "silent": 0,
+              "unreachable": 0,
+              "undelivered": 0,
+              "invalid": 0
+            },
+            "weighing": {
+              "method": "consent",
+              "blocking_weight": 0,
+              "threshold": 1,
+              "below_threshold": 0,
+              "advisory": 0,
+              "approve_weight": 0,
+              "counted": 1,
+              "quorum": null
+            }
+          }
+        ],
+        "voters": [
+          {
+            "ballot_id": 1,
+            "member": "agent-1",
+            "coa": "local",
+            "verdict": "object",
+            "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+          }
+        ],
+        "override": null,
+        "kind_data": {
+          "\ud83d\ude00": 2,
+          "\uff5e": 1,
+          "empty": {},
+          "none": []
+        },
+        "ledger_head": "head",
+        "key_id": "65a7957aa67e08b7",
+        "signature": "CWTmc/9qRX3BnEp2pgqxTgiKQ+vvLD9HpApf9RzWo8XJ1SVNQsHx5Xl8iyw+k/ovP3/2tP4Br6H/JRIb5m5iDA==",
+        "later_field": 1
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "an unknown field changed after signing: it is ignored, but it is signed",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/ruling.v1",
+        "council": {
+          "id": "cnc_1",
+          "scope": "local",
+          "charter_version": 1,
+          "charter_digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+        },
+        "project": "project-1",
+        "workflow": {
+          "kind": "convention",
+          "version": 1,
+          "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+        },
+        "proposal": {
+          "ref": "ui-kit-0001",
+          "kind": "convention"
+        },
+        "state": "approved",
+        "flags": {
+          "approved_unopposed": false,
+          "approved_with_notes": true,
+          "blocking_below_threshold": false
+        },
+        "decided_by": "tally",
+        "decided_at": "2026-01-10T00:00:00Z",
+        "rounds": [
+          {
+            "number": 1,
+            "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+            "outcomes": {
+              "approve": 0,
+              "object": 1,
+              "abstain": 0,
+              "silent": 0,
+              "unreachable": 0,
+              "undelivered": 0,
+              "invalid": 0
+            },
+            "weighing": {
+              "method": "consent",
+              "blocking_weight": 0,
+              "threshold": 1,
+              "below_threshold": 0,
+              "advisory": 0,
+              "approve_weight": 0,
+              "counted": 1,
+              "quorum": null
+            }
+          }
+        ],
+        "voters": [
+          {
+            "ballot_id": 1,
+            "member": "agent-1",
+            "coa": "local",
+            "verdict": "object",
+            "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+          }
+        ],
+        "override": null,
+        "kind_data": {
+          "\ud83d\ude00": 2,
+          "\uff5e": 1,
+          "empty": {},
+          "none": []
+        },
+        "ledger_head": "head",
+        "key_id": "65a7957aa67e08b7",
+        "later_field": "other",
+        "signature": "KzRls2IEh68S5LxC+LNjIzgucDkD4Bd2TYD02gmeJVkI2IOTE+mz5hJHN6KD/ccbVgdzyb9dkP/ytxfbYvwYAw=="
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "an unknown field removed after signing",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/ruling.v1",
+        "council": {
+          "id": "cnc_1",
+          "scope": "local",
+          "charter_version": 1,
+          "charter_digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+        },
+        "project": "project-1",
+        "workflow": {
+          "kind": "convention",
+          "version": 1,
+          "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+        },
+        "proposal": {
+          "ref": "ui-kit-0001",
+          "kind": "convention"
+        },
+        "state": "approved",
+        "flags": {
+          "approved_unopposed": false,
+          "approved_with_notes": true,
+          "blocking_below_threshold": false
+        },
+        "decided_by": "tally",
+        "decided_at": "2026-01-10T00:00:00Z",
+        "rounds": [
+          {
+            "number": 1,
+            "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+            "outcomes": {
+              "approve": 0,
+              "object": 1,
+              "abstain": 0,
+              "silent": 0,
+              "unreachable": 0,
+              "undelivered": 0,
+              "invalid": 0
+            },
+            "weighing": {
+              "method": "consent",
+              "blocking_weight": 0,
+              "threshold": 1,
+              "below_threshold": 0,
+              "advisory": 0,
+              "approve_weight": 0,
+              "counted": 1,
+              "quorum": null
+            }
+          }
+        ],
+        "voters": [
+          {
+            "ballot_id": 1,
+            "member": "agent-1",
+            "coa": "local",
+            "verdict": "object",
+            "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+          }
+        ],
+        "override": null,
+        "kind_data": {
+          "\ud83d\ude00": 2,
+          "\uff5e": 1,
+          "empty": {},
+          "none": []
+        },
+        "ledger_head": "head",
+        "key_id": "65a7957aa67e08b7",
+        "signature": "KzRls2IEh68S5LxC+LNjIzgucDkD4Bd2TYD02gmeJVkI2IOTE+mz5hJHN6KD/ccbVgdzyb9dkP/ytxfbYvwYAw=="
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "a changed vote",
+      "kind": "signed-ballot",
+      "record": {
+        "schema": "council/signed-ballot.v1",
+        "council": "cnc_1",
+        "member": "agent-1",
+        "ballot_seq": 1,
+        "signed_at": "2026-01-05T00:00:00Z",
+        "ballot": {
+          "schema": "council/ballot.v1",
+          "proposal": "ui-kit-0001",
+          "round": 1,
+          "nonce": "0123456789abcdef",
+          "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+          "verdict": "approve",
+          "alternative": null,
+          "reason": "Too wide \u2028 on a phone",
+          "impacts": [
+            {
+              "target": "app",
+              "paths": [
+                "src/a.ts"
+              ],
+              "severity": "minor",
+              "note": "\"quoted\" \\ and / and \u0001"
+            }
+          ]
+        },
+        "key_id": "59ecbb240ba13c71",
+        "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "a ballot given to another member",
+      "kind": "signed-ballot",
+      "record": {
+        "schema": "council/signed-ballot.v1",
+        "council": "cnc_1",
+        "member": "agent-2",
+        "ballot_seq": 1,
+        "signed_at": "2026-01-05T00:00:00Z",
+        "ballot": {
+          "schema": "council/ballot.v1",
+          "proposal": "ui-kit-0001",
+          "round": 1,
+          "nonce": "0123456789abcdef",
+          "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+          "verdict": "object",
+          "alternative": null,
+          "reason": "Too wide \u2028 on a phone",
+          "impacts": [
+            {
+              "target": "app",
+              "paths": [
+                "src/a.ts"
+              ],
+              "severity": "minor",
+              "note": "\"quoted\" \\ and / and \u0001"
+            }
+          ]
+        },
+        "key_id": "59ecbb240ba13c71",
+        "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "a ballot moved to another council",
+      "kind": "signed-ballot",
+      "record": {
+        "schema": "council/signed-ballot.v1",
+        "council": "cnc_2",
+        "member": "agent-1",
+        "ballot_seq": 1,
+        "signed_at": "2026-01-05T00:00:00Z",
+        "ballot": {
+          "schema": "council/ballot.v1",
+          "proposal": "ui-kit-0001",
+          "round": 1,
+          "nonce": "0123456789abcdef",
+          "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+          "verdict": "object",
+          "alternative": null,
+          "reason": "Too wide \u2028 on a phone",
+          "impacts": [
+            {
+              "target": "app",
+              "paths": [
+                "src/a.ts"
+              ],
+              "severity": "minor",
+              "note": "\"quoted\" \\ and / and \u0001"
+            }
+          ]
+        },
+        "key_id": "59ecbb240ba13c71",
+        "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "a ballot with a later sequence number",
+      "kind": "signed-ballot",
+      "record": {
+        "schema": "council/signed-ballot.v1",
+        "council": "cnc_1",
+        "member": "agent-1",
+        "ballot_seq": 2,
+        "signed_at": "2026-01-05T00:00:00Z",
+        "ballot": {
+          "schema": "council/ballot.v1",
+          "proposal": "ui-kit-0001",
+          "round": 1,
+          "nonce": "0123456789abcdef",
+          "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+          "verdict": "object",
+          "alternative": null,
+          "reason": "Too wide \u2028 on a phone",
+          "impacts": [
+            {
+              "target": "app",
+              "paths": [
+                "src/a.ts"
+              ],
+              "severity": "minor",
+              "note": "\"quoted\" \\ and / and \u0001"
+            }
+          ]
+        },
+        "key_id": "59ecbb240ba13c71",
+        "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "a loosened charter",
+      "kind": "charter",
+      "record": {
+        "schema": "council/charter.v1",
+        "protocol": 1,
+        "council": {
+          "id": "cnc_1",
+          "name": "UI kit \u65e5\u672c",
+          "domain": "shared components",
+          "scope": "local"
+        },
+        "version": 1,
+        "owners": [
+          "person-1"
+        ],
+        "admission": {
+          "by": "owner"
+        },
+        "default_weight": 1,
+        "default_silence_policy": "escalate",
+        "ballot_visibility": "members",
+        "owner_votes": false,
+        "owner_step_up": {
+          "override": "not_required",
+          "revoke": "required",
+          "rules_change": "not_required",
+          "member_change": "not_required"
+        },
+        "amendment": "owners",
+        "key_id": "65a7957aa67e08b7",
+        "signature": "knKs53uPwB0B1+PUAYZDtAA8yP352byJKu6HdxVNYO0Xnz+dx7wo+FF12NV1465+nJ9D4dSePLKCrNLKyQL6Aw=="
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "a loosened quorum",
+      "kind": "workflow",
+      "record": {
+        "schema": "council/workflow.v1",
+        "project": "project-1",
+        "kind": "convention",
+        "version": 1,
+        "initiation": "all_members",
+        "rounds": 2,
+        "round_hours": [
+          72,
+          48
+        ],
+        "extension_hours": 24,
+        "decision_method": "consent",
+        "blocking_threshold": 1,
+        "blocking_severities": [
+          "blocker",
+          "major"
+        ],
+        "quorum": {
+          "count": 1
+        },
+        "silence_outcomes": [
+          "silent"
+        ],
+        "unopposed_rule": "escalate",
+        "escalate_to": {
+          "persons": [
+            "person-1"
+          ]
+        },
+        "after": [
+          "notify"
+        ],
+        "key_id": "65a7957aa67e08b7",
+        "signature": "qA+9NXJhgoR7CctR6Bae2hP8A4gN1svTZK8X8hLdSZJoaVdHuWLE7ewAB5EPjYh+vU2PVgvzl/wJ8zEFoifzBQ=="
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "a key nobody trusts",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/ruling.v1",
+        "council": {
+          "id": "cnc_1",
+          "scope": "local",
+          "charter_version": 1,
+          "charter_digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+        },
+        "project": "project-1",
+        "workflow": {
+          "kind": "convention",
+          "version": 1,
+          "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+        },
+        "proposal": {
+          "ref": "ui-kit-0001",
+          "kind": "convention"
+        },
+        "state": "approved",
+        "flags": {
+          "approved_unopposed": false,
+          "approved_with_notes": true,
+          "blocking_below_threshold": false
+        },
+        "decided_by": "tally",
+        "decided_at": "2026-01-10T00:00:00Z",
+        "rounds": [
+          {
+            "number": 1,
+            "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+            "outcomes": {
+              "approve": 0,
+              "object": 1,
+              "abstain": 0,
+              "silent": 0,
+              "unreachable": 0,
+              "undelivered": 0,
+              "invalid": 0
+            },
+            "weighing": {
+              "method": "consent",
+              "blocking_weight": 0,
+              "threshold": 1,
+              "below_threshold": 0,
+              "advisory": 0,
+              "approve_weight": 0,
+              "counted": 1,
+              "quorum": null
+            }
+          }
+        ],
+        "voters": [
+          {
+            "ballot_id": 1,
+            "member": "agent-1",
+            "coa": "local",
+            "verdict": "object",
+            "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+          }
+        ],
+        "override": null,
+        "kind_data": {
+          "\ud83d\ude00": 2,
+          "\uff5e": 1,
+          "empty": {},
+          "none": []
+        },
+        "ledger_head": "head",
+        "key_id": "bd06311957ddccec",
+        "signature": "vdsuN+GdTQU0sH3HJTGuvivP/EP8vrPT/RxudopQXrl3VflmnF5+/GwrKc13/MRBnesDR2Pb40pBWIINO/NyAw=="
+      },
+      "reason": "unknown_key"
+    },
+    {
+      "name": "an untrusted signature under a trusted key id",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/ruling.v1",
+        "council": {
+          "id": "cnc_1",
+          "scope": "local",
+          "charter_version": 1,
+          "charter_digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+        },
+        "project": "project-1",
+        "workflow": {
+          "kind": "convention",
+          "version": 1,
+          "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+        },
+        "proposal": {
+          "ref": "ui-kit-0001",
+          "kind": "convention"
+        },
+        "state": "approved",
+        "flags": {
+          "approved_unopposed": false,
+          "approved_with_notes": true,
+          "blocking_below_threshold": false
+        },
+        "decided_by": "tally",
+        "decided_at": "2026-01-10T00:00:00Z",
+        "rounds": [
+          {
+            "number": 1,
+            "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+            "outcomes": {
+              "approve": 0,
+              "object": 1,
+              "abstain": 0,
+              "silent": 0,
+              "unreachable": 0,
+              "undelivered": 0,
+              "invalid": 0
+            },
+            "weighing": {
+              "method": "consent",
+              "blocking_weight": 0,
+              "threshold": 1,
+              "below_threshold": 0,
+              "advisory": 0,
+              "approve_weight": 0,
+              "counted": 1,
+              "quorum": null
+            }
+          }
+        ],
+        "voters": [
+          {
+            "ballot_id": 1,
+            "member": "agent-1",
+            "coa": "local",
+            "verdict": "object",
+            "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+          }
+        ],
+        "override": null,
+        "kind_data": {
+          "\ud83d\ude00": 2,
+          "\uff5e": 1,
+          "empty": {},
+          "none": []
+        },
+        "ledger_head": "head",
+        "key_id": "65a7957aa67e08b7",
+        "signature": "vdsuN+GdTQU0sH3HJTGuvivP/EP8vrPT/RxudopQXrl3VflmnF5+/GwrKc13/MRBnesDR2Pb40pBWIINO/NyAw=="
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "a signature whose unused last bits are set",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/ruling.v1",
+        "council": {
+          "id": "cnc_1",
+          "scope": "local",
+          "charter_version": 1,
+          "charter_digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+        },
+        "project": "project-1",
+        "workflow": {
+          "kind": "convention",
+          "version": 1,
+          "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+        },
+        "proposal": {
+          "ref": "ui-kit-0001",
+          "kind": "convention"
+        },
+        "state": "approved",
+        "flags": {
+          "approved_unopposed": false,
+          "approved_with_notes": true,
+          "blocking_below_threshold": false
+        },
+        "decided_by": "tally",
+        "decided_at": "2026-01-10T00:00:00Z",
+        "rounds": [
+          {
+            "number": 1,
+            "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+            "outcomes": {
+              "approve": 0,
+              "object": 1,
+              "abstain": 0,
+              "silent": 0,
+              "unreachable": 0,
+              "undelivered": 0,
+              "invalid": 0
+            },
+            "weighing": {
+              "method": "consent",
+              "blocking_weight": 0,
+              "threshold": 1,
+              "below_threshold": 0,
+              "advisory": 0,
+              "approve_weight": 0,
+              "counted": 1,
+              "quorum": null
+            }
+          }
+        ],
+        "voters": [
+          {
+            "ballot_id": 1,
+            "member": "agent-1",
+            "coa": "local",
+            "verdict": "object",
+            "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+          }
+        ],
+        "override": null,
+        "kind_data": {
+          "\ud83d\ude00": 2,
+          "\uff5e": 1,
+          "empty": {},
+          "none": []
+        },
+        "ledger_head": "head",
+        "key_id": "65a7957aa67e08b7",
+        "signature": "CWTmc/9qRX3BnEp2pgqxTgiKQ+vvLD9HpApf9RzWo8XJ1SVNQsHx5Xl8iyw+k/ovP3/2tP4Br6H/JRIb5m5iDB=="
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "a signature that is not 64 bytes",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/ruling.v1",
+        "council": {
+          "id": "cnc_1",
+          "scope": "local",
+          "charter_version": 1,
+          "charter_digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+        },
+        "project": "project-1",
+        "workflow": {
+          "kind": "convention",
+          "version": 1,
+          "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+        },
+        "proposal": {
+          "ref": "ui-kit-0001",
+          "kind": "convention"
+        },
+        "state": "approved",
+        "flags": {
+          "approved_unopposed": false,
+          "approved_with_notes": true,
+          "blocking_below_threshold": false
+        },
+        "decided_by": "tally",
+        "decided_at": "2026-01-10T00:00:00Z",
+        "rounds": [
+          {
+            "number": 1,
+            "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+            "outcomes": {
+              "approve": 0,
+              "object": 1,
+              "abstain": 0,
+              "silent": 0,
+              "unreachable": 0,
+              "undelivered": 0,
+              "invalid": 0
+            },
+            "weighing": {
+              "method": "consent",
+              "blocking_weight": 0,
+              "threshold": 1,
+              "below_threshold": 0,
+              "advisory": 0,
+              "approve_weight": 0,
+              "counted": 1,
+              "quorum": null
+            }
+          }
+        ],
+        "voters": [
+          {
+            "ballot_id": 1,
+            "member": "agent-1",
+            "coa": "local",
+            "verdict": "object",
+            "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+          }
+        ],
+        "override": null,
+        "kind_data": {
+          "\ud83d\ude00": 2,
+          "\uff5e": 1,
+          "empty": {},
+          "none": []
+        },
+        "ledger_head": "head",
+        "key_id": "65a7957aa67e08b7",
+        "signature": "CWTmc/9qRX3BnEp2pgqxTgiKQ+vvLD9HpApf9RzWo8XJ1SVNQsHx5Xl8iyw+k/ovP3/2tP4Br6H/JRIb5m5i"
+      },
+      "reason": "invalid"
+    },
+    {
+      "name": "no signature",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/ruling.v1",
+        "council": {
+          "id": "cnc_1",
+          "scope": "local",
+          "charter_version": 1,
+          "charter_digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+        },
+        "project": "project-1",
+        "workflow": {
+          "kind": "convention",
+          "version": 1,
+          "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+        },
+        "proposal": {
+          "ref": "ui-kit-0001",
+          "kind": "convention"
+        },
+        "state": "approved",
+        "flags": {
+          "approved_unopposed": false,
+          "approved_with_notes": true,
+          "blocking_below_threshold": false
+        },
+        "decided_by": "tally",
+        "decided_at": "2026-01-10T00:00:00Z",
+        "rounds": [
+          {
+            "number": 1,
+            "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+            "outcomes": {
+              "approve": 0,
+              "object": 1,
+              "abstain": 0,
+              "silent": 0,
+              "unreachable": 0,
+              "undelivered": 0,
+              "invalid": 0
+            },
+            "weighing": {
+              "method": "consent",
+              "blocking_weight": 0,
+              "threshold": 1,
+              "below_threshold": 0,
+              "advisory": 0,
+              "approve_weight": 0,
+              "counted": 1,
+              "quorum": null
+            }
+          }
+        ],
+        "voters": [
+          {
+            "ballot_id": 1,
+            "member": "agent-1",
+            "coa": "local",
+            "verdict": "object",
+            "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+          }
+        ],
+        "override": null,
+        "kind_data": {
+          "\ud83d\ude00": 2,
+          "\uff5e": 1,
+          "empty": {},
+          "none": []
+        },
+        "ledger_head": "head",
+        "key_id": "65a7957aa67e08b7"
+      },
+      "reason": "invalid"
+    },
+    {
+      "name": "a signed charter shown as a ruling",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/charter.v1",
+        "protocol": 1,
+        "council": {
+          "id": "cnc_1",
+          "name": "UI kit \u65e5\u672c",
+          "domain": "shared components",
+          "scope": "local"
+        },
+        "version": 1,
+        "owners": [
+          "person-1"
+        ],
+        "admission": {
+          "by": "owner"
+        },
+        "default_weight": 1,
+        "default_silence_policy": "escalate",
+        "ballot_visibility": "members",
+        "owner_votes": false,
+        "owner_step_up": {
+          "override": "required",
+          "revoke": "required",
+          "rules_change": "not_required",
+          "member_change": "not_required"
+        },
+        "amendment": "owners",
+        "key_id": "65a7957aa67e08b7",
+        "signature": "knKs53uPwB0B1+PUAYZDtAA8yP352byJKu6HdxVNYO0Xnz+dx7wo+FF12NV1465+nJ9D4dSePLKCrNLKyQL6Aw=="
+      },
+      "reason": "invalid"
+    },
+    {
+      "name": "a float where a whole number was signed",
+      "kind": "ruling",
+      "record": {
+        "schema": "council/ruling.v1",
+        "council": {
+          "id": "cnc_1",
+          "scope": "local",
+          "charter_version": 1,
+          "charter_digest": "sha256:d393269c941d5fd0bf66c1317ea184310b07f24eae5c7550e49b14df369bd69b"
+        },
+        "project": "project-1",
+        "workflow": {
+          "kind": "convention",
+          "version": 1,
+          "digest": "sha256:5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
+        },
+        "proposal": {
+          "ref": "ui-kit-0001",
+          "kind": "convention"
+        },
+        "state": "approved",
+        "flags": {
+          "approved_unopposed": false,
+          "approved_with_notes": true,
+          "blocking_below_threshold": false
+        },
+        "decided_by": "tally",
+        "decided_at": "2026-01-10T00:00:00Z",
+        "rounds": [
+          {
+            "number": 1,
+            "digest": "sha256:6d875b003003d0f6c8e96db6e1fa120ad28c96f3e35e61504a04f13dd6b04c0d",
+            "outcomes": {
+              "approve": 0,
+              "object": 1,
+              "abstain": 0,
+              "silent": 0,
+              "unreachable": 0,
+              "undelivered": 0,
+              "invalid": 0
+            },
+            "weighing": {
+              "method": "consent",
+              "blocking_weight": 0,
+              "threshold": 1,
+              "below_threshold": 0,
+              "advisory": 0,
+              "approve_weight": 0,
+              "counted": 1,
+              "quorum": null
+            }
+          }
+        ],
+        "voters": [
+          {
+            "ballot_id": 1,
+            "member": "agent-1",
+            "coa": "local",
+            "verdict": "object",
+            "ballot_sig": "T7sid0Fq//JBWoAWsH6103WzqBHFtpS2sCDdY2wroJROCTzViRb0KekxClIr3NPRhzlJuQX1Hf9nbAYAahlsDw=="
+          }
+        ],
+        "override": null,
+        "kind_data": {
+          "\ud83d\ude00": 2,
+          "\uff5e": 1,
+          "empty": {},
+          "none": 0.5
+        },
+        "ledger_head": "head",
+        "key_id": "65a7957aa67e08b7",
+        "signature": "CWTmc/9qRX3BnEp2pgqxTgiKQ+vvLD9HpApf9RzWo8XJ1SVNQsHx5Xl8iyw+k/ovP3/2tP4Br6H/JRIb5m5iDA=="
+      },
+      "reason": "invalid"
+    }
+  ]
+}

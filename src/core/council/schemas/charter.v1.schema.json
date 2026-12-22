@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Renaissance-Analytics/genie/src/core/council/schemas/charter.v1.schema.json",
+  "title": "council/charter.v1",
+  "description": "A council's rules for itself, set by its owner. Every rule is required: a missing one is refused and named, never filled in. STRICT: an unknown field is refused, so a rule a reader does not know is never silently ignored, and a charter cannot switch off a framework invariant (signed ballots, direct senders, replay refusal, signed rulings, the secret scan, decisions by persons only). The signature is Ed25519 over the canonical form of everything except `signature`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "protocol", "council", "version", "owners", "admission", "default_weight", "default_silence_policy", "ballot_visibility", "owner_votes", "owner_step_up", "amendment", "key_id", "signature"],
+  "properties": {
+    "schema": { "const": "council/charter.v1" },
+    "protocol": { "description": "The council protocol a member must speak.", "const": 1 },
+    "council": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "domain", "scope"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/text" },
+        "domain": { "$ref": "#/$defs/text" },
+        "scope": { "enum": ["local", "regional", "global"] }
+      }
+    },
+    "version": { "type": "integer", "minimum": 1 },
+    "owners": { "description": "Person ids: the creator and any co-owners.", "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+    "admission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["by"],
+      "properties": {
+        "by": { "enum": ["owner", "invitation", "application"] },
+        "min_tier": { "description": "The lowest myagents.tel verification tier. Required of a regional or global council, refused for a local one.", "$ref": "#/$defs/text" }
+      }
+    },
+    "default_weight": { "$ref": "#/$defs/weight" },
+    "default_silence_policy": { "enum": ["escalate", "proceed_and_notify"] },
+    "ballot_visibility": { "enum": ["members", "owner_only"] },
+    "owner_votes": {
+      "anyOf": [
+        { "const": false },
+        { "type": "object", "additionalProperties": false, "required": ["weight"], "properties": { "weight": { "$ref": "#/$defs/weight" } } }
+      ]
+    },
+    "owner_step_up": {
+      "description": "Per kind of owner action. rules_change is a charter or workflow change.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["override", "revoke", "rules_change", "member_change"],
+      "properties": {
+        "override": { "$ref": "#/$defs/stepUp" },
+        "revoke": { "$ref": "#/$defs/stepUp" },
+        "rules_change": { "$ref": "#/$defs/stepUp" },
+        "member_change": { "$ref": "#/$defs/stepUp" }
+      }
+    },
+    "amendment": { "description": "Who may change the charter and the workflows.", "enum": ["owners", "owners_and_council_vote"] },
+    "key_id": { "$ref": "#/$defs/keyId" },
+    "signature": { "$ref": "#/$defs/signature" }
+  },
+  "if": { "properties": { "council": { "properties": { "scope": { "const": "local" } } } } },
+  "then": { "properties": { "admission": { "not": { "required": ["min_tier"] } } } },
+  "else": { "properties": { "admission": { "required": ["min_tier"] } } },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^\\S+$", "maxLength": 200 },
+    "text": { "type": "string", "pattern": "\\S" },
+    "weight": { "description": "0 is advisory. The maximum keeps every weight product inside 2^53-1.", "type": "integer", "minimum": 0, "maximum": 1000000 },
+    "stepUp": { "enum": ["required", "not_required"] },
+    "keyId": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+    "signature": { "type": "string", "pattern": "^[A-Za-z0-9+/]{86}==$" }
+  }
+}

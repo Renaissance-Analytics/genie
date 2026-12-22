@@ -1,0 +1,26 @@
+{
+  "about": "Canonical JSON (council core, Tynn #863; spec #499 part 3, 3.2). `input` is JSON TEXT. A reader parses it and writes the canonical form, which must equal `canonical` byte for byte in UTF-8, or refuses it with `error`. Written by hand from the spec. change-council-canonical.json beside this file is particle-academy/change-council's tests/fixtures/canonical-vectors.json at b8f2209, unchanged (MIT, change-council-LICENSE): both sets must pass.",
+  "vectors": [
+    {"name": "keys sort by UTF-8 bytes, not UTF-16 code units", "input": "{\"\ud83d\ude00\":2,\"\uff5e\":1}", "canonical": "{\"\uff5e\":1,\"\ud83d\ude00\":2}"},
+    {"name": "the same keys, nested and written as escapes", "input": "{\"x\":[{\"\\ud83d\\ude00\":2,\"\\uff5e\":1}]}", "canonical": "{\"x\":[{\"\uff5e\":1,\"\ud83d\ude00\":2}]}"},
+    {"name": "a shorter key sorts before a longer one it begins", "input": "{\"ab\":1,\"a\":2,\"B\":3}", "canonical": "{\"B\":3,\"a\":2,\"ab\":1}"},
+    {"name": "U+2028 and U+2029 are written unescaped", "input": "{\"s\":\"\\u2028\\u2029\"}", "canonical": "{\"s\":\"\u2028\u2029\"}"},
+    {"name": "/ and non-ASCII are written unescaped", "input": "{\"s\":\"\\/ \\u00e9 \\u65e5\"}", "canonical": "{\"s\":\"/ \u00e9 \u65e5\"}"},
+    {"name": "control characters, the quote and the backslash are escaped", "input": "{\"s\":\"\\u0001\\u001f\\u0008\\u0009\\u000a\\u000c\\u000d\\\"\\\\\\u007f\"}", "canonical": "{\"s\":\"\\u0001\\u001f\\b\\t\\n\\f\\r\\\"\\\\\u007f\"}"},
+    {"name": "whitespace outside strings is dropped, inside is kept", "input": " { \"a\" : [ 1 , \" b \" ] } ", "canonical": "{\"a\":[1,\" b \"]}"},
+    {"name": "true, false, null and zero", "input": "[true,false,null,0]", "canonical": "[true,false,null,0]"},
+    {"name": "digits inside a string or a key are not numbers", "input": "{\"1.5\":\"2.0e9 -0\"}", "canonical": "{\"1.5\":\"2.0e9 -0\"}"},
+    {"name": "2^53-1 is accepted", "input": "9007199254740991", "canonical": "9007199254740991"},
+    {"name": "2^53 is refused", "input": "9007199254740992", "error": "unsafe_integer"},
+    {"name": "2^53+1 is refused, though a double cannot hold it", "input": "[9007199254740993]", "error": "unsafe_integer"},
+    {"name": "-2^53 is refused", "input": "{\"a\":{\"b\":-9007199254740992}}", "error": "unsafe_integer"},
+    {"name": "a number written with a fraction is a float, whole or not", "input": "{\"n\":1.0}", "error": "float"},
+    {"name": "a number written with an exponent is a float", "input": "{\"n\":1E2}", "error": "float"},
+    {"name": "minus zero is refused", "input": "[-0]", "error": "float"},
+    {"name": "a lone surrogate has no UTF-8 form", "input": "[\"\\ud800\"]", "error": "lone_surrogate"},
+    {"name": "a lone surrogate in a key", "input": "{\"\\udc00\":1}", "error": "lone_surrogate"},
+    {"name": "64 levels of nesting are accepted", "input": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]", "canonical": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"},
+    {"name": "65 levels are refused", "input": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]", "error": "too_deep"},
+    {"name": "not JSON", "input": "{\"a\":1", "error": "not_json"}
+  ]
+}

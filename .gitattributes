@@ -14,3 +14,7 @@ contracts/* text eol=lf
 
 # Real netsh output captured on Windows (Tynn #685): the bytes as Windows wrote them, CRLF included. Never normalised.
 test/fixtures/netsh-show-rule/* -text
+
+# The council contract (Tynn #863): schemas, presets and vectors that another implementation pins, byte for byte.
+src/core/council/**/*.json text eol=lf
+src/core/council/vectors/change-council-LICENSE text eol=lf
