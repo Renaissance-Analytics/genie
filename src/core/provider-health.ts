@@ -79,6 +79,8 @@ export interface ProviderHealth {
     readonly checkedAt: number;
     /** Which copy of the CLI this is, and the others here (Tynn #1155); absent when none was found. */
     readonly copy?: ProviderCopy;
+    /** What is not Genie's where the vendor's installer writes (Tynn #1185): Genie never runs that installer over it. Absent = nothing. */
+    readonly occupied?: string;
 }
 
 export type ProgramKind = { readonly kind: 'native'; readonly arch: string } | { readonly kind: 'placeholder' } | { readonly kind: 'script' } | { readonly kind: 'unknown' };

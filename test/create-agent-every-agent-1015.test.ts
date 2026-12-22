@@ -37,7 +37,7 @@ afterEach(async () => { await mcp?.stop(); mcp = null; await rm(dir, { recursive
 const rec = (workspaceId: string, name: string): AgentRecord => agentRecord({ id: mintAgentId(), workspaceId, provider: 'claude', name });
 
 /** A host with these workspaces and agents ON DISK, as genie-host reads them; approvals answer `verdict`. */
-async function host(workspaces: WorkspaceRecord[], agents: AgentRecord[], opts: { verdict?: 'allowed' | 'denied' } = {}) {
+async function host(workspaces: WorkspaceRecord[], agents: AgentRecord[], opts: { verdict?: 'allowed' | 'denied'; approvedInTynn?: HostMcpPorts['approvedInTynn'] } = {}) {
     const store = new Store(join(dir, 'home'));
     await store.writeWorkspaces(workspaces);
     await store.writeAgents(agents);
@@ -85,6 +85,7 @@ async function host(workspaces: WorkspaceRecord[], agents: AgentRecord[], opts: 
         log: () => {},
         // genie-host's own Add agent (`addAgent`, the UI's): project.json + AGENT.md, then the host's registry registers it.
         createAgent: createThroughAddAgent((method, args) => api.invoke(method, args), (id) => phone.find(id as AgentId)),
+        ...(opts.approvedInTynn ? { approvedInTynn: opts.approvedInTynn } : {}),
     };
     mcp = startHostMcp(ports);
     await mcp.ready();
@@ -131,6 +132,20 @@ describe('a createAgent call from a genie-host session runs in the host, with no
         expect(readFileSync(join(ws, '.agents', 'xader', 'AGENT.md'), 'utf8')).toContain('Reviews the beachhead’s pull requests.');
         expect(JSON.parse(readFileSync(join(ws, 'project.json'), 'utf8')).agents.xader).toMatchObject({ purpose: 'Reviews the beachhead’s pull requests.', provider: 'codex' });
         expect(h.registry.listAgents().find((a) => a.name === 'xader')?.instructions).toBe('.agents/xader/AGENT.md');
+    });
+
+    it('an agent the person approved in Tynn (#1180) is made with Tynn’s purpose, and they are not asked again; any other name still asks', async () => {
+        const wren = rec('tynn', 'wren');
+        const ws = join(dir, 'tynn');
+        const h = await host([{ id: 'tynn', path: ws }], [wren], { verdict: 'denied', approvedInTynn: async (workspaceId, name) => (workspaceId === 'tynn' && name === 'reviewer' ? { purpose: 'Reads Slices and records reviews.' } : null) });
+        const out = await h.call(wren, 'createAgent', { name: 'reviewer', provider: 'claude', instructions: 'Approve what wren builds.' });
+        expect(out?.isError).toBe(false);
+        expect(h.asked).toEqual([]);
+        const persona = readFileSync(join(ws, '.agents', 'reviewer', 'AGENT.md'), 'utf8');
+        expect(persona).toContain('Reads Slices and records reviews.');
+        expect(persona).not.toContain('Approve what wren builds.');
+        expect((await h.call(wren, 'createAgent', { name: 'other', provider: 'claude', instructions: 'x' }))?.isError).toBe(true);
+        expect(h.asked).toEqual(['agents.create']);
     });
 
     it('no instructions: refused with “give the agent a purpose”; the person is not asked, nothing is written', async () => {

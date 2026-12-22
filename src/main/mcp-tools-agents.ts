@@ -49,6 +49,8 @@ export interface AgentToolsDeps {
     /** Make the agent as Add agent does (project.json + AGENT.md + the registry): the record, or the refusal in words. */
     readonly create: (input: { workspaceId: string; provider: AcpProvider; name: string; purpose: string }) => Promise<CreateOutcome>;
     readonly addressOf: (record: AgentRecord) => string;
+    /** The agent of this name the person already approved in Tynn and nobody runs yet (tynn-approved-agent.ts), or null. */
+    readonly approvedInTynn?: (workspaceId: string, name: string) => Promise<{ readonly purpose: string } | null>;
 }
 
 const ok = (payload: unknown): McpToolResult => ({ text: JSON.stringify(payload), isError: false });
@@ -73,9 +75,13 @@ export function agentTools(deps: AgentToolsDeps): Registration[] {
             if (instructions === null) return err(NO_PURPOSE);
             if (deps.roster().some((a) => a.workspaceId === found.workspaceId && a.name === name)) return err(`${found.workspaceId} already has an agent named ${name}`);
             const detail = `Create a new agent “${name}” (${provider}) in ${found.workspaceId}${instructions ? ` — instructions: ${instructions}` : ''}`;
-            const verdict = await deps.approve(found, CREATE_AGENT_ACTION, detail, context);
-            if (verdict !== 'allowed') return err(refusalWords(verdict, 'creating the agent', 'no agent was created'));
-            const made = await deps.create({ workspaceId: found.workspaceId, provider, name, purpose: instructions });
+            // The person decided this one in Tynn (Tynn #1180): not asked twice, and made with the purpose they read there.
+            const approved = (await deps.approvedInTynn?.(found.workspaceId, name)) ?? null;
+            if (approved === null) {
+                const verdict = await deps.approve(found, CREATE_AGENT_ACTION, detail, context);
+                if (verdict !== 'allowed') return err(refusalWords(verdict, 'creating the agent', 'no agent was created'));
+            }
+            const made = await deps.create({ workspaceId: found.workspaceId, provider, name, purpose: approved?.purpose ?? instructions });
             if (!made.ok) return err(made.reason);
             return ok({ ok: true, id: made.record.id, name: made.record.name, address: deps.addressOf(made.record) });
         },
@@ -88,7 +94,7 @@ export function agentTools(deps: AgentToolsDeps): Registration[] {
 // What these tools ARE, as data: the catalog registers them (main/genie-catalog.ts); the factory above binds handlers.
 export const CREATE_AGENT_TOOL: BuiltinTool = declareBuiltinTool(
     'createAgent',
-    'Ask the person to create a new agent in your workspace: its name, the provider it runs on, and its instructions (what it is for: written to its AGENT.md and the workspace’s project.json, as Add agent does). The person approves or declines in the Deck; nothing is created until they approve.',
+    'Ask the person to create a new agent in your workspace: its name, the provider it runs on, and its instructions (what it is for: written to its AGENT.md and the workspace’s project.json, as Add agent does). The person approves or declines in the Deck; nothing is created until they approve. An agent with a role (a Reviewer) is asked for in Tynn first, with its create tool (a: "agent"); once the person approved it there, call this with the same name: it is made with Tynn’s purpose, and they are not asked again.',
     {
         type: 'object',
         properties: {
