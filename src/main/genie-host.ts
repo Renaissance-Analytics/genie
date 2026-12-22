@@ -173,6 +173,7 @@ import { limitOf } from '../core/shell-limits.js';
 import { resolveAddress as resolveOnRoster } from '../core/inbox.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { createThroughAddAgent } from './mcp-tools-agents.js';
+import { tynnApprovedAgent } from './tynn-approved-agent.js';
 import { pidAlive } from './engine-launch.js';
 import { hostBrowserStart } from './host-browser-start.js';
 import { callLauncher, launcherReachable, launcherWire } from './launcher-control.js';
@@ -3273,6 +3274,7 @@ async function main(): Promise<void> {
         // createAgent, once the person approved (Tynn #1015): this host's own Add agent (project.json, AGENT.md, its registry),
         // with or without a window.
         createAgent: createThroughAddAgent((method, args) => (phoneApi ? phoneApi.invoke(method, args) : Promise.resolve({ ok: false, reason: 'Genie’s agents are still starting' })), (id) => phoneRegistry.find(id as AgentId)),
+        approvedInTynn: async (workspaceId, name) => { const projectId = workspaceTynnProject(workspaceId); return projectId === null ? null : tynnApprovedAgent(tynnRequest, projectId, name); },
         probe: (id) => host.probe(id),
         lastRowAt: (id) => host.rowsFor(id).at(-1)?.at ?? null,
         reportPlan: (id, steps) => host.reportPlan(id, steps),
