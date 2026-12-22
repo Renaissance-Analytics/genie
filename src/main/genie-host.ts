@@ -2650,7 +2650,7 @@ async function main(): Promise<void> {
         } : null; },
         system: { safeMode: { leave: async () => { safeMode.leave(); return { ok: true }; } }, hangNotice: {
             dismiss: async () => { crashState.dismiss(); return { ok: true }; }, stopAll: async () => { await host.stopAll(); return { ok: true }; } } },
-        deck: { attention: own.attention, approvals, tynnApprovals, inbox: own.inbox, deckItems: featureDeckItems,
+        deck: { attention: own.attention, approvals, inbox: own.inbox, deckItems: featureDeckItems, tynnApprovals,
             limitNotices,
             attach: attachHost,
             playwrightNotices: { retry: (id) => playwrightInstaller.retry(id), dismiss: (id) => playwrightInstaller.dismiss(id) },

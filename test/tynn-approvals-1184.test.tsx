@@ -181,6 +181,7 @@ describe('one click', () => {
         await expect(g.press('approve')).rejects.toThrow('could not reach Tynn');
         const [item] = g.approvals.items();
         expect(item!.why).toContain('network down');
+        expect(alertsBetween({ deckItems: before, agents: [] }, { deckItems: [item!], agents: [] })).toEqual([]);
         toasts = toastReducer(toasts, { kind: 'items', items: [item!], dnd: false });
         expect(toastView(toasts, [item!])).toMatchObject({ total: 1, answering: [] });
         g.s.answer = { status: 200, body: { approval: { id: 'r1', status: 'executed', agent: made } } };

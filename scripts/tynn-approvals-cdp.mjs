@@ -102,7 +102,7 @@ function tynnAnswers(req, res) {
             if (body?.digest !== row.digest) return reply(409, { message: 'It changed.' });
             tynn.waiting = tynn.waiting.filter((r) => r !== row);
             const agent = { id: `remote-${row.id}`, name: row.agent_request.name, role: 'reviewer', purpose: row.agent_request.description };
-            if (decide[2] === 'approve') tynn.agents.push({ id: agent.id, name: agent.name, external_id: null, status: 'active', tokens: [] });
+            if (decide[2] === 'approve') tynn.agents.push({ id: agent.id, name: agent.name, external_id: `tynn-request:${row.id}`, status: 'active', tokens: [] });
             return reply(200, { approval: { id: row.id, status: decide[2] === 'approve' ? 'executed' : 'rejected', error: null, agent: decide[2] === 'approve' ? agent : null } });
         }
         if (path === `/api/v1/projects/${PROJECT}/agents` && req.method === 'GET') return reply(200, { project_id: PROJECT, agents: tynn.agents });
@@ -300,7 +300,7 @@ try {
     // THE AGENT'S OWN DOOR, with its real key, while the next request waits.
     tynn.waiting = [request('ask-2', 'auditor', 'Reviewer', 'A second pair of eyes.')];
     await shown('ask-2');
-    const genie = started?.servers?.genie;
+    const genie = records().find((r) => r.servers?.genie?.enabled)?.servers.genie;
     const call = async (body, session) => {
         const r = await fetch(genie.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${genie.bearer}`, ...genie.headers, ...(session ? { 'Mcp-Session-Id': session } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
         const text = await r.text();

@@ -8,6 +8,8 @@ import type { DeckItem, DeckLine } from './deck.js';
 
 /** Its own prefix: the approval queue (`appr_`) holds none of these, so nothing that resolves that queue can answer one. */
 export const TYNN_APPROVAL_DECK_PREFIX = 'tynnreq_';
+/** The same request after an answer Tynn did not take: the person just pressed it, so it is not news again (alert-diff.ts). */
+export const isTynnAnswerAgain = (id: string): boolean => /^tynnreq_[^_]+_\d+$/.test(id);
 export const TYNN_APPROVE = 'approve';
 export const TYNN_DECLINE = 'decline';
 /** On what is left after a decision (the agent did not start): try again, or put it away. */
