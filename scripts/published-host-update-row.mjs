@@ -470,7 +470,7 @@ async function upgrade() {
     shot(`${NAME}-while-tools-update-${OS}.png`);
     const runningThen = [];
     for (const ag of agents) runningThen.push((await agentNow(ag.id)).running);
-    console.log(`  agents running as the window opened: ${JSON.stringify(runningThen)}; the updates over: ${lineWith(lifecycle(u.before.lifecycle), /startup updates: (done|time limit)/) !== null}`);
+    console.log(`  agents running when Genie opened: ${JSON.stringify(runningThen)}; the updates over: ${lineWith(lifecycle(u.before.lifecycle), /startup updates: (done|time limit)/) !== null}`);
 
     step(`${id}8`, 'the start\'s CLI updates end (≤ 600 s)');
     const over = await until(() => lineWith(lifecycle(u.before.lifecycle), /startup updates: (done|time limit|stopped)/), 600_000, 2_000);
