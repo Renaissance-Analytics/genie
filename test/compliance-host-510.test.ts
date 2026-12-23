@@ -346,10 +346,10 @@ describe('through the one protocol', () => {
         const owner = await server()({ isOwner: true, workspaceId: null, readonly: false });
         await owner.drive();
         expect(await owner.call('compliance.answer', 'shop', { 'Q-CARD-DATA': 'no' })).toMatchObject({ ok: true, value: { ok: true, path: PROFILE } });
-        // Who answered is the host's word: a client is a person.
+        // Who answered is the host's word: the owner's client is a person.
         expect(JSON.parse(await readFile(file(), 'utf8')).answers['Q-CARD-DATA'].by).toBe('person');
         const read = await owner.call('compliance.scope', 'shop');
-        expect(read.value).toEqual(JSON.parse(JSON.stringify(await host().scope('shop'))));
+        expect(read.value).toEqual({ ...JSON.parse(JSON.stringify(await host().scope('shop'))), you: 'person' });
         expect(await owner.call('compliance.record', 'shop', 'OBL-PCI-DSS')).toMatchObject({ ok: true, value: { ok: true, standing: { standing: 'does_not_apply' } } });
         expect(await owner.call('compliance.scope')).toMatchObject({ value: { ok: false } });
     });
@@ -364,6 +364,7 @@ describe('through the one protocol', () => {
         expect((await guest.call('compliance.answer', 'other', { 'Q-CARD-DATA': 'no' })).ok).toBe(false);
         expect(existsSync(join(dir, 'other', '.ai'))).toBe(false);
         expect(await guest.call('compliance.answer', 'shop', { 'Q-CARD-DATA': 'no' })).toMatchObject({ ok: true, value: { ok: true } });
+        expect(JSON.parse(await readFile(file(), 'utf8')).answers['Q-CARD-DATA']).toEqual({ answer: 'no', by: 'guest', on: TODAY });
 
         const reader = await connect({ isOwner: false, workspaceId: 'shop', readonly: true });
         expect(await reader.call('compliance.scope', 'shop')).toMatchObject({ ok: true, value: { ok: true } });

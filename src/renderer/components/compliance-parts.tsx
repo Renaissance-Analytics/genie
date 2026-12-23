@@ -3,8 +3,8 @@ import type { ReactNode } from 'react';
 import type { AnsweredBy } from '../../core/compliance/profile.js';
 
 /** What the tabs of the Compliance page are drawn with (CompliancePage.tsx, ComplianceReviews.tsx). */
-export const WHO: Readonly<Record<AnsweredBy, string>> = { person: 'a person', agent: 'an agent' };
-export const WHO_ICON: Readonly<Record<AnsweredBy, string>> = { person: 'user', agent: 'bot' };
+export const WHO: Readonly<Record<AnsweredBy, string>> = { person: 'a person', guest: 'a guest', agent: 'an agent' };
+export const WHO_ICON: Readonly<Record<AnsweredBy, string>> = { person: 'user', guest: 'user-plus', agent: 'bot' };
 export const STALE = 'May be out of date';
 export const MUTED = 'text-xs text-[var(--fg-3)]';
 /** A row that opens: the whole width is the target. */

@@ -23,9 +23,14 @@ export async function answerCompliance(port: CompliancePort | undefined, method:
     if (typeof workspaceId !== 'string' || workspaceId === '') return { ok: false, reason: 'Name a workspace.' };
     if (context.workspaceId !== null && context.workspaceId !== workspaceId) return { ok: false, reason: 'That is not the workspace this link shares.' };
     const id = typeof what === 'string' ? what : '';
+    // Whoever is at a client is a person, and one the owner let in is a guest: the host's word (CallContext), never the client's.
+    // An agent comes through its tool.
+    const you = context.isOwner ? 'person' : 'guest';
     switch (method) {
-        case 'compliance.scope':
-            return port.scope(workspaceId);
+        case 'compliance.scope': {
+            const found = await port.scope(workspaceId);
+            return found.ok ? { ...found, you } : found;
+        }
         case 'compliance.record':
             return port.record(workspaceId, id);
         case 'compliance.reviews':
@@ -39,8 +44,7 @@ export async function answerCompliance(port: CompliancePort | undefined, method:
         case 'compliance.stop':
             return context.readonly ? ONLY_READS : port.stop(workspaceId, id);
         case 'compliance.answer':
-            // Whoever is at a client is a person; an agent comes through its tool.
-            return context.readonly ? ONLY_READS : port.answer(workspaceId, what, 'person');
+            return context.readonly ? ONLY_READS : port.answer(workspaceId, what, you);
     }
 }
 
