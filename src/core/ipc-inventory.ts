@@ -29,6 +29,7 @@ export const WINDOW_CAPABILITIES = [
     'site-panel', // the site panels, webviews in the window by design (one login per site)
     'feature-effect', // what a feature does to this window: its browser pane
     'gapp-window', // a GApp's own BrowserWindow; asked by the host through windowOps
+    'unsent-answer', // what the person has written in a question and not sent, kept on this device (Tynn #1250)
     'host-wait', // the windows shown while genie-host does not answer or there is none (the wait, the host directory): they cannot be on the protocol
 ] as const;
 export type WindowCapability = (typeof WINDOW_CAPABILITIES)[number];
@@ -89,6 +90,8 @@ export const IPC_INVENTORY: readonly IpcInventoryEntry[] = [
     // The connected machine's questions into THIS machine's question window, and how an answer went (Tynn #726).
     ['genie:remote-questions', 'window:pop-out'],
     ['genie:remote-question-acted', 'window:pop-out'],
+    ['genie:question-answers', 'window:unsent-answer'],
+    ['genie:question-answer', 'window:unsent-answer'],
     // A pasted share link (Tynn #896, 2b-4): genie-host decides what it is (tynnNetwork.classifyLink); the window opens it,
     // in the person's browser or a workstation's window.
     ['genie:connect-link', 'window:os-shell'],
