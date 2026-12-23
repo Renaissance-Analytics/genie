@@ -145,7 +145,9 @@ export type CouncilAction =
     | { readonly kind: 'set-weight'; readonly council: string; readonly member: string; readonly was: number; readonly weight: number }
     | { readonly kind: 'set-steward'; readonly council: string; readonly member: string | null }
     /** Of councils that have stopped: look at their record again, keep a copy of it, or put it aside and start with none. */
-    | { readonly kind: 'check' | 'save-copy' | 'set-aside' };
+    | { readonly kind: 'check' }
+    | { readonly kind: 'save-copy' }
+    | { readonly kind: 'set-aside' };
 /** `council`: the slug of the one that was made. `said`: what there is to say of it. */
 export type CouncilAnswer = { readonly ok: true; readonly council?: string; readonly said?: string } | { readonly ok: false; readonly reason: string; readonly council?: string };
 

@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+/**
+ * THE COMPLIANCE PAGE, OPENED AND ANSWERED AS A PERSON DOES (Tynn #518, #1200), in the real app on a TEST MACHINE, never a desktop.
+ *
+ *   npm ci && node node_modules/electron/install.js && npm run build
+ *   dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/compliance-page-cdp.mjs [out-dir]
+ *
+ * The app, its genie-host, git and the content are real, on a home of their own. One picture a state:
+ *   1 the first visit: one question, and "All questions" with how many there are     2 one answered: the next question, and what applies
+ *   3 the list opened: what is still unresolved
+ *
+ * How many questions there are is read from the host, never written here, so new content does not break this.
+ * Prints a PASS/FAIL line per check, then `### compliance-page=PASS|FAIL`; exits non-zero on FAIL.
+ */
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { callFunction } from './cdp-call.mjs';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { attach, gone, hostPid, killHard, launch, makeHome, sleep, until } from './crash-cdp-lib.mjs';
+
+if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron; it runs only on CI or a test machine'); process.exit(2); }
+
+const PORT = Number(process.env.COMPLIANCE_PAGE_CDP_PORT ?? 9493);
+const INSPECT = Number(process.env.COMPLIANCE_PAGE_CDP_INSPECT ?? 9494);
+const OUT = resolve(process.argv[2] ?? join('ci-out', 'compliance-page'));
+mkdirSync(OUT, { recursive: true });
+const failures = [];
+const check = (ok, name, detail = '') => { console.log(`### compliance-page ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' ? '' : `  ${String(detail).slice(0, 400)}`}`); if (!ok) failures.push(name); return ok; };
+
+const h = makeHome('storefront');
+/** The one workspace {@link makeHome} registers. */
+const WORKSPACE = 'crash';
+const profile = join(h.ws, '.ai', 'compliance', 'profile.json');
+const saved = () => { try { return Object.keys(JSON.parse(readFileSync(profile, 'utf8')).answers).length; } catch { return 0; } };
+let app = null;
+setTimeout(() => { check(false, 'the-6-min-cap'); void finish(); }, 6 * 60_000).unref();
+
+async function finish() {
+    for (const [from, to] of [[h.hostLog, 'genie-host.log'], [join(h.root, 'electron-compliance.log'), 'electron.log']]) { try { if (existsSync(from)) copyFileSync(from, join(OUT, to)); } catch { /* held */ } }
+    const pids = [app?.child?.pid, hostPid(h)].filter((pid) => Number.isInteger(pid));
+    for (const pid of pids) { killHard(pid); if (!(await gone(pid, 10_000))) check(false, 'z-everything-started-is-ended', pid); }
+    try { rmSync(h.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* the VM is deleted anyway */ }
+    console.log(`### compliance-page=${failures.length === 0 ? 'PASS' : 'FAIL'}${failures.length ? `  failed: ${failures.join(', ')}` : ''}`);
+    process.exit(failures.length === 0 ? 0 : 1);
+}
+
+try {
+    // Answers are saved without a question first: git leaves them out here.
+    writeFileSync(join(h.ws, '.gitignore'), '.ai/compliance/\n');
+    app = launch(h, { port: PORT, inspect: INSPECT, label: 'compliance' });
+    const { cdp } = await attach({ port: PORT, inspect: INSPECT, label: 'compliance' });
+    await closeWhatsNew((expression) => cdp.evaluate(expression));
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    const page = async (fn, ...args) => {
+        const f = await callFunction((method, params) => cdp.send(method, params), fn, args);
+        if (f.error || f.result.exceptionDetails) throw new Error(JSON.stringify(f.error ?? f.result.exceptionDetails).slice(0, 400));
+        return f.result.result.value;
+    };
+    const text = (selector) => page((s) => document.querySelector(s)?.textContent ?? null, selector);
+    const asking = () => page(() => document.querySelector('[data-compliance-next]')?.getAttribute('data-compliance-next') ?? null);
+    /** A group's heading as its name and its number: the badge is the number alone. */
+    const heading = () => page(() => { const b = document.querySelector('[data-compliance-group="unresolved"] [data-action="toggle-group"]'); const said = /^(.*?)(\d+)$/.exec(b?.textContent ?? ''); return said ? { name: said[1], count: Number(said[2]) } : null; });
+    async function shot(name) {
+        await sleep(700);
+        const s = await cdp.send('Page.captureScreenshot', { format: 'png' });
+        if (!s.result?.data) { check(false, `shot-${name}`); return; }
+        writeFileSync(join(OUT, `${name}.png`), Buffer.from(s.result.data, 'base64'));
+        console.log(`shot ${name}.png`);
+    }
+    /** A real click, where the thing is: a covered or missing button is found here, not by a person. */
+    async function press(selector) {
+        const at = await until(() => page((s) => {
+            const e = document.querySelector(s);
+            if (!e || e.disabled) return null;
+            e.scrollIntoView({ block: 'nearest' });
+            const r = e.getBoundingClientRect();
+            const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+            return e.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+        }, selector), 20_000, 200);
+        if (!at) throw new Error(`${selector} cannot be clicked. The window says: ${(await text('body'))?.slice(0, 300)}`);
+        for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    }
+
+    // What there is to ask, from the host itself: each question once.
+    await page((id, path) => window.genieTest.features.act({ kind: 'workspace.trust', workspaceId: id, workspacePath: path }).then(() => true), WORKSPACE, h.ws);
+    const there = await page((id) => window.genieTest.compliance.scope(id).then((r) => (r.ok ? { questions: new Set(r.scope.obligations.flatMap((o) => o.open.map((q) => q.question_id))).size, obligations: r.scope.obligations.length } : { reason: r.reason })), WORKSPACE);
+    check(there.questions > 1, '0-the-host-has-questions-to-ask', JSON.stringify(there));
+
+    // 1. THE FIRST VISIT, from the rail.
+    await press('[data-nav="genie://compliance"]');
+    const first = await until(asking, 20_000, 200);
+    check(first !== null, '1a-the-page-opens-on-one-question', first ?? (await text('body'))?.slice(0, 300));
+    const all = await heading();
+    check(all?.name === 'All questions' && all.count === there.questions, '1b-all-questions-counts-the-questions', `the page: ${JSON.stringify(all)}; the host: ${JSON.stringify(there)}`);
+    await shot('1-first-visit');
+
+    // 2. ONE ANSWER, pressed.
+    await press('[data-compliance-next] [data-answer="yes"]');
+    check(Boolean(await until(async () => { const now = await asking(); return now !== null && now !== first; }, 15_000, 200)), '2a-the-next-question-is-asked', await text('[data-compliance-ready]'));
+    check(Boolean(await until(() => saved() === 1, 10_000, 100)), '2b-the-answer-is-in-the-workspaces-file', saved());
+    const said = /(\d+) answered, (\d+) open/.exec(await text('[data-compliance-next]') ?? '');
+    check(said !== null && Number(said[1]) === 1 && Number(said[1]) + Number(said[2]) === all?.count, '2c-answered-and-open-are-the-same-number-together', said?.[0]);
+    await shot('2-one-answered');
+
+    // 3. THE LIST, one click away.
+    await press('[data-compliance-group="unresolved"] [data-action="toggle-group"]');
+    const listed = await until(() => page(() => document.querySelectorAll('[data-compliance-group="unresolved"] [data-obligation]').length), 10_000, 200);
+    const now = await heading();
+    check(listed > 0 && now?.name === 'Unresolved' && now.count === listed, '3-the-list-opens-with-as-many-as-it-says', `${listed} listed; ${JSON.stringify(now)}`);
+    await shot('3-the-list');
+} catch (error) {
+    check(false, 'the-check-threw', error instanceof Error ? error.stack ?? error.message : String(error));
+}
+await finish();

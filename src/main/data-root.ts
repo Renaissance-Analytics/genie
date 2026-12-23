@@ -103,7 +103,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('workstation.json', false, 'which workstation this is to Tynn; its key is in the keychain'),
     state('credentials/', false, 'who is signed in to Tynn; the credential is in the keychain', { names: ['tynn.json'], transient: [TEMPS] }),
     state('runtime/councils.db', false, 'the councils, their votes and the log this machine’s council key signed; the key is in the keychain'),
-    state('runtime/councils-kept/', false, 'councils that stopped, copied or set aside by the person: the same file, under when that was', { names: ['councils.db', 'councils.db-wal', 'councils.db-shm'] }),
+    state('runtime/councils-kept/', false, 'councils that stopped, copied or set aside by the person: the same file, under when that was', { names: ['councils.db'] }),
     state('runtime/council-requests.json', false, 'the councils agents asked for, until the person has answered'),
     state('github.json', false, 'who is signed in to GitHub; the tokens are in the keychain'),
     state('agent-credentials/', false, 'the agents’ Tynn identities; their keys are in the keychain', { transient: [TEMPS] }),
@@ -115,6 +115,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/services.json', false, 'the service engines and each workspace’s databases, with their passwords'),
     state('runtime/gen-ca/', false, 'the .gen certificate authority, with its private key', { names: ['ca.crt', 'ca.key', 'leaf.crt', 'leaf.key', 'adopted.json', 'trust-prompt.json'] }),
     state('runtime/workspace-trust.json', false, 'which workspaces the person trusted, on this machine'),
+    state('compliance-waiting.json', false, 'which agents Genie owes a mail about a compliance file that waits for the person'),
     state('compliance-choices.json', false, 'where the person let Genie save compliance files that git commits, on this machine'),
     state('runtime/accounts.json', false, 'the provider accounts and which is active', { atStart: true }),
     // `.genie-follow.json` is what Genie last put in that folder from the main one (Tynn #1182): kept WITH the settings beside
