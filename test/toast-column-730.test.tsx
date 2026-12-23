@@ -80,6 +80,14 @@ describe('approvals and alerts share one column', () => {
         // Never wider than the page column less its margins, so it cannot spill under the dock.
         expect(html.match(/<div[^>]*data-toast-column=""[^>]*>/)![0]).toMatch(/max-w-\[calc\(100%-2rem\)\]/);
     });
+
+    // The owner's own case (Tynn #1250): the last question's Answer, and the note being typed in, lay under "Asks: Cache".
+    it('the Dashboard scrolls clear of them: their height is left below its last row, and what is typed in comes to above them', () => {
+        const html = render(2, 2);
+        expect(html).toContain('data-dashboard-filter='); // CONTROL: the board itself, not its loading or first-run page
+        expect(html.match(/<div[^>]*data-surface="dashboard"[^>]*>/)![0]).toContain('pb-[var(--toast-clear,0px)]');
+        expect(html.match(/<main[^>]*>/)![0]).toContain('scroll-pb-[var(--toast-clear,0px)]');
+    });
 });
 
 describe('the same "+N more" rule for both', () => {

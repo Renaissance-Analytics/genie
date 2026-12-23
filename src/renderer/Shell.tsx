@@ -995,7 +995,8 @@ export function Shell({
                 {/* THE PAGE COLUMN: the content beside the rail and BEFORE the chat dock - the approval toasts sit bottom-left inside it, so they are clear of the sidebar nav and can never reach the chat input (Tynn #730). */}
                 <div data-toast-region="" className="relative flex min-h-0 min-w-0 flex-1">
                 <OnPageContext.Provider value={tell}>
-                <main className="min-w-0 flex-1 overflow-auto">
+                {/* What is typed in, focused or scrolled to comes to above the cards at the page's foot (ToastColumn.tsx; Tynn #1250). */}
+                <main className="min-w-0 flex-1 overflow-auto scroll-pb-[var(--toast-clear,0px)]">
                     {/*
                      * A route this build cannot serve renders NOTHING here, and `App` redirects
                      * it. The alternative — a surface frame with an empty body — is the one
