@@ -18,7 +18,7 @@ export interface SiteFact {
  * every name the front door answers. Whether the person here set them to view only is asked beside this.
  */
 export function controlsWhole(who: { readonly isOwner: boolean; readonly workspaceId: string | null; readonly readonly?: boolean | undefined }): boolean {
-    return who.isOwner;
+    return who.isOwner || (who.workspaceId === null && who.readonly !== true);
 }
 
 /** A name the host's front door answers now, and where it goes. */
