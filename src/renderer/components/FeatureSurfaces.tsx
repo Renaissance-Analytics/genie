@@ -1,3 +1,4 @@
+import { hasFullControl } from '../../core/full-control.js';
 import { deviceExpiryText, isExpiringSoon } from '../../core/device-expiry.js';
 import { TYNN_ROLE_RESTRICTED } from '../../core/tynn-role.js';
 import { useHostPathPicker } from './HostPathPicker.js';
@@ -2747,8 +2748,8 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
                 <span>Driving {state.host} — {state.viewOnly ? 'view only' : state.locked ? 'locked' : state.driving ? 'you hold the baton' : state.driver ? `${state.driver} is driving` : 'nobody is driving'}</span>
                 {upgradeLine}
                 {/* The host's OWNER only: a shared workspace cannot change the host itself (main/remote-host.ts refuses it). */}
-                {onUpgradeHost && state.isOwner && !upgrading ? <Button size="xs" type="button" data-action="upgrade-host" className={`ml-auto ${button}`} onClick={onUpgradeHost}>Upgrade {state.host}</Button> : null}
-                <Button size="xs" type="button" className={`${onUpgradeHost && state.isOwner && !upgrading ? '' : 'ml-auto '}${button}`} onClick={onDisconnect}>Disconnect</Button>
+                {onUpgradeHost && hasFullControl(state) && !upgrading ? <Button size="xs" type="button" data-action="upgrade-host" className={`ml-auto ${button}`} onClick={onUpgradeHost}>Upgrade {state.host}</Button> : null}
+                <Button size="xs" type="button" className={`${onUpgradeHost && hasFullControl(state) && !upgrading ? '' : 'ml-auto '}${button}`} onClick={onDisconnect}>Disconnect</Button>
             </div>
         );
     }
@@ -3232,7 +3233,7 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
             {/* THIS MACHINE'S OWN, OR THE HOST THIS WINDOW DRIVES (Tynn #640; the owner: "that is for settings on the host I am
                 connected to"). Connecting to other machines is the title bar's host picker alone (Genie 1's HostsButton); a
                 connected window's Disconnect is its host badge's. Upgrading the host this window drives is about that host. */}
-            {connect?.state?.connected === true && connect.state.host && connect.state.isOwner && connect.onUpgradeHost ? (
+            {connect?.state?.connected === true && connect.state.host && hasFullControl(connect.state) && connect.onUpgradeHost ? (
                 <HostUpgradeRow host={connect.state.host} upgrade={connect.upgrade ?? null} onUpgradeHost={connect.onUpgradeHost} />
             ) : null}
             {remote === null && connect?.state?.connected === true && connect.state.host ? (

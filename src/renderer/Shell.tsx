@@ -1095,7 +1095,8 @@ export function Shell({
                                 // every question older than a day; the agents are told (main).
                                 onDismiss: dismissQuestion,
                                 onDismissStale: (ids) => deckAct('deck:stale', { kind: 'deck.dismissStale', ids }),
-                                onDismissOlder: (olderThanMs) => deckAct('deck:older', { kind: 'deck.dismissOlder', olderThanMs }),
+                                // Every old question of the workstation: not a one-workspace link's to dismiss.
+                                onDismissOlder: scoped ? undefined : (olderThanMs) => deckAct('deck:older', { kind: 'deck.dismissOlder', olderThanMs }),
                                 onOpenItem: openItem,
                                 onSignalAction: (action) => {
                                     if (action === 'update-download') void updates.download();
