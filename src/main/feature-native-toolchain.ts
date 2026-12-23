@@ -12,7 +12,7 @@ import { applyPlaywrightEnv, checkAndRepair, detectPackageManager, rememberedPac
 import { listDefaults, nodeLinkFs, restoreDefaultsEnv, setDefault } from './toolchain-defaults.js';
 import { applyMachinePath, machinePathStatus, nodeMachinePathFs, removeMachinePath, type MachinePathPorts } from './machine-path.js';
 import { DEFAULT_LANGS, defaultPathEntries, LANG_LABEL, type DefaultLang } from '../core/toolchain-defaults.js';
-import { addedPackages, patchFailuresFile, PatchReplacer, type PatchRemoval, type PatchReplacePorts } from './patch-replace.js';
+import { addedPackages, patchFailuresFile, patchMarksFile, PatchReplacer, type PatchRemoval, type PatchReplacePorts } from './patch-replace.js';
 import { goVersionsRoot, installGoVersion, listGoVersions, managedGo, removeGoVersion, type GoVersionsPorts } from './go-versions.js';
 import { installPythonVersion, listPythonVersions, managedPython, pythonVersionsRoot, removePythonVersion, type PythonVersionsPorts } from './python-versions.js';
 import { dotnetVersionsRoot, installDotnetVersion, listDotnetVersions, managedDotnet, removeDotnetVersion, type DotnetVersionsPorts } from './dotnet-versions.js';
@@ -27,8 +27,8 @@ import { dockerAccount, probeDockerHealth, startDocker, withDockerHealth } from 
 import type { ToolStatus } from '../core/toolchain.js';
 import type { PatchOutcome } from '../core/patch-line.js';
 import { runtimeDir, userHome } from './paths.js';
-import { join } from 'node:path';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { PhpReleaseFeed } from './php-release-feed.js';
 import { catalogLine, currentPhpCatalog } from '../core/php-releases.js';
 import { VC_RUNTIME_FOR_TOOLSET } from '../core/php-versions.js';
@@ -256,6 +256,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             return a === undefined || b === undefined ? [] : addedPackages(lang, a, b);
         },
         failures: patchFailuresFile(join(toolchainDataDir(), 'patch-failures.json')),
+        marks: patchMarksFile(join(toolchainDataDir(), 'patch-marks.json')),
     });
     /**
      * UPDATING A LANGUAGE (genie#1306): Genie's own installer for it — the same one "Install" runs, checksum-verified, into
@@ -366,7 +367,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                         managed: () => managedPhp(phpVersionsBase()),
                         install: (version, step) => installPhpVersion(version, true, { ...phpVersionsPorts(), progress: (s) => { busyLine(s); step(s); } }),
                         defaultVersion: () => listDefaults(linkOf()).php,
-                        replaceOlder: (version) => older.replace('php', { installed: version }),
+                        replaceOlder: (version, from) => older.replace('php', { installed: version, replaces: from }),
                         failedBefore: (version) => older.failure('php', version),
                         sites: () => p?.sites() ?? [],
                         notices: p?.notices ?? silentNotices,
@@ -412,7 +413,16 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             },
             // Tynn #1237: a new patch takes the older one's place, and what earlier updates left goes at each check.
             older: {
-                replace: (lang, installed) => older.replace(lang, { installed }),
+                replace: (lang, installed, replaces) => older.replace(lang, { installed, replaces }),
+                chose: (lang, version) => older.chose(lang, version),
+                left: (lang, version) => older.left(lang, version),
+                runs: (lang) => {
+                    const set = listDefaults(linkOf())[lang];
+                    if (set !== null || lang !== 'node' || process.platform !== 'win32') return set;
+                    // Windows with no default: an installed Node is put first on Genie's PATH by its folder (preferGenieNode).
+                    const first = (process.env['PATH'] ?? '').split(';').find((dir) => dir !== '' && existsSync(join(dir, 'node.exe')));
+                    return managedOf('node').find((m) => first !== undefined && resolve(first).toLowerCase() === resolve(m.dir).toLowerCase())?.version ?? null;
+                },
                 tidy: async () => {
                     const all: PatchOutcome[] = [];
                     for (const lang of DEFAULT_LANGS) all.push(...await older.replace(lang));

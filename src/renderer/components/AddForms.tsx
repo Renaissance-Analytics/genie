@@ -108,6 +108,7 @@ export function AddSiteForm({ defaults, problems, onSubmit, onCancel, phpVersion
                     {/* A LINE pin (`8.4`, Genie 1's shape) runs the newest managed 8.4.x — say so rather than "not installed". */}
                     {pinned && !phpVersions.includes(pinned) && !(isExactPin(pinned) && runs) ? <option value={pinned}>{!runs ? `PHP ${pinWords(pinned)} — not installed` : runs.startsWith(`${pinned}.`) ? `PHP ${pinned} — the newest ${pinned} Genie manages` : `PHP ${pinned} — runs ${runs}`}</option> : null}
                 </select>
+                {phpVersions.length > 0 ? <span data-php-version-help="" className="text-xs text-[var(--fg-3)]">A version moves to the newer patches of its line when Genie updates it. “Exactly this patch” stays on that one, gets no security fixes, and Genie keeps it for this site.</span> : null}
                 <ProblemLine field="phpVersion" problems={problems} />
             </Row>
             <label className="flex items-center gap-2 text-sm">

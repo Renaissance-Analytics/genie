@@ -267,7 +267,7 @@ export function toolchainProblems(tc: ToolchainSection, servicesWaiting = 0): To
             out.push({
                 key: `${c.lang}:${m.version}`, card: c.key, title: `${c.title} ${m.version} has a security fix`, why,
                 label: patch ? `Update to ${patch}` : 'Versions',
-                action: patch ? ({ kind: INSTALL_KIND[c.lang], version: patch, consent: true } as FeatureAction) : null,
+                action: patch ? ({ kind: INSTALL_KIND[c.lang], version: patch, consent: true, replaces: m.version } as FeatureAction) : null,
             });
         }
         if (view.system?.advisory) {

@@ -10,6 +10,7 @@ import type { FlowForm, KnowledgeForm, Problem, ServiceForm, SiteForm, SiteFormD
 import type { DockerView } from '../core/docker-keeper.js';
 import type { ServiceInstance } from '../core/services.js';
 import type { ToolStatus } from '../core/toolchain.js';
+import type { KeptPatch } from '../core/patch-line.js';
 import type { RepairFinding } from '../core/toolchain-repair.js';
 import type { DeckItem } from '../core/deck.js';
 import type { QuestionImage, QuestionImageDraft } from '../core/question-images.js';
@@ -304,6 +305,8 @@ export interface ToolchainRefusal {
     readonly retry?: string;
     /** Tynn #785: refused only because the system is behind; the card offers "Update system, then install". */
     readonly systemUpdate?: SystemUpdateOffer;
+    /** The refused install was this version's Update (Tynn #1237): a retry is too. */
+    readonly replaces?: string;
 }
 
 /** One row's state in a "Check for updates" run (Tynn #714). `failed` carries its reason. */
@@ -336,7 +339,7 @@ export interface ToolchainSection {
     /** Each refused or failed action, one per row, until that row's next action. Absent when there is none. */
     readonly refusals?: readonly ToolchainRefusal[];
     /** Why an older patch of a line is still installed beside the newer one, by `<lang>:<version>` (Tynn #1237). */
-    readonly kept?: Readonly<Record<string, string>>;
+    readonly kept?: Readonly<Record<string, KeptPatch>>;
     /** T4: Genie-managed PHP versions (with the sites pinned to each), the PATH PHP, and what can be installed. */
     readonly php?: PhpVersionsView;
     /** Genie's own Node versions, the PATH node, and what can be installed. */
@@ -594,32 +597,32 @@ export type FeatureAction =
     /** A Broken agent CLI's one action (Tynn #698): Genie repairs it with the vendor's installer, step by step. */
     | { kind: 'toolchain.repairCli'; tool: string }
     | { kind: 'toolchain.repair' }
-    /** Install one managed PHP version (windows.php.net, checksum-verified). `consent` is the person's click. */
-    | { kind: 'toolchain.installPhp'; version: string; consent: boolean }
+    /** Install one managed PHP version (windows.php.net, checksum-verified). `consent` is the person's click. Here and for every language: `replaces` = the click was that version's Update, and it goes once the new one serves (Tynn #1237). */
+    | { kind: 'toolchain.installPhp'; version: string; consent: boolean; replaces?: string }
     /** Tynn #1066: install the Visual C++ runtime PHP `version`'s build needs (asks for administrator), then that PHP. */
-    | { kind: 'toolchain.installVcRuntime'; version: string }
+    | { kind: 'toolchain.installVcRuntime'; version: string; replaces?: string }
     /** Remove a managed PHP version — refused while a site is pinned to it. */
     | { kind: 'toolchain.removePhp'; version: string }
     /** Install one Genie-managed Node version (nodejs.org, checksum-verified). `consent` is the person's click. */
-    | { kind: 'toolchain.installNode'; version: string; consent: boolean }
+    | { kind: 'toolchain.installNode'; version: string; consent: boolean; replaces?: string }
     | { kind: 'toolchain.removeNode'; version: string }
     /** Install one Genie-managed Go version (go.dev, checksum-verified). `consent` is the person's click. */
-    | { kind: 'toolchain.installGo'; version: string; consent: boolean }
+    | { kind: 'toolchain.installGo'; version: string; consent: boolean; replaces?: string }
     | { kind: 'toolchain.removeGo'; version: string }
     /** Install one Genie-managed Python version (python.org, checksum-verified). `consent` is the person's click. */
-    | { kind: 'toolchain.installPython'; version: string; consent: boolean }
+    | { kind: 'toolchain.installPython'; version: string; consent: boolean; replaces?: string }
     | { kind: 'toolchain.removePython'; version: string }
     /** Install one Genie-managed .NET SDK (Microsoft, sha512-verified). `consent` is the person's click. */
-    | { kind: 'toolchain.installDotnet'; version: string; consent: boolean }
+    | { kind: 'toolchain.installDotnet'; version: string; consent: boolean; replaces?: string }
     | { kind: 'toolchain.removeDotnet'; version: string }
     /** Install one Genie-managed Rust version (rustup as the downloader). `consent` is the person's click. */
-    | { kind: 'toolchain.installRust'; version: string; consent: boolean }
+    | { kind: 'toolchain.installRust'; version: string; consent: boolean; replaces?: string }
     | { kind: 'toolchain.removeRust'; version: string }
     /** Install one Genie-managed Ruby version (built from ruby-lang.org's source). `consent` is the person's click. */
-    | { kind: 'toolchain.installRuby'; version: string; consent: boolean }
+    | { kind: 'toolchain.installRuby'; version: string; consent: boolean; replaces?: string }
     | { kind: 'toolchain.removeRuby'; version: string }
     /** Install one Genie-managed JDK (Temurin, sha256-verified). `consent` is the person's click. */
-    | { kind: 'toolchain.installJava'; version: string; consent: boolean }
+    | { kind: 'toolchain.installJava'; version: string; consent: boolean; replaces?: string }
     /** Install (or update to) a Playwright version's browsers into Genie's one folder; `version` null = the newest. `consent` is the person's click. */
     | { kind: 'toolchain.installPlaywright'; version: string | null; browsers?: readonly string[]; consent: boolean }
     | { kind: 'toolchain.removeJava'; version: string }

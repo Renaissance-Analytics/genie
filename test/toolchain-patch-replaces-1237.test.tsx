@@ -131,6 +131,10 @@ describe('after an update of a line, only the new patch is left', () => {
         expect(o!.kept[0]).toEqual({ version: '3.14.9', why: 'black, httpx, ruff and 2 more are installed in it, and not in 3.14.10 beside it', use: '3.14.10' });
         expect(w.def).toBe('3.14.9');
         expect(w.managed).toContain('3.14.9');
+        // The card's Update moves the default before this; it goes back.
+        w.def = '3.14.10';
+        await replacer.replace('python', { installed: '3.14.10', replaces: '3.14.9' });
+        expect(w.def).toBe('3.14.9');
     });
 
     const keeps: Array<[string, Partial<Parameters<typeof world>[0]>, PatchOutcome['kept']]> = [
@@ -419,16 +423,17 @@ describe('whether a php-cgi answers', () => {
 // The person's actions, through the host, and what every window shows after.
 
 describe('the action takes the older one away and says so', () => {
-    let f: GroupThreeFixture; let have: string[]; let asked: string[]; let outcome: PatchOutcome;
+    let f: GroupThreeFixture; let have: string[]; let asked: string[]; let ran: string | null; let outcome: PatchOutcome;
     const view = () => ({ managed: have.map((version) => ({ version, dir: `/t/${version}` })), system: null, available: [] });
     beforeEach(async () => {
-        f = await groupThreeFixture(); have = ['24.22.1']; asked = [];
+        f = await groupThreeFixture(); have = ['24.22.1']; asked = []; ran = '24.22.1';
         outcome = { lang: 'node', line: '24', version: '24.23.0', removed: ['24.22.1'], kept: [], moved: ['queue'] };
         const settle = () => { have = have.filter((v) => !outcome.removed.includes(v) && v !== outcome.failed?.version); return [outcome]; };
         Object.assign(f.toolchain, {
             probeTool: async (name: string) => (await probeToolNamed(name, f.run, async () => null, 'linux'))!,
             node: { list: async () => view(), install: async (version: string) => { have = [version, ...have]; return { kind: 'installed', version, dir: `/t/${version}` }; }, remove: () => ({ kind: 'refused', reason: 'not here' }) },
-            older: { replace: async (lang: DefaultLang, version: string, replaces: string) => { asked.push(`${lang} ${version} for ${replaces}`); return settle(); }, chose: async (lang: DefaultLang, version: string) => { asked.push(`own ${lang} ${version}`); }, left: async (lang: DefaultLang, version: string) => { asked.push(`left ${lang} ${version}`); }, tidy: async () => { asked.push('tidy'); return settle(); }, kept: () => Object.fromEntries(outcome.kept.filter((k) => have.includes(k.version)).map((k) => [`node:${k.version}`, { why: k.why }])) },
+            update: async () => { have = ['24.23.0', ...have]; return { kind: 'repaired', from: '24.22.1', to: '24.23.0' }; },
+            older: { replace: async (lang: DefaultLang, version: string, replaces: string) => { asked.push(`${lang} ${version} for ${replaces}`); return settle(); }, chose: async (lang: DefaultLang, version: string) => { asked.push(`own ${lang} ${version}`); }, left: async (lang: DefaultLang, version: string) => { asked.push(`left ${lang} ${version}`); }, runs: () => ran, tidy: async () => { asked.push('tidy'); return settle(); }, kept: () => Object.fromEntries(outcome.kept.filter((k) => have.includes(k.version)).map((k) => [`node:${k.version}`, { why: k.why }])) },
             defaults: { list: () => ({ node: null, go: null, php: null, python: null, dotnet: null, rust: null, ruby: null, java: null }), set: (lang: DefaultLang, version: string | null) => (version === null ? { kind: 'cleared', lang } : { kind: 'set', lang, version }) },
         });
         // A scan first, as the Toolchain does on its first look.
@@ -457,6 +462,23 @@ describe('the action takes the older one away and says so', () => {
         expect(tc.node!.managed.map((m) => m.version)).toEqual(['24.23.0']);
         expect(tc.result).toContain('queue runs on 24.23.0. Node 24.22.1 was removed.');
         expect((await run()).node!.managed.map((m) => m.version)).toEqual(['24.23.0']);
+    });
+
+    it('the card\'s Update replaces Genie\'s own version that ran; "Update only" leaves it for later; the system\'s copy is not Genie\'s', async () => {
+        const tc = await run({ kind: 'toolchain.update', tool: 'node', confirmed: true });
+        expect(asked).toEqual(['node 24.23.0 for 24.22.1']);
+        expect(tc.result).toContain('Node 24.22.1 was removed.');
+        await run({ kind: 'toolchain.update', tool: 'node', confirmed: true, restart: false });
+        ran = null;
+        await run({ kind: 'toolchain.update', tool: 'node', confirmed: true });
+        expect(asked).toEqual(['node 24.23.0 for 24.22.1', 'left node 24.22.1']);
+    });
+
+    it('the card\'s Update of a version that holds packages does not say it is on the new one', async () => {
+        outcome = { ...outcome, removed: [], moved: [], kept: [{ version: '24.22.1', why: 'typescript is installed in it, and not in 24.23.0 beside it', use: '24.23.0' }] };
+        const tc = await run({ kind: 'toolchain.update', tool: 'node', confirmed: true });
+        expect(tc.result).toBe('Node 24.23.0 is installed. Node 24.22.1 is still here: typescript is installed in it, and not in 24.23.0 beside it.');
+        expect(tc.updated).toBeUndefined();
     });
 
     it('it did not serve: said on the row of that version, and nothing says it is installed', async () => {

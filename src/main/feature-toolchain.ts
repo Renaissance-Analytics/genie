@@ -146,9 +146,9 @@ export const langsOf = (outcomes: readonly PatchOutcome[]): DefaultLang[] => DEF
  * THE NEW PATCH TAKES THE OLDER ONE'S PLACE (Tynn #1237), said in the action's result; or on the version's row when the new one did
  * not serve and was taken away again. Answers what it came to.
  */
-async function takeOlderAway(next: FeatureState, tc: ToolchainPort, lang: DefaultLang, installed: string, pins: () => readonly SitePin[]): Promise<PatchOutcome[]> {
+async function takeOlderAway(next: FeatureState, tc: ToolchainPort, lang: DefaultLang, installed: string, replaces: string, pins: () => readonly SitePin[]): Promise<PatchOutcome[]> {
     if (!tc.older) return [];
-    const outcomes = await tc.older.replace(lang, installed);
+    const outcomes = await tc.older.replace(lang, installed, replaces);
     const words = patchWords(LANG_LABEL[lang], outcomes);
     if (outcomes.some((o) => o.failed)) {
         next.toolchainResult = null;
@@ -418,6 +418,9 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 break;
             }
             next.toolchainWarning = null;
+            // Genie's own version that answers now, if it is one: what an update replaces. The system's copy is not Genie's to remove.
+            const lang = DEFAULT_LANGS.find((l) => l === action.tool);
+            const ran = lang !== undefined ? tc.older?.runs(lang) ?? null : null;
             // What runs on the old version NOW — the ones a restart would move (sessions are never restarted).
             const onOld = risk.risk === 'warn' ? activity.processes.filter((p) => p.id !== undefined && risk.affected.includes(p.label)) : [];
             const row = (step: string) => tc.updating?.({ tool: action.tool, ...(action.version ? { version: action.version } : {}), step });
@@ -454,16 +457,21 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             // It ran and did not take (the re-probe shows the same version, or nothing): said on the row, with a Retry.
             if (outcome.kind !== 'repaired') refuse(next, action.tool, outcome.reason, undefined, action.version ?? '');
             // Tynn #1237: the older patches of the line go, the sites moved first. "Update only" leaves what runs as it is.
-            const lang = DEFAULT_LANGS.find((l) => l === action.tool);
-            const replaced = outcome.kind === 'repaired' && lang !== undefined && action.restart !== false ? await takeOlderAway(next, tc, lang, outcome.to, () => sitePins(services)) : [];
+            const from = outcome.kind === 'repaired' && outcome.from !== null && outcome.from === ran ? outcome.from : null;
+            const replaced = outcome.kind === 'repaired' && from !== null && lang !== undefined && action.restart !== false ? await takeOlderAway(next, tc, lang, outcome.to, from, () => sitePins(services)) : [];
+            if (from !== null && lang !== undefined && action.restart === false) await tc.older?.left(lang, from);
             const patchNote = lang !== undefined ? patchWords(LANG_LABEL[lang], replaced) : '';
-            if (outcome.kind === 'repaired' && !replaced.some((o) => o.failed)) {
+            // The person's packages are in the older one, so it is the default again (main/patch-replace.ts).
+            const stays = replaced.some((o) => o.kept.some((k) => k.version === from && k.use !== undefined));
+            if (outcome.kind === 'repaired' && stays) next.toolchainResult = `${LABELS[action.tool] ?? action.tool} ${outcome.to} is installed. ${patchNote}`;
+            else if (outcome.kind === 'repaired' && !replaced.some((o) => o.failed)) {
                 next.toolchainUpdated = { tool: action.tool, version: outcome.to };
                 const label = LABELS[action.tool] ?? action.tool;
                 const sessions = risk.risk === 'warn' ? risk.affected.filter((a) => !onOld.some((p) => p.label === a)) : [];
                 const notes: string[] = [];
                 if (patchNote !== '') notes.push(patchNote);
-                // What the replacing has moved is on it already; without an older patch of Genie's, each is restarted here.
+                // What the replacing has moved is on it already; when it took nothing away, each is restarted here.
+                if (replaced.some((o) => o.moved.length > 0 || o.removed.length > 0)) { /* said in patchNote */ }
                 else if (onOld.length > 0 && action.restart !== false) {
                     const { restarted, failed } = restartAfterUpdate(services, onOld.map((p) => p.id!));
                     if (restarted.length > 0) notes.push(`Restarted ${restarted.length}.`);
@@ -574,6 +582,10 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 ? `${label} ${outcome.version} is now the default — what \`${lang}\` means for Genie's terminals, processes and agents.`
                 : `${label}'s default is the one on your PATH again.`;
             next.toolchainDefaults = tc.defaults.list();
+            if (outcome.kind === 'set' && tc.older) {
+                await tc.older.chose(lang, outcome.version);
+                next.toolchainKept = tc.older.kept();
+            }
             break;
         }
         case 'toolchain.installNode': {
@@ -990,7 +1002,18 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
         }
         default: return false;
     }
-    if (installed !== null && ports.toolchain) await takeOlderAway(next, ports.toolchain, installed.lang, installed.version, () => sitePins(services));
+    // An install clicked as an update replaces the version it was clicked on; any other is the person's own, beside the rest.
+    const update = 'replaces' in action && action.replaces !== undefined ? { version: action.version, replaces: action.replaces, tool: action.kind === 'toolchain.installVcRuntime' ? 'php' : action.kind.replace('toolchain.install', '').toLowerCase() } : null;
+    const tc = ports.toolchain;
+    if (installed !== null && tc?.older) {
+        if (update !== null) await takeOlderAway(next, tc, installed.lang, installed.version, update.replaces, () => sitePins(services));
+        else {
+            await tc.older.chose(installed.lang, installed.version);
+            next.toolchainKept = tc.older.kept();
+        }
+    }
+    // A retry from the refusal is the same update.
+    if (update !== null) next.toolchainRefusals = (next.toolchainRefusals ?? []).map((r) => (r.tool === update.tool && r.version === update.version ? { ...r, replaces: update.replaces } : r));
     const changed = rowsChangedBy(action);
     if (changed.length > 0) await reprobeRows(next, ports.toolchain, changed);
     return true;

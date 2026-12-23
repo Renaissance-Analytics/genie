@@ -1717,7 +1717,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         const lang = card.lang!;
         actions = (
             <>
-                <Button type="button" size="sm" color="blue" data-card-primary="patch" data-version={card.primary.version} disabled={busy} title={`${card.title} ${card.primary.version} takes the place of ${card.primary.from}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version: (card.primary as { version: string }).version, consent: true } as FeatureAction)}>
+                <Button type="button" size="sm" color="blue" data-card-primary="patch" data-version={card.primary.version} disabled={busy} title={`${card.title} ${card.primary.version} takes the place of ${card.primary.from}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version: (card.primary as { version: string }).version, consent: true, replaces: (card.primary as { from: string }).from } as FeatureAction)}>
                     {`Update to ${card.primary.version}`}
                 </Button>
                 {versionsButton}
@@ -1870,7 +1870,7 @@ function ToolPanel({ card, tc, busy, check, working, onAction, onClose }: { card
  * its patch (which takes its place, Tynn #1237); and Install another version — or, where Genie installs none
  * here, why. Every handle is the one its section had before #962 (`data-<lang>-version`, `-install`, `-refusal`…).
  */
-function LanguagePanel({ lang, view, kept, current, busy, check, working, onAction, refusals }: { lang: LangKey; view: NonNullable<ReturnType<typeof langView>>; kept: Readonly<Record<string, string>>; current: string | null; busy: boolean; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; refusals: readonly ToolchainRefusal[] }) {
+function LanguagePanel({ lang, view, kept, current, busy, check, working, onAction, refusals }: { lang: LangKey; view: NonNullable<ReturnType<typeof langView>>; kept: NonNullable<ToolchainData['kept']>; current: string | null; busy: boolean; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; refusals: readonly ToolchainRefusal[] }) {
     const copy = LANG_COPY[lang];
     // Genie's own copy for whoever wants it, and never one below the version in use (Tynn #1239).
     const addable = view.available.filter((a) => !a.installed && notBelow(lang, current ?? view.system?.version ?? null, a.version));
@@ -1882,7 +1882,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                 {check ? <CheckStateMark tool={lang} check={check} /> : null}
             </h4>
             {refusals.map((r) => (
-                <RefusalLine key={r.version} reason={r.reason} attrs={attr('refusal', r.version ?? '')} busy={busy} onInstall={(version) => onAction({ kind: INSTALL_KIND[lang], version, consent: true } as FeatureAction)} {...(lang === 'php' && r.version ? { onVcRuntime: () => onAction({ kind: 'toolchain.installVcRuntime', version: r.version! }) } : {})} />
+                <RefusalLine key={r.version} reason={r.reason} attrs={attr('refusal', r.version ?? '')} busy={busy} onInstall={(version) => onAction({ kind: INSTALL_KIND[lang], version, consent: true, ...(r.replaces ? { replaces: r.replaces } : {}) } as FeatureAction)} {...(lang === 'php' && r.version ? { onVcRuntime: () => onAction({ kind: 'toolchain.installVcRuntime', version: r.version!, ...(r.replaces ? { replaces: r.replaces } : {}) }) } : {})} />
             ))}
             <ul role="radiogroup" aria-label={`${copy.name}: the default`} className="flex flex-col gap-1.5">
                 {view.managed.map((m) => {
@@ -1891,6 +1891,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                     const patch = patchFor(lang, m.version, view);
                     const isDefault = m.version === current;
                     const pinned = usedBy !== undefined && usedBy.length > 0;
+                    const held = kept[`${lang}:${m.version}`];
                     return (
                         <li key={m.version} {...attr('version', m.version)} {...(usedBy !== undefined ? attr('used', usedBy.length) : {})} data-default={isDefault ? 'true' : 'false'} className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-2)] px-2.5 py-2 text-sm">
                             <DefaultMark lang={lang} version={m.version} current={current} busy={busy} onAction={onAction} />
@@ -1900,7 +1901,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                             {/* "Used by 2 sites" (Tynn #1062: "2 sites · Remove" read as one thing). */}
                             {pinned ? <span data-used-by={usedBy!.length} title={usedBy!.join(', ')} className="rounded bg-[var(--bg-3)] px-1.5 text-[11px] text-[var(--fg-2)]">{`Used by ${usedBy!.length === 1 ? usedBy![0] : `${usedBy!.length} sites`}`}</span> : null}
                             {patch !== null ? (
-                                <Button size="xs" type="button" color={advisory ? 'red' : 'blue'} data-patch-update={`${lang}:${m.version}`} data-version={patch} disabled={busy} title={`${copy.name} ${patch} takes the place of ${m.version}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version: patch, consent: true } as FeatureAction)}>
+                                <Button size="xs" type="button" color={advisory ? 'red' : 'blue'} data-patch-update={`${lang}:${m.version}`} data-version={patch} disabled={busy} title={`${copy.name} ${patch} takes the place of ${m.version}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version: patch, consent: true, replaces: m.version } as FeatureAction)}>
                                     {`Update to ${patch}`}
                                 </Button>
                             ) : null}
@@ -1908,7 +1909,8 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                                 held={pinned ? `Used by ${usedBy!.join(', ')}: move them to another version first` : isDefault ? `${copy.name} ${m.version} is the default: make another version the default first` : null}
                                 busy={busy} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
                             {advisory ? <span {...attr('advisory', m.version)} className="basis-full text-xs text-[var(--danger)]">{advisory}</span> : null}
-                            {kept[`${lang}:${m.version}`] ? <span data-patch-kept={`${lang}:${m.version}`} className="basis-full text-xs text-[var(--fg-3)]">{`Still here: ${kept[`${lang}:${m.version}`]}.`}</span> : null}
+                            {held !== undefined ? <span data-patch-kept={`${lang}:${m.version}`} className="basis-full text-xs text-[var(--fg-3)]">{`Still here: ${held.why}.`}</span> : null}
+                            {held?.use !== undefined && isDefault ? <Button size="xs" type="button" data-patch-use={`${lang}:${held.use}`} disabled={busy} title={`Make ${copy.name} ${held.use} the default; ${m.version} stays`} onClick={() => onAction({ kind: 'toolchain.setDefault', lang, version: held.use! })}>{`Use ${held.use}`}</Button> : null}
                         </li>
                     );
                 })}

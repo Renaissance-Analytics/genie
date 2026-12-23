@@ -1,13 +1,15 @@
 import { mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { crowdedLines, patchLine, type PatchGroup, type PatchOutcome } from '../core/patch-line.js';
+import { crowdedLines, type KeptPatch, type PatchGroup, type PatchOutcome } from '../core/patch-line.js';
 import { exactPin, isExactPin, pickPinned } from '../core/php-versions.js';
 import type { DefaultLang } from '../core/toolchain-defaults.js';
 import type { RunningProcess } from './upgrade.js';
 
 /**
- * A NEW PATCH TAKES THE OLDER ONE'S PLACE (Tynn #1237), for every language Genie installs. Of one line only the newest patch
- * stays: after an update, and at every update check for what earlier updates left behind. Different lines stay side by side.
+ * A NEW PATCH TAKES THE OLDER ONE'S PLACE (Tynn #1237), for every language Genie installs. An update removes the version it
+ * replaced; one that was still in use then goes at a later update check. Nothing else is removed: not a version the person
+ * installed themselves, not one of a Genie before this whose origin is not known, and never a Python (a project's environment
+ * points at its folder). Their rows say why and offer Remove. Different lines stay side by side.
  *
  * The older one goes LAST. First each running site on the line is moved to the new patch, one PHP worker at a time, and each has
  * to answer (site-manager.ts `movePhp`), so the site serves all the while. Then the default moves. Then, once nothing runs from
@@ -24,6 +26,12 @@ export interface PatchSite {
     readonly pin: string | null;
     readonly running: boolean;
 }
+
+/**
+ * By `<lang>:<version>`. `own`: the person installed it beside the others, or made it the default. `replaced`: an update took its
+ * place and could not take it away yet. One in neither is of a Genie before this, and is left alone.
+ */
+export interface PatchMarks { readonly own: readonly string[]; readonly replaced: readonly string[] }
 
 /** `fault`: whether the new version did not answer, or the site could not be moved for a reason of its own (busy, stopped). */
 export type MoveOutcome = { readonly ok: true } | { readonly ok: false; readonly fault: 'version' | 'site'; readonly reason: string };
@@ -45,6 +53,8 @@ export interface PatchReplacePorts {
     added(lang: DefaultLang, older: string, newer: string): readonly string[];
     /** The patches that did not serve, kept on disk. */
     readonly failures: { read(): Record<string, string>; write(all: Record<string, string>): void };
+    /** Whose each version is, kept on disk. */
+    readonly marks: { read(): PatchMarks; write(all: PatchMarks): void };
     log?(line: string): void;
     /** Between looks at a program that is ending. */
     pause?(ms: number): Promise<void>;
@@ -54,111 +64,155 @@ export type PatchRemoval = { readonly kind: 'removed'; readonly version: string 
 const LOOKS = 20;
 const LOOK_MS = 500;
 const names = (all: readonly string[]): string => (all.length < 2 ? all.join('') : `${all.slice(0, -1).join(', ')} and ${all.at(-1)!}`);
+/** A venv's `pyvenv.cfg` and its programs name the folder of the Python it was made from, and it breaks without it. */
+const PYTHON_STAYS = 'projects may have their own environment made from it, so Genie leaves it to you';
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class PatchReplacer {
     readonly #ports: PatchReplacePorts;
-    readonly #kept = new Map<string, string>();
+    readonly #kept = new Map<string, KeptPatch>();
     #tail: Promise<unknown> = Promise.resolve();
 
     constructor(ports: PatchReplacePorts) { this.#ports = ports; }
 
     /** Why an older patch is still here, for its row. */
-    why(lang: DefaultLang, version: string): string | undefined { return this.#kept.get(`${lang}:${version}`); }
+    why(lang: DefaultLang, version: string): KeptPatch | undefined { return this.#kept.get(`${lang}:${version}`); }
 
     /** Why a patch was taken away again, or `null`. */
     failure(lang: DefaultLang, version: string): string | null { return this.#ports.failures.read()[`${lang}:${version}`] ?? null; }
 
     /**
-     * Each line of `lang` down to its newest patch. `installed`: that version was just installed, so the sites on its line move to
-     * it whatever runs where, and only its line is looked at. One at a time; never rejects.
+     * `installed` with `replaces`: an update from one to the other has just been installed, and the older one goes. Without them:
+     * a check, for what earlier updates left. One at a time; never rejects.
      */
-    replace(lang: DefaultLang, options: { readonly installed?: string } = {}): Promise<PatchOutcome[]> {
-        const run = this.#tail.then(() => this.#replace(lang, options));
+    replace(lang: DefaultLang, update?: { readonly installed: string; readonly replaces: string }): Promise<PatchOutcome[]> {
+        const run = this.#tail.then(() => this.#replace(lang, update));
         this.#tail = run.catch(() => undefined);
         return run.catch((error: unknown) => { this.#ports.log?.(`older patches of ${lang}: ${words(error)}`); return []; });
     }
 
-    async #replace(lang: DefaultLang, { installed }: { readonly installed?: string }): Promise<PatchOutcome[]> {
+    /** The person installed this version beside the others, or made it the default: it is theirs, and no check takes it away. */
+    chose(lang: DefaultLang, version: string): Promise<void> {
+        return this.#then(lang, () => {
+            const have = this.#ports.managed(lang).map((m) => m.version);
+            this.#prune(lang, have.filter((v) => v !== version));
+            this.#mark(lang, version, 'own');
+            for (const group of crowdedLines(lang, have)) for (const older of group.older) this.#kept.set(`${lang}:${older}`, this.#theirs(lang, older));
+        });
+    }
+
+    /** An update went past this version and left it in use ("Update only"): a later check takes it away. */
+    left(lang: DefaultLang, version: string): Promise<void> { return this.#then(lang, () => { this.#mark(lang, version, 'replaced'); }); }
+
+    #then(lang: DefaultLang, what: () => void): Promise<void> {
+        const run = this.#tail.then(what).catch((error: unknown) => { this.#ports.log?.(`older patches of ${lang}: ${words(error)}`); });
+        this.#tail = run;
+        return run;
+    }
+
+    async #replace(lang: DefaultLang, update: { readonly installed: string; readonly replaces: string } | undefined): Promise<PatchOutcome[]> {
         const have = this.#ports.managed(lang).map((m) => m.version);
         for (const key of [...this.#kept.keys()]) if (key.startsWith(`${lang}:`) && !have.includes(key.slice(lang.length + 1))) this.#kept.delete(key);
-        const groups = crowdedLines(lang, have).filter((g) => installed === undefined || g.newest === installed);
+        if (update !== undefined) this.#mark(lang, update.installed, null);
+        this.#prune(lang, have);
         const out: PatchOutcome[] = [];
-        for (const group of groups) out.push(await this.#line(lang, group, installed !== undefined));
-        if (installed !== undefined && !out.some((o) => o.failed)) this.#remember(lang, installed, null);
+        for (const group of crowdedLines(lang, have).filter((g) => update === undefined || g.newest === update.installed)) out.push(await this.#line(lang, group, update?.replaces));
+        if (update !== undefined && !out.some((o) => o.failed)) this.#remember(lang, update.installed, null);
         for (const o of out) {
             for (const version of [o.version, ...o.removed]) this.#kept.delete(`${lang}:${version}`);
-            for (const k of o.kept) this.#kept.set(`${lang}:${k.version}`, k.why);
-            this.#ports.log?.(`older patches of ${lang} ${o.line}: on ${o.version}; removed ${o.removed.join(', ') || 'none'}; kept ${o.kept.map((k) => `${k.version} (${k.why})`).join(', ') || 'none'}${o.failed ? `; ${o.failed.version} did not serve: ${o.failed.reason}` : ''}`);
+            for (const k of o.kept) this.#kept.set(`${lang}:${k.version}`, { why: k.why, ...(k.use !== undefined ? { use: k.use } : {}) });
+            if (o.moved.length > 0 || o.removed.length > 0 || o.failed || o.kept.some((k) => !k.quiet)) this.#ports.log?.(`older patches of ${lang} ${o.line}: on ${o.version}; removed ${o.removed.join(', ') || 'none'}; kept ${o.kept.map((k) => `${k.version} (${k.why})`).join(', ') || 'none'}${o.failed ? `; ${o.failed.version} did not serve: ${o.failed.reason}` : ''}`);
         }
         return out;
     }
 
-    async #line(lang: DefaultLang, { line, newest, older }: PatchGroup, fresh: boolean): Promise<PatchOutcome> {
+    async #line(lang: DefaultLang, { line, newest, older }: PatchGroup, replaces: string | undefined): Promise<PatchOutcome> {
         const p = this.#ports;
+        const fresh = replaces !== undefined;
+        const marks = p.marks.read();
+        /** What an update replaced: the only versions this moves anything from or takes away. */
+        const targets = older.filter((v) => v === replaces || (lang !== 'python' && marks.replaced.includes(`${lang}:${v}`)));
         const sites = lang === 'php' ? p.sites() : [];
         const all = p.managed(lang);
         const dirOf = (version: string) => all.find((m) => m.version === version)?.dir ?? null;
-        const held = new Map<string, string>();
+        const nothing = { lang, line, version: newest, removed: [], moved: [] };
+        // Not known who runs on it yet: a check waits for the next one.
+        if (sites === null && !fresh) return { ...nothing, kept: [] };
+        const held = new Map<string, KeptPatch>();
         for (const version of older) {
             const added = p.added(lang, version, newest);
             const exact = (sites ?? []).filter((s) => s.pin === exactPin(version)).map((s) => s.host);
-            if (exact.length > 0) held.set(version, `${names(exact)} ${exact.length === 1 ? 'is' : 'are'} set to exactly this version`);
-            else if (added.length > 0) held.set(version, `${added.length > 3 ? `${added.slice(0, 3).join(', ')} and ${added.length - 3} more` : names(added)} ${added.length === 1 ? 'is' : 'are'} installed in it`);
+            if (exact.length > 0) held.set(version, { why: `${names(exact)} ${exact.length === 1 ? 'is' : 'are'} set to exactly this version` });
+            else if (added.length > 0) held.set(version, { why: `${added.length > 3 ? `${added.slice(0, 3).join(', ')} and ${added.length - 3} more` : names(added)} ${added.length === 1 ? 'is' : 'are'} installed in it, and not in ${newest} beside it`, use: newest });
         }
+        const notTouched = older.filter((v) => !targets.includes(v)).map((version) => ({ version, ...(held.get(version) ?? this.#theirs(lang, version)), quiet: true as const }));
+        if (targets.length === 0) return { ...nothing, kept: notTouched };
 
-        // The sites first. Pinned to the line (or to a patch of it), or on the default while the default is on the line.
+        // The sites first. Pinned to the line (or to a patch of it), or on the default while the default moves.
         const before = p.defaultVersion(lang);
-        const onLine = (s: PatchSite) => (s.pin === null || s.pin === '' ? before !== null && patchLine(lang, before) === line : !isExactPin(s.pin) && pickPinned(all, s.pin)?.version === newest);
-        const moved: Array<{ id: string; host: string }> = [];
+        const defaultMoves = before !== null && (before === newest || targets.includes(before));
+        const onLine = (s: PatchSite) => (s.pin === null || s.pin === '' ? defaultMoves : !isExactPin(s.pin) && pickPinned(all, s.pin)?.version === newest);
+        const back = targets[0]!;
+        const backOf = (s: PatchSite) => (s.pin !== null && s.pin !== '' ? older[0]! : before !== null && before !== newest ? before : back);
+        const moved: PatchSite[] = [];
         let restarted: readonly string[] = [];
         const stuck: string[] = [];
-        if (sites !== null && sites.some((s) => s.running && onLine(s)) && (fresh || await this.#anyInUse(older.map(dirOf)))) {
-            const back = older[0]!;
+        if (sites !== null && sites.some((s) => s.running && onLine(s)) && (fresh || await this.#anyInUse(targets.map(dirOf)))) {
             for (const site of sites.filter((s) => s.running && onLine(s))) {
-                const outcome = await p.moveSite(site.id, newest, back).catch((error: unknown): MoveOutcome => ({ ok: false, fault: 'site', reason: words(error) }));
+                const outcome = await p.moveSite(site.id, newest, backOf(site)).catch((error: unknown): MoveOutcome => ({ ok: false, fault: 'site', reason: words(error) }));
                 if (outcome.ok) { moved.push(site); continue; }
                 if (outcome.fault === 'site') { stuck.push(`${site.host}: ${outcome.reason}`); continue; }
-                return await this.#undo(lang, line, newest, older, before, moved, `${site.host} did not work on it (${outcome.reason})`);
+                return await this.#undo(lang, line, newest, back, before, moved.map((s) => ({ ...s, back: backOf(s) })), `${site.host} did not work on it (${outcome.reason})`);
             }
         }
+        // It serves: from here on the older one is what an update left, however long something still holds it.
+        for (const version of targets) this.#mark(lang, version, 'replaced');
 
         // Then the default. One that holds the person's packages stays the default: `python` would lose them.
-        if (before !== null && older.includes(before) && !(held.has(before) && p.added(lang, before, newest).length > 0)) {
+        if (before !== null && targets.includes(before) && held.get(before)?.use === undefined) {
             const set = p.setDefault(lang, newest);
             if (set.kind === 'refused') p.log?.(`older patches of ${lang}: ${newest} could not be made the default: ${set.reason}`);
-        }
+        } else if (before === newest && replaces !== undefined && held.get(replaces)?.use !== undefined) p.setDefault(lang, replaces); // the card's Update had moved it
         const removed: string[] = [];
-        const kept: Array<{ version: string; why: string }> = [];
-        if (sites === null) return { lang, line, version: newest, removed, kept, moved: [] };
-        // Only after an install: a pass in the background stops nothing the person did not touch.
-        if (fresh && p.restartUsers) {
-            try { restarted = await p.restartUsers(older.filter((v) => !held.has(v)).flatMap((v) => dirOf(v) ?? [])); } catch (error) { p.log?.(`older patches of ${lang}: what runs from them could not be restarted: ${words(error)}`); }
+        const kept: Array<PatchOutcome['kept'][number]> = [];
+        if (sites === null) return { ...nothing, kept };
+        // Only after an update: a check stops nothing the person did not touch. An older Python stays, so what runs from it may too.
+        if (fresh && lang !== 'python' && p.restartUsers) {
+            try { restarted = await p.restartUsers(targets.filter((v) => !held.has(v)).flatMap((v) => dirOf(v) ?? [])); } catch (error) { p.log?.(`older patches of ${lang}: what runs from them could not be restarted: ${words(error)}`); }
         }
 
         // Then what is left of the older ones.
-        for (const version of older) {
+        for (const version of targets) {
             const why = held.get(version)
-                ?? (p.defaultVersion(lang) === version ? 'it is still the default' : null)
-                ?? (stuck.length > 0 ? stuck.join('; ') : null)
+                ?? (lang === 'python' ? { why: PYTHON_STAYS } : null)
+                ?? (p.defaultVersion(lang) === version ? { why: 'it is still the default' } : null)
+                ?? (stuck.length > 0 ? { why: stuck.join('; ') } : null)
                 ?? await this.#runsFrom(dirOf(version), fresh || moved.length > 0 || restarted.length > 0);
-            if (why !== null) { kept.push({ version, why }); continue; }
+            if (why !== null) { kept.push({ version, ...why }); continue; }
             const gone = await p.remove(lang, version);
-            if (gone.kind === 'removed') removed.push(version);
+            if (gone.kind === 'removed') { removed.push(version); this.#mark(lang, version, null); }
             else kept.push({ version, why: gone.reason });
         }
-        return { lang, line, version: newest, removed, kept, moved: [...moved.map((m) => m.host), ...restarted] };
+        return { ...nothing, removed, kept: [...kept, ...notTouched], moved: [...moved.map((m) => m.host), ...restarted] };
+    }
+
+    /** Why a version no update replaced is left alone. */
+    #theirs(lang: DefaultLang, version: string): KeptPatch {
+        if (lang === 'python') return { why: PYTHON_STAYS };
+        return { why: this.#ports.marks.read().own.includes(`${lang}:${version}`) ? 'you installed it yourself, so Genie leaves it to you' : 'Genie cannot tell whether you installed it yourself, so it leaves it to you' };
     }
 
     /** The new patch does not serve: the sites moved so far go back, the default too, and it is taken away. */
-    async #undo(lang: DefaultLang, line: string, newest: string, older: readonly string[], before: string | null, moved: ReadonlyArray<{ readonly id: string; readonly host: string }>, reason: string): Promise<PatchOutcome> {
+    async #undo(lang: DefaultLang, line: string, newest: string, back: string, before: string | null, moved: ReadonlyArray<PatchSite & { readonly back: string }>, reason: string): Promise<PatchOutcome> {
         const p = this.#ports;
-        const back = older[0]!;
-        for (const site of moved) await p.moveSite(site.id, back, back).catch((error: unknown) => { p.log?.(`older patches of ${lang}: ${site.host} could not be put back on ${back}: ${words(error)}`); });
+        for (const site of moved) await p.moveSite(site.id, site.back, site.back).catch((error: unknown) => { p.log?.(`older patches of ${lang}: ${site.host} could not be put back on ${site.back}: ${words(error)}`); });
         if (before === newest) p.setDefault(lang, back);
         this.#remember(lang, newest, reason);
         const gone = await p.remove(lang, newest);
         if (gone.kind === 'refused') p.log?.(`older patches of ${lang}: ${newest} does not serve and could not be taken away: ${gone.reason}`);
+        // The one in use again is nobody's leftover.
+        this.#mark(lang, newest, null);
+        this.#prune(lang, p.managed(lang).map((m) => m.version).filter((v) => v !== newest));
         return { lang, line, version: back, removed: [], kept: [], moved: [], failed: { version: newest, reason } };
     }
 
@@ -168,15 +222,35 @@ export class PatchReplacer {
     }
 
     /** What still runs from it, as the row says it; a program just told to end gets ten seconds. */
-    async #runsFrom(dir: string | null, ending: boolean): Promise<string | null> {
+    async #runsFrom(dir: string | null, ending: boolean): Promise<KeptPatch | null> {
         if (dir === null) return null;
         for (let look = 1; ; look += 1) {
             const users = await this.#ports.inUse(dir);
-            if (users === null) return 'Genie could not see whether something still runs from it';
+            if (users === null) return { why: 'Genie could not see whether something still runs from it' };
             if (users.length === 0) return null;
-            if (!ending || look >= LOOKS) return `${names(users)} still ${users.length === 1 ? 'runs' : 'run'} from it`;
+            if (!ending || look >= LOOKS) return { why: `${names(users)} still ${users.length === 1 ? 'runs' : 'run'} from it` };
             await (this.#ports.pause ?? ((ms: number) => new Promise<void>((r) => { setTimeout(r, ms); })))(LOOK_MS);
         }
+    }
+
+    /** Whose a version is: the person's `own`, `replaced` by an update, or `null` for neither. */
+    #mark(lang: DefaultLang, version: string, as: 'own' | 'replaced' | null): void {
+        const key = `${lang}:${version}`;
+        const now = this.#ports.marks.read();
+        this.#write(now, { own: [...now.own.filter((k) => k !== key), ...(as === 'own' ? [key] : [])], replaced: [...now.replaced.filter((k) => k !== key), ...(as === 'replaced' && lang !== 'python' ? [key] : [])] });
+    }
+
+    /** A mark goes with its version; and the newest of its line is no leftover, whatever it was before. */
+    #prune(lang: DefaultLang, have: readonly string[]): void {
+        const now = this.#ports.marks.read();
+        const older = new Set(crowdedLines(lang, have).flatMap((g) => g.older));
+        const ours = (key: string) => key.startsWith(`${lang}:`);
+        this.#write(now, { own: now.own.filter((k) => !ours(k) || have.includes(k.slice(lang.length + 1))), replaced: now.replaced.filter((k) => !ours(k) || older.has(k.slice(lang.length + 1))) });
+    }
+
+    #write(now: PatchMarks, next: PatchMarks): void {
+        if (JSON.stringify([...now.own].sort()) === JSON.stringify([...next.own].sort()) && JSON.stringify([...now.replaced].sort()) === JSON.stringify([...next.replaced].sort())) return;
+        try { this.#ports.marks.write(next); } catch (error) { this.#ports.log?.(`older patches: what an update left could not be written down: ${words(error)}`); }
     }
 
     #remember(lang: DefaultLang, version: string, reason: string | null): void {
@@ -186,6 +260,20 @@ export class PatchReplacer {
         if (reason === null) delete all[key]; else all[key] = reason;
         try { this.#ports.failures.write(all); } catch (error) { this.#ports.log?.(`older patches: what did not serve could not be written down: ${words(error)}`); }
     }
+}
+
+/** Whose each version is, in a file of Genie's toolchain folder; one that cannot be read says nothing, and nothing is removed. */
+export function patchMarksFile(path: string): PatchReplacePorts['marks'] {
+    const keys = (value: unknown): string[] => (Array.isArray(value) ? value.filter((k): k is string => typeof k === 'string') : []);
+    return {
+        read: () => {
+            try {
+                const all: unknown = JSON.parse(readFileSync(path, 'utf8'));
+                return typeof all === 'object' && all !== null ? { own: keys('own' in all ? all.own : null), replaced: keys('replaced' in all ? all.replaced : null) } : { own: [], replaced: [] };
+            } catch { return { own: [], replaced: [] }; }
+        },
+        write: (all) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `${JSON.stringify(all, null, 2)}\n`, 'utf8'); },
+    };
 }
 
 /** The failures in a file of Genie's toolchain folder; an unreadable one is none. */

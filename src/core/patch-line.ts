@@ -43,6 +43,9 @@ export function crowdedLines(lang: DefaultLang, versions: readonly string[]): Pa
     return [...lines].filter(([, vs]) => vs.length > 1).map(([line, [newest, ...older]]) => ({ line, newest: newest!, older }));
 }
 
+/** Why an older patch is still here. `use`: the newer one the person can make the default instead, when it is not by itself. */
+export interface KeptPatch { readonly why: string; readonly use?: string }
+
 /** What one replacement came to, for one line of one language. */
 export interface PatchOutcome {
     readonly lang: DefaultLang;
@@ -50,8 +53,8 @@ export interface PatchOutcome {
     /** The patch in use now. */
     readonly version: string;
     readonly removed: readonly string[];
-    /** Older patches still here, each with why. */
-    readonly kept: ReadonlyArray<{ readonly version: string; readonly why: string }>;
+    /** Older patches still here, each with why. `quiet`: no update replaced it, so only its row says it. */
+    readonly kept: ReadonlyArray<KeptPatch & { readonly version: string; readonly quiet?: true }>;
     /** The sites and processes now running on `version`. */
     readonly moved: readonly string[];
     /** The new patch did not serve and was taken away: which one, and why. `version` is then the older one. */
@@ -67,6 +70,6 @@ export function patchWords(name: string, outcomes: readonly PatchOutcome[]): str
         o.failed ? `${name} ${o.failed.version} was taken away again: ${sentence(o.failed.reason)}. ${name} ${o.version} stays in use.` : null,
         o.moved.length > 0 && !o.failed ? `${list(o.moved)} ${o.moved.length === 1 ? 'runs' : 'run'} on ${o.version}.` : null,
         o.removed.length > 0 ? `${name} ${list(o.removed)} ${o.removed.length === 1 ? 'was' : 'were'} removed.` : null,
-        ...o.kept.map((k) => `${name} ${k.version} is still here: ${sentence(k.why)}.`),
+        ...o.kept.filter((k) => !k.quiet).map((k) => `${name} ${k.version} is still here: ${sentence(k.why)}.`),
     ]).filter((w): w is string => w !== null).join(' ');
 }

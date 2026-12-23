@@ -41,8 +41,8 @@ export interface PhpPatchPorts {
     install(version: string, progress: (step: string | null) => void): Promise<PhpInstallOutcome>;
     /** The version `current/php` points at, or `null`. */
     defaultVersion(): string | null;
-    /** The new patch takes the older one's place (main/patch-replace.ts `replace`); never rejects. */
-    replaceOlder(version: string): Promise<readonly PatchOutcome[]>;
+    /** The new patch takes the place of `from`, the newest there was (main/patch-replace.ts `replace`); never rejects. */
+    replaceOlder(version: string, from: string): Promise<readonly PatchOutcome[]>;
     /** Why this version did not serve before, or `null`: it is then left to the person. */
     failedBefore(version: string): string | null;
     /** The php sites. */
@@ -115,7 +115,7 @@ async function securityPatch(ports: PhpPatchPorts, catalog: PhpCatalog, line: st
     }
     progress(`PHP ${target}: moving what runs on ${have}`);
     const before = ports.defaultVersion();
-    const outcomes = await ports.replaceOlder(target);
+    const outcomes = await ports.replaceOlder(target, have);
     // On this line: pinned to it or to a patch of it (`8.4`, `8.4.27`), or unpinned while the default is on it. An exact pin stays.
     const defaultOn = [before, ports.defaultVersion()].some((v) => v !== null && lineOf(v) === line);
     const onLine = ports.sites().filter((s) => (s.pin !== null && s.pin !== '' ? !isExactPin(s.pin) && lineOf(s.pin) === line : defaultOn));

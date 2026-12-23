@@ -8,7 +8,7 @@
  *   1. BEFORE: two older patches of 8.4; the sites answer from them.
  *   2. "Update to <php.net's newest 8.4>": Genie downloads (Windows) or builds (Linux) it. Then shop and plain answer from it, the
  *      default is on it, the older patch is off the disk, and held keeps its own, whose row names it. No request failed.
- *   3. A PATCH THAT DOES NOT SERVE (its php-cgi ends at once), put there by the row and found by "Check for updates": shop and
+ *   3. A PATCH THAT DOES NOT SERVE (its php-cgi ends at once), put there by the row as an update cut short leaves it, found by "Check for updates": shop and
  *      plain go on answering from the one before, the bad one is gone, and the page says why. No request failed.
  *
  *   node scripts/toolchain-patch-cdp.mjs [out-dir]
@@ -343,6 +343,8 @@ try {
         writeFileSync(cgi(BAD), '#!/bin/sh\nexit 1\n');
         chmodSync(cgi(BAD), 0o755);
     }
+    // The one in use is what an update to it would have replaced: a check looks at no other.
+    writeFileSync(join(phpRoot, '..', 'patch-marks.json'), JSON.stringify({ own: [], replaced: [`php:${NEWEST}`] }));
     for (const name of SITES) Object.assign(asked[name], { answers: 0, slowest: 0, bad: [], from: [] });
     check(await click(cdp, '[data-action="toolchain-check-updates"]'), '3a-check-for-updates-clicked-with-the-mouse');
     const said = await waitFor(cdp, [(text) => (document.querySelector('[data-surface="toolchain"]')?.textContent ?? '').includes(text), `PHP ${BAD} was taken away again`], 5 * 60_000, 500);
