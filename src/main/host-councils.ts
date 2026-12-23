@@ -3,14 +3,17 @@ import { join } from 'node:path';
 import { CouncilError } from '../core/council/index.js';
 import { CouncilStore, type CouncilOwner, type CouncilPorts } from './council-store.js';
 import { CouncilDesk, type CouncilsForAgents, type DeskPorts } from './council-desk.js';
+import { OwnerProofs, type OwnerCheck } from './owner-proof.js';
 import { runtimeDir } from './paths.js';
 
 /**
  * GENIE-HOST'S COUNCILS (Tynn #864): the store, opened when something first needs it, so a workstation with no council has
  * no file and no key. `recheck` is told of each change to the registry and to the Tynn sign-in: what a member's proof is.
  */
-export interface HostCouncilsOptions extends Omit<CouncilPorts, 'file' | 'log' | 'keychain' | 'changed'>, Omit<DeskPorts, 'store'> {
+export interface HostCouncilsOptions extends Omit<CouncilPorts, 'file' | 'log' | 'keychain' | 'changed' | 'proofs'>, Omit<DeskPorts, 'store'> {
     readonly home: string;
+    /** How the person is checked (Tynn #1193). Without it nothing that needs a proof can be done. */
+    readonly ownerCheck?: OwnerCheck;
     log(line: string): void;
 }
 
@@ -23,6 +26,8 @@ export class HostCouncils {
     readonly #listeners = new Set<() => void>();
     /** Admitting and removing members, and what an owner is shown of a proposal's text. */
     readonly desk: CouncilDesk;
+    /** A proof of who the owner is: asked for by the councils page alone, used up by the store. */
+    readonly proofs: OwnerProofs;
     /** Where an agent's request for a new council goes (council-requests.ts); null until genie-host has it. */
     asks: CouncilsForAgents['request'] | null = null;
     /** What the `council` tool is given: an agent's eight actions, by name, and not the desk they are on. */
@@ -30,11 +35,12 @@ export class HostCouncils {
 
     constructor(options: HostCouncilsOptions) {
         this.#options = options;
+        this.proofs = new OwnerProofs(options.ownerCheck ?? null, options.now);
         this.#file = join(runtimeDir(options.home), 'councils.db');
         const desk = this.desk = new CouncilDesk({ store: () => this.existing(), keychain: options.keychain, env: (workspace) => options.env(workspace) });
         this.forAgents = {
             list: (me) => desk.list(me), get: (me, what) => desk.get(me, what), propose: (me, council, input) => desk.propose(me, council, input), vote: (me, ref, vote) => desk.vote(me, ref, vote),
-            revise: (me, ref, approach) => desk.revise(me, ref, approach), withdraw: (me, ref) => desk.withdraw(me, ref), ruling: (me, ref) => desk.ruling(me, ref),
+            revise: (me, ref, approach) => desk.revise(me, ref, approach), withdraw: (me, ref) => desk.withdraw(me, ref), ruling: (me, what) => desk.ruling(me, what),
             request: async (me, input) => { if (!this.asks) throw new CouncilError('Genie’s councils are still starting; try again in a moment'); return this.asks(me, input); },
         };
     }
@@ -52,7 +58,7 @@ export class HostCouncils {
 
     store(): CouncilStore {
         if (this.#closed) throw new Error('Genie is shutting down');
-        return (this.#store ??= CouncilStore.open({ ...this.#options, file: this.#file, changed: () => { for (const listener of [...this.#listeners]) listener(); } }));
+        return (this.#store ??= CouncilStore.open({ ...this.#options, file: this.#file, proofs: this.proofs, changed: () => { for (const listener of [...this.#listeners]) listener(); } }));
     }
 
     async recheck(): Promise<void> {

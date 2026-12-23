@@ -2543,7 +2543,7 @@ async function main(): Promise<void> {
     complianceHeld.onChange(() => phoneRegistry.touch());
     councilNotices.onChange(() => phoneRegistry.touch());
     councilPageNow = new CouncilPage({
-        store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, owner: () => councilOwner(tynnAccountNow),
+        store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, proofs: councils.proofs, owner: () => councilOwner(tynnAccountNow),
         stopped: () => councilNotices.stoppedBy(), check: () => councilNotices.tick(), saveCopy: () => councils.saveCopy(), setAside: () => councils.setAside(),
         agent: (id) => hostRegistry.anyAgent(id), agents: () => hostRegistry.listAgents(),
         workspaces: () => [...hostRegistry.workspaceSlugs()].map(([id, slug]) => ({ id, slug })), env: (workspaceId) => councils.env(workspaceId),

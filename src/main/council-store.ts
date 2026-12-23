@@ -9,6 +9,7 @@ import {
 import { CouncilLog, RecordedRefusal, type CouncilEvent, type LogCheck, type LogTables, type LogWrite } from './council-log.js';
 import type { MailRole } from '../core/council-mail.js';
 import type { Keychain } from './keychain.js';
+import { NO_OWNER_CHECK, type OwnerAct, type OwnerProof, type OwnerProofs } from './owner-proof.js';
 
 /**
  * THIS WORKSTATION'S COUNCILS (Tynn #864, spec #499 revision 5): councils, their charters and workflows, members,
@@ -34,7 +35,11 @@ import type { Keychain } from './keychain.js';
  * WHAT IS TOLD (Tynn #866) is read from the log, event by event (`newsAfter`), and what an owner has to decide from how
  * things stand (`owed`). Sending either is council-notices.ts.
  *
- * Not here: an owner's own ballot, and step-up: a charter that asks for it is refused, never passed over.
+ * AN OWNER MAY APPROVE ALONE what was not put to a vote yet (Tynn #869), and only with a proof of who they are
+ * (owner-proof.ts), whatever the charter asks: no member had a say, so the ruling is all there is to show for it.
+ *
+ * Not here: an owner's own ballot, and step-up for the other decisions: a charter that asks for it is refused, never passed
+ * over.
  */
 
 export type CouncilOwner = { readonly kind: 'person'; readonly id: string } | { readonly kind: 'none' } | { readonly kind: 'unknown' };
@@ -47,6 +52,8 @@ export interface CouncilPorts {
     /** The person signed in to Genie, whose agents these are. */
     owner(): CouncilOwner;
     now?(): number;
+    /** Where a proof of who the owner is, is used up. Without it nobody approves alone. */
+    readonly proofs?: Pick<OwnerProofs, 'spend'>;
     log?(line: string): void;
     /** Told after every change that is kept. */
     changed?(): void;
@@ -277,6 +284,8 @@ export interface Standing {
 const DECIDED_FROM: Readonly<Record<'approve' | 'reject' | 'revoke', readonly string[]>> = {
     approve: ['awaiting_revision', 'escalated'], reject: ['awaiting_owner', 'round_open', 'awaiting_revision', 'escalated'], revoke: ['approved'],
 };
+const LAST_RULING = 'SELECT record FROM rulings WHERE council = ? AND ref = ? ORDER BY rowid DESC LIMIT 1';
+const KEY_GONE = 'this workstation’s council key is not in its keychain';
 const NO_FLAGS = { approved_unopposed: false, approved_with_notes: false, blocking_below_threshold: false };
 const CHANGED = 'The council’s rules have changed since you opened them. Read them again, then change them';
 const STEP_UP_CHANGE = 'This council’s charter asks for a second check of who you are before this is changed, and Genie cannot do that yet';
@@ -742,15 +751,16 @@ export class CouncilStore {
         const workflow = this.workflow(council, proposal.project, proposal.kind, round?.workflow_version)!;
         const result = round?.result ? (JSON.parse(round.result) as RoundResult) : null;
         const ballots = new Map(round ? this.#ballots(council, ref, round.number).map((b) => [b.ballot_id, b]) : []);
+        const rounds = this.#all<RoundRow>('SELECT * FROM rounds WHERE council = ? AND ref = ? AND result IS NOT NULL ORDER BY number', council, ref).map((r) => {
+            const { outcomes, weighing } = JSON.parse(r.result!) as RoundResult;
+            return { number: r.number, digest: r.digest, outcomes, weighing };
+        });
         return signRecord('ruling', {
             schema: 'council/ruling.v1',
             council: { id: council, scope: charter.council.scope, charter_version: charter.version, charter_digest: recordDigest(charter) },
-            project: proposal.project, workflow: { kind: proposal.kind, version: workflow.version, digest: recordDigest(workflow) }, proposal: { ref, kind: proposal.kind },
+            project: proposal.project, workflow: { kind: proposal.kind, version: workflow.version, digest: recordDigest(workflow) }, proposal: { ref, kind: proposal.kind, ...(rounds.length ? {} : { digest: approachDigest(proposal.approach) }) },
             ...decided,
-            rounds: this.#all<RoundRow>('SELECT * FROM rounds WHERE council = ? AND ref = ? AND result IS NOT NULL ORDER BY number', council, ref).map((r) => {
-                const { outcomes, weighing } = JSON.parse(r.result!) as RoundResult;
-                return { number: r.number, digest: r.digest, outcomes, weighing };
-            }),
+            rounds,
             voters: (result?.seats ?? []).flatMap(({ ballot_id }) => {
                 const b = ballot_id === null ? undefined : ballots.get(ballot_id);
                 return b ? [this.#voter(w.publicKey, council, charter, b)!] : [];
@@ -771,10 +781,27 @@ export class CouncilStore {
 
     /** The proposal's last ruling, and what about it does not check out: null when all of it does. */
     async ruling(council: string, ref: string): Promise<{ readonly ruling: Ruling; readonly fault: string | null } | null> {
-        const ruling = this.#read<Ruling>('SELECT record FROM rulings WHERE council = ? AND ref = ? ORDER BY rowid DESC LIMIT 1', council, ref);
+        const ruling = this.#read<Ruling>(LAST_RULING, council, ref);
         if (!ruling) return null;
         const key = await this.publicKey();
-        return { ruling, fault: key === null ? 'this workstation’s council key is not in its keychain' : this.#rulingFault(key, council, ref, ruling) };
+        return { ruling, fault: key === null ? KEY_GONE : this.#rulingFault(key, council, ref, ruling) };
+    }
+
+    /**
+     * A ruling somebody was given, checked with this workstation's key alone: nothing is asked of anyone. `stands`: whether it
+     * is the last one on its proposal, which whoever can show one Genie signed is told. The key is these councils' own: when a
+     * person has set councils aside (host-councils.ts), what those signed is not taken any more.
+     */
+    async check(record: unknown): Promise<{ readonly ruling: Ruling | null; readonly fault: string | null; readonly stands: boolean | null }> {
+        const no = (fault: string) => ({ ruling: null, fault, stands: null });
+        const key = await this.publicKey();
+        if (key === null) return no(KEY_GONE);
+        const checked = verifyRecord('ruling', record, [key]);
+        if (!checked.ok) return no(checked.reason === 'invalid' ? 'it is not a whole ruling' : checked.reason === 'unknown_key' ? 'the key it was signed with is not in Genie’s key list' : 'it is not what was signed');
+        const ruling = checked.record, { council: { id }, proposal: { ref } } = ruling;
+        if (!this.council(id) || !this.proposal(id, ref)) return no('Genie does not have the proposal it is on');
+        const last = this.#read<Ruling>(LAST_RULING, id, ref);
+        return { ruling, fault: this.#rulingFault(key, id, ref, ruling), stands: last?.signature === ruling.signature };
     }
 
     #rulingFault(key: string, council: string, ref: string, ruling: Ruling): string | null {
@@ -785,6 +812,7 @@ export class CouncilStore {
         const workflow = this.workflow(council, proposal.project, proposal.kind, ruling.workflow.version);
         if (!charter || !verifyRecord('charter', charter, [key]).ok || recordDigest(charter) !== ruling.council.charter_digest) return 'the charter it was decided under is not the one kept here';
         if (!workflow || !verifyRecord('workflow', workflow, [key]).ok || recordDigest(workflow) !== ruling.workflow.digest) return 'the workflow it was decided under is not the one kept here';
+        if (ruling.proposal.digest !== undefined && ruling.proposal.digest !== approachDigest(proposal.approach)) return 'it is for another approach than the one kept here';
         const round = this.#round(council, ref);
         const decided = ruling.rounds.at(-1);
         if (ruling.decided_by !== 'tally') {
@@ -793,6 +821,7 @@ export class CouncilStore {
             const closed = this.#all<RoundRow>('SELECT * FROM rounds WHERE council = ? AND ref = ? AND result IS NOT NULL ORDER BY number', council, ref).map((r) => JSON.parse(r.result!) as RoundResult);
             if (canonicalize(closed.map((r) => [r.outcomes, r.weighing])) !== canonicalize(ruling.rounds.map((r) => [r.outcomes, r.weighing]))) return 'the rounds it lists are not the ones that were held';
             const last = closed.at(-1);
+            if (ruling.state === 'approved' && !last && !(ruling.proposal.digest && override?.step_up_evidence_hash)) return 'it was approved without the members, and does not say what was approved or how its owner was checked';
             if (ruling.state === 'approved' && last && canonicalize(override?.acknowledged ?? []) !== canonicalize(last.blocking)) return 'it does not acknowledge the objections it was approved over';
         }
         if (!round || !decided) return null;
@@ -838,15 +867,39 @@ export class CouncilStore {
             const { decision, acknowledged, shown } = input;
             if (!DECIDED_FROM[decision].includes(state)) throw new CouncilError(`${ref} is ${state}, so there is nothing to ${decision}`);
             if (shown && (shown.round !== (round?.number ?? null) || shown.digest !== (round?.digest ?? null))) throw new CouncilError(`${ref} has changed since you opened it. Read it again, then decide`);
-            if (round && charter.owner_step_up[decision === 'revoke' ? 'revoke' : 'override'] === 'required') throw new CouncilError(STEP_UP);
+            if (decision === 'revoke' ? charter.owner_step_up.revoke === 'required' : round && charter.owner_step_up.override === 'required') throw new CouncilError(STEP_UP);
             if (decision === 'approve' && canonicalize(acknowledged) !== canonicalize(result?.blocking ?? [])) throw new CouncilError(`The objections to ${ref} are not the ones you were shown`);
-            const by = `owner:${person}`, now = ({ approve: 'approved', reject: 'rejected', revoke: 'revoked' } as const)[decision];
+            const now = ({ approve: 'approved', reject: 'rejected', revoke: 'revoked' } as const)[decision];
             // Revoking takes back a ruling, it does not decide over a round: the first ruling keeps its own override.
-            const override = round && decision !== 'revoke' ? { by, decision, reason_digest: digest(input.reason), acknowledged: [...acknowledged], step_up_evidence_hash: null } : null;
-            w.emit('proposal.decided', council, { ref, state: now, by: person, reason: input.reason });
-            const record = this.#ruling(w, council, ref, { state: now, flags: result?.flags ?? NO_FLAGS, decided_by: by, decided_at: w.at, override });
-            w.emit('ruling.recorded', council, { record, reason: input.reason });
-            return record;
+            const override = round && decision !== 'revoke' ? { by: `owner:${person}`, decision, reason_digest: digest(input.reason), acknowledged: [...acknowledged], step_up_evidence_hash: null } : null;
+            return this.#decided(w, council, ref, person, input.reason, { state: now, flags: result?.flags ?? NO_FLAGS, override });
+        });
+    }
+
+    #decided(w: LogWrite, council: string, ref: string, person: string, reason: string, decided: Pick<Ruling, 'state' | 'flags' | 'override'>, more: object = {}): Ruling {
+        w.emit('proposal.decided', council, { ref, state: decided.state, by: person, reason });
+        const record = this.#ruling(w, council, ref, { ...decided, decided_by: `owner:${person}`, decided_at: w.at });
+        w.emit('ruling.recorded', council, { record, reason, ...more });
+        return record;
+    }
+
+    /** What an owner proves to approve this alone, as it stands now: the whole proposal, and the reason. */
+    aloneAct(council: string, ref: string, reason: string): OwnerAct {
+        const { person } = this.#asOwner(council);
+        const proposal = this.#proposal(council, ref);
+        if (proposal.state !== 'awaiting_owner') throw new CouncilError(`${ref} is ${proposal.state}, so it does not wait for an owner to approve it alone`);
+        return { person, action: 'approve_alone', council, ref, round: null, address: null, params: { proposal: digest(canonicalize(proposal)), reason: digest(reason) } };
+    }
+
+    /** An owner approves what was not put to a vote (Tynn #869): a ruling with no rounds, and what was checked is kept beside it. */
+    approveAlone(council: string, ref: string, { reason, proof }: { readonly reason: string; readonly proof: OwnerProof }): Promise<Ruling> {
+        return this.#log.write((w) => {
+            const act = this.aloneAct(council, ref, reason);
+            if (!this.#ports.proofs) throw new CouncilError(NO_OWNER_CHECK);
+            const { hash, record } = this.#ports.proofs.spend(proof, act);
+            return this.#decided(w, council, ref, act.person, reason, {
+                state: 'approved', flags: NO_FLAGS, override: { by: `owner:${act.person}`, decision: 'approve', reason_digest: digest(reason), acknowledged: [], step_up_evidence_hash: hash },
+            }, { check: record });
         });
     }
 
