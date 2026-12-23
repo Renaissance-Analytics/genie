@@ -37,7 +37,7 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const show = (snapshot: GenieSnapshot) => act(() => root.render(<Window snapshot={snapshot} />));
-const said = () => [...host.querySelectorAll('[data-alert-toast]')].map((t) => /about (\S+)/.exec(t.textContent ?? '')?.[1] ?? t.textContent);
+const said = () => [...host.querySelectorAll('[data-alert-toast]')].map((t) => /about ([^\s×]+)/.exec(t.textContent ?? '')?.[1] ?? t.textContent);
 
 describe('the notice of what waited goes when it is settled', () => {
     it.each(['appr_1', 'approval:agent_a', 'tynnreq_7', 'council_kit/kit-0001/start', 'q_1', 'msg_1'])('%s, by its id, and no other', (id) => {
