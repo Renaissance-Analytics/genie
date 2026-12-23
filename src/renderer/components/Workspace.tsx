@@ -257,6 +257,8 @@ export interface WorkspaceProps {
     deckItems?: readonly DeckItem[] | undefined;
     /** Open a Deck item (a question or approval waiting on you). */
     onOpenDeckItem?: ((itemId: string) => void) | undefined;
+    /** What applies here (Tynn #518), where no sidebar has its row. */
+    onOpenCompliance?: (() => void) | undefined;
     onOpenAgent?: ((agentId: string) => void) | undefined;
     /** The agents open as tabs in this workspace's strip (Tynn #805), and closing one. */
     agentTabs?: ReadonlyArray<{ id: string; name: string; state: string }> | undefined;
@@ -277,7 +279,7 @@ function formatHeld(bytes: number): string {
     return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB` : `${bytes} B`;
 }
 
-export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
+export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
     const [state, setState] = useState<WorkspaceState>(() => initialState ?? emptyWorkspace());
     const [terminalError, setTerminalError] = useState<string | null>(null);
     // Its colour (genie#1300): the tab strip's edge and the underline of the tab on screen.
@@ -691,6 +693,7 @@ export function Workspace({ trustStep, onTrust, onUntrust, workspace, terminals,
                 );
             }) : null}
             <span data-bar-actions="" className="flex shrink-0 items-center">
+                {onOpenCompliance ? <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="open-compliance" aria-label="Compliance" title="Compliance" onClick={onOpenCompliance} className={BAR_ACTION}><Icon name="scale" size="xs" /></Button> : null}
                 {onOpenScratchTerminal ? <ScratchTerminalButton open={onOpenScratchTerminal} /> : null}
                 {ops ? <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="remove-workspace" aria-label="Remove from Genie" title="Remove from Genie…" onClick={ops.onPreviewRemove} className={BAR_ACTION}><Icon name="trash-2" size="xs" /></Button> : null}
             </span>
