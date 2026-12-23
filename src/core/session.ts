@@ -2776,7 +2776,10 @@ export class AgentSession {
      */
     /** `whole`: a tool's output that did not fit its row's preview, kept beside the ledger first (Tynn story #386). */
     #record(event: StreamEvent, whole: string | null = null, images: readonly KeptImage[] = [], began?: number): Promise<void> {
-        this.#pendingRows.push({ event, whole, images, began, at: new Date().toISOString() });
+        // A message has the time it was SAID (Tynn #1235): the disk may take it seconds later, and mail that came between would then
+        // stand above it after a restart.
+        const now = new Date();
+        this.#pendingRows.push({ event, whole, images, began: began ?? (event.kind === 'message' ? now.getTime() : undefined), at: now.toISOString() });
         // A write already waiting on the chain takes this row too; otherwise one is chained for it.
         if (this.#pendingWrite !== null) return this.#pendingWrite;
         const write = async (): Promise<void> => {
