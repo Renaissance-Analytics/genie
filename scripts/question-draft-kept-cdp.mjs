@@ -245,6 +245,23 @@ const over = (selector) => main.evaluate((sel) => {
     const at = (y) => { const hit = document.elementFromPoint(r.left + r.width / 2, y); return hit === el ? 'itself' : hit?.closest('[data-toast-column]') ? 'a card' : (hit?.tagName ?? 'nothing'); };
     return { middle: at(r.top + r.height / 2), lastLine: at(r.bottom - 14), top: Math.round(r.top), bottom: Math.round(r.bottom) };
 }, selector);
+/**
+ * WHAT TAKES A ROW AWAY (Tynn #1250): from here on, each press and key in the page with what it landed on and how high the row's
+ * note stood, and when the row, its picks or its note changed. `rowStory` answers it, up to a little after the row went.
+ */
+const watchRow = (selector) => main.evaluate((sel) => {
+    const began = performance.now(), story = window.rowStory = [];
+    const what = (el) => { const at = (a) => el?.closest?.(`[${a}]`)?.getAttribute(a); return at('data-question-note') !== undefined && at('data-question-note') !== null ? 'its note' : at('data-question-option') ? `option ${at('data-question-option')}` : at('data-action') ? `button ${at('data-action')}` : (el?.tagName ?? 'none').toLowerCase(); };
+    const state = () => { const row = document.querySelector(sel), note = row?.querySelector('[data-question-note="0"]'); return row ? { left: row.querySelector('[data-question-left]') !== null, picked: [...row.querySelectorAll('[data-question-option][aria-pressed="true"]')].map((o) => o.getAttribute('data-question-option')).join(), written: (note?.value ?? '').length > 0, noteTop: Math.round(note?.getBoundingClientRect().top ?? -1) } : 'no row'; };
+    let last = JSON.stringify(state());
+    const add = (entry) => { if (story.length < 400) story.push({ ms: Math.round(performance.now() - began), ...entry }); };
+    add({ row: state() });
+    for (const type of ['mousedown', 'click', 'keydown', 'focusin']) window.addEventListener(type, (e) => add({ [type]: e.key ?? what(e.target), ...(e.key ? { on: what(e.target) } : {}) }), true);
+    const look = () => { const now = JSON.stringify(state()); if (now !== last) { last = now; add({ row: JSON.parse(now) }); } };
+    new MutationObserver(look).observe(document.body, { childList: true, subtree: true, attributes: true });
+    return true;
+}, selector);
+const rowStory = () => main.evaluate(() => { const all = window.rowStory ?? [], went = all.findIndex((e) => e.row === 'no row'); return (went < 0 ? all : all.slice(0, went + 4)).map((e) => JSON.stringify(e)); });
 const WORDS = 'fast and local kind of engine, because it starts in a second here, the small ';
 const kept = (now, run) => now.text === run.want.text && now.typing && JSON.stringify(now.cursor) === JSON.stringify(run.want.cursor);
 const inTime = (run) => run.arrivedAt > 0 && run.arrivedAt < run.keys;
@@ -368,6 +385,7 @@ try {
     const old = proof.seen.oldAnswer = await mailWith(/Answer to version 1 of your question/);
     check('20. the agent is told which version was answered, with its wording and the pick', old !== null && /at version 2 now/.test(old) && /Which cache should the preview use\?/.test(old) && /Memory/.test(old) && old.includes(moved.want.text), old);
 
+    await watchRow(REGION_ROW);
     check('21. the cursor is in the other question\'s note', await click(main, `${REGION_ROW} [data-question-note="0"]`));
     // ITS CARD GOES WITH IT (Tynn #1255), and not only when its 8 seconds are over.
     await cardsUp([['Region', regionId]]);
@@ -380,6 +398,8 @@ try {
     const gone = await typeWhile(main, REGION_ROW, () => agentCalls({ action: 'cancel', questionId: regionId }), '[data-question-left]', WORDS);
     const row = proof.seen.deckWithdrawn = await seen(main, REGION_ROW);
     check('22. withdrawn while typing on the Dashboard: every character is there, and the cursor is where it was', inTime(gone) && kept(row, gone), { arrivedAt: gone.arrivedAt, ...row });
+    const story = proof.seen.regionRow = await rowStory();
+    if (!row.shown || !kept(row, gone)) for (const line of story) say(`NOTE the row's story ${line}`);
     const cardLeft = await main.evaluate(() => window.regionCard);
     check('22a. and no card asks it any more: it went with the question', typeof cardLeft === 'number' && cardLeft < 7_000, cardLeft);
     await shot(main, '05-deck-withdrawn-while-typing');
