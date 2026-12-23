@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { ClaudeSharedSessionsRefusal } from '@particle-academy/prism-acp';
+import type { AccountRecord } from '../core/accounts.js';
 import { withOwnStores, withTrustedFolder } from '../core/codex-config.js';
 import { readText, type PreparedAccountDir } from './claude-account-dirs.js';
 
@@ -61,6 +62,9 @@ export function prepareCodexAccountDir(configDir: string, mainHome: string): Pre
         return { ok: false, code: 'unknown', reason: `The folder for this account could not be made ready: ${error instanceof Error ? error.message : String(error)}` };
     }
 }
+
+/** Stub (red): a start does not look at the account's folder. */
+export function accountStartRefusal(_account: Pick<AccountRecord, 'provider' | 'label' | 'configDir'>, _prepare: (configDir: string) => PreparedAccountDir): string | null { return null; }
 
 /** Change its config.toml whole or not at all; `null` from `change` (or a file that is not UTF-8 text) leaves it as it is. */
 function edit(dir: string, change: (text: string) => string | null): boolean {

@@ -874,6 +874,8 @@ export class SessionHost {
         serviceEnvFor?: (workspaceId: string) => Readonly<Record<string, string>>;
         /** Make that account's folder ready for a launch in it (Tynn #1182). Never throws. */
         prepareAccount?: (account: AccountRecord) => void;
+        /** Why nothing may start in that account's folder now, or `null` (Tynn #1190): its conversations must be the shared ones. */
+        accountReady?: (account: AccountRecord) => string | null;
         /** Just before a start on that account in a workspace READ as trusted (Tynn #1190); never for one that is not, or was not asked about. */
         trustedLaunch?: (account: AccountRecord, cwd: string) => void;
         /**

@@ -10,7 +10,8 @@ import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import { AccountsHost, type AccountsOptions } from '../src/main/accounts-host.js';
 import { ClaudeSignIns, CODEX_SIGN_IN, type ClaudeLoginOptions } from '../src/main/claude-sign-ins.js';
-import { prepareCodexAccountDir, trustFolderInCodexAccount } from '../src/main/codex-account-dirs.js';
+import { claudeSignedInNow } from '../src/main/claude-accounts-live.js';
+import { accountStartRefusal, prepareCodexAccountDir, trustFolderInCodexAccount } from '../src/main/codex-account-dirs.js';
 import { codexAccountEnv, describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexAccount } from '../src/main/codex-accounts.js';
 import { checkProviderHealth, type ProviderHealthPorts } from '../src/main/provider-health.js';
 import { codexDriverAccountOptions, listModelsOptionsFor, realDriverFor, SessionHost, type DriverFor } from '../src/main/session-host.js';
@@ -260,6 +261,68 @@ describe('what runs on the account runs in its folder', () => {
     });
 });
 
+describe('nothing starts on an account that no longer shares the conversations', () => {
+    const hosts: SessionHost[] = [];
+    afterEach(async () => { for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); } });
+    const rig = async (whileItPrepares?: (home: string) => void) => {
+        const book = await AccountsHost.open({ root: join(dir, 'genie'), legacyHomes: { claude: join(dir, 'home', '.claude'), codex: main } });
+        const added = await book.addCodex({ label: 'Second' });
+        let spawned = 0;
+        let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
+        const tree: ProcessTree = { snapshot: () => [...processes], killTree: (t) => { const ids = new Set(t.map((p) => p.pid)); processes = processes.filter((p) => !ids.has(p.pid)); return { killed: t.length, refused: false }; } };
+        const driverFor: DriverFor = () => () => {
+            spawned += 1;
+            const pid = process.pid + 1_000_000;
+            return { start: () => { processes.push({ pid, ppid: process.pid, started: 3, name: 'codex-fixture' }); }, prompt: () => {}, kill: () => { processes = processes.filter((p) => p.pid !== pid); }, cliSessionId: null, ready: Promise.resolve() } as never;
+        };
+        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, mcpServersFor: () => [], activeAccount: () => book.get(added.id),
+            prepareMcpServers: async () => { whileItPrepares?.(added.configDir!); return []; },
+            accountReady: (a) => accountStartRefusal(a, (home) => book.prepareCodexDir(home)), lifecycle: { spawned: () => {}, ended: () => {}, straggler: () => {} } });
+        hosts.push(host);
+        const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'codex', name: 'atlas' });
+        return { host, record, home: added.configDir!, spawned: () => spawned };
+    };
+    /** The archive is the account's own folder with a file in it: what it archives would be taken from the main account. */
+    const break_ = (home: string) => { rmSync(join(home, 'archived_sessions')); put(join(home, 'archived_sessions', 'mine.jsonl'), 'mine'); };
+
+    it('its archive became a folder of its own: refused with what helps, and every file is where it was', async () => {
+        put(join(main, 'sessions', 'a.jsonl'), 'turns'); put(join(main, 'archived_sessions', 'b.jsonl'), 'old');
+        const r = await rig();
+        break_(r.home);
+        const started = r.host.start(r.record, dir);
+        expect(started).toMatchObject({ ok: false, reason: expect.stringMatching(/^Second: .*its own conversations.*Switch to another Codex account, then start this agent again\.$/) });
+        expect(r.host.refusals.get(r.record.id)).toBe((started as { reason: string }).reason);
+        await new Promise((done) => setTimeout(done, 100));
+        expect(r.spawned()).toBe(0);
+        expect(readFileSync(join(r.home, 'archived_sessions', 'mine.jsonl'), 'utf8')).toBe('mine');
+        expect([readFileSync(join(main, 'sessions', 'a.jsonl'), 'utf8'), readFileSync(join(main, 'archived_sessions', 'b.jsonl'), 'utf8')]).toEqual(['turns', 'old']);
+        expect(existsSync(join(main, 'archived_sessions', 'mine.jsonl'))).toBe(false);
+    });
+
+    it('it became one while the start was being prepared: still nothing is started', async () => {
+        const r = await rig(break_);
+        expect(r.host.start(r.record, dir)).toEqual({ ok: true });
+        await vi.waitFor(() => expect(r.spawned() > 0 || Boolean(r.host.probe(r.record.id)?.failure)).toBe(true), { timeout: 10_000 });
+        expect(r.spawned()).toBe(0);
+        expect(JSON.stringify(r.host.probe(r.record.id)?.failure)).toMatch(/no longer shares your conversations/);
+    });
+
+    it('a link that is only gone is made again, and it starts', async () => {
+        const r = await rig();
+        rmSync(join(r.home, 'sessions'));
+        expect(r.host.start(r.record, dir)).toEqual({ ok: true });
+        await vi.waitFor(() => expect(r.spawned()).toBe(1), { timeout: 10_000 });
+        expect(realpathSync.native(join(r.home, 'sessions'))).toBe(realpathSync.native(join(main, 'sessions')));
+    });
+
+    it('the main account, and a Claude one, are not asked', () => {
+        const prepare = vi.fn(() => ({ ok: false as const, code: 'unknown' as const, reason: 'no' }));
+        expect(accountStartRefusal({ provider: 'codex', label: 'Main' }, prepare)).toBeNull();
+        expect(accountStartRefusal({ provider: 'claude', label: 'C', configDir: own }, prepare)).toBeNull();
+        expect(prepare).not.toHaveBeenCalled();
+    });
+});
+
 describe('asked in its own folder', () => {
     beforeEach(() => { mkdirSync(own, { recursive: true }); vi.stubEnv('CODEX_HOME', main); standin('account', { type: 'chatgpt', email: 'first@example.invalid', planType: 'pro' }, main); });
 
@@ -356,6 +419,27 @@ describe('signing in, with the steps and words of a Claude account', () => {
         expect(await r.s.useAnother('subscription', undefined, { label: 'Third', activate: false })).toEqual({ ok: true });
     });
 
+    it('switching back to the main account: asked in the main home, active at once, no sign-in; another person there is not it', async () => {
+        const second = `account_${'1'.repeat(32)}`;
+        const person = (id: string, label: string, email: string, extra: Partial<AccountRecord> = {}): AccountRecord => ({ id, provider: 'codex', label, labelEdited: true, home: main, legacy: false, identity: { name: null, email, plan: null }, createdAt: '2026-12-22T00:00:00Z', ...extra });
+        const book = [person('account_legacy_codex', 'Main', 'first@example.invalid', { legacy: true }), person(`account_${'3'.repeat(32)}`, 'Earlier', 'earlier@example.invalid'), person(second, 'Second', 'second@example.invalid', { configDir: own })];
+        standin('account', { type: 'chatgpt', email: 'First@example.invalid', planType: 'pro' }, main);
+        let active = second;
+        const told: string[] = [], login = vi.fn();
+        const s = new ClaudeSignIns({
+            cli: CODEX_SIGN_IN, get: (id) => book.find((a) => a.id === id) ?? null, activeId: () => active, addClaude: async () => { throw new Error('no account is made'); },
+            setActive: async (id) => { active = id; }, activated: (p, id) => { told.push(`${p} ${id}`); }, recordIdentity: async () => {}, forget: async () => {}, removeDir: () => ({ ok: true }), open: async () => {}, changed: () => {}, tell: () => {}, platform: 'linux',
+            login, logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {},
+            signedInNow: (a) => claudeSignedInNow(a, { accounts: () => book, describe: (home) => describeCodexAccount(home ?? '', CLI), defaultDir: () => main }),
+        });
+        expect(await s.switchTo('account_legacy_codex')).toEqual({ ok: true });
+        expect([active, told]).toEqual(['account_legacy_codex', ['codex account_legacy_codex']]);
+        expect(login).not.toHaveBeenCalled();
+        active = second;
+        expect(await s.switchTo(`account_${'3'.repeat(32)}`, undefined, { signIn: false })).toEqual({ ok: false, reason: 'Earlier is not signed in.' });
+        expect(active).toBe(second);
+    }, 60_000);
+
     it('two asked in the same moment are still one', async () => {
         const r = rig();
         const [a, b] = await Promise.all([r.s.useAnother('subscription', undefined, { label: 'Second' }), r.s.useAnother('subscription', undefined, { label: 'Third' })]);
@@ -378,5 +462,9 @@ it('the host is wired to it', () => {
     expect(host).toMatch(/cli: CODEX_SIGN_IN,\s+addClaude: \(\{ label \}\) => accounts\.addCodex/);
     expect(host).toMatch(/claudeSignIns\.busy\(account\.configDir\) \|\| codexSignIns\.busy\(account\.configDir\)/);
     expect(host).toMatch(/account\.provider === 'codex' \? readCodexUsage\(account\.configDir!/);
+    expect(host).toMatch(/accountReady: \(account\) => accountStartRefusal\(account, \(dir\) => accounts\.prepareCodexDir\(dir\)\)/);
+    // Every Codex account's actions go to Codex's sign-ins, the main one's too: switching back to it is one of them.
+    expect(host).toMatch(/accounts\.get\(id\)\?\.provider === 'codex' \? codexSignIns : claudeSignIns/);
+    expect(host).toMatch(/defaultDir: \(\) => legacyProviderHomes\(\)\.codex/);
     expect(host).toMatch(/trustFolderInCodexAccount\(account\.configDir, cwd\)/);
 });
