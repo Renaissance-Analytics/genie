@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { alertSound, type AlertKind } from '../src/core/alerts.js';
-import { SecurityNoticeBook } from '../src/core/security-notices.js';
+import { SECURITY_NOBODY_MS, SecurityNoticeBook } from '../src/core/security-notices.js';
 import { addCue, cueWanted, NO_CUES, type NewCue, type SoundCues } from '../src/core/sound-cues.js';
 import { playAlertSound } from '../src/renderer/alert-sound.js';
 import { ActivityTab } from '../src/renderer/components/ActivityTab.js';
@@ -68,8 +68,11 @@ describe('a REAL security alert with DEFAULT settings (sound None): its chip and
         act(() => root!.render(<SoundCuesContext.Provider value={{ cues, osAgentId: null }}><ActivityTab /></SoundCuesContext.Provider>));
         expect(host.querySelector('[data-activity] [data-activity-row][data-cue-kind="ghsecurity"]')).not.toBeNull();
 
-        const book = new SecurityNoticeBook();
+        // No agent was handed it (Tynn #1195), and the minute one may take is over: it asks the person.
+        let now = NOW;
+        const book = new SecurityNoticeBook({ now: () => now });
         book.add([{ key: 'acme/app:code-scanning:7', kind: 'code-scanning', number: 7, ref: ABOUT.ref, title: ABOUT.title, repo: ABOUT.repo, severity: 'high', url: ABOUT.url, at: NOW, handled: null, github: null }]);
+        now += SECURITY_NOBODY_MS;
         const toasts = drawNoticeToasts(book.items(), NOW);
         expect(toasts).toContain(`data-notice-toast="${ABOUT.deckId}"`);
         expect(toasts).toMatch(/data-notice-class="action"/);

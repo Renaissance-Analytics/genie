@@ -443,7 +443,7 @@ describe('a missing workspace starts no agent, said in words', () => {
     });
 
     it('the cap still applies to a workspace that is there, and a missing folder is said before the cap', () => {
-        expect(startRefusal({ registry: awake, missing: there }, record, { running: 4, cap: 4 })).toBe('tynn is at its cap of 4 running agents; stop one or raise agent_cap in the workspace settings before starting atlas');
+        expect(startRefusal({ registry: awake, missing: there }, record, { running: 4, cap: 4 })).toBe('tynn is at its cap of 4 running agents; stop one, or raise “Running agents cap” in the workspace\'s Settings, before starting atlas');
         expect(startRefusal({ registry: awake, missing: there }, record, { running: 3, cap: 4 })).toBeNull();
         expect(startRefusal({ registry: awake, missing: gone }, record, { running: 4, cap: 4 })).toBe(WORDS);
         expect(startRefusal({ registry: awake, missing: gone }, record, { running: 0, cap: 4 })).toBe(WORDS);

@@ -87,7 +87,9 @@ export function accountSwitchNote(label: string, headroom: Headroom | null, nowM
  * not in that account's history), or Genie could not tell. Said on its header, its chat line and the panel, never "moves at next
  * idle", which would never come true.
  */
-export function staysWhy(store: 'absent' | 'indeterminate', to: string): string {
+export function staysWhy(store: 'absent' | 'indeterminate' | 'folder', to: string): string {
+    // Its folder does not lead to the conversations every account of the provider shares, and could not be made to (Tynn #1190).
+    if (store === 'folder') return `${to} can't open the shared conversations`;
     return store === 'absent' ? `its conversation can't be opened on ${to}` : `Genie could not tell whether ${to} can open its conversation`;
 }
 

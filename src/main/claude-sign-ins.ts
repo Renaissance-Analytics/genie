@@ -3,6 +3,7 @@ import { claudeAccounts, claudeSignInUrl, type ClaudeAccountOptions } from '@par
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { forgetRefusal } from '../core/account-settings.js';
 import type { AccountsAction } from '../core/account-settings.js';
+import { isCodexSignInUrl } from '../core/codex-accounts.js';
 import { claudeEmailHint, isClaudeSignInUrl, type ClaudeSignInFailure, type ClaudeSignInView } from '../core/claude-accounts.js';
 import type { CallContext } from '../core/remote-protocol.js';
 import { afterSignedIn } from './login-host.js';
@@ -36,7 +37,22 @@ export interface ClaudeLoginOptions {
 /** A folder removed, or why not. `partial`: the removal was started and did not finish, so the same step can finish it later. */
 export type RemovedDir = { ok: true } | { ok: false; reason: string; partial?: boolean };
 
+/** WHAT DIFFERS BETWEEN THE PROVIDERS (Tynn #1190): a Codex account signs in by the same steps and the same words, in Codex's way. */
+export interface SignInProvider {
+    readonly provider: 'claude' | 'codex';
+    readonly name: string;
+    /** The provider's own sign-in page: nothing else is ever opened. */
+    readonly opens: (url: string) => boolean;
+    readonly emailHint: (email: string | null | undefined) => string | undefined;
+    /** Codex waits for the browser on one fixed port, so a second sign-in would answer the first. */
+    readonly oneAtATime: boolean;
+}
+export const CLAUDE_SIGN_IN: SignInProvider = { provider: 'claude', name: 'Claude Code', opens: (url) => claudeSignInUrl(url) !== null && isClaudeSignInUrl(url), emailHint: claudeEmailHint, oneAtATime: false };
+export const CODEX_SIGN_IN: SignInProvider = { provider: 'codex', name: 'Codex', opens: isCodexSignInUrl, emailHint: () => undefined, oneAtATime: true };
+
 export interface ClaudeSignInPorts {
+    /** Claude Code when absent. For Codex `addClaude` adds a Codex account (its method means nothing there). */
+    readonly cli?: SignInProvider;
     readonly get: (id: string) => AccountRecord | null;
     readonly activeId: () => string;
     readonly addClaude: (input: { method: 'subscription' | 'console'; label?: string }) => Promise<AccountRecord>;
@@ -112,13 +128,13 @@ export function inUseWords(count: number): string {
 }
 
 /**
- * THE CLAUDE ACCOUNT SOME WORDS NAME (its email, else its label), for a caller that has no id. One match is that account;
+ * THE ACCOUNT SOME WORDS NAME (its email, else its label), for a caller that has no id. One match is that account;
  * `'several'` when more than one answers to them (two accounts may share an email: the default-home one and one with a
  * folder of its own), which is said, never resolved to whichever comes first; `null` for none.
  */
-export function claudeAccountNamed(accounts: readonly AccountRecord[], named: string): AccountRecord | 'several' | null {
+export function claudeAccountNamed(accounts: readonly AccountRecord[], named: string, provider: 'claude' | 'codex' = 'claude'): AccountRecord | 'several' | null {
     const wanted = named.toLowerCase();
-    const matches = accounts.filter((a) => a.provider === 'claude' && (a.identity.email?.toLowerCase() === wanted || a.label === named));
+    const matches = accounts.filter((a) => a.provider === provider && (a.identity.email?.toLowerCase() === wanted || a.label === named));
     return matches.length === 0 ? null : matches.length === 1 ? matches[0]! : 'several';
 }
 
@@ -146,18 +162,24 @@ export function claudeSignedInActive(deps: {
 
 export class ClaudeSignIns {
     readonly #p: ClaudeSignInPorts;
+    readonly #cli: SignInProvider;
     readonly #running = new Map<string, Running>();
     /** Each intent being started or running, by its key: the answer every click on it gets. */
     readonly #intents = new Map<string, Promise<Result>>();
     /** The sign-ins that did not finish, by intent (Tynn #1160): until tried again, or put away. */
     readonly #failures = new Map<string, ClaudeSignInFailure>();
+    /** The account each intent under way is for, as a person knows it. */
+    readonly #labels = new Map<string, string>();
 
-    constructor(ports: ClaudeSignInPorts) { this.#p = ports; }
+    constructor(ports: ClaudeSignInPorts) { this.#p = ports; this.#cli = ports.cli ?? CLAUDE_SIGN_IN; }
 
     /** What windows show: each sign-in in the browser, and whether the CLI asked for a code. Never the code. */
     view(): ClaudeSignInView[] {
-        return [...this.#running.values()].map((r) => ({ accountId: r.accountId, label: r.label, state: r.code ? 'code' : 'browser', ...(r.code ? { requestId: r.code.requestId } : {}) }));
+        return [...this.#running.values()].map((r) => ({ accountId: r.accountId, label: r.label, ...this.#whose(), state: r.code ? 'code' : 'browser', ...(r.code ? { requestId: r.code.requestId } : {}) }));
     }
+
+    /** Windows show both providers' sign-ins from one list, by this: absent is Claude's. */
+    #whose(): { readonly provider?: 'codex' } { return this.#cli.provider === 'codex' ? { provider: 'codex' } : {}; }
 
     /** The sign-ins that did not finish, each with its reason and its Retry (Tynn #1160). */
     failures(): ClaudeSignInFailure[] {
@@ -184,13 +206,17 @@ export class ClaudeSignIns {
     async signIn(id: string, context?: CallContext, how: { readonly activate?: boolean } = {}): Promise<Result> {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         const account = this.#p.get(id);
-        if (!account || account.provider !== 'claude') return { ok: false, reason: 'Genie does not know that account.' };
+        if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
         // A click that asks for it to become active, on one already signing in, is heard.
         const flying = this.#running.get(id);
         if (flying && how.activate === true) flying.activate = true;
         const retry: AccountsAction = { kind: how.activate === true ? 'switch' : 'sign-in', id };
-        return this.#once(`account:${id}`, async (intent) => {
+        return this.#once(`account:${id}`, account.label, async (intent) => {
             if (account.configDir !== undefined) return this.#start(account, context, { activate: how.activate === true, intent, retry });
+            // Codex's main home may still hold its sign-in (Tynn #1190): one that is signed in there is not replaced by a new folder.
+            const there = this.#cli.provider === 'codex' ? await this.#signedInNow(account) : false;
+            if (there === null) return { ok: false, reason: this.#cannotAsk(account) };
+            if (there) return { ok: false, reason: `${account.label} is signed in already.` };
             const fresh = await this.#p.addClaude({ method: 'subscription', label: account.label });
             return this.#start(fresh, context, { activate: true, intent, email: account.identity.email ?? undefined, replaces: account.id, created: true, retry });
         });
@@ -204,9 +230,10 @@ export class ClaudeSignIns {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         const named = how.label !== undefined ? { label: how.label } : {};
         const activate = how.activate !== false;
-        return this.#once(`another:${method}${how.label !== undefined ? `:${how.label}` : ''}`, async (intent) => {
+        const codex = this.#whose();
+        return this.#once(`another:${'provider' in codex ? 'codex' : method}${how.label !== undefined ? `:${how.label}` : ''}`, how.label ?? 'Another account', async (intent) => {
             const fresh = await this.#p.addClaude({ method, ...named });
-            return this.#start(fresh, context, { activate, intent, created: true, retry: { kind: 'use-another', method, ...named, ...(activate ? {} : { activate: false as const }) } });
+            return this.#start(fresh, context, { activate, intent, created: true, retry: { kind: 'use-another', method, ...codex, ...named, ...(activate ? {} : { activate: false as const }) } });
         });
     }
 
@@ -221,21 +248,23 @@ export class ClaudeSignIns {
     async switchTo(id: string, context?: CallContext, how: { readonly signIn?: false } = {}): Promise<Result> {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         const account = this.#p.get(id);
-        if (!account || account.provider !== 'claude') return { ok: false, reason: 'Genie does not know that account.' };
+        if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
         if (this.#p.activeId() === id) return { ok: true };
         // Already signing in: this click joins it, and it is active once it is in.
         const signingIn = this.#running.has(id) || this.#intents.has(`account:${id}`);
         if (signingIn && how.signIn === false) return { ok: false, reason: `${account.label} is still being signed in.` };
         if (signingIn) return this.signIn(id, context, { activate: true });
-        let signedIn: boolean | null;
-        try { signedIn = await this.#p.signedInNow(account); } catch { signedIn = null; }
-        if (signedIn === null) return { ok: false, reason: `Genie could not ask Claude Code whether ${account.label} is signed in. Try again in a moment.` };
+        const signedIn = await this.#signedInNow(account);
+        if (signedIn === null) return { ok: false, reason: this.#cannotAsk(account) };
         if (!signedIn && how.signIn === false) return { ok: false, reason: `${account.label} is not signed in.` };
         if (!signedIn) return this.signIn(id, context, { activate: true });
         try { await this.#p.setActive(id); } catch (error) { return { ok: false, reason: words(error) }; }
-        this.#p.activated('claude', id);
+        this.#p.activated(this.#cli.provider, id);
         return { ok: true };
     }
+
+    async #signedInNow(account: AccountRecord): Promise<boolean | null> { try { return await this.#p.signedInNow(account); } catch { return null; } }
+    #cannotAsk(account: AccountRecord): string { return `Genie could not ask ${this.#cli.name} whether ${account.label} is signed in. Try again in a moment.`; }
 
     cancel(id: string): boolean {
         const r = this.#running.get(id);
@@ -268,9 +297,12 @@ export class ClaudeSignIns {
      * ONE OF EACH INTENT AT A TIME. The key is taken BEFORE anything is awaited (an account is added with an await), so two
      * clicks in the same moment are one sign-in; it is given back when the sign-in ends, or at once when it could not start.
      */
-    #once(intent: string, run: (intent: string) => Promise<Result>): Promise<Result> {
+    #once(intent: string, label: string, run: (intent: string) => Promise<Result>): Promise<Result> {
         const flying = this.#intents.get(intent);
         if (flying) return flying;
+        const other = this.#cli.oneAtATime ? [...this.#intents.keys()][0] : undefined;
+        if (other !== undefined) return Promise.resolve({ ok: false, reason: `${this.#labels.get(other)!} is being signed in right now. Finish or cancel that first.` });
+        this.#labels.set(intent, label);
         this.#failures.delete(intent);
         const started = (async (): Promise<Result> => {
             let result: Result;
@@ -296,14 +328,14 @@ export class ClaudeSignIns {
         this.#running.set(account.id, running);
         this.#p.changed();
         // Only an email prism-acp will take as the hint; any other and the sign-in runs without one.
-        const email = claudeEmailHint(how.email ?? account.identity.email);
+        const email = this.#cli.emailHint(how.email ?? account.identity.email);
         const options: ClaudeLoginOptions = {
             ...(account.method ? { method: account.method } : {}),
             ...(email !== undefined ? { email } : {}),
             signal: running.abort.signal,
             onUrl: (url) => {
-                // Only Anthropic's own sign-in page: prism-acp's own check and Genie's; nothing else is ever opened.
-                if (claudeSignInUrl(url) === null || !isClaudeSignInUrl(url)) return;
+                // Only the provider's own sign-in page; nothing else is ever opened.
+                if (!this.#cli.opens(url)) return;
                 void this.#p.open(url, context).catch(() => { this.#p.tell(`Genie could not open your browser for ${account.label}. Cancel and try again.`); });
             },
             onCodeRequested: (signal) => new Promise<string>((resolve, reject) => {
@@ -324,7 +356,7 @@ export class ClaudeSignIns {
                 // The folder is free now: a launch this sign-in refused, or a move that waited on it, goes.
                 this.#quietly(() => this.#p.ended(configDir));
                 // Only now, with the folder free: the agents it had signed out start in it, and a start is refused while it is busy.
-                if (running.signedInActive) this.#quietly(() => this.#p.signedInActive('claude', account.id));
+                if (running.signedInActive) this.#quietly(() => this.#p.signedInActive(this.#cli.provider, account.id));
                 if (running.signedIn) this.#quietly(() => this.#p.signedIn(account.id));
             });
         return { ok: true };
@@ -346,7 +378,7 @@ export class ClaudeSignIns {
                 return;
             }
             if (how.replaces) await this.#p.forget(how.replaces).catch(() => undefined);
-            this.#quietly(() => this.#p.activated('claude', account.id));
+            this.#quietly(() => this.#p.activated(this.#cli.provider, account.id));
         }
         // The account every agent runs on is signed in now, whether it was switched to or signed ITSELF in again.
         if (this.#p.activeId() === account.id) running.signedInActive = true;
@@ -381,7 +413,7 @@ export class ClaudeSignIns {
     #sayFailed(running: Running, how: How, reason: string): void {
         // A click that joined it asked for more than the one that started it: Retry is what was asked for in the end.
         const retry: AccountsAction = running.activate && how.retry.kind === 'sign-in' ? { kind: 'switch', id: how.retry.id } : how.retry;
-        this.#failures.set(how.intent, { key: how.intent, accountId: running.accountId, label: running.label, reason, retry });
+        this.#failures.set(how.intent, { key: how.intent, ...this.#whose(), accountId: running.accountId, label: running.label, reason, retry });
         this.#quietly(() => this.#p.tell(reason, retry, how.intent));
     }
 
@@ -396,8 +428,8 @@ export class ClaudeSignIns {
     async signOut(id: string): Promise<Result> {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         const account = this.#p.get(id);
-        if (!account || account.provider !== 'claude') return { ok: false, reason: 'Genie does not know that account.' };
-        if (account.configDir === undefined) return { ok: false, reason: `${account.label} has no folder of its own. Forget it here; sign it out in Claude Code.` };
+        if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
+        if (account.configDir === undefined) return { ok: false, reason: `${account.label} has no folder of its own. Forget it here; sign it out in ${this.#cli.name}.` };
         const configDir = account.configDir;
         const refused = forgetRefusal({ label: account.label, active: this.#p.activeId() === id });
         if (refused) return { ok: false, reason: refused };
@@ -413,7 +445,7 @@ export class ClaudeSignIns {
         if (!gone) {
             let signedIn: boolean;
             try { signedIn = (await this.#p.describe(configDir)).signedIn; } catch {
-                this.#p.tell(`${account.label} was signed out, but Genie could not confirm it with Claude Code, so it is kept for now. Use Sign out and remove again to finish.`);
+                this.#p.tell(`${account.label} was signed out, but Genie could not confirm it with ${this.#cli.name}, so it is kept for now. Use Sign out and remove again to finish.`);
                 return { ok: true };
             }
             if (signedIn) { this.#p.tell(`${account.label} is still signed in, so Genie kept it.`); return { ok: true }; }

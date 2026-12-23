@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { reasonForAgent } from '../core/compliance/claims.js';
 import { writeJsonAtomic } from './store.js';
 
 /**
@@ -8,7 +9,7 @@ import { writeJsonAtomic } from './store.js';
  * refused, so an agent never has to ask. The write itself is only in memory (compliance-held.ts). That an agent was
  * promised a mail is a file, so that the next start of Genie says of a write that went with the last one that it is lost.
  *
- * Nothing here decides anything about the write.
+ * Nothing here decides anything about the write. A reason goes through the check that the tool's own answers do (claims.ts).
  */
 
 export type HeldEnd = 'saved' | 'dropped' | { readonly refused: string } | { readonly told: string };
@@ -39,11 +40,12 @@ function promisesOf(raw: unknown): Map<string, Promised> {
     }));
 }
 
+const RUN_UNSAID = 'How it ended cannot be passed on here. A person can read it on the Compliance page.';
 const endedText = (what: string, end: HeldEnd): string => {
     if (end === 'saved') return `Genie: saved now, after it waited for a person: ${what}.`;
     if (end === 'dropped') return `Genie: not saved: ${what}. It waited for a person, who chose not to save it. Do not send it again unless they ask for it.`;
-    if ('told' in end) return `Genie: ended: ${what}. ${end.told}`;
-    return `Genie: not saved: ${what}. It waited for a person, and could not be written then. ${end.refused}`;
+    if ('told' in end) return `Genie: ended: ${what}. ${reasonForAgent(end.told, RUN_UNSAID)}`;
+    return `Genie: not saved: ${what}. It waited for a person, and could not be written then. ${reasonForAgent(end.refused)}`;
 };
 const lostText = ({ what, about }: Promised): string => about === 'run'
     ? `Genie: interrupted: ${what}. Genie stopped while it was under way, so it did not finish and there is no report of it. If it still matters, run it again.`

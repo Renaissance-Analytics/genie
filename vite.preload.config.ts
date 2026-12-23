@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { recordBundle } from './scripts/third-party-notices.mjs';
 
 /**
  * The preload bundle — **CommonJS, and that is not a style choice.**
@@ -9,6 +10,7 @@ import { defineConfig } from 'vite';
  * rather than like a broken bridge. Hence the `.cjs` extension the main process asks for.
  */
 export default defineConfig({
+    plugins: [recordBundle('preload')],
     build: {
         outDir: 'dist/main',
         emptyOutDir: false,

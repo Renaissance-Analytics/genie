@@ -83,7 +83,7 @@ async function host(over: { files?: Partial<ComplianceFilePorts> } = {}) {
     let events: DriverEvents | null = null;
     const review = new ReviewSessions({
         file: null, platform: 'win32', trusted: () => true, folder: () => shop(), agent: (id) => (id === AGENT ? agent : null), agentsIn: () => [agent],
-        driver: () => (o) => { events = o.events; return { start: () => undefined, prompt: (text) => { prompts.push(text as string); }, kill: () => undefined, stop: async () => undefined }; },
+        driver: () => (o) => { events = o.events; return { cliSessionId: null, start: () => undefined, prompt: (text) => { prompts.push(text as string); }, kill: () => undefined, stop: async () => undefined }; },
     });
     const store = await FlowStore.open(home);
     const engine: FlowsEngine = startFlowsEngine({
@@ -92,7 +92,7 @@ async function host(over: { files?: Partial<ComplianceFilePorts> } = {}) {
         resolve: () => ({ kind: 'none' }), agent: (id) => (id === AGENT ? { name: 'atlas', workspaceId: 'shop' } : null),
         supervisor: { start: () => undefined, status: () => null, onChange: () => () => {}, readLog: () => null, stop: () => null } as never,
         envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention, trust: () => 'trusted',
-        builtins: { report: (ws, given, by, settled) => compliance.writeReport(ws, given, by, settled), answers: asking, mail, runs, review },
+        builtins: { report: (ws, given, by, settled) => compliance.writeReport(ws, given, by, settled), answers: asking, mail, runs, review, trust: () => 'trusted' },
     });
     closes.push(() => engine.stop());
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });
@@ -142,7 +142,11 @@ describe('a repo with Stripe and no health data', () => {
         const hipaa = await standingIn(g, 'OBL-HIPAA');
         expect(hipaa).toMatchObject({ standing: 'does_not_apply', because: [{ question_id: PHI, answered_by: 'person', no_means: expect.stringMatching(/covered entities/) }] });
         expect(Object.keys(await saved()).sort()).toEqual([CARD, PHI].sort());
-        for (const said of [mail, ...g.mails, WHICH_APPLY_PROMPT]) { expect(claimsIn(said)).toEqual([]); expect(said).not.toMatch(/\bscore\b|\bpass(?:es|ed)?\b/i); }
+        // One question of ours has such a word, and it is the law's own condition: "pass one of the three sizes".
+        const RESULT = /\bscore\b|\bpass(?:es|ed)?\b/i;
+        expect(ALL.filter((id) => RESULT.test(askOf(id)))).toEqual(['Q-CALIFORNIA']);
+        expect(askOf('Q-CALIFORNIA').match(/\bpass\b[^(]*/gi)).toEqual(['pass one of the three sizes ']);
+        for (const said of [mail, ...g.mails, WHICH_APPLY_PROMPT]) { expect(claimsIn(said)).toEqual([]); expect(said.replaceAll(askOf('Q-CALIFORNIA'), '')).not.toMatch(RESULT); }
     });
 
     it('its questions go to the review as they are, each once, and the one that runs it is told Genie asks the person', async () => {

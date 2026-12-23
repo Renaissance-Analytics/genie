@@ -1,0 +1,84 @@
+import type { HandEvent, HandledMark, SecurityAlert, SecurityNoticeBook } from '../core/security-notices.js';
+import type { IssueWatchSecurity } from './issue-watch-host.js';
+
+/** How often GitHub is asked about every alert it has not closed. */
+export const SECURITY_RECHECK_MS = 10 * 60_000;
+/** How often the alerts are looked at for what time alone changes: a day passed, nobody took it. */
+export const SECURITY_TICK_MS = 15_000;
+
+export interface SecurityAlertsPorts {
+    readonly book: SecurityNoticeBook;
+    /** An alert's own record on GitHub, on the person's sign-in; it throws when GitHub cannot be read. */
+    readonly read: (path: string) => Promise<unknown>;
+    readonly every?: (run: () => void, ms: number) => () => void;
+}
+
+/**
+ * GENIE-HOST'S SECURITY ALERTS (Tynn #1118, #1195): the book (core/security-notices.ts) fed by IssueWatch and its delivery, and
+ * re-read from GitHub, whose word alone closes one or opens it again: when it arrives, when it leaves Tynn's list or comes
+ * back to it, when an agent says it dealt with it, and every ten minutes. All but the last read just that alert, at once,
+ * whether or not a pass is under way.
+ */
+export class SecurityAlertsHost implements IssueWatchSecurity {
+    readonly #ports: SecurityAlertsPorts;
+    #pass: Promise<void> | null = null;
+
+    constructor(ports: SecurityAlertsPorts) {
+        this.#ports = ports;
+    }
+
+    heard(alerts: readonly SecurityAlert[]): void {
+        if (this.#ports.book.add(alerts)) this.#reread(alerts.map((a) => a.key));
+    }
+
+    listed(keys: readonly string[]): void {
+        const again = this.#ports.book.listed(keys);
+        if (again.length > 0) this.#reread(again);
+    }
+
+    offered(keys: readonly string[]): void {
+        this.#ports.book.offered(keys);
+    }
+
+    onReopened(listener: (key: string) => void): () => void {
+        return this.#ports.book.onReopened(listener);
+    }
+
+    gone(keys: readonly string[]): void {
+        this.#ports.book.unlisted(keys);
+        this.#reread(keys);
+    }
+
+    hand(event: HandEvent): void {
+        this.#ports.book.hand(event);
+    }
+
+    unheld(): ReadonlySet<string> {
+        return this.#ports.book.unheld();
+    }
+
+    /** An agent's word on an alert (`checkIssues` handled): shown beside it, and GitHub is asked. */
+    handled(ref: string, mark: HandledMark): boolean | 'ambiguous' {
+        const hit = this.#ports.book.handled(ref, mark);
+        if (hit === null) return false;
+        if (hit === 'ambiguous') return hit;
+        this.#reread([hit.key]);
+        return true;
+    }
+
+    /** The passes and the clock, from now; the answer stops them. */
+    start(): () => void {
+        const every = this.#ports.every ?? ((run, ms) => { const timer = setInterval(run, ms); timer.unref?.(); return () => { clearInterval(timer); }; });
+        const stops = [every(() => { this.#all(); }, SECURITY_RECHECK_MS), every(() => { this.#ports.book.tick(); }, SECURITY_TICK_MS)];
+        this.#all();
+        return () => { for (const stop of stops) stop(); };
+    }
+
+    #reread(keys: readonly string[]): void {
+        void this.#ports.book.recheck(this.#ports.read, keys);
+    }
+
+    #all(): void {
+        this.#pass ??= this.#ports.book.recheck(this.#ports.read).finally(() => { this.#pass = null; });
+    }
+}

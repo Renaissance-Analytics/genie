@@ -32,6 +32,8 @@ import { StartHeld } from './StartHeld.js';
 import { QuestionForm } from './QuestionForm.js';
 import { Stream } from './Stream.js';
 import { personLine } from '../../core/person-text.js';
+import { councilRoute, isCouncilRoute } from '../../core/council-page.js';
+import { CouncilsSurface } from './CouncilsPage.js';
 import { headroomOf } from '../../core/headroom.js';
 
 /**
@@ -82,6 +84,8 @@ export interface MobileShellProps {
     onSelectWorkspace?: ((workspaceId: string | null) => void) | undefined;
     /** A picked workspace's Files. */
     onOpenFiles?: ((workspaceId: string) => void) | undefined;
+    /** The councils (Tynn #867), at an address of theirs. */
+    onOpenCouncils?: ((route: string) => void) | undefined;
     onOpenCompliance?: ((workspaceId: string) => void) | undefined;
     /** The socket dropped and the phone is dialing again: said over this screen. */
     reconnecting?: boolean | undefined;
@@ -132,11 +136,11 @@ function Reconnecting() {
     );
 }
 
-export function MobileShell({ host, locked, refusal, items: reportedItems, answering, onAnswer, onAnswerForm, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
+export function MobileShell({ host, locked, refusal, items: reportedItems, answering, onAnswer, onAnswerForm, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
     const hibernated = new Set((registeredWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
     const workspaces = registeredWorkspaces?.filter((workspace) => !hibernated.has(workspace.id)) ?? registeredWorkspaces;
     const selectedWorkspace = requestedWorkspace !== null && hibernated.has(requestedWorkspace) ? null : requestedWorkspace;
-    const items = reportedItems?.filter((item) => item.workspaceId === null || !hibernated.has(item.workspaceId)) ?? reportedItems;
+    const items = reportedItems?.filter((item) => item.listed === undefined && (item.workspaceId === null || !hibernated.has(item.workspaceId))) ?? reportedItems;
     const activeRows = agents?.rows?.filter((row) => !hibernated.has(row.workspaceId)) ?? agents?.rows;
     const wsLabel = (id: string | null): string | null => (id === null ? null : workspaceLabel(workspaces, id));
     const shownItems = items === null || selectedWorkspace === null ? items : items.filter((i) => i.workspaceId === selectedWorkspace);
@@ -180,7 +184,10 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
                         ) : null}
                     </div>
                 ) : null}
-                <h1 className="text-sm font-semibold">Needs you</h1>
+                <div className="flex items-center justify-between">
+                    <h1 className="text-sm font-semibold">Needs you</h1>
+                    {onOpenCouncils ? <Button type="button" size="sm" icon="vote" data-action="open-councils" onClick={() => onOpenCouncils(councilRoute())} className={TOUCH}>Councils</Button> : null}
+                </div>
                 {shownItems === null ? (
                     <div data-mobile-items="loading" className="flex flex-col gap-2" aria-busy>
                         <div className="h-16 animate-pulse rounded-xl bg-[var(--bg-2)]" />
@@ -192,7 +199,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
                     <ul data-mobile-items={shownItems.length} className="flex flex-col gap-3">
                         {shownItems.map((item) => (
                             <li key={item.id} data-mobile-item={item.id} className="rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)] p-3">
-                                <NeedsYou item={item} host={host} answering={answering} onAnswer={onAnswer} onAnswerForm={onAnswerForm} label={item.agentName ?? wsLabel(item.workspaceId)} workspace={wsLabel(item.workspaceId)} />
+                                <NeedsYou item={item} onOpenCouncils={onOpenCouncils} host={host} answering={answering} onAnswer={onAnswer} onAnswerForm={onAnswerForm} label={item.agentName ?? wsLabel(item.workspaceId)} workspace={wsLabel(item.workspaceId)} />
                             </li>
                         ))}
                     </ul>
@@ -204,7 +211,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
 }
 
 /** One thing waiting on you: an inline question as the Deck's own card; a form or a forwarded one names where to answer. */
-function NeedsYou({ item, host, answering, onAnswer, onAnswerForm, label, workspace }: { item: DeckItem; host: string; answering: string | null; onAnswer: (item: DeckItem, optionId: string, note?: string) => void; onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined; label: string | null; workspace: string | null }) {
+function NeedsYou({ item, onOpenCouncils, host, answering, onAnswer, onAnswerForm, label, workspace }: { item: DeckItem; onOpenCouncils?: ((route: string) => void) | undefined; host: string; answering: string | null; onAnswer: (item: DeckItem, optionId: string, note?: string) => void; onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined; label: string | null; workspace: string | null }) {
     // A form the phone can draw (it carries its questions) is answered here, with the desktop's own form (Tynn #652).
     const questions = item.answer.kind === 'form' && onAnswerForm ? item.answer.questions ?? null : null;
     return (
@@ -216,10 +223,11 @@ function NeedsYou({ item, host, answering, onAnswer, onAnswerForm, label, worksp
                 <span className="font-mono">{personLine(workspace)}</span>
             </div>
             {item.answer.kind === 'inline' ? (
-                <ApprovalCard noNote={item.noNote} approval={{ question: item.title, options: item.answer.options, why: item.why ?? null }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
+                <ApprovalCard noNote={item.noNote} noteHint={item.noteHint} approval={{ question: item.title, options: item.answer.options, why: item.why ?? null }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
             ) : (
                 <p className="mt-1 text-[13px]">{personLine(item.title)}</p>
             )}
+            {isCouncilRoute(item.link) && onOpenCouncils ? <Button type="button" size="sm" icon="vote" data-mobile-council={item.id} onClick={() => onOpenCouncils(item.link!)} className={`mt-2 ${TOUCH}`}>Open</Button> : null}
             {questions ? (
                 <div data-mobile-question={item.id} className={`mt-2 ${QUESTION_TOUCH}`}>
                     <QuestionForm key={`${item.id}:${item.revision ?? 0}`} item={item} answering={answering} onSubmit={(selections, notes, images) => (images ? onAnswerForm?.(item, selections, notes, images) : onAnswerForm?.(item, selections, notes))} showHeaders={questions.length > 1} />
@@ -237,6 +245,11 @@ function NeedsYou({ item, host, answering, onAnswer, onAnswerForm, label, worksp
             ) : null}
         </>
     );
+}
+
+/** THE COUNCILS on the phone (Tynn #867): the desktop's page, as the whole screen. */
+export function MobileCouncils(props: Parameters<typeof CouncilsSurface>[0] & { onLeave: () => void }) {
+    return <div data-mobile="councils" className={`${SCREEN} ${SAFE_TOP}`}><CouncilsSurface {...props} /></div>;
 }
 
 export interface MobileWorkspacesProps {
@@ -326,6 +339,10 @@ export function MobileAgentList({ rows, onOpen, workspaces, current = null }: { 
 export interface MobileAgentProps {
     /** `null` while the host has not answered. */
     detail: AgentDetail | null;
+    /** What is in the box when it opens: written for the person, who sends it (Tynn #867). */
+    draft?: string | undefined;
+    /** The draft is in the box, which keeps it from here on. */
+    onDraftTaken?: (() => void) | undefined;
     /** What the host will do with it while it does not run, from its row (Tynn #1164). */
     coming?: ComingAgent | null | undefined;
     sending: boolean;
@@ -415,13 +432,16 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onResumeLimit, needs = [], answering = null, onAnswer, onAnswerForm, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment }: MobileAgentProps) {
+export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onResumeLimit, needs = [], answering = null, onAnswer, onAnswerForm, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
     // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
     // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
     // `started` once it was seen down and then up (what the phone shows can lag the host's answer).
-    const [text, setText] = useState('');
-    const [unsent, setUnsent] = useState(false);
+    const [text, setText] = useState(draft);
+    const [unsent, setUnsent] = useState(draft !== '');
+    // Once, as it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => { if (draft !== '') onDraftTaken?.(); }, []);
     const [heldSend, setHeldSend] = useState<{ reason: string; down: boolean; started: boolean } | null>(null);
     const up = detail !== null && detail.session !== null;
     useEffect(() => { setHeldSend((h) => (h === null || h.started || h.down !== up ? h : up ? { ...h, started: true } : { ...h, down: true })); }, [up, heldSend]);

@@ -944,6 +944,11 @@ export class AgentSession {
         return this.promptable && !this.#held && this.#coolingCancel === null;
     }
 
+    /** Work handed over now would open a turn here: alive, up, with no turn running and nothing parked. A turn that failed or was stopped is over too. */
+    get opensTurn(): boolean {
+        return this.running && !this.#needsNewDriver && !this.#starting && !this.#inTurn && !this.#held && this.#approval === null;
+    }
+
     get turnState(): TurnState {
         return this.#turnState;
     }
@@ -3324,7 +3329,7 @@ function persistable(event: StreamEvent, runId: string | undefined): JsonObject 
  * `approvalFrom` matches tone — on the protocol's kind, never a label). Allow with no allow_once offered is NOT allowed
  * by some other option: it is refused. Refusal with no reject_once offered is a cancel, which the provider reads as no.
  */
-function answerFor(request: PermissionRequestLike, decision: 'allow' | 'deny'): PermissionOutcomeLike {
+export function answerFor(request: PermissionRequestLike, decision: 'allow' | 'deny'): PermissionOutcomeLike {
     const idOf = (kind: string): string | null => {
         for (const raw of request.options) {
             const id = raw['optionId'];

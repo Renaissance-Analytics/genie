@@ -1,7 +1,8 @@
 import type { AlertKind } from './alerts.js';
-import { isTynnAnswerAgain, TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
+import { isTynnAnswerAgain, TYNN_APPROVAL_DECK_PREFIX, TYNN_NOTICE_DECK_PREFIX } from './tynn-approvals.js';
 import { COUNCIL_DECK_PREFIX, isCouncilAnswerAgain } from './council-deck.js';
-import { noticeClass, type DeckItem } from './deck.js';
+import { noticeClass, waitsOnPerson, type DeckItem } from './deck.js';
+import { SECURITY_GROUP_DECK_ID } from './security-notices.js';
 
 /**
  * WHICH ALERTS JUST HAPPENED (§6.3) — derived from two consecutive snapshots, never from a timer. A
@@ -31,6 +32,8 @@ export interface AlertSnapshot {
 function kindOf(item: DeckItem): AlertKind | null {
     if (isTynnAnswerAgain(item.id) || isCouncilAnswerAgain(item.id)) return null;
     if (item.id.startsWith('q_')) return 'question';
+    // It needs the person and asks for no approval; its card is there to say it, so it is only heard (Tynn #1210).
+    if (item.id.startsWith(TYNN_NOTICE_DECK_PREFIX)) return 'genieneeds';
     if (item.id.startsWith('appr_') || item.id.startsWith('approval:') || item.id.startsWith(TYNN_APPROVAL_DECK_PREFIX) || item.id.startsWith(COUNCIL_DECK_PREFIX)) return 'approval';
     if (item.id.startsWith('msg_')) return 'mail';
     // A notice of Genie's own that waits on the person sounds as one (Tynn #1068); one that only tells adds no alert here.
@@ -38,16 +41,29 @@ function kindOf(item: DeckItem): AlertKind | null {
     return null;
 }
 
+/**
+ * WHAT STARTS ASKING UNDER THE NOTICE SEVERAL ALERTS SHARE (Tynn #1195): that notice only gets longer, so each alert is looked
+ * at. One is heard by its own name; several at the same moment are heard once, as the notice. A list that only changes is not.
+ */
+function startsAsking(before: ReadonlyMap<string, DeckItem>, now: readonly DeckItem[]): DeckItem | null {
+    const fresh = now.filter((i) => { const was = before.get(i.id); return i.listed === 'grouped' && !(was && waitsOnPerson(was)); });
+    return fresh.length > 1 ? now.find((i) => i.id === SECURITY_GROUP_DECK_ID) ?? fresh[0]! : fresh[0] ?? null;
+}
+
 export function alertsBetween(prev: AlertSnapshot | null, next: AlertSnapshot): Alert[] {
     if (prev === null) return [];
     const alerts: Alert[] = [];
-    const seen = new Set((prev.deckItems ?? []).map((i) => i.id));
+    const seen = new Map((prev.deckItems ?? []).map((i) => [i.id, i]));
+    const shared = startsAsking(seen, next.deckItems ?? []);
     for (const item of next.deckItems ?? []) {
-        if (seen.has(item.id)) continue;
-        const kind = kindOf(item);
+        const was = seen.get(item.id);
+        // Listed quietly until now and asking from now on is an arrival (Tynn #1195); left on its own by a group is not.
+        const arrived = item.id === SECURITY_GROUP_DECK_ID || item.listed === 'grouped' ? item === shared : !was || (was.listed === 'quiet' && item.listed === undefined);
+        if (!arrived) continue;
+        const kind = item === shared ? 'genieneeds' : kindOf(item);
         if (!kind) continue;
         // Genie's own ask with no agent behind it is said as Genie's (its workspace is Genie's own, `__genie__`), never "—@—".
-        const genies = kind === 'genieneeds' && item.agentId === null;
+        const genies = kind === 'genieneeds' && item.source === 'genie' && item.agentId === null;
         alerts.push({ kind, workspace: genies ? '__genie__' : item.workspaceId ?? '—', agent: genies ? 'Genie' : item.agentName ?? item.agentId ?? '—', agentId: item.agentId, detail: item.title, deckId: item.id });
     }
     const wasBroken = new Set(prev.agents.filter((a) => a.state === 'broken').map((a) => a.id));

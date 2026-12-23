@@ -10,6 +10,7 @@ import { workspaceLabel } from '../../core/workspace-label.js';
 import { ComplianceFindingsTab, ComplianceGuidesTab, ComplianceRunsTab } from './ComplianceReviews.js';
 import { Actions, Failed, MUTED, ReadAgainButton, Reading, ROW, STALE, thumb, WHO, WHO_ICON } from './compliance-parts.js';
 import type { WaitingAnswered } from '../deck-answer.js';
+import { useOnPage } from '../on-page.js';
 import { useCompliance, type Answering, type Compliance, type Unsaved } from '../use-compliance.js';
 
 /**
@@ -107,7 +108,7 @@ function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpen
                 </Tabs.List>
             </Tabs>
             {/* What waits for a person is above every tab: a report waits as an answer does. */}
-            <Waits asked={asked} unsaved={host.unsaved} touch={touch} />
+            <Waits waiting={waiting} asked={asked} unsaved={host.unsaved} touch={touch} />
             {tab === 'workspace' ? (
                 reading.state === 'reading' ? <Reading />
                 : reading.state === 'failed' ? <Failed data-compliance-failed="" reason={reading.reason} onAgain={host.readAgain} touch={touch} />
@@ -145,8 +146,8 @@ function Scoped({ host, scope, readOnly, touch }: { host: Compliance; scope: Ext
             ) : null}
             <Group id="applies" icon="circle-dot" name="Applies" count={view.applies.length} starts="open">{standing(view.applies)}</Group>
             <Group id="does_not_apply" icon="circle-slash" name="Doesn't apply" count={view.doesNotApply.length} starts="open">{standing(view.doesNotApply)}</Group>
-            {/* Before the first answer this is only the list of questions: nothing to be behind on. */}
-            <Group id="unresolved" icon="circle-help" name={view.answered === 0 ? 'All questions' : 'Unresolved'} count={view.unresolved.length} starts="closed">{standing(view.unresolved)}</Group>
+            {/* Before the first answer this is only the list of questions, and says how many there are: nothing to be behind on. */}
+            <Group id="unresolved" icon="circle-help" name={view.answered === 0 ? 'All questions' : 'Unresolved'} count={view.answered === 0 ? view.questions.length : view.unresolved.length} starts="closed">{standing(view.unresolved)}</Group>
             <Group id="left_out" icon="eye-off" name="Left out" count={scope.left_out.length} starts="closed">{view.leftOut.map((g) => <LeftOut key={g.work[0]!.id} group={g} />)}</Group>
             {profile && profile.not_asked.length > 0 ? (
                 <p data-compliance-not-asked="" className={MUTED}>{`${profile.not_asked.length} ${profile.not_asked.length === 1 ? 'answer is' : 'answers are'} to a question this Genie does not ask. Kept as it is.`}</p>
@@ -432,7 +433,9 @@ const ELSEWHERE = 'This was already answered somewhere else, so your choice chan
 const ALREADY = 'This was already answered. The page shows what holds now.';
 
 /** The host's warning, in its words and with its options. */
-function Waits({ asked, unsaved, touch }: { asked: Asked; unsaved: Unsaved | null; touch: boolean }) {
+function Waits({ waiting, asked, unsaved, touch }: { waiting: DeckItem | null; asked: Asked; unsaved: Unsaved | null; touch: boolean }) {
+    // From the first look to what became of it, and no card has it meanwhile.
+    useOnPage(waiting === null ? [] : [waiting]);
     const { item, give, busy, failed, done } = asked;
     const size = touch ? 'md' : 'xs';
     if (item === null) {

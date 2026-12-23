@@ -429,11 +429,18 @@ describe('what the host says', () => {
     it('gives no result and asks nobody to edit a file', async () => {
         const g = await genie();
         const said: string[] = [];
-        const end = async (how: () => unknown) => { await run(g); await how(); await over(g); };
-        await end(() => g.reply('wren', 'x')); await end(async () => { await g.host.stop('shop', await going(g)); g.reply('wren', one); }); await end(() => g.quits('wren'));
-        for (const h of (await seen(g)).history) if ('reason' in h.end) said.push(h.end.reason);
+        // Each end once for the person, who sees it in the history, and once for an agent, which is told by mail too.
+        const asAgent = async () => { const n = g.prompts.length; expect((await g.host.run('shop', GAP, { id: 'agent-lark', name: 'lark' })).ok).toBe(true); await until('the prompt', () => g.prompts.length > n); };
+        for (const [who, start] of [['wren', () => run(g)], ['lark', asAgent]] as const) {
+            for (const how of [() => g.reply(who, 'x'), async () => { void g.host.stop('shop', await going(g)); }, () => g.quits(who)]) { await start(); await how(); await over(g); }
+        }
+        await until('the mails', () => g.mails.length === 3);
+        const { history } = await seen(g);
+        expect(history.map((h) => `${h.by}: ${h.end.kind}`).sort()).toEqual(['agent: no_report', 'agent: no_report', 'agent: stopped', 'person: no_report', 'person: no_report', 'person: stopped']);
+        expect(g.mails.map((m) => m.to)).toEqual(['agent-lark', 'agent-lark', 'agent-lark']);
+        for (const h of history) if ('reason' in h.end) said.push(h.end.reason);
         said.push(...g.mails.map((m) => m.text));
-        expect(said.length).toBeGreaterThan(2);
+        expect(said).toHaveLength(7);
         for (const text of said) { expect(claimsIn(text), text).toEqual([]); expect(text).not.toMatch(/by hand|edit the file/i); }
     });
 

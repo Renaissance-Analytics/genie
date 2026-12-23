@@ -87,13 +87,16 @@ async function rig(over: { charter?: Partial<NewCharter>; workflow?: Partial<New
         return me;
     };
     let genie = start();
+    const { owner_step_up: step, ...rules } = over.charter ?? {};
     const store = () => genie.councils.store();
-    const council = await store().createCouncil({ name: 'UI kit', domain: 'the UI kit', subjects: ['style', 'icons'], charter: charter(over.charter) });
+    const council = await store().createCouncil({ name: 'UI kit', domain: 'the UI kit', subjects: ['style', 'icons'], charter: charter(rules) });
     await store().setWorkflow(council.id, workflow(over.workflow));
     for (const m of over.members ?? [
         { agent: 'agent-a', subjects: { ui: ['style'] } }, { agent: 'agent-b', subjects: { ui: ['style', 'icons'] } }, { agent: 'agent-c', watches: { ui: ['style'] } }, { agent: 'agent-s' }, { agent: 'agent-z' },
     ]) await genie.councils.desk.admit(council.id, m);
     if ((over.members ?? []).length === 0) await store().setSteward(council.id, 'agent-s');
+    // Switched on once the council is made: from then on its members and rules are not changed without the check.
+    if (step) await store().amendCharter(council.id, charter(over.charter));
     const as = (n: string) => ({ agent: `agent-${n}`, workspaceId: `ws-${n}` });
     const propose = async (more: object = {}) => (await genie.councils.forAgents.propose(as('a'), council.id, { ...PROPOSAL, ...more })).ref;
     const vote = async (n: string, ref: string, more: object = {}) => {
@@ -603,7 +606,7 @@ describe('what the person decides', () => {
         const ref = await r.propose();
         await r.told();
         const [item] = r.items();
-        expect(item).toMatchObject({ id: `council_ui-kit/${ref}/start`, title: `name-a asks to put ${ref} to the council UI kit`, agentId: 'agent-a', link: 'genie://agent/agent-a', workspaceId: null });
+        expect(item).toMatchObject({ id: `council_ui-kit/${ref}/start`, title: `name-a asks to put ${ref} to the council UI kit`, agentId: 'agent-a', link: `genie://councils/ui-kit/${ref}`, workspaceId: null });
         for (const words of ['Approve opens the vote now', 'name-a wrote, title: Use tabs', 'name-a wrote, summary: Tabs everywhere', 'name-a wrote, what is voted on: Replace spaces with tabs.', 'name-a wrote, for it: smaller', 'name-a wrote, against it: churn']) expect(r.text(item!)).toContain(words);
         expect(r.options(item!)).toEqual(['approve', 'reject']);
         await r.press(item!, 'approve', 'Go ahead.');
@@ -709,7 +712,7 @@ describe('what the person decides', () => {
         await r.told();
         const [item, ...more] = r.items();
         expect(more).toEqual([]);
-        expect(item).toMatchObject({ title: 'name-b is suspended from the council UI kit, and it must be asked', agentId: 'agent-b', link: 'genie://agent/agent-b' });
+        expect(item).toMatchObject({ title: 'name-b is suspended from the council UI kit, and it must be asked', agentId: 'agent-b', link: 'genie://councils/ui-kit' });
         for (const words of ['It is no longer registered in Genie.', 'No vote can start on style, icons in ui', 'bring it back in Genie and this goes away by itself']) expect(r.text(item!)).toContain(words);
         await expect(r.propose()).rejects.toThrow('is suspended');
         r.restart();
@@ -1049,11 +1052,126 @@ describe('only the person decides', () => {
         const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f)).map((f) => f.replaceAll('\\', '/'));
         const holding = (re: RegExp) => files.filter((f) => re.test(readFileSync(join(root, f), 'utf8'))).sort();
         expect(holding(/councilNotices\??\.answer\(/)).toEqual(['main/deck-answer.ts']);
-        expect(holding(/\.(?:letStart|decide)\(council, ref/)).toEqual(['main/council-notices.ts']);
+        // ...nor the Councils page's (Tynn #867): the store's decisions have these two callers, and the page's one method no other.
+        expect(holding(/\.(?:letStart|decide)\(council(?:\.id)?, (?:p\.)?ref/)).toEqual(['main/council-notices.ts', 'main/council-page.ts']);
+        expect(holding(/'councils\.act'/)).toEqual(['core/remote-protocol.ts', 'main/council-page.ts', 'main/remote-host.ts', 'renderer/remote-bridge.ts']);
         const host = readFileSync(join(root, 'main/genie-host.ts'), 'utf8');
         expect(host.indexOf('startCouncilNotices(councilNotices')).toBeGreaterThan(host.indexOf('wireHostMailWake({'));
         expect(host).toMatch(/clocks\.push\(startCouncilNotices\(/);
         expect(host).toMatch(/approvals: \[[^\]]*councilNotices\.items\(\)\]/);
         expect(host).toMatch(/deck: \{[^}]*councilNotices,/);
+    });
+});
+
+describe('the person’s note (Tynn #1199)', () => {
+    const VALUE = 'plum-tree-9';
+    const drawn = (item: DeckItem) => [
+        renderToStaticMarkup(<ApprovalToastStack view={toastView(toastReducer(EMPTY_TOASTS, { kind: 'items', items: [item], dnd: false }), [item])} onAnswer={() => {}} onExpand={() => {}} />),
+        renderToStaticMarkup(<MobileShell host="test" locked={false} refusal={null} items={[item]} answering={null} onAnswer={() => {}} onDisconnect={() => {}} />),
+        renderToStaticMarkup(<DeckRow item={item} answering={null} onAnswer={() => {}} onOpenItem={() => {}} formRefusal={null} focusId={null} focusRef={createRef<HTMLDivElement>()} now={START} />),
+    ];
+    const EVERYONE = 'placeholder="Note for everyone on this proposal (optional)"';
+
+    it('HOLDING A VALUE OF THE ENV of a member’s workspace it is refused, by the name of the value and never the value (CONTROL: before it was one)', async () => {
+        const r = await rig({ workflow: ONE_ROUND });
+        const ref = await escalate(r);
+        await r.told();
+        const mails = r.mail().length;
+        // agent-b's workspace: not the one of who started it.
+        r.world.env = async (workspace) => (workspace === 'ws-b' ? [['PORT', '4102'], ['API_KEY', VALUE]] : []);
+        const refusal = await r.press(r.items()[0]!, 'reject', `Set it to ${VALUE} first`).then(() => 'taken', (error: Error) => error.message);
+        expect(refusal).toBe('Your note holds what looks like the value of API_KEY in the env of name-b’s workspace, and agents would read it. Nothing was recorded: take it out and answer again.');
+        expect(r.store().proposal(r.council.id, ref)!.state).toBe('escalated');
+        const [again] = r.items();
+        expect(again!.why).toContain('the value of API_KEY');
+        expect(JSON.stringify([again, r.world.logs])).not.toContain(VALUE);
+        expect(r.mail()).toHaveLength(mails);
+        r.world.env = async () => [];
+        await r.press(again!, 'reject', `Set it to ${VALUE} first`);
+        expect(r.mail().filter((m) => m.body.event === 'ruling').map((m) => m.body.owner_says)).toEqual(Array(3).fill(`Set it to ${VALUE} first`));
+    });
+
+    it('at the owner’s gate too, where only its agent reads it', async () => {
+        const r = await rig({ workflow: { initiation: 'owner_gate' } });
+        const ref = await r.propose();
+        await r.told();
+        r.world.env = async (workspace) => (workspace === 'ws-a' ? [['DB_PASSWORD', VALUE]] : []);
+        await expect(r.press(r.items()[0]!, 'approve', VALUE)).rejects.toThrow('the value of DB_PASSWORD in the env of name-a’s workspace');
+        expect(r.store().proposal(r.council.id, ref)!.state).toBe('awaiting_owner');
+    });
+
+    it('while an env cannot be read a note is refused, without what the reading said; an answer without a note goes through', async () => {
+        const r = await rig({ workflow: ONE_ROUND });
+        const ref = await escalate(r);
+        await r.told();
+        r.world.env = async (workspace) => { if (workspace === 'ws-c') throw new Error(`EACCES ${VALUE}`); return []; };
+        const refusal = await r.press(r.items()[0]!, 'reject', 'Not now').then(() => 'taken', (error: Error) => error.message);
+        expect(refusal).toBe('The env of name-c’s workspace could not be read, so Genie cannot tell whether your note holds a secret. Nothing was recorded: try again, or answer without a note.');
+        await r.press(r.items()[0]!, 'reject');
+        expect(r.store().proposal(r.council.id, ref)!.state).toBe('rejected');
+    });
+
+    it('ON AN ESCALATION the field says everyone on the proposal gets it, wherever it is drawn; and everyone does', async () => {
+        const r = await rig({ workflow: ONE_ROUND });
+        await escalate(r);
+        await r.told();
+        const [item] = r.items();
+        for (const html of drawn(item!)) expect(html).toContain(EVERYONE);
+        await r.press(item!, 'approve', 'Go ahead');
+        expect(r.mail().filter((m) => m.body.owner_says === 'Go ahead').map((m) => m.to).sort()).toEqual(['agent-a', 'agent-b', 'agent-c']);
+    });
+
+    it('where only its agent gets it, the field names that agent: at the gate, and on an escalation that can only be put away', async () => {
+        const gate = await rig({ workflow: { initiation: 'owner_gate' } });
+        await gate.propose();
+        await gate.told();
+        const [start] = gate.items();
+        expect(drawn(start!)[0]).toContain('placeholder="Note for name-a (optional)"');
+        for (const html of drawn(start!)) expect(html).not.toContain('everyone on this proposal');
+        await gate.press(start!, 'approve', 'Go ahead');
+        expect(gate.mail().filter((m) => m.body.owner_says === 'Go ahead').map((m) => m.to)).toEqual(['agent-a']);
+
+        const away = await rig({ charter: { owner_step_up: { override: 'required', revoke: 'required', rules_change: 'required', member_change: 'required' } }, workflow: ONE_ROUND });
+        await escalate(away);
+        await away.told();
+        const [put] = away.items();
+        expect(away.options(put!)).toEqual(['acknowledge']);
+        for (const html of drawn(put!)) expect(html).not.toContain(EVERYONE);
+        await away.press(put!, 'acknowledge', 'Later');
+        expect(away.mail().filter((m) => m.body.owner_says === 'Later').map((m) => m.to)).toEqual(['agent-a']);
+    });
+
+    it('on a vote that can no longer reach its quorum it says who reads it depends on the answer', async () => {
+        const r = await rig({ workflow: { quorum: 'all_required' } });
+        await r.propose();
+        await r.told();
+        r.world.agents.delete('agent-b');
+        await r.told();
+        const item = r.items().find((i) => i.id.includes('quorum'))!;
+        for (const html of drawn(item)) expect(html).toContain('placeholder="Note (optional). If you reject, everyone reads it"');
+        await r.press(item, 'reject', 'Too few');
+        expect(r.mail().filter((m) => m.body.owner_says === 'Too few').map((m) => m.to).sort()).toEqual(['agent-a', 'agent-c']);
+    });
+});
+
+describe('a thread the person deleted (Tynn #1199)', () => {
+    it('WHILE ONE MAIL CANNOT BE SENT, what others already had does not come back when its thread is deleted', async () => {
+        const r = await rig();
+        const send = councilMailer(r.inbox, () => 'ws', (id) => id);
+        let broken = true;
+        r.restart({ send: async (m) => { if (broken && m.to === 'agent-b') throw new Error('no space'); await send(m); } });
+        const heard: string[] = [];
+        r.inbox.onSend((to, m) => { heard.push(`${JSON.parse(m.text).event} ${to}`); });
+        const pass = async () => { heard.length = 0; await r.genie.notices.tick(); return [...heard].sort(); };
+        const ref = await r.propose();
+        expect(await pass()).toEqual(['round_opened agent-a', 'round_opened agent-c', 'round_opened agent-s']);
+        await r.vote('c', ref);
+        expect(await pass()).toEqual(['vote_recorded agent-a', 'vote_recorded agent-s']);
+        expect(await r.inbox.deleteThread('app:genie:councils' as never, 'agent-a' as never)).toBe(2);
+        expect(await pass()).toEqual([]);
+        // CONTROL: the one that could not be sent still goes, once.
+        broken = false;
+        expect(await pass()).toEqual(['round_opened agent-b']);
+        expect(await pass()).toEqual([]);
     });
 });

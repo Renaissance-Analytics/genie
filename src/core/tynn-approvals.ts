@@ -12,6 +12,8 @@ export const TYNN_APPROVAL_DECK_PREFIX = 'tynnreq_';
 export const isTynnAnswerAgain = (id: string): boolean => /^tynnreq_[^_]+_\d+$/.test(id);
 /** The Deck id a request had before any answer Tynn did not take: it is the same request, still waiting. */
 export const firstTynnDeckId = (id: string): string => (isTynnAnswerAgain(id) ? id.slice(0, id.lastIndexOf('_')) : id);
+/** What is left after a decision: a notice of Genie's that asks for no approval, though it is under the same prefix (Tynn #1210). */
+export const TYNN_NOTICE_DECK_PREFIX = `${TYNN_APPROVAL_DECK_PREFIX}left_`;
 export const TYNN_APPROVE = 'approve';
 export const TYNN_DECLINE = 'decline';
 /** On what is left after a decision (the agent did not start): try again, or put it away. */
@@ -47,6 +49,8 @@ export interface KeptApprove {
     readonly name: string;
     readonly person: string;
     readonly at: number;
+    /** Tynn said it is approved, and its agent did not start: seen running, it is over, whoever started it (Tynn #1203). */
+    readonly approved?: true;
 }
 
 /** The kept file, read: a row with a piece missing is not one, and nothing else in a row is carried on. */
@@ -55,8 +59,22 @@ export function readKeptApproves(raw: unknown): KeptApprove[] {
     return raw.flatMap((row: Record<string, unknown> | null): KeptApprove[] => {
         const [id, digest, projectId, name, person] = [text(row?.id), text(row?.digest), text(row?.projectId), text(row?.name), text(row?.person)];
         const at = row?.at;
-        return [id, digest, projectId, name, person].includes('') || typeof at !== 'number' ? [] : [{ id, digest, projectId, name, person, at }];
+        return [id, digest, projectId, name, person].includes('') || typeof at !== 'number' ? [] : [{ id, digest, projectId, name, person, at, ...(row?.approved === true ? { approved: true as const } : {}) }];
     });
+}
+
+/** Tynn answers its list with the oldest so many, and no word that there are more. */
+export const TYNN_LIST_LIMIT = 50;
+
+/**
+ * What the list says of the requests that are NOT shown from it. `listed`: every id in it, also of a row Genie cannot read: that
+ * one still waits. `whole`: it is a list, and shorter than the most Tynn gives, so a request it lacks waits no more. A full
+ * one may only have left it out (Tynn #1203).
+ */
+export function tynnListReach(body: unknown): { listed: ReadonlySet<string>; whole: boolean } {
+    const rows = (body as { approvals?: unknown } | null)?.approvals;
+    if (!Array.isArray(rows)) return { listed: new Set(), whole: false };
+    return { listed: new Set(rows.map((row: Record<string, unknown> | null) => text(row?.id)).filter((id) => id !== '')), whole: rows.length < TYNN_LIST_LIMIT };
 }
 
 /** Tynn's list, read: requests for a new agent only. A row of another kind, or one with a piece missing, is not shown. */

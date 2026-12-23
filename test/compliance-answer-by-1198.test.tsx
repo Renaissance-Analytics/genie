@@ -221,9 +221,18 @@ describe('on the page, a guest', () => {
     });
 });
 
+/** What these tests read of an answer of the tool. */
+interface ToolSays {
+    readonly ok: boolean;
+    readonly error?: string;
+    readonly by?: string;
+    readonly answers?: { readonly given: readonly { readonly question_id: string; readonly by: string }[]; readonly by_means: string };
+    readonly obligations?: readonly { readonly id: string; readonly because: readonly { readonly answered_by: string }[] }[];
+}
+
 describe('the agents\' tool', () => {
     const tool = (h = host()) => complianceTools({ resolveCaller: () => ({ agentId: 'a' as AgentId, agentName: 'a', workspaceId: 'shop', workspacePath: folder }), compliance: h })[0]!;
-    const ask = async (action: string, args: object = {}) => { const r = await tool().handler({ action, ...args } as never, { server: 'genie', tool: 'compliance', headers: { 'genie-session': 's' } }); return { ...(JSON.parse(r.text) as Record<string, any>), isError: r.isError }; };
+    const ask = async (action: string, args: object = {}): Promise<ToolSays & { readonly isError: boolean }> => { const r = await tool().handler({ action, ...args } as never, { server: 'genie', tool: 'compliance', headers: { 'genie-session': 's' } }); return { ...(JSON.parse(r.text) as ToolSays), isError: r.isError }; };
 
     it('does not change a guest\'s answer, and says why (control: an open question it answers)', async () => {
         await put({ [Q]: ['no', 'guest'] });
@@ -236,7 +245,7 @@ describe('the agents\' tool', () => {
         await put({ [Q]: ['no', 'guest'] });
         const said = await ask('applies');
         expect(said.answers).toMatchObject({ given: [{ question_id: Q, by: 'guest' }], by_means: expect.stringMatching(/written.*not proof/i) });
-        expect(said.obligations.find((o: { id: string }) => o.id === 'OBL-PCI-DSS').because[0].answered_by).toBe('guest');
+        expect(said.obligations?.find((o) => o.id === 'OBL-PCI-DSS')?.because[0]?.answered_by).toBe('guest');
         const { description } = COMPLIANCE_TOOL;
         expect(description).toMatch(/never replaces a person's or a guest's/);
         expect(description).toMatch(/`by` is what was written down, not proof of who answered/);

@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import type { DeckItem } from '../core/deck.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
-import { readKeptApproves, readTynnApprovals, TYNN_APPROVAL_DECK_PREFIX, TYNN_APPROVE, TYNN_DECLINE, TYNN_DISMISS, TYNN_RETRY, tynnApprovalItem, type KeptApprove, type TynnApproval } from '../core/tynn-approvals.js';
+import { readKeptApproves, readTynnApprovals, TYNN_APPROVAL_DECK_PREFIX, TYNN_APPROVE, TYNN_DECLINE, TYNN_DISMISS, TYNN_NOTICE_DECK_PREFIX, TYNN_RETRY, tynnApprovalItem, tynnListReach, type KeptApprove, type TynnApproval } from '../core/tynn-approvals.js';
 
 /**
  * WHAT AGENTS ASKED TYNN FOR, DECIDED IN GENIE'S DECK (Tynn #1184). The host asks Tynn, on the person's sign-in, what waits
@@ -15,12 +16,14 @@ import { readKeptApproves, readTynnApprovals, TYNN_APPROVAL_DECK_PREFIX, TYNN_AP
  *  - It is NOT a request of the approval queue: that queue answers some asks by itself (an autonomous agent, a permission
  *    switch), and ends every one as a deny when Genie quits. None of that may become a decision in Tynn.
  *  - Nothing here decides on a timer, at a quit, or when an item leaves. `tick` reads, and asks again only what the person
- *    already approved and Tynn no longer lists as waiting: a decided request is answered as it stands, and nothing changes.
+ *    already approved and that is known to be decided: such a request is answered as it stands, and nothing changes. One that
+ *    a FULL list lacks is not known to be (Tynn lists only the oldest 50; Tynn #1203), and asking again would decide it.
  *
  * AN APPROVE IS CARRIED TO ITS END (Tynn #1196). Tynn may have taken it and its answer been lost (a timeout, an error, a
  * quit): the request then leaves Tynn's list, approved, and its agent was never started. So the person's Approve is on disk
  * BEFORE it is sent, and stays until its agent runs, the request is known to have made none, or the person puts it away or
- * declines it. While Tynn still lists the request nothing is known to be decided: it waits for the person, as before. A
+ * declines it. Its agent seen running is that end whoever started it (Tynn #1203), so one the person starts and later stops
+ * stays stopped. While Tynn still lists the request nothing is known to be decided: it waits for the person, as before. A
  * decline is never kept, and takes an earlier Approve out first, so a lost one starts nothing.
  */
 
@@ -32,7 +35,8 @@ const PATH = '/api/v1/me/approvals';
 /** Signed in on disk but not confirmed by Tynn yet: a start takes a moment, so this long before that is said. */
 const UNCONFIRMED_AFTER_MS = 60_000;
 /** A kept Approve no one could finish in this long (its project is not open here, say) is let go. */
-const KEEP_MS = 30 * 24 * 3_600_000;
+const KEEP_DAYS = 30;
+const KEEP_MS = KEEP_DAYS * 24 * 3_600_000;
 
 type Answer = { ok: boolean; status: number; json(): Promise<unknown> };
 /** `held`: it waits for its CLI to be checked or updated and starts by itself after (core/start-refused.ts); not running yet. */
@@ -58,6 +62,8 @@ export interface TynnApprovalPorts {
     /** Add agent, and Start: the person's own (project.json, AGENT.md, the registry; the session). */
     create(workspaceId: string, agent: { name: string; purpose: string }): Promise<{ ok: true; id: string } | { ok: false; reason: string }>;
     start(agentId: string): Promise<Done>;
+    /** Whether that agent runs right now, whoever started it. */
+    running(agentId: string): boolean;
     /** The Approves not finished yet, on disk ({@link KeptApprove}). `save` ends when they are written. */
     readonly kept: { load(): unknown; save(rows: readonly KeptApprove[]): Promise<void> };
     /** Safe mode: nothing starts by itself. The person's own Try again does. */
@@ -91,13 +97,34 @@ export class TynnApprovals {
     #said = '[]';
     /** Whether this sign-in's list was read: an outage after that changes nothing, a refusal or another sign-in does. */
     #read = false;
+    /** Whether the last list showed all that waits: only then is a request it lacks known to wait no more. */
+    #whole = false;
     #kept: readonly KeptApprove[];
     /** Since when Tynn has not confirmed the sign-in on disk; null = it has. */
     #unsureSince: number | null = null;
     #saidCount = 0;
 
     constructor(private readonly ports: TynnApprovalPorts) {
-        this.#kept = readKeptApproves(ports.kept.load()).filter((k) => this.#now() - k.at < KEEP_MS);
+        const rows = this.#load();
+        this.#kept = rows.filter((k) => this.#now() - k.at < KEEP_MS);
+        if (this.#kept.length === rows.length) return;
+        for (const k of rows) if (!this.#kept.includes(k)) ports.log(`tynn approvals: the Approve of ${k.name} (request ${k.id}) was not finished in ${KEEP_DAYS} days and is let go`);
+        // Written, so it is said once and not at every start.
+        ports.kept.save(this.#kept).catch((error: unknown) => ports.log(`tynn approvals: ${words(error)}`));
+    }
+
+    /** The Approves on disk. What cannot be read is said, and left as it is: an agent approved before may then not start. */
+    #load(): KeptApprove[] {
+        try {
+            const raw = this.ports.kept.load();
+            if (!Array.isArray(raw)) throw new Error('it is not a list');
+            const rows = readKeptApproves(raw);
+            if (rows.length < raw.length) this.ports.log(`tynn approvals: ${raw.length - rows.length} kept Approve(s) with a piece missing left out`);
+            return rows;
+        } catch (error) {
+            this.ports.log(`tynn approvals: the kept Approves could not be read, so an agent approved before may not start: ${words(error)}`);
+            return [];
+        }
     }
 
     onChange(listener: () => void): () => void { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; }
@@ -105,15 +132,42 @@ export class TynnApprovals {
     items(): DeckItem[] {
         const waiting = this.#waiting.map(({ approval, workspaceId, why, n }) =>
             tynnApprovalItem(approval, { workspaceId, agentId: approval.by === null ? null : this.ports.agentNamed(workspaceId, approval.by)?.id ?? null, exists: this.ports.agentNamed(workspaceId, approval.name) !== null }, why, n));
+        // `noNote`: Try again and Dismiss send nothing on, so nobody would read one (Tynn #1203).
         return [...waiting, ...this.#left.map((l): DeckItem => ({
-            id: l.id, source: 'agent-question', agentId: null, agentName: 'Tynn', workspaceId: l.workspaceId, title: l.title, why: l.why, blocking: false, priority: 'high', at: l.at,
+            id: l.id, source: 'agent-question', agentId: null, agentName: 'Tynn', workspaceId: l.workspaceId, title: l.title, why: l.why, noNote: true, blocking: false, priority: 'high', at: l.at,
             answer: { kind: 'inline', options: [...(l.agent || l.approve ? [{ id: TYNN_RETRY, label: 'Try again', tone: 'ok' as const }] : []), { id: TYNN_DISMISS, label: 'Dismiss', tone: 'neutral' }] },
             forwardedFrom: null,
         }))];
     }
 
-    /** Whether what is not in `items` is known not to wait (activity-log-host.ts): Tynn answered this sign-in with its list. */
-    isRead(): boolean { return this.#read; }
+    /**
+     * Whether this item, not being in `items`, is known not to wait (activity-log-host.ts): Tynn answered this sign-in with its
+     * list. From a full list that is known only of what was answered here, and of the notices made here.
+     */
+    isRead(deckId = ''): boolean {
+        return this.#read && (this.#whole || deckId.startsWith(TYNN_NOTICE_DECK_PREFIX) || this.#decided.has(deckId.slice(TYNN_APPROVAL_DECK_PREFIX.length)));
+    }
+
+    /**
+     * AN APPROVED AGENT SEEN RUNNING IS THE END OF ITS APPROVE, whoever started it (Tynn #1203): its notice and its kept Approve
+     * go, so a later start of Genie does not start again what the person has stopped since. Not an Approve Tynn has not
+     * confirmed (an agent of that name may have run here before), nor one whose start is on its way from here. `name`: only that
+     * agent changed; a session tells of itself many times a second.
+     */
+    async seen(name?: string): Promise<void> {
+        const known = [...this.#left.map((l) => l.agent?.name), ...this.#kept.map((k) => k.name)];
+        if (known.length === 0 || (name !== undefined && !known.includes(name))) return;
+        const runs = (workspaceId: string | null, agentName: string): boolean => {
+            const agent = workspaceId === null ? null : this.ports.agentNamed(workspaceId, agentName);
+            return agent !== null && this.ports.running(agent.id);
+        };
+        const over = new Set(this.#kept.filter((k) => k.approved && !this.#answering.has(k.id) && runs(this.ports.workspaceOf(k.projectId), k.name)).map((k) => k.id));
+        this.#left = this.#left.filter((l) => !(l.approve !== null && over.has(l.approve)) && !(l.agent && runs(l.workspaceId, l.agent.name)));
+        this.#changed();
+        if (over.size === 0) return;
+        try { await this.#keep(this.#kept.filter((k) => !over.has(k.id))); }
+        catch (error) { this.ports.log(`tynn approvals: ${words(error)}`); }
+    }
 
     /** Reads what waits, and finishes what the person approved. Decides nothing. */
     async tick(): Promise<void> {
@@ -121,8 +175,9 @@ export class TynnApprovals {
         this.#ticking = true;
         let finish: readonly KeptApprove[] = [];
         try {
+            await this.seen();
             const credential = this.ports.tynn.signedIn() ? this.ports.tynn.credentialId() : null;
-            if (credential !== this.#credential) { this.#credential = credential; this.#read = false; this.#waiting = []; this.#left = []; this.#refusals = 0; this.#notBefore = 0; }
+            if (credential !== this.#credential) { this.#credential = credential; this.#read = false; this.#whole = false; this.#waiting = []; this.#left = []; this.#refusals = 0; this.#notBefore = 0; }
             if (credential !== null) this.#unsureSince = null;
             else if (this.#now() - (this.#unsureSince ??= this.#now()) >= UNCONFIRMED_AFTER_MS) this.#unanswered('Genie is not connected to Tynn right now.');
             if (credential === null || this.#now() < this.#notBefore) return;
@@ -138,22 +193,28 @@ export class TynnApprovals {
                 this.#refusals += 1;
                 return;
             }
-            const listed = readTynnApprovals(await response.json());
+            const body = await response.json();
+            const listed = readTynnApprovals(body);
+            const { listed: waits, whole } = tynnListReach(body);
             this.#refusals = 0;
             this.#read = true;
+            this.#whole = whole;
             const before = new Map(this.#waiting.map((w) => [w.approval.id, w]));
-            // Not listed any more = decided on tynn.ai, by someone else, or expired: it leaves.
-            this.#waiting = listed.flatMap((approval): Waiting[] => {
+            // Not on a whole list any more = decided on tynn.ai, by someone else, or expired: it leaves. A full one may have left it out: it stays.
+            const unseen = whole ? [] : this.#waiting.filter((w) => !waits.has(w.approval.id) && this.ports.workspaceOf(w.approval.projectId) !== null);
+            this.#waiting = [...listed.flatMap((approval): Waiting[] => {
                 const workspaceId = this.ports.workspaceOf(approval.projectId);
                 if (workspaceId === null || this.#decided.has(approval.id)) return [];
                 const known = before.get(approval.id);
                 // Approved before a restart and still waiting: Tynn never took it, and only the person's press decides.
                 const why = known ? known.why : this.#mine().some((k) => k.id === approval.id) ? 'Your approval did not reach Tynn. Answer again.' : null;
                 return [{ approval, workspaceId, n: known?.n ?? 0, why }];
-            });
-            const waits = new Set(listed.map((a) => a.id));
+            }), ...unseen];
             this.#left = this.#left.filter((l) => !(l.asks && l.approve !== null && waits.has(l.approve)));
-            if (!this.ports.held()) finish = this.#mine().filter((k) => !waits.has(k.id) && !this.#left.some((l) => l.approve === k.id && !l.asks));
+            // Known to be decided: Tynn said so before, or its whole list lacks it. Any other that is not listed is only said.
+            const settled = (k: KeptApprove): boolean => k.approved === true || (whole && !waits.has(k.id));
+            if (!whole) this.#unanswered("Tynn's list does not show every waiting request, and this one is not on it.", false, (k) => !settled(k) && !waits.has(k.id));
+            if (!this.ports.held()) finish = this.#mine().filter((k) => settled(k) && !waits.has(k.id) && !this.#left.some((l) => l.approve === k.id && !l.asks));
         } catch (error) {
             this.ports.log(`tynn approvals: not read: ${words(error)}`);
             this.#unanswered(sentence(`Genie could not reach Tynn: ${words(error)}`));
@@ -244,8 +305,9 @@ export class TynnApprovals {
     }
 
     /**
-     * WHAT BECAME OF AN APPROVE NOT KNOWN TO HAVE ARRIVED: the same answer once more. Tynn no longer lists the request, so it is
-     * decided and the repeat changes nothing; it says how it stands, and an approved agent is started.
+     * WHAT BECAME OF AN APPROVE NOT KNOWN TO HAVE ARRIVED: the same answer once more. By itself only for a request known to be
+     * decided (`tick`), where the repeat changes nothing; or the person pressed Try again. Tynn says how it stands, and an
+     * approved agent is started.
      */
     async #confirm(kept: KeptApprove): Promise<void> {
         const workspaceId = this.ports.workspaceOf(kept.projectId);
@@ -283,9 +345,9 @@ export class TynnApprovals {
         return person === null ? [] : this.#kept.filter((k) => k.person === person);
     }
 
-    /** Tynn's list was not read: what the person approved is not lost, so each one that is not on the Deck as waiting is said. */
-    #unanswered(why: string, refusal = false): void {
-        for (const kept of this.#mine()) {
+    /** Tynn's list was not read, or does not show all (`which`): what the person approved is not lost, so each one that is not on the Deck as waiting is said. */
+    #unanswered(why: string, refusal = false, which: (kept: KeptApprove) => boolean = () => true): void {
+        for (const kept of this.#mine().filter(which)) {
             const workspaceId = this.ports.workspaceOf(kept.projectId);
             if (workspaceId === null || this.#answering.has(kept.id) || (!refusal && this.#waiting.some((w) => w.approval.id === kept.id)) || this.#left.some((l) => l.approve === kept.id && !l.asks)) continue;
             this.#unconfirmed(kept, workspaceId, why, true);
@@ -315,11 +377,18 @@ export class TynnApprovals {
     /** The rest of an approval: the agent of exactly that name, made here when there is none, and started. `approve`: its kept Approve, over now. */
     async #run(workspaceId: string, agent: { name: string; purpose: string }, approve: string | null): Promise<void> {
         const done = await this.#start(workspaceId, agent).catch((error: unknown): Done => ({ ok: false, reason: words(error) }));
-        if (!done.ok) { this.#say(workspaceId, `${agent.name} is approved in Tynn, but it is not running here`, done.reason, agent, approve); return; }
+        if (!done.ok) { this.#say(workspaceId, `${agent.name} is approved in Tynn, but it is not running here`, done.reason, agent, approve); await this.#approved(approve); return; }
         // Not running yet, and lost if Genie quits now: its Approve stays, and the next list read sees whether it runs.
-        if (done.held) { this.ports.log(`tynn approvals: ${agent.name} approved; it starts once its CLI is ready`); return; }
+        if (done.held) { this.ports.log(`tynn approvals: ${agent.name} approved; it starts once its CLI is ready`); await this.#approved(approve); return; }
         this.ports.log(`tynn approvals: ${agent.name} approved and started`);
         if (approve !== null) await this.#forget(approve).catch((error: unknown) => this.ports.log(`tynn approvals: ${words(error)}`));
+    }
+
+    /** Its Approve stays, now known to be taken: its agent seen running ends it (`seen`), also after a restart. */
+    async #approved(id: string | null): Promise<void> {
+        if (!this.#kept.some((k) => k.id === id && !k.approved)) return;
+        try { await this.#keep(this.#kept.map((k) => (k.id === id ? { ...k, approved: true as const } : k))); }
+        catch (error) { this.ports.log(`tynn approvals: ${words(error)}`); }
     }
 
     async #start(workspaceId: string, agent: { name: string; purpose: string }): Promise<Done> {
@@ -332,7 +401,7 @@ export class TynnApprovals {
     }
 
     #say(workspaceId: string, title: string, why: string, agent: Left['agent'] = null, approve: string | null = null, asks = false): void {
-        this.#left = [...this.#left, { id: `${TYNN_APPROVAL_DECK_PREFIX}left_${agent?.name ?? ''}_${this.#now()}_${(this.#saidCount += 1)}`, workspaceId, at: this.#now(), title, why, agent, approve, asks }];
+        this.#left = [...this.#left, { id: `${TYNN_NOTICE_DECK_PREFIX}${agent?.name ?? ''}_${this.#now()}_${(this.#saidCount += 1)}`, workspaceId, at: this.#now(), title, why, agent, approve, asks }];
         this.#changed();
     }
 
@@ -345,11 +414,19 @@ export class TynnApprovals {
     #now(): number { return (this.ports.now ?? Date.now)(); }
 
     #changed(): void {
-        const now = JSON.stringify([this.#waiting, this.#left, this.#read]);
+        const now = JSON.stringify([this.#waiting, this.#left, this.#read, this.#whole]);
         if (now === this.#said) return;
         this.#said = now;
         for (const listener of [...this.#listeners]) { try { listener(); } catch { /* the next change announces again */ } }
     }
+}
+
+/** The kept file: none is nothing kept; one that cannot be read or parsed throws. */
+export function readKeptFile(file: string): unknown {
+    let text: string;
+    try { text = readFileSync(file, 'utf8'); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
+    return JSON.parse(text);
 }
 
 /** Asks at once, then every half minute and whenever the sign-in changes. */

@@ -55,7 +55,7 @@ export type DeckAnswer =
     | { kind: 'elsewhere'; host: string };
 
 /** A line said under an item's title, with its label in bold ("May not"). */
-export interface DeckLine { readonly label?: string | undefined; readonly text: string }
+export interface DeckLine { readonly label?: string | undefined; readonly text: string; /** The page its label opens (Tynn #1195). */ readonly link?: string | undefined }
 
 export interface DeckItem {
     id: string;
@@ -104,6 +104,8 @@ export interface DeckItem {
     lines?: readonly DeckLine[] | undefined;
     /** Nobody would read a note with its answer, so its card offers none (Tynn #866: a council member that is gone). */
     noNote?: boolean | undefined;
+    /** What its note field says before anything is typed, when more than the asking agent reads the note (Tynn #1199). */
+    noteHint?: string | undefined;
     /** The provider it is about (a rate-limit notice: `claude`), drawn as its logo — never an account name or address (Tynn issue #770). */
     provider?: string | undefined;
     /**
@@ -121,6 +123,11 @@ export interface DeckItem {
     handled?: string | undefined;
     /** GitHub said it is closed (fixed or dismissed there): what `handled` says is settled (Tynn #1118). */
     closedOnGitHub?: boolean | undefined;
+    /**
+     * ONLY LISTED, never a toast or a count (Tynn #1195, a security alert): `quiet` asks nothing of the person; `grouped` is
+     * asked for by another notice that lists it. Absent = an ordinary item.
+     */
+    listed?: 'quiet' | 'grouped' | undefined;
 }
 
 export type NoticeClass = 'info' | 'action';
@@ -131,6 +138,11 @@ export type NoticeClass = 'info' | 'action';
  */
 export function noticeClass(item: DeckItem): NoticeClass {
     return item.source === 'genie' && item.notice === 'info' ? 'info' : 'action';
+}
+
+/** Whether it waits on the person: ACTION NEEDED itself, or listed in a notice that is (Tynn #1195). */
+export function waitsOnPerson(item: DeckItem): boolean {
+    return item.listed === undefined ? noticeClass(item) === 'action' : item.listed === 'grouped';
 }
 
 /**

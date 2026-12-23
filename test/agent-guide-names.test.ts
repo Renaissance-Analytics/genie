@@ -111,6 +111,10 @@ const PROVEN: Readonly<Record<string, readonly [file: string, literal: string]>>
     'ask me before shell commands': [AGENT_VIEW, '<option value="ask">ask me before shell commands</option>'],
     'edits only': [AGENT_VIEW, '<option value="edits">edits only'],
     'Script keys': ['src/renderer/components/AppInboxCard.tsx', '<span>Script keys</span>'],
+    // What the `council` tool answers of a ruling, and what is in one.
+    verified: ['src/main/mcp-tools-council.ts', 'verified: fault === null'],
+    stands: ['src/main/mcp-tools-council.ts', 'because: fault }), stands,'],
+    'proposal.digest': ['src/main/council-store.ts', '{ digest: approachDigest(proposal.approach) }'],
     // Flows: what the `flows` tool's own description does not spell out.
     waitForReply: ['src/core/flow-canvas.ts', "key: 'waitForReply'"],
 };

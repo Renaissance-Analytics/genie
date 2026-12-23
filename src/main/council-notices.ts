@@ -8,8 +8,9 @@ import type { DeckItem } from '../core/deck.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import type { AgentId } from '../core/identity.js';
 import { secretIn, type EnvValues } from '../core/secret-scan.js';
-import { flagsIn, wordsIn, wordsOf } from './council-desk.js';
+import { flagsIn, heldBack, wordsIn, wordsOf } from './council-desk.js';
 import type { InboxStore } from './inbox-store.js';
+import type { CouncilRequests } from './council-requests.js';
 import type { CouncilOwner, CouncilStore, News, Owed, SaidVote } from './council-store.js';
 
 /**
@@ -47,12 +48,15 @@ export interface CouncilNoticePorts {
     /** Puts one mail in the inbox. The same `key` twice is one mail. */
     send(mail: CouncilMail & { readonly to: string; readonly key: string }): Promise<void>;
     remove(council: string, member: string): Promise<void>;
+    /** The councils agents ask for (council-requests.ts): on the Deck, answered and looked at with the rest. */
+    readonly requests?: Pick<CouncilRequests, 'items' | 'owns' | 'answer' | 'tick' | 'onChange'>;
     log(line: string): void;
     now?(): number;
 }
 
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-const REASONS: Readonly<Record<TallyReason, string>> = {
+/** Why a round went to the person. */
+export const REASONS: Readonly<Record<TallyReason, string>> = {
     approved: 'It was approved.', unopposed: 'Nobody has to vote on it, and this council asks you then.', stale_declarations: 'Nobody has to vote on it, and what its members said they depend on is too old to rely on.',
     blocking_objections: 'There are objections that stop it, and no round is left to answer them.', not_enough_approval: 'Too few approved it, and no round is left.',
     silence: 'A member who must vote did not, also not in the extra time.', no_quorum: 'Too few of those who must vote did.',
@@ -62,6 +66,29 @@ const instantWords = (at: string): string => at.replace('T', ' ').replace(/:\d\d
 interface Asked { readonly owed: Owed; readonly input: CouncilItemInput }
 /** Why the councils stand still, since when, and whether the person has put its notice away. */
 interface Stop { readonly why: string; readonly at: number; readonly away: boolean }
+
+/**
+ * WHY THE OWNER'S NOTE CANNOT BE TAKEN, or null (Tynn #1199): it goes to agents, in their own workspaces, so it may hold no
+ * secret of any of them. `readers`: the agents it may reach. `optional`: whether it can be left out, so nobody is told to
+ * answer without words that are needed. The value is named and never said, and nor is what a failed
+ * reading said, which can hold it.
+ */
+export async function noteRefusal(note: string, readers: readonly { readonly name: string; readonly workspaceId: string }[], env: CouncilNoticePorts['env'], optional: boolean): Promise<string | null> {
+    if (!note) return null;
+    const says = (rule: string): string => `Your note holds what looks like ${rule}, and agents would read it. Nothing was recorded: take it out and answer again.`;
+    const shape = secretIn(note);
+    if (shape !== null) return says(shape);
+    const looked = new Set<string>();
+    for (const { name, workspaceId } of readers) {
+        if (looked.has(workspaceId)) continue;
+        looked.add(workspaceId);
+        let values: EnvValues;
+        try { values = await env(workspaceId); } catch { return `The env of ${name}’s workspace could not be read, so Genie cannot tell whether your note holds a secret. Nothing was recorded: try again${optional ? ', or answer without a note' : ''}.`; }
+        const rule = secretIn(note, values);
+        if (rule !== null) return says(rule.replace('in your workspace’s env', `in the env of ${name}’s workspace`));
+    }
+    return null;
+}
 
 export class CouncilNotices {
     readonly #p: CouncilNoticePorts;
@@ -81,15 +108,17 @@ export class CouncilNotices {
     #again = false;
     #stopped = false;
 
-    constructor(ports: CouncilNoticePorts) { this.#p = ports; }
+    constructor(ports: CouncilNoticePorts) { this.#p = ports; ports.requests?.onChange(() => this.#tellListeners()); }
 
     onChange(listener: () => void): () => void { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; }
-    items(): DeckItem[] { return this.#asked.map(({ owed, input }) => councilDeckItem({ ...input, failed: this.#failed.get(this.#keyOf(owed)) })); }
+    items(): DeckItem[] { return [...this.#asked.map(({ owed, input }) => councilDeckItem({ ...input, failed: this.#failed.get(this.#keyOf(owed)) })), ...(this.#p.requests?.items() ?? [])]; }
     /** Whether what is not in `items` is known not to wait (activity-log-host.ts): all of it was read, for who is signed in now. */
     isRead(): boolean {
         const owner = this.#p.owner();
         return owner.kind === 'person' && owner.id === this.#readFor;
     }
+    /** Why the councils stand still, or null (council-page.ts). */
+    stoppedBy(): string | null { return this.#stop?.why ?? null; }
     stop(): void { this.#stopped = true; }
 
     /** One pass, and one more when something changed during it. */
@@ -101,6 +130,7 @@ export class CouncilNotices {
                     this.#again = false;
                     this.#before = this.#faults;
                     this.#faults = new Set();
+                    await this.#try('the councils agents asked for could not be looked at', () => this.#p.requests?.tick());
                     await this.#try('the councils could not be looked at', () => this.#pass());
                 } while (this.#again && !this.#stopped);
             } finally { this.#running = null; }
@@ -181,8 +211,9 @@ export class CouncilNotices {
         const now = JSON.stringify([this.items(), this.notices(), readFor]);
         if (now === this.#said) return;
         this.#said = now;
-        for (const listener of [...this.#listeners]) { try { listener(); } catch { /* the next change says it again */ } }
+        this.#tellListeners();
     }
+    #tellListeners(): void { for (const listener of [...this.#listeners]) { try { listener(); } catch { /* the next change says it again */ } } }
 
     // --- The mail ----------------------------------------------------------------------------------------------------
 
@@ -213,13 +244,7 @@ export class CouncilNotices {
 
     /** Why what `who` wrote is shown to nobody, or null. */
     async #held(who: string, said: unknown): Promise<string | null> {
-        const workspace = this.#p.agent(who)?.workspaceId ?? null;
-        let env: EnvValues = [];
-        try {
-            if (workspace !== null) env = await this.#p.env(workspace);
-        } catch { return 'its workspace’s env could not be read, so Genie cannot tell whether this holds a secret'; }
-        const rule = secretIn(said, env);
-        return rule === null ? null : `it holds what looks like ${rule.replace('in your workspace’s', 'in its workspace’s')}`;
+        return heldBack(this.#p.agent(who)?.workspaceId ?? null, said, (workspace) => this.#p.env(workspace));
     }
 
     async #mail(news: News, role: MailRole, agent: string): Promise<CouncilMail> {
@@ -275,7 +300,7 @@ export class CouncilNotices {
 
     async #input(owed: Owed): Promise<CouncilItemInput> {
         const about = owed.kind === 'member' ? owed.member : owed.proposal.initiator;
-        const base = { key: this.#keyOf(owed), council: owed.council.name, agent: { id: about, name: this.#name(about) }, cannot: owed.cannot, at: Date.parse(owed.at) };
+        const base = { key: this.#keyOf(owed), council: owed.council.name, slug: owed.council.slug, agent: { id: about, name: this.#name(about) }, cannot: owed.cannot, at: Date.parse(owed.at) };
         if (owed.kind === 'member') {
             const subjects = owed.subjects.map(([project, names]) => `${names.join(', ')} in ${project}`).join('; ');
             return { ...base, ref: null, words: [], ask: { kind: 'member', member: owed.member, because: `${owed.because[0]!.toUpperCase()}${owed.because.slice(1)}.`, subjects, waiting: owed.waiting } };
@@ -307,6 +332,7 @@ export class CouncilNotices {
 
     /** THE PERSON'S ANSWER, from their Deck (deck-answer.ts, the only caller). A refusal is thrown in words, and the item stays. */
     async answer(itemId: string, optionId: string, note: string): Promise<void> {
+        if (this.#p.requests?.owns(itemId)) return this.#p.requests.answer(itemId, optionId, note);
         if (itemId === COUNCILS_STOPPED_ID) {
             if (!this.notices().length) throw new Error(DECK_ITEM_GONE);
             if (optionId !== COUNCILS_STOPPED_DISMISS) throw new Error(`${optionId} is not an answer to this`);
@@ -320,8 +346,9 @@ export class CouncilNotices {
         if (this.#answering.has(key)) throw new Error('Your answer to this is already being recorded.');
         this.#answering.add(key);
         try {
-            const rule = secretIn(note);
-            if (rule !== null) throw new Error(`Your note holds what looks like ${rule}, and agents would read it. Nothing was recorded: take it out and answer again.`);
+            const members = this.#p.store()?.members(asked.owed.council.id) ?? [];
+            const refusal = await noteRefusal(note, members.flatMap((m) => (m.state === 'removed' ? [] : this.#p.agent(m.member) ?? [])), (workspace) => this.#p.env(workspace), true);
+            if (refusal !== null) throw new Error(refusal);
             await this.#do(asked.owed, optionId, note);
             this.#failed.delete(key);
         } catch (error) {
