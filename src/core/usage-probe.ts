@@ -30,6 +30,8 @@ export interface UsageProbePorts {
      * Claude Code afresh (a live state not read yet must not refuse the account the person is signed in to).
      */
     readonly canRead: (account: AccountRecord) => UsageFailure | null | Promise<UsageFailure | null>;
+    /** Whether a read of this account is paid for by use (Tynn #1205): then only the person asks for one. Absent: none is. */
+    readonly costs?: (account: AccountRecord) => Promise<boolean>;
     /** When the account's last reading was shown (a real run's or a probe's), or `null` when it has none. */
     readonly lastReadingAt: (accountId: string) => number | null;
     /** The reading, offered under THAT account (never another's, #1070). */
@@ -37,6 +39,13 @@ export interface UsageProbePorts {
     /** Something the panel shows changed. */
     readonly changed: () => void;
     readonly now: () => number;
+}
+
+export interface UsageProbeAsk {
+    /** The person asked for THIS account, now. */
+    readonly manual?: boolean;
+    /** Genie asks, and an earlier reading does not count: somebody just signed in. */
+    readonly atOnce?: boolean;
 }
 
 export type UsageProbeOutcome = 'read' | 'skipped' | 'failed';
@@ -58,7 +67,7 @@ export class UsageProbes {
 
     constructor(ports: UsageProbePorts) { this.#p = ports; }
 
-    request(account: AccountRecord, options: { readonly manual?: boolean } = {}): Promise<UsageProbeOutcome> {
+    request(account: AccountRecord, options: UsageProbeAsk = {}): Promise<UsageProbeOutcome> {
         const under = this.#running.get(account.id);
         if (under) return under;
         const now = this.#p.now();

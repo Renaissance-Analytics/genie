@@ -35,6 +35,14 @@ export function accountPayment({ live, plan, method }: PaymentFacts): AccountPay
     return planPayment(plan) ?? (method === 'subscription' ? 'subscription' : 'unknown');
 }
 
+/**
+ * WHETHER READING AN ACCOUNT'S USAGE IS ITSELF PAID FOR (Tynn #1205). Claude Code reports an account's limits only in a turn, so a read is a
+ * small turn; Codex answers with no turn. Not known how it is paid: treated as paid for.
+ */
+export function usageReadCosts(_provider: string, _payment: AccountPayment): boolean {
+    return false;
+}
+
 /** The question before such an account becomes the active one: who is billed, and for how many agents. */
 export interface PerUseQuestion {
     readonly label: string;

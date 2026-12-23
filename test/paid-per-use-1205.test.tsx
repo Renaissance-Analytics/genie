@@ -3,13 +3,14 @@ import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { accountPayment, perUseWords, type AccountPayment, type PerUseQuestion } from '../src/core/account-payment.js';
+import { accountPayment, perUseWords, usageReadCosts, type AccountPayment, type PerUseQuestion } from '../src/core/account-payment.js';
 import { accountsActionOf, type AccountsAction, type AccountsActResult } from '../src/core/account-settings.js';
 import type { AccountRecord } from '../src/core/accounts.js';
 import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.js';
 import { ActiveOutService, activeOutView, activeOutWords, whenActiveOut, type AccountRoom, type ActiveOut } from '../src/core/active-out.js';
 import type { ClaudeAccountLive } from '../src/core/claude-accounts.js';
 import { switchTargets } from '../src/core/switch-offer.js';
+import { PROBE_STALE_MS, UsageProbes, type UsageProbePorts } from '../src/core/usage-probe.js';
 import { accountsToOffer, CodexAccountsLive } from '../src/main/claude-accounts-live.js';
 import { ClaudeSignIns, type ClaudeSignInPorts } from '../src/main/claude-sign-ins.js';
 import { AccountsChip } from '../src/renderer/components/AccountsChip.js';
@@ -238,6 +239,66 @@ describe('in the host: no account paid per use becomes the active one without th
     });
 });
 
+describe('reading its usage is a turn somebody pays for: only the person asks for one', () => {
+    function probes(costs: () => Promise<boolean>, over: Partial<UsageProbePorts> = {}) {
+        let now = NOW, changed = 0; const read: string[] = [], offered: string[] = [];
+        const room = { plan: null, window: '7d', leftPct: 60, resetsAtMs: RESET, over: false, windows: [] };
+        const p = new UsageProbes({ read: async (a) => { read.push(a.id); return room; }, canRead: () => null, costs, lastReadingAt: () => null, offer: (a) => { offered.push(a.id); }, changed: () => { changed += 1; }, now: () => now, ...over });
+        return { p, read, offered, changes: () => changed, later: (ms: number) => { now += ms; } };
+    }
+    const team = record(B, 'Team API', { method: 'console' });
+
+    it('a Claude account that is not known to be a subscription costs; Codex reports its limits with no turn', () => {
+        expect((['perUse', 'unknown', 'subscription'] as const).map((p) => [usageReadCosts('claude', p), usageReadCosts('codex', p)])).toEqual([[true, false], [true, false], [false, false]]);
+    });
+    it('the panel opening, staying open, a switch or a sign-in read nothing, and nothing says it is being read', async () => {
+        const w = probes(async () => true);
+        const first = w.p.request(team);
+        expect(w.p.state(B)).toBeNull();
+        expect(await first).toBe('skipped');
+        w.later(PROBE_STALE_MS + 1);
+        expect([await w.p.request(team), await w.p.request(team, { atOnce: true })]).toEqual(['skipped', 'skipped']);
+        expect([w.read, w.offered, w.changes(), w.p.states()]).toEqual([[], [], 0, {}]);
+    });
+    it('the person asks: read once, and not again by itself', async () => {
+        const w = probes(async () => true);
+        expect(await w.p.request(team, { manual: true })).toBe('read');
+        w.later(PROBE_STALE_MS + 1);
+        expect(await w.p.request(team)).toBe('skipped');
+        expect([w.read, w.offered]).toEqual([[B], [B]]);
+    });
+    it('when it cannot be told whether it costs, nothing is read', async () => {
+        const w = probes(async () => { throw new Error('no answer'); });
+        expect([await w.p.request(team), w.read]).toEqual(['skipped', []]);
+    });
+    it('one that turns out to be a subscription after all is read at the next asking, not 15 minutes later', async () => {
+        let costs = true; const w = probes(async () => costs);
+        await w.p.request(team);
+        costs = false;
+        expect([await w.p.request(team), w.read]).toEqual(['read', [B]]);
+    });
+    it('CONTROL: a subscription is read by itself, once in 15 minutes however many ask, and at once after a sign-in', async () => {
+        const w = probes(async () => false);
+        await Promise.all([w.p.request(team), w.p.request(team)]);
+        expect([await w.p.request(team), w.read]).toEqual(['skipped', [B]]);
+        expect([await w.p.request(team, { atOnce: true }), w.read]).toEqual(['read', [B, B]]);
+    });
+    it('the person asking while Genie is finding out makes one read, not two', async () => {
+        let answer!: (costs: boolean) => void;
+        const w = probes(() => new Promise<boolean>((done) => { answer = done; }));
+        const own = w.p.request(team);
+        expect(await w.p.request(team, { manual: true })).toBe('read');
+        answer(false);
+        expect([await own, w.read]).toEqual(['skipped', [B]]);
+    });
+    it('the host asks its provider afresh how it is paid, and only the person\'s own click counts as asking', () => {
+        const host = src('src/main/genie-host.ts');
+        expect(host).toContain('costs: async (account) => usageReadCosts(account.provider, (await paymentOf(account.id, true)).payment),');
+        expect(host.match(/usageProbes\.request\([^\n]*manual: true/g)).toEqual(['usageProbes.request(account, action.manual === true ? { manual: true']);
+        expect(host).toContain('void usageProbes.request(account, { atOnce: true });');
+    });
+});
+
 describe('in the windows', () => {
     const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     let host: HTMLDivElement, root: Root;
@@ -282,6 +343,47 @@ describe('in the windows', () => {
         const out = live({ signedIn: false, billing: 'none', method: 'none', plan: null });
         const both = accountsView([KNOWN[1]!, { ...KNOWN[3]!, configDir: '/g/d' }], [], { claude: B }, { [B]: out, [D]: out })[0]!;
         expect(both.accounts.map((a) => [a.label, a.perUse])).toEqual([['Team API', 'known'], ['Odd', undefined]]);
+    });
+    const READ = '[data-account-usage-paid]';
+    it('its usage says it is read only when asked for, with a small button that says it costs a little and asks for that one', async () => {
+        for (const active of [A, B]) {
+            const onAct = asks(), pop = await popover(active, onAct);
+            const says = [A, B, C, D].map((id) => pop.querySelector(`[data-account="${id}"] ${READ}`)?.textContent ?? null);
+            expect(says).toEqual([null, expect.stringMatching(/^Paid per use: read only when you ask/), null, expect.stringMatching(/^Paid per use: read only when you ask/)]);
+            const card = pop.querySelector(`[data-account="${B}"]`)!, button = card.querySelector('[data-action="check-usage"]')!;
+            expect([button.textContent, card.textContent]).toEqual([expect.stringMatching(/Read once.*costs a little/), expect.not.stringContaining('Usage unknown')]);
+            expect(card.querySelectorAll('[data-action="check-usage"]')).toHaveLength(1);
+            await click(button);
+            expect(onAct.mock.calls.at(-1)![0]).toEqual({ kind: 'read-usage', provider: 'claude', id: B, manual: true });
+            // CONTROL: a subscription as before.
+            expect(pop.querySelector(`[data-account="${C}"] [data-action="check-usage"]`)!.textContent).toContain('Check usage now');
+            await click(host.querySelector('[data-account-chip="claude"]'));
+        }
+    });
+    it('Settings says the same in the row, with the button there and not in the menu', async () => {
+        const onAct = asks(); settings(onAct);
+        const row = (id: string) => host.querySelector(`[data-settings-account="${id}"]`)!;
+        expect([A, B, C, D].map((id) => row(id).querySelector(READ) !== null)).toEqual([false, true, false, true]);
+        await click(row(B).querySelector(`${READ} [data-action="check-usage"]`));
+        expect(onAct.mock.calls.at(-1)![0]).toEqual({ kind: 'read-usage', provider: 'claude', id: B, manual: true });
+        const items = async (id: string) => { await click(row(id).querySelector('[data-row-menu]')); const out = [...document.querySelectorAll('[data-row-item]')].map((e) => e.textContent!.trim()); await click(row(id).querySelector('[data-row-menu]')); return out; };
+        expect(await items(B)).not.toContain('Check usage now');
+        expect(await items(C)).toContain('Check usage now');
+    });
+    it('while the person\'s read runs it says so, and the button waits', async () => {
+        const busy = accountsView(KNOWN, [], { claude: A }, LIVE, { usage: { [B]: { state: 'reading' } } })[0]!;
+        act(() => root.render(<AccountsChip view={busy} offer={null} now={NOW} onAccountsAct={async () => ({ ok: true })} />));
+        await click(host.querySelector('[data-account-chip="claude"]'));
+        const card = document.querySelector(`[data-account-popover="claude"] [data-account="${B}"]`)!;
+        expect(card.querySelector('[data-account-usage-reading]')).not.toBeNull();
+        expect((card.querySelector(`${READ} [data-action="check-usage"]`) as HTMLButtonElement).disabled).toBe(true);
+    });
+    it('CONTROL: a Codex account billed by use is read as today: that costs nothing', async () => {
+        const one = accountsView([{ id: B, provider: 'codex', label: 'Studio', identity: { email: 'studio@example.invalid', plan: 'team_usage_based' }, configDir: '/g/b' }], [], { codex: B })[0]!;
+        act(() => root.render(<AccountsChip view={one} offer={null} now={NOW} onAccountsAct={async () => ({ ok: true })} />));
+        await click(host.querySelector('[data-account-chip="codex"]'));
+        const card = document.querySelector(`[data-account-popover="codex"] [data-account="${B}"]`)!;
+        expect([badge(card)?.textContent, card.querySelector(READ), card.querySelector('[data-action="check-usage"]')!.textContent]).toEqual(['Paid per use', null, expect.stringContaining('Check usage now')]);
     });
     it('they are not among the accounts to switch to next, but under a heading of their own', async () => {
         const pop = await popover(A);
