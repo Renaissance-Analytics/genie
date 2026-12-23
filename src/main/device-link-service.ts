@@ -136,12 +136,20 @@ export class DeviceLinkService {
 
     constructor(options: DeviceLinkServiceOptions) {
         this.#options = options;
+        this.#hearRefusals(options.browsers);
         // The door learned a host's CA (or moved): each window browsing through it is told, so its browser trusts that CA.
         options.browsers?.onChange((workstationId) => {
             for (const r of this.#relays.values()) {
                 if (r.workstationId !== workstationId || r.via === null || r.closed) continue;
                 this.#options.send(r.owner, { type: 'via', channel: r.id, port: r.via.port(), ca: r.via.ca() });
             }
+        });
+    }
+
+    #hearRefusals(browsers: RemoteBrowsers | undefined): void {
+        // Why a site did not open (Tynn #1261): said on each channel that browses that workstation.
+        browsers?.onRefused((workstationId, host, reason) => {
+            for (const r of this.#relays.values()) if (r.workstationId === workstationId && r.via !== null && !r.closed) this.#options.send(r.owner, { type: 'siteRefused', channel: r.id, host, reason });
         });
     }
 

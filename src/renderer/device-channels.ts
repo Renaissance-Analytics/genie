@@ -12,7 +12,7 @@ import { DEVICE_PIECE_CHARS, FrameJoiner, framePieces } from '../core/device-fra
 export type DeviceOpened = { ok: true; channel: string } | { ok: false; reason: string };
 export type RelayOpenedForWindow = { ok: true; channel: string } | { ok: false; reason: string; stage?: 'tynn' | 'relay'; offline?: boolean };
 /** Where the browser window opens, and what it is called (cosmetic; device-link-protocol.ts). */
-export interface BrowserView { readonly title?: string; readonly anchor?: { x: number; y: number; width: number; height: number } | null }
+export interface BrowserView { readonly title?: string; /** That machine's name, and why none of its sites opens (Tynn #1261). */ readonly machine?: string; readonly notice?: string; readonly anchor?: { x: number; y: number; width: number; height: number } | null }
 
 export interface DeviceChannelsPorts {
     /** A protocol call on the session; rejects with the host's reason. */

@@ -56,7 +56,7 @@ function browserRemote(raw: unknown): BrowserRemote {
     const fine = typeof r.key === 'string' && r.key.startsWith('relay:') && typeof r.title === 'string' && typeof r.port === 'number'
         && (typeof r.ca === 'string' || r.ca === null) && Array.isArray(r.hosts) && r.hosts.every((h) => typeof h === 'string');
     if (!fine) throw new Error('that is not another workstation to browse');
-    return { key: r.key as string, title: r.title as string, port: r.port as number, ca: r.ca as string | null, hosts: r.hosts as string[] };
+    return { key: r.key as string, title: r.title as string, port: r.port as number, ca: r.ca as string | null, hosts: r.hosts as string[], ...(typeof r.machine === 'string' ? { machine: r.machine } : {}), ...(typeof r.notice === 'string' ? { notice: r.notice } : {}) };
 }
 
 /** The Genie window that asked for the browser, in screen coordinates: where the browser window opens (Tynn #739). */
@@ -224,6 +224,14 @@ export class BrowserService {
                 if (typeof key !== 'string' || typeof port !== 'number' || (typeof ca !== 'string' && ca !== null)) throw new Error('that is not a door to another workstation');
                 if (this.#browser === null) this.#held = this.#held.map((e) => (e.kind === 'open' && e.remote?.key === key ? { ...e, remote: { ...e.remote, port, ca } } : e));
                 else this.#emit({ kind: 'remoteVia', key, port, ca });
+                return null;
+            }
+            case 'remoteRefused': {
+                const [key, name, reason] = args;
+                const host = genSiteName(name);
+                if (typeof key !== 'string' || !key.startsWith('relay:') || host === null || typeof reason !== 'string') throw new Error('that is not a site another workstation refused');
+                // With no browser linked there is no tab to say it in.
+                if (this.#browser !== null) this.#emit({ kind: 'remoteRefused', key, host, reason });
                 return null;
             }
             case 'register': {

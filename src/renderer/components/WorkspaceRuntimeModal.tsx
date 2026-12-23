@@ -9,7 +9,7 @@ import type { SiteGuest } from './hosting-rows.js';
  * "Other features that have config like bg process and sites can open those config screens in modals like genie 1
  * did"). Opened from the workspace row's indicators. The Hosting tab's own panel and rows, scoped to this workspace.
  */
-export function WorkspaceRuntimeModal({ kind, workspace, data, onAction, onClose, guest: _guest, shared: _shared }: {
+export function WorkspaceRuntimeModal({ kind, workspace, data, onAction, onClose, guest, shared }: {
     kind: 'processes' | 'sites';
     workspace: { id: string; path: string; name?: string | undefined };
     data: FeatureData;
@@ -23,10 +23,10 @@ export function WorkspaceRuntimeModal({ kind, workspace, data, onAction, onClose
 }) {
     const name = workspace.name ?? workspace.id;
     const hosting = data.hosting;
-    const sites = (hosting?.sites ?? []).filter((s) => s.workspaceId === workspace.id);
+    const sites = (shared?.sites ?? hosting?.sites ?? []).filter((s) => s.workspaceId === workspace.id);
     const processes = (hosting?.processes ?? []).filter((p) => p.workspaceId === workspace.id);
     // The Add-a-site form, here when it was asked for here (this workspace) — the Hosting tab's own form and fields.
-    const adding = hosting?.adding && hosting.adding.workspaceId === workspace.id ? hosting.adding : null;
+    const adding = guest === undefined && hosting?.adding && hosting.adding.workspaceId === workspace.id ? hosting.adding : null;
     return (
         <Modal open onClose={onClose} size="lg">
             <Modal.Header>{kind === 'processes' ? `Background processes — ${name}` : `Sites — ${name}`}</Modal.Header>
@@ -37,9 +37,10 @@ export function WorkspaceRuntimeModal({ kind, workspace, data, onAction, onClose
                     ) : (
                         <>
                             <div className="flex items-center gap-3 px-5 py-2 text-sm">
-                                {sites.length === 0 ? <span className="text-[var(--fg-3)]">No sites in {name} yet.</span> : null}
-                                <Button size="xs" type="button" data-action="add-site" className="ml-auto rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]" onClick={() => onAction({ kind: 'hosting.addSite', workspaceId: workspace.id, repoPath: workspace.path })}>Add a site</Button>
+                                {sites.length === 0 && !shared?.refusal ? <span className="text-[var(--fg-3)]">No sites in {name} yet.</span> : null}
+                                {guest === undefined ? <Button size="xs" type="button" data-action="add-site" className="ml-auto rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]" onClick={() => onAction({ kind: 'hosting.addSite', workspaceId: workspace.id, repoPath: workspace.path })}>Add a site</Button> : null}
                             </div>
+                            {shared?.refusal ? <p data-shared-sites-refusal="" className="px-5 py-2 text-sm text-[var(--fg-3)]">{shared.refusal}</p> : null}
                             {adding ? (
                                 <AddSiteForm
                                     root={adding.repoPath}
@@ -57,7 +58,7 @@ export function WorkspaceRuntimeModal({ kind, workspace, data, onAction, onClose
                                 />
                             ) : null}
                             {sites.length > 0 ? (
-                                <SiteList sites={sites} editing={hosting?.editing ?? null} onAction={onAction} frontDoor={hosting?.frontDoor} />
+                                <SiteList sites={sites} editing={hosting?.editing ?? null} onAction={onAction} frontDoor={hosting?.frontDoor} guest={guest} />
                             ) : null}
                         </>
                     )}

@@ -60,7 +60,7 @@ export function runBrowserLink(ports: BrowserLinkPorts): { readonly linked: Prom
         else if (event.kind === 'closeSingle') ports.closeSingle?.(event.panelKey);
         else if (event.kind === 'openSingle') { if (known) ports.openSingle?.(event.panelKey, event.url); else held.push(() => ports.openSingle?.(event.panelKey, event.url)); }
         else if (event.kind === 'pageCall') { if (client) ports.pageCall?.(event, client); }
-        else if (event.kind === 'remoteRefused') return;
+        else if (event.kind === 'remoteRefused') ports.remoteRefused?.(event.key, event.host, event.reason);
         else if (event.kind === 'remoteVia') ports.remoteVia?.(event.key, event.port, event.ca);
         else {
             const open = (): void => {

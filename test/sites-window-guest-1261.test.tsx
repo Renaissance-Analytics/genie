@@ -97,6 +97,7 @@ describe('who is a guest', () => {
         expect(siteGuestOf({ connected: true, isOwner: false })).toBe('open');
         expect(siteGuestOf({ connected: true, isOwner: false, readonly: true })).toBe('look');
         expect(siteGuestOf({ connected: true, isOwner: false, viewOnly: true })).toBe('look');
+        expect(siteGuestOf({ connected: true, isOwner: false, locked: true })).toBe('look');
     });
 });
 

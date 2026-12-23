@@ -50,6 +50,7 @@ export interface DeviceLinkProtocol {
 
 const NOT_A_DEVICE = 'another machine is reached over ws:// or wss://';
 const TITLE_MAX = 200;
+const NOTICE_MAX = 400;
 
 /** The asking window's place on screen, cosmetic: where the browser window opens over it (Tynn #739). */
 function anchorOf(raw: unknown): { x: number; y: number; width: number; height: number } | null {
@@ -102,10 +103,12 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
                     browsing.set(channel, via.workstationId);
                     const address = typeof args[1] === 'string' ? args[1] : null;
                     const hosts = Array.isArray(args[2]) ? args[2].filter(isGenHost) : [];
-                    const view = (args[3] ?? {}) as { title?: unknown; anchor?: unknown };
+                    const view = (args[3] ?? {}) as { title?: unknown; anchor?: unknown; machine?: unknown; notice?: unknown };
+                    const text = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim() !== '' ? v.slice(0, max) : null);
+                    const [machine, notice] = [text(view.machine, TITLE_MAX), text(view.notice, NOTICE_MAX)];
                     const title = typeof view.title === 'string' && view.title.trim() !== '' ? view.title.slice(0, TITLE_MAX) : 'another workstation';
                     try {
-                        await ports.openBrowser([address, 'user-gesture', { key: `relay:${via.workstationId}`, title, port: via.port, ca: via.ca, hosts }, anchorOf(view.anchor)]);
+                        await ports.openBrowser([address, 'user-gesture', { key: `relay:${via.workstationId}`, title, port: via.port, ca: via.ca, hosts, ...(machine !== null ? { machine } : {}), ...(notice !== null ? { notice } : {}) }, anchorOf(view.anchor)]);
                         return { ok: true };
                     } catch (error) {
                         return { ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -125,7 +128,11 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
                 if (workstationId) ports.remoteVia(`relay:${workstationId}`, event.port, event.ca);
                 return [];
             }
-            if (event.type === 'siteRefused') return [];
+            if (event.type === 'siteRefused') {
+                const workstationId = browsing.get(event.channel);
+                if (workstationId) ports.remoteRefused(`relay:${workstationId}`, event.host, event.reason);
+                return [];
+            }
             if (event.type === 'closed') { browsing.delete(event.channel); return [{ type: 'closed', channel: event.channel, reason: event.reason }]; }
             if (event.type === 'step') return [{ type: 'step', workstationId: event.workstationId, step: event.step }];
             const pieces = framePieces(event.text);

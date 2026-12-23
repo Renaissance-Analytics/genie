@@ -120,10 +120,11 @@ export async function runBrowserProcess(): Promise<void> {
             if (remote) remoteDoors.set(remote.key, { port: remote.port, ca: remote.ca });
             // Its door is read live: a reconnect moves it, and the host's CA is known only after its first site is asked for.
             // `anchor`: the Genie window that asked, which the browser window opens over (Tynn #739).
-            const answer = windows?.open(url ?? undefined, activation, remote ? { key: remote.key, title: remote.title, hosts: remote.hosts, port: () => remoteDoors.get(remote.key)?.port ?? remote.port, ca: () => remoteDoors.get(remote.key)?.ca ?? null } : undefined, anchor);
+            const answer = windows?.open(url ?? undefined, activation, remote ? { key: remote.key, title: remote.title, machine: remote.machine ?? remote.title, notice: remote.notice ?? null, hosts: remote.hosts, port: () => remoteDoors.get(remote.key)?.port ?? remote.port, ca: () => remoteDoors.get(remote.key)?.ca ?? null } : undefined, anchor);
             if (answer && !answer.ok) log(`open refused: ${answer.error}`);
         },
         remoteVia: (key, port, ca) => { if (remoteDoors.has(key)) remoteDoors.set(key, { port, ca }); },
+        remoteRefused: (key, host, reason) => { windows?.siteRefused(key, host, reason); },
         openSingle: (panelKey, url) => { opened = true; windows?.openSingle(panelKey, url); },
         closeSingle: (panelKey) => { windows?.closeSingle(panelKey); },
         quit: () => { app.quit(); },

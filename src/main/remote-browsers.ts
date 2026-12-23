@@ -36,6 +36,7 @@ export class RemoteBrowsers {
     readonly #makeDoor: MakeDoor;
     readonly #by = new Map<string, Entry>();
     readonly #changed = new Set<(workstationId: string) => void>();
+    readonly #refused = new Set<(workstationId: string, host: string, reason: string) => void>();
 
     /** A door learned its host's CA (Tynn #552): genie-host tells the window browsing through it. */
     onChange(listener: (workstationId: string) => void): () => void {
@@ -44,8 +45,9 @@ export class RemoteBrowsers {
     }
 
     /** The other machine did not open a site, and why (Tynn #1261): the browser drops what a refused CONNECT says. */
-    onRefused(_listener: (workstationId: string, host: string, reason: string) => void): () => void {
-        return () => {};
+    onRefused(listener: (workstationId: string, host: string, reason: string) => void): () => void {
+        this.#refused.add(listener);
+        return () => { this.#refused.delete(listener); };
     }
 
     constructor(makeDoor: MakeDoor) {
@@ -73,6 +75,7 @@ export class RemoteBrowsers {
                             fresh.ca = opened.ca;
                             for (const l of [...this.#changed]) l(workstationId);
                         }
+                        if (!opened.ok) for (const l of [...this.#refused]) l(workstationId, host, opened.reason);
                         return opened;
                     },
                 }),

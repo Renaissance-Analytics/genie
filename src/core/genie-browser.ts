@@ -168,7 +168,7 @@ export type BrowserAction =
     | { readonly kind: 'loading'; readonly id: string }
     | { readonly kind: 'loaded'; readonly id: string }
     | { readonly kind: 'navigated'; readonly id: string; readonly url: string; readonly title: string | null; readonly canGoBack: boolean; readonly canGoForward: boolean }
-    | { readonly kind: 'failed'; readonly id: string; readonly url: string; readonly description: string };
+    | { readonly kind: 'failed'; readonly id: string; readonly url: string; readonly description: string; /** Why, in words, shown in place of the engine's (Tynn #1261). */ readonly reason?: string };
 
 /** The window's tabs after `action`. An action for a tab that is not there returns `state` itself. */
 export function browserReduce(state: BrowserState, action: BrowserAction): BrowserState {
@@ -199,6 +199,6 @@ export function browserReduce(state: BrowserState, action: BrowserAction): Brows
         case 'navigated':
             return change({ url: action.url, title: action.title, canGoBack: action.canGoBack, canGoForward: action.canGoForward });
         case 'failed':
-            return change({ loading: false, error: `Couldn't load ${action.url} (${action.description}).` });
+            return change({ loading: false, error: action.reason ?? `Couldn't load ${action.url} (${action.description}).` });
     }
 }

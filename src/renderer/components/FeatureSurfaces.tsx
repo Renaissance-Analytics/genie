@@ -396,12 +396,12 @@ export function FlowsSurface({ data, onAction, workspaces = [] }: SurfaceProps) 
  * once, is never sent twice, and ends in success or the reason with Retry. The Hosting tab and a workspace's Sites modal
  * both draw this, so the rule cannot differ between them. The one place the rows hold state; SiteRow stays hook-free.
  */
-export function SiteList({ sites, editing, onAction, workspaces = [], frontDoor, guest: _guest }: { guest?: SiteGuest | undefined; sites: readonly HostedSite[]; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; workspaces?: readonly { id: string; path: string; name?: string | undefined }[]; /** Tynn #1103: what each row says about the person's normal browser. */ frontDoor?: FrontDoorStatus | undefined }) {
+export function SiteList({ sites, editing, onAction, workspaces = [], frontDoor, guest }: { guest?: SiteGuest | undefined; sites: readonly HostedSite[]; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; workspaces?: readonly { id: string; path: string; name?: string | undefined }[]; /** Tynn #1103: what each row says about the person's normal browser. */ frontDoor?: FrontDoorStatus | undefined }) {
     const siteActions = useSiteActions(onAction);
     return (
         <ul className="divide-y divide-[var(--border-1)]">
             {sites.map((s) => (
-                <SiteRow key={s.id} site={s} editing={editing?.siteId === s.id ? editing : null} pending={siteActions.pending(s.id)} refusal={siteActions.refusal(s.id)} onAction={(a) => { siteActions.click(a); }} {...(workspaces.length > 0 ? { workspace: workspaceLabel(workspaces, s.workspaceId) } : {})} {...(frontDoor ? { reach: siteReach(frontDoor, s.host) } : {})} />
+                <SiteRow key={s.id} guest={guest} site={s} editing={editing?.siteId === s.id ? editing : null} pending={siteActions.pending(s.id)} refusal={siteActions.refusal(s.id)} onAction={(a) => { siteActions.click(a); }} {...(workspaces.length > 0 ? { workspace: workspaceLabel(workspaces, s.workspaceId) } : {})} {...(frontDoor ? { reach: siteReach(frontDoor, s.host) } : {})} />
             ))}
         </ul>
     );
@@ -459,13 +459,13 @@ function siteStep(s: HostedSite, pending: SitePending | null): SiteRowStep | nul
  * starting (slow) past the first window, with Retry. It ends green (running) or red (failed or exited: the reason, and
  * Retry). A refused click says why on the row, with Retry. Icons, not words: each control is an icon named by its label.
  */
-export function SiteRow({ site: s, editing, onAction, pending = null, refusal = null, workspace, reach = null }: { site: HostedSite; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; pending?: SitePending | null; refusal?: SiteRefusal | null; workspace?: string; /** Tynn #1103: the host's real trust + hosts state for this site. */ reach?: SiteReach | null }) {
+export function SiteRow({ site: s, editing, onAction, pending = null, refusal = null, workspace, reach = null, guest }: { site: HostedSite; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; pending?: SitePending | null; refusal?: SiteRefusal | null; workspace?: string; /** Tynn #1103: the host's real trust + hosts state for this site. */ reach?: SiteReach | null  guest?: SiteGuest | undefined }) {
     const step = siteStep(s, pending);
     const busy = pending !== null;
     const up = s.state === 'running' || s.state === 'restarting' || s.state === 'external';
     // Failed (no answer past the ceiling, or the supervisor gave up) or exited: Retry starts it again on fresh ports.
     const down = (s.state === 'failed' || s.state === 'exited') && s.processIds.length > 0;
-    const rowActions = siteRowActions(s, { editing: editing !== null, reach });
+    const rowActions = siteRowActions(s, { editing: editing !== null, reach, guest });
     const run = (a: RowAction) => { for (const act of a.acts) onAction(act); };
     // A click whose control waits in the menu (Restart) spins the menu's button: progress is never invisible.
     const menuInFlight = busy && !rowActions.primary.some((a) => a.acts.some((x) => x.kind === PENDING_ACTION[pending!])) && rowActions.menu.some((a) => a.acts.some((x) => x.kind === PENDING_ACTION[pending!]));
@@ -509,7 +509,7 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
             <span className="text-sm font-medium">{s.host}</span>
             {workspace ? <Badge variant="soft" size="sm">{workspace}</Badge> : null}
             {/* Tynn #1103: whether it opens in the person's normal browser, from the host's trust store and hosts file. */}
-            {reach ? (
+            {reach && guest === undefined ? (
                 <span data-site-reach={reach.kind} title={reach.why} className={`inline-flex items-center gap-1 text-xs ${reach.kind === 'browser' ? 'text-[var(--success)]' : 'text-[var(--fg-3)]'}`}>
                     <Icon name={reach.kind === 'browser' ? 'globe' : 'info'} size="xs" />
                     {reach.words}
@@ -533,7 +533,7 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
                 </span>
             )}
             {/* It has not run on this machine: exactly what Start runs, whole, before anyone presses it. */}
-            {s.firstStart ? (
+            {s.firstStart && guest === undefined ? (
                 <span data-site-first-start className="basis-full text-sm text-[var(--fg-3)]">
                     <span {...(s.firstStart.changed ? { 'data-site-first-start-changed': '' } : {})} className={s.firstStart.changed ? 'text-[var(--warning)]' : undefined}>
                         {s.firstStart.changed ? 'Changed since it last ran here. Start runs' : 'Not run on this machine yet. Start runs'}
@@ -582,12 +582,14 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
     );
 }
 
-export function HostingSurface({ data, onAction, onNavigate, adding, onCloseForm, workspaces = [], tab, commandRun }: SurfaceProps) {
+export function HostingSurface({ data, onAction, onNavigate, adding: asked, onCloseForm, workspaces = [], tab, commandRun, guest }: SurfaceProps) {
     const hosting = data.hosting;
+    // Adding is the machine's owner's (Tynn #1261).
+    const adding = guest === undefined ? asked : undefined;
     return (
         <div data-surface="hosting" className="flex h-full min-h-0 flex-col">
             <Header title="Hosting">
-                <form
+                {guest === undefined ? <form
                     className="ml-auto flex items-center gap-2"
                     onSubmit={(e) => { e.preventDefault(); const w = pickedWorkspace(e.currentTarget, workspaces, 'workspace'); if (w) onAction({ kind: 'hosting.addSite', workspaceId: w.id, repoPath: w.path }); }}
                 >
@@ -595,7 +597,7 @@ export function HostingSurface({ data, onAction, onNavigate, adding, onCloseForm
                     <Button size="xs" type="submit" disabled={workspaces.length === 0} className="rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px] disabled:opacity-50">
                         Add a site
                     </Button>
-                </form>
+                </form> : null}
             </Header>
             {adding?.kind === 'site' ? (
                 <AddSiteForm
@@ -631,7 +633,7 @@ export function HostingSurface({ data, onAction, onNavigate, adding, onCloseForm
             ) : (
                 <>
                 {(hosting.problems ?? []).map((p) => <p key={p} data-hosting-problem className="border-b border-[var(--border-1)] px-5 py-2 text-sm text-[var(--fg-3)]">{p}</p>)}
-                <FrontDoorLines frontDoor={hosting.frontDoor} onAction={onAction} />
+                {guest === undefined ? <FrontDoorLines frontDoor={hosting.frontDoor} onAction={onAction} /> : null}
                 <Tabs key={tab ?? 'sites'} defaultTab={tab ?? 'sites'} variant="underline" className="flex min-h-0 flex-1 flex-col">
                     <Tabs.List className="px-5">
                         <Tabs.Tab value="sites">Sites</Tabs.Tab>
@@ -641,9 +643,9 @@ export function HostingSurface({ data, onAction, onNavigate, adding, onCloseForm
                     <Tabs.Panels className="min-h-0 flex-1 overflow-auto">
                         <Tabs.Panel value="sites">
                             {hosting.sites.length === 0 ? (
-                                <Empty>No sites yet. Add a site to serve a repo at its own .gen name.</Empty>
+                                <Empty>{guest === undefined ? 'No sites yet. Add a site to serve a repo at its own .gen name.' : 'No sites yet.'}</Empty>
                             ) : (
-                                <SiteList sites={hosting.sites} editing={hosting.editing ?? null} onAction={onAction} workspaces={workspaces} frontDoor={hosting.frontDoor} />
+                                <SiteList sites={hosting.sites} editing={hosting.editing ?? null} onAction={onAction} workspaces={workspaces} frontDoor={hosting.frontDoor} guest={guest} />
                             )}
                         </Tabs.Panel>
                         <Tabs.Panel value="processes">

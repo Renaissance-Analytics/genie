@@ -42,16 +42,35 @@ export const SHARED_SITES_EVENT = 'shared-sites';
 export const OLD_HOST_REFUSAL = "only the owner's own control link may browse this workstation's sites";
 
 /** Why a guest may not open `host`, or null. `workspaceId`: the one workspace its link shares; null = the whole machine. */
-export function guestSiteRefusal(_input: { host: string; workspaceId: string | null; hostName: string; sites: readonly SiteFact[]; routes: readonly RouteFact[] }): string | null {
-    return OLD_HOST_REFUSAL;
+export function guestSiteRefusal({ host, workspaceId, hostName, sites, routes }: { host: string; workspaceId: string | null; hostName: string; sites: readonly SiteFact[]; routes: readonly RouteFact[] }): string | null {
+    const name = host.toLowerCase();
+    // One answer for another workspace's site, a name of Genie's own and a name nobody has: a guest learns nothing by asking.
+    const notShared = workspaceId === null ? `${name} is not a site of a workspace on ${hostName}` : `${name} is not a site of the workspace this link shares`;
+    const mine = sites.filter((s) => s.host.toLowerCase() === name && (workspaceId === null || s.workspaceId === workspaceId));
+    if (mine.length === 0) return notShared;
+    const answering = routes.filter((r) => r.host.toLowerCase() === name);
+    if (answering.length === 0) return `${name} is not running on ${hostName}; its owner can start it there`;
+    // The front door must answer the name with that very site, and with nothing else.
+    const targets = new Set(mine.filter((s) => s.port !== null).map((s) => `127.0.0.1:${s.port}`));
+    return answering.every((r) => targets.has(r.target)) ? null : notShared;
 }
 
 /** The sites a guest is shown: those of the workspace its link shares, or of every workspace. */
-export function sharedSites(_input: { workspaceId: string | null; sites: readonly SiteFact[]; routes: readonly RouteFact[]; refusal: string | null }): SharedSite[] {
-    return [];
+export function sharedSites({ workspaceId, sites, routes, refusal }: { workspaceId: string | null; sites: readonly SiteFact[]; routes: readonly RouteFact[]; refusal: string | null }): SharedSite[] {
+    return sites
+        .filter((s) => workspaceId === null || s.workspaceId === workspaceId)
+        .map((s) => ({
+            id: s.id, name: s.name, host: s.host, workspaceId: s.workspaceId, state: s.state,
+            open: refusal === null && guestSiteRefusal({ host: s.host, workspaceId, hostName: '', sites, routes }) === null,
+        }));
 }
 
+const REASON_MAX = 300;
+
 /** What the browser shows when the other machine did not open `host`, in that machine's own words. */
-export function siteRefusalWords(input: { host: string; machine: string; reason: string }): string {
-    return input.reason;
+export function siteRefusalWords({ host, machine, reason }: { host: string; machine: string; reason: string }): string {
+    // Another machine's text: one line, no control characters, a length a person reads.
+    const line = reason.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\.$/, '');
+    const said = line === '' ? `${machine} gave no reason` : line.length > REASON_MAX ? `${line.slice(0, REASON_MAX)}…` : line;
+    return `${host} did not open: ${said}.${line === OLD_HOST_REFUSAL ? ` The Genie on ${machine} needs the update.` : ''}`;
 }

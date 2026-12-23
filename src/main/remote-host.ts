@@ -1,4 +1,4 @@
-import { OLD_HOST_REFUSAL, type RouteFact, type SiteFact } from '../core/shared-sites.js';
+import { guestSiteRefusal, SHARED_SITES_EVENT, sharedSites, type RouteFact, type SharedSitesAnswer, type SiteFact } from '../core/shared-sites.js';
 import { LatestPush } from '../core/latest-push.js';
 import { isGenieOwnScratch } from './scratch-terminal.js';
 import { readRegistryRead } from './registry-protocol.js';
@@ -387,6 +387,9 @@ export class RemoteHost {
      * connection: leaving and coming back does not undo it.
      */
     readonly #viewOnly = new Set<string>();
+    #sharedSites: SharedSitesPort | null = null;
+    #offSharedSites: (() => void) | null = null;
+    readonly #siteAccessListeners = new Set<() => void>();
     /**
      * The host API's events, listened to ONLY while an authenticated connection exists (genie#1200). Listening builds an
      * agent's whole detail on every update of every agent (host-api.ts), and with no one connected #broadcast sent it to
@@ -640,16 +643,52 @@ export class RemoteHost {
     }
 
     /** This host's sites, as its own registry and front door hold them (Tynn #1261); null = it serves none. */
-    setSharedSites(_port: SharedSitesPort | null): void {}
-
-    /** Why this connection may not open a stream to `host`, or null. */
-    siteRefusal(_socket: ServerConnection, _host: string): string | null {
-        return OLD_HOST_REFUSAL;
+    setSharedSites(port: SharedSitesPort | null): void {
+        this.#offSharedSites?.();
+        this.#sharedSites = port;
+        this.#offSharedSites = port?.onChange(() => {
+            for (const l of [...this.#siteAccessListeners]) l();
+            for (const c of this.#connections.values()) {
+                if (c.auth !== null && !c.local && !c.auth.isOwner && !c.stationLink && c.outside === null) this.#send(c, { kind: 'event', channel: SHARED_SITES_EVENT, payload: {} });
+            }
+        }) ?? null;
     }
 
-    /** Who may open which site may have changed: every open stream is judged again. */
-    onSiteAccess(_listener: () => void): () => void {
-        return () => {};
+    /**
+     * WHY THIS CONNECTION MAY NOT OPEN A STREAM TO `host`, or null (Tynn #1261, SECURITY). The one place it is decided, from
+     * what this host knows of the connection now, never from what the other end says. Deny by default: only somebody let in
+     * here, with control, whom the person here did not set to view only. The owner then browses everything the front door
+     * answers, as before; a guest, only a site this host's own registry places in what its link shares.
+     */
+    siteRefusal(socket: ServerConnection, host: string): string | null {
+        const connection = [...this.#connections.values()].find((c) => c.socket === socket);
+        // The relay admits a guest before the person here pressed Allow (Tynn #731): until then nothing opens.
+        if (!connection || connection.auth === null) return `${this.#hostName} has not let this connection in`;
+        const none = this.#noSites(connection);
+        if (none !== null) return none;
+        if (connection.auth.isOwner) return null;
+        const port = this.#sharedSites!;
+        return guestSiteRefusal({ host, workspaceId: connection.auth.workspaceId, hostName: this.#hostName, sites: port.sites(), routes: port.routes() });
+    }
+
+    /** Why an admitted connection opens no site at all, whichever it asks for; null = it may open some. */
+    #noSites(connection: Connection): string | null {
+        const auth = connection.auth!;
+        if (connection.outside !== null) return connection.outside;
+        if (connection.stationLink) return `a link from another workstation's host carries agent mail only`;
+        if (auth.readonly) return `${auth.label} has read-only access to ${this.#hostName}`;
+        const view = this.#viewOnlyRefusal(connection);
+        if (view !== null) return view;
+        if (auth.isOwner) return null;
+        if (this.#locked) return `${this.#hostName} is locked`;
+        return this.#sharedSites === null ? `${this.#hostName} serves no sites` : null;
+    }
+
+    /** Who may open which site may have changed (a person's mode, the lock, a site): every open stream is judged again. */
+    onSiteAccess(listener: () => void): () => void {
+        const off = this.onChange(listener);
+        this.#siteAccessListeners.add(listener);
+        return () => { off(); this.#siteAccessListeners.delete(listener); };
     }
 
     connections(): Array<{ id: string; label: string; isOwner: boolean; workspaceId: string | null; driving: boolean; mode: DriveMode }> {
@@ -1046,8 +1085,14 @@ export class RemoteHost {
                 this.#api.tynnWatch?.unwatch(watch.kind, watch.viewId);
                 return ok({ unwatched: true });
             }
-            case 'sites.shared':
-                return refuse('not yet');
+            // THE SITES A SHARE LINK SHARES (Tynn #1261), for its guest's window: which workspace is the grant's, never the caller's.
+            case 'sites.shared': {
+                if (connection.local) return refuse(`${method} is for a window on another machine`);
+                const refusal = this.#noSites(connection);
+                const port = this.#sharedSites;
+                const answer: SharedSitesAnswer = { refusal, sites: port ? sharedSites({ workspaceId: auth.workspaceId, sites: port.sites(), routes: port.routes(), refusal }) : [] };
+                return ok(answer);
+            }
             case 'files.watch':
             case 'files.unwatch':
             case 'files.watchState': {

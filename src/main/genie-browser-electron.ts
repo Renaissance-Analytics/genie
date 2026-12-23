@@ -1,4 +1,5 @@
 import { BrowserWindow, Menu, WebContentsView, app, ipcMain, safeStorage, screen, session, shell, type IpcMainInvokeEvent, type Session } from 'electron';
+import { siteRefusalWords } from '../core/shared-sites.js';
 import { browserWindowBounds, browserWindowMove, type Rect } from '../core/browser-placement.js';
 import { menuAnchor, sitesMenuItems } from '../core/browser-sites.js';
 import { loadWindowPage } from './window-pages.js';
@@ -156,6 +157,10 @@ export interface RemoteBrowsing {
     /** One window and one session per key (`relay:<workstation id>`). */
     readonly key: string;
     readonly title: string;
+    /** That machine's name, in the words of a site it did not open (Tynn #1261). */
+    readonly machine: string;
+    /** Why none of its sites opens over this link; null = nothing to say. */
+    readonly notice: string | null;
     port(): number;
     ca(): string | null;
     readonly hosts: readonly string[];
@@ -172,6 +177,8 @@ export interface GenieBrowserWindows {
     /** A panel's site alone in its own window (the owner: "a single site ux"), with the browser's store. */
     openSingle(panelKey: string, url: string): void;
     closeSingle(panelKey: string): void;
+    /** Another workstation did not open a site, and why (Tynn #1261): its window says so, in place of the engine's error. */
+    siteRefused(key: string, host: string, reason: string): void;
     /** One line for this machine's window, shown now and in any made later. `restart`: with the way out beside it. */
     setNotice(notice: string | null, restart?: boolean): void;
 }
@@ -411,6 +418,10 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
             noticeRestart = restart;
             for (const [key, entry] of windows) if ((key === LOCAL || key.startsWith(SINGLE)) && !entry.win.isDestroyed()) entry.browser.setNotice(next, restart);
         },
+        siteRefused(key, host, reason) {
+            const machine = remotes.get(key)?.machine;
+            if (machine !== undefined) windows.get(key)?.browser.refused(host, siteRefusalWords({ host, machine, reason }));
+        },
         openSingle(panelKey, url) {
             const key = `${SINGLE}${panelKey}`;
             let entry = windows.get(key);
@@ -443,6 +454,7 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
                 placeOpen(entry!.win, activation, anchor);
                 bringUp(entry!.win, { activation, reason: `Genie browser (${key})`, label: 'browser', ...(options.ledger ? { ledger: options.ledger } : {}) });
             }
+            if (remote) entry!.browser.setNotice(remote.notice);
             // No address: the welcome page (Tynn #740), a fresh window's first view, never the first site served.
             const target = address ?? null;
             if (target === null) return { ok: true };
