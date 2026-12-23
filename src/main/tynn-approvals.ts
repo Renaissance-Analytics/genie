@@ -58,6 +58,8 @@ export interface TynnApprovalPorts {
     /** Add agent, and Start: the person's own (project.json, AGENT.md, the registry; the session). */
     create(workspaceId: string, agent: { name: string; purpose: string }): Promise<{ ok: true; id: string } | { ok: false; reason: string }>;
     start(agentId: string): Promise<Done>;
+    /** Whether that agent runs right now, whoever started it. */
+    running(agentId: string): boolean;
     /** The Approves not finished yet, on disk ({@link KeptApprove}). `save` ends when they are written. */
     readonly kept: { load(): unknown; save(rows: readonly KeptApprove[]): Promise<void> };
     /** Safe mode: nothing starts by itself. The person's own Try again does. */
@@ -113,7 +115,9 @@ export class TynnApprovals {
     }
 
     /** Whether what is not in `items` is known not to wait (activity-log-host.ts): Tynn answered this sign-in with its list. */
-    isRead(): boolean { return this.#read; }
+    isRead(_deckId = ''): boolean { return this.#read; }
+
+    async seen(_name?: string): Promise<void> {}
 
     /** Reads what waits, and finishes what the person approved. Decides nothing. */
     async tick(): Promise<void> {
@@ -351,6 +355,8 @@ export class TynnApprovals {
         for (const listener of [...this.#listeners]) { try { listener(); } catch { /* the next change announces again */ } }
     }
 }
+
+export function readKeptFile(_file: string): unknown { return []; }
 
 /** Asks at once, then every half minute and whenever the sign-in changes. */
 export function startTynnApprovals(approvals: TynnApprovals, onAccountChange: (listener: () => void) => () => void): { stop(): void } {

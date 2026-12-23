@@ -2410,6 +2410,7 @@ async function main(): Promise<void> {
             if (started?.held) return { ok: true, held: true };
             return started?.ok === false ? { ok: false, reason: started.reason ?? 'it could not be started' } : { ok: true };
         },
+        running: (agentId) => host.probe(agentId as AgentId)?.running === true,
         // An Approve is on disk until its agent runs (Tynn #1196): its request, never a key or a token (KeptApprove).
         kept: { load: () => { try { return JSON.parse(readFileSync(tynnApprovesFile, 'utf8')); } catch { return []; } }, save: (rows) => writeJsonAtomic(tynnApprovesFile, rows, PRIVATE_FILE) },
         held: safeNow,

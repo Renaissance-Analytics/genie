@@ -47,6 +47,8 @@ export interface KeptApprove {
     readonly name: string;
     readonly person: string;
     readonly at: number;
+    /** Tynn said it is approved, and its agent did not start: seen running, it is over, whoever started it (Tynn #1203). */
+    readonly approved?: true;
 }
 
 /** The kept file, read: a row with a piece missing is not one, and nothing else in a row is carried on. */

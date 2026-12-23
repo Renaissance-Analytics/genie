@@ -46,7 +46,7 @@ function genie(over: Partial<TynnApprovalPorts> = {}) {
         } },
         workspaceOf: (p) => (p === 'p1' ? 'w1' : null),
         agentNamed: (ws, name) => s.agents.find((a) => a.ws === ws && a.name === name) ?? null,
-        create, start, kept: { load: () => [], save: async () => {} }, held: () => false, log: () => {}, now: () => s.now, ...over,
+        create, start, running: () => false, kept: { load: () => [], save: async () => {} }, held: () => false, log: () => {}, now: () => s.now, ...over,
     });
     const deliverToAgent = vi.fn(async (_id: string, _text: string) => true);
     const resolve = vi.fn(() => true);
