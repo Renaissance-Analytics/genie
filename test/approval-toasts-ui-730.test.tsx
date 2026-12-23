@@ -7,7 +7,7 @@ import type { DeckItem } from '../src/core/deck.js';
 import { ApprovalToastStack, type ApprovalToastStackProps } from '../src/renderer/components/ApprovalToasts.js';
 
 /**
- * THE APPROVAL TOASTS, DRAWN (Tynn #730): bottom-left of the page column, three stacked plus "+N more", each carrying the
+ * THE APPROVAL TOASTS, DRAWN (Tynn #730): bottom-left of the page column, one plus "+N more", each carrying the
  * item's own buttons, the note and trust. The rules are in approval-toasts-730.test.ts; this proves what is on screen.
  * Names are RFC 2606 fixtures.
  */
@@ -42,15 +42,15 @@ describe('where the toasts are', () => {
 });
 
 describe('the stack', () => {
-    it('five waiting: three toasts and "+2 more"', () => {
+    it('five waiting: one toast and "+4 more" (Tynn #1255)', () => {
         const out = html(items(5));
-        expect(count(out, /data-approval-toast="appr_/g)).toBe(3);
-        expect(out).toMatch(/data-toast-more="2"[^>]*>(<[^>]*>)*\+2 more waiting for approval</);
+        expect(count(out, /data-approval-toast="appr_/g)).toBe(1);
+        expect(out).toMatch(/data-toast-more="4"[^>]*>(<[^>]*>)*\+4 more waiting for approval</);
     });
 
-    it('CONTROL: three fit — no "+N more"', () => {
-        const out = html(items(3));
-        expect(count(out, /data-approval-toast="appr_/g)).toBe(3);
+    it('CONTROL: one fits — no "+N more"', () => {
+        const out = html(items(1));
+        expect(count(out, /data-approval-toast="appr_/g)).toBe(1);
         expect(count(out, /data-toast-more=/g)).toBe(0);
     });
 
@@ -79,7 +79,7 @@ describe('each toast carries the item’s own action buttons', () => {
         expect(out).toContain('agent1 wants to run npm test');
         expect(out).toContain('data-approval-option="allow"');
         expect(out).toContain('data-approval-option="deny"');
-        expect(out).toContain('data-approval-note=""');
+        expect(out).toContain('data-approval-note-open=""');
         // The A / D key hints act in the chat, never on a toast.
         expect(out).not.toContain('data-key-hint');
     });
@@ -101,23 +101,16 @@ describe('each toast carries the item’s own action buttons', () => {
         expect(html([approval(1)], { onTrustWorkspace: () => Promise.resolve({ ok: true }) })).not.toContain('data-action="approval-trust-workspace"');
     });
 
-    it('pressing an option answers THAT item with that option and the note, once; the pressed toast refuses a second press', () => {
+    it('pressing an option answers THAT item with that option and the note', () => {
         const list = items(2);
         const answered: Array<[string, string, string]> = [];
-        const tree = ApprovalToastStack({ view: toastView(stateFor(list), list), onAnswer: (i, o, n) => answered.push([i.id, o, n]), onExpand: noop });
+        const tree = ApprovalToastStack({ view: toastView(stateFor(list, [{ kind: 'expand', on: true }]), list), onAnswer: (i, o, n) => answered.push([i.id, o, n]), onExpand: noop });
         const cards = elements(tree, isToastCard);
         expect(cards).toHaveLength(2);
         const card = findAll(renderCard(cards[1]!), (p) => typeof p.onAnswer === 'function' && 'approval' in p);
         expect(card).toHaveLength(1);
         (card[0]!.onAnswer as (o: string, n: string) => void)('deny', 'not now');
         expect(answered).toEqual([['appr_2', 'deny', 'not now']]);
-
-        const busy = ApprovalToastStack({ view: toastView(stateFor(list, [{ kind: 'answering', id: 'appr_1' }]), list), onAnswer: noop, onExpand: noop });
-        const busyCards = elements(busy, isToastCard);
-        expect(busyCards.map((c) => c.props.busy)).toEqual([true, false]);
-        expect(findAll(renderCard(busyCards[0]!), (p) => 'approval' in p)[0]!.answering).not.toBeNull();
-        // CONTROL: the other toast is live.
-        expect(findAll(renderCard(busyCards[1]!), (p) => 'approval' in p)[0]!.answering).toBeNull();
     });
 });
 
@@ -133,6 +126,6 @@ function elements(node: ReactNode, match: (p: Props) => boolean, out: ReactEleme
     return out;
 }
 const findAll = (node: ReactNode, match: (p: Props) => boolean): Props[] => elements(node, match).map((e) => e.props);
-const isToastCard = (p: Props): boolean => typeof p.item === 'object' && p.item !== null && 'busy' in p;
+const isToastCard = (p: Props): boolean => typeof p.item === 'object' && p.item !== null && 'onAnswer' in p;
 /** A toast card element rendered the way React does (it holds no hooks of its own): its ApprovalCard is in the result. */
 const renderCard = (el: ReactElement<Props>): ReactNode => (el.type as (p: unknown) => ReactNode)(el.props);

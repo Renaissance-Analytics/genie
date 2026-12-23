@@ -23,6 +23,8 @@ export const CLEAR_MS = MINUTE;
 export const SETTLE_MS = 2 * MINUTE;
 /** How far apart the two may have written the same words. */
 const SAME_MS = 10 * MINUTE;
+/** Fewer characters than this inside other words prove nothing. */
+const PART_CHARS = 20;
 
 export interface PutBackAnswer {
     /** Messages and compactions put back. */
@@ -66,7 +68,8 @@ async function recordedSince(store: ThreadStore, key: string, first: number, unt
 export async function missing(said: readonly Said[], recorded: Recorded, until: number): Promise<Array<{ readonly after: number; readonly said: readonly Said[] }>> {
     const breath = breather();
     // By the time they were said, so a long record is not looked through once per message.
-    const near = new Map<number, Array<{ readonly at: number; readonly who: string; readonly words: string }>>();
+    type Told = { readonly at: number; readonly who: string; readonly words: string };
+    const near = new Map<number, Told[]>(), answered = new Set<Told>();
     for (const { at, event } of recorded.told) {
         const pause = breath();
         if (pause !== null) await pause;
@@ -74,15 +77,16 @@ export async function missing(said: readonly Said[], recorded: Recorded, until: 
         if (what === null) continue;
         if (there === undefined) near.set(slot, [{ at, ...what }]); else there.push({ at, ...what });
     }
-    /** Each recorded message answers for one said. The provider's words may have Genie's ahead of them. */
+    /**
+     * Each recorded message answers for one said. The provider's words may have Genie's ahead of them. And a reply is one row where the
+     * provider's file has a line for each part of it: that row answers for every part, so it stays.
+     */
     const isThere = (one: Said): boolean => {
         const what = wordsOf(one.event)!, slot = Math.floor(one.at / SAME_MS);
-        for (const s of [slot, slot - 1, slot + 1]) {
-            const rows = near.get(s) ?? [];
-            const at = rows.findIndex((r) => Math.abs(r.at - one.at) <= SAME_MS && r.who === what.who && (r.words === what.words || (r.words.length >= 20 && what.words.includes(r.words))));
-            if (at !== -1) { rows.splice(at, 1); return true; }
-        }
-        return false;
+        const rows = [slot, slot - 1, slot + 1].flatMap((s) => near.get(s) ?? []).filter((r) => !answered.has(r) && r.who === what.who && Math.abs(r.at - one.at) <= SAME_MS);
+        const its = rows.find((r) => r.words === what.words) ?? rows.find((r) => r.words.length >= PART_CHARS && what.words.includes(r.words));
+        if (its !== undefined) { answered.add(its); return true; }
+        return what.who === 'agent' && what.words.length >= PART_CHARS && rows.some((r) => r.words.includes(what.words));
     };
     const absent: Said[] = [];
     for (const one of said) {

@@ -20,7 +20,7 @@ import { keepGoingPrompt } from '../src/core/plan-keepalive.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
 import { readSaid, saidIn, SAID_ROWS } from '../src/core/provider-chat.js';
 import { SIGNED_IN_AGAIN } from '../src/core/provider-login.js';
-import { providerStopNote } from '../src/core/provider-stops.js';
+import { explainProviderStop, providerStopNote } from '../src/core/provider-stops.js';
 import { missing, putBackMissed, SETTLE_MS } from '../src/core/put-back.js';
 import { redockReorientation } from '../src/core/redock.js';
 import { LIMIT_RESUME_PROMPT, OVERLOAD_RESUME_PROMPT, type DriverEvents } from '../src/core/session.js';
@@ -33,6 +33,7 @@ import { RESUME_AFTER_RESTART } from '../src/core/upgrade-drain.js';
 import { resumeAfterMove } from '../src/core/workspace-move.js';
 import { providerChatFile } from '../src/main/provider-chat-file.js';
 import { classifyDataPath } from '../src/main/data-root.js';
+import { chatHomesOf } from '../src/main/session-accounts.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
 import { OlderChat } from '../src/renderer/older-chat.js';
@@ -162,6 +163,8 @@ describe('a gap in the record', () => {
         await again.indexing(key);
         await store.indexing(key);
         for (const s of [again, store, new ThreadStore(dir)]) for (const limit of [3, 20, 45, 500]) expect(await readHistory(s, id, { limit })).toEqual(await readWholeHistory(s, id, { limit }));
+        // How many rows there are is kept too, also for a Genie that starts now.
+        for (const s of [again, store, new ThreadStore(dir)]) expect(await s.logLength(key)).toBe((await s.readLog(key))!.length);
         await recordLate(again, key, exchange(13, Date.now(), 'the next one', 'the next answer'));
         const places = (await readWholeHistory(again, id)).rows.map((r) => r.position);
         expect(places.every((p, n) => n === 0 || p > places[n - 1]!)).toBe(true);
@@ -312,12 +315,28 @@ describe('what is not put back', () => {
         await recordLate(store, key, exchange(1, T, 'go on', 'done'));
         await recordLate(store, key, exchange(2, T + 60 * MINUTE, 'go on', 'done'));
         const file = claudeChat([
-            ...said(1, T + 1500, `${providerStopNote({ code: 'x', meaning: 'y', words: 'z' } as never, 1)}\n\n---\n\ngo on`, 'done'),
+            ...said(1, T + 1500, `${providerStopNote(explainProviderStop('cyberPolicy', { providerMessage: 'a\n\n---\n\nb' }), 1)}\n\n---\n\ngo on`, 'done'),
             ...said(2, T + 30 * MINUTE, 'go on', 'done'),
             ...said(3, T + 60 * MINUTE - 1500, 'go on', 'done'),
         ]);
         expect(await look(store, file)).toEqual({ rows: 2, cut: false });
         expect(await chat(store)).toEqual(['go on', 'done', '+go on', '+done', 'go on', 'done']);
+    });
+
+    it('a reply Genie recorded as one and the provider\'s file holds in parts: no part of it, beside a real gap', async () => {
+        const store = new ThreadStore(dir), one = 'The header now wraps below 600 px.', two = 'The footer has its links first.';
+        await recordLate(store, key, exchange(1, T, 'first question', `${one}\n\n${two}`));
+        const file = claudeChat([user(T, 'first question'), answer(T + 6000, one), answer(T + 8000, two), ...said(2, T + DAY, 'missed one', 'missed answer one')]);
+        expect(await look(store, file)).toEqual({ rows: 2, cut: false });
+        expect(await chat(store)).toEqual(['first question', `${one}\n\n${two}`, '+missed one', '+missed answer one']);
+    });
+
+    it('a recorded message answers for one only: the same words said again minutes later, and missed, come back', async () => {
+        const store = new ThreadStore(dir);
+        await recordLate(store, key, exchange(1, T, 'go on', 'done'));
+        const file = claudeChat([...said(1, T, 'go on', 'done'), ...said(2, T + 3 * MINUTE, 'go on', 'done')]);
+        expect(await look(store, file)).toEqual({ rows: 2, cut: false });
+        expect(await chat(store)).toEqual(['go on', 'done', '+go on', '+done']);
     });
 
     it('the last two minutes: their rows may still be on their way; the next look has them', async () => {
@@ -374,7 +393,7 @@ describe('whose words a line of the provider\'s file is', () => {
         expect(words(user(T, 'AgentInbox delivery: 1 message\n[]'))).toBeNull();
         const carried = buildCarryOver({ from: 'codex', to: 'claude', agentName: 'atlas', since: null, plan: [], rows: [{ at: T, event: { kind: 'message', speaker: 'agent', peerName: null, text: 'above\n\n---\n\nbelow' } }] })!.text;
         const warning = rateLimitWarning({ windows: [{ window: '5h', leftPct: 4, resetsAtMs: T + DAY, over: false }] } as never, T)!;
-        const above = [switchNoteFor({ to: 'B', from: 'A', movesLater: false, headroom: null, nowMs: T }), switchNoteFor({ to: 'B', from: 'A', movesLater: true, headroom: null, nowMs: T }), providerStopNote({ code: 'x', meaning: 'y', words: 'z' } as never, 2), warning, redockReorientation(iso(T))];
+        const above = [switchNoteFor({ to: 'B', from: 'A', movesLater: false, headroom: null, nowMs: T }), switchNoteFor({ to: 'B', from: 'A', movesLater: true, headroom: null, nowMs: T }), providerStopNote(explainProviderStop('cyberPolicy', { providerMessage: 'a\n\n---\n\nb' }), 2), warning, redockReorientation(iso(T))];
         for (const note of [...above, carried]) expect(words(user(T, `${note}\n\n---\n\nmy own words`))).toBe('you: my own words');
         expect(words(user(T, `${above.join('\n\n---\n\n')}\n\n---\n\nmy own words`))).toBe('you: my own words');
         for (const theirs of ['one part\n\n---\n\nanother part', 'You have a point.\n\n---\n\nDo it.', 'Your plan has a hole.']) expect(words(user(T, theirs))).toBe(`you: ${theirs}`);
@@ -396,6 +415,7 @@ describe('the file of a conversation', () => {
         utimesSync(old, new Date(T), new Date(T));
         expect(await providerChatFile('claude', THREAD, [a, b, join(root, 'none')])).toBe(newest);
         expect(await providerChatFile('claude', '11111111-d9cb-469f-a165-70867728950e', [a, b])).toBeNull();
+        writeFileSync(join(a, 'projects', 'x.jsonl'), '');
         expect(await providerChatFile('claude', '../x', [a, b])).toBeNull();
         const day = join(root, 'c', 'archived_sessions', '2026', '11', '02');
         mkdirSync(day, { recursive: true });
@@ -414,7 +434,25 @@ describe('the file of a conversation', () => {
 
     it('the note of how far it was compared is among the files Genie knows', () => {
         expect(classifyDataPath(`runtime/sessions/${'a'.repeat(32)}.compared.json`)).toEqual(classifyDataPath(`runtime/sessions/${'a'.repeat(32)}.segments.json`));
-        expect(classifyDataPath(`runtime/sessions/${'a'.repeat(32)}.jsonl.put-back.tmp`)).toEqual(classifyDataPath(`runtime/sessions/${'a'.repeat(32)}.segments.json.tmp`));
+        // A write's own leftover, as every such file there: it names itself, and is this machine's.
+        const [ours, known] = ['.jsonl.put-back.tmp', '.segments.json.tmp'].map((end) => classifyDataPath(`runtime/sessions/${'a'.repeat(32)}${end}`));
+        expect(ours).toMatchObject({ kind: 'machine', holds: known!.holds });
+    });
+});
+
+describe('where the provider\'s own file is looked for', () => {
+    const main = { claude: '/home/x/.claude', codex: '/home/x/.codex' };
+
+    it('in the provider\'s main folder, then in each of its accounts\' folders, and in no other provider\'s', () => {
+        const accounts = [{ provider: 'claude' }, { provider: 'claude', configDir: '/g/claude/a' }, { provider: 'codex', configDir: '/g/codex/b' }] as const;
+        expect(chatHomesOf('claude', accounts, main)).toEqual(['/home/x/.claude', '/g/claude/a']);
+        expect(chatHomesOf('codex', accounts, main)).toEqual(['/home/x/.codex', '/g/codex/b']);
+        expect(chatHomesOf('another', accounts, main)).toEqual([]);
+    });
+
+    it('the host gives its agents the folders of the accounts it knows', () => {
+        const host = readFileSync('src/main/genie-host.ts', 'utf8');
+        expect(host).toMatch(/new SessionHost\(\{[\s\S]{0,2500}chatHomes: \(provider\) => chatHomesOf\(provider, accounts\.list\(\), legacyProviderHomes\(\)\),/);
     });
 });
 
@@ -456,7 +494,8 @@ describe('in the host', () => {
         writeFileSync(file, whole);
         await host.putBack(id, true);
         expect(await chat(store)).toContain('+missed one');
-        expect(shown()).toEqual(during);
+        // Asked for longer than reading them again takes: the first answer after a change is the old rows either way.
+        for (let n = 0; n < 20; n += 1) { expect(shown()).toEqual(during); await new Promise((r) => { setTimeout(r, 25); }); }
         runs[0]!.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: null });
         await vi.waitFor(() => { expect(shown()).toEqual([...WHOLE, 'working on it']); }, { timeout: 10_000 });
         host.stop(id);

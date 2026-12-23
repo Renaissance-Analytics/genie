@@ -9,6 +9,7 @@
  *      (its slowest answer and its own stall lines are both read: none over a second), the files go afterwards.
  *   3. ONE IN USE (Windows: a program running from the folder): why it stayed is on the page and the folder is whole; or, where
  *      Windows lets the folder go, the row is gone. Which of the two is printed.
+ *   5. ONE THAT CANNOT BE REMOVED (the default): the row says why beside its grey button, at 1280x800, whole and in its row.
  *   4. A CRASH'S LEFTOVER: a folder set aside by an earlier run is gone after the next start; a version beside it is not touched.
  *
  *   node scripts/toolchain-remove-cdp.mjs [out-dir]
@@ -167,7 +168,8 @@ async function click(cdp, selector) {
 // THE VERSIONS ON DISK, as Genie lists them: a folder with the language's program in it. PHP lines php.net no longer keeps, so
 // Genie's own patch pass installs nothing beside them.
 const toolchain = join(home, '.genie', 'genie2-toolchain');
-const SLOW = '10.0.402', PHP = '7.4.33', USED = '7.3.33', KEPT = '7.2.34';
+// Genie makes the highest PHP the default, and a default cannot be removed: that one is KEPT.
+const SLOW = '10.0.402', PHP = '7.3.33', USED = '7.2.34', KEPT = '7.4.33';
 const slowDir = join(toolchain, 'dotnet-versions', SLOW);
 const phpRoot = join(toolchain, 'php-versions');
 const php = (v) => join(phpRoot, v, WIN ? 'php-cgi.exe' : 'php-cgi');
@@ -274,6 +276,10 @@ try {
     await sleep(1500);
     const quiet = await seen('__asked');
     const at = Date.now();
+    // Pressed only when it can be: a grey button pressed and nothing removed would pass 2f and 2g for nothing.
+    const live = await cdp.evaluate((sel, itsRow) => ({ on: document.querySelector(sel)?.disabled === false, byDefault: document.querySelector(itsRow)?.dataset.default }), button('php', PHP), row('php', PHP));
+    check(live.on && live.byDefault === 'false', '2c0-its-button-is-live-and-it-is-not-the-default', JSON.stringify(live));
+    if (!live.on) throw new Error(`Remove of PHP ${PHP} is off, so nothing big would be removed`);
     await click(cdp, button('php', PHP));
     check(await waitFor(cdp, gone(row('php', PHP)), 60_000, 50), '2c-the-big-version-left-the-list', `${Date.now() - at} ms after the click`);
     const left = asides();
@@ -286,6 +292,24 @@ try {
     check(asking.answers > quiet.answers && asking.slowest < 1000, '2f-the-host-answered-all-the-while', `slowest answer ${Math.round(asking.slowest)} ms (${Math.round(quiet.slowest)} ms before the removal), ${asking.answers} answers`);
     const stalls = [...(lifecycle() ?? '').slice((earlier ?? '').length).matchAll(/stall main ms=([0-9]+)|clock jumped ms=([0-9]+)/g)].map((m) => Number(m[1] ?? m[2]));
     check(stalls.every((ms) => ms < 1000), '2g-no-stall-over-a-second-in-its-own-log', stalls.length ? `${stalls.join(' ')} ms` : 'no stall line');
+
+    // 5. CANNOT BE REMOVED: the default, at the smallest size the app is looked at in.
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await sleep(400);
+    const held = await cdp.evaluate((itsRow, sel) => {
+        const li = document.querySelector(itsRow), why = li?.querySelector('[data-remove-held]'), b = document.querySelector(sel);
+        if (!li || !why || !b) return null;
+        li.scrollIntoView({ block: 'center' });
+        const l = li.getBoundingClientRect(), w = why.getBoundingClientRect(), at = b.getBoundingClientRect();
+        return { words: why.textContent, off: b.disabled, inside: w.left >= l.left && w.right <= l.right && at.right <= l.right, beside: Math.abs((w.top + w.bottom) / 2 - (at.top + at.bottom) / 2) < 8 };
+    }, row('php', KEPT), button('php', KEPT));
+    check(held !== null && held.words === 'Default: choose another first' && held.off && held.inside && held.beside, '5a-the-default-says-why-beside-its-button', JSON.stringify(held));
+    // PHP 7.4 gets no fixes: its row and its problem name none (Tynn #1237).
+    const words = await cdp.evaluate((itsRow, problem) => ({ row: document.querySelector(itsRow)?.textContent ?? '', problem: document.querySelector(problem)?.textContent ?? '' }), row('php', KEPT), `[data-problem="php:${KEPT}"]`);
+    check(/no fixes/.test(words.row) && /gets no security fixes/.test(words.problem) && !/security fix(?!es)/.test(words.row + words.problem), '5b-a-line-without-fixes-promises-none', JSON.stringify(words));
+    await shot('6-default-says-why');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(400);
 
     // 3. IN USE
     if (WIN) {

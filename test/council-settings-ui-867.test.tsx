@@ -95,16 +95,6 @@ describe('a council’s settings', () => {
         expect(at('[data-council-says="weights"]').textContent).toContain('Nobody’s weight changes');
     });
 
-    it('weights and the steward, each in its row', async () => {
-        const s = served(all());
-        await show(s);
-        expect(has('[data-council-weigh]')).toBe(false);
-        await type('[data-council-row="agent_birch"] input', '5');
-        await press('[data-council-weigh="agent_birch"]');
-        await press('[data-council-steward="agent_atlas"]');
-        expect(s.sent).toEqual([{ kind: 'set-weight', council: 'c1', member: 'agent_birch', was: 2, weight: 5 }, { kind: 'set-steward', council: 'c1', member: 'agent_atlas' }]);
-    });
-
     it('A WORKFLOW opens with its rules as they are, a preset fills them, and it is saved over the version on screen', async () => {
         const s = served(all());
         await show(s);

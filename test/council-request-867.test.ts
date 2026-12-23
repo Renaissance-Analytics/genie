@@ -19,11 +19,11 @@ type Answer = Record<string, any>;
 async function rig(empty = true) {
     const r = await councilPageRig(empty ? { empty: true } : {});
     const sent: Parameters<CouncilRequestPorts['send']>[0][] = [], logs: string[] = [];
-    const now = { send: null as Error | null, make: null as Error | null, before: async () => {} };
+    const now = { log: null as Error | null, send: null as Error | null, make: null as Error | null, before: async () => {} };
     const slugs = new Map([['ws-a', 'ui'], ['ws-b', 'api'], ['ws-c', 'docs']]);
     const start = () => {
         const requests = new CouncilRequests({
-            home: r.home, owner: () => r.world.owner, agent: (id) => r.world.agents.get(id) ?? null, slugs: () => slugs, env: (workspace) => r.world.env(workspace), stopped: () => r.world.stopped, log: (line) => { logs.push(line); }, now: () => r.world.now,
+            home: r.home, owner: () => r.world.owner, agent: (id) => r.world.agents.get(id) ?? null, slugs: () => slugs, env: (workspace) => r.world.env(workspace), stopped: () => r.world.stopped, log: (line) => { if (now.log) throw now.log; logs.push(line); }, now: () => r.world.now,
             find: (named) => { const a = [...r.world.agents.values()].find((x) => x.name === named || x.id === named); if (!a) throw new CouncilError(`There is no agent ${named} here. Nothing was asked`); return { id: a.id, name: a.name }; },
             make: async (plan) => { await now.before(); if (now.make) throw now.make; return makeCouncil(r.councils.store(), r.councils.desk, plan, (id) => r.world.agents.get(id)?.name ?? id); },
             send: async (mail) => { if (now.send) throw now.send; sent.push(mail); },
@@ -57,7 +57,7 @@ describe('asking', () => {
         expect(r.line(item!, 'name-a wrote, name')).toEqual(['API design']);
         expect(r.line(item!, 'name-a wrote, why')).toEqual(['We broke each other’s clients twice.']);
         expect(r.line(item!, 'Project')).toEqual(['ui']);
-        expect(r.line(item!, 'Its members')).toEqual(['name-a (ui), name-b (api), name-c (docs)']);
+        expect(r.line(item!, 'Its members')).toEqual(['name-a (ui, vote weight 1), name-b (api, vote weight 1), name-c (docs, vote weight 1)']);
         for (const label of ['Decided', 'Starts', 'Time to vote', 'Rounds', 'Quorum', 'Silent', 'Nobody must vote', 'No decision', 'After', 'Weight', 'Votes', 'Your vote', 'Members', 'Rule changes', 'Second check of you']) expect(r.line(item!, label).length, label).toBeGreaterThan(0);
         expect(JSON.stringify(item!.lines)).not.toMatch(/agent-[a-z]|not the usual/);
         expect(r.councils.existing()).toBeNull();
@@ -286,6 +286,25 @@ describe('the person’s answer', () => {
         await r.genie().notices.tick();
         await r.genie().notices.tick();
         expect(r.sent).toHaveLength(1);
+    });
+
+    it('A TELLING THAT BREAKS, its log included, is no unhandled rejection, and the next one still goes out (Tynn #1255)', async () => {
+        const r = await rig();
+        const loose: unknown[] = [], heard = (why: unknown) => { loose.push(why); };
+        process.on('unhandledRejection', heard);
+        try {
+            await r.ask();
+            r.now.send = new Error('the inbox is locked');
+            r.now.log = new Error('the log is full');
+            await r.press(r.items()[0]!, 'decline');
+            await new Promise((done) => setTimeout(done, 20));
+            expect(r.items()).toEqual([]);
+            await expect(r.genie().requests.tick()).resolves.toBeUndefined();
+            expect([loose, r.sent]).toEqual([[], []]);
+            r.now.send = null; r.now.log = null;
+            await r.genie().requests.tick();
+            expect(r.sent.map((m) => m.to)).toEqual(['agent-a']);
+        } finally { process.off('unhandledRejection', heard); }
     });
 
     it('a note that holds a secret is refused, and the card stays', async () => {

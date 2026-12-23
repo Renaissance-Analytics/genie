@@ -292,6 +292,8 @@ export function providerUnderHost(read, pid, host) {
 const CODEX_APP_SERVER = / app-server --listen stdio:\/\/$/;
 /** The spawn hosts genie-host names in its own log as they come up. */
 export function spawnHostPids(log) { return new Set([...String(log).matchAll(/spawn host ready pid=(\d+) /g)].map((m) => Number(m[1]))); }
+/** The hosts of `host` itself: it, and the spawn hosts its log names from `at` on (where the log ended before it started; the whole log when it was begun anew). */
+export function hostsSince(host, log, at) { return new Set([host, ...spawnHostPids(log.length >= at ? log.slice(at) : log)]); }
 /**
  * WHICH stub-codex PROCESSES ARE AGENTS' PROVIDERS (beta.68 gate 1217-093159-cf9bd4, host-update-rollback 15c): `seen` as
  * `processesNamed` gives them, split into `providers` and `identityReads`. Every host start reads who is signed in to
@@ -300,11 +302,15 @@ export function spawnHostPids(log) { return new Set([...String(log).matchAll(/sp
  * (`spawnHostPids`, given in `hostPids` too). An agent's provider is never a host's direct child: prism-acp starts it
  * under its supervisor. So a read is a process whose parent is one of `hostPids` AND whose command line is the App
  * Server's; anything else — a second supervised start included, or one seen without its command line — is a provider.
+ *
+ * A PID IS USED AGAIN (run 1223-211101-23c770, Windows: the 14th agent's supervisor got the old host's 8908, and its provider
+ * was taken for a read): for what runs under the new host give only its own hosts (`hostsSince`), and for the whole update
+ * give `known`, the keys already found to be providers.
  */
-export function providerStarts(seen, hostPids) {
+export function providerStarts(seen, hostPids, known = new Set()) {
     const providers = [];
     const identityReads = [];
-    for (const p of seen) (hostPids.has(p.ppid) && CODEX_APP_SERVER.test(String(p.cmd ?? '').trim()) ? identityReads : providers).push(p);
+    for (const p of seen) (!known.has(p.key) && hostPids.has(p.ppid) && CODEX_APP_SERVER.test(String(p.cmd ?? '').trim()) ? identityReads : providers).push(p);
     return { providers, identityReads };
 }
 
@@ -617,6 +623,25 @@ export function openLinuxTrayMenu() {
     const click = ydotool(['click', '0xC1']);
     console.log(`  linux tray: right-click on ${at.x},${at.y} (ydotool exit ${click.status}${click.stderr ? `: ${String(click.stderr).trim().slice(0, 120)}` : ''})`);
     return click.status === 0;
+}
+
+/** What the launcher `pid`'s tray icon says when pointed at, asked of the session bus as the bar asks it (Linux). */
+export function trayTipOnBus(pid) {
+    const names = spawnSync('busctl', ['--user', 'list', '--no-legend', '--acquired'], { encoding: 'utf8', timeout: SYNC_MS });
+    const name = String(names.stdout ?? '').split('\n').map((l) => l.trim().split(/\s+/)[0]).find((n) => n.startsWith(`org.kde.StatusNotifierItem-${pid}-`));
+    if (!name) return `(no tray icon of ${pid} on the bus)`;
+    const r = spawnSync('busctl', ['--user', '--json=short', 'get-property', name, '/StatusNotifierItem', 'org.kde.StatusNotifierItem', 'ToolTip'], { encoding: 'utf8', timeout: SYNC_MS });
+    return r.status === 0 ? String(r.stdout).trim() : `(unread: ${String(r.stderr ?? r.error?.message ?? '').trim().slice(0, 160)})`;
+}
+/** The pointer taken off whatever it rests on, and put back: what it points at is then asked for its words again (Linux). */
+export function restTrayTip() {
+    const at = cursorAt();
+    if (!at) { console.log('  linux tray: the pointer could not be read'); return; }
+    console.log(`  linux tray: the pointer rests at ${at.x},${at.y}`);
+    moveCursor(400, 400);
+    spawnSync('sleep', ['1.5']);
+    moveCursor(at.x, at.y);
+    spawnSync('sleep', ['1.5']);
 }
 
 /**

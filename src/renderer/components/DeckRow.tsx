@@ -16,6 +16,7 @@ import {
     staleLabel,
     type DeckItem,
 } from '../../core/deck.js';
+import { refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import { MaximizeButton, usePreviewFull } from './PreviewFull.js';
 import { previewFullClass } from '../../core/preview-full.js';
@@ -51,6 +52,8 @@ export interface RowProps {
     /** What was written in a question no longer asked goes to its agent as a message (Tynn #1250). Absent = only to copy. */
     onTell?: ((item: DeckItem, text: string) => void) | undefined;
     formRefusal: { itemId: string; reason: string } | null;
+    /** The last approval the host would not take (Tynn #1255): its card says why, and holds the note again. */
+    refusedAnswer?: RefusedAnswer | null | undefined;
     focusId: string | null;
     focusRef: RefObject<HTMLDivElement | null>;
     onDismiss?: ((item: DeckItem, notes: string[]) => void) | undefined;
@@ -71,7 +74,7 @@ export interface RowProps {
 }
 
 
-export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, onTell, formRefusal, focusId, focusRef, onDismiss, now, initiallyExpanded, busy, onTrustWorkspace, toastIds, stacked = false }: RowProps & { item: DeckItem }) {
+export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, onTell, formRefusal, refusedAnswer: refused, focusId, focusRef, onDismiss, now, initiallyExpanded, busy, onTrustWorkspace, toastIds, stacked = false }: RowProps & { item: DeckItem }) {
     // A stale question's form is folded away until the person chooses to answer it anyway — its agent is not waiting.
     const [opened, setOpened] = useState(false);
     // A long to-do or message shows its first line; a click opens the whole text (the owner, 2026-10-18).
@@ -197,7 +200,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 <ApprovalMarker where="the toast at the bottom left" />
             ) : null}
             {item.answer.kind === 'inline' && item.source === 'agent-question' && !toastIds?.has(item.id) ? (
-                <ApprovalCard noNote={item.noNote} noteHint={item.noteHint} approval={{ question: item.title, options: item.answer.options, why: item.why ?? null }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
+                <ApprovalCard compact noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
             ) : null}
 
             {/*

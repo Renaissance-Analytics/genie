@@ -128,7 +128,7 @@ const NONE = (): undefined => undefined;
  * window cannot ask: the chat is then its ledger, as before.
  */
 export function useOlderChat(bridge: GenieBridge | null, detail: ChatDetail | null, lines: number): { pages: OlderPages | undefined; retry: () => void } {
-    const store = useMemo(() => (bridge?.agents.olderMessages ? new OlderChat((id, ask) => bridge.agents.olderMessages!(id, ask)) : null), [bridge]);
+    const store = useMemo(() => (bridge?.agents?.olderMessages ? new OlderChat((id, ask) => bridge.agents.olderMessages!(id, ask)) : null), [bridge]);
     const pages = useSyncExternalStore<OlderPages | undefined>(store?.subscribe ?? NEVER, store?.now ?? NONE, store?.now ?? NONE);
     useEffect(() => {
         if (store === null || detail === null || detail.rowsPending === true) return;

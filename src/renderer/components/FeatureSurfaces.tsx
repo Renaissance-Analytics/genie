@@ -48,7 +48,7 @@ import type { ConnectProgress } from '../../core/connect-machine.js';
 import { TynnWorkstationRows, useOpenProgress } from './ConnectMenu.js';
 import type { Problem, ServiceForm, SiteFormDefaults } from '../../core/forms.js';
 import { chooseEngines, switchActiveWarning, type ServiceInstance } from '../../core/services.js';
-import { INBOX_DRAWER, mailpitInboxUrl, opensInDrawer } from '../../core/mailpit-name.js';
+import { INBOX_PAGE, mailpitInboxUrl, opensInInbox } from '../../core/mailpit-name.js';
 import { deleteDataVerdict, soleHolderOf } from '../../core/service-tenancy.js';
 import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from './AddForms.js';
 import { RowIconButton, RowMenu } from './RowMenu.js';
@@ -927,9 +927,9 @@ function sameScope(a: ServiceInstance, b: ServiceInstance): boolean {
     return a.scope.kind === b.scope.kind && (a.scope.kind === 'shared' || (b.scope.kind === 'dedicated' && a.scope.workspaceId === b.scope.workspaceId));
 }
 
-/** Where a Mailpit row's Open inbox goes: the drawer for Genie's own, else its web inbox at its .gen name (core/mailpit-name.ts). */
+/** Where a Mailpit row's Open inbox goes: the Inbox page for Genie's own, else its web inbox at its .gen name (core/mailpit-name.ts). */
 export function inboxUrlOf(i: ServiceInstance): string | null {
-    return opensInDrawer(i) ? INBOX_DRAWER : mailpitInboxUrl(i);
+    return opensInInbox(i) ? INBOX_PAGE : mailpitInboxUrl(i);
 }
 
 /**
@@ -1211,7 +1211,7 @@ export function ToolUpdateActions({ t, busy, updating, updated, refusal, onActio
             ) : t.tone === 'unknown' && t.installed !== null ? (
                 <span data-newest-unknown={t.tool} className="ml-auto flex flex-wrap items-center gap-1.5 text-xs text-[var(--fg-3)]">
                     <span>Newest version not known</span>
-                    <Button type="button" size="xs" variant="ghost" disabled={off} data-action="toolchain-check-tool" onClick={() => onAction({ kind: 'toolchain.checkUpdates', tool: t.tool })}>Check now</Button>
+                    <Button type="button" size="xs" disabled={off} data-action="toolchain-check-tool" onClick={() => onAction({ kind: 'toolchain.checkUpdates', tool: t.tool })}>Check now</Button>
                 </span>
             ) : null}
             {installLine && secondary !== undefined ? (
@@ -1618,7 +1618,7 @@ function InUse({ card }: { card: ToolCard }) {
 
 /** A card's status in its corner: an icon, named for a screen reader and on hover. Quiet and missing cards have none. */
 function CardStatus({ card }: { card: ToolCard }) {
-    const word = card.tool?.signedOut ? 'Not signed in' : card.tool ? toneLabel(card.tool.tone) : null;
+    const word = card.tool?.signedOut ? 'Not signed in' : card.tool ? toneLabel(card.tool.tone, card.tool.noFixes) : null;
     const look = {
         ok: { icon: 'check', tone: 'bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]', word: word ?? 'Up to date' },
         update: { icon: 'arrow-up', tone: 'bg-[color-mix(in_srgb,var(--warning)_15%,transparent)] text-[var(--warning)]', word: word ?? 'Update available' },
@@ -1769,10 +1769,10 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
             ) : null}
             {check ? <CheckStateMark tool={t?.tool ?? card.key} check={check} /> : null}
             {/* A SECURITY UPDATE is not a badge colour away from "update available" (PHP2Shell, 2026-10-22): the danger colour, and the advisory in words. */}
-            {t?.tone === 'security-update' ? <span data-tool-security={t.tool} className="self-start rounded-md bg-[var(--danger)] px-1.5 py-0.5 text-xs font-medium text-white">{toneLabel(t.tone)}</span> : null}
+            {t?.tone === 'security-update' ? <span data-tool-security={t.tool} className="self-start rounded-md bg-[var(--danger)] px-1.5 py-0.5 text-xs font-medium text-white">{toneLabel(t.tone, t.noFixes)}</span> : null}
             {t?.advisory ? <span data-tool-advisory={t.tool} className="w-full text-xs text-[var(--danger)]">{t.advisory}</span> : null}
             {/* Tynn #698: an agent CLI the health check found cannot run says why; an Update cannot fix it (the repair is its own action). */}
-            {t?.problem ? <span data-tool-problem={t.tool} className="w-full text-xs text-[var(--danger)]">{t.problem}</span> : null}
+            {t?.problem ? <span data-tool-problem={t.tool} className="w-full text-xs [overflow-wrap:anywhere] text-[var(--danger)]">{t.problem}</span> : null}
             {t?.daemon && t.installed !== null ? <span data-docker-why={t.daemon} className="w-full text-xs text-[var(--warning)]">{DOCKER_DAEMON_WORDS[t.daemon].why}</span> : null}
             {progress ? (
                 <CardProgress card={card} progress={progress} />
@@ -1896,7 +1896,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                         <li key={m.version} {...attr('version', m.version)} {...(usedBy !== undefined ? attr('used', usedBy.length) : {})} data-default={isDefault ? 'true' : 'false'} className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-2)] px-2.5 py-2 text-sm">
                             <DefaultMark lang={lang} version={m.version} current={current} busy={busy} onAction={onAction} />
                             <b className="font-semibold">{m.version}</b>
-                            {advisory ? <Badge variant="soft" size="sm" color="red">security fix</Badge> : null}
+                            {advisory ? <Badge variant="soft" size="sm" color="red">{(m as { noFixes?: true }).noFixes ? 'no fixes' : 'security fix'}</Badge> : null}
                             <span className="flex-1" />
                             {/* "Used by 2 sites" (Tynn #1062: "2 sites · Remove" read as one thing). */}
                             {pinned ? <span data-used-by={usedBy!.length} title={usedBy!.join(', ')} className="rounded bg-[var(--bg-3)] px-1.5 text-[11px] text-[var(--fg-2)]">{`Used by ${usedBy!.length === 1 ? usedBy![0] : `${usedBy!.length} sites`}`}</span> : null}
@@ -1906,7 +1906,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                                 </Button>
                             ) : null}
                             <RemoveVersion name={copy.name} version={m.version} working={working} what={`${lang}:${m.version}`}
-                                held={pinned ? `Used by ${usedBy!.join(', ')}: move them to another version first` : isDefault ? `${copy.name} ${m.version} is the default: make another version the default first` : null}
+                                held={pinned ? { short: `Move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first`, full: `Used by ${usedBy!.join(', ')}: move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first` } : isDefault ? { short: 'Default: choose another first', full: `${copy.name} ${m.version} is the default: make another version the default first` } : null}
                                 busy={busy} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
                             {advisory ? <span {...attr('advisory', m.version)} className="basis-full text-xs text-[var(--danger)]">{advisory}</span> : null}
                             {held !== undefined ? <span data-patch-kept={`${lang}:${m.version}`} className="basis-full text-xs text-[var(--fg-3)]">{`Still here: ${held.why}.`}</span> : null}
@@ -1951,15 +1951,16 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
 /**
  * REMOVE ONE VERSION (Tynn #1238; the owner: "I clicked remove but nothing happened visibly until it was done"). "Removing…" with
  * a spinner from the click until the host has answered, pressed once. Then the row is gone; or the host's refusal is above the
- * versions, or, when no answer came at all, the row says that.
+ * versions, or, when no answer came at all, the row says that. One that cannot be removed (`held`) says why beside its button.
  */
-function RemoveVersion({ name, version, what, working, held, busy, onRemove }: { name: string; version: string; what: string; working: Working; held: string | null; busy: boolean; onRemove: () => unknown }) {
+function RemoveVersion({ name, version, what, working, held, busy, onRemove }: { name: string; version: string; what: string; working: Working; held: { readonly short: string; readonly full: string } | null; busy: boolean; onRemove: () => unknown }) {
     const key = `remove:${what}`;
     const on = working.on(key);
     const failed = working.failed(key);
     return (
         <>
-            <Button size="xs" type="button" variant="ghost" aria-label={`${on ? 'Removing' : 'Remove'} ${name} ${version}`} aria-busy={on} data-removing={on ? version : undefined} labelClassName="contents" className="gap-1" disabled={on || busy || held !== null} title={held ?? `Remove ${name} ${version}`} onClick={() => { working.start(key, onRemove); }}>
+            {held !== null && !on ? <span data-remove-held="" className="ml-auto text-xs text-[var(--fg-3)]">{held.short}</span> : null}
+            <Button size="xs" type="button" variant="ghost" aria-label={`${on ? 'Removing' : 'Remove'} ${name} ${version}`} aria-busy={on} data-removing={on ? version : undefined} labelClassName="contents" className="gap-1" disabled={on || busy || held !== null} title={held?.full ?? `Remove ${name} ${version}`} onClick={() => { working.start(key, onRemove); }}>
                 {on ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />Removing…</> : <><Icon name="trash-2" size="xs" />Remove</>}
             </Button>
             {failed !== null && !on ? <span data-remove-failed="" role="alert" className="basis-full text-xs text-[var(--danger)]">{`Not removed: ${failed}`}</span> : null}

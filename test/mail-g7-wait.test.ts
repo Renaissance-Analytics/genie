@@ -197,7 +197,7 @@ describe('the host\'s subscription to Mailpit\'s websocket', () => {
         const s = fakeSockets();
         const events = new MailpitEvents({ url: () => null, connect: s.connect });
         const sub = events.subscribe(() => {});
-        await expect(sub.ready).rejects.toThrow(/Mailpit/);
+        await expect(sub.ready).rejects.toThrow('Genie Mail is not set up here yet, so there is nothing to wait on');
         expect(s.opened).toEqual([]);
         sub.close();
     });

@@ -243,6 +243,8 @@ describe('1b. a set-up cut off between making the container and recording it', (
         let port = 50_000;
         const registry = await ServiceRegistry.open(dir, new ServiceDriver(docker.run), {
             allocatePort: () => ++port, randomPassword: () => 'invented-000002', sleep: async () => {}, now: () => 0, mail: { authDir: join(dir, 'auth'), credentialsFor: () => null },
+            // It runs, so its ports are not free: it holds them itself.
+            portFree: async () => false,
         });
         await registry.ensureMail();
         expect(registry.list().find(isOwn)).toMatchObject({ publishedPort: was.publishedPort, publishedPorts: was.publishedPorts, credentials: was.credentials });

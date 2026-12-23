@@ -367,7 +367,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                         managed: () => managedPhp(phpVersionsBase()),
                         install: (version, step) => installPhpVersion(version, true, { ...phpVersionsPorts(), progress: (s) => { busyLine(s); step(s); } }),
                         defaultVersion: () => listDefaults(linkOf()).php,
-                        replaceOlder: (version, from) => older.replace('php', { installed: version, replaces: from }),
+                        replaceOlder: (update) => older.replace('php', update),
                         failedBefore: (version) => older.failure('php', version),
                         sites: () => p?.sites() ?? [],
                         notices: p?.notices ?? silentNotices,
