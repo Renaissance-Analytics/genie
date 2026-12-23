@@ -9,6 +9,7 @@ import { EMPTY_TOASTS, isApprovalToast, toastReducer, toastView } from '../src/c
 import { PRESETS, verifyRecord } from '../src/core/council/index.js';
 import { needsYouCount, type DeckItem } from '../src/core/deck.js';
 import { filterSnapshotForWorkspace } from '../src/core/remote-protocol.js';
+import { ACTIVITY_LOG_FILE, ActivityLogStore, ActivityRecorder } from '../src/main/activity-log-host.js';
 import { CouncilNotices, councilMailer, type CouncilNoticePorts } from '../src/main/council-notices.js';
 import type { CouncilOwner, NewCharter, NewMember, NewWorkflow } from '../src/main/council-store.js';
 import { answerDeck, type DeckAnswerAction, type DeckAnswerPorts } from '../src/main/deck-answer.js';
@@ -801,6 +802,119 @@ describe('what an agent wrote', () => {
         await r.told();
         expect(r.text(r.items()[0]!)).toContain('could not be read');
         expect(r.text(r.items()[0]!)).not.toContain('plum-tree-9');
+    });
+});
+
+describe('the sidebar’s hand goes with the item, and only then (Tynn #1188)', () => {
+    /** genie-host's recorder over this rig's Deck. Its file is kept, so another one is the next run. */
+    const sidebar = async (r: Rig) => {
+        const now = () => r.world.now;
+        const log = await ActivityLogStore.open(join(r.home, ACTIVITY_LOG_FILE), { now });
+        const recorder = new ActivityRecorder({ store: log, settings: () => ({}), agent: () => undefined, now });
+        recorder.deckReadable((id) => !id.startsWith('council_') || r.genie.notices.isRead());
+        const look = () => { r.world.now += 1000; recorder.snapshot({ deckItems: r.items(), agents: [] }); };
+        look();
+        return { look, flushed: () => log.flushed(), hands: () => log.cuesFor('owner').filter((c) => c.deckId?.startsWith('council_') && !c.seen).length };
+    };
+
+    it('an answer that failed renames the item: it still waits, and keeps its hand until it is decided', async () => {
+        const r = await rig({ workflow: ONE_ROUND });
+        const side = await sidebar(r);
+        await escalate(r);
+        await r.told();
+        side.look();
+        expect(side.hands()).toBe(1);
+        vi.spyOn(r.store(), 'decide').mockRejectedValueOnce(new Error('the keychain is locked'));
+        const [item] = r.items();
+        await expect(r.press(item!, 'approve')).rejects.toThrow('locked');
+        expect(r.items()[0]!.id).toBe(`${item!.id}~1`);
+        side.look();
+        expect(side.hands()).toBe(1);
+        await r.press(r.items()[0]!, 'approve');
+        side.look();
+        expect(side.hands()).toBe(0);
+        await side.flushed();
+    });
+
+    it('A RESTART: nothing is gone until a pass has read what is owed; what was decided meanwhile then is', async () => {
+        const r = await rig({ workflow: { initiation: 'owner_gate' } });
+        const first = await sidebar(r);
+        const kept = await r.propose(), over = await r.propose({ title: 'Use spaces' });
+        await r.told();
+        first.look();
+        expect(first.hands()).toBe(2);
+        await first.flushed();
+        await r.store().withdraw(r.council.id, over, 'agent-a');
+        r.restart();
+        const heard = vi.fn();
+        r.genie.notices.onChange(heard);
+        const next = await sidebar(r);
+        expect(r.genie.notices.isRead()).toBe(false);
+        expect(next.hands()).toBe(2);
+        await r.told();
+        expect(heard).toHaveBeenCalled();
+        next.look();
+        expect(next.hands()).toBe(1);
+        expect(r.items().map((i) => i.id)).toEqual([expect.stringContaining(kept)]);
+        await next.flushed();
+    });
+
+    it('the last one decided meanwhile: that nothing waits is news too', async () => {
+        const r = await rig({ workflow: { initiation: 'owner_gate' } });
+        await r.told();
+        r.restart();
+        const heard = vi.fn();
+        r.genie.notices.onChange(heard);
+        await r.told();
+        expect(r.items()).toEqual([]);
+        expect(heard).toHaveBeenCalledTimes(1);
+        await r.told();
+        expect(heard).toHaveBeenCalledTimes(1);
+    });
+
+    it('signed out, not known yet, another person, a record that does not check out, an item that cannot be read: none of them is an answer', async () => {
+        const r = await rig({ workflow: { initiation: 'owner_gate' } });
+        const side = await sidebar(r);
+        await r.propose();
+        await r.told();
+        side.look();
+        const read = () => r.genie.notices.isRead();
+        const still = async (owner: CouncilOwner) => {
+            r.world.owner = owner;
+            expect(read()).toBe(false);
+            side.look();
+            if (owner.kind !== 'person') { await r.told(); expect(read()).toBe(false); side.look(); }
+            expect(side.hands()).toBe(1);
+            r.world.owner = { kind: 'person', id: PERSON };
+            await r.told();
+            expect(read()).toBe(true);
+            side.look();
+            expect(side.hands()).toBe(1);
+        };
+        await still({ kind: 'none' });
+        await still({ kind: 'unknown' });
+        await still({ kind: 'person', id: 'person-2' });
+        const bad = [vi.spyOn(r.store(), 'moved').mockReturnValue(true), vi.spyOn(r.store(), 'verify').mockResolvedValue({ ok: false, reason: 'event 3 is missing' })];
+        await r.told();
+        side.look();
+        expect([read(), r.items().length, side.hands()]).toEqual([false, 0, 1]);
+        for (const b of bad) b.mockRestore();
+        await r.told();
+        expect(read()).toBe(true);
+        const owed = vi.spyOn(r.store(), 'owed').mockImplementation(() => [{ kind: 'start', about: 'x/start' } as never]);
+        await r.told();
+        side.look();
+        expect([read(), side.hands()]).toEqual([false, 1]);
+        owed.mockRestore();
+        await r.told();
+        side.look();
+        expect([read(), side.hands()]).toEqual([true, 1]);
+        await side.flushed();
+    });
+
+    it('genie-host asks it', () => {
+        const host = readFileSync(join(__dirname, '..', 'src/main/genie-host.ts'), 'utf8');
+        expect(host).toMatch(/deckReadable\(\(id\) => .*COUNCIL_DECK_PREFIX\) \? councilNotices\.isRead\(\)/);
     });
 });
 
