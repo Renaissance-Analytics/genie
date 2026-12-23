@@ -10,6 +10,7 @@ import type { StreamEvent } from '../core/stream-event.js';
 import { withMcpServer } from '../core/agent-mcp.js';
 import { appWakeCapOf, parseAppWakeCap, type AppWakeCap } from '../core/app-inbox.js';
 import type { AgentPermissions, AgentRecord } from '../core/identity.js';
+import type { ClaudeConfigRepair } from '../core/claude-config-repair.js';
 import type { StartRefused } from '../core/start-refused.js';
 import type { StartWhy } from '../core/start-why.js';
 import { parseIssueWatchSetting, type IssueWatchSetting } from '../core/issue-watch.js';
@@ -115,6 +116,8 @@ export interface AgentOpsPorts {
     signedIn(provider: string): boolean;
     /** A setting read at start changed: when it takes effect (`SettingApplier.requested`). Absent = the next start, said so. */
     applyOnStart?(id: AgentRecord['id']): ApplyWhen;
+    /** Claude Code's .claude.json of the account in use (Tynn #1226): the plan, or the repair once `agreed` to. Absent = refused. */
+    repairClaudeConfig?(agreed: string | null): Promise<ClaudeConfigRepair>;
     /** The host's lifecycle log: a changed setting is one line (Tynn #1053). Absent = nothing is logged; it is never why a write fails. */
     log?(line: string): void;
 }
@@ -189,6 +192,10 @@ export async function restartAgent(ports: AgentRestartPorts, agentId: string, ki
     if (!started.ok) return started;
     const cleared = ports.registry.clearThread(record.id);
     return (await cleared) ? { ok: true, kind: 'fresh', discarded: plan.discards } : UNKNOWN;
+}
+
+export async function repairClaudeConfigFor(_ports: Pick<AgentOpsPorts, 'log' | 'repairClaudeConfig'> & { registry: Pick<AgentOpsPorts['registry'], 'find'> }, _agentId: string, _agreed: string | null): Promise<ClaudeConfigRepair> {
+    return { ok: false, reason: 'not built' };
 }
 
 function planFor(ports: AgentOpsPorts, record: AgentRecord, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[]): { ok: true; plan: DeletePlan } | Refusal {

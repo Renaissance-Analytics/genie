@@ -8,9 +8,9 @@ import { CLAUDE_CLI_TOO_OLD } from './claude-cli-version.js';
  * A cause is known ONLY by a text Claude Code really writes, read in its published packages (2.0.10, 2.1.357). Anything else is shown as
  * Claude Code said it, with Try again. Nothing here is guessed.
  */
-export type StartCause = 'too-old' | 'signed-out' | 'no-conversation' | 'settings' | 'unknown';
+export type StartCause = 'too-old' | 'signed-out' | 'no-conversation' | 'conversation-id' | 'settings' | 'config-damaged' | 'mcp-list' | 'mcp-server' | 'unknown';
 /** What the card's one button does. */
-export type StartFix = 'update' | 'sign-in' | 'new-conversation' | 'retry';
+export type StartFix = 'update' | 'sign-in' | 'new-conversation' | 'repair' | 'retry';
 
 export interface StartFailure {
     readonly cause: StartCause;
@@ -45,6 +45,10 @@ const WORDS: Readonly<Record<StartCause, string>> = {
     'signed-out': 'Claude Code is signed out, so it did not start.',
     'no-conversation': 'Claude Code does not have this conversation on this account, so it did not start.',
     settings: 'Claude Code refused a settings file, so it did not start.',
+    'conversation-id': QUIT_AT_START,
+    'config-damaged': QUIT_AT_START,
+    'mcp-list': QUIT_AT_START,
+    'mcp-server': QUIT_AT_START,
     unknown: QUIT_AT_START,
 };
 
@@ -53,6 +57,10 @@ export const START_FIXES: Readonly<Record<StartCause, { readonly fix: StartFix; 
     'signed-out': { fix: 'sign-in', label: 'Sign in again', busy: 'Opening…' },
     'no-conversation': { fix: 'new-conversation', label: 'Start a new conversation', busy: 'Starting…' },
     settings: { fix: 'retry', label: 'Try again', busy: 'Starting…' },
+    'conversation-id': { fix: 'retry', label: 'Try again', busy: 'Starting…' },
+    'config-damaged': { fix: 'retry', label: 'Try again', busy: 'Starting…' },
+    'mcp-list': { fix: 'retry', label: 'Try again', busy: 'Starting…' },
+    'mcp-server': { fix: 'retry', label: 'Try again', busy: 'Starting…' },
     unknown: { fix: 'retry', label: 'Try again', busy: 'Starting…' },
 };
 

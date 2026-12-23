@@ -2,7 +2,9 @@ import { Button, Icon } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState } from 'react';
 import { START_FIXES, type StartFailure, type StartFix } from '../../core/claude-start-failure.js';
 
-export type StartFixAnswer = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+/** What the button would do to a file of the person's, said first: nothing is done before `go`. */
+export interface StartFixAsk { readonly words: string; readonly yes: string; readonly go: () => Promise<StartFixAnswer> }
+export type StartFixAnswer = { readonly ok: true } | { readonly ok: false; readonly reason: string } | { readonly ok: false; readonly ask: StartFixAsk };
 
 /**
  * CLAUDE CODE DID NOT START (Tynn #1218), in the chat and the Agent view alike: Genie's sentence, Claude Code's own last
@@ -21,7 +23,7 @@ export function StartFailureCard({ failure, onFix, instead }: { readonly failure
         void onFix(fix).catch((e: unknown): StartFixAnswer => ({ ok: false, reason: e instanceof Error ? e.message : String(e) })).then((answer) => {
             if (!here.current) return;
             setRunning(false);
-            if (!answer.ok) setRefused(answer.reason);
+            if (!answer.ok && 'reason' in answer) setRefused(answer.reason);
         });
     };
     return (

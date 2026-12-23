@@ -54,7 +54,7 @@ export const PHONE_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
  * after the remote host's own owner, read-only and workspace checks. Later families of P5d.5 join {@link HOST_ALONE_METHODS}.
  */
 export const CLIENT_AGENT_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
-    'agents.restart', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope',
+    'agents.restart', 'agents.repairClaudeConfig', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope',
     'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions',
     'agents.setModel', 'agents.models', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment',
     // What someone is typing (Tynn #730): with no window open, a client and a guest still see each other's.
@@ -132,6 +132,8 @@ export interface HostAlonePorts {
     readonly cwdFor: HostApiDeps['cwdFor'];
     /** Why a start would be refused (an asleep workspace, the agent cap), as Start always obeys. */
     readonly startRefusal: AgentOpsWiring['startRefusal'];
+    /** Claude Code's damaged .claude.json (Tynn #1226), of the account in use. Absent = refused in words. */
+    readonly repairClaudeConfig?: AgentOpsWiring['repairClaudeConfig'];
     /** Each provider's model list, asked of its CLI once and kept. */
     readonly models: AgentOpsWiring['models'];
     readonly providerInstalled: AgentOpsWiring['providerInstalled'];
@@ -270,6 +272,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         providerInstalled: ports.providerInstalled,
         signedIn: ports.signedIn ?? (() => true),
         applyOnStart: (id) => settingApplier.requested(id),
+        ...(ports.repairClaudeConfig ? { repairClaudeConfig: ports.repairClaudeConfig } : {}),
         ...(ports.lifecycleLog ? { log: ports.lifecycleLog } : {}),
     });
     // A model change waiting for its agent to be free applies the moment it is, with or without a window.

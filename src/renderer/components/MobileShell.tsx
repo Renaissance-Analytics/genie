@@ -357,6 +357,8 @@ export interface MobileAgentProps {
     onFixStart?: ((fix: StartFix) => Promise<StartFixAnswer>) | undefined;
     /** The machine Genie runs on, by name: where a signed-out Claude Code is signed in again (Tynn #1220). */
     hostName?: string | undefined;
+    /** Whether this phone is the machine's owner's (Tynn #1226): a guest's may not change that machine. Absent = it is. */
+    owner?: boolean | undefined;
     /** This phone only reads: the reason is shown, with nothing to press. */
     readOnly?: boolean | undefined;
     /** Resume now (Tynn #794): open this agent's provider login at once, while its rate limit holds it. */

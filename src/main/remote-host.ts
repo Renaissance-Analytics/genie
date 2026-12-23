@@ -176,7 +176,9 @@ const OWNER_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspaces.conf
     // its preview (the host's free space) and its progress too.
     'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel',
     // An agent's app wake cap (Tynn #1053): how often an app may spend the owner's turns; only the owner's own devices set it.
-    'agents.setAppWakeCap'];
+    'agents.setAppWakeCap',
+    // Claude Code's own settings file on this machine (Tynn #1226): every Claude Code of the owner's reads it.
+    'agents.repairClaudeConfig'];
 /** One of the sign-ins (Tynn #896), checked in one place: #signInRefusal. */
 const isSignIn = (method: string): boolean => (SIGN_IN_METHODS as readonly string[]).includes(method);
 

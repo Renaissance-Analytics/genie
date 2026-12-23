@@ -67,6 +67,8 @@ const FAMILIES: Record<string, readonly Row[]> = {
         row('addAgent', 'allow', ['tynn', { name: 'x' }], [['fancy', { name: 'x' }]]),
         row('answerApproval', 'allow', [A, 'opt'], [[B, 'opt']]),
         row('agents.restart', 'allow', [A, 'graceful'], [[B, 'graceful']]),
+        // Claude Code's own settings file is the host owner's (Tynn #1226).
+        row('agents.repairClaudeConfig', 'refuse', [A, null]),
         row('agents.previewDelete', 'allow', [A, 'unmount'], [[B, 'unmount']]),
         row('agents.delete', 'allow', [A, 'unmount'], [[B, 'unmount']]),
         row('agents.switchDriver', 'allow', [A, 'codex'], [[B, 'codex']]),

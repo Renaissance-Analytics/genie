@@ -33,7 +33,7 @@ const LINES = {
     'signed-out': 'Not logged in · Please run /login',
     'no-conversation': `No conversation found with session ID: ${SESSION}`,
     settings: 'Error processing settings: Unexpected token } in JSON',
-    unknown: 'Error: Invalid MCP configuration:',
+    unknown: 'TypeError: fetch failed',
 } as const;
 
 const dirs: string[] = [];
@@ -228,6 +228,7 @@ describe('what its button does', () => {
             restart: async (id) => { did.push(`restart ${id}`); return { ok: true }; },
             fresh: async (id) => { did.push(`fresh ${id}`); return { ok: true }; },
             signIn: async (id) => { did.push(`sign in ${id}`); return { ok: false, reason: 'No login here.' }; },
+            repair: async (id) => { did.push(`repair ${id}`); return { ok: true, done: true, put: null }; },
             act: async (action) => { did.push(JSON.stringify(action)); return { toolchain: { refusals } } as unknown as FeatureData; },
         };
         return { did, a };
