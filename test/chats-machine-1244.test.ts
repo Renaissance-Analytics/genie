@@ -13,6 +13,7 @@ import { AccountsHost } from '../src/main/accounts-host.js';
 import { AgentChats, bringChat, chatIn, joinChats, type ChatProvider } from '../src/main/agent-chats.js';
 import { removeAccountDir } from '../src/main/claude-account-dirs.js';
 import { removeCodexAccountDir } from '../src/main/codex-account-dirs.js';
+import { CODEX_LOOK_FOLDERS, codexThreadIn } from '../src/main/codex-threads.js';
 import { realThreadInAccount, SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { TakeOverHost } from '../src/main/take-over-host.js';
 
@@ -118,6 +119,44 @@ describe('a chat left elsewhere is put where its CLI looks', () => {
         expect(bringChat('claude', THREAD, into(), [from()])).toBe('gone');
         expect(chatIn('claude', '../from/-orbit/x', into())).toBeNull();
         expect(existsSync(into())).toBe(false);
+    });
+});
+
+describe('a long history is looked through on the host\'s loop, so the look is short', () => {
+    /** A Codex id made at noon of that day: its first 48 bits are the time. */
+    const idOf = (y: number, m: number, d: number) => { const t = new Date(y, m - 1, d, 12).getTime().toString(16).padStart(12, '0'); return `${t.slice(0, 8)}-${t.slice(8)}-7a6b-8c7d-12440000cccc`; };
+    const days = (root: string, count: number, from = new Date(2026, 11, 20)) => {
+        for (let n = 0; n < count; n += 1) {
+            const at = new Date(from.getFullYear(), from.getMonth(), from.getDate() - n);
+            mkdirSync(join(root, String(at.getFullYear()), String(at.getMonth() + 1).padStart(2, '0'), String(at.getDate()).padStart(2, '0')), { recursive: true });
+        }
+    };
+    const counted = () => { const seen: string[] = []; return { seen, read: (path: string) => { seen.push(path); return readdirSync(path, { withFileTypes: true }); } }; };
+
+    it('codex: a chat over a year old, among a folder a day, is found by its own day: one folder read', () => {
+        const root = join(dir, 'sessions'), id = idOf(2025, 11, 3);
+        days(root, 420);
+        put(join(root, '2025', '11', '03', `rollout-2025-11-03T12-00-00-${id}.jsonl`), '');
+        const { seen, read: look } = counted();
+        expect(chatIn('codex', id, root, look)).toBe(join('2025', '11', '03', `rollout-2025-11-03T12-00-00-${id}.jsonl`));
+        expect(seen).toEqual([join(root, '2025', '11', '03')]);
+    });
+
+    it('codex: a chat that is nowhere costs a stated number of folders at the most, and a look not finished never says it is gone', () => {
+        const home = join(dir, 'home'), root = join(home, 'sessions');
+        days(root, CODEX_LOOK_FOLDERS + 60);
+        const { seen, read: look } = counted();
+        expect(chatIn('codex', THREAD, root, look)).toBeNull();
+        expect(seen.length).toBe(CODEX_LOOK_FOLDERS);
+        expect(codexThreadIn(THREAD, home)).toBe('indeterminate');
+    });
+
+    it('codex: CONTROL: under that number the whole history is looked through, and what is not there is absent', () => {
+        const home = join(dir, 'home');
+        days(join(home, 'sessions'), 40);
+        expect(codexThreadIn(THREAD, home)).toBe('absent');
+        put(join(home, 'sessions', '2026', '11', '15', `rollout-2026-11-15T09-00-00-${THREAD}.jsonl`), '');
+        expect(codexThreadIn(THREAD, home)).toBe('present');
     });
 });
 

@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, opendirSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { AccountRecord } from '../core/accounts.js';
 import { renameOverSync } from '../core/atomic-rename.js';
 import type { AgentRecord } from '../core/identity.js';
 import { ACCOUNT_DIR } from './claude-account-dirs.js';
+import { codexFileIn, type ReadFolder } from './codex-threads.js';
 
 /**
  * CHATS BELONG TO THE MACHINE, NEVER TO AN ACCOUNT (Tynn #1244; the owner: "the chat history does not belong to any accounts. It belongs
@@ -26,6 +27,8 @@ export const CHAT_FOLDERS: Readonly<Record<ChatProvider, readonly string[]>> = {
 const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHAT_FILE = '.jsonl';
 
+/** Read no further than its first name: what the CLI left there may be long. */
+const isEmpty = (dir: string): boolean => { const open = opendirSync(dir); try { return open.readSync() === null; } finally { open.closeSync(); } };
 const entries = (dir: string): string[] => { try { return readdirSync(dir); } catch { return []; } };
 const real = (path: string): string | null => { try { return realpathSync.native(path); } catch { return null; } };
 const same = (a: string | null, b: string | null): boolean => a !== null && b !== null && (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
@@ -47,33 +50,24 @@ export function joinChats(configDir: string, accountsRoot: string, stores: Reado
             mkdirSync(store, { recursive: true, mode: 0o700 });
             if (same(real(own), real(store))) continue;
         } else if (!at.isDirectory()) continue;
-        else if (readdirSync(own).length === 0) { rmdirSync(own); continue; }
+        else if (isEmpty(own)) { rmdirSync(own); continue; }
         let aside = join(dir, `${name}-own`);
         for (let n = 2; lstatSync(aside, { throwIfNoEntry: false }) !== undefined; n += 1) aside = join(dir, `${name}-own-${n}`);
         renameSync(own, aside);
     }
 }
 
-/** Where a chat is, below `root`, or `null`: `<project>/<id>.jsonl` for Claude Code, `<year>/<month>/<day>/…<id>.jsonl` for Codex. */
-export function chatIn(provider: ChatProvider, id: string, root: string): string | null {
+/**
+ * Where a chat is, below `root`, or `null`: `<project>/<id>.jsonl` for Claude Code, `<year>/<month>/<day>/…<id>.jsonl` for Codex. Asked on
+ * the host's loop, so it is bounded: one name asked per project of Claude's, and Codex's days as {@link codexFileIn} looks through them.
+ */
+export function chatIn(provider: ChatProvider, id: string, root: string, read?: ReadFolder): string | null {
     if (!CHAT_ID.test(id)) return null;
     if (provider === 'claude') {
         const project = entries(root).find((name) => existsSync(join(root, name, `${id}${CHAT_FILE}`)));
         return project === undefined ? null : join(project, `${id}${CHAT_FILE}`);
     }
-    const wanted = id.toLowerCase();
-    const look = (below: string): string | null => {
-        let found;
-        try { found = readdirSync(join(root, below), { withFileTypes: true }); } catch { return null; }
-        // Newest first: folders are named by date.
-        for (const entry of found.sort((a, b) => (a.name < b.name ? 1 : -1))) {
-            const path = join(below, entry.name);
-            if (entry.isDirectory()) { const deeper = look(path); if (deeper !== null) return deeper; }
-            else if (entry.name.toLowerCase().includes(wanted)) return path;
-        }
-        return null;
-    };
-    return look('');
+    try { return codexFileIn(id, root, read); } catch { return null; }
 }
 
 /** One file under a second name: a hard link, or a whole copy where the two folders are on different disks. Never over a file. */
@@ -99,7 +93,12 @@ const folderOf = (chat: string): string => chat.slice(0, -CHAT_FILE.length);
 /** Put a chat that is not in `into` there, from the first of `places` that has it. `gone`: none does. */
 export function bringChat(provider: ChatProvider, id: string, into: string, places: readonly string[], link: typeof linkSync = linkSync): 'there' | 'brought' | 'gone' {
     if (chatIn(provider, id, into) !== null) return 'there';
+    // One folder under several names (an account's link leads to the machine's own) is looked through once.
+    const looked = [real(into)];
     for (const place of places) {
+        const at = real(place);
+        if (at === null || looked.some((done) => same(done, at))) continue;
+        looked.push(at);
         const chat = chatIn(provider, id, place);
         if (chat === null) continue;
         // The chat itself last: once it is there, all of it is.
