@@ -15,6 +15,7 @@ import {
     type ActivityScope,
     type ActivitySee,
 } from '../core/activity-log.js';
+import { COUNCIL_DECK_PREFIX, firstCouncilDeckId } from '../core/council-deck.js';
 import { readIssueWatchSignal } from '../core/issue-watch-signal.js';
 import { readMailSignal } from '../core/mail-actions.js';
 import { ACTIVITY_LOG_METHODS, RESTRICTED_CALL_CONTEXT, type ActivityLogMethod, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
@@ -241,6 +242,13 @@ export function actionOfToolSignal(raw: unknown): CueAction | null {
 }
 
 /**
+ * Deck items whose source is on disk or ends with its host, so once this host's Deck is whole, one of an EARLIER run that
+ * is not on it has left: questions, mail, the approvals and permission requests whose waiting call is gone, and the compliance files that waited. A request
+ * to Tynn is one too, once Tynn's list is read, and what a council asks, once the councils are. Any other (a notice of Genie's own) is judged only after this run had it.
+ */
+const KNOWN_AFTER_RESTART = ['q_', 'msg_', 'appr_', 'approval:', TYNN_APPROVAL_DECK_PREFIX, COUNCIL_DECK_PREFIX, COMPLIANCE_DECK_PREFIX];
+
+/**
  * GENIE-HOST'S RECORDER: every event of the history, heard where it happens, with its context then. The rules for which
  * events and what they say are the window's (core/sound-cues.ts `cueWanted`, `cueOfAction`, `cueOfAlert`; core/alert-diff.ts
  * for the Deck's and the board's; core/toolchain-alerts.ts), so a row says what its chip said; only where they are heard
@@ -256,27 +264,19 @@ export function actionOfToolSignal(raw: unknown): CueAction | null {
  *   A Deck that cannot be read, or whose sources are not all there yet, says nothing about what left.
  * - The toolchain under its security floor: the probe's statuses, one row per alert (its id is the alert's).
  */
-/**
- * Deck items whose source is on disk or ends with its host, so once this host's Deck is whole, one of an EARLIER run that
- * is not on it has left: questions, mail, the approvals and permission requests whose waiting call is gone, and
- * the compliance files that waited. A request
- * to Tynn is one too, once Tynn's list is read. Any other (a notice of Genie's own) is judged only after this run had it.
- */
-const KNOWN_AFTER_RESTART = ['q_', 'msg_', 'appr_', 'approval:', TYNN_APPROVAL_DECK_PREFIX, COMPLIANCE_DECK_PREFIX];
-
 export class ActivityRecorder {
     readonly #ports: ActivityRecorderPorts;
     #prev: AlertSnapshot | null = null;
     #handoffs: ReadonlyMap<string, number | null> = new Map();
     #tools: readonly ToolStatus[] | null = null;
-    readonly #startedAt: number;
+    /** The rows this run added; any other is of an earlier run. Never told by the time: a clock can be set back between two runs. */
+    readonly #added = new Set<string>();
     /** Every Deck id this run has had on its Deck. */
     readonly #had = new Set<string>();
     #readable: ((deckId: string) => boolean) | null = null;
 
     constructor(ports: ActivityRecorderPorts) {
         this.#ports = ports;
-        this.#startedAt = this.#now();
     }
 
     /** The Deck has all its sources now; `readable`: whether the source of this item is read, so its absence means it left. */
@@ -287,10 +287,10 @@ export class ActivityRecorder {
     #deckLeft(items: readonly { readonly id: string }[]): void {
         const readable = this.#readable;
         if (readable === null) return;
-        const present = new Set(items.map((i) => firstTynnDeckId(i.id)));
+        const present = new Set(items.map((i) => firstCouncilDeckId(firstTynnDeckId(i.id))));
         for (const id of present) this.#had.add(id);
-        this.#ports.store.deck?.(present, ({ deckId, at }) => deckId !== undefined && readable(deckId)
-            && (this.#had.has(deckId) || (at < this.#startedAt && KNOWN_AFTER_RESTART.some((prefix) => deckId.startsWith(prefix)))));
+        this.#ports.store.deck?.(present, ({ id, deckId }) => deckId !== undefined && readable(deckId)
+            && (this.#had.has(deckId) || (!this.#added.has(id) && KNOWN_AFTER_RESTART.some((prefix) => deckId.startsWith(prefix)))));
     }
 
     /** One row per Deck item, whatever restarts; the next request under a reused id is a row of its own. */
@@ -307,7 +307,7 @@ export class ActivityRecorder {
         if (cue === null) return;
         const kind: CueKind = cue.kind;
         if (kind !== 'ratelimit' && !cueWanted(kind, this.#ports.settings() as Readonly<Record<string, boolean | string | undefined>>)) return;
-        this.#ports.store.add(cue);
+        if (this.#ports.store.add(cue)) this.#added.add(cue.id);
     }
 
     #alert(alert: Alert, id: string): void {

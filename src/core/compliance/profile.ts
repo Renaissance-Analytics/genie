@@ -6,20 +6,30 @@ import { realDay } from './validate.js';
  * `.ai/compliance/profile.json` so whoever works on the workspace reads the same ones.
  *
  * The file is DATA from a repo: anybody can have written it. So it is read strictly, and nothing it says in words is
- * passed on: an answer is yes or no, who gave it is one of two words, and an id that is not one is refused without being
+ * passed on: an answer is yes or no, who gave it is one of three words, and an id that is not one is refused without being
  * repeated. A file that does not read whole is NOT KNOWN, which is never "no answers": what it was is still in it.
  */
 
 /** Beneath the workspace's folder, `/` on every system. */
 export const COMPLIANCE_DIR = '.ai/compliance';
 export const PROFILE_FILE = 'profile.json';
+/** The profile as a person finds it in the workspace. */
+export const PROFILE_PATH = `${COMPLIANCE_DIR}/${PROFILE_FILE}`;
 export const PROFILE_VERSION = 1;
 /** Where one of its files is, as a person reads it. */
 export const complianceFile = (name: string): string => `${COMPLIANCE_DIR}/${name}`;
 
 export type YesNo = 'yes' | 'no';
-/** An agent answers from what it read in the repo; a person knows. So who answered is part of the answer. */
-export type AnsweredBy = 'person' | 'agent';
+/**
+ * An agent answers from what it read in the repo; a person knows, and a guest is somebody the person let in (Tynn #1198).
+ * It is what was WRITTEN DOWN, never proof of who answered: whoever can edit the file can write it. A guest is no more
+ * than that word: the file is committed, so it holds no name and no account.
+ */
+export type AnsweredBy = 'person' | 'guest' | 'agent';
+
+/** Whose answer replaces whose: a higher or the same one's. Nobody but the person changes what the person answered. */
+const RANK: Readonly<Record<AnsweredBy, number>> = { agent: 0, guest: 1, person: 2 };
+const isAnsweredBy = (v: unknown): v is AnsweredBy => typeof v === 'string' && Object.hasOwn(RANK, v);
 
 export interface ProfileAnswer {
     readonly answer: YesNo;
@@ -43,6 +53,20 @@ const isQuestionId = (id: string): boolean => id.length <= 80 && QUESTION_ID.tes
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isYesNo = (v: unknown): v is YesNo => v === 'yes' || v === 'no';
 
+const NOT_WHOLE = 'The profile is not whole JSON. It may be half written, or hold a merge conflict.';
+const NEWER = 'A newer Genie wrote this profile. Update Genie to read it.';
+/** Said by the door to the folder (main/compliance-files.ts). */
+export const FOLDER_AWAY = 'the workspace\'s folder is not there';
+
+/**
+ * What helps with a profile that is not known, from why it is not: `conflict` and `mend` are the file's own fault. With
+ * `none` there is nothing in it to mend: the reason says what to do, and an agent sent to mend it would break it.
+ */
+export function helpFor(reason: string): 'conflict' | 'mend' | 'none' {
+    if (reason.startsWith(NOT_WHOLE)) return 'conflict';
+    return reason.startsWith(NEWER) || reason.includes(FOLDER_AWAY) ? 'none' : 'mend';
+}
+
 const notKnown = (reason: string): Profile => ({ state: 'not_known', reason });
 
 /** The file's text as a profile; `null` is no file. */
@@ -52,17 +76,17 @@ export function readProfile(text: string | null): Profile {
     try {
         raw = JSON.parse(text);
     } catch {
-        return notKnown('The profile is not whole JSON. It may be half written, or hold a merge conflict.');
+        return notKnown(NOT_WHOLE);
     }
     if (!isRecord(raw)) return notKnown('The profile is not a JSON object.');
     if (typeof raw.version !== 'number' || !Number.isInteger(raw.version) || raw.version < 1) return notKnown('The profile does not say its version.');
-    if (raw.version > PROFILE_VERSION) return notKnown('A newer Genie wrote this profile. Update Genie to read it.');
+    if (raw.version > PROFILE_VERSION) return notKnown(NEWER);
     if (!isRecord(raw.answers)) return notKnown('The profile has no list of answers.');
     const answers = new Map<string, ProfileAnswer>();
     for (const [id, given] of Object.entries(raw.answers)) {
         if (!isQuestionId(id)) return notKnown('The profile answers something that is not a question.');
         if (!isRecord(given) || !isYesNo(given.answer)) return notKnown(`The profile's answer to ${id} is neither yes nor no.`);
-        if (given.by !== 'person' && given.by !== 'agent') return notKnown(`The profile does not say who answered ${id}.`);
+        if (!isAnsweredBy(given.by)) return notKnown(`The profile does not say who answered ${id}.`);
         if (!realDay(given.on)) return notKnown(`The profile does not say when ${id} was answered.`);
         answers.set(id, { answer: given.answer, by: given.by, on: given.on });
     }
@@ -81,7 +105,8 @@ export type ChangedProfile = { readonly ok: true; readonly value: Readonly<Recor
 
 /**
  * The profile with these answers in it, as the file is to be written. Everything else in the file stays. A profile that
- * is not known takes none: writing over it would lose what it holds. What a person answered, an agent does not change.
+ * is not known takes none: writing over it would lose what it holds. What a person answered, neither a guest nor an agent changes,
+ * and what a guest answered, no agent does.
  */
 export function withAnswers(profile: Profile, changes: ProfileChanges, by: AnsweredBy, on: IsoDate): ChangedProfile {
     if (profile.state === 'not_known') return { ok: false, reason: `${profile.reason} Nothing was saved, and the file was left as it is.` };
@@ -91,9 +116,10 @@ export function withAnswers(profile: Profile, changes: ProfileChanges, by: Answe
     let changed = false;
     for (const [id, answer] of changes) {
         const had = known.get(id);
-        if (by === 'agent' && had?.by === 'person') {
+        if (had !== undefined && RANK[had.by] > RANK[by]) {
             if (had.answer === answer) continue;
-            return { ok: false, reason: `A person answered ${id}, so an agent does not change it: only they do. Tell them what you found. Nothing was saved.` };
+            const what = by === 'agent' ? 'an agent does not change it: only a person does. Tell them what you found.' : 'a guest does not change it: only the owner does.';
+            return { ok: false, reason: `A ${had.by} answered ${id}, so ${what} Nothing was saved.` };
         }
         if (answer === null) {
             if (had === undefined) continue;
