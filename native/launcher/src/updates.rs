@@ -16,6 +16,8 @@
 //!   that pid, points the host and its client, starts the new host, and the new host restores each agent once. A new host
 //!   that has not answered within a minute, or that exits first, is ended; both tracks go back, the old host starts and
 //!   restores the agents from the same record (spent only by a restore that happened), and the person is told why.
+//! - **The launcher first** (Tynn #1234): whatever a person asks to update, an update of the launcher that is ready is done
+//!   before it, and the new launcher does the rest (`control::update`; what is left is kept by `asked`).
 //! - **The launcher itself**: see `control::self_update` (the pipe handed over, or the old launcher kept).
 //! - **Retention**: per track `current` and `previous` are kept, and whatever a running program runs from; anything older
 //!   is deleted once nothing runs from it.
@@ -24,6 +26,7 @@
 //!   host's own installer (`update`). With no host they say "Start the host to check its tools." The launcher installs no
 //!   tool itself.
 
+use crate::asked::{self, Asked, REST};
 use crate::components::of_track;
 use crate::feed::{self, Offer};
 use crate::folder::{verify_build, HashScope};
@@ -39,8 +42,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The tracks an Updates pass lists, in the list's order (the mockup's: host, client, browser, then the launcher).
-pub const ORDER: [Track; 4] = [Track::Host, Track::Client, Track::Browser, Track::Launcher];
+/// The tracks an Updates pass lists, in the list's order: the launcher at the top, since it updates first (Tynn #1234).
+pub const ORDER: [Track; 4] = [Track::Launcher, Track::Host, Track::Client, Track::Browser];
 
 /// How often the launcher checks by itself (the spec: every 4 hours, and when asked).
 pub const AUTO_CHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
@@ -94,6 +97,23 @@ pub struct Shared {
     agent_states: Mutex<Option<(Instant, Vec<Value>)>>,
     /// The host update shown is one an earlier launcher began (`restore`).
     taken_up: AtomicBool,
+    /// What a person asked to update and is not done yet (Tynn #1234).
+    asking: Mutex<Asking>,
+    /// This launcher is handing over to its own update now.
+    pub own_update: AtomicBool,
+}
+
+/// WHAT A PERSON ASKED TO UPDATE, IN THIS LAUNCHER (Tynn #1234; `control::update`). One lock for all of it, so an ask that
+/// comes while another runs, or while the launcher hands over, is never lost and never done twice.
+#[derive(Default)]
+struct Asking {
+    /// Somebody is doing it: another ask joins.
+    running: bool,
+    left: Vec<Track>,
+    doing: Option<Track>,
+    window: bool,
+    /// It is on the disk for the next launcher, by this pid: an ask that joins is written there too.
+    kept: Option<u32>,
 }
 
 fn write_kept(file: &std::path::Path, v: &Value) {
@@ -203,19 +223,73 @@ impl Shared {
         }
         self.keep();
     }
-    /// Stubs (Tynn #1234): nothing is remembered.
-    pub fn ask(&self, _roots: &Roots, _tracks: &[Track], _window: bool) -> bool {
-        true
+    /// Why the launcher's own update to `build` did not happen, on its row with Retry.
+    pub fn own_update_failed(&self, build: &str, why: &str) {
+        *self.launcher_why.lock().unwrap_or_else(|p| p.into_inner()) = Some(why.to_string());
+        self.build_failed(Track::Launcher.as_str(), Some(build.to_string()), why);
     }
+    fn asking(&self) -> std::sync::MutexGuard<'_, Asking> {
+        self.asking.lock().unwrap_or_else(|p| p.into_inner())
+    }
+    /// `tracks` asked for. `true` when nobody is at it: the caller does it, taking each from `next_asked`.
+    pub fn ask(&self, roots: &Roots, tracks: &[Track], window: bool) -> bool {
+        let mut a = self.asking();
+        for t in REST {
+            if tracks.contains(&t) && !a.left.contains(&t) && a.doing != Some(t) {
+                a.left.push(t);
+            }
+        }
+        a.window |= window;
+        if let Some(from) = a.kept {
+            if let Err(why) = asked::write(roots, from, &Asked { tracks: a.left.clone(), window: a.window }) {
+                eprintln!("genie: {why}");
+            }
+        }
+        !std::mem::replace(&mut a.running, true)
+    }
+    /// The next of what was asked, in REST's order; `None` when all of it is done.
     pub fn next_asked(&self) -> Option<Track> {
-        None
+        let mut a = self.asking();
+        let next = REST.into_iter().find(|t| a.left.contains(t));
+        a.left.retain(|t| Some(*t) != next);
+        a.doing = next;
+        if next.is_none() {
+            a.running = false;
+            a.window = false;
+        }
+        next
     }
-    pub fn keep_asked(&self, _roots: &Roots, _window: bool) -> Result<(), String> {
-        Ok(())
+    /// What is left, kept for the launcher that takes over from this one (`asked`). With nothing left and no window to bring
+    /// back, nothing is kept.
+    pub fn keep_asked(&self, roots: &Roots, window: bool) -> Result<(), String> {
+        let mut a = self.asking();
+        a.kept = Some(std::process::id());
+        let asked = Asked { tracks: a.left.clone(), window: a.window || window };
+        if asked == Asked::default() {
+            asked::clear(roots);
+            return Ok(());
+        }
+        asked::write(roots, std::process::id(), &asked)
     }
-    pub fn unkeep_asked(&self, _roots: &Roots) {}
-    pub fn set_launcher_why(&self, why: Option<String>) {
-        *self.launcher_why.lock().unwrap_or_else(|p| p.into_inner()) = why;
+    /// This launcher was kept: what is left is its own to do again.
+    pub fn unkeep_asked(&self, roots: &Roots) {
+        self.asking().kept = None;
+        asked::clear(roots);
+    }
+    /// Where `track` is in what was asked: "updating", "waiting", or not in it.
+    fn step_of(&self, track: Track) -> Option<&'static str> {
+        if track == Track::Launcher {
+            return if self.own_update.load(Ordering::SeqCst) {
+                Some("updating")
+            } else {
+                self.deferred_launcher.lock().unwrap_or_else(|p| p.into_inner()).is_some().then_some("waiting")
+            };
+        }
+        let a = self.asking();
+        if a.doing == Some(track) { Some("updating") } else { a.left.contains(&track).then_some("waiting") }
+    }
+    fn at_work(&self) -> bool {
+        self.asking().running || self.own_update.load(Ordering::SeqCst)
     }
     pub fn say(&self, words: String) {
         *self.said.lock().unwrap_or_else(|p| p.into_inner()) = Some(words);
@@ -274,6 +348,21 @@ pub fn ready_build(roots: &Roots, keys: &[VerifyingKey], track: Track, current: 
         .collect();
     builds.sort_by(|a, b| compare_track_builds(b, a));
     builds.into_iter().find_map(|b| verify_build(roots, track, &b, keys, HashScope::Executables).ok().map(|m| (b, m)))
+}
+
+/// Whether `track` has an update ready: its build here, newer, its signature checked now.
+pub fn is_ready(roots: &Roots, track: Track) -> bool {
+    let st = state::read(&roots.state_file()).unwrap_or_default();
+    ready_build(roots, &keys::trusted_keys(roots), track, current_of(&st, track).as_deref()).is_some()
+}
+
+/// THE LAUNCHER'S OWN UPDATE THAT IS DUE (Tynn #1234): ready, and newer than the launcher that is running (state.json may
+/// not name it: on Windows its installer put it here).
+pub fn launcher_due(roots: &Roots) -> Option<String> {
+    let st = state::read(&roots.state_file()).ok()?;
+    let (build, _) = ready_build(roots, &keys::trusted_keys(roots), Track::Launcher, current_of(&st, Track::Launcher).as_deref())?;
+    let newer = crate::version::parse_track_build(LAUNCHER_BUILD).is_none() || compare_track_builds(&build, LAUNCHER_BUILD) == std::cmp::Ordering::Greater;
+    newer.then_some(build)
 }
 
 /// An offer downloaded and verified into its build folder (or found there already). Its manifest, or the words.
@@ -631,8 +720,10 @@ pub fn view_tracks(shared: &Shared, roots: &Roots) -> Value {
                 }
             }
         }
-        // What was applied since the check is no longer on offer.
-        if row["state"] == "ready" && ready_build(roots, &keys, track, current.as_deref()).is_none() {
+        // What was applied since the check is no longer on offer. The launcher's own is pointed at before the new one has
+        // taken over, so it stays on offer until then.
+        let handing_over = track == Track::Launcher && shared.own_update.load(Ordering::SeqCst);
+        if row["state"] == "ready" && !handing_over && ready_build(roots, &keys, track, current.as_deref()).is_none() {
             row["state"] = json!("up-to-date");
             row["offer"] = Value::Null;
         }
@@ -646,6 +737,9 @@ pub fn view_tracks(shared: &Shared, roots: &Roots) -> Value {
                 // The failure of an older update than the one on offer (Tynn #1232) is a line about the past, no reason to Retry.
                 let older = matches!((f["build"].as_str(), row["offer"]["build"].as_str()), (Some(was), Some(now)) if compare_track_builds(now, was) == std::cmp::Ordering::Greater);
                 row[if older { "earlier" } else { "applyFailed" }] = f;
+            }
+            if let Some(step) = shared.step_of(track) {
+                row["step"] = json!(step);
             }
         }
         rows.push(row);
@@ -661,6 +755,7 @@ pub fn view_tracks(shared: &Shared, roots: &Roots) -> Value {
         "tracks": rows,
         "checkedAt": *shared.checked_at.lock().unwrap_or_else(|p| p.into_inner()),
         "hostUpdate": update,
+        "atWork": shared.at_work(),
         "said": shared.said.lock().unwrap_or_else(|p| p.into_inner()).clone(),
         "ready": shared.ready_count(),
     })

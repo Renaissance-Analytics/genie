@@ -823,7 +823,11 @@ row_launcher-self-update() {
     pub="$(cat "$SETUP/THROWAWAY-manifest-public-key.txt")" || { block "no throwaway public key in $SETUP (see the package-tracks row)"; return 1; }
     echo "--- the second launcher: build $next (this run's packages are $old), trusting the run's throwaway key $pub"
     ( cd native/launcher && GENIE_TRACK_BUILD="$next" GENIE_MANIFEST_PUBLIC_KEYS="$pub" cargo build $locked --release --bin genie --target-dir target-l6 ) || return 1
-    on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/launcher-self-update" LAUNCHER_ROW_KEY_DIR="$SETUP" LAUNCHER_ROW_NEW_LAUNCHER="$PWD/native/launcher/target-l6/release/genie" CDP_PORT=9418 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row launcher-self-update
+    local a=0 b=0
+    on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/launcher-self-update" LAUNCHER_ROW_KEY_DIR="$SETUP" LAUNCHER_ROW_NEW_LAUNCHER="$PWD/native/launcher/target-l6/release/genie" CDP_PORT=9418 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row launcher-self-update || a=1
+    # Update all, one click, with 14 agents: the launcher first, and the new one does the rest (Tynn #1234).
+    on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/launcher-first" LAUNCHER_ROW_KEY_DIR="$SETUP" LAUNCHER_ROW_NEW_LAUNCHER="$PWD/native/launcher/target-l6/release/genie" CDP_PORT=9418 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row launcher-first || b=1
+    return $((a | b))
 }
 # VERSION SKEW (Tynn #1058 L8): the INSTALLED client NEW against the host OLD, then the client OLD against the host NEW,
 # each a real program from its own build folder, a turn streamed both ways in each (scripts/launcher-updates-row.mjs).

@@ -349,6 +349,8 @@ enum Resident {
     /// L6: the Updates window opened (or brought forward).
     ShowUpdates(std::sync::Arc<crate::control::Context>),
     /// L6: what the open Updates window shows now.
+    /// A VM row's click on the Updates window's page.
+    ClickUpdates(String),
     UpdatesView(Value),
     /// #1514: the tray panel opened for a click at this point (physical; the pointer when `None`), or closed when open.
     ShowPanel(std::sync::Arc<crate::control::Context>, Value, Option<(i32, i32)>),
@@ -566,6 +568,18 @@ fn updates_closed(updates: &mut Option<UpdatesWindow>) {
 }
 
 static UPDATES_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the Updates window is open: a launcher that takes over opens it again (Tynn #1234).
+pub fn updates_open() -> bool {
+    UPDATES_OPEN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// A click on the element `id` of the Updates window's page, as the person's click (its own handler runs): a VM row's
+/// (`launcher.uiProbe`, GENIE_LAUNCHER_TRAY_PROBE=1 only).
+pub fn click_updates(id: &str) -> bool {
+    updates_open() && resident().map_or(false, |p| p.send_event(Resident::ClickUpdates(id.to_string())).is_ok())
+}
+
 static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The window's buttons, each acted on off the window's thread (a host's drain or a download takes a while).
@@ -584,7 +598,10 @@ fn updates_act(ctx: std::sync::Arc<crate::control::Context>, msg: Value, proxy: 
                 CHECKING.store(false, Ordering::SeqCst);
             }
             "apply" => {
-                if let Some(track) = msg["track"].as_str().and_then(Track::parse) {
+                // The host's comes after the launcher's own, when that has one (Tynn #1234).
+                if msg["track"] == "host" {
+                    crate::control::update(&ctx, &[Track::Host], true);
+                } else if let Some(track) = msg["track"].as_str().and_then(Track::parse) {
                     if let Err(why) = crate::control::apply_track(&ctx, track) {
                         ui_say!("genie: updates window: {why}");
                     }
@@ -606,16 +623,9 @@ fn updates_act(ctx: std::sync::Arc<crate::control::Context>, msg: Value, proxy: 
                 crate::updates::tools_changed(&ctx.updates);
             }
             "applyAll" => {
-                // The client and the browser first (nothing stops), then the host (its drain), the launcher last (it hands over).
-                let v = crate::updates::view(&ctx.updates, &ctx.roots);
-                let ready = |t: &str| v["tracks"].as_array().map_or(false, |rows| rows.iter().any(|r| r["track"] == t && r["state"] == "ready"));
-                for track in [Track::Client, Track::Browser, Track::Host, Track::Launcher] {
-                    if ready(track.as_str()) {
-                        if let Err(why) = crate::control::apply_track(&ctx, track) {
-                            ui_say!("genie: updates window: {why}");
-                        }
-                    }
-                }
+                // The launcher first, then the client and the browser (nothing stops), then the host (its drain): Tynn #1234.
+                let rest = crate::control::rest_ready(&ctx.roots);
+                crate::control::update(&ctx, &rest, true);
             }
             // "See updates" on "Back on the version that worked" (Tynn #1232): the list, now and at every opening after.
             "seeUpdates" => ctx.updates.dismiss_back(),
@@ -899,6 +909,11 @@ pub fn run_resident(data_dir: PathBuf) -> Result<(), String> {
                         });
                     }
                     Err(why) => ui_say!("genie: {why}"),
+                }
+            }
+            Event::UserEvent(Resident::ClickUpdates(id)) => {
+                if let Some((_, webview, _)) = &updates {
+                    let _ = webview.evaluate_script(&format!("(function (e) {{ if (e && !e.disabled) e.click(); }})(document.getElementById({}))", json!(id)));
                 }
             }
             Event::UserEvent(Resident::UpdatesView(v)) => {

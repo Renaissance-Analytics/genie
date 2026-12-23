@@ -609,6 +609,8 @@ function Row-launcher-self-update {
         Remove-Item Env:GENIE_TRACK_BUILD, Env:GENIE_MANIFEST_PUBLIC_KEYS -ErrorAction SilentlyContinue
     }
     Invoke-LauncherUpdatesRow 'launcher-self-update' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'launcher-self-update'); LAUNCHER_ROW_KEY_DIR = $Setup; LAUNCHER_ROW_NEW_LAUNCHER = (Join-Path $Repo 'native\launcher\target-l6\release\genie.exe'); CDP_PORT = '9418'; LAUNCHER_ROW_DEADLINE_MS = '1500000' }
+    # Update all, one click, with 14 agents: the launcher first, and the new one does the rest (Tynn #1234).
+    Invoke-LauncherUpdatesRow 'launcher-first' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'launcher-first'); LAUNCHER_ROW_KEY_DIR = $Setup; LAUNCHER_ROW_NEW_LAUNCHER = (Join-Path $Repo 'native\launcher\target-l6\release\genie.exe'); CDP_PORT = '9418'; LAUNCHER_ROW_DEADLINE_MS = '1500000' }
 }
 # THE PACKAGES PER TRACK (Tynn #1058 L3): the client (electron-builder's unpacked app named genie-client, no host bundle),
 # the browser (browser.json, its own track, run on that client build: no second copy of the app), the host (P6-1's copy laid out at build time) and the launcher,

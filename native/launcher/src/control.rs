@@ -12,7 +12,7 @@
 //! `updates`): `launcher.check` (the feed read, every newer build made ready), `launcher.updates` (what is ready, the host
 //! update in flight), `launcher.apply {track}` (a client or browser pointed at, open windows told `launcher.updateReady`;
 //! the host asked to install through its own drain, and `{track: host, afterPid}` from the host that drained; the launcher
-//! itself handed over, `self_update`), `launcher.channel {channel}`. L7: `launcher.updates` and `launcher.check` carry the
+//! itself handed over, `self_update`), `launcher.channel {channel}`. `launcher.apply {all: true}` (Tynn #1234) is Update all, the launcher first. L7: `launcher.updates` and `launcher.check` carry the
 //! host's tools beside the tracks (not for a caller that says `{tools: false}`: the host's own updater), and
 //! `launcher.apply {tool}` asks the host's installer. Each program is a component of the registry (`components`), run from its own track: the
 //! window is the client's, the browser the browser's (L3). Every one is told where the launcher is (GENIE_LAUNCHER_EXE)
@@ -117,8 +117,8 @@ pub struct Connection {
     pub host_swap: Option<u32>,
     /// L6: the launcher's own update, once answered: the build to hand over to.
     pub self_update: Option<String>,
-    /// `{all: true}` (Tynn #1234), once answered.
-    pub update_all: bool,
+    /// Tynn #1234: what a person asked to update, once answered: the launcher first, then these.
+    pub update: Option<Vec<Track>>,
 }
 
 /// The event every attached client closes its UI on.
@@ -457,12 +457,13 @@ pub fn handle_line(ctx: &Context, conn: &mut Connection, line: &str) -> Vec<Valu
         }
         "launcher.check" => if crate::updates::wants_tools(&args) { crate::updates::check_with_tools(&ctx.updates, roots) } else { crate::updates::check_now(&ctx.updates, roots) },
         "launcher.channel" => crate::updates::set_channel(roots, args.first().unwrap_or(&Value::Null)),
-        // Update all as the Updates window does it (Tynn #1234; a stub: the old order, the launcher last).
-        "launcher.apply" if args.first().map_or(false, |a| a["all"] == true) => {
-            conn.update_all = true;
-            Ok(json!({"asked": [], "launcherFirst": null}))
+        "launcher.apply" => {
+            let a = args.first().cloned().unwrap_or(Value::Null);
+            match launcher_first(ctx, conn, &a) {
+                Some(answer) => answer,
+                None => apply(ctx, conn, a),
+            }
         }
-        "launcher.apply" => apply(ctx, conn, args.first().cloned().unwrap_or(Value::Null)),
         other => return vec![unsupported(&id, other)],
     };
     vec![result(&id, answer)]
@@ -559,6 +560,114 @@ fn apply_as_asked(ctx: &Context, conn: &mut Connection, a: Value) -> Result<Valu
     }
 }
 
+/// THE LAUNCHER FIRST, ON THE WIRE (Tynn #1234): `{all: true}` is Update all, and a person's `{track: host}` with an update of
+/// the launcher ready is the launcher, then the host. Answered at once; the work follows (`update`). `None` is any other
+/// apply: the client or the browser alone, the launcher itself, a tool, and the swap a drained host asks for (`afterPid`).
+fn launcher_first(ctx: &Context, conn: &mut Connection, a: &Value) -> Option<Result<Value, String>> {
+    let roots = &ctx.roots;
+    let all = a["all"] == true;
+    if !all && (a["track"] != "host" || a.get("afterPid").is_some()) {
+        return None;
+    }
+    let first = crate::updates::launcher_due(roots).filter(|_| !crate::updates::host_update_in_flight(&ctx.updates, roots));
+    if !all && first.is_none() {
+        return None;
+    }
+    let tracks = if all { rest_ready(roots) } else { vec![Track::Host] };
+    if tracks.is_empty() && first.is_none() {
+        return Some(Err("There is no update ready to apply.".to_string()));
+    }
+    let names: Vec<&str> = tracks.iter().map(|t| t.as_str()).collect();
+    let answer = json!({"asked": names, "launcherFirst": first});
+    conn.update = Some(tracks);
+    Some(Ok(answer))
+}
+
+/// What Update all updates besides the launcher: each with an update ready.
+pub fn rest_ready(roots: &Roots) -> Vec<Track> {
+    crate::asked::REST.into_iter().filter(|t| crate::updates::is_ready(roots, *t)).collect()
+}
+
+/// WHAT A PERSON ASKED TO UPDATE, THE LAUNCHER ALWAYS FIRST (Tynn #1234): it is what updates the rest, so an update of it has
+/// to be the one at work when the rest is done. With one ready, this launcher keeps `tracks` for it (`asked`) and hands
+/// over: that launcher does them with no further click, and this call does not return. A launcher's update that did not
+/// happen is said on its row, and this launcher does the rest itself. While a host's update is under way the launcher's waits
+/// for its end, as before (Tynn #1129). `window`: the Updates window is brought back by the next launcher.
+pub fn update(ctx: &Arc<Context>, tracks: &[Track], window: bool) {
+    if !ctx.updates.ask(&ctx.roots, tracks, window) {
+        return;
+    }
+    if let Some(build) = crate::updates::launcher_due(&ctx.roots) {
+        ctx.updates.apply_asked(Track::Launcher.as_str());
+        self_update(ctx, &build);
+    }
+    do_asked(ctx);
+}
+
+/// Each of what was asked, as a click on its row does it; why one did not happen is said on that row.
+fn do_asked(ctx: &Arc<Context>) {
+    while let Some(track) = ctx.updates.next_asked() {
+        if !crate::updates::is_ready(&ctx.roots, track) {
+            eprintln!("genie: no {} update is ready any more", track.as_str());
+            continue;
+        }
+        if track == Track::Host && crate::updates::host_update_in_flight(&ctx.updates, &ctx.roots) {
+            eprintln!("genie: the host's update is under way already");
+            continue;
+        }
+        match apply_track(ctx, track) {
+            Ok(v) => eprintln!("genie: the {} update: {v}", track.as_str()),
+            Err(why) => eprintln!("genie: the {} update did not happen: {why}", track.as_str()),
+        }
+    }
+}
+
+/// THE REST OF WHAT THE LAUNCHER `old` WAS ASKED (Tynn #1234), once that process has gone: until then it may still end this
+/// one and do the rest itself. One from before knows nothing of this and leaves nothing.
+fn go_on_from(ctx: &Arc<Context>, old: u32) {
+    let ctx = Arc::clone(ctx);
+    std::thread::spawn(move || {
+        if !crate::spawn::wait_gone(old, handover_bound() + std::time::Duration::from_secs(15)) {
+            eprintln!("genie: the launcher {old} has not ended, so nothing is done for it");
+            return;
+        }
+        let Some(asked) = crate::asked::take(&ctx.roots, old) else { return };
+        let names: Vec<&str> = asked.tracks.iter().map(|t| t.as_str()).collect();
+        eprintln!("genie: going on with what the launcher {old} was asked: {}", if names.is_empty() { "nothing more".to_string() } else { names.join(", ") });
+        if asked.window {
+            show_updates_again(&ctx);
+        }
+        if !asked.tracks.is_empty() && ctx.updates.ask(&ctx.roots, &asked.tracks, false) {
+            do_asked(&ctx);
+        }
+    });
+}
+
+/// The Updates window that closed with the last launcher, opened again once this one's window loop is up.
+fn show_updates_again(ctx: &Arc<Context>) {
+    #[cfg(feature = "ui")]
+    if tray_wanted() {
+        let ctx = Arc::clone(ctx);
+        std::thread::spawn(move || {
+            for _ in 0..100 {
+                if crate::ui::show_updates(Arc::clone(&ctx)) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        });
+    }
+    #[cfg(not(feature = "ui"))]
+    let _ = ctx;
+}
+
+fn updates_window_open() -> bool {
+    #[cfg(feature = "ui")]
+    return crate::ui::updates_open();
+    #[cfg(not(feature = "ui"))]
+    return false;
+}
+
 /// An update applied from the launcher's own windows (the Updates window, the tray): as `launcher.apply` does it, with
 /// no connection to answer first. The launcher's own update hands over here, and returns only when it was kept.
 pub fn apply_track(ctx: &Arc<Context>, track: Track) -> Result<Value, String> {
@@ -593,6 +702,11 @@ pub fn open_window_on(ctx: &Context, host: &str) -> Result<Value, String> {
 
 /// `launcher.uiProbe {surface: panel|pad, click?, close?}`: the page's own words, and the window driven as a person does.
 fn ui_probe(a: Value) -> Result<Value, String> {
+    #[cfg(feature = "ui")]
+    if a["surface"] == "updates" {
+        let clicked = a["click"].as_str().map(crate::ui::click_updates);
+        return Ok(json!({"open": crate::ui::updates_open(), "clicked": clicked}));
+    }
     #[cfg(feature = "ui")]
     {
         let surface = a["surface"].as_str().and_then(crate::ui::Surface::parse).ok_or("launcher.uiProbe needs {surface: panel|pad}")?;
@@ -757,14 +871,9 @@ fn serve_connection(ctx: &Arc<Context>, stream: LocalStream) {
         if let Some(build) = conn.self_update.take() {
             self_update(ctx, &build);
         }
-        if conn.update_all {
-            conn.update_all = false;
+        if let Some(tracks) = conn.update.take() {
             let ctx = Arc::clone(ctx);
-            std::thread::spawn(move || {
-                for track in [Track::Client, Track::Browser, Track::Host, Track::Launcher] {
-                    let _ = apply_track(&ctx, track);
-                }
-            });
+            std::thread::spawn(move || update(&ctx, &tracks, false));
         }
         // An attached client's link is kept for the launcher's events and no longer read: on Windows a pipe handle opened
         // for synchronous I/O serializes its reads and writes, so a read waiting here would hold every event back.
@@ -831,10 +940,15 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Roots
     let ctx = Arc::new(context);
     // What the last launcher knew of the host's update, before anyone asks this one (Tynn #1129).
     crate::updates::restore(&ctx.updates, &ctx.roots);
+    // What was asked of a launcher that did not hand over is nobody's to do now (Tynn #1234).
+    if handover.is_none() {
+        crate::asked::clear(&ctx.roots);
+    }
     publish(&ctx)?;
     if let Some(old) = handover {
         eprintln!("genie: took over from the launcher {old}");
         clear_old_program(&ctx.roots, old);
+        go_on_from(&ctx, old);
     }
     // The logon entry follows this launcher (it may have moved or been updated), as the inputs on disk say.
     crate::logon::apply_here(&ctx.roots);
@@ -926,9 +1040,9 @@ fn clear_old_program(roots: &Roots, old: u32) {
 }
 
 /// The launcher's own checks (the spec: every 4 hours, and when asked; GENIE_LAUNCHER_AUTO_CHECK=0 turns them off for a
-/// test). By the default timing (the owner, 2026-11-25): what a check finds for the client and the browser is applied at
-/// once (open windows stay; the next window runs it), the launcher updates itself silently, and a host update waits for a
-/// person's Install.
+/// test). By the default timing (the owner, 2026-11-25): the launcher updates itself silently, before anything else (Tynn
+/// #1234; the new one checks by itself soon after), what a check finds for the client and the browser is applied at once
+/// (open windows stay; the next window runs it), and a host update waits for a person's Install.
 fn auto_check(ctx: &Arc<Context>) {
     if std::env::var("GENIE_LAUNCHER_AUTO_CHECK").as_deref() == Ok("0") {
         return;
@@ -939,6 +1053,9 @@ fn auto_check(ctx: &Arc<Context>) {
         loop {
             match crate::updates::check_now(&ctx.updates, &ctx.roots) {
                 Ok(v) => {
+                    if let Some(build) = crate::updates::launcher_due(&ctx.roots) {
+                        self_update(&ctx, &build);
+                    }
                     for track in [Track::Client, Track::Browser] {
                         let ready = v["tracks"].as_array().map_or(false, |rows| rows.iter().any(|r| r["track"] == track.as_str() && r["state"] == "ready"));
                         if ready {
@@ -951,10 +1068,6 @@ fn auto_check(ctx: &Arc<Context>) {
                                 Err(why) => eprintln!("genie: the {} update was not applied: {why}", track.as_str()),
                             }
                         }
-                    }
-                    let launcher_ready = v["tracks"].as_array().and_then(|rows| rows.iter().find(|r| r["track"] == "launcher" && r["state"] == "ready")).and_then(|r| r["offer"]["build"].as_str().map(str::to_string));
-                    if let Some(build) = launcher_ready {
-                        self_update(&ctx, &build);
                     }
                 }
                 Err(why) => eprintln!("genie: the updates check failed: {why}"),
@@ -1044,7 +1157,9 @@ fn self_update_now(ctx: &Arc<Context>, build: &str) {
         drop(guard);
         return self_update_after_the_host(ctx, build);
     }
+    ctx.updates.own_update.store(true, Ordering::SeqCst);
     hand_over(ctx, build, guard);
+    ctx.updates.own_update.store(false, Ordering::SeqCst);
     ctx.leaving.store(false, Ordering::SeqCst);
 }
 
@@ -1053,8 +1168,13 @@ fn hand_over(ctx: &Arc<Context>, build: &str, guard: std::sync::MutexGuard<'_, (
     let before = state::read(&roots.state_file()).ok().and_then(|st| st.track(Track::Launcher.as_str()).cloned());
     let undo_why = |why: String| {
         eprintln!("genie: the launcher's update to {build} did not happen: {why}");
-        ctx.updates.set_launcher_why(Some(why));
+        ctx.updates.own_update_failed(build, &why);
+        ctx.updates.unkeep_asked(roots);
     };
+    // What else was asked, for the new launcher, before anything changes (Tynn #1234).
+    if let Err(why) = ctx.updates.keep_asked(roots, updates_window_open()) {
+        return undo_why(format!("What was asked for could not be kept for the new launcher: {why}"));
+    }
     // The new program, put in place.
     #[cfg(windows)]
     let (program, exe, stale) = {
