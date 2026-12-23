@@ -106,6 +106,25 @@ describe('the content, scoped to the workspace\'s answers', () => {
         expect(at({ 'Q-A': 'yes', 'Q-B': 'yes' })).toMatchObject({ standing: 'applies', open: [], because: [] });
     });
 
+    it('a guide or a form is decided by no answer, and says how what it names stands here', async () => {
+        await put(answered({ 'Q-CARD-DATA': 'no', 'Q-SOC2-ASKED': 'yes' }));
+        const real = new ComplianceHost({ folderOf: () => folder, today: () => TODAY });
+        const read = async (id: string) => { const r = await real.record('shop', id); if (!r.ok) throw new Error(r.reason); return r; };
+        // Somebody about to take cards reads this guide while the answer is still no: it is there, and says so of PCI.
+        const cards = await read('GUIDE-CARD-PAYMENTS');
+        expect(cards.standing).toBeNull();
+        expect(cards.names.find((n) => n.id === 'OBL-PCI-DSS')).toMatchObject({ standing: 'does_not_apply', because: [{ question_id: 'Q-CARD-DATA' }] });
+        expect(cards.names.find((n) => n.id === 'REQ-PCI-SCOPE')).toMatchObject({ standing: 'does_not_apply' });
+        const clocks = await read('GUIDE-INCIDENT-CLOCKS');
+        expect(clocks.names.find((n) => n.id === 'OBL-GDPR')).toMatchObject({ standing: 'unresolved' });
+        expect(new Set(clocks.names.map((n) => n.id)).size).toBe(clocks.names.length);
+        expect((await read('GUIDE-QUESTIONNAIRE')).names.find((n) => n.id === 'OBL-SOC2')).toMatchObject({ standing: 'applies' });
+        const form = await read('FORM-SCOPE');
+        expect([form.standing, form.names.find((n) => n.id === 'REQ-PCI-SCOPE')?.standing]).toEqual([null, 'does_not_apply']);
+        // The records that have a standing of their own name none: theirs says it.
+        expect((await read('OBL-PCI-DSS')).names).toEqual([]);
+    });
+
     it('says when a record is past its day to be looked at again', async () => {
         const o = CONTENT.obligations.find((x) => x.volatile)!;
         const on = (today: string) => scopeCompliance(CONTENT, { state: 'none' }, today).obligations.find((x) => x.id === o.id)!;
