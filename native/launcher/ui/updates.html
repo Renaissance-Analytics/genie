@@ -76,7 +76,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
       </div>
       <p class="muted small">Each one updates on its own. Only the host pauses your agents, briefly.</p>
       <div class="ulist" id="ulist"></div>
-      <div class="foot split">
+      <div class="foot split" id="foot-all">
         <a class="link" id="later">Later</a>
         <button class="btn primary" id="all">Update all</button>
       </div>
@@ -166,6 +166,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
   function initial(n) { return (n || '?').trim().charAt(0).toUpperCase(); }
   function setText(e, t) { t = t == null ? '' : String(t); if (e.textContent !== t) e.textContent = t; }
   function setAttr(e, k, v) { if (e.getAttribute(k) !== v) e.setAttribute(k, v); }
+  function setHidden(e, off) { if (e.hidden !== off) e.hidden = off; }
   function show(id, title) { ['s-list', 's-host', 's-error', 's-back'].forEach(function (s) { if ($(s).hidden !== (s !== id)) $(s).hidden = s !== id; }); setText($('tb-title'), title); }
 
   // A CLICKED UPDATE SAYS SO UNTIL THE VIEW SAYS OTHERWISE (Tynn #1129). `held` is each row clicked, by its key (track or
@@ -270,14 +271,17 @@ html,body{height:100%;overflow:hidden;user-select:none}
     }
     return rows.map(function (t) {
       var busy = !!t.updating;
+      // A security notice with no version to go to is its words, with nothing to press (Tynn #1241).
+      var notice = !t.to && !busy && !t.updated;
       var r = el('div', 'urow' + (busy || t.updated ? ' quiet' : ''));
       r.setAttribute('data-tool', t.tool);
       var ico = el('div', 'ico'); ico.appendChild(icon('i-tools')); r.appendChild(ico);
       var g = el('div', 'grow');
       var title = el('div', 'row-title', (t.label || t.tool) + ' ');
-      title.appendChild(el('span', 'ver', t.updated ? 'updated to ' + t.updated : (t.installed || '') + ' → ' + (t.to || 'newer')));
+      title.appendChild(el('span', 'ver', t.updated ? 'updated to ' + t.updated : (t.installed || '') + (t.to ? ' → ' + t.to : '')));
       g.appendChild(title);
       if (busy) g.appendChild(el('div', 'note', t.updating + '…'));
+      else if (notice) g.appendChild(el('div', 'why', t.advisory || 'No newer version is known'));
       else if (t.refused) g.appendChild(el('div', 'why bounded', t.refused));
       else if (t.applyFailed && !holding(toolKey(t), t)) g.appendChild(el('div', 'why bounded', t.applyFailed.why || 'This update did not happen.'));
       else if (t.warning) warningLines(t).forEach(function (l) { g.appendChild(l); });
@@ -286,7 +290,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
       r.appendChild(g);
       if (t.updated) {
         var ok = el('span', 'st-ok'); ok.appendChild(icon('i-check')); r.appendChild(ok);
-      } else if (!busy) {
+      } else if (!busy && !notice) {
         var ask = { tool: t.tool, version: t.to || '' };
         if (t.warning) ask.confirmed = true;
         r.appendChild(updateButton(toolKey(t), t, 'btn sm' + (t.tone === 'security-update' ? ' primary' : ''), t.warning ? 'Update anyway' : 'Update', 'applyTool', ask));
@@ -351,7 +355,12 @@ html,body{height:100%;overflow:hidden;user-select:none}
     while (list.childNodes.length > fresh.length) list.removeChild(list.lastChild);
     drawnRows = now;
     var ready = tracks.filter(function (t) { return t.state === 'ready'; }).length;
-    setText($('ready-pill'), ready > 0 ? ready + ' ready' : 'up to date');
+    // Nothing to update: no update button (the owner: "I should not see update buttons if there is no update available").
+    // "Up to date" is said only when every item is known to be.
+    var current = d.atWork !== true && tracks.length > 0 && tracks.every(function (t) { return t.state === 'up-to-date'; }) && !((d.tools && d.tools.rows) || []).length;
+    setText($('ready-pill'), ready > 0 ? ready + ' ready' : 'Up to date');
+    setHidden($('ready-pill'), ready === 0 && !current);
+    setHidden($('foot-all'), ready === 0 && d.atWork !== true);
     var off = ready === 0 || d.atWork === true;
     if ($('all').disabled !== off) $('all').disabled = off;
     setText($('all'), d.atWork === true ? 'Updating…' : 'Update all');

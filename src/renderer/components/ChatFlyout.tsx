@@ -75,7 +75,7 @@ import { WorkspaceSwatch, useAgentColor, wsStyle } from '../workspace-colors.js'
  */
 
 /** One message as the chat draws it (`core/chat-view.ts`'s `ChatMessage`, its optional parts optional). */
-export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'movingTo' | 'queuedForReturn'>>;
+export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'movingTo' | 'queuedForReturn' | 'putBackFrom'>>;
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
@@ -1222,6 +1222,12 @@ function ChatFlyoutBody({
     );
 }
 
+/** Beside a message that was missing here and was put back from the provider's own copy of the chat (Tynn #1251). */
+function PutBack({ from }: { from: string | undefined }) {
+    if (from === undefined) return null;
+    return <> · <span data-chat-put-back="" title={`This chat was not being saved when this was said. Genie put it back from ${from}’s own copy.`}>put back from {from}</span></>;
+}
+
 export interface ChatMessagesProps {
     /** Tynn #1260: in place of the loading bars, why there is no conversation to show; under one that is, why it stands still. */
     readonly readProblem?: AgentReadProblem | undefined;
@@ -1330,7 +1336,7 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                 }
                 return who === 'you' ? (
                     <div key={m.id} data-chat-message={m.id} data-who="you" className={PERSON_MESSAGE}>
-                        <div className="font-mono text-[11px] text-[var(--fg-3)]">you{stamp ? <> · {stamp}</> : null}</div>
+                        <div className="font-mono text-[11px] text-[var(--fg-3)]">you{stamp ? <> · {stamp}</> : null}<PutBack from={m.putBackFrom} /></div>
                         {/* As you typed it (the owner, 2026-10-21): your newlines kept, a long word, URL or token broken ANYWHERE so the bubble
                             stays in its column (Tynn #784, renderer/prose-contain.ts PERSON_TEXT). */}
                         <div data-chat-user-text="" className={`${PERSON_TEXT} rounded-[10px] border px-2.5 py-2 text-[13px] leading-normal ${m.delivered || m.queued ? 'border-[var(--border-1)] bg-[var(--bg-2)]' : m.withdrawn ? 'border-dashed border-[var(--border-2)] bg-[var(--bg-2)] text-[var(--fg-3)]' : 'border-dashed border-[var(--danger)] bg-[var(--bg-2)]'}`}>{m.text}</div>
@@ -1372,7 +1378,7 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                     </div>
                 ) : (
                     <div key={m.id} data-chat-message={m.id} data-who={who} className="flex min-w-0 max-w-[94%] flex-col gap-1">
-                        <div className="font-mono text-[11px] text-[var(--fg-3)]"><span className="text-[var(--violet-400)]">{m.from}</span>{stamp ? <> · {stamp}</> : null}</div>
+                        <div className="font-mono text-[11px] text-[var(--fg-3)]"><span className="text-[var(--violet-400)]">{m.from}</span>{stamp ? <> · {stamp}</> : null}<PutBack from={m.putBackFrom} /></div>
                         {/* An agent's or a peer's reply, RENDERED (the owner): Markdown through Fancy's ContentRenderer, sanitised by default. */}
                         <ChatReply text={m.text} refs={replyRefs} streaming={m.id === thread?.arriving} />
                     </div>

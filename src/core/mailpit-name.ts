@@ -1,5 +1,5 @@
 import { slugLabel } from './gen-name.js';
-import { PERSON_INBOX } from './person-inbox.js';
+import { mailRoute } from './person-inbox.js';
 import type { GenRoute } from './gen-router.js';
 import type { ServiceInstance } from './services.js';
 
@@ -43,14 +43,14 @@ export function mailpitRoutes(instances: readonly ServiceInstance[]): GenRoute[]
     return routes;
 }
 
-/** The person's Inbox drawer, which shows what Genie's own shared Mailpit caught (Tynn #1242). */
-export const INBOX_DRAWER = `genie://dashboard?inbox=${PERSON_INBOX}`;
+/** The person's Inbox, which shows what Genie's own shared Mailpit caught (Tynn #1242). */
+export const INBOX_PAGE = mailRoute();
 
 /**
- * Genie's OWN shared Mailpit: Open inbox on it is the drawer. While Genie 1's is here too, `mail.gen` is Genie 1's, and never
+ * Genie's OWN shared Mailpit: Open inbox on it is that page. While Genie 1's is here too, `mail.gen` is Genie 1's, and never
  * where Genie's own may lead.
  */
-export function opensInDrawer(i: ServiceInstance): boolean {
+export function opensInInbox(i: ServiceInstance): boolean {
     return inboxPortOf(i) !== null && i.scope.kind === 'shared' && i.adopted !== 'v1';
 }
 
