@@ -1,6 +1,6 @@
 import type { AccountRecord } from '../core/accounts.js';
 import {
-    ACCOUNT_SETTINGS_FOLLOW_SETTING, ACCOUNT_SETTINGS_LEFT_SETTING, followChoiceOf, followProvider, foundWords, leftBehind, leftSeen, missingStops, withFollowChoice, withLeftSeen,
+    ACCOUNT_SETTINGS_FOLLOW_SETTING, ACCOUNT_SETTINGS_LEFT_SETTING, followChoiceOf, followProvider, foundWords, leftBehind, leftSeen, missingStops, stayedBehind, withFollowChoice, withLeftSeen,
     type AccountSettingsFollowView, type FollowFound, type FollowMode, type FollowPartId,
 } from '../core/account-settings-follow.js';
 import { applyClaudeFollow, findClaudeSettings } from './claude-settings-follow.js';
@@ -85,9 +85,10 @@ export class SettingsFollow {
         const main = home?.label ?? 'the first account';
         const active = accounts.find((a) => a.id === this.#p.activeId(provider));
         const left = active?.configDir !== undefined ? leftBehind({ choice, found, main, on: active.label }) : null;
-        const missing = missingStops({ choice, found, main, on: 'your other accounts' });
+        const others = { choice, found, main, on: 'your other accounts' };
+        const missing = missingStops(others), stayed = stayedBehind(others);
         return {
-            mode: choice.mode, main, ...(missing !== null ? { missing } : {}),
+            mode: choice.mode, main, ...(missing !== null ? { missing } : {}), ...(stayed !== null ? { stayed } : {}),
             parts: known.parts.map((p) => ({ id: p.id, on: choice.parts.includes(p.id), found: foundWords(p.id, found) })),
             ...(left !== null && left.key !== leftSeen(this.#p.setting(ACCOUNT_SETTINGS_LEFT_SETTING), provider) ? { left } : {}),
         };

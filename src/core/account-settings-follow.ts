@@ -15,7 +15,7 @@ export interface FollowPart {
     readonly id: FollowPartId;
     readonly label: string;
     readonly detail: string;
-    /** On when nobody chose. A part that runs commands by itself is off. */
+    /** On when nobody chose. */
     readonly on: boolean;
 }
 
@@ -40,9 +40,9 @@ const FOLLOW: Readonly<Record<string, FollowProvider>> = {
             { id: 'plugins', label: 'Plugins', detail: 'The plugins you installed, on or off as you set them', on: true },
             { id: 'permissions', label: 'Permission rules', detail: 'What Claude Code may do without asking', on: true },
             { id: 'look', label: 'Model and look', detail: 'Default model, effort, output style, language, theme, shortcuts', on: true },
-            { id: 'hooks', label: 'Your own hooks and status line', detail: 'Commands Claude Code runs by itself. They can contain a key.', on: false },
+            { id: 'hooks', label: 'Your own hooks and status line', detail: 'Commands Claude Code runs by itself. One that may hold a key stays with its account.', on: true },
         ],
-        stays: 'Your own hooks, the status line, environment variables and your own MCP servers',
+        stays: 'Environment variables and your own MCP servers',
         brings: { with: ['skills', 'plugins'], words: 'A plugin, skill or subagent that follows can still run hooks and MCP servers of its own.' },
         never: 'Sign-ins, keys and the commands that fetch them. Environment variables and your own MCP servers can hold keys too, so they stay with the account they were set up in.',
     },
@@ -110,9 +110,11 @@ export interface FollowFound {
     readonly heldMode: boolean;
     /** Of the hooks and status line, those that stay behind even when that part follows, for the same reason. */
     readonly keyedHooks: number;
+    /** Whether the status line is one of them. */
+    readonly keyedStatusLine: boolean;
 }
 
-/** What the windows draw of it: the choice, what was found, and what stayed behind after a switch. */
+/** What the windows draw of it: the choice, what was found, and what stayed behind. */
 export interface AccountSettingsFollowView {
     readonly mode: FollowMode;
     /** The main account's name, or what its folder is called when no account is in it. */
@@ -120,6 +122,9 @@ export interface AccountSettingsFollowView {
     readonly parts: ReadonlyArray<{ readonly id: FollowPartId; readonly on: boolean; readonly found: string }>;
     /** What the other accounts are not kept from, while permission rules follow: said in Settings for as long as it is so. */
     readonly missing?: string | undefined;
+    /** What may hold a key and so does not follow, though its part does: said in Settings only. */
+    readonly stayed?: string | undefined;
+    /** The notice after a switch, until it is put away. */
     readonly left?: { readonly key: string; readonly words: string } | undefined;
 }
 
@@ -147,21 +152,28 @@ export function missingStops(input: { readonly choice: FollowChoice; readonly fo
     return said.join(' ');
 }
 
-/** WHAT AGENTS ON ANOTHER ACCOUNT RUN WITHOUT, or `null`: only what the person might not expect, never what they kept apart. */
-export function leftBehind(input: { readonly choice: FollowChoice; readonly found: FollowFound; readonly main: string; readonly on: string }): { key: string; words: string } | null {
-    const { choice, found } = input;
-    if (choice.mode === 'separate') return null;
+/**
+ * WHAT MAY HOLD A KEY AND SO STAYS, though its part follows, or `null` (Tynn #1243). Agents elsewhere run without it and nothing is freer
+ * for that, so it is said in Settings, not after each switch. What the person kept apart is not said: the choice itself shows it.
+ */
+export function stayedBehind(input: { readonly choice: FollowChoice; readonly found: FollowFound; readonly main: string; readonly on: string }): string | null {
+    const { choice, found, main, on } = input;
     const things: string[] = [];
     let count = 0;
-    if (!choice.parts.includes('hooks')) {
-        if (found.hooks > 0) { things.push(some(found.hooks, 'hook')); count += found.hooks; }
-        if (found.statusLine) { things.push('the status line'); count += 1; }
-    } else if (found.keyedHooks > 0) { things.push(`${some(found.keyedHooks, 'hook')} that may hold a key`); count += found.keyedHooks; }
-    if (choice.parts.includes('permissions') && found.keyedRules > 0) { things.push(`${some(found.keyedRules, 'permission rule')} that may hold a key`); count += found.keyedRules; }
-    const list = things.join(' and '), stops = missingStops(input);
-    if (things.length === 0 && stops === null) return null;
-    const lacks = things.length > 0 ? `${list[0]!.toUpperCase()}${list.slice(1)} stayed with ${input.main}, so agents on ${input.on} run without ${count === 1 ? 'it' : 'them'}.` : '';
+    if (choice.parts.includes('hooks')) {
+        const hooks = found.keyedHooks - (found.keyedStatusLine ? 1 : 0);
+        if (hooks > 0) { things.push(some(hooks, 'hook')); count += hooks; }
+        if (found.keyedStatusLine) { things.push('the status line'); count += 1; }
+    }
+    if (choice.parts.includes('permissions') && found.keyedRules > 0) { things.push(some(found.keyedRules, 'allow rule')); count += found.keyedRules; }
+    if (count === 0) return null;
+    const list = things.length > 1 ? `${things.slice(0, -1).join(', ')} and ${things.at(-1)}` : things[0]!;
+    return `${list[0]!.toUpperCase()}${list.slice(1)} may hold a key, so ${count === 1 ? 'it stays' : 'they stay'} with ${main}. Agents on ${on} run without ${count === 1 ? 'it' : 'them'}.`;
+}
+
+/** THE NOTICE AFTER A SWITCH, or `null`: only a missing deny or ask rule, which makes the account freer (Tynn #1243). */
+export function leftBehind(input: { readonly choice: FollowChoice; readonly found: FollowFound; readonly main: string; readonly on: string }): { key: string; words: string } | null {
+    const { found } = input, words = missingStops(input);
     // By what stayed, not by the accounts' names: put away once is put away on every account, until something else stays.
-    const key = [...(list ? [list] : []), ...(stops === null ? [] : [`${found.keyedDeny} deny, ${found.keyedAsk} ask, ${found.heldAllow} allow${found.heldMode ? ', mode' : ''}`])].join('; ');
-    return { key, words: [lacks, stops].filter(Boolean).join(' ') };
+    return words === null ? null : { key: `${found.keyedDeny} deny, ${found.keyedAsk} ask, ${found.heldAllow} allow${found.heldMode ? ', mode' : ''}`, words };
 }

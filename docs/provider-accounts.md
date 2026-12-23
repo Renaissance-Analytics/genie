@@ -117,14 +117,17 @@ main folder. `src/main/claude-settings-follow.ts` passes on an allow-list, befor
 - plugins as records of the account's own (`plugins/installed_plugins.json` and `known_marketplaces.json`) that point at the files
   installed in the main folder, and `enabledPlugins` in the account's own settings. A marketplace's address is passed on without a
   sign-in in it. An update made in the main account is in use at the next start; one made in the account stays the account's;
-- permission rules, model and look (and, only when chosen, hooks and the status line) as keys in the account's own `settings.json`.
+- permission rules, model and look, hooks and the status line as keys in the account's own `settings.json`. A hook follows with every
+  setting Claude Code has for one (`if`, `args`, `shell` and so on), or not at all: without its condition it would run more often.
+  With `disableAllHooks` in the main settings, no hook and no status line is passed on. An account with hooks or a status line of its
+  own keeps those.
 
 `settings.json` is never linked or copied. `env`, `apiKeyHelper` and the other key commands, MCP servers, sign-ins and any key not
-on the list never follow, and a rule or hook that looks as if it holds a key stays behind and is said. `src/core/key-in-text.ts`
-decides that: what keys look like, and the options programs take a password in (`curl -u me:pw`, `mysql -pSECRET`). A deny or ask
-rule that stays behind takes with it the allow rules, and a permission mode, that would run what it names unasked; the notice and
-Settings say that a deny rule is missing on the other accounts. `keybindings.json` is written from its contexts, keystrokes and
-actions, never copied. What the account changed is
+on the list never follow, and a rule or hook that looks as if it holds a key stays behind; Settings says how many.
+`src/core/key-in-text.ts` decides that: what keys look like, and the options programs take a password in (`curl -u me:pw`, `mysql -pSECRET`). A deny or ask
+rule that stays behind takes with it the allow rules, and a permission mode, that would run what it names unasked. That makes the
+other accounts freer, so it is the one thing the notice after a switch says, and Settings says it too (Tynn #1243).
+`keybindings.json` is written from its contexts, keystrokes and actions, never copied. What the account changed is
 kept: `.genie-follow.json` in its folder notes what Genie wrote and which allow rules and folders the account took out again, so they
 stay out when they stop following for a while. It also notes which rules are the account's own and the main one's too: Genie never
 deletes such a rule, and one the person takes out is not written back. The permission mode the same: once the account takes out a mode of its own, the main

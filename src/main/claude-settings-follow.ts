@@ -25,6 +25,9 @@ import { mayHoldKey, type FollowFound, type FollowPartId } from '../core/account
  * A PLUGIN'S OWN HOOKS COME WITH IT. `disableAllHooks` is the only switch for them, and in an account's settings it also turns off the
  * project's hooks, Genie's own Stop hook among them (config-sync-targets.ts), so it is not set and the choice says so instead.
  *
+ * THE PERSON'S OWN HOOKS AND STATUS LINE follow unless they chose otherwise (Tynn #1243), each with what says when and how it runs: a
+ * hook without its condition would run more often than in the main account. Turned off there (`disableAllHooks`), none is passed on.
+ *
  * A DENY OR ASK RULE WITH A KEY IN IT IS NOT PASSED ON, AND NEITHER IS WHAT WOULD RUN IT UNASKED (Tynn #1186). Claude Code reads deny,
  * then ask, then allow, and a deny holds in every mode; without it, an allow rule or a mode that asks nothing would let the denied
  * command run on the other account. So those stay too, and the person is told that a deny rule is missing there.
@@ -70,21 +73,39 @@ function writeWhole(file: string, text: string | Buffer): void {
     renameOverSync(tmp, file);
 }
 
+const isText = (v: unknown): boolean => typeof v === 'string', isFlag = (v: unknown): boolean => typeof v === 'boolean', isNumber = (v: unknown): boolean => typeof v === 'number';
+/** Every setting a command hook has (Claude Code's hooks reference, read 2026-12-23); one it does not have is left out. */
+const HOOK_FIELDS: Readonly<Record<string, (v: unknown) => boolean>> = {
+    type: (v) => v === 'command', command: isText, args: (v) => Array.isArray(v) && v.every(isText), if: isText, timeout: isNumber, statusMessage: isText,
+    async: isFlag, asyncRewake: isFlag, once: isFlag, shell: isText, onFailure: isText,
+};
+const LINE_FIELDS: Readonly<Record<string, (v: unknown) => boolean>> = { type: (v) => v === 'command', command: isText, padding: isNumber, refreshInterval: isNumber, hideVimModeIndicator: isFlag };
+const onlyFields = (value: Json, fields: typeof HOOK_FIELDS): Json => Object.fromEntries(Object.entries(value).filter(([k, v]) => Object.hasOwn(fields, k) && fields[k]!(v)));
+/** The hook as it follows, or `null`: it stays. One with a setting nobody can read stays too, for it would run differently without it. */
+function hookOf(h: unknown): Json | null {
+    // Only commands: an HTTP hook carries headers, and what else there is may carry anything.
+    if (!isObject(h) || h['type'] !== 'command' || typeof h['command'] !== 'string' || Object.entries(h).some(([k, v]) => Object.hasOwn(HOOK_FIELDS, k) && !HOOK_FIELDS[k]!(v))) return null;
+    // Program and arguments apart are read as the one command they are.
+    const line = h['args'] === undefined ? h['command'] : [h['command'], ...texts(h['args'])].map((w) => JSON.stringify(w)).join(' ');
+    return mayHoldKey(line) || mayHoldKey(JSON.stringify(h)) ? null : onlyFields(h, HOOK_FIELDS);
+}
+
 /** The hooks that may follow: whole entries, and only those with no sign of a key. */
 function hooksOf(settings: Json): { follow: Json; count: number } {
     const follow: Json = {};
     let count = 0;
-    if (!isObject(settings['hooks'])) return { follow, count };
+    if (!isObject(settings['hooks']) || settings['disableAllHooks'] === true) return { follow, count };
     for (const [event, groups] of Object.entries(settings['hooks'])) {
         if (!/^[A-Za-z]{1,40}$/.test(event) || !Array.isArray(groups)) continue;
         const kept: unknown[] = [];
         for (const group of groups) {
             if (!isObject(group) || !Array.isArray(group['hooks'])) continue;
             count += group['hooks'].length;
-            // Only commands: an HTTP hook carries headers, and what else there is may carry anything.
-            const hooks = group['hooks'].filter((h) => isObject(h) && h['type'] === 'command' && typeof h['command'] === 'string' && !mayHoldKey(h['command']) && !mayHoldKey(JSON.stringify(h)))
-                .map((h) => { const { type, command, timeout } = h as Json; return { type, command, ...(typeof timeout === 'number' ? { timeout } : {}) }; });
-            if (hooks.length > 0) kept.push({ ...(typeof group['matcher'] === 'string' ? { matcher: group['matcher'] } : {}), hooks });
+            const matcher = group['matcher'];
+            // Without what it matches a hook would run for everything.
+            if (matcher !== undefined && (typeof matcher !== 'string' || mayHoldKey(matcher))) continue;
+            const hooks = group['hooks'].map(hookOf).filter((h) => h !== null);
+            if (hooks.length > 0) kept.push({ ...(matcher !== undefined ? { matcher } : {}), hooks });
         }
         if (kept.length > 0) follow[event] = kept;
     }
@@ -93,8 +114,9 @@ function hooksOf(settings: Json): { follow: Json; count: number } {
 
 function statusLineOf(settings: Json): Json | null {
     const s = settings['statusLine'];
-    if (!isObject(s) || s['type'] !== 'command' || typeof s['command'] !== 'string' || mayHoldKey(s['command'])) return null;
-    return { type: 'command', command: s['command'], ...(typeof s['padding'] === 'number' ? { padding: s['padding'] } : {}) };
+    // Claude Code turns the status line off with the hooks.
+    if (!isObject(s) || settings['disableAllHooks'] === true || s['type'] !== 'command' || typeof s['command'] !== 'string' || mayHoldKey(s['command'])) return null;
+    return onlyFields(s, LINE_FIELDS);
 }
 
 /** `Bash(curl *)` as its tool and what it says of it. Tools that one rule covers together count as one. */
@@ -442,7 +464,8 @@ export function findClaudeSettings(main: string): FollowFound {
     const permissions = isObject(settings['permissions']) ? settings['permissions'] : {};
     const rules = (['allow', 'deny', 'ask'] as const).flatMap((k) => texts(permissions[k]));
     const { count: hooks, follow } = hooksOf(settings);
-    const statusLine = isObject(settings['statusLine']);
+    // Turned off in the main account they run nowhere: none is found, and none stays behind.
+    const statusLine = isObject(settings['statusLine']) && settings['disableAllHooks'] !== true, keyedStatusLine = statusLine && statusLineOf(settings) === null;
     const following = Object.values(follow).flatMap((groups) => (groups as Array<{ hooks: unknown[] }>).flatMap((g) => g.hooks)).length;
     return {
         counts: {
@@ -453,6 +476,6 @@ export function findClaudeSettings(main: string): FollowFound {
             hooks: hooks + (statusLine ? 1 : 0),
         },
         hooks, statusLine, ...rulesOf(settings).found,
-        keyedHooks: hooks - following + (statusLine && statusLineOf(settings) === null ? 1 : 0),
+        keyedHooks: hooks - following + (keyedStatusLine ? 1 : 0), keyedStatusLine,
     };
 }
