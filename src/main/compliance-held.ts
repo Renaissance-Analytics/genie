@@ -13,6 +13,14 @@ import { writeJsonAtomic } from './store.js';
  * This only remembers and shows. The person's answer goes to the door (compliance-files.ts `answer`).
  */
 
+/** Answers to questions, by one who gives them. */
+export interface Said {
+    readonly by: string;
+    readonly about: readonly string[];
+    /** The answers to these of them, in the words of the mail. */
+    readonly words: (about: readonly string[]) => string;
+}
+
 export interface HeldWrite {
     /** Writes to the same thing: a later one goes after these. */
     readonly key: string;
@@ -24,9 +32,10 @@ export interface HeldWrite {
     readonly note: string | null;
     /** Whoever else is to know how it ended: the run it is the report of (compliance-runs.ts). */
     readonly settled?: Settled | null;
-    /** Who says it about what: said again, it takes the place of the one before, which would only be written over. */
-    readonly same?: string | null;
-    readonly run: () => Promise<WriteOutcome>;
+    /** Of one who answers, one answer to a question waits: the last, since any before it would only be written over. */
+    readonly said?: Said | null;
+    /** `said`: what of it is left to say. */
+    readonly run: (said: Said | null) => Promise<WriteOutcome>;
 }
 
 export interface Hold {
@@ -118,14 +127,18 @@ export class ComplianceHeld {
         await this.#save(workspaceId, { told: hold.told, repo: hold.repo, on: day(this.#now()) });
     }
 
-    room(workspaceId: string, write: Pick<HeldWrite, 'key' | 'same'>): boolean { return (this.#waiting.get(workspaceId) ?? []).filter((w) => !isSame(w, write)).length < MAX_WAITING; }
+    room(workspaceId: string, write: Saying): boolean { return this.replacedBy(workspaceId, write).left.length < MAX_WAITING; }
 
-    /** The mail that was promised for the one this takes the place of: it is for this one then. */
-    noteOf(workspaceId: string, write: Pick<HeldWrite, 'key' | 'same'>): string | null { return (this.#waiting.get(workspaceId) ?? []).find((w) => isSame(w, write))?.note ?? null; }
+    /** What waits once this does too: `left`, of which `cut` lost the questions this answers; `gone` had no other. */
+    replacedBy(workspaceId: string, write: Saying): { readonly left: readonly HeldWrite[]; readonly cut: readonly HeldWrite[]; readonly gone: readonly HeldWrite[] } {
+        const waiting = this.#waiting.get(workspaceId) ?? [];
+        const left = waiting.map((w) => without(w, write));
+        return { left: left.filter((w) => w !== null), cut: left.filter((w, i) => w !== null && w !== waiting[i]) as HeldWrite[], gone: waiting.filter((_, i) => left[i] === null) };
+    }
 
-    /** The same question keeps its item; another question is another item. Said again, it waits once, after what came in between. */
+    /** The same question keeps its item; another question is another item. What is said again waits once, after what came in between. */
     hold(workspaceId: string, write: HeldWrite, why: Hold): void {
-        const waiting = (this.#waiting.get(workspaceId) ?? []).filter((w) => !isSame(w, write));
+        const waiting = this.replacedBy(workspaceId, write).left;
         const was = this.#asking.get(workspaceId);
         // A line that helps one of the writes is worth offering.
         const line = why.line ?? (waiting.length > 0 ? was?.line ?? null : null);
@@ -196,5 +209,12 @@ export class ComplianceHeld {
     }
 }
 
-const isSame = (a: Pick<HeldWrite, 'key' | 'same'>, b: Pick<HeldWrite, 'key' | 'same'>): boolean => typeof b.same === 'string' && a.key === b.key && a.same === b.same;
+type Saying = Pick<HeldWrite, 'key' | 'said'>;
+/** One that waits, without what `newer` says again: itself where that is nothing of it, null where it is all. */
+function without(waits: HeldWrite, { key, said: newer }: Saying): HeldWrite | null {
+    const { said } = waits;
+    if (!said || !newer || waits.key !== key || said.by !== newer.by) return waits;
+    const about = said.about.filter((id) => !newer.about.includes(id));
+    return about.length === said.about.length ? waits : about.length === 0 ? null : { ...waits, said: { ...said, about } };
+}
 const idOf = (workspaceId: string, a: { readonly n: number }): string => `${COMPLIANCE_DECK_PREFIX}${workspaceId}:${a.n}`;
