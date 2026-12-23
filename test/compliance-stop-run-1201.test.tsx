@@ -277,7 +277,7 @@ describe('on the page', () => {
         await saving;
         await click(STOP);
         await until('it says so', () => at(SAID) !== null);
-        expect([at(SAID)!.getAttribute('role'), at(SAID)!.textContent]).toEqual(['status', expect.stringMatching(/report is being saved/)]);
+        expect([at(SAID)!.getAttribute('role'), at(SAID)!.textContent]).toEqual(['status', expect.stringMatching(/what it found is being saved/)]);
         letGo();
         await until('its report', () => at(`${card} [data-action="open-report"]`) !== null);
         expect(at(`${card} [data-action="open-report"]`)!.textContent).toContain(TODAY);

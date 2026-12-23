@@ -40,7 +40,7 @@ beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie-520p-'));
     box = document.createElement('div'); document.body.append(box); root = null;
 });
-afterEach(async () => { await act(async () => { root?.unmount(); }); box.remove(); for (const g of started.splice(0)) await g.stop(); await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+afterEach(async () => { await act(async () => { root?.unmount(); }); root = null; box.remove(); for (const g of started.splice(0)) await g.stop(); await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 
 const draw = async (node: ReactElement) => { root ??= createRoot(box); await act(async () => { root!.render(node); }); };
 const until = async (what: string, so: () => boolean) => {
@@ -84,7 +84,8 @@ describe('four tabs, and the first is this workspace', () => {
     it('what waits for a person is above every tab', async () => {
         const g = await genie({ files: { gitIgnored: async () => 'not-ignored', tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) } });
         const show = () => <ComplianceBody bridge={bridgeOf(g)} workspaceId="shop" waiting={waitingHere(g.held.items(), 'shop')} onAnswerWaiting={async (item, id) => { await g.door.answer(item.id, id); return { state: 'done' }; }} />;
-        g.held.onChange(() => { void act(async () => { root?.render(show()); }); });
+        // Never an `act` that nobody awaits: it stays open for ever, and nothing is drawn any more in the tests after it.
+        g.held.onChange(() => { act(() => { root?.render(show()); }); });
         await draw(show());
         await until('the page is read', () => at('[data-compliance-ready]') !== null);
         await tab('runs');

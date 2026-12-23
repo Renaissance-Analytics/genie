@@ -307,6 +307,7 @@ function Details({ id, given, offer, record }: { id: string; given: ReadonlyMap<
                                 <Icon name={WHO_ICON[a.by]} size="xs" className="text-[var(--fg-3)]" />
                                 <span className={MUTED}>{`${a.by === 'guest' ? BY_GUEST : WHO[a.by]}, ${a.on}`}</span>
                             </p>
+                            {a.seen_in ? <p data-seen-in="" className={`flex items-start gap-1.5 break-all ${MUTED}`}><Icon name="file-text" size="xs" className="mt-0.5 shrink-0" />{a.seen_in.join(', ')}</p> : null}
                         </div>
                         {a.by === 'guest' ? <ConfirmOrChange question={{ id: a.question_id, ask: a.ask }} answer={a.answer} offer={offer} /> : null}
                         {/* The host refuses a guest who takes back what a person answered. */}
@@ -465,7 +466,7 @@ function Waits({ asked, unsaved, touch }: { asked: Asked; unsaved: Unsaved | nul
                         <p className="text-[13px]">{why}</p>
                         <Actions>
                             {options.map((o) => (
-                                <Button key={o.id} size={size} type="button" icon={failed?.optionId === o.id ? 'refresh-cw' : OPTION_ICON[o.id]} data-waiting-option={o.id} aria-label={failed?.optionId === o.id ? `Retry: ${o.label}` : undefined}
+                                <Button key={o.id} size={size} type="button" icon={failed?.optionId === o.id ? 'refresh-cw' : OPTION_ICON[o.id] ?? 'circle-help'} data-waiting-option={o.id} aria-label={failed?.optionId === o.id ? `Retry: ${o.label}` : undefined}
                                     disabled={busy !== null} loading={busy === o.id} aria-busy={busy === o.id} onClick={() => give(o.id)} className={thumb(touch)}>{failed?.optionId === o.id ? 'Retry' : o.label}</Button>
                             ))}
                         </Actions>

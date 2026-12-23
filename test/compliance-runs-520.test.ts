@@ -189,7 +189,7 @@ describe('a person stops one', () => {
         g.reply('wren', one);
         await at;
         const id = await going(g);
-        expect(await g.host.stop('shop', id)).toEqual({ ok: false, over: true, reason: expect.stringMatching(/report is being saved/) });
+        expect(await g.host.stop('shop', id)).toEqual({ ok: false, over: true, reason: expect.stringMatching(/what it found is being saved/) });
         let_go();
         expect((await over(g)).last).toMatchObject({ end: { kind: 'report' } });
         expect(await g.host.stop('shop', id)).toEqual({ ok: false, over: true, reason: expect.stringMatching(/not running/) });

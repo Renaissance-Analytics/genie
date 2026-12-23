@@ -93,7 +93,7 @@ function Review({ review, reviews, agent, canStop, touch, onReport }: { review: 
                         // A button for each run: a press begun on the one before does not end on the newer.
                         <Button key={running.id} size={size} type="button" icon="square" data-action="stop-review" disabled={busy !== null || running.stopping} loading={pressed === 'stop' || running.stopping} aria-busy={pressed === 'stop' || running.stopping} onClick={() => reviews.stop(id, running.id)} className={thumb(touch)}>{running.stopping ? 'Stopping' : 'Stop'}</Button>
                     ) : null) : agent !== null ? (
-                        <Button size={size} type="button" icon={last === null ? 'play' : 'refresh-cw'} data-action="run-review" title={`${agent} looks at the repo and writes a report. It changes nothing else.`} disabled={busy !== null} loading={pressed === 'run'} aria-busy={pressed === 'run'}
+                        <Button size={size} type="button" icon={last === null ? 'play' : 'refresh-cw'} data-action="run-review" title={`${agent} looks at the repo, and Genie saves what it found. Nothing else is changed.`} disabled={busy !== null} loading={pressed === 'run'} aria-busy={pressed === 'run'}
                             onClick={() => reviews.run(id)} className={thumb(touch)}>{last === null ? 'Run' : last.end.kind === 'no_report' ? 'Retry' : 'Run again'}</Button>
                     ) : null}
                 </div>
