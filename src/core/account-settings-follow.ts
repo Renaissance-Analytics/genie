@@ -57,7 +57,7 @@ const FOLLOW: Readonly<Record<string, FollowProvider>> = {
             { id: 'permissions', label: 'Rules and approvals', detail: 'Your command rules, when Codex asks, and its sandbox', on: true },
             { id: 'look', label: 'Model and effort', detail: 'Default model and reasoning effort', on: true },
         ],
-        stays: 'Your hooks, the notify command, environment variables and your own MCP servers',
+        stays: 'Your hooks, the notify command, your saved presets, environment variables and your own MCP servers',
         brings: { with: ['instructions', 'skills', 'plugins', 'permissions', 'look'], words: 'Hooks are off on your other accounts, a project\'s and a plugin\'s too, and a plugin\'s MCP server is off there until you turn it on.' },
         never: 'Sign-ins, hooks, the notify command, model providers and which folders you trust. Environment variables and your own MCP servers can hold keys too, so they stay with the account they were set up in.',
     },
