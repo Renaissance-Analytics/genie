@@ -1,0 +1,35 @@
+Copyright (c) 2026 Wishborn. All rights reserved.
+
+This software, including its source code, documentation, and all associated
+files (the "Software"), is the proprietary and confidential property of Wishborn
+(the "Owner"). The Software may be made publicly viewable for reference and
+transparency, but it is NOT free or open-source software.
+
+No license or other right is granted, whether express or implied, by estoppel or
+otherwise, to use, copy, reproduce, modify, adapt, merge, publish, distribute,
+sublicense, sell, or create derivative works of the Software, in whole or in
+part, except under a separate written agreement signed by the Owner. Viewing the
+source does not grant any such right.
+
+Unauthorized use, reproduction, or distribution of the Software, in whole or in
+part, is strictly prohibited and may violate copyright and other applicable laws.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE OWNER BE
+LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Exception: the compliance content
+
+Nothing above applies to the compliance content in src/core/compliance/content/:
+the obligations, requirements, controls, guides, forms and sources there. The
+code that loads, checks and shows them is not part of it. That content is
+licensed under the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0), https://creativecommons.org/licenses/by/4.0/, with this credit:
+
+    produced with OpenAI Codex for Wishborn, revised by Genie's maintainers
+
+The NOTICE file in that folder belongs with it: it says what the content is not,
+and what in it belongs to others.
