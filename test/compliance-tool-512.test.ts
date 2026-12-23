@@ -148,6 +148,15 @@ describe('each action', () => {
         expect(JSON.stringify(none)).not.toMatch(/zorbtron/i);
     });
 
+    it('ask: says that an answer is for the question in its `asks`, which may be another than the caller\'s', async () => {
+        const g = run();
+        // Its words are those of "Is a draft or a proposal already the law?", and it asks something else: only a reader sees that.
+        const said = await g.a('ask', { question: 'Do we already have a draft of the law?' });
+        expect(said).toMatchObject({ ok: true, state: 'answered', says: expect.stringMatching(/for the question in its `asks`.*take no yes or no from it.*read the records/i) });
+        expect(said.answers.map((a: Answer) => a.asks)).toEqual(['Is a draft or a proposal already the law?']);
+        expect(claimsIn(said.says)).toEqual([]);
+    });
+
     it('a wrong id, action or argument is refused in words, and nothing is done', async () => {
         const g = run();
         for (const [action, args] of [['control', { id: 'OBL-GDPR' }], ['guide', { id: 'GUIDE-NOPE' }], ['control', {}], ['control', { id: 7 }], ['applies', { search: 'x' }], ['guides', { search: '' }], ['nope', {}], ['ask', { question: 'x'.repeat(1_001) }]] as const) {

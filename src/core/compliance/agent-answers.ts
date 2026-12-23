@@ -111,11 +111,14 @@ export function recordAnswer(view: View, kind: keyof typeof WANTED, id: string):
     };
 }
 
+/** An answer is found by comparing words, so the caller, who can read, is told to judge whether it is theirs. */
+const WHOSE_QUESTION = 'Each answer is for the question in its `asks`, which may not be the one you asked. If yours asks something else, take no yes or no from it: read the records.';
+
 /** A question in somebody's own words (ask.ts). The words nothing here knows are the caller's own, and are only counted. */
 export function askAnswer({ content, today }: View, question: string): Answered {
     const asked = askCompliance(content, question, today);
     const all = oldest(everyRecord(content).map((r) => r.as_of), today);
-    if (asked.state === 'answered') return { as_of: oldest(asked.answers.flatMap((a) => [a.record, ...a.distinctions, ...a.sources].map((r) => r.as_of)), all), source: CONTENT, ...asked };
+    if (asked.state === 'answered') return { as_of: oldest(asked.answers.flatMap((a) => [a.record, ...a.distinctions, ...a.sources].map((r) => r.as_of)), all), source: CONTENT, says: WHOSE_QUESTION, ...asked };
     const { unknown_words, ...rest } = asked;
     return { as_of: oldest(asked.records.map((r) => r.as_of), all), source: CONTENT, ...rest, words_in_no_record: unknown_words.length };
 }
