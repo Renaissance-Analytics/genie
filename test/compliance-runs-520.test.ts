@@ -5,10 +5,11 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SHIPPED } from '../src/core/compliance/content/index.js';
 import { claimsIn } from '../src/core/compliance/claims.js';
+import { COMPLIANCE_WRITE_OPTION } from '../src/core/compliance/consent.js';
 import type { ReviewsReply, SeenReview } from '../src/core/compliance-view.js';
 import { inMemoryPair, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
 import { Baton, PairingPins } from '../src/core/remote.js';
-import { complianceOwnAnswers } from '../src/main/compliance-protocol.js';
+import { answerCompliance, complianceOwnAnswers } from '../src/main/compliance-protocol.js';
 import { buildHostApi } from '../src/main/host-api.js';
 import { complianceTools } from '../src/main/mcp-tools-compliance.js';
 import { hostRemoteApi } from '../src/main/remote-access-host.js';
@@ -41,7 +42,7 @@ const seen = async (g: Reviews, workspace = 'shop') => { const r = await g.host.
 const gap = async (g: Reviews): Promise<SeenReview> => (await seen(g)).reviews.find((r) => r.id === GAP)!;
 const over = async (g: Reviews) => { await until('it is over', async () => (await gap(g)).running === null); return gap(g); };
 /** A person's run of the gap review, up to where its agent works on it. */
-const run = async (g: Reviews) => { const n = g.prompts.length; expect(await g.host.runAsPerson('shop', GAP)).toEqual({ ok: true }); await until('the prompt', () => g.prompts.length > n); };
+const run = async (g: Reviews) => { const n = g.prompts.length; expect(await g.host.runAsPerson('shop', GAP, 'person')).toEqual({ ok: true }); await until('the prompt', () => g.prompts.length > n); };
 
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-520-')); });
 afterEach(async () => { for (const g of started.splice(0)) await g.stop(); await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
@@ -69,7 +70,7 @@ describe('a person runs a review', () => {
         const told: string[] = [];
         g.runs.onChange((id) => { told.push(id); });
         const two = async () => (await seen(g)).reviews.find((r) => r.id === TWO)!.running;
-        await g.host.runAsPerson('shop', TWO);
+        await g.host.runAsPerson('shop', TWO, 'person');
         await until('the first step', () => g.prompts.length === 1);
         expect(await two()).toMatchObject({ done: 0, total: 2 });
         const before = told.length;
@@ -96,16 +97,16 @@ describe('a person runs a review', () => {
     it('not without an agent, not twice, not one Genie does not bring, not where Genie may not run; each says so', async () => {
         const none = await genie({ agent: null });
         expect((await seen(none)).agent).toBeNull();
-        expect(await none.host.runAsPerson('shop', GAP)).toEqual({ ok: false, reason: expect.stringMatching(/no agent.*Nothing was run/) });
-        expect(await (await genie({ trust: 'untrusted' })).host.runAsPerson('shop', GAP)).toEqual({ ok: false, reason: expect.stringMatching(/not trusted.*Nothing was run/) });
+        expect(await none.host.runAsPerson('shop', GAP, 'person')).toEqual({ ok: false, reason: expect.stringMatching(/no agent.*Nothing was run/) });
+        expect(await (await genie({ trust: 'untrusted' })).host.runAsPerson('shop', GAP, 'person')).toEqual({ ok: false, reason: expect.stringMatching(/not trusted.*Nothing was run/) });
         const g = await genie();
         await run(g);
-        const twice = await g.host.runAsPerson('shop', GAP);
+        const twice = await g.host.runAsPerson('shop', GAP, 'person');
         expect(twice).toEqual({ ok: false, reason: expect.stringMatching(/running in this workspace already/) });
         // What an agent does with the tool is nothing to a person.
         expect((twice as { reason: string }).reason).not.toContain('`');
-        expect(await g.host.runAsPerson('shop', 'flow_1')).toEqual({ ok: false, reason: expect.stringMatching(/no Flow with that id/) });
-        expect(await g.host.runAsPerson('nowhere', GAP)).toMatchObject({ ok: false });
+        expect(await g.host.runAsPerson('shop', 'flow_1', 'person')).toEqual({ ok: false, reason: expect.stringMatching(/no Flow with that id/) });
+        expect(await g.host.runAsPerson('nowhere', GAP, 'person')).toMatchObject({ ok: false });
         expect((await seen(none)).history).toEqual([]);
     });
 
@@ -118,6 +119,47 @@ describe('a person runs a review', () => {
         expect((await over(g)).last).toMatchObject({ by: 'agent', end: { kind: 'report' } });
         await until('the mail', () => g.mails.length === 1);
         expect(g.mails[0]).toMatchObject({ to: 'agent-lark', text: expect.stringContaining('its report is saved') });
+    });
+});
+
+describe('a guest runs one, through a link that may write', () => {
+    /** As remote-host hands it on: whose client it is comes from the context, never from what the client sends. */
+    const GUEST = { connectionId: 'c', origin: 'relay', profile: 'desktop', isOwner: false, workspaceId: 'shop', readonly: false, label: 'pat' } as const;
+    const asGuest = async (g: Reviews, ...more: unknown[]) => { const n = g.prompts.length; expect(await answerCompliance(g.host, 'compliance.run', ['shop', GAP, ...more], GUEST)).toEqual({ ok: true }); await until('the prompt', () => g.prompts.length > n); };
+
+    it('it is written down as a guest\'s, whatever the client says, and no agent is promised a mail', async () => {
+        const g = await genie();
+        await asGuest(g, 'person', { isOwner: true });
+        expect((await gap(g)).running).toMatchObject({ by: 'guest', agent: 'wren' });
+        g.reply('wren', one);
+        expect((await over(g)).last).toMatchObject({ by: 'guest', end: { kind: 'report' } });
+        await new Promise((r) => setTimeout(r, 50));
+        expect(g.mails).toEqual([]);
+        // The owner's own beside it (control).
+        await run(g);
+        expect((await gap(g)).running).toMatchObject({ by: 'person' });
+    });
+
+    it('its report waits for a person as any other, and when it is saved no agent hears of it', async () => {
+        const g = await genie({ files: { gitIgnored: async () => 'not-ignored', tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) } });
+        await asGuest(g);
+        g.reply('wren', one);
+        expect((await over(g)).last).toMatchObject({ by: 'guest', end: { kind: 'waits' } });
+        await g.door.answer(g.held.items()[0]!.id, COMPLIANCE_WRITE_OPTION);
+        await until('it is saved', async () => (await gap(g)).last?.end.kind === 'report');
+        await new Promise((r) => setTimeout(r, 50));
+        expect(g.mails).toEqual([]);
+    });
+
+    it('it is still a guest\'s at the next start, and a file from before, with only a person and an agent, reads as it did', async () => {
+        const kept = (by: string, i: number) => ({ id: `r${i}`, flow: GAP, title: 'Gap review', by, agent: 'wren', started: `${TODAY}T10:00:00.000Z`, end: { kind: 'stopped' } });
+        const home = join(dir, 'home'); await mkdir(home, { recursive: true });
+        const file = (...by: string[]) => writeFile(join(home, 'compliance-runs.json'), JSON.stringify({ version: 1, runs: { shop: by.map(kept) } }));
+        const read = async () => (await (await genie()).runs.of('shop')).map((r) => r.by);
+        await file('person', 'agent');
+        expect(await read()).toEqual(['person', 'agent']);
+        await file('guest', 'person', 'pat', 'agent');
+        expect(await read()).toEqual(['guest', 'person', 'agent']);
     });
 });
 
@@ -366,6 +408,7 @@ describe('on the one protocol', () => {
         await guest.call('baton.take');
         expect(await reader.call('compliance.reviews', 'shop')).toMatchObject({ ok: true, value: { ok: true, reviews: [{ id: GAP }, { id: TWO }] } });
         expect(await guest.call('compliance.run', 'shop', GAP)).toMatchObject({ ok: true, value: { ok: true } });
+        expect((await gap(g)).running).toMatchObject({ by: 'guest' });
         await until('the prompt', () => g.prompts.length > 0); await settle();
         expect(guest.heard()[0]).toEqual({ workspaceId: 'shop' });
         expect([reader.heard().length > 0, phone.heard().length > 0, other.heard()]).toEqual([true, true, []]);

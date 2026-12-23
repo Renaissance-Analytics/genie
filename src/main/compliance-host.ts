@@ -170,7 +170,7 @@ export class ComplianceHost {
      * A PERSON'S RUN: the workspace's agent does it, by the one call an agent's own run goes through (`run`). What the
      * agent may do in one is settled behind that call (Tynn #514), and nowhere else.
      */
-    async runAsPerson(workspaceId: string, flowId: string): Promise<RunReply> {
+    async runAsPerson(workspaceId: string, flowId: string, _by: 'person' | 'guest'): Promise<RunReply> {
         if (this.#folderOf(workspaceId) === null) return NO_WORKSPACE;
         const agent = this.#agentFor(workspaceId);
         if (agent === null) return { ok: false, reason: 'This workspace has no agent that could do it. Nothing was run.' };

@@ -40,7 +40,7 @@ export async function answerCompliance(port: CompliancePort | undefined, method:
         case 'compliance.guides':
             return port.guides(workspaceId);
         case 'compliance.run':
-            return context.readonly ? ONLY_READS : port.runAsPerson(workspaceId, id);
+            return context.readonly ? ONLY_READS : port.runAsPerson(workspaceId, id, 'person');
         case 'compliance.stop':
             return context.readonly ? ONLY_READS : port.stop(workspaceId, id);
         case 'compliance.answer':

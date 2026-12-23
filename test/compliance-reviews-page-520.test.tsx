@@ -195,6 +195,21 @@ describe('a review, from Run to its report', () => {
         await until('it runs', () => at(`${card()} [data-review-running]`) !== null);
     });
 
+    it('a guest\'s run says so, while it runs and in the history, in words that read right', async () => {
+        const g = await genie();
+        await runs(g, { bridge: complianceBridge(g.host, g.runs, { isOwner: false, workspaceId: 'shop' }) });
+        await press(g);
+        expect(at(`${card()} [data-review-running]`)!.textContent).toMatch(/started by a guest$/);
+        g.reply('wren', one);
+        await until('it is in the history', () => at('[data-run-end="report"]') !== null);
+        expect(at('[data-run-end="report"] p')!.textContent).toBe('Gap reviewa guest');
+        // The owner's beside it (control), and an answer's own words are nowhere here.
+        await runs(g);
+        await press(g);
+        expect(at(`${card()} [data-review-running]`)!.textContent).toMatch(/started by a person$/);
+        expect(at('[data-compliance-panel="runs"]')!.textContent).not.toMatch(/Answered/);
+    });
+
     it('a workspace without an agent is told that, and has no button that would only fail', async () => {
         const g = await genie({ agent: null });
         await runs(g);
@@ -205,7 +220,7 @@ describe('a review, from Run to its report', () => {
     it('who only reads sees the runs and reports and can neither run, retry nor stop', async () => {
         const g = await genie();
         await runs(g, { readOnly: 'This link only reads.' });
-        await act(async () => { await g.host.runAsPerson('shop', GAP); });
+        await act(async () => { await g.host.runAsPerson('shop', GAP, 'person'); });
         await until('it runs', () => at(`${card()} [data-review-running]`) !== null);
         expect(all('[data-action="run-review"], [data-action="stop-review"]')).toEqual([]);
         await until('the prompt', () => g.prompts.length === 1);
