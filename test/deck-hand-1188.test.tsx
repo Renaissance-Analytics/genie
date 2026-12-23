@@ -197,10 +197,10 @@ describe('an item that still waits keeps its hand', () => {
     });
 
     it('a notice of Genie\'s own from before the restart is left alone until this host has had it on its Deck', async () => {
-        const notice = item('genie:security:x', { source: 'genie', agentId: null, workspaceId: 'shop' });
+        const notice = item('genie:cli-update:x', { source: 'genie', agentId: null, workspaceId: 'shop' });
         const first = await host();
         first.deck();
-        first.store.add({ id: 'deck:genie:security:x', kind: 'genieneeds', workspaceId: 'shop', agentId: 'a1', who: null, detail: 'x', at: NOW, deckId: 'genie:security:x' });
+        first.store.add({ id: 'deck:genie:cli-update:x', kind: 'genieneeds', workspaceId: 'shop', agentId: 'a1', who: null, detail: 'x', at: NOW, deckId: 'genie:cli-update:x' });
         await first.store.flushed();
         const second = await host({ at: NOW + 60_000 });
         second.deck();

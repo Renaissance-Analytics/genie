@@ -9,6 +9,7 @@ import { SETTINGS } from '../../core/council-settings.js';
 import type { Impact } from '../../core/council/types.js';
 import type { DeckItem } from '../../core/deck.js';
 import type { CouncilsBridge } from '../bridge.js';
+import { useOnPage } from '../on-page.js';
 import { useCouncils, type CouncilsState } from '../use-councils.js';
 import { CouncilSettingsPage } from './CouncilSettings.js';
 import { Choice, LABEL, Logo, Name, ON, PANEL, Said, TONE } from './council-parts.js';
@@ -50,6 +51,8 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
     const council = view?.councils.find((c) => c.slug === slug) ?? null;
     const up = making ? () => { setMaking(false); state.forget(); } : ref !== null ? () => onNavigate(councilRoute(slug)) : slug !== null ? () => onNavigate(councilRoute()) : onLeave;
     const title = making ? 'New council' : council?.name ?? 'Councils';
+    // Only with what it is about, as the host has it now: a page that could not read that has nothing to answer on.
+    const asks = state.failed || !onAnswerWaiting ? null : <Waiting items={waiting} onAnswer={onAnswerWaiting} />;
     const mayMake = view !== null && view.stopped === null && view.cannot === null;
     return (
         <div data-surface="councils" className={`flex h-full min-h-0 flex-1 flex-col ${onLeave ? TOUCH : ''}`}>
@@ -71,7 +74,6 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
                     {state.refused ? <Said tone="bad" icon="triangle-alert" mark="refused">{state.refused}</Said> : null}
                     {state.said ? <Said tone="ok" icon="check" mark="done">{state.said}</Said> : null}
                     {state.failed ? <Said tone="bad" icon="triangle-alert" mark="failed" action={<Button type="button" size="xs" icon="rotate-ccw" onClick={state.again}>Try again</Button>}>{state.failed}</Said> : null}
-                    {council && onAnswerWaiting ? waiting.map((item) => <Waits key={item.id} item={item} onAnswer={onAnswerWaiting} />) : null}
                     {view === null ? (state.failed ? null : <Reading />)
                         : view.stopped !== null ? <Stopped why={view.stopped} state={state} may={view.cannot === null} />
                             : making && mayMake ? <NewCouncilForm view={view} busy={state.busy === 'create'} onMake={async (made) => {
@@ -82,14 +84,20 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
                                 : slug === null ? <Cards view={view} asking={asking} onAsk={onAsk} onAsking={() => setAsking(!asking)} onOpen={(c) => onNavigate(councilRoute(c.slug))} onNew={() => setMaking(true)} />
                                     : council === null ? <Said tone="neutral" icon="vote" mark="gone">There is no such council here.</Said>
                                         : settings ? <CouncilSettingsPage council={council} view={view} state={state} />
-                                            : ref === null ? <One council={council} view={view} state={state} onNavigate={onNavigate} />
+                                            : ref === null ? <>{asks}<One council={council} view={view} state={state} onNavigate={onNavigate} /></>
                                             : state.proposal === undefined ? (state.failed ? null : <Reading />)
                                                 : state.proposal === null ? <Said tone="neutral" icon="vote" mark="gone">{`${council.name} has no proposal ${ref}.`}</Said>
-                                                    : <Proposal key={ref} view={state.proposal} busy={state.busy} act={state.act} />}
+                                                    : <>{asks}<Proposal key={ref} view={state.proposal} busy={state.busy} act={state.act} /></>}
                 </div>
             </div>
         </div>
     );
+}
+
+/** What waits about what is drawn beside it: the page has it now, and no card does. */
+function Waiting({ items, onAnswer }: { items: readonly DeckItem[]; onAnswer: (item: DeckItem, optionId: string) => void }) {
+    useOnPage(items);
+    return <>{items.map((item) => <Waits key={item.id} item={item} onAnswer={onAnswer} />)}</>;
 }
 
 /** What waits here and has an answer the page itself has no button for. A press that did not go through comes back as another item. */

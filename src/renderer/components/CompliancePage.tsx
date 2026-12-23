@@ -8,6 +8,7 @@ import type { Obligation, ObligationNature } from '../../core/compliance/types.j
 import { complianceView, mendWords, nextQuestion, type AskedQuestion, type ComplianceBridge, type LeftOutGroup, type RecordReply } from '../../core/compliance-view.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
 import type { WaitingAnswered } from '../deck-answer.js';
+import { useOnPage } from '../on-page.js';
 import { useCompliance, type Answering, type Compliance, type Unsaved } from '../use-compliance.js';
 
 /**
@@ -105,7 +106,7 @@ function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpen
     const { scope } = reading;
     return (
         <div data-compliance-ready={workspaceId} className="flex max-w-3xl flex-col gap-4">
-            <Waits asked={asked} unsaved={host.unsaved} touch={touch} />
+            <Waits waiting={waiting} asked={asked} unsaved={host.unsaved} touch={touch} />
             {host.unsaved && !(host.unsaved.held && asked.item) ? <NotSaved what={host.unsaved} host={host} touch={touch} /> : null}
             {scope.profile.state === 'not_known' ? <NotKnown reason={scope.profile.reason} host={host} touch={touch} onOpenFile={onOpenFile} ask={readOnly === null ? ask : undefined} /> : <Scoped host={host} scope={scope} readOnly={readOnly} touch={touch} />}
         </div>
@@ -388,7 +389,9 @@ const ELSEWHERE = 'This was already answered somewhere else, so your choice chan
 const ALREADY = 'This was already answered. The page shows what holds now.';
 
 /** The host's warning, in its words and with its options. */
-function Waits({ asked, unsaved, touch }: { asked: Asked; unsaved: Unsaved | null; touch: boolean }) {
+function Waits({ waiting, asked, unsaved, touch }: { waiting: DeckItem | null; asked: Asked; unsaved: Unsaved | null; touch: boolean }) {
+    // From the first look to what became of it, and no card has it meanwhile.
+    useOnPage(waiting === null ? [] : [waiting]);
     const { item, give, busy, failed, done } = asked;
     const size = touch ? 'md' : 'xs';
     if (item === null) {
