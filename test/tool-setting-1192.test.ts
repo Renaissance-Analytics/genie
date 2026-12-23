@@ -62,6 +62,17 @@ describe('what a skill runs, from its file', () => {
         expect(await skillSteps('echo', 'hello `there`', places())).toEqual(none);
     });
 
+    it('reads the arguments where the file puts them beside other marks', async () => {
+        const bodies = ['Say !$ARGUMENTS', 'Say $ARGUMENTS`', 'Say $ARGUMENTS[0]`', 'Say $0`', 'Say `$1', 'Say $topic`', 'Say ${topic}`', '$0$1', '$ARGUMENTS[0]$ARGUMENTS[1]', '${a}${b}', '$first$second'];
+        for (const [i, body] of bodies.entries()) {
+            skill(project(), `marks-${i}`, body);
+            for (const args of ['!`id', '! `id`']) expect((await skillSteps(`marks-${i}`, args, places())).steps, `${body} with ${args}`).toContain(args);
+            expect(await skillSteps(`marks-${i}`, 'plain words', places()), body).toEqual(none);
+        }
+        skill(project(), 'apart', 'Say $0 and $1, or `it`: $ARGUMENTS');
+        for (const args of ['use `npm test`', 'now!']) expect(await skillSteps('apart', args, places()), args).toEqual(none);
+    });
+
     it('names the hooks a skill’s file brings', async () => {
         skill(project(), 'hooked', 'Words', 'hooks:\n  PreToolUse:\n    - matcher: Read\n');
         expect((await skillSteps('hooked', '', places())).steps).toEqual([SKILL_STEP_WORDS.hooks]);
