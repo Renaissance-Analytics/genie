@@ -197,7 +197,7 @@ export const ICON_NAMES: readonly string[] = [
     'activity', 'arrow-up-right',
     // The councils (Tynn #867): the page, the ways one decides and a proposal's states (named in data, council-page.ts), a
     // member taken out, and a vote's side.
-    'scale', 'handshake', 'vote', 'undo-2', 'user-minus', 'minus',
+    'handshake', 'vote', 'undo-2', 'user-minus', 'minus',
     ...ACTIVITY_KINDS.flatMap((k) => (k.icon ? [k.icon] : [])),
 ];
 

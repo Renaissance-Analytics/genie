@@ -130,7 +130,9 @@ export const NEW_COUNCIL: NewCouncil = { name: '', domain: '', subjects: [], pro
 
 export type CouncilAction =
     | { readonly kind: 'create'; readonly council: NewCouncil }
-    | { readonly kind: 'add-member' | 'remove-member'; readonly council: string; readonly member: string }
+    // One kind each: TypeScript tells them from a decision only when each has its own.
+    | { readonly kind: 'add-member'; readonly council: string; readonly member: string }
+    | { readonly kind: 'remove-member'; readonly council: string; readonly member: string }
     | { readonly kind: CouncilDecision; readonly council: string; readonly ref: string; readonly shown: Shown; readonly acknowledged: readonly number[]; readonly reason: string }
     /** Look at a stopped record again. */
     | { readonly kind: 'check' };

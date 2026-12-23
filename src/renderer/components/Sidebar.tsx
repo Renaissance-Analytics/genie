@@ -488,7 +488,7 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                 ) : null}
                 {personInbox ? <InboxRow inbox={personInbox} compact /> : null}
                 {has('genie') ? <NavRow route="genie://agent/genie" current={route} icon="sparkles" label="genie" onNavigate={onNavigate} compact cue={genieCue} /> : null}
-                {has('councils') ? <NavRow route="genie://councils" current={route} icon="scale" label="Councils" within onNavigate={onNavigate} compact /> : null}
+                {has('councils') ? <NavRow route="genie://councils" current={route} icon="vote" label="Councils" within onNavigate={onNavigate} compact /> : null}
                 {has('hosting') ? <NavRow route="genie://hosting" current={route} icon="server" label="Hosting" onNavigate={onNavigate} compact /> : null}
                 {has('compliance') ? <NavRow route="genie://compliance" current={route} icon="scale" label="Compliance" onNavigate={onNavigate} compact /> : null}
                 {has('browser') ? (onOpenBrowser ? <BrowserDoor onOpen={onOpenBrowser} compact /> : <NavRow route="genie://browser" current={route} icon="globe" label="Browser" onNavigate={onNavigate} compact />) : null}
@@ -607,7 +607,7 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                 <NavRow route="genie://agent/genie" current={route} icon="sparkles" label="genie" onNavigate={onNavigate} cue={genieCue} />
             ) : null}
 
-            {has('councils') ? <NavRow route="genie://councils" current={route} icon="scale" label="Councils" within onNavigate={onNavigate} /> : null}
+            {has('councils') ? <NavRow route="genie://councils" current={route} icon="vote" label="Councils" within onNavigate={onNavigate} /> : null}
 
             {/* Each named as its surface names itself: Sites / Processes / Services live in Hosting. */}
             {has('hosting') ? <NavRow route="genie://hosting" current={route} icon="server" label="Hosting" onNavigate={onNavigate} /> : null}

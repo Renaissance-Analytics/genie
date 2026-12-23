@@ -186,7 +186,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
                 ) : null}
                 <div className="flex items-center justify-between">
                     <h1 className="text-sm font-semibold">Needs you</h1>
-                    {onOpenCouncils ? <Button type="button" size="sm" icon="scale" data-action="open-councils" onClick={() => onOpenCouncils(councilRoute())} className={TOUCH}>Councils</Button> : null}
+                    {onOpenCouncils ? <Button type="button" size="sm" icon="vote" data-action="open-councils" onClick={() => onOpenCouncils(councilRoute())} className={TOUCH}>Councils</Button> : null}
                 </div>
                 {shownItems === null ? (
                     <div data-mobile-items="loading" className="flex flex-col gap-2" aria-busy>
@@ -227,7 +227,7 @@ function NeedsYou({ item, onOpenCouncils, host, answering, onAnswer, onAnswerFor
             ) : (
                 <p className="mt-1 text-[13px]">{personLine(item.title)}</p>
             )}
-            {isCouncilRoute(item.link) && onOpenCouncils ? <Button type="button" size="sm" icon="scale" data-mobile-council={item.id} onClick={() => onOpenCouncils(item.link!)} className={`mt-2 ${TOUCH}`}>Open</Button> : null}
+            {isCouncilRoute(item.link) && onOpenCouncils ? <Button type="button" size="sm" icon="vote" data-mobile-council={item.id} onClick={() => onOpenCouncils(item.link!)} className={`mt-2 ${TOUCH}`}>Open</Button> : null}
             {questions ? (
                 <div data-mobile-question={item.id} className={`mt-2 ${QUESTION_TOUCH}`}>
                     <QuestionForm key={`${item.id}:${item.revision ?? 0}`} item={item} answering={answering} onSubmit={(selections, notes, images) => (images ? onAnswerForm?.(item, selections, notes, images) : onAnswerForm?.(item, selections, notes))} showHeaders={questions.length > 1} />

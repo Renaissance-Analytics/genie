@@ -334,7 +334,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         },
         // The councils (Tynn #867), over the same connection.
         councils: {
-            overview: () => read((bridge) => bridge.councils!.overview()),
+            overview: (more) => read((bridge) => bridge.councils!.overview(more)),
             proposal: (council, ref) => read((bridge) => bridge.councils!.proposal(council, ref)),
             act: (action) => requestBridge((bridge) => bridge.councils!.act(action)),
             subscribe: (listener) => subscribe((bridge) => bridge.councils!.subscribe(listener)),
