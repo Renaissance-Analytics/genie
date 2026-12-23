@@ -62,6 +62,8 @@ export class TynnApprovals {
     #notBefore = 0;
     #ticking = false;
     #said = '[]';
+    /** Whether this sign-in's list was read: an outage after that changes nothing, a refusal or another sign-in does. */
+    #read = false;
 
     constructor(private readonly ports: TynnApprovalPorts) {}
 
@@ -77,13 +79,16 @@ export class TynnApprovals {
         }))];
     }
 
+    /** Whether what is not in `items` is known not to wait (activity-log-host.ts): Tynn answered this sign-in with its list. */
+    isRead(): boolean { return this.#read; }
+
     /** Reads what waits. Decides nothing. */
     async tick(): Promise<void> {
         if (this.#ticking) return;
         this.#ticking = true;
         try {
             const credential = this.ports.tynn.signedIn() ? this.ports.tynn.credentialId() : null;
-            if (credential !== this.#credential) { this.#credential = credential; this.#waiting = []; this.#left = []; this.#refusals = 0; this.#notBefore = 0; }
+            if (credential !== this.#credential) { this.#credential = credential; this.#read = false; this.#waiting = []; this.#left = []; this.#refusals = 0; this.#notBefore = 0; }
             if (credential === null || this.#now() < this.#notBefore) return;
             const response = await this.ports.tynn.request(PATH, { method: 'GET' });
             if (credential !== this.#credential) return;
@@ -91,12 +96,14 @@ export class TynnApprovals {
                 // An outage takes nothing away: what waited still waits. A refusal does: it is not this sign-in's to decide.
                 if (response.status < 400 || response.status >= 500) return;
                 this.#waiting = [];
+                this.#read = false;
                 this.#notBefore = this.#now() + Math.min(REFUSED_CAP_MS, REFUSED_FIRST_MS * 2 ** this.#refusals);
                 this.#refusals += 1;
                 return;
             }
             const listed = readTynnApprovals(await response.json());
             this.#refusals = 0;
+            this.#read = true;
             const before = new Map(this.#waiting.map((w) => [w.approval.id, w]));
             // Not listed any more = decided on tynn.ai, by someone else, or expired: it leaves.
             this.#waiting = listed.flatMap((approval): Waiting[] => {
@@ -199,7 +206,7 @@ export class TynnApprovals {
     #now(): number { return (this.ports.now ?? Date.now)(); }
 
     #changed(): void {
-        const now = JSON.stringify([this.#waiting, this.#left]);
+        const now = JSON.stringify([this.#waiting, this.#left, this.#read]);
         if (now === this.#said) return;
         this.#said = now;
         for (const listener of [...this.#listeners]) { try { listener(); } catch { /* the next change announces again */ } }
