@@ -2,7 +2,7 @@ import { Badge, Button, Icon, Input, Select, Textarea } from '@particle-academy/
 import { useState } from 'react';
 import {
     NEW_COUNCIL, PRESET_LOOK, STATE_LOOK, barParts, councilRoute, councilSettingsRoute, isOpen, missingIn, needsReason, notYet, openCount, ruleLines, rulesFor, subjectsOf, toAcknowledge,
-    type Bar, type CouncilAction, type CouncilAnswer, type CouncilCard, type CouncilDecision, type CouncilsView, type Face, type MemberFace, type NewCouncil, type ProposalRow, type ProposalView, type VoteRow,
+    type Bar, type CouncilAction, type CouncilAnswer, type CouncilCard, type CouncilDecision, type CouncilsView, type MemberFace, type NewCouncil, type ProposalRow, type ProposalView, type VoteRow,
 } from '../../core/council-page.js';
 import { SETTINGS } from '../../core/council-settings.js';
 import type { Impact } from '../../core/council/types.js';

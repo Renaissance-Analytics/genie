@@ -118,7 +118,7 @@ function WorkflowForm({ council: c, view, from, state, onSave, onDone }: Props &
         if (await onSave({ kind: 'set-workflow', council: c.id, version: from?.version ?? 0, workflow: made.rules })) onDone();
     };
     const box = (label: string, name: string, key: 'threshold' | 'majority' | 'hours' | 'extension' | 'enough' | 'days', placeholder: string) => (
-        <span className="w-64 max-w-full"><Input label={label} name={`workflow-${name}`} value={d[key]} placeholder={placeholder} onValueChange={(value) => set({ [key]: value })} /></span>
+        <span className="w-64 max-w-full"><Input label={label} name={`workflow-${name}`} value={d[key]} placeholder={placeholder} onValueChange={(value) => setDraft({ ...d, [key]: value })} /></span>
     );
     return (
         <form data-council-workflow={from ? 'change' : 'new'} className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void send(); }}>
