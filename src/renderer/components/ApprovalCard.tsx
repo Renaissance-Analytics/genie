@@ -4,6 +4,7 @@ import { AUTONOMY_UNTRUSTED } from '../../core/agent-ops.js';
 import type { Approval, OptionTone } from '../../core/approval.js';
 import type { DeckLine } from '../../core/deck.js';
 import { visibleApprovalText } from '../../core/approval-text.js';
+import { isAlertUrl } from '../../core/security-notices.js';
 
 /**
  * A PARKED APPROVAL — the one thing on screen that an agent is genuinely blocked on.
@@ -124,7 +125,10 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
                 </div>
                 {lines && lines.length > 0 ? (
                     <div data-approval-lines="" className="mt-2 grid gap-1.5 text-xs leading-snug text-[var(--fg-2)] [overflow-wrap:anywhere]">
-                        {lines.map((line, i) => <p key={i}>{line.label ? <b className="font-semibold text-[var(--fg-1)]"><ApprovalText text={line.label} />: </b> : null}<ApprovalText text={line.text} /></p>)}
+                        {/* A name with an alert's page opens it, as in the Deck's row (Tynn #1195): a line of its own, tall enough to press. */}
+                        {lines.map((line, i) => <p key={i}>{line.label && isAlertUrl(line.link) ? (
+                            <Button variant="ghost" size="xs" href={line.link} target="_blank" rel="noreferrer" data-approval-link="" className="flex h-auto min-h-11 w-fit max-w-full items-center justify-start whitespace-normal p-0 text-left text-xs font-medium text-[var(--accent)] underline"><ApprovalText text={line.label} /></Button>
+                        ) : line.label ? <b className="font-semibold text-[var(--fg-1)]"><ApprovalText text={line.label} />: </b> : null}<ApprovalText text={line.text} /></p>)}
                     </div>
                 ) : null}
                 {approval.command && approval.command !== approval.question ? (

@@ -655,6 +655,10 @@ try {
         const phoneRead = await ev(readLines(phoneCard, '[data-approval-lines] > p', true));
         proof.seen.severalOnPhone = phoneRead;
         check('31. on the phone they are one item too, every title and reason read, nothing wider than the phone', onPhone && phoneItems.length === 1 && allRead(phoneRead, inNotice) && await ev(`document.documentElement.scrollWidth <= innerWidth`), { phoneItems, phoneRead });
+        const phoneLinks = await ev([(sel) => [...document.querySelectorAll(`${sel} [data-approval-lines] a`)].map((a) => ({ name: a.innerText.trim(), href: a.href, target: a.target, height: Math.round(a.getBoundingClientRect().height) })), phoneCard]);
+        check('31a. on the phone each name opens its own page on GitHub, and is tall enough to press', phoneLinks.length === SEVERAL.length && SEVERAL.every((s) => phoneLinks.some((l) => l.name === s.alert.title && l.href === s.alert.url && l.target === '_blank' && l.height >= 44)), phoneLinks);
+        const phoneAsks = await ev([(sel) => ({ boxes: document.querySelectorAll(`${sel} input, ${sel} textarea`).length, buttons: [...document.querySelectorAll(`${sel} [data-approval-option]`)].map((b) => b.innerText.trim()) }), phoneCard]);
+        check('31b. on the phone the notice has Dismiss all and no box for a note', phoneAsks.boxes === 0 && phoneAsks.buttons.join() === 'Dismiss all', phoneAsks);
         await ev([(sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'start' }); const b = document.querySelector(`${sel} [data-approval-body]`); if (b) b.scrollTop = 0; return true; }, phoneCard]);
         await shot('15-several-on-a-phone');
         cdp.close();

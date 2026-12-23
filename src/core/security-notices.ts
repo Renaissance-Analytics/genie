@@ -204,6 +204,8 @@ export function securityDeckItem(alert: SecurityAlert, asks: string | null, grou
         source: 'genie',
         notice: toast ? 'action' : 'info',
         ...(toast ? {} : { listed: asks !== null ? 'grouped' as const : 'quiet' as const }),
+        // Open and Dismiss send nothing on, so nobody would read a note.
+        noNote: true,
         agentId: null,
         agentName: null,
         workspaceId: null,
@@ -239,6 +241,7 @@ export function securityGroupItem(asking: readonly { readonly alert: SecurityAle
         id: SECURITY_GROUP_DECK_ID,
         source: 'genie',
         notice: 'action',
+        noNote: true,
         agentId: null,
         agentName: null,
         workspaceId: null,
