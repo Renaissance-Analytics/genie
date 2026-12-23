@@ -78,7 +78,7 @@ export interface ToolCard {
     readonly systemTool?: string | undefined;
 }
 
-type View = { readonly managed: ReadonlyArray<{ readonly version: string; readonly advisory?: string; readonly usedBy?: readonly string[] }>; readonly system: { readonly version: string; readonly advisory?: string } | null; readonly available: ReadonlyArray<{ readonly version: string; readonly installed: boolean; readonly line?: number }>; readonly installRefused?: string };
+type View = { readonly managed: ReadonlyArray<{ readonly version: string; readonly advisory?: string; readonly noFixes?: true; readonly usedBy?: readonly string[] }>; readonly system: { readonly version: string; readonly advisory?: string; readonly noFixes?: true } | null; readonly available: ReadonlyArray<{ readonly version: string; readonly installed: boolean; readonly line?: number }>; readonly installRefused?: string };
 
 export function langView(tc: ToolchainSection, lang: LangKey): View | undefined {
     return tc[lang] as View | undefined;
@@ -234,11 +234,17 @@ export interface ToolchainProblem {
     readonly label: string;
     /** What the button sends; `null` = open the tool's panel (nothing one click can fix). */
     readonly action: FeatureAction | null;
+    /** There is a security fix for it (a line that gets none is a problem too, and not one of these). */
+    readonly securityFix?: true;
     /** Said beside the button: whether it asks for a password. */
     readonly note?: 'asks once' | 'no password' | undefined;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** What a version with an advisory is called: a line that gets no fixes never reads as having one (Tynn #1237). */
+const security = (what: string, noFixes: true | undefined): Pick<ToolchainProblem, 'title' | 'securityFix'> =>
+    (noFixes ? { title: `${what} gets no security fixes` } : { title: `${what} has a security fix`, securityFix: true });
 
 /**
  * AN AGENT CLI THAT CANNOT START, said once for the list, the card and the panel: not there, or there and not running. The health
@@ -272,7 +278,7 @@ export function toolchainProblems(tc: ToolchainSection, servicesWaiting = 0): To
         if (c.tool && c.tool.tone === 'security-update') {
             const to = updateTarget(c.tool);
             out.push({
-                key: c.key, card: c.key, title: `${c.title}${c.tool.installed ? ` ${c.tool.installed}` : ''} has a security fix`, why: c.tool.advisory ?? null,
+                key: c.key, card: c.key, ...security(`${c.title}${c.tool.installed ? ` ${c.tool.installed}` : ''}`, c.tool.noFixes), why: c.tool.advisory ?? null,
                 label: to !== null ? `Update to ${to}` : 'Details', action: to !== null ? { kind: 'toolchain.update', tool: c.tool.tool, version: to } : null,
             });
         }
@@ -284,13 +290,13 @@ export function toolchainProblems(tc: ToolchainSection, servicesWaiting = 0): To
             const sites = m.usedBy?.length ?? 0;
             const why = [m.advisory.replace(/\.?$/, '.'), sites > 0 ? `${plural(sites, 'site runs', 'sites run')} on it.` : null, patch ? `${patch} takes its place, and sites on it move over.` : null].filter(Boolean).join(' ');
             out.push({
-                key: `${c.lang}:${m.version}`, card: c.key, title: `${c.title} ${m.version} has a security fix`, why,
+                key: `${c.lang}:${m.version}`, card: c.key, ...security(`${c.title} ${m.version}`, m.noFixes), why,
                 label: patch ? `Update to ${patch}` : 'Versions',
                 action: patch ? ({ kind: INSTALL_KIND[c.lang], version: patch, consent: true, replaces: m.version } as FeatureAction) : null,
             });
         }
         if (view.system?.advisory) {
-            out.push({ key: `${c.lang}:system`, card: c.key, title: `The ${c.title} on your PATH has a security fix`, why: view.system.advisory, label: 'Versions', action: null });
+            out.push({ key: `${c.lang}:system`, card: c.key, ...security(`The ${c.title} on your PATH`, view.system.noFixes), why: view.system.advisory, label: 'Versions', action: null });
         }
     }
     for (const c of cards.values()) {
@@ -339,7 +345,7 @@ export function toolchainTally(groups: ReadonlyArray<{ readonly cards: readonly 
     return {
         ready: cards.filter((c) => c.state === 'ok' || c.state === 'quiet').length,
         updates: cards.filter((c) => c.state === 'update').length,
-        security: problems.filter((p) => / has a security fix$/.test(p.title)).length,
+        security: problems.filter((p) => p.securityFix).length,
         needYou: problems.length,
     };
 }

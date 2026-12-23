@@ -117,6 +117,21 @@ describe('an agent that starts', () => {
 
 /** The real thing, only where a job says it may write the machine's saved PATH: a test VM. */
 describe.skipIf(process.platform !== 'win32' || process.env['GENIE_TEST_SAVED_PATH'] !== '1')('on a real Windows', () => {
+    it('how long a start waits for a CLI that is really not there: the first, and one after it', async () => {
+        const took: number[] = [];
+        for (let i = 0; i < 3; i++) {
+            const saved = new SavedPath({ platform: 'win32', now: Date.now, env: { get: () => process.env['PATH'], set: () => {} }, run: execFileRunner });
+            for (let look = 0; look < 2; look++) {
+                const at = performance.now();
+                await saved.check(() => null, () => true);
+                took.push(Math.round(performance.now() - at));
+            }
+        }
+        console.log(`FACT a start waits, first and next look, three times: ${took.join(' ')} ms`);
+        expect(Math.max(...took)).toBeLessThan(SAVED_PATH_LIMIT_MS + 2_000);
+        expect(Math.max(took[1]!, took[3]!, took[5]!)).toBeLessThan(50);
+    }, 60_000);
+
     it('a CLI whose folder is only in the saved PATH is found, and the real driver starts it on that PATH', async () => {
         const home = mkdtempSync(join(tmpdir(), 'saved-path-real-')), bin = join(home, 'bin'), said = join(home, 'said.json');
         const script = join(bin, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');

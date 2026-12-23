@@ -8,6 +8,7 @@ import { ProviderHealthBook } from '../src/main/provider-health.js';
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type FeatureData } from '../src/renderer/features.js';
 import { toolchainProblems } from '../src/renderer/toolchain-view.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * NOT INSTALLED, OR INSTALLED AND NOT RUNNING (a customer's Claude Code "keeps showing as not installed"; the pictures of
@@ -29,7 +30,7 @@ const health = (provider: Cli, is: Is): ProviderHealth => {
 const plain = (provider: Cli): ToolStatus => ({ tool: TOOL[provider], installed: null, latest: null, tone: 'not-installed', source: null });
 const page = (claude: Is, codex: Is, extra: Partial<Tc> = {}): Tc => ({ tools: withProviderHealth([plain('claude'), plain('codex')], [health('claude', claude), health('codex', codex)]), checkedAt: Date.now(), ...extra });
 const draw = (tc: Tc, selected?: string) => renderToStaticMarkup(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: tc }} onAction={() => {}} onNavigate={() => {}} {...(selected ? { selected } : {})} />);
-const text = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+const text = (html: string) => markupText(html, ' ').replace(/\s+/g, ' ');
 const card = (html: string, provider: Cli) => {
     const at = html.indexOf(`data-tool-card="${TOOL[provider]}"`);
     expect(at, `the card of ${provider}`).toBeGreaterThan(-1);
