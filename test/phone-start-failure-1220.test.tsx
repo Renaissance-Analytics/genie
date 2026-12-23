@@ -100,6 +100,15 @@ describe('the phone’s chat says why Claude Code did not start', () => {
         expect(actions()).toEqual([]);
     });
 
+    it('a phone that only reads has no Start for an agent that does not run; one that may write has it (CONTROL)', () => {
+        for (const s of [null, session({ running: false, turnState: 'stopped' })]) {
+            show(s, { readOnly: true });
+            expect(actions()).toEqual([]);
+            show(s, { readOnly: false });
+            expect(actions()).toEqual(['start-agent']);
+        }
+    });
+
     it('its button is tall enough for a thumb', () => {
         show(quit('unknown'));
         expect(q('[data-mobile-start-failure]')?.className).toContain('[&_button]:min-h-11');
