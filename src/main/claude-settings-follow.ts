@@ -22,8 +22,8 @@ import { mayHoldKey, type FollowFound, type FollowPartId } from '../core/account
  *   the main records point into its folder). Which are on is `enabledPlugins`, in the account's own settings;
  * - permission rules, model and look, hooks and status line: those keys, checked one by one, in the account's own settings.
  *
- * A PLUGIN'S OWN HOOKS COME WITH IT. `disableAllHooks` is the only switch for them, and in an account's settings it also turns off the
- * project's hooks, Genie's own Stop hook among them (config-sync-targets.ts), so it is not set and the choice says so instead.
+ * A PLUGIN'S OWN HOOKS COME WITH IT, and the choice says so. `disableAllHooks`, the only switch for them, never follows: it is for all
+ * hooks at once, and in Genie's sessions it switches none off, because every launch says false (Tynn #1192, core/hooks-notice.ts).
  *
  * A DENY OR ASK RULE WITH A KEY IN IT IS NOT PASSED ON, AND NEITHER IS WHAT WOULD RUN IT UNASKED (Tynn #1186). Claude Code reads deny,
  * then ask, then allow, and a deny holds in every mode; without it, an allow rule or a mode that asks nothing would let the denied

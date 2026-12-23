@@ -53,6 +53,7 @@ import type { InUseFolder } from '../core/workspace-storage.js';
 import { threadAttachmentFiles } from '../core/thread-store.js';
 import { AccountsHost } from './accounts-host.js';
 import { SettingsFollow } from './account-settings-follow-host.js';
+import { HooksNotice } from './hooks-notice-host.js';
 import { ACP_PROVIDERS, isAcpProvider, type AcpProvider } from '../core/engine.js';
 import { prepareGenieSupervisor, removeStaleSupervisorBuilds, supervisorImagesRunning } from './prism-supervisor.js';
 import { SessionEngineServer } from './session-engine-server.js';
@@ -561,6 +562,8 @@ async function main(): Promise<void> {
         log: (line) => { say(line); },
     });
     settingsFollow.prepareAll();
+    // Told once per account whose own settings switch hooks off (Tynn #1192): in Genie's sessions they run.
+    const hooksNotice = new HooksNotice({ main: () => legacyProviderHomes().claude, accounts: () => accounts.list(), activeId: () => accounts.activeFor('claude').id, setting: (key) => settings.snapshot()[key], save: (key, value) => settings.set(key, value) });
     const own = await openAgentStores(home, () => new Date().toISOString(), (id) => sessionsForInbox?.probe(id) ?? null, () => attentionLimitsFrom(settings.snapshot()));
     const drafts = await ChatDraftStore.open(home);
     bootStep('agent stores', stepAt);
@@ -1750,6 +1753,7 @@ async function main(): Promise<void> {
             else if (action.kind === 'sign-out') return await claudeSignIns.signOut(action.id);
             else if (action.kind === 'follow') { await settingsFollow.choose(action.provider, action.mode, action.parts); accountsChangedNow?.(); }
             else if (action.kind === 'dismiss-left') { await settingsFollow.dismiss(action.provider, action.key); accountsChangedNow?.(); }
+            else if (action.kind === 'dismiss-hooks-notice') { await hooksNotice.dismiss(action.id); accountsChangedNow?.(); }
             else if (action.kind === 'set-active') {
                 // SWITCH = CHOOSE (Tynn #1011): the account becomes the active one; every agent draws on it from its next clean idle,
                 // on the same thread (SessionHost.accountChanged). Readings from then on are this account's.
@@ -1789,7 +1793,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), claudeLive.current(20_000), { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], design: designAuthNow?.view(accounts.activeFor('claude').id), signIns: claudeSignIns.view(), signInFailures: claudeSignIns.failures() });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), claudeLive.current(20_000), { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider), follow = settingsFollow.view(v.provider), hooks = hooksNotice.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}), ...(hooks ? { hooksNotice: hooks } : {}) }; }), offers: switchOffersNow?.offers() ?? [], design: designAuthNow?.view(accounts.activeFor('claude').id), signIns: claudeSignIns.view(), signInFailures: claudeSignIns.failures() });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's

@@ -78,6 +78,8 @@ export const NOT_DRAWN: readonly string[] = [
     'remote_access',
     // What the person put away in the Accounts popover (Tynn #1182): bookkeeping.
     'account_settings_left_seen',
+    // The accounts whose notice about hooks was put away (Tynn #1192): bookkeeping.
+    'hooks_notice_seen',
 ];
 
 /** General's settings drawn in its "Defaults for new projects" block (beside Primary workspace), not among its other rows. */

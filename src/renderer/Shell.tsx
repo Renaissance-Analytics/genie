@@ -27,6 +27,7 @@ import { useControlsInset, useOverlayColors } from './window-chrome.js';
 import { ApprovalToastStack, useApprovalToasts } from './components/ApprovalToasts.js';
 import { AlertToasts, type AlertToast } from './components/AlertToasts.js';
 import { ToastColumn } from './components/ToastColumn.js';
+import { HooksNoticeToast } from './components/HooksNoticeToast.js';
 import { NoticeToastStack, useNoticeToasts } from './components/NoticeToasts.js';
 import type { OutsideExchange } from '../core/outside-comms.js';
 import { earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
@@ -575,6 +576,7 @@ export function Shell({
     const notices = useNoticeToasts(snapshot.deckItems ?? NO_DECK_ITEMS, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
         if (item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
     });
+    const hooksNotice = accounts?.providers.find((p) => p.hooksNotice)?.hooksNotice;
     const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     const route = routeInScope(askedRoute, windowScope, snapshot.agents);
     // Read-only (a share) or view only (the host's person chose it, Tynn #732): nothing offers Take control.
@@ -1315,6 +1317,8 @@ export function Shell({
                     }}
                 />
                 </ErrorBoundary>}
+                {/* Told once per account (Tynn #1192). Under Do Not Disturb it waits, as every toast does. */}
+                {hooksNotice && onAccountsAct && !scoped && features.settings.values?.do_not_disturb !== true ? <HooksNoticeToast key={hooksNotice.id} notice={hooksNotice} onAct={onAccountsAct} /> : null}
                 {alertToasts && onDismissAlert ? <AlertToasts toasts={alertToasts} onDismiss={onDismissAlert} /> : null}
                 </ToastColumn>
                 </div>
