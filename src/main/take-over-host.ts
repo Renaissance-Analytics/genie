@@ -35,8 +35,8 @@ import type { TerminalsApi } from './terminals-host.js';
 export interface TakeOverOptions {
     /** The provider's active account, asked at each click: the TUI runs in its own folder (Tynn #1183), as its agents do. */
     accountFor?: (record: AgentRecord) => ProviderAccountHome | null;
-    /** Make the active account's own folder ready for a launch in it (Tynn #1182), as for its agents. */
-    prepareAccount?: (record: AgentRecord) => void;
+    /** Make the active account's own folder ready for a launch in it (Tynn #1182), as for its agents; words when it cannot be: nothing opens. */
+    prepareAccount?: (record: AgentRecord, cwd: string) => string | null | void;
     terminals: Pick<TerminalsApi, 'open' | 'close' | 'onData' | 'onExit'>;
     /** Open (or re-open — the opener decides whether that means focus) a window on a route. */
     openWindow: (route: string) => void;
@@ -135,13 +135,14 @@ export class TakeOverHost {
         if (this.#accountFor) {
             const account = this.#accountFor(record);
             if (!account || account.provider !== record.provider) return { ok: false, reason: 'The agent’s provider account is unavailable; repair its account before Take Over.' };
-            // A Claude account Genie added has a folder of its own (Tynn #1011); the default account and Codex name none (Tynn #753).
-            if (account.provider === 'claude') configDir = account.configDir;
-            if (configDir !== undefined) this.#prepareAccount?.(record);
+            // An account Genie added has a folder of its own (Tynn #1011, Codex #1190); the provider's main one names none (Tynn #753).
+            configDir = account.configDir;
+            const refused = configDir !== undefined ? this.#prepareAccount?.(record, cwd) : null;
+            if (typeof refused === 'string') return { ok: false, reason: refused };
         }
         const env = mcp === null && configDir === undefined ? undefined : {
             ...(mcp === null ? {} : takeOverEnv({ mcpUrl: mcp.mcpUrl, token: mcp.token, terminalId: callerId })),
-            ...(configDir === undefined ? {} : { CLAUDE_CONFIG_DIR: configDir }),
+            ...(configDir === undefined ? {} : { [record.provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: configDir }),
         };
         // A WORKSPACE terminal. There is no agent parameter to pass, which is the point.
         const opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }) });

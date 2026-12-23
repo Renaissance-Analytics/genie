@@ -170,7 +170,10 @@ describe('genie-host runs it (P5c; never the window)', () => {
     it('one client listening with the signed-in account’s key and host, one delivery, through the inbox delivery', () => {
         expect(src.match(/new IssueWatchClient\(/g)).toHaveLength(1);
         expect(src.match(/new IssueWatchDelivery\(/g)).toHaveLength(1);
-        expect(src).toMatch(/onEvents: \(projectId, events\) => \{[\s\S]{0,300}this\.#delivery\.onEvents\(projectId, events\);/);
+        // What the client hears goes to #news, and #news alone gives it to the delivery (an alert opened again goes there too).
+        expect(src).toMatch(/onEvents: \(projectId, events\) => \{ this\.#news\(projectId, events\); \},/);
+        expect(src).toMatch(/#news\(projectId: string, events: readonly IwEvent\[\]\): void \{[^}]{0,300}\n\s+this\.#delivery\.onEvents\(projectId, events\);/);
+        expect(src.match(/this\.#delivery\.onEvents\(/g)).toHaveLength(1);
         expect(push).toMatch(/wireInboxPush\(\{\s*inbox: \{ onSend: \(listener\) => p\.delivery\.onQueued\(listener\) \}/);
         // Over the signed-in SESSION (main/tynn-account.ts), as Genie 1 did — the person's id and session-bound requests;
         // never a bearer token.

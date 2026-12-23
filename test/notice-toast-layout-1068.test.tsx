@@ -28,8 +28,8 @@ describe('a toast card', () => {
         // No agent was handed it (Tynn #1195), and the minute one may take is over: it asks the person.
         let now = NOW;
         const book = new SecurityNoticeBook({ now: () => now });
-        now += SECURITY_NOBODY_MS;
         book.add([ALERT]);
+        now += SECURITY_NOBODY_MS;
         const item = book.items()[0]!;
         const html = drawNoticeToasts([item], NOW);
         const card = html.slice(html.indexOf(`data-notice-toast="${item.id}"`));

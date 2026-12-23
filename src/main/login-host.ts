@@ -49,7 +49,7 @@ export function loginTerminalOf(route: string): string | null {
     return id && query?.startsWith('login=') ? decodeURIComponent(id) : null;
 }
 
-/** The Take Over window's route for a sign-in terminal: the window only shows it (Tynn #479). */
+/** The Take Over window's route for a sign-in terminal: the window only shows it (Tynn #479). `switching`: no host opens one since Tynn #1190; an older one does. */
 export function loginRoute(terminalId: string, provider: string, switching = false, choose?: string, account?: string): string {
     // A switch may name the account to choose (Tynn #483); the window's steps say it.
     const named = switching && choose ? `&choose=${encodeURIComponent(choose)}` : '';
@@ -64,8 +64,6 @@ export interface LoginHostOptions {
     /** The host book's account, to refuse a provider it does not know; it sets no environment (Tynn #753). */
     accountFor?: (provider: string, accountId?: string) => (ProviderAccountHome & { id?: string; label?: string; configDir?: string; method?: 'subscription' | 'console'; identity?: { readonly email: string | null } }) | null;
     onSignedIn: (provider: string, accountId?: string) => void;
-    /** An account switch's login is over (Tynn #482): `signedIn` is the provider's status answer. Called once per switch. */
-    onSwitchEnded?: ((provider: string, signedIn: boolean) => void) | undefined;
     /** The Claude Design login window ended (there is no status to ask), for the account it opened as: the agents that waited are told to retry. */
     onDesignLoginEnded?: ((accountId: string | undefined) => void) | undefined;
     /** Whether a Claude sign-in is running in that account folder: one Claude Code signs in to a folder at a time (Tynn #1011). */
@@ -90,8 +88,6 @@ interface Live {
     configDir?: string | undefined;
     terminalId: string;
     scratch: string;
-    /** An account switch (Tynn #753): the provider's own login, in its one home, with the steps on screen. */
-    switching?: boolean;
 }
 
 
@@ -141,6 +137,8 @@ export class LoginHost {
             const account = this.#options.accountFor(cli, design ? undefined : accountId);
             if (!account || account.provider !== cli) return { ok: false, reason: 'The provider account is unavailable; reconnect Genie’s host before logging in.' };
             resolvedId = account.id;
+            // A login in a terminal signs in the provider's MAIN home, so it is never the way for an account with a folder of its own (Tynn #1190).
+            if (!design && provider === 'codex' && account.configDir !== undefined) return { ok: false, reason: `${account.label ?? 'That account'} signs in in your browser: use Sign in in the Codex account menu.` };
             if (design) as = account;
         }
         // NO TERMINAL FOR A CLAUDE SIGN-IN (Tynn #1011; the owner: "I should not see any terminals nor do we store login keys"):
@@ -181,45 +179,6 @@ export class LoginHost {
     }
 
     /**
-     * SWITCH ACCOUNT (Tynn #753): the provider's OWN login, unmodified, in the provider's one normal home, so every agent keeps
-     * its threads. Claude Code's interactive CLI opens (the person types `/logout`, then `/login`); Codex runs its own
-     * `logout` then its own `login`. The window says what to do (`accountSwitchSteps`). Genie types nothing and sees no code
-     * or token. When the terminal ends and the provider's status says signed in, `onSignedIn` re-reads who it is.
-     */
-    startSwitch(provider: string): { ok: true; terminalId: string } | { ok: false; reason: string } {
-        const known = providerLogin(provider);
-        if (!known || !PLAIN_NAME.test(provider)) return { ok: false, reason: `Genie has no account switch for the provider "${provider}".` };
-        if (provider === 'claude') return { ok: false, reason: CLAUDE_SIGNS_IN_IN_THE_BROWSER };
-        const key = `switch:${provider}`;
-        const existing = this.#live.get(key);
-        if (existing) {
-            this.#options.openWindow(this.#route(existing));
-            return { ok: true, terminalId: existing.terminalId };
-        }
-        const binary = this.#options.binaryFor?.(provider) ?? null;
-        if (binary !== null && !quotable(binary)) return { ok: false, reason: `The ${known.name} switch could not start: the path set for it has a character Genie will not put in a command.` };
-        const program = binary === null ? provider : `"${binary}"`;
-        const command = provider === 'codex' ? `${program} logout && ${program} login` : program;
-        let scratch: string;
-        try {
-            scratch = mkdtempSync(join(this.#options.scratch(), `genie-login-${provider}-`));
-        } catch (error) {
-            return { ok: false, reason: `The ${known.name} switch could not start: its scratch folder could not be made (${(error as Error).message}).` };
-        }
-        let opened: { id: string };
-        try {
-            opened = this.#options.terminals.open({ workspaceId: this.#options.workspaceId ?? OS_WORKSPACE, cwd: scratch, command, shell: true, limited: false });
-        } catch (error) {
-            rmSync(scratch, { recursive: true, force: true });
-            return { ok: false, reason: `The ${known.name} switch could not start: ${(error as Error).message}` };
-        }
-        const live: Live = { key, provider, terminalId: opened.id, scratch, switching: true };
-        this.#live.set(key, live);
-        this.#options.openWindow(this.#route(live));
-        return { ok: true, terminalId: opened.id };
-    }
-
-    /**
      * The person closed or cancelled the sign-in window: its terminal is killed and removed and its folder deleted. Nobody is
      * signed in and no agent moves, so the agent stays on its old account. A key that is not live is nothing to do.
      */
@@ -228,9 +187,6 @@ export class LoginHost {
         const live = this.#live.get(key) ?? [...this.#live.values()].find((l) => l.terminalId === key);
         if (!live) return;
         this.#live.delete(live.key);
-        // A SWITCH's window is closed when it is done (its steps say so, Tynn #482): that is its end, so the provider's status
-        // is asked and the switch told, as when its terminal exits. The terminal and folder go either way.
-        if (live.switching === true) { void this.#finish(live); return; }
         this.#release(live);
     }
 
@@ -241,7 +197,6 @@ export class LoginHost {
 
     /** Genie's host is going: every sign-in still open is cancelled. */
     dispose(): void {
-        // Released, never settled: a host that is going asks no provider anything (a switch's close would).
         for (const live of [...this.#live.values()]) { this.#live.delete(live.key); this.#release(live); }
     }
 
@@ -252,7 +207,7 @@ export class LoginHost {
     }
 
     #route(live: Live): string {
-        return loginRoute(live.terminalId, live.provider, live.switching === true, undefined, live.account);
+        return loginRoute(live.terminalId, live.provider, false, undefined, live.account);
     }
 
     async #finish(live: Live): Promise<void> {
@@ -267,7 +222,6 @@ export class LoginHost {
                 const status = binary === null ? known.status : `"${binary}"${known.status.slice(known.status.indexOf(' '))}`;
                 const code = await this.#options.runStatus(status, live.scratch).catch(() => 1);
                 if (code === 0) this.#options.onSignedIn(live.provider, live.accountId);
-                if (live.switching === true) this.#options.onSwitchEnded?.(live.provider, code === 0);
             }
         } catch {
             // A failed hand-off is not a reason to leave a terminal behind; the step is over either way.

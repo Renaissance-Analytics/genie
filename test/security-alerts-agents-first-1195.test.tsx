@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,10 +20,12 @@ import { answerDeck } from '../src/main/deck-answer.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import type { SocketLike } from '../src/main/issue-watch-client.js';
 import { IssueWatchDelivery } from '../src/main/issue-watch-delivery.js';
-import { IssueWatchService, type HostTynn } from '../src/main/issue-watch-host.js';
+import { IssueWatchService, type HostTynn, type IssueWatchHostEvent } from '../src/main/issue-watch-host.js';
 import { genieTools, type Caller } from '../src/main/mcp-tools.js';
-import { SECURITY_TICK_MS, SecurityAlertsHost } from '../src/main/security-alerts-host.js';
+import { SECURITY_RECHECK_MS, SECURITY_TICK_MS, SecurityAlertsHost } from '../src/main/security-alerts-host.js';
 import { ActivityTab } from '../src/renderer/components/ActivityTab.js';
+import { MobileShell } from '../src/renderer/components/MobileShell.js';
+import { openedHere } from '../src/renderer/opened-here.js';
 import { cueHandledOf, SoundCuesContext } from '../src/renderer/sound-cues-context.js';
 import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
 
@@ -253,9 +256,119 @@ describe('several asking are one notice with a list', () => {
         expect(said(held, one)).toEqual([securityDeckId({ key: key(1) })]);
         book.handled('acme/app#2', { by: 'atlas', verb: NEEDS_PERSON, note: 'y' });
         const two = snap();
-        expect(said(one, two)).toEqual([SECURITY_GROUP_DECK_ID]);
+        expect(said(one, two)).toEqual([securityDeckId({ key: key(2) })]);
         book.handled('acme/app#2', { by: 'atlas', verb: 'fixed', note: 'done' });
         expect(said(two, snap())).toEqual([]);
+    });
+
+    it('one that starts asking while the shared notice is up is heard, once and by its own name; a list that only changes is not', () => {
+        const { book } = three();
+        const snap = () => ({ deckItems: book.items(), agents: [] });
+        const next = (change: () => void) => { const was = snap(); change(); return alertsBetween(was, snap()).map((a) => [a.kind, a.deckId, a.detail]); };
+        const secret = securityDeckId({ key: key(5, 'secret-scanning') });
+        expect(next(() => { book.add([alertOf(5, 'secret-scanning')]); })).toEqual([['genieneeds', secret, 'Security alert: Unsafe parser 5']]);
+        expect(next(() => { book.handled('acme/app#4', { by: 'atlas', verb: NEEDS_PERSON, note: 'it needs a new licence' }); })).toEqual([['genieneeds', securityDeckId({ key: key(4) }), 'Security alert: Unsafe parser 4']]);
+        expect(toasts(book).map((i) => i.title)).toEqual(['5 security alerts need you']);
+        // Another reason, one closed on GitHub, one taken back: the list changed, and nobody new asks.
+        expect(next(() => { book.handled('acme/app#1', { by: 'atlas', verb: NEEDS_PERSON, note: 'another plan' }); })).toEqual([]);
+        expect(next(() => { book.githubSays(secret, { state: 'closed', reason: 'resolved' }); })).toEqual([]);
+        expect(next(() => { book.handled('acme/app#2', { by: 'atlas', verb: 'fixed', note: 'done' }); })).toEqual([]);
+        expect(toasts(book).map((i) => i.title)).toEqual(['3 security alerts need you']);
+    });
+
+    it('several that start asking at the same moment are one sound, as the notice, whether it was up or not', () => {
+        const { book } = clocked();
+        const snap = () => ({ deckItems: book.items(), agents: [] });
+        const said = (change: () => void) => { const was = snap(); change(); return alertsBetween(was, snap()).map((a) => a.deckId); };
+        expect(said(() => { book.add([alertOf(1, 'secret-scanning'), alertOf(2, 'secret-scanning')]); })).toEqual([SECURITY_GROUP_DECK_ID]);
+        expect(said(() => { book.add([alertOf(3, 'secret-scanning'), alertOf(4, 'secret-scanning')]); })).toEqual([SECURITY_GROUP_DECK_ID]);
+    });
+
+    it('its list breaks a word wider than the card, and is as tall as half the window before it scrolls', () => {
+        const html = drawNoticeToasts(three().book.items(), T0);
+        const list = /<ul data-deck-lines="[^"]*" class="([^"]*)"/.exec(html)?.[1]?.split(' ');
+        expect(list).toEqual(expect.arrayContaining(['[overflow-wrap:anywhere]', 'max-h-[50vh]', 'overflow-y-auto']));
+    });
+});
+
+describe('the notice on the phone', () => {
+    const phone = (items: DeckItem[]): Document => new DOMParser().parseFromString(renderToStaticMarkup(<MobileShell host="test" locked={false} refusal={null} items={items} answering={null} onAnswer={() => {}} onDisconnect={() => {}} />), 'text/html');
+    const several = (): SecurityNoticeBook => {
+        const { book } = clocked();
+        book.add([alertOf(1, 'secret-scanning'), alertOf(2, 'secret-scanning')]);
+        return book;
+    };
+
+    it('each name opens its alert on GitHub, as on the desktop; a line whose address is not GitHub\'s is read and opens nothing', () => {
+        const items = several().items();
+        const page = phone(items);
+        const links = [...page.querySelectorAll(`[data-mobile-item="${SECURITY_GROUP_DECK_ID}"] a`)];
+        expect(links.map((a) => [a.textContent, a.getAttribute('href'), a.getAttribute('target')])).toEqual([
+            ['Unsafe parser 1', 'https://github.com/acme/app/security/secret-scanning/1', '_blank'],
+            ['Unsafe parser 2', 'https://github.com/acme/app/security/secret-scanning/2', '_blank'],
+        ]);
+        // The same pages as the desktop's toast.
+        const desktop = new DOMParser().parseFromString(drawNoticeToasts(items, T0), 'text/html');
+        expect(links.map((a) => a.getAttribute('href'))).toEqual([...desktop.querySelectorAll('[data-deck-line] a')].map((a) => a.getAttribute('href')));
+        const group = items.find((i) => i.id === SECURITY_GROUP_DECK_ID)!;
+        for (const link of ['javascript:alert(1)', 'http://github.com/acme/app', 'https://github.com.example.test/acme/app']) {
+            const other = phone([{ ...group, lines: [{ label: 'Unsafe parser 1', text: 'why', link }] }]);
+            expect(other.querySelector('[data-approval-lines]')?.textContent, link).toContain('Unsafe parser 1');
+            expect(other.querySelectorAll('[data-approval-lines] a'), link).toHaveLength(0);
+        }
+    });
+
+    it('one alert alone: Open on GitHub is a link to its page, tall enough to press, and no button that answers the host', () => {
+        const { book } = clocked();
+        book.add([alertOf(1, 'secret-scanning')]);
+        const items = book.items();
+        const page = phone(items);
+        const open = [...page.querySelectorAll('[data-approval-option="open"]')];
+        expect(open.map((e) => [e.tagName, e.textContent, e.getAttribute('href'), e.getAttribute('target')])).toEqual([['A', 'Open on GitHub', 'https://github.com/acme/app/security/secret-scanning/1', '_blank']]);
+        expect(open[0]!.getAttribute('class')?.split(/\s+/)).toContain('min-h-11');
+        // CONTROL: Dismiss is the host's to do, so it is a button; and so is Open when its address is not GitHub's.
+        expect(page.querySelector('[data-approval-option="dismiss"]')?.tagName).toBe('BUTTON');
+        for (const link of ['javascript:alert(1)', 'http://github.com/acme/app', 'https://github.com.example.test/acme/app', undefined]) {
+            const other = phone(items.map((i): DeckItem => ({ ...i, answer: { kind: 'inline', options: [{ id: 'open', label: 'Open on GitHub', tone: 'ok', link }] } })));
+            expect(other.querySelector('[data-approval-option="open"]')?.tagName, String(link)).toBe('BUTTON');
+        }
+        // In Genie's own window it stays the button it was: the window's host opens the page.
+        const own = new DOMParser().parseFromString(drawNoticeToasts(items, T0), 'text/html');
+        expect(own.querySelector('[data-approval-option="open"]')?.tagName).toBe('BUTTON');
+    });
+
+    it('a window that reads another machine opens the page itself and answers nothing; Genie\'s own window does as before', () => {
+        const { book } = clocked();
+        book.add([alertOf(1, 'secret-scanning')]);
+        const item = book.items()[0]!;
+        const opened: string[] = [];
+        const open = (url: string): void => { opened.push(url); };
+        expect(openedHere(item, 'open', true, open)).toBe(true);
+        expect(opened).toEqual(['https://github.com/acme/app/security/secret-scanning/1']);
+        // CONTROLS: its own window, another option, and an address that is not GitHub's go to the host.
+        expect(openedHere(item, 'open', false, open)).toBe(false);
+        expect(openedHere(item, 'dismiss', true, open)).toBe(false);
+        expect(openedHere({ ...item, answer: { kind: 'inline', options: [{ id: 'open', label: 'Open on GitHub', tone: 'ok', link: 'https://github.com.example.test/a' }] } }, 'open', true, open)).toBe(false);
+        expect(opened).toHaveLength(1);
+        // The window asks it first, before anything goes to the host.
+        const app = readFileSync('src/renderer/App.tsx', 'utf8');
+        const answer = app.slice(app.indexOf('onAnswerDeckItem={(item, optionId, note) => {'), app.indexOf('onCloseChat={'));
+        const asks = answer.indexOf("if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;");
+        expect(asks).toBeGreaterThan(-1);
+        expect(asks).toBeLessThan(answer.indexOf('deckAnswerRoute('));
+    });
+
+    it('offers no note, on the notice of several nor on one alert: nobody would read it', () => {
+        const { book } = clocked();
+        book.add([alertOf(1, 'secret-scanning')]);
+        for (const items of [several().items(), book.items()]) {
+            const page = phone(items);
+            expect(page.querySelectorAll('[data-approval-option="dismiss"]')).toHaveLength(1);
+            expect(page.querySelectorAll('[data-approval-note]')).toHaveLength(0);
+        }
+        // CONTROL: an ask whose answer an agent reads still takes one.
+        const asked: DeckItem = { ...toasts(book)[0]!, id: 'appr_1', source: 'agent-question', noNote: undefined };
+        expect(phone([asked]).querySelectorAll('[data-approval-note]')).toHaveLength(1);
     });
 });
 
@@ -549,6 +662,118 @@ describe('from GitHub\'s push to the notice, as genie-host joins them', () => {
     });
 });
 
+describe('an alert opened again on GitHub is a new one', () => {
+    const DAY = 24 * HOUR;
+    const SECRET_PATH = '/repos/acme/app/secret-scanning/alerts/3';
+    const sounds = (r: Awaited<ReturnType<typeof rig>>) => {
+        const heard: string[][] = [];
+        r.service.onEvent((e: IssueWatchHostEvent) => { if (e.kind === 'sound' && e.sound === 'ghsecurity') heard.push((e.alerts ?? []).map((a) => a.key)); });
+        return heard;
+    };
+
+    it('within the week its closed record is kept: read at once, given to an agent, its sound said, its day begun again', async () => {
+        const r = await rig([ATLAS]);
+        await r.push([raw(1)]);
+        r.service.delivery.due({ run: () => 1 } as never);
+        r.service.delivery.settled('a1', true);
+        r.book.handled('acme/app#1', { by: 'atlas', verb: 'fixed', note: 'bumped it' });
+        r.github[PATH1] = { state: 'fixed' };
+        await r.push([]);
+        expect(itemOf(r.book, 1).closedOnGitHub).toBe(true);
+
+        r.clock.now = T0 + 2 * DAY;
+        r.github[PATH1] = { state: 'open' };
+        const heard = sounds(r);
+        await r.push([raw(1)]);
+        expect(itemOf(r.book, 1).closedOnGitHub).toBeUndefined();
+        // What was said of it before is not said of it now: it waits for an agent as a new one does.
+        expect(itemOf(r.book, 1).handled).toBe('Waiting for atlas (still open on GitHub)');
+        expect(heard).toEqual([[key(1)]]);
+        expect(r.service.delivery.due({ run: () => 1 } as never)[0]!.text).toContain('Unsafe parser 1');
+        r.service.delivery.settled('a1', true);
+        r.clock.now = T0 + 3 * DAY - 1;
+        expect(toasts(r.book)).toEqual([]);
+        r.clock.now = T0 + 3 * DAY;
+        expect(reason(toasts(r.book)[0])).toBe('Still open on GitHub a day after it arrived.');
+        r.service.stop();
+    });
+
+    it('a leaked secret opened again asks at once, and is heard', async () => {
+        const r = await rig([ATLAS]);
+        await r.push([raw(3, 'secret-scanning')]);
+        r.github[SECRET_PATH] = { state: 'resolved' };
+        await r.push([]);
+        expect(toasts(r.book)).toEqual([]);
+        const was = { deckItems: r.book.items(), agents: [] };
+        r.github[SECRET_PATH] = { state: 'open' };
+        await r.push([raw(3, 'secret-scanning')]);
+        expect(reason(toasts(r.book)[0])).toBe('A secret was leaked. Revoke it where it was issued.');
+        expect(alertsBetween(was, { deckItems: r.book.items(), agents: [] }).map((a) => a.kind)).toEqual(['genieneeds']);
+        r.service.stop();
+    });
+
+    it('listed while GitHub still says it is closed, it stays closed; the pass asks again, and hears it is open', async () => {
+        const r = await rig([ATLAS]);
+        r.alerts.start();
+        await r.push([raw(1)]);
+        r.github[PATH1] = { state: 'fixed' };
+        await r.push([]);
+        const heard = sounds(r);
+        r.reads.length = 0;
+        await r.push([raw(1)]);
+        await r.push([raw(1)]);
+        // Read once for being listed again, not once for every list.
+        expect(r.reads).toEqual([PATH1]);
+        expect(itemOf(r.book, 1).closedOnGitHub).toBe(true);
+        expect(heard).toEqual([]);
+        r.github[PATH1] = { state: 'open' };
+        r.timers.find((t) => t.ms === SECURITY_RECHECK_MS)!.run();
+        await r.settle();
+        expect(itemOf(r.book, 1).closedOnGitHub).toBeUndefined();
+        expect(heard).toEqual([[key(1)]]);
+        r.service.stop();
+    });
+
+    it('opened again while Genie was off: heard after the start, though its first list is no news', async () => {
+        const file = { alerts: [{ ...alertOf(1), github: { state: 'closed', reason: 'fixed' } }], dismissed: [] };
+        const r = await rig([ATLAS], { first: [raw(1)], file });
+        expect(itemOf(r.book, 1).closedOnGitHub).toBe(true);
+        r.github[PATH1] = { state: 'open' };
+        r.alerts.start();
+        await r.settle();
+        expect(itemOf(r.book, 1).handled).toBe('Waiting for atlas (still open on GitHub)');
+        r.service.stop();
+    });
+
+    it('listed, gone and listed again, it is read each time it comes back', async () => {
+        const r = await rig([ATLAS]);
+        await r.push([raw(1)]);
+        r.github[PATH1] = { state: 'fixed' };
+        await r.push([]);
+        await r.push([raw(1)]);
+        await r.push([]);
+        r.reads.length = 0;
+        r.github[PATH1] = { state: 'open' };
+        await r.push([raw(1)]);
+        expect(r.reads).toEqual([PATH1]);
+        expect(itemOf(r.book, 1).closedOnGitHub).toBeUndefined();
+        r.service.stop();
+    });
+
+    it('an agent that had it before does not have it now: with nobody here to take it, the person is asked after the minute', async () => {
+        const file = { alerts: [{ ...alertOf(1), github: { state: 'closed', reason: 'fixed' }, hands: [{ ...TYNN, stage: 'has', at: T0 }] }], dismissed: [] };
+        const r = await rig([], { first: [raw(1)], file });
+        r.github[PATH1] = { state: 'open' };
+        r.alerts.start();
+        await r.settle();
+        expect(itemOf(r.book, 1).handled).toBeUndefined();
+        expect(toasts(r.book)).toEqual([]);
+        r.clock.now = T0 + SECURITY_NOBODY_MS;
+        expect(reason(toasts(r.book)[0])).toBe('No agent here was asked to fix it.');
+        r.service.stop();
+    });
+});
+
 describe('GitHub is asked about the alert at hand at once, and about every one in turn', () => {
     it('an agent\'s word re-reads just that alert, though a pass is under way, and never closes it', async () => {
         const { book } = clocked();
@@ -596,6 +821,36 @@ describe('a restart', () => {
         expect(toasts(again.book)).toEqual([]);
         again.clock.now = T0 + SECURITY_OVERDUE_MS;
         expect(toasts(again.book)[0]!.title).toBe('2 security alerts need you');
+    });
+});
+
+describe('kept from before a start, with Tynn not heard from yet', () => {
+    const kept = (alert: SecurityAlert) => ({ ...alert, github: { state: 'open', reason: null } });
+
+    it('nobody is asked about one no agent has: Genie cannot know yet. A leaked secret asks at once, and the day runs on', () => {
+        const again = clocked(T0 + HOUR, { file: { alerts: [kept(alertOf(1)), kept(alertOf(3, 'secret-scanning'))], dismissed: [] } });
+        const secret = [securityDeckId({ key: key(3, 'secret-scanning') })];
+        expect(toasts(again.book).map((i) => i.id)).toEqual(secret);
+        again.clock.now = T0 + 20 * HOUR;
+        expect(toasts(again.book).map((i) => i.id)).toEqual(secret);
+        again.clock.now = T0 + SECURITY_OVERDUE_MS;
+        expect(toasts(again.book)[0]!.title).toBe('2 security alerts need you');
+    });
+
+    it('offered and taken by nobody, it asks a minute after that; one Tynn has not listed still asks nobody', async () => {
+        const file = { alerts: [kept(alertOf(1)), kept(alertOf(2))], dismissed: [] };
+        const r = await rig([], { first: [raw(1)], file });
+        r.clock.now = T0 + SECURITY_NOBODY_MS - 1;
+        expect(toasts(r.book)).toEqual([]);
+        r.clock.now = T0 + SECURITY_NOBODY_MS;
+        expect(toasts(r.book).map((i) => i.id)).toEqual([securityDeckId({ key: key(1) })]);
+        expect(reason(toasts(r.book)[0])).toBe('No agent here was asked to fix it.');
+        r.clock.now = T0 + 5 * HOUR;
+        await r.push([raw(1), raw(2)]);
+        expect(toasts(r.book).map((i) => i.id)).toEqual([securityDeckId({ key: key(1) })]);
+        r.clock.now += SECURITY_NOBODY_MS;
+        expect(toasts(r.book)[0]!.title).toBe('2 security alerts need you');
+        r.service.stop();
     });
 });
 

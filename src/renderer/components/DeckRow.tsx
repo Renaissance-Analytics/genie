@@ -160,7 +160,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, f
             {item.source === 'genie' && item.why ? <p data-deck-why={item.id} className="mt-1 max-w-[72ch] whitespace-pre-line text-[12px] leading-snug text-[var(--fg-3)]">{item.why}</p> : null}
             {/* ONE NOTICE FOR SEVERAL THINGS (Tynn #1195): each by its title, which opens its page, with why under it. */}
             {item.source === 'genie' && item.lines && item.lines.length > 0 ? (
-                <ul data-deck-lines={item.id} className="mt-1.5 flex max-h-64 flex-col gap-2 overflow-y-auto text-[12px] leading-snug text-[var(--fg-3)]">
+                <ul data-deck-lines={item.id} className="mt-1.5 flex max-h-[50vh] flex-col gap-2 overflow-y-auto text-[12px] leading-snug text-[var(--fg-3)] [overflow-wrap:anywhere]">
                     {item.lines.map((line, i) => (
                         <li key={i} data-deck-line="" className="flex flex-col items-start gap-0.5">
                             {line.label && line.link ? (
@@ -189,7 +189,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, f
                 <ApprovalMarker where="the toast at the bottom left" />
             ) : null}
             {item.answer.kind === 'inline' && item.source === 'agent-question' && !toastIds?.has(item.id) ? (
-                <ApprovalCard noNote={item.noNote} approval={{ question: item.title, options: item.answer.options, why: item.why ?? null }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
+                <ApprovalCard noNote={item.noNote} noteHint={item.noteHint} approval={{ question: item.title, options: item.answer.options, why: item.why ?? null }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
             ) : null}
 
             {/*
