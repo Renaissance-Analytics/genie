@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FINISHED, councilRoute, type CouncilAction, type CouncilAnswer, type CouncilsView, type MoreFinished, type ProposalView } from '../core/council-page.js';
+import { ASK_FOR_COUNCIL, FINISHED, councilRoute, councilSettingsRoute, type CouncilAction, type CouncilAnswer, type CouncilsView, type MoreFinished, type ProposalView } from '../core/council-page.js';
 import type { CouncilsBridge } from './bridge.js';
 
 /**
@@ -15,6 +15,8 @@ export interface CouncilsState {
     readonly failed: string | null;
     /** The action being taken, by its name (`actionKey`). */
     readonly busy: string | null;
+    /** What the last action has to say of itself. */
+    readonly said: string | null;
     /** Why the last action was not taken. */
     readonly refused: string | null;
     act(action: CouncilAction): Promise<CouncilAnswer>;
@@ -30,7 +32,7 @@ export const actionKey = (a: CouncilAction): string => ('member' in a ? `${a.kin
 const NO_HOST = 'This Genie does not have councils yet. Update it, then open this again.';
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-export function useCouncils(bridge: CouncilsBridge | undefined, council: string | null, ref: string | null): CouncilsState {
+export function useCouncils(bridge: CouncilsBridge | undefined, council: string | null, ref: string | null, settings = false): CouncilsState {
     const [view, setView] = useState<CouncilsView | null>(null);
     const [read, setRead] = useState<{ readonly key: string; readonly proposal: ProposalView | null } | null>(null);
     const [failed, setFailed] = useState<string | null>(null);
@@ -41,7 +43,8 @@ export function useCouncils(bridge: CouncilsBridge | undefined, council: string 
     const [more, setMore] = useState<MoreFinished | null>(null);
     const finished = more !== null && more.council === council ? more.finished : null;
     const [shownBack, setShownBack] = useState<number | null>(null);
-    const page = councilRoute(council, ref);
+    const page = settings && council !== null ? councilSettingsRoute(council) : councilRoute(council, ref);
+    const [said, setSaid] = useState<{ readonly page: string; readonly text: string } | null>(null);
     const key = council !== null && ref !== null ? `${council}/${ref}` : null;
     const reader = useRef<() => Promise<void>>(async () => {});
     useEffect(() => {
@@ -70,15 +73,23 @@ export function useCouncils(bridge: CouncilsBridge | undefined, council: string 
         if (!bridge) return { ok: false, reason: NO_HOST };
         setBusy(actionKey(action));
         setRefused(null);
+        setSaid(null);
         let answer: CouncilAnswer;
         try { answer = await bridge.act(action); } catch (error) { answer = { ok: false, reason: words(error) }; }
         // A council that was made though part of it failed is where that is said.
         if (!answer.ok) setRefused({ page: answer.council === undefined ? page : councilRoute(answer.council), reason: answer.reason });
+        else if (answer.said !== undefined) setSaid({ page, text: answer.said });
         await reader.current();
         setBusy(null);
         return answer;
     }, [bridge, page]);
-    return { view, proposal: read !== null && read.key === key ? read.proposal : undefined, failed, busy, refused: refused?.page === page ? refused.reason : null, act, again: () => { void reader.current(); },
+    return { view, proposal: read !== null && read.key === key ? read.proposal : undefined, failed, busy, said: said?.page === page ? said.text : null, refused: refused?.page === page ? refused.reason : null, act, again: () => { void reader.current(); },
         reading: finished !== null && finished !== shownBack && failed === null, older: () => { if (council !== null) setMore({ council, finished: (finished ?? FINISHED) + FINISHED }); },
         forget: () => setRefused(null) };
+}
+
+/** THE ASK FROM THE PHONE'S COUNCILS PAGE: in that agent's box when it opens, once. Opened again later, its box is its own. */
+export function useAskOnce(): { ask(agentId: string): void; draftFor(agentId: string): string | undefined; taken(): void } {
+    const [askedFor, setAskedFor] = useState<string | null>(null);
+    return { ask: setAskedFor, draftFor: (agentId) => (askedFor === agentId ? ASK_FOR_COUNCIL.text : undefined), taken: () => setAskedFor(null) };
 }

@@ -1,13 +1,18 @@
 import { Badge, Button, Icon, Input, Select, Textarea } from '@particle-academy/react-fancy';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import {
-    NEW_COUNCIL, PRESET_LOOK, STATE_LOOK, barParts, councilRoute, isOpen, missingIn, needsReason, notYet, openCount, ruleLines, rulesFor, subjectsOf, toAcknowledge,
-    type Bar, type CouncilAction, type CouncilAnswer, type CouncilCard, type CouncilDecision, type CouncilsView, type Face, type MemberFace, type NewCouncil, type ProposalRow, type ProposalView, type VoteRow,
+    NEW_COUNCIL, PRESET_LOOK, STATE_LOOK, barParts, councilRoute, councilSettingsRoute, isOpen, missingIn, needsReason, notYet, openCount, ruleLines, rulesFor, subjectsOf, toAcknowledge,
+    type Bar, type CouncilAction, type CouncilAnswer, type CouncilCard, type CouncilDecision, type CouncilsView, type MemberFace, type NewCouncil, type ProposalRow, type ProposalView, type VoteRow,
 } from '../../core/council-page.js';
+import { notOnPage } from '../../core/council-deck.js';
+import { SETTINGS } from '../../core/council-settings.js';
 import type { Impact } from '../../core/council/types.js';
+import type { DeckItem } from '../../core/deck.js';
 import type { CouncilsBridge } from '../bridge.js';
+import { useOnPage } from '../on-page.js';
 import { useCouncils, type CouncilsState } from '../use-councils.js';
-import { ProviderLogo } from './ProviderLogo.js';
+import { CouncilSettingsPage } from './CouncilSettings.js';
+import { Choice, LABEL, Logo, Name, ON, PANEL, Said, TONE } from './council-parts.js';
 
 /**
  * THE COUNCILS PAGE (Tynn #867, spec §7): the councils, one of them, and one of its proposals. A client of the host: what
@@ -21,40 +26,53 @@ export interface CouncilsPageProps {
     readonly council: string | null;
     readonly proposal: string | null;
     readonly onNavigate: (route: string) => void;
+    /** Opens this agent's chat with the ask for a council in its box; absent: this client cannot. */
+    readonly onAsk?: ((agentId: string) => void) | undefined;
+    /** What waits for the person about what is open here (council-deck.ts), and the answer to it: it is no card while it is. */
+    readonly waiting?: readonly DeckItem[] | undefined;
+    readonly onAnswerWaiting?: ((item: DeckItem, optionId: string) => void) | undefined;
     /** On a phone the page is the whole screen: its Back leaves it, and each control is a thumb's. */
     readonly onLeave?: (() => void) | undefined;
 }
 
 /** The page over a host, wherever it is drawn. */
 export function CouncilsSurface({ bridge, ...page }: Omit<CouncilsPageProps, 'state'> & { readonly bridge: CouncilsBridge | undefined }) {
-    return <CouncilsPage {...page} state={useCouncils(bridge, page.council, page.proposal)} />;
+    return <CouncilsPage {...page} state={useCouncils(bridge, page.council, page.proposal === SETTINGS ? null : page.proposal, page.proposal === SETTINGS)} />;
 }
 
-const TONE = { neutral: 'text-[var(--fg-3)]', ok: 'text-[var(--success)]', bad: 'text-[var(--danger)]', warn: 'text-[var(--warning)]' } as const;
-const PANEL = 'rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)]';
-const LABEL = 'text-xs font-medium text-[var(--fg-3)]';
 const TOUCH = '[&_button]:min-h-11 [&_input]:text-[16px] [&_textarea]:text-[16px]';
 const when = (at: string): string => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, onLeave }: CouncilsPageProps) {
+export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, onAsk, waiting = [], onAnswerWaiting, onLeave }: CouncilsPageProps) {
     const [making, setMaking] = useState(false);
+    const [asking, setAsking] = useState(false);
+    const settings = ref === SETTINGS;
     const { view } = state;
     const council = view?.councils.find((c) => c.slug === slug) ?? null;
     const up = making ? () => { setMaking(false); state.forget(); } : ref !== null ? () => onNavigate(councilRoute(slug)) : slug !== null ? () => onNavigate(councilRoute()) : onLeave;
     const title = making ? 'New council' : council?.name ?? 'Councils';
+    // Only with what it is about, as the host has it now: a page that could not read that has nothing to answer on.
+    const asks = state.failed || !onAnswerWaiting ? null : <Waiting items={waiting} onAnswer={onAnswerWaiting} />;
     const mayMake = view !== null && view.stopped === null && view.cannot === null;
     return (
         <div data-surface="councils" className={`flex h-full min-h-0 flex-1 flex-col ${onLeave ? TOUCH : ''}`}>
             <div data-view-header="" className={`flex h-14 shrink-0 items-center gap-3 border-b border-[var(--border-1)] ${onLeave ? 'px-3' : 'pl-7 pr-5'}`}>
                 {up ? <Button type="button" size="sm" variant="ghost" icon="arrow-left" data-councils-back="" aria-label="Back" title="Back" onClick={up} /> : null}
                 <h1 className="min-w-0 truncate text-lg font-semibold tracking-tight">{title}</h1>
-                {ref !== null && !making ? <span className="shrink-0 font-mono text-xs text-[var(--fg-3)]">{ref}</span> : null}
+                {settings && !making ? <span className="shrink-0 text-sm text-[var(--fg-3)]">Settings</span> : ref !== null && !making ? <span className="shrink-0 font-mono text-xs text-[var(--fg-3)]">{ref}</span> : null}
                 <span className="flex-1" />
-                {!making && slug === null && mayMake && view.councils.length ? <Button type="button" size="sm" icon="plus" data-council-new="" onClick={() => setMaking(true)}>New council</Button> : null}
+                {!making && slug === null && mayMake && view.councils.length ? (
+                    <>
+                        {onAsk && view.agents.length ? <Button type="button" size="sm" variant="ghost" icon="message-square" data-council-ask="" aria-expanded={asking} title="Ask an agent for a council" aria-label="Ask an agent for a council" onClick={() => setAsking(!asking)}>{onLeave ? null : 'Ask an agent'}</Button> : null}
+                        <Button type="button" size="sm" icon="plus" data-council-new="" onClick={() => setMaking(true)}>New council</Button>
+                    </>
+                ) : null}
+                {!making && council && ref === null ? <Button type="button" size="sm" variant="ghost" icon="settings" data-council-settings="" title="Settings" aria-label="Settings" onClick={() => onNavigate(councilSettingsRoute(council.slug))} /> : null}
             </div>
-            <div data-councils-scroll="" {...(onLeave ? { 'data-mobile-scroll': true } : {})} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-                <div className={`mx-auto flex max-w-4xl flex-col gap-4 ${onLeave ? 'p-3 pb-[max(1rem,env(safe-area-inset-bottom))]' : 'p-6'}`}>
+            <div data-councils-scroll="" {...(onLeave ? { 'data-mobile-scroll': true } : {})} className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pb-[var(--toast-clear,0px)]">
+                <div className={`mx-auto flex max-w-4xl flex-col gap-4 ${onLeave ? 'p-3 pb-[max(1rem,env(safe-area-inset-bottom))]' : 'p-6 pb-[calc(1.5rem+var(--toast-clear,0px))]'}`}>
                     {state.refused ? <Said tone="bad" icon="triangle-alert" mark="refused">{state.refused}</Said> : null}
+                    {state.said ? <Said tone="ok" icon="check" mark="done">{state.said}</Said> : null}
                     {state.failed ? <Said tone="bad" icon="triangle-alert" mark="failed" action={<Button type="button" size="xs" icon="rotate-ccw" onClick={state.again}>Try again</Button>}>{state.failed}</Said> : null}
                     {view === null ? (state.failed ? null : <Reading />)
                         : view.stopped !== null ? <Stopped why={view.stopped} state={state} may={view.cannot === null} />
@@ -63,15 +81,38 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
                                 // It is there though part of it failed: the page shows it, with what was said.
                                 if (answer.council !== undefined) { setMaking(false); onNavigate(councilRoute(answer.council)); }
                             }} />
-                                : slug === null ? <Cards view={view} onOpen={(c) => onNavigate(councilRoute(c.slug))} onNew={() => setMaking(true)} />
+                                : slug === null ? <Cards view={view} asking={asking} onAsk={onAsk} onAsking={() => setAsking(!asking)} onOpen={(c) => onNavigate(councilRoute(c.slug))} onNew={() => setMaking(true)} />
                                     : council === null ? <Said tone="neutral" icon="vote" mark="gone">There is no such council here.</Said>
-                                        : ref === null ? <One council={council} view={view} state={state} onNavigate={onNavigate} />
+                                        : settings ? <CouncilSettingsPage council={council} view={view} state={state} />
+                                            : ref === null ? <>{asks}<One council={council} view={view} state={state} onNavigate={onNavigate} /></>
                                             : state.proposal === undefined ? (state.failed ? null : <Reading />)
                                                 : state.proposal === null ? <Said tone="neutral" icon="vote" mark="gone">{`${council.name} has no proposal ${ref}.`}</Said>
-                                                    : <Proposal key={ref} view={state.proposal} busy={state.busy} act={state.act} />}
+                                                    : <>{asks}<Proposal key={ref} view={state.proposal} busy={state.busy} act={state.act} /></>}
                 </div>
             </div>
         </div>
+    );
+}
+
+/** What waits about what is drawn beside it: the page has it now, and no card does. */
+function Waiting({ items, onAnswer }: { items: readonly DeckItem[]; onAnswer: (item: DeckItem, optionId: string) => void }) {
+    useOnPage(items);
+    return <>{items.map((item) => <Waits key={item.id} item={item} onAnswer={onAnswer} />)}</>;
+}
+
+/** What waits here and has an answer the page itself has no button for. A press that did not go through comes back as another item. */
+function Waits({ item, onAnswer }: { item: DeckItem; onAnswer: (item: DeckItem, optionId: string) => void }) {
+    const [pressed, setPressed] = useState<string | null>(null);
+    const options = notOnPage(item);
+    if (!options.length) return null;
+    return (
+        <Said tone="warn" icon="hand" mark="waits" action={(
+            <div className="flex shrink-0 gap-2">
+                {options.map((o) => <Button key={o.id} type="button" size="xs" data-council-answer={o.id} loading={pressed === o.id} disabled={pressed !== null} onClick={() => { setPressed(o.id); onAnswer(item, o.id); }}>{o.label}</Button>)}
+            </div>
+        )}>
+            <b className="font-semibold">{item.title}.</b> {[item.lines?.[0]?.text, item.why].filter(Boolean).join(' ')}
+        </Said>
     );
 }
 
@@ -79,31 +120,28 @@ function Reading() {
     return <p data-councils-reading="" role="status" className="flex items-center gap-2 text-sm text-[var(--fg-3)]"><Icon name="loader" size="sm" className="animate-spin" />Reading</p>;
 }
 
-function Said({ tone, icon, mark, action, children }: { tone: keyof typeof TONE; icon: string; mark: string; action?: ReactNode; children: ReactNode }) {
-    return (
-        <div data-council-says={mark} role={tone === 'bad' ? 'alert' : 'status'} className={`${PANEL} flex items-start gap-2 px-3 py-2 text-sm`}>
-            <Icon name={icon} size="sm" className={`mt-0.5 shrink-0 ${TONE[tone]}`} />
-            <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">{children}</div>
-            {action}
-        </div>
-    );
-}
-
 function Stopped({ why, state, may }: { why: string; state: CouncilsState; may: boolean }) {
+    const [sure, setSure] = useState(false);
     return (
-        <Said tone="bad" icon="octagon-alert" mark="stopped" action={may ? <Button type="button" size="xs" icon="rotate-ccw" data-council-check="" loading={state.busy === 'check'} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'check' }); }}>Check again</Button> : null}>
-            <b className="font-semibold">The councils have stopped.</b> Genie could not check their record, so it decides nothing from it: {why}
-        </Said>
+        <>
+            <Said tone="bad" icon="octagon-alert" mark="stopped" action={may ? <Button type="button" size="xs" icon="rotate-ccw" data-council-check="" loading={state.busy === 'check'} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'check' }); }}>Check again</Button> : null}>
+                <b className="font-semibold">The councils have stopped.</b> Genie could not check their record, so it decides nothing from it: {why}
+            </Said>
+            {may ? (
+                <div data-council-away="" className={`${PANEL} flex flex-wrap items-center gap-2 p-3 text-sm`}>
+                    <Button type="button" size="sm" icon="copy" data-council-copy="" loading={state.busy === 'save-copy'} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'save-copy' }); }}>Save a copy</Button>
+                    {sure ? null : <Button type="button" size="sm" icon="archive" data-council-aside="" disabled={state.busy !== null} onClick={() => setSure(true)}>Set aside</Button>}
+                    {sure ? (
+                        <>
+                            <span className="min-w-0 flex-1 basis-60">Every council, vote and ruling here goes out of Genie into a folder that is kept, and you start with none.</span>
+                            <Button type="button" size="sm" color="red" icon="archive" data-council-aside-sure="" loading={state.busy === 'set-aside'} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'set-aside' }).then(() => setSure(false)); }}>Set them aside</Button>
+                            <Button type="button" size="sm" variant="ghost" data-council-aside-not="" disabled={state.busy !== null} onClick={() => setSure(false)}>Cancel</Button>
+                        </>
+                    ) : null}
+                </div>
+            ) : null}
+        </>
     );
-}
-
-// --- Faces ---------------------------------------------------------------------------------------------------------------
-
-function Logo({ face }: { face: Face }) {
-    return face.provider ? <ProviderLogo provider={face.provider} size="sm" title={face.name} /> : <Icon name="user" size="xs" className="shrink-0 text-[var(--fg-4)]" />;
-}
-function Name({ face }: { face: Face }) {
-    return <span className="inline-flex min-w-0 items-center gap-1.5"><Logo face={face} /><span className={`truncate ${face.here ? '' : 'text-[var(--fg-3)] line-through'}`}>{face.name}</span></span>;
 }
 
 function StateMark({ state }: { state: ProposalView['state'] }) {
@@ -113,17 +151,35 @@ function StateMark({ state }: { state: ProposalView['state'] }) {
 
 // --- All of them ---------------------------------------------------------------------------------------------------------
 
-function Cards({ view, onOpen, onNew }: { view: CouncilsView; onOpen: (c: CouncilCard) => void; onNew: () => void }) {
+/** Whom to ask: its chat opens with the ask in its box, and the person sends it. */
+function AskWho({ view, onAsk }: { view: CouncilsView; onAsk: (agentId: string) => void }) {
+    return (
+        <div data-council-asking="" role="group" aria-label="Which agent" className="flex flex-wrap justify-center gap-2">
+            {view.agents.map((a) => <Button key={a.id} type="button" size="sm" data-council-ask-agent={a.id} title={`Opens the chat of ${a.name} in ${a.workspace}, with the ask written for you to send`} onClick={() => onAsk(a.id)}><Name face={a} /></Button>)}
+        </div>
+    );
+}
+
+function Cards({ view, asking, onAsk, onAsking, onOpen, onNew }: { view: CouncilsView; asking: boolean; onAsk: ((agentId: string) => void) | undefined; onAsking: () => void; onOpen: (c: CouncilCard) => void; onNew: () => void }) {
+    const who = asking && onAsk && view.cannot === null ? <AskWho view={view} onAsk={onAsk} /> : null;
     if (!view.councils.length) {
         return (
             <div data-council-none="" className="flex flex-col items-center gap-3 py-16 text-center">
                 <Icon name="vote" size="lg" className="text-[var(--fg-3)]" />
                 <p className="max-w-sm text-sm text-[var(--fg-2)]">A council is a few of your agents who vote on a change before it is made. You decide when they cannot.</p>
-                {view.cannot === null ? <Button type="button" icon="plus" data-council-new="" onClick={onNew}>New council</Button> : <p className="text-xs text-[var(--fg-3)]">{view.cannot}</p>}
+                {view.cannot === null ? (
+                    <div className="flex flex-wrap justify-center gap-2">
+                        <Button type="button" icon="plus" data-council-new="" onClick={onNew}>New council</Button>
+                        {onAsk && view.agents.length ? <Button type="button" icon="message-square" data-council-ask="" aria-expanded={asking} onClick={onAsking}>Ask an agent</Button> : null}
+                    </div>
+                ) : <p className="text-xs text-[var(--fg-3)]">{view.cannot}</p>}
+                {who}
             </div>
         );
     }
     return (
+        <>
+        {who}
         <ul className="grid gap-3 sm:grid-cols-2">
             {view.councils.map((c) => {
                 const open = openCount(c), yours = c.proposals.filter((p) => p.yours).length, down = c.members.some((m) => m.suspended !== null);
@@ -145,6 +201,7 @@ function Cards({ view, onOpen, onNew }: { view: CouncilsView; onOpen: (c: Counci
                 );
             })}
         </ul>
+        </>
     );
 }
 
@@ -158,7 +215,7 @@ function One({ council: c, view, state, onNavigate }: { council: CouncilCard; vi
             <Button type="button" variant="ghost" data-council-proposal={p.ref} onClick={() => onNavigate(councilRoute(c.slug, p.ref))} labelClassName="contents" className="flex h-auto w-full items-center justify-start gap-3 rounded-none px-4 py-2.5 text-left font-normal">
                 <span className="shrink-0 font-mono text-xs text-[var(--fg-3)]">{p.ref}</span>
                 <Logo face={p.by} />
-                <span className="min-w-0 flex-1 truncate text-sm">{p.title ?? 'Not shown: it holds what looks like a secret'}</span>
+                <span title={p.title === null ? `Not shown: ${p.held}` : undefined} className="min-w-0 flex-1 truncate text-sm">{p.title ?? `Not shown: ${p.held}`}</span>
                 <StateMark state={p.state} />
             </Button>
         </li>
@@ -202,7 +259,7 @@ function Suspended({ member: m, council, state }: { member: MemberFace; council:
         <Said tone="warn" icon="triangle-alert" mark="suspended" action={council.cannot === null ? (
             <Button type="button" size="xs" color="red" icon="user-minus" data-council-remove={m.id} loading={state.busy === `remove-member/${m.id}`} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'remove-member', council: council.id, member: m.id }); }}>Remove</Button>
         ) : null}>
-            <b className="font-semibold">{m.name}</b> is suspended: {m.suspended}. No vote can start on {m.blocks}{m.waiting.length ? `; ${m.waiting.join(', ')} waits` : ''}. If it comes back in Genie, this goes by itself.
+            <b className="font-semibold">{m.name}</b> is suspended: {m.suspended}. No vote can start on {m.blocks}{m.waiting.length ? `; ${m.waiting.join(', ')} ${m.waiting.length === 1 ? 'waits' : 'wait'}` : ''}. If it comes back in Genie, this goes by itself.
         </Said>
     );
 }
@@ -378,18 +435,6 @@ function Proposal({ view: v, busy, act }: { view: ProposalView; busy: string | n
 
 // --- A new one -----------------------------------------------------------------------------------------------------------
 
-/** One of a few, none of them chosen beforehand. */
-function Choice<T extends string>({ name, label, options, value, onPick }: { name: string; label: string; options: readonly { readonly id: T; readonly label: string; readonly icon: string }[]; value: T | null; onPick: (id: T) => void }) {
-    return (
-        <div role="radiogroup" aria-label={label} className="flex flex-col gap-1.5">
-            <span className={LABEL}>{label}</span>
-            <div className="flex flex-wrap gap-2">
-                {options.map((o) => <Button key={o.id} type="button" size="sm" role="radio" aria-checked={value === o.id} data-council-pick={`${name}/${o.id}`} icon={o.icon} className={value === o.id ? 'border-[var(--primary)] ring-1 ring-[var(--primary)]' : ''} onClick={() => onPick(o.id)}>{o.label}</Button>)}
-            </div>
-        </div>
-    );
-}
-
 export function NewCouncilForm({ view, busy, onMake }: { view: CouncilsView; busy: boolean; onMake: (council: NewCouncil) => Promise<void> }) {
     const [draft, setDraft] = useState<NewCouncil>({ ...NEW_COUNCIL, ...(view.projects.length === 1 ? { project: view.projects[0]! } : {}) });
     const [subjects, setSubjects] = useState('');
@@ -412,7 +457,7 @@ export function NewCouncilForm({ view, busy, onMake }: { view: CouncilsView; bus
                 <div className="flex flex-wrap gap-2">
                     {view.agents.map((a) => {
                         const on = draft.members.includes(a.id);
-                        return <Button key={a.id} type="button" size="sm" data-council-agent={a.id} aria-pressed={on} title={`${a.name} in ${a.workspace}`} className={on ? 'border-[var(--primary)] ring-1 ring-[var(--primary)]' : ''} onClick={() => flip(a.id)}><Name face={a} /></Button>;
+                        return <Button key={a.id} type="button" size="sm" data-council-agent={a.id} aria-pressed={on} title={`${a.name} in ${a.workspace}`} className={on ? ON : ''} onClick={() => flip(a.id)}><Name face={a} /></Button>;
                     })}
                     {view.agents.length ? null : <span className="text-sm text-[var(--fg-3)]">Add an agent to a workspace first.</span>}
                 </div>

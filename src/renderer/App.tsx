@@ -107,8 +107,10 @@ import { ConnectRemote } from './components/FeatureSurfaces.js';
 import { upgradeHost as runHostUpgrade, type HostUpgradeStep } from '../core/host-upgrade.js';
 import { hostBehind, hostUpdateOffered, hostUpdateRunning, runHostUpdate, type HostUpdateStep } from '../core/host-update-offer.js';
 import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
+import { openedHere } from './opened-here.js';
 import { webSocketTransport } from './ws-transport.js';
 import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHash, mobilePhase, mobileView, previewKind, previewMime, reconnectDelay, type MobileEntry } from '../core/mobile.js';
+import { useAskOnce } from './use-councils.js';
 import { offerKeep, phonePlatform } from '../core/pairing-guide.js';
 import { answerDeckForm, answerWaiting } from './deck-answer.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
@@ -925,6 +927,8 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
         return () => window.removeEventListener('hashchange', onHash);
     }, []);
     const view = mobileView(hash);
+    /** The agent asked for a council from its page (Tynn #867): the ask is in its box as it opens, once. */
+    const councilAsk = useAskOnce();
     const go = (next: Parameters<typeof mobileHash>[0]) => { window.location.hash = mobileHash(next); };
     const agentId = visibleAgentSubject(snapshot, view.kind === 'agent' ? view.agentId : null);
     const { detail } = useAgentDetail(bridge, agentId);
@@ -993,6 +997,8 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 loadAttachment={attachment}
                 sending={sending}
                 reconnecting={reconnecting}
+                draft={councilAsk.draftFor(agentId)}
+                onDraftTaken={councilAsk.taken}
                 needs={(snapshot.deckItems ?? []).filter((i) => i.agentId === agentId)}
                 answering={inFlight}
                 onAnswer={answer}
@@ -1021,7 +1027,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
         );
     }
     if (view.kind === 'councils') {
-        return <MobileCouncils bridge={bridge.councils} council={view.council} proposal={view.ref} onNavigate={(route) => go(councilsOnPhone(route))} onLeave={() => go({ kind: 'home', workspaceId: null })} />;
+        return <MobileCouncils bridge={bridge.councils} council={view.council} proposal={view.ref} onNavigate={(route) => go(councilsOnPhone(route))} onAsk={(id) => { councilAsk.ask(id); go({ kind: 'agent', agentId: id }); }} onLeave={() => go({ kind: 'home', workspaceId: null })} />;
     }
     if (view.kind === 'compliance') {
         const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
@@ -2541,6 +2547,7 @@ function DesktopApp({ bridge }: AppProps) {
             deckFormRefusal={deckFormRefusal}
             deckBusy={deckBusy}
             onAnswerDeckItem={(item, optionId, note) => {
+                if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;
                 // The Deck answers for an agent the route is NOT on, so the id comes from the
                 // item rather than from the URL — and the item's id says which channel it takes.
                 const route = deckAnswerRoute(item, optionId, note ?? '');

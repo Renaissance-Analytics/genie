@@ -18,7 +18,7 @@ const problemsOf = (kind: RecordKind, value: unknown) => sorted(validateRecord(k
 const without = (value: Record<string, unknown>, ...keys: string[]) => Object.fromEntries(Object.entries(value).filter(([k]) => !keys.includes(k)));
 
 describe('the vectors', () => {
-    it('are all here', () => expect(cases).toHaveLength(142));
+    it('are all here', () => expect(cases).toHaveLength(144));
 
     it.each(cases.map((c) => [`${c.kind}: ${c.name}`, c] as const))('%s', (_name, c) => {
         expect(problemsOf(c.kind, { ...without(bases[c.kind], ...(c.unset ?? [])), ...c.set })).toEqual(sorted(c.problems));

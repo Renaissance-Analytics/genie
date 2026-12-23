@@ -53,7 +53,7 @@ describe('startRefusal with a cap', () => {
     const record = { id: 'agent_a', workspaceId: 'tynn', provider: 'claude', name: 'atlas', instructions: null, threadId: null, createdAt: 't', lastUsedAt: null, mode: 'manual', accessScope: 'self' } as never;
 
     it('refuses at the cap, naming the number and the setting; under the cap it is null; hibernation still comes first', () => {
-        expect(startRefusal(ports as never, record, { running: 4, cap: 4 })).toBe('tynn is at its cap of 4 running agents; stop one or raise agent_cap in the workspace settings before starting atlas');
+        expect(startRefusal(ports as never, record, { running: 4, cap: 4 })).toBe('tynn is at its cap of 4 running agents; stop one, or raise “Running agents cap” in the workspace\'s Settings, before starting atlas');
         expect(startRefusal(ports as never, record, { running: 3, cap: 4 })).toBeNull();
         expect(startRefusal(ports as never, record)).toBeNull();
         const asleep = { registry: { workspace: () => ({ id: 'tynn', path: '/w/tynn', asleep: true }), agentsOf: () => [] } };

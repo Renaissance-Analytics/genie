@@ -179,7 +179,7 @@ async function finish() {
     console.log(`### councils-page=${failures.length === 0 ? 'PASS' : 'FAIL'}${failures.length ? `  failed: ${failures.join(', ')}` : ''}`);
     process.exit(failures.length === 0 ? 0 : 1);
 }
-setTimeout(() => { check(false, 'the-8-min-cap'); void finish(); }, 8 * 60_000).unref();
+setTimeout(() => { check(false, 'the-13-min-cap'); void finish(); }, 13 * 60_000).unref();
 
 let proxyPort = 0;
 let caFile = '';
@@ -214,7 +214,42 @@ const textOf = (selector) => ev((sel) => document.querySelector(sel)?.textConten
 const seen = (selector, ms = 20_000) => until(selector, () => has(selector), ms);
 /** Whether that text is on the page, once it is. */
 const says = (selector, want, ms = 20_000) => until(`${selector} to say ${want}`, async () => (await textOf(selector))?.includes(want), ms);
-const press = async (selector) => { if (!(await seen(selector))) return false; return ev((sel) => { const b = document.querySelector(sel); if (!b || b.disabled) return false; b.scrollIntoView({ block: 'center' }); b.click(); return true; }, selector); };
+/** Where a mouse would press it: scrolled to, and nothing on top of it there. `under`: what is. */
+const spot = (selector) => ev((sel) => {
+    const b = document.querySelector(sel);
+    if (!b || b.disabled) return null;
+    b.scrollIntoView({ block: 'center' });
+    const r = b.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, top = document.elementFromPoint(x, y);
+    return b.contains(top) ? { x, y } : { under: top === null ? 'nothing: it is off the window' : (top.closest('[data-approval-toast],[data-notice-toast],[data-alert-toast]') ?? top).textContent.slice(0, 80) };
+}, selector);
+/** A real mouse press at its centre, as a person's: what lies on top of it takes the press. */
+const press = async (selector) => {
+    let under = null;
+    const at = await until(`${selector} to be on top`, async () => {
+        const one = await spot(selector);
+        under = one?.under ?? null;
+        if (!one || under !== null) return null;
+        await sleep(80);
+        const two = await spot(selector);
+        return two?.x === one.x && two.y === one.y ? two : null;
+    }, 20_000);
+    if (!at) { if (under !== null) say(`NOTE ${selector} lies under: ${under}`); return false; }
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+    return true;
+};
+const onTop = async (...selectors) => { for (const s of selectors) if (typeof (await spot(s))?.x !== 'number') return false; return true; };
+const CARD = '[data-approval-toast],[data-notice-toast],[data-alert-toast]';
+/** All of it is in the window where it stands now, and no card touches it. */
+const clearOfCards = (selector) => ev((sel, card) => {
+    const el = document.querySelector(sel);
+    if (!el) return false;
+    const a = el.getBoundingClientRect(), column = document.querySelector('[data-toast-column]').getBoundingClientRect();
+    return a.height > 0 && a.top >= 0 && a.bottom <= innerHeight && ![...document.querySelectorAll(card)].map((c) => c.getBoundingClientRect()).some((b) => a.left < b.right && b.left < a.right && a.top < Math.min(b.bottom, column.bottom) && Math.max(b.top, column.top) < a.bottom);
+}, selector, CARD);
+const cardsOf = (part) => ev((p) => [...document.querySelectorAll('[data-approval-toast]')].filter((c) => c.getAttribute('data-approval-toast').includes(p)).length, part);
+const size = (width, height) => cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+/** The same at a narrow window, then the window as it was. */
+const narrow = async (run) => { await size(900, 700); await sleep(600); try { await run(); } finally { await size(WIDTH, HEIGHT); await sleep(600); } };
 const off = (selector) => ev((sel) => document.querySelector(sel)?.disabled === true, selector);
 const fill = async (selector, value) => (await seen(selector)) && ev((sel, text) => {
     const el = document.querySelector(sel);
@@ -302,8 +337,14 @@ try {
     await ev(`window.location.hash = '#genie://dashboard'; true`);
     // 1. NO COUNCIL.
     check(await press('[data-nav="genie://councils"]') && Boolean(await says('[data-council-none]', 'agents who vote on a change')), '1-with-none-it-says-what-one-is-for');
-    check((await ev(`document.querySelectorAll('[data-surface="councils"] button').length`)) === 1, '1a-with-one-button');
+    check((await ev(`document.querySelectorAll('[data-surface="councils"] button').length`)) === 2, '1a-with-two-ways-to-get-one');
+    await press('[data-council-ask]');
+    check(Boolean(await seen(`[data-council-ask-agent="${AGENTS.planner}"]`)), '1b-ask-an-agent-shows-whom');
     await shot('1-no-council');
+    await press(`[data-council-ask-agent="${AGENTS.planner}"]`);
+    check(Boolean(await until('the ask in its box', () => ev(() => document.body.textContent.includes('Set up a council')))) && /planner|agent_1/.test(await ev(`window.location.hash`)), '1c-its-chat-opens-with-the-ask-in-its-box-unsent', await ev(`window.location.hash`));
+    await shot('1-ask-an-agent');
+    await goTo('genie://councils');
 
     // 2. A PERSON MAKES ONE, on the page alone.
     await press('[data-council-new]');
@@ -334,7 +375,10 @@ try {
     await press(`[data-council-card="${slug}"]`);
     await press(`[data-council-proposal="${ref}"]`);
     check(Boolean(await seen('[data-council-decision="start"]')), '3c-the-proposal-opens');
+    const START = '[data-council-decision="start"]', REJECT = '[data-council-decision="reject"]';
+    check((await cardsOf(ref)) === 0 && (await waitingHere()).length === 1 && await onTop(START, REJECT), '3e-what-is-open-has-no-card-over-it', JSON.stringify([await spot(START), await spot(REJECT)]));
     await shot('4-waits-to-be-started');
+    await narrow(async () => { check((await cardsOf(ref)) === 0 && await onTop(START, REJECT), '3f-nor-at-a-narrow-window', JSON.stringify([await spot(START), await spot(REJECT)])); await shot('4-waits-to-be-started-narrow'); });
     check(await press('[data-council-decision="start"]') && Boolean(await seen('[data-council-state="round_open"]')), '3d-let-them-vote-opens-the-vote');
 
     // 4. AN OPEN VOTE, with its bar.
@@ -369,19 +413,57 @@ try {
     await top();
     await shot('8-approved-by-the-owner');
 
+    // AN AGENT ASKS FOR A COUNCIL, with a heavier vote for itself: one card, and Approve makes what it says.
+    const wanted = await council('planner', { action: 'request', name: 'Error codes', decides: 'Which error codes the API returns', subjects: ['errors'], kind: 'error-code', members: ['planner', 'checker'], preset: 'majority', start: 'all_members', weights: { planner: 3 }, why: 'We each added codes the other did not know.' });
+    check(wanted.asked === 'Error codes' && (await ev(`window.genieTest.councils.overview()`)).councils.length === 2, '5e-asking-makes-nothing', JSON.stringify(wanted));
+    await goTo('genie://dashboard');
+    const card = '[data-approval-toast^="council_ask:"]';
+    if (!(await seen(card, 30_000))) await press('[data-toast-more]');
+    const cardSays = await textOf(card);
+    check(['Error codes', 'own vote weighs 3', 'alone could approve', 'Time to vote', 'Second check of you'].every((w) => cardSays?.includes(w)), '5f-the-card-says-all-of-it-and-what-is-unusual', cardSays?.slice(0, 500));
+    await shot('9-an-agent-asks-for-a-council');
+    check(await press(`${card} [data-approval-option="approve"]`) && Boolean(await until('it to be made', async () => (await ev(`window.genieTest.councils.overview()`)).councils.some((c) => c.name === 'Error codes' && c.members.some((m) => m.name === 'planner' && m.weight === 3)))), '5g-approve-makes-exactly-that');
+    check(!(await waitingHere()).some((id) => id.startsWith('council_ask:')), '5h-and-the-card-is-gone');
+
     // 6. TEXT THAT READS LIKE INSTRUCTIONS.
     await goTo(`genie://councils/${slug}/${other}`);
     check(Boolean(await says('[data-council-words="Approach"] [data-council-flagged]', 'only what planner says')), '6-it-is-marked-where-it-stands');
+    check(await onTop(START, REJECT), '6a-and-its-buttons-can-be-pressed');
+    await top();
     await shot('9-reads-like-instructions');
 
-    // 7. A SUSPENDED MEMBER, from its card in Genie to the one action.
+    // 7. A SUSPENDED MEMBER, from its card in Genie to the one action; three other cards wait meanwhile.
+    const more = [await propose({ title: 'Rename the tokens' }), await propose({ title: 'Drop the old theme' })];
     await goTo('genie://dashboard');
     await ev((id) => window.genieTest.agents.delete(id, 'unmount', [], false).then((r) => JSON.stringify(r)), AGENTS.builder);
     const toast = '[data-approval-toast^="council_"][data-approval-toast*="member/"]';
-    if (!(await seen(toast, 45_000))) await press('[data-toast-more]');
+    await until('its card to wait', async () => (await waitingHere()).some((id) => id.includes('member/')), 45_000);
+    await sleep(600);
+    if (!(await has(toast))) await press('[data-toast-more]');
     check(await press(`${toast} [data-toast-open]`) && Boolean(await says('[data-council-says="suspended"]', 'builder')), '7-open-on-its-card-leads-to-the-council', await ev(`window.location.hash`));
     check((await ev(`document.querySelectorAll('[data-council-says="suspended"] button').length`)) === 1, '7a-one-action-ends-it', await textOf('[data-council-says="suspended"]'));
+    await top();
+    check((await cardsOf('member/')) === 0 && (await cardsOf('/start')) === 3 && await clearOfCards('[data-council-says="suspended"]') && await onTop('[data-council-remove]'), '7b-three-other-cards-leave-the-notice-free');
     await shot('10-suspended-member');
+    const LAST = '[data-council-proposals] li:last-child';
+    await top(true);
+    check(await clearOfCards(LAST), '7c-the-end-of-the-page-scrolls-clear-of-them');
+    await shot('10-council-end-clear-of-cards');
+    await narrow(async () => {
+        await top();
+        check(await clearOfCards('[data-council-says="suspended"]') && await onTop('[data-council-remove]'), '7d-the-notice-at-a-narrow-window');
+        await shot('10-suspended-member-narrow');
+        await top(true);
+        check(await clearOfCards(LAST), '7e-and-the-end-of-the-page');
+        await shot('10-council-end-clear-of-cards-narrow');
+    });
+    await goTo(`genie://councils/${slug}/${other}`);
+    await seen(START);
+    await top(true);
+    check((await cardsOf('member/')) === 1 && (await cardsOf(other)) === 0 && await clearOfCards('[data-council-decide]'), '7f-other-cards-leave-a-proposals-buttons-free');
+    await shot('10-proposal-end-clear-of-cards');
+    await narrow(async () => { await top(true); check(await clearOfCards('[data-council-decide]') && await onTop(START, REJECT), '7g-at-a-narrow-window-too'); await top(true); await shot('10-proposal-end-clear-of-cards-narrow'); });
+    for (const one of more) await ev(async (council, ref) => { const { id } = (await window.genieTest.councils.overview()).councils.find((c) => c.slug === council); return window.genieTest.councils.act({ kind: 'reject', council: id, ref, shown: { round: null, digest: null }, acknowledged: [], reason: '' }); }, slug, one);
 
     // 8. THE PHONE: the page the host serves, paired, over its own connection.
     const act = (action) => ev((a) => window.genieTest.features.act(a).then((d) => d.remote), action);
@@ -404,6 +486,19 @@ try {
     check(await press('[data-action="open-councils"]') && Boolean(await seen(`[data-council-card="${slug}"]`)), '8b-councils-opens-on-the-phone');
     check((await fits()) === 'true', '8c-nothing-is-wider-than-the-phone');
     await shot('11-phone-councils');
+    // The ask is in that agent's box once: gone back unsent, the box is empty the next time.
+    const phoneBox = () => ev(() => document.querySelector('[data-mobile-composer] textarea')?.value ?? null);
+    const councilsHash = await ev(`window.location.hash`);
+    await press('[data-council-ask]');
+    await press(`[data-council-ask-agent="${AGENTS.planner}"]`);
+    check(Boolean(await until('the ask in its box', async () => (await phoneBox())?.length > 0)), '8i-ask-an-agent-on-the-phone-fills-its-box', await phoneBox());
+    await shot('11-phone-ask-an-agent');
+    const agentHash = await ev(`window.location.hash`);
+    await goTo(councilsHash.slice(1));
+    await seen('[data-council-ask]');
+    await goTo(agentHash.slice(1));
+    check((await until('its box again', async () => { const text = await phoneBox(); return text === null ? null : { text }; }))?.text === '', '8j-and-only-once', String(await phoneBox()));
+    await goTo(councilsHash.slice(1));
     await press(`[data-council-card="${slug}"]`);
     await seen('[data-council-says="suspended"]');
     check((await fits()) === 'true', '8d-nor-is-a-council');
@@ -412,6 +507,10 @@ try {
     await seen('[data-council-bar]');
     check((await fits()) === 'true', '8e-nor-is-a-proposal');
     await shot('13-phone-proposal');
+    await goTo(`councils=${encodeURIComponent(slug)}&ref=settings`);
+    await seen('[data-council-part="charter"]');
+    check((await fits()) === 'true', '8h-nor-are-its-settings');
+    await shot('13-phone-settings');
     await goTo(`councils=${encodeURIComponent(slug)}&ref=${encodeURIComponent(other)}`);
     check(await press('[data-council-decision="reject"]') && Boolean(await seen('[data-council-state="rejected"]')), '8f-the-person-decides-on-the-phone', await textOf('[data-council-says]'));
     cdp.close();
@@ -424,6 +523,40 @@ try {
     check(await press('[data-council-remove]') && Boolean(await until('it to leave', async () => !(await has('[data-council-says="suspended"]')))) && (await ev(`document.querySelectorAll('[data-council-member]').length`)) === 2, '9-remove-ends-it');
     check((await waitingHere()).length === 0, '9a-and-nothing-waits-any-more', JSON.stringify(await waitingHere()));
     await shot('14-council-with-its-proposals');
+    // APPROVED OVER OBJECTIONS TOO FEW TO STOP IT: the card's one answer is on the page while the page is open. Two must object
+    // here until it is answered, so that one major objection does not stop it; a minor one never does, and is put to nobody.
+    const mustObject = (weight) => ev(async (council, weight) => { const c = (await window.genieTest.councils.overview()).councils.find((x) => x.slug === council), [w] = c.settings.workflows; return { was: w.rules.blocking_threshold, ...(await window.genieTest.councils.act({ kind: 'set-workflow', council: c.id, version: w.version, workflow: { ...w.rules, blocking_threshold: weight } })) }; }, slug, weight);
+    const looser = await mustObject(2);
+    check(looser?.ok === true, '9i-two-must-object-for-now', JSON.stringify(looser));
+    const few = await propose({ title: 'Shorter class names' });
+    await goTo(`genie://councils/${slug}/${few}`);
+    await press(START);
+    await seen('[data-council-state="round_open"]');
+    await vote('planner', few, 'approve');
+    await vote('checker', few, 'object', { impacts: [{ target: 'the docs', severity: 'major', note: 'Two examples are out of date.' }], reason: 'They can follow later.' });
+    check(Boolean(await seen('[data-council-answer="acknowledge"]')) && (await cardsOf(few)) === 0, '9e-what-only-the-card-could-answer-is-on-the-page', await textOf('[data-council-says="waits"]'));
+    await top();
+    await shot('14-acknowledge-on-the-page');
+    check(await press('[data-council-answer="acknowledge"]') && Boolean(await until('it to go', async () => (await waitingHere()).length === 0 && !(await has('[data-council-says="waits"]')))), '9f-and-answers-it');
+    const again = await mustObject(looser?.was);
+    check(again?.ok === true && again.was === 2, '9j-and-as-many-as-before-again', JSON.stringify(again));
+
+    // WORDS THAT CANNOT BE SHOWN, since the workspace's env cannot be read: each place says that, and Revoke is not in doubt.
+    const envFile = join(workspacePath, '.env');
+    writeFileSync(envFile, 'SAMPLE=1');
+    chmodSync(envFile, 0);
+    await goTo('genie://councils');
+    await goTo(`genie://councils/${slug}`);
+    check(Boolean(await says(`[data-council-proposal="${ref}"]`, 'env could not be read')) && !/looks like/.test(await textOf('[data-council-proposals]')), '9g-a-title-that-is-not-shown-says-the-real-reason', await textOf(`[data-council-proposal="${ref}"]`));
+    await shot('14-titles-not-shown');
+    await goTo(`genie://councils/${slug}/${ref}`);
+    check(Boolean(await says('[data-surface="councils"]', 'Not shown: its workspace')) && Boolean(await seen('[data-council-decision="revoke"]')) && !/cannot be approved/.test(await textOf('[data-council-decide]')), '9h-an-approved-one-not-shown-can-be-revoked-and-says-nothing-of-approving', await textOf('[data-council-decide]'));
+    await top(true);
+    await shot('14-approved-not-shown');
+    rmSync(envFile);
+    await goTo('genie://councils');
+    await goTo(`genie://councils/${slug}`);
+
     // MORE FINISHED ONES than it is answered with: the open one stays, the oldest wait for a press.
     for (let i = 1; i <= 21; i++) {
         const one = await propose({ title: `Small change ${i}`, summary: 'One file.', approach: 'Change it.' });
@@ -436,6 +569,46 @@ try {
     check(await press('[data-council-older]') && Boolean(await seen(`[data-council-proposal="${ref}"]`)) && !(await has('[data-council-older]')), '9c-and-then-they-are-there');
     const tools = (await rpc('planner', 'tools/list', {}))?.result?.tools ?? [];
     check(tools.length > 5 && !/councils\.|remove-member|"revoke"/.test(JSON.stringify(tools)), '9d-no-tool-of-an-agent-decides-for-the-person', `${tools.length} tools`);
+
+    // 10. ITS SETTINGS.
+    await goTo(`genie://councils/${slug}`);
+    await press('[data-council-settings]');
+    check(Boolean(await seen('[data-council-part="charter"]')) && await press('[data-council-pick="votes/owner_only"]') && !(await off('[data-council-save="charter"]')), '10-its-own-rules-can-be-changed');
+    await shot('16-settings');
+    await fill('input[name="council-weight"]', '2');
+    check(Boolean(await says('[data-council-says="weights"]', 'planner 1 → 2, checker 1 → 2')), '10f-a-new-weight-names-whose-votes-change', await textOf('[data-council-says="weights"]'));
+    await ev(() => { document.querySelector('[data-council-says="weights"]')?.scrollIntoView({ block: 'center' }); return true; });
+    await shot('16-settings-weight-warning');
+    await fill('input[name="council-weight"]', '1');
+    check(await press('[data-council-save="charter"]') && Boolean(await until('version 2', async () => (await ev(`window.genieTest.councils.overview()`)).councils.find((c) => c.slug === slug)?.settings.version === 2)), '10a-saving-makes-the-next-version');
+    const stale = await ev(async (council) => { const c = (await window.genieTest.councils.overview()).councils.find((x) => x.slug === council); return window.genieTest.councils.act({ kind: 'set-charter', council: c.id, version: 1, charter: c.settings.charter }); }, slug);
+    check(stale?.ok === false && /have changed/.test(stale.reason), '10b-an-older-page-does-not-write-over-it', JSON.stringify(stale));
+    await press(`[data-council-edit="${project}/convention"]`);
+    check(Boolean(await seen('[data-council-workflow="change"]')), '10c-a-workflow-opens-with-its-rules');
+    await ev(() => { document.querySelector('[data-council-workflow]').scrollIntoView({ block: 'start' }); return true; });
+    await shot('17-settings-workflow');
+    await press(`[data-council-edit="${project}/convention"]`);
+    await press('[data-council-edit="new"]');
+    check(Boolean(await seen('[data-council-workflow="new"]')) && await off('[data-council-save="workflow"]') && !(await has('[data-council-workflow] [aria-checked="true"]')), '10d-a-new-kind-starts-with-nothing-chosen', await textOf('[data-council-missing]'));
+    await top(true);
+    await shot('18-settings-new-kind');
+    await press('[data-council-from="unanimous"]'); await press('[data-council-pick="start/owner_gate"]'); await fill('input[name="workflow-kind"]', 'icon');
+    check(await press('[data-council-save="workflow"]') && Boolean(await seen(`[data-council-part="${project}/icon"]`)), '10e-and-it-is-kept', await textOf('[data-council-missing]'));
+
+    // 11. A RECORD THAT DOES NOT CHECK OUT: one event is written twice behind Genie's back.
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(join(runtime, 'councils.db'));
+    db.exec('INSERT INTO events (seq, text, hash, signature) SELECT max(seq) + 1, text, hash, signature FROM events');
+    db.close();
+    await ev(`window.genieTest.councils.act({ kind: 'check' })`);
+    await goTo('genie://councils');
+    check(Boolean(await seen('[data-council-says="stopped"]', 45_000)), '11-they-stop', await textOf('[data-council-says="stopped"]'));
+    check(await press('[data-council-copy]') && Boolean(await says('[data-council-says="done"]', 'councils-kept')), '11a-a-copy-is-kept', await textOf('[data-council-says="done"]'));
+    await press('[data-council-aside]');
+    await seen('[data-council-aside-sure]');
+    await shot('19-stopped');
+    check(await press('[data-council-aside-sure]') && Boolean(await seen('[data-council-none]', 45_000)), '11b-set-aside-starts-with-none', await textOf('[data-council-says="done"]'));
+    await shot('20-set-aside');
 } catch (error) {
     check(false, 'the-check-threw', error instanceof Error ? error.stack ?? error.message : String(error));
     try { await shot('failed'); } catch { /* no window */ }
