@@ -47,8 +47,8 @@ const NOTE = '.genie-follow.json';
 type Json = Record<string, unknown>;
 /** One value by the path of its key, and one list by its key: what an account's settings hold of the allow-list. */
 interface Units { readonly values: Map<string, unknown>; readonly lists: Map<string, readonly string[]> }
-/** `lists`: what Genie put in each. `removed`: what the account took out of it again. */
-interface Note { readonly values: Json; readonly lists: Record<string, readonly string[]>; readonly removed: Record<string, readonly string[]>; readonly files: Record<string, string>; readonly plugins: Record<string, string>; readonly markets: Record<string, string> }
+/** `lists`: what Genie put in each. `removed`: what the account took out of it again. `both`: what is the account's own and the main one's too. */
+interface Note { readonly values: Json; readonly lists: Record<string, readonly string[]>; readonly removed: Record<string, readonly string[]>; readonly both: Record<string, readonly string[]>; readonly files: Record<string, string>; readonly plugins: Record<string, string>; readonly markets: Record<string, string> }
 
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x !== '') : []);
@@ -194,7 +194,8 @@ function write(settings: Json, path: string, value: unknown): void {
  *
  * WHAT THE PERSON TOOK OUT STAYS OUT (Tynn #1189), also when it stops following for a while, until they put it back. Remembered for
  * what allows more (LOOSER); a deny or ask rule that follows again comes back. An entry that was there before Genie wrote it is the
- * account's own, and stays when the main one drops it. A note from before this cannot tell: such an entry goes with the main one's.
+ * account's own, and stays when the main one drops it. While the main one has it too it is noted as such (`both`): Genie did not write
+ * it, and without that note its absence later would read as a new rule of the main one's and be written back. A note from before this cannot tell: such an entry goes with the main one's.
  *
  * NOTHING THE ACCOUNT WROTE IS LOST BECAUSE GENIE CANNOT READ IT: an entry too long to pass on, or that is no text, stays; a list that
  * is no list, or `permissions` that is no object, is left as it is and nothing is put in it.
@@ -205,25 +206,29 @@ const isForeign = (settings: Json, path: string, list: boolean): boolean => {
     const [key, inner] = split(path), outer = settings[key], value = read(settings, path);
     return (inner !== null && outer !== undefined && !isObject(outer)) || (list && value !== undefined && !Array.isArray(value));
 };
-export function mergeUnits(settings: Json, now: Units, last: Pick<Note, 'values' | 'lists' | 'removed'>): { settings: Json } & Pick<Note, 'values' | 'lists' | 'removed'> {
-    const out: Json = { ...settings }, values: Json = {}, lists: Record<string, readonly string[]> = {}, removed: Record<string, readonly string[]> = {};
+export function mergeUnits(settings: Json, now: Units, last: Pick<Note, 'values' | 'lists' | 'removed' | 'both'>): { settings: Json } & Pick<Note, 'values' | 'lists' | 'removed' | 'both'> {
+    const out: Json = { ...settings }, values: Json = {}, lists: Record<string, readonly string[]> = {}, removed: Record<string, readonly string[]> = {}, both: Record<string, readonly string[]> = {};
     for (const path of new Set([...Object.keys(last.values), ...now.values.keys()])) {
         // `null` in the note: the account's own value, never written by Genie.
         if (isForeign(out, path, false)) { if (Object.hasOwn(last.values, path)) values[path] = last.values[path]; continue; }
         const had = last.values[path] ?? undefined, next = now.values.get(path);
-        const mine = isDeepStrictEqual(read(out, path), had);
+        // A mode of its own that the account took out is not an empty place for the main one's.
+        const mode = path === 'permissions/defaultMode', mine = isDeepStrictEqual(read(out, path), had) && !(mode && last.values[path] === null);
         if (mine) write(out, path, next);
         // Kept in the note when the account chose otherwise, so its choice is still told apart next time.
         if (next !== undefined) values[path] = mine ? next : had ?? null;
         // A mode that is held back for a while is not put back over the account's choice either.
-        else if (!mine && had !== undefined && path === 'permissions/defaultMode') values[path] = had;
+        else if (!mine && mode && Object.hasOwn(last.values, path)) values[path] = had ?? null;
     }
-    for (const path of new Set([...Object.keys(last.lists), ...Object.keys(last.removed), ...now.lists.keys()])) {
+    for (const path of new Set([...Object.keys(last.lists), ...Object.keys(last.removed), ...Object.keys(last.both), ...now.lists.keys()])) {
         const had = last.lists[path] ?? [], next = now.lists.get(path) ?? [];
-        if (isForeign(out, path, true)) { if (had.length > 0) lists[path] = had; if (last.removed[path]) removed[path] = last.removed[path]; continue; }
+        if (isForeign(out, path, true)) { if (had.length > 0) lists[path] = had; if (last.removed[path]) removed[path] = last.removed[path]; if (last.both[path]) both[path] = last.both[path]; continue; }
         const current = (read(out, path) ?? []) as readonly unknown[], own = current.filter((r) => typeof r !== 'string' || !had.includes(r));
         // An older Genie may have passed on a rule with a key in it: never written down again.
-        const gone = [...new Set([...(last.removed[path] ?? []), ...had])].filter((r) => !current.includes(r) && (next.includes(r) || (LOOSER.has(path) && !mayHoldKey(r))));
+        const noted = (r: string) => next.includes(r) || (LOOSER.has(path) && !mayHoldKey(r));
+        // Every rule the main one is known to have had: here still, or taken out.
+        const known = [...new Set([...(last.removed[path] ?? []), ...had, ...(last.both[path] ?? [])])].filter(noted);
+        const gone = known.filter((r) => !current.includes(r)), shared = [...new Set([...known, ...next])].filter((r) => own.includes(r));
         const follow = [...new Set(next)].filter((r) => !gone.includes(r) && !own.includes(r));
         const list = [...own, ...follow];
         // With nothing to add or take away it stays in the order the person has it in.
@@ -231,8 +236,9 @@ export function mergeUnits(settings: Json, now: Units, last: Pick<Note, 'values'
         if (!asItIs) write(out, path, list.length > 0 ? list : undefined);
         if (follow.length > 0) lists[path] = follow;
         if (gone.length > 0) removed[path] = gone;
+        if (shared.length > 0) both[path] = shared;
     }
-    return { settings: out, values, lists, removed };
+    return { settings: out, values, lists, removed, both };
 }
 
 const linkOf = (path: string): string | null => {
@@ -383,7 +389,7 @@ function noteOf(dir: string): Note {
     const n = readObject(join(dir, NOTE)) ?? {};
     const words = (v: unknown): Record<string, string> => (isObject(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string')) : {});
     const rules = (v: unknown): Record<string, readonly string[]> => (isObject(v) ? Object.fromEntries(Object.entries(v).map(([k, list]) => [k, strings(list)])) : {});
-    return { values: isObject(n['values']) ? n['values'] : {}, lists: rules(n['lists']), removed: rules(n['removed']), files: words(n['files']), plugins: words(n['plugins']), markets: words(n['markets']) };
+    return { values: isObject(n['values']) ? n['values'] : {}, lists: rules(n['lists']), removed: rules(n['removed']), both: rules(n['both']), files: words(n['files']), plugins: words(n['plugins']), markets: words(n['markets']) };
 }
 
 /**
@@ -410,17 +416,17 @@ export function applyClaudeFollow(input: { readonly main: string; readonly dir: 
         const keys = shortcutsOf(readObject(join(main, 'keybindings.json')) ?? {});
         return keys && `${JSON.stringify(keys, null, 2)}\n`;
     });
-    const unchanged: Pick<Note, 'values' | 'lists' | 'removed'> = { values: last.values, lists: last.lists, removed: last.removed };
+    const unchanged: Pick<Note, 'values' | 'lists' | 'removed' | 'both'> = { values: last.values, lists: last.lists, removed: last.removed, both: last.both };
     const settled = step('settings.json', unchanged, () => {
         // A settings file that is not a JSON object is the person's to fix, on either side: nothing is changed.
         const from = readObject(join(main, 'settings.json')), own = readObject(join(dir, 'settings.json'));
         if (from === null || own === null) { problems.push(`settings.json: ${from === null ? 'the main one' : 'the account\'s'} is not a JSON object`); return unchanged; }
         const merged = mergeUnits(own, allowedUnits(from, parts), last);
         if (!isDeepStrictEqual(merged.settings, own)) writeWhole(join(dir, 'settings.json'), `${JSON.stringify(merged.settings, null, 2)}\n`);
-        return { values: merged.values, lists: merged.lists, removed: merged.removed };
+        return { values: merged.values, lists: merged.lists, removed: merged.removed, both: merged.both };
     });
     const records = step('plugins', { plugins: last.plugins, markets: last.markets }, () => followPlugins(resolve(main), dir, parts.includes('plugins'), last, problems));
-    const note: Note = { values: settled.values, lists: settled.lists, removed: settled.removed, files, plugins: records.plugins, markets: records.markets };
+    const note: Note = { values: settled.values, lists: settled.lists, removed: settled.removed, both: settled.both, files, plugins: records.plugins, markets: records.markets };
     step(NOTE, null, () => { if (!isDeepStrictEqual(note, last)) writeWhole(join(dir, NOTE), `${JSON.stringify(note, null, 2)}\n`); return null; });
     return { problems };
 }
