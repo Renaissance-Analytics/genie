@@ -195,7 +195,8 @@ export class CouncilRequests {
         this.#failed.delete(k.id);
         this.#changed();
         await this.#save();
-        await this.#tell();
+        // The person's answer is recorded and the card is gone; the mail goes out after (Tynn #1255).
+        void this.#tell();
     }
 
     // --- Telling the agent -------------------------------------------------------------------------------------------

@@ -40,6 +40,8 @@ export interface ApprovalCardProps {
     lines?: readonly DeckLine[] | undefined;
     /** The host's refusal of the last answer to THIS approval, in words; said on the card, since a refusal only in the console is nothing happening. */
     refusal?: string | null | undefined;
+    /** What the note holds when the card is drawn: an answer that came back brings its own (Tynn #1255). */
+    initialNote?: string | undefined;
     /** `note`: the person's words with the answer (beta.33 item 16) — Genie delivers them to the agent; '' = none. */
     onAnswer: (optionId: string, note: string) => void;
     /** The asking agent, for the board's heading `atlas asks to run Bash`; without it the heading names the tool alone. */
@@ -72,7 +74,7 @@ const KEY_HINT: Partial<Record<OptionTone, string>> = { ok: 'A', bad: 'D' };
  * hook-free (`ApprovalCardView`), so a test can press it.
  */
 export function ApprovalCard(props: ApprovalCardProps) {
-    const [note, setNote] = useState('');
+    const [note, setNote] = useState(props.initialNote ?? '');
     const [trust, setTrust] = useState<CardTrustPhase>('idle');
     const pressTrust = (): void => {
         const run = props.onTrustWorkspace;

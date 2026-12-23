@@ -2,6 +2,7 @@ import { Button } from '@particle-academy/react-fancy';
 import { useEffect, useReducer } from 'react';
 import { personLine } from '../../core/person-text.js';
 import { isCouncilRoute } from '../../core/council-page.js';
+import { refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import type { DeckItem } from '../../core/deck.js';
 import { EMPTY_TOASTS, toastReducer, toastView, type ToastStackView } from '../../core/approval-toasts.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
@@ -31,6 +32,8 @@ export interface ApprovalToastStackProps {
     view: ToastStackView;
     /** Allow / Deny / the item's own option — the Deck's answer — with the note typed on this request ('' = none). */
     onAnswer: (item: DeckItem, optionId: string, note: string) => void;
+    /** The last answer the host would not take: that card is back, with why (Tynn #1255). */
+    refusedAnswer?: RefusedAnswer | null | undefined;
     /** "+N more" opened (true) or folded back (false). */
     onExpand: (on: boolean) => void;
     /** Open the asking agent's chat. Absent = the toast offers no door. */
@@ -59,7 +62,7 @@ function workspaceOf(item: DeckItem, { workspaces, agents }: Pick<ApprovalToastS
     return { name: workspaceLabel(workspaces, known.id), color: item.workspaceColor ?? known.color };
 }
 
-function ToastCard({ item, busy, onAnswer, onOpenAgent, onTrustWorkspace, workspaces, agents }: { item: DeckItem; busy: boolean } & Pick<ApprovalToastStackProps, 'onAnswer' | 'onOpenAgent' | 'onTrustWorkspace' | 'workspaces' | 'agents'>) {
+function ToastCard({ item, busy, refusedAnswer: refused, onAnswer, onOpenAgent, onTrustWorkspace, workspaces, agents }: { item: DeckItem; busy: boolean } & Pick<ApprovalToastStackProps, 'refusedAnswer' | 'onAnswer' | 'onOpenAgent' | 'onTrustWorkspace' | 'workspaces' | 'agents'>) {
     const where = workspaceOf(item, { workspaces, agents });
     const options = item.answer.kind === 'inline' ? item.answer.options : [];
     return (
@@ -78,7 +81,8 @@ function ToastCard({ item, busy, onAnswer, onOpenAgent, onTrustWorkspace, worksp
                 flat
                 noNote={item.noNote}
                 noteHint={item.noteHint}
-                approval={{ question: personLine(item.title), options, why: item.why ?? null }}
+                approval={{ question: personLine(item.title), options, why: whyBesides(item, refused) }}
+                {...refusedOn(refused, item)}
                 lines={item.lines}
                 agentName={item.agentName ?? undefined}
                 // '' = an answer in flight: every option refuses a second press until the request leaves.
@@ -91,7 +95,7 @@ function ToastCard({ item, busy, onAnswer, onOpenAgent, onTrustWorkspace, worksp
 }
 
 /** The stack itself: a pure function of its view — no state, so a test can render it and read its handlers. */
-export function ApprovalToastStack({ view, onAnswer, onExpand, onOpenAgent, onTrustWorkspace, workspaces, agents }: ApprovalToastStackProps) {
+export function ApprovalToastStack({ view, refusedAnswer, onAnswer, onExpand, onOpenAgent, onTrustWorkspace, workspaces, agents }: ApprovalToastStackProps) {
     if (view.total === 0) return null;
     return (
         <div
@@ -106,7 +110,7 @@ export function ApprovalToastStack({ view, onAnswer, onExpand, onOpenAgent, onTr
         >
             {view.shown.map((item) => (
                 <div key={item.id} className="pointer-events-auto">
-                    <ToastCard item={item} busy={view.answering.includes(item.id)} onAnswer={onAnswer} onOpenAgent={onOpenAgent} onTrustWorkspace={onTrustWorkspace} workspaces={workspaces} agents={agents} />
+                    <ToastCard item={item} busy={view.answering.includes(item.id)} refusedAnswer={refusedAnswer} onAnswer={onAnswer} onOpenAgent={onOpenAgent} onTrustWorkspace={onTrustWorkspace} workspaces={workspaces} agents={agents} />
                 </div>
             ))}
             {view.more > 0 ? (
