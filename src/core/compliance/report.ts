@@ -1,0 +1,195 @@
+import { claimsIn } from './claims.js';
+import type { ComplianceContent, ControlId, IsoDate } from './types.js';
+import { realDay } from './validate.js';
+
+/**
+ * A GAP REPORT (Tynn #511), pure: what was found about each control in a repo on one day, as Markdown a person reads and
+ * the next run reads back. One file a run; what changed since the last is told by the controls' ids.
+ *
+ * It says what was seen, what was not, and what needs a person. It never gives a result: a finding that claims one is
+ * refused. A finding is written by an agent out of a repo's text, so it is DATA: one line, with nothing in it that Markdown
+ * would read as a heading, a link or an image.
+ */
+
+export const REPORTS_FOLDER = 'reports';
+const VERSION = 1;
+const MARK = /^<!-- genie compliance report, version (\d{1,6}) -->$/;
+const END = '<!-- end of the report -->';
+
+export const FINDING_STATES = {
+    seen: 'Seen in the repo',
+    not_seen: 'Not seen in the repo',
+    not_assessed: 'Not assessed: needs a person',
+} as const;
+export type FindingState = keyof typeof FINDING_STATES;
+
+/** One thing found. `where`: a file, with a line if there is one ("src/auth.ts:12"). */
+export interface Finding {
+    readonly text: string;
+    readonly where?: string;
+}
+
+export interface ControlFindings {
+    readonly id: ControlId;
+    readonly state: FindingState;
+    readonly seen: readonly Finding[];
+    readonly missing: readonly Finding[];
+    /** What no repo shows, to ask somebody. */
+    readonly ask: readonly Finding[];
+}
+
+export interface ReportInput {
+    /** The review it is of, as part of the file's name ("gap-review"). */
+    readonly flow: string;
+    readonly controls: readonly ControlFindings[];
+}
+
+type Refused = { readonly ok: false; readonly reason: string };
+const refuse = (reason: string): Refused => ({ ok: false, reason: `${reason} Nothing was written.` });
+
+const FLOW = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const LISTS = [['seen', 'Seen:'], ['missing', 'Missing:'], ['ask', 'Ask a person:']] as const;
+const LIST_OF: Readonly<Record<FindingState, (typeof LISTS)[number][0]>> = { seen: 'seen', not_seen: 'missing', not_assessed: 'ask' };
+const MAX = { controls: 500, items: 50, text: 500, where: 300 } as const;
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** One line, without the characters that show nothing and could hide or split a word. */
+const oneLine = (text: string): string => text.replace(/\p{Cf}/gu, '').replace(/[\s\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').trim();
+
+/** Words that give a result. "passed as an argument" gives none. */
+const RESULT = /(?<![a-z])(?:scor(?:e|es|ed|ing)|grade[sd]?|pass(?:ed)?(?!\s+(?:to|as|in|on|through|into|via|from|over|by|along|around|the|a|an|it)(?![a-z])))(?![a-z])/i;
+
+function findingOf(given: unknown, id: string): { readonly ok: true; readonly finding: Finding } | Refused {
+    if (!isRecord(given) || typeof given.text !== 'string') return refuse(`${id} has a finding without a text.`);
+    const text = oneLine(given.text);
+    if (text === '' || text.length > MAX.text) return refuse(`A finding of ${id} is empty or longer than ${MAX.text} characters.`);
+    const word = claimsIn(text)[0]?.word ?? RESULT.exec(text)?.[0];
+    if (word !== undefined) return refuse(`A finding of ${id} uses "${word}", which reads as a result. Say what is there and what is not.`);
+    if (given.where === undefined) return { ok: true, finding: { text } };
+    if (typeof given.where !== 'string' || given.where.length > MAX.where || oneLine(given.where) !== given.where || !/[./\\]/.test(given.where)) return refuse(`A finding of ${id} does not say where as a file.`);
+    return { ok: true, finding: { text, where: given.where } };
+}
+
+/** What a caller gave as a report, checked: controls Genie has, each once, each with what its state rests on. */
+export function reportInputOf(given: unknown, content: ComplianceContent): { readonly ok: true; readonly input: ReportInput } | Refused {
+    if (!isRecord(given) || typeof given.flow !== 'string' || given.flow.length > 40 || !FLOW.test(given.flow)) return refuse('A report names its review in small letters, like gap-review.');
+    if (!Array.isArray(given.controls) || given.controls.length === 0 || given.controls.length > MAX.controls) return refuse('A report has at least one control.');
+    const known = new Set<string>(content.controls.map((c) => c.id));
+    const controls: ControlFindings[] = [];
+    for (const one of given.controls as unknown[]) {
+        const id = isRecord(one) ? one.id : null;
+        if (!isRecord(one) || typeof id !== 'string' || !known.has(id)) return refuse('A report names a control that Genie does not have.');
+        if (controls.some((c) => c.id === id)) return refuse(`${id} is in the report twice.`);
+        if (typeof one.state !== 'string' || !Object.hasOwn(FINDING_STATES, one.state)) return refuse(`${id} is seen, not_seen or not_assessed.`);
+        const state = one.state as FindingState;
+        const lists: Record<'seen' | 'missing' | 'ask', Finding[]> = { seen: [], missing: [], ask: [] };
+        for (const [key] of LISTS) {
+            const items = one[key] ?? [];
+            if (!Array.isArray(items) || items.length > MAX.items) return refuse(`${id}: ${key} is a list of at most ${MAX.items}.`);
+            for (const item of items) {
+                const found = findingOf(item, id);
+                if (!found.ok) return found;
+                lists[key].push(found.finding);
+            }
+        }
+        if (lists[LIST_OF[state]].length === 0) return refuse(`${id} is ${state} and does not say what that rests on (${LIST_OF[state]}).`);
+        controls.push({ id: id as ControlId, state, ...lists });
+    }
+    return { ok: true, input: { flow: given.flow, controls } };
+}
+
+/** Text that Markdown shows as it is, whatever is in it. */
+const plain = (text: string): string => text
+    .replace(/[\\`*_[\]<>#|~&!@$]/g, '\\$&')
+    .replace(/:(?=\/\/)/g, '\\:')
+    .replace(/\bwww\./gi, (w) => `${w.slice(0, -1)}\\.`)
+    .replace(/^[-+=]/, '\\$&')
+    .replace(/^(\d+)([.)])/, '$1\\$2');
+
+const bodyOf = (c: ControlFindings): string => [
+    FINDING_STATES[c.state],
+    ...LISTS.flatMap(([key, label]) => (c[key].length === 0 ? [] : ['', label, ...c[key].map((f) => `- ${plain(f.text)}${f.where === undefined ? '' : ` (${plain(f.where)})`}`)])),
+].join('\n');
+
+/** An earlier report, as the next one needs it. */
+export type EarlierReport =
+    | { readonly state: 'none' }
+    /** Each control's part, by its id. */
+    | { readonly state: 'known'; readonly name: string; readonly bodies: ReadonlyMap<string, string> }
+    | { readonly state: 'not_known'; readonly name: string };
+
+const CHECKED = 'Content checked ';
+
+/** A report read back. Not whole, not ours, newer, or in conflict is not known, never "nothing was in it". */
+export function readReport(name: string, text: string | null): EarlierReport {
+    const notKnown: EarlierReport = { state: 'not_known', name };
+    if (text === null) return notKnown;
+    const lines = text.replace(/\r\n/g, '\n').trimEnd().split('\n');
+    if (Number(MARK.exec(lines[0] ?? '')?.[1] ?? Infinity) !== VERSION || lines.at(-1) !== END || lines.some((l) => /^(?:<{7}|={7}|>{7})(?: |$)/.test(l))) return notKnown;
+    const bodies = new Map<string, string>();
+    for (const section of lines.slice(0, -1).join('\n').split(/\n(?=## )/).slice(1)) {
+        const [heading = '', ...rest] = section.split('\n');
+        const id = /^## (CTRL-[A-Z0-9]+-\d+)(?: |$)/.exec(heading)?.[1];
+        if (id === undefined) continue;
+        const body = rest.filter((l) => !l.startsWith(CHECKED)).join('\n').trim();
+        if (bodies.has(id) || !(Object.values(FINDING_STATES) as string[]).includes(body.split('\n')[0]!)) return notKnown;
+        bodies.set(id, body);
+    }
+    return { state: 'known', name, bodies };
+}
+
+function sinceThen(input: ReportInput, earlier: EarlierReport, content: ComplianceContent): string[] {
+    if (earlier.state === 'none') return ['This is the first report of this review.'];
+    if (earlier.state === 'not_known') return [`What changed is not known: ${earlier.name} cannot be read.`];
+    const fresh: string[] = [], changed: string[] = [], same: string[] = [];
+    for (const c of input.controls) {
+        const before = earlier.bodies.get(c.id), now = bodyOf(c);
+        if (before === undefined) fresh.push(c.id);
+        else if (before === now) same.push(c.id);
+        else {
+            const was = before.split('\n')[0]!;
+            changed.push(was === FINDING_STATES[c.state] ? `- Changed: ${c.id}, with other findings` : `- Changed: ${c.id}, from "${was}" to "${FINDING_STATES[c.state]}"`);
+        }
+    }
+    const here = new Set<string>(input.controls.map((c) => c.id)), known = new Set<string>(content.controls.map((c) => c.id));
+    const gone = [...earlier.bodies.keys()].filter((id) => !here.has(id));
+    // An id only the earlier file knows is that file's word, and is not repeated.
+    const named = gone.filter((id) => known.has(id));
+    const row = (label: string, ids: readonly string[]): string[] => (ids.length === 0 ? [] : [`- ${label}: ${ids.join(', ')}`]);
+    return [`Compared with ${earlier.name}, by the controls' ids.`, '', ...changed, ...row('New', fresh), ...row('Not in this one', named), ...(gone.length > named.length ? ['- The last one also has controls that Genie does not have.'] : []), ...row('The same', same)];
+}
+
+export function reportText(input: ReportInput, on: IsoDate, earlier: EarlierReport, content: ComplianceContent): string {
+    const records = new Map(content.controls.map((c) => [c.id, c]));
+    return [
+        `<!-- genie compliance report, version ${VERSION} -->`,
+        `# Compliance report: ${input.flow}, ${on}`,
+        '',
+        'What was found in this repo on that day. It does not say whether a law, a contract or a scheme is met; a person decides that.',
+        '',
+        '## Since the last report',
+        '',
+        ...sinceThen(input, earlier, content),
+        ...input.controls.flatMap((c) => {
+            const record = records.get(c.id)!;
+            const late = record.volatile && record.recheck_by < on;
+            return ['', `## ${c.id} ${oneLine(record.title)}`, '', bodyOf(c), '', `${CHECKED}${record.as_of}${late ? '; it may be out of date' : ''}.`];
+        }),
+        '',
+        END,
+        '',
+    ].join('\n');
+}
+
+/** `2026-12-23-gap-review.md`, then `2026-12-23-gap-review.2.md`: a review's name has no dot, so neither is read as another's. */
+const nameOf = (on: IsoDate, flow: string, n: number): string => `${on}-${flow}${n === 1 ? '' : `.${n}`}.md`;
+
+/** The next report's name, and the last one of the same review, out of what is in the folder. */
+export function reportPlace(names: readonly string[], flow: string, on: IsoDate): { readonly name: string; readonly reads: string | null } {
+    const mine = names.flatMap((name) => {
+        const m = /^(\d{4}-\d{2}-\d{2})-([a-z0-9-]+)(?:\.([1-9]\d{0,5}))?\.md$/i.exec(name);
+        return m && m[2]!.toLowerCase() === flow && realDay(m[1]) ? [{ name, on: m[1]!, n: Number(m[3] ?? 1) }] : [];
+    }).sort((a, b) => (a.on === b.on ? a.n - b.n : a.on < b.on ? -1 : 1));
+    const today = mine.filter((r) => r.on === on).map((r) => r.n);
+    return { name: nameOf(on, flow, today.length === 0 ? 1 : Math.max(...today) + 1), reads: mine.at(-1)?.name ?? null };
+}
