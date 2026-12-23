@@ -555,6 +555,16 @@ pub fn show_updates(ctx: std::sync::Arc<crate::control::Context>) -> bool {
     proxy.send_event(Resident::ShowUpdates(ctx)).is_ok()
 }
 
+type UpdatesWindow = (tao::window::Window, wry::WebView, std::sync::Arc<crate::control::Context>);
+
+/// The Updates window closed, in any of its ways: "Back on the version that worked" on it has been seen (Tynn #1232).
+fn updates_closed(updates: &mut Option<UpdatesWindow>) {
+    UPDATES_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Some((_, _, ctx)) = updates.take() {
+        ctx.updates.dismiss_back();
+    }
+}
+
 static UPDATES_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -607,7 +617,10 @@ fn updates_act(ctx: std::sync::Arc<crate::control::Context>, msg: Value, proxy: 
                     }
                 }
             }
+            // "See updates" on "Back on the version that worked" (Tynn #1232): the list, now and at every opening after.
+            "seeUpdates" => ctx.updates.dismiss_back(),
             "openGenie" => {
+                ctx.updates.dismiss_back();
                 if let Err(why) = crate::control::open_window(&ctx) {
                     ui_say!("genie: updates window: Open Genie: {why}");
                 }
@@ -678,7 +691,7 @@ pub fn run_resident(data_dir: PathBuf) -> Result<(), String> {
     let mut context = WebContext::new(Some(data_dir));
     let mut open: std::collections::HashMap<tao::window::WindowId, (tao::window::Window, wry::WebView, std::sync::mpsc::Sender<bool>, String)> = Default::default();
     // L6: the Updates window, one at most, and the launcher it shows.
-    let mut updates: Option<(tao::window::Window, wry::WebView, std::sync::Arc<crate::control::Context>)> = None;
+    let mut updates: Option<UpdatesWindow> = None;
     // #1514/#1515: the tray panel and the launch pad, one of each at most.
     let mut panel: Option<OpenSurface> = None;
     let mut pad: Option<OpenSurface> = None;
@@ -907,10 +920,7 @@ pub fn run_resident(data_dir: PathBuf) -> Result<(), String> {
                             window.set_minimized(true);
                         }
                     }
-                    Some("close") | Some("later") => {
-                        UPDATES_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
-                        updates = None;
-                    }
+                    Some("close") | Some("later") => updates_closed(&mut updates),
                     Some(_) => {
                         if let Some((_, _, ctx)) = &updates {
                             updates_act(std::sync::Arc::clone(ctx), msg, proxy.clone());
@@ -920,8 +930,7 @@ pub fn run_resident(data_dir: PathBuf) -> Result<(), String> {
                 }
             }
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if updates.as_ref().map_or(false, |(w, _, _)| w.id() == window_id) => {
-                UPDATES_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
-                updates = None;
+                updates_closed(&mut updates);
             }
             Event::UserEvent(Resident::CancelAsks) => {
                 for (_, (window, webview, reply, title)) in open.drain() {

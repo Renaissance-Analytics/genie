@@ -116,8 +116,14 @@ impl Shared {
     }
     /// Why `what` was not updated, said on its row until it is asked again.
     pub fn apply_failed(&self, what: &str, why: &str) {
+        let build = if what == "host" { self.ready_host() } else { None };
+        self.build_failed(what, build, why);
+    }
+    /// The same, with the build it was for (Tynn #1232): once a newer one is on offer, it is that old update's failure, not
+    /// the newer one's (`view_tracks`).
+    fn build_failed(&self, what: &str, build: Option<String>, why: &str) {
         let at = self.failures.fetch_add(1, Ordering::SeqCst) + 1;
-        self.apply_failed.lock().unwrap_or_else(|p| p.into_inner()).insert(what.to_string(), json!({"why": why, "at": at}));
+        self.apply_failed.lock().unwrap_or_else(|p| p.into_inner()).insert(what.to_string(), json!({"why": why, "at": at, "build": build}));
         if what == "host" {
             self.keep();
         }
@@ -164,7 +170,10 @@ impl Shared {
     fn host_phase(&self, phase: &str, from: Option<&str>, to: &str, said: Option<String>) {
         if phase == "failed" {
             let why = said.clone().unwrap_or_else(|| "The host's update did not happen.".to_string());
-            self.apply_failed("host", &why);
+            self.build_failed("host", Some(to.to_string()).filter(|t| !t.is_empty()), &why);
+        }
+        if phase == "rolled-back" {
+            self.build_failed("host", Some(to.to_string()), said.as_deref().unwrap_or("Genie went back to the host it had."));
         }
         if phase == "done" {
             self.apply_asked("host");
@@ -182,7 +191,18 @@ impl Shared {
         self.taken_up.store(false, Ordering::SeqCst);
         self.keep();
     }
-    pub fn dismiss_back(&self) {}
+    /// THE PERSON HAS SEEN "BACK ON THE VERSION THAT WORKED" (Tynn #1232): a button of it, or the Updates window closed with it.
+    /// Kept with the host's update, so neither the next window nor the next launcher shows it again; the host's row says it.
+    pub fn dismiss_back(&self) {
+        {
+            let mut h = self.host_update.lock().unwrap_or_else(|p| p.into_inner());
+            if h["phase"] != "rolled-back" || h["dismissed"] == true {
+                return;
+            }
+            h["dismissed"] = json!(true);
+        }
+        self.keep();
+    }
     pub fn set_launcher_why(&self, why: Option<String>) {
         *self.launcher_why.lock().unwrap_or_else(|p| p.into_inner()) = why;
     }
@@ -495,9 +515,20 @@ pub fn restore(shared: &Shared, roots: &Roots) {
         }
         return;
     }
-    // Over, and not done: its words. A host that went back is said on its row too; the "back on" screen was shown already.
+    // Over, and not done: its words on the host's row. A host that went back has its screen once too, unless it was dismissed.
+    // A launcher from before Tynn #1232 kept no `failed` of it and showed the screen at every opening: there it was seen.
+    if phase == "rolled-back" {
+        let mut back = h.clone();
+        if v["failed"].is_null() {
+            back["dismissed"] = json!(true);
+        }
+        shared.set_host_update(back);
+    }
     if let Some(why) = v["failed"].as_str().or_else(|| h["said"].as_str()) {
-        shared.apply_failed("host", why);
+        shared.build_failed("host", Some(to).filter(|t| !t.is_empty()), why);
+        if phase == "rolled-back" {
+            return;
+        }
         // As it was read: the build it was for says when it is over, to the launcher after this one too.
         write_kept(&file, &v);
     }
@@ -601,15 +632,24 @@ pub fn view_tracks(shared: &Shared, roots: &Roots) -> Value {
         }
         if row["state"] == "ready" {
             if let Some(f) = shared.failure_of(track.as_str()) {
-                row["applyFailed"] = f;
+                // The failure of an older update than the one on offer (Tynn #1232) is a line about the past, no reason to Retry.
+                let older = matches!((f["build"].as_str(), row["offer"]["build"].as_str()), (Some(was), Some(now)) if compare_track_builds(now, was) == std::cmp::Ordering::Greater);
+                row[if older { "earlier" } else { "applyFailed" }] = f;
             }
         }
         rows.push(row);
     }
+    let mut update = with_agent_states(shared, roots, shared.host_update());
+    // The host went back, and a newer update than the one that failed is ready: the list is what the person needs (Tynn #1232).
+    if update["phase"] == "rolled-back" {
+        let failed = update["to"].as_str().unwrap_or("").to_string();
+        let newer = rows.iter().any(|r| r["track"] == "host" && r["state"] == "ready" && r["offer"]["build"].as_str().map_or(false, |b| compare_track_builds(b, &failed) == std::cmp::Ordering::Greater));
+        update["newer"] = json!(newer);
+    }
     json!({
         "tracks": rows,
         "checkedAt": *shared.checked_at.lock().unwrap_or_else(|p| p.into_inner()),
-        "hostUpdate": with_agent_states(shared, roots, shared.host_update()),
+        "hostUpdate": update,
         "said": shared.said.lock().unwrap_or_else(|p| p.into_inner()).clone(),
         "ready": shared.ready_count(),
     })
