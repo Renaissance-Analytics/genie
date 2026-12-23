@@ -104,6 +104,13 @@ describe('a rules file Codex would not load stops every turn, so Genie never wri
         ['a protocol it does not know', 'network_rule(host="example.invalid", protocol="gopher", decision="allow")\n'], ['every host', 'network_rule(host="*", protocol="https", decision="allow")\n'], ['a program by a relative path', 'host_executable(name="git", paths=["git"])\n']])('%s: the file stays, and no allow rule follows', (_, bad) => {
         expect(codexRulesOf([bad, rest])).toMatchObject({ text: rule(['rm'], 'forbidden'), unread: 1, heldAllow: 1 });
     });
+    it.each([['an empty word', 'prefix_rule(pattern=[""], decision="allow")\n'], ['a network rule that says forbidden', 'network_rule(host="example.invalid", protocol="https", decision="forbidden")\n'],
+        ['one that says deny', 'network_rule(host="example.invalid", protocol="https", decision="deny")\n'], ['an empty file', '']])('%s: Codex loads it (measured, 0.180.0), so it follows with the rest', (_, good) => {
+        expect(codexRulesOf([good, rest])).toMatchObject({ text: `${good}${rest}`, unread: 0, heldAllow: 0 });
+    });
+    it('a reason that is no text: the file stays', () => {
+        for (const bad of ['prefix_rule(pattern=["a"], justification=["b"])\n', 'network_rule(host="example.invalid", protocol="https", decision="deny", justification=["b"])\n']) expect(codexRulesOf([bad, rest]), bad).toMatchObject({ text: rule(['rm'], 'forbidden'), unread: 1, heldAllow: 1 });
+    });
     it('a blank reason is left out', () => {
         expect(codexRulesOf(['prefix_rule(pattern=["a"], decision="prompt", justification=" ")\n']).text).toBe(rule(['a'], 'prompt'));
     });
@@ -118,6 +125,36 @@ describe('a rules file Codex would not load stops every turn, so Genie never wri
         put(join(main, 'rules', 'default.rules'), rule(['npm'], 'allow'));
         apply();
         expect([read(RULES_FILE), at('approval_policy')]).toEqual([rule(['npm'], 'allow'), 'never']);
+    });
+});
+
+describe('which sandbox Codex uses on Windows follows', () => {
+    const WRITE = 'sandbox_mode = "workspace-write"\n';
+    it('without it workspace-write is read-only there (measured, 0.180.0): the account may write where the main one may', () => {
+        for (const kind of ['unelevated', 'elevated']) { config(`${WRITE}[windows]\nsandbox = "${kind}"\n`); apply(); expect([at('sandbox_mode'), at('windows', 'sandbox')]).toEqual(['workspace-write', kind]); }
+        // Gone from the main one, gone here; and with that part off it does not come.
+        config(WRITE); apply();
+        expect(mine()).not.toContain('windows');
+        config(`${WRITE}[windows]\nsandbox = "unelevated"\n`); apply(['look']);
+        expect(at('windows', 'sandbox')).toBeUndefined();
+    });
+    it('nothing else of its table comes along, and a value Genie does not know is said', () => {
+        config(`[windows]\nsandbox = "other"\nnote = "${SECRET}"\n`);
+        apply();
+        expect(mine()).not.toContain('windows');
+        expect(host().s.view('codex')!.missing).toBe('A Windows sandbox Genie does not know stayed with Main, so your other accounts run without it.');
+    });
+    it('changed or taken out in the account, it stays so', () => {
+        config(`${WRITE}[windows]\nsandbox = "unelevated"\n`); apply();
+        expect(at('windows', 'sandbox')).toBe('unelevated');
+        writeFileSync(join(dir, 'config.toml'), withTomlValue(mine(), ['windows', 'sandbox'], undefined)!);
+        apply(); apply();
+        expect(at('windows', 'sandbox')).toBeUndefined();
+    });
+    it('the chosen profile counts', () => {
+        config(`profile = "w"\n${WRITE}[windows]\nsandbox = "elevated"\n[profiles.w.windows]\nsandbox = "unelevated"\n`);
+        apply();
+        expect(at('windows', 'sandbox')).toBe('unelevated');
     });
 });
 
