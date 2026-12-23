@@ -58,7 +58,7 @@ export const CONTROLS: readonly Control[] = [
         requirement_ids: ['REQ-SOC2-CRITERIA', 'REQ-ISO27001-SOA', 'REQ-ISO27701-ROLES', 'REQ-HITRUST-TIMING', 'REQ-NIS2-MEASURES', 'REQ-CCPA-AUDIT', 'REQ-SAFEGUARDS-PROGRAM'], source_ids: ['SRC-NIST-53', 'SRC-ISO27001-SOA'],
     },
     {
-        id: 'CTRL-GOV-04', title: 'A register of what applies to you', ...SEEN,
+        id: 'CTRL-GOV-04', title: 'A register of what applies to you', ...changing('2026-12-22', '2027-01-31'),
         implementation: 'List the laws, customer clauses and schemes that apply, in which role and country, what is left out and why, and what nobody has decided yet. Each entry has a source and somebody who looked at it. Do it before you sign.',
         evidence: 'The register, the clauses it comes from, and the advice you took.',
         cadence: 'Before a contract is signed, and at a large change',
@@ -71,6 +71,9 @@ export const CONTROLS: readonly Control[] = [
             needs_your_go: false,
         },
         requirement_ids: ['REQ-SOC2-DESCRIPTION', 'REQ-ISO27001-SOA', 'REQ-HITRUST-LEVEL', 'REQ-FEDRAMP-PATH', 'REQ-CMMC-SAFEGUARD', 'REQ-PCI-SCOPE', 'REQ-GDPR-BASIS', 'REQ-NIS2-REGISTRY', 'REQ-CCPA-SCOPE', 'REQ-HIPAA-CONTRACTS', 'REQ-HBNR-CONTRACT', 'REQ-CIRCIA-WATCH'], source_ids: ['SRC-GENIE'],
+        answers: [
+            { ask: 'Is a draft or a proposal already the law?', answer: 'No. What counts is the text in force. A proposal can still change, or never come: the stricter HIPAA Security Rule of January 2025 is one, and so is the EU\'s Digital Omnibus. A text that was adopted can still have a later day from which it must be followed, like the HIPAA rule of November 2026 on people\'s records. So look for that day too.', see: ['OBL-HIPAA', 'OBL-GDPR', 'OBL-NIS2', 'OBL-DORA', 'OBL-EU-DATA-ACT', 'OBL-CIRCIA', 'OBL-SOC2'], limits: 'Only the changes we found are in the records, each as it stood on the day it was checked.', source_ids: ['SRC-HIPAA-PROPOSAL', 'SRC-HIPAA-AGENDA', 'SRC-HIPAA-ACCESS', 'SRC-EU-OMNIBUS', 'SRC-EU-OMNIBUS-STATUS'] },
+        ],
     },
 
     // Identity and access
@@ -196,7 +199,7 @@ export const CONTROLS: readonly Control[] = [
         },
         requirement_ids: ['REQ-GDPR-SECURITY', 'REQ-NIST-SSDF-PRACTICES', 'REQ-OWASP-ASVS-LEVEL', 'REQ-SAFEGUARDS-PROGRAM'], source_ids: ['SRC-NIST-53', 'SRC-FTC-SAFEGUARDS'],
         answers: [
-            { ask: 'Do we have to have a penetration test every year?', answer: 'Not everybody. The FTC Safeguards Rule asks its institutions for one a year unless they have continuous monitoring, and a customer\'s contract can ask for one. Look at what applies to you.', source_ids: ['SRC-FTC-SAFEGUARDS'] },
+            { ask: 'Does everybody have to have a penetration test every year?', answer: 'Not everybody. The FTC Safeguards Rule asks its institutions for one a year unless they have continuous monitoring, and leaves out those with information on fewer than 5,000 consumers. The PCI form SAQ A-EP asks for one from outside every 12 months. A customer\'s contract can ask for one too. Look at what applies to you.', see: ['OBL-FTC-SAFEGUARDS', 'REQ-PCI-SAQ-A-EP'], limits: 'Only the laws and schemes in these records were looked at, and of PCI DSS only this form, in version 4.0.', source_ids: ['SRC-FTC-SAFEGUARDS', 'SRC-PCI-SAQ-A-EP'] },
         ],
     },
     {
@@ -555,6 +558,9 @@ export const CONTROLS: readonly Control[] = [
             needs_your_go: false,
         },
         requirement_ids: ['REQ-GDPR-PROCESSOR', 'REQ-GDPR-TRANSFERS', 'REQ-CCPA-SERVICE-PROVIDER', 'REQ-HIPAA-CONTRACTS', 'REQ-HITRUST-SUPPLIERS', 'REQ-PCI-SAQ-A', 'REQ-PCI-SAQ-D-SP', 'REQ-SAFEGUARDS-SUPPLIERS', 'REQ-DORA-CONTRACT', 'REQ-REGSP-VENDOR'], source_ids: ['SRC-NIST-53', 'SRC-GDPR', 'SRC-SOC2-GUIDE'],
+        answers: [
+            { ask: 'Does our cloud provider\'s certificate cover our product?', answer: 'No. It is about the provider\'s own service. Its SOC 2 report describes that service, and names what it counts on its customers to do. How you set it up, who can get in, and the product you build on it are yours to show. Your own SOC 2 report may leave the provider out, and then says so.', see: ['REQ-SOC2-DESCRIPTION', 'REQ-ISO27017-SHARED', 'REQ-HITRUST-SUPPLIERS'], limits: 'The guide we read is about SOC 2 reports. The ISO standards are sold and were not read, so for a certificate read the scope written on it.', source_ids: ['SRC-SOC2-GUIDE'] },
+        ],
     },
     {
         id: 'CTRL-VENDOR-03', title: 'Keep an eye on suppliers', ...SEEN,
