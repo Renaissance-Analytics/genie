@@ -1,16 +1,28 @@
 Genie
-Copyright (c) 2026 Wishborn
+Copyright (c) 2026 Renaissance Analytics
 
-You may read, use, change and share Genie for any noncommercial purpose, under
-the PolyForm Noncommercial License 1.0.0 and the added conditions below. Both
-apply. Commercial use needs a separate written agreement with Wishborn.
+Everyone may use Genie for free. Reading, changing and sharing it is under the
+PolyForm Noncommercial License 1.0.0. Selling Genie, or offering it as a paid
+product or service, needs a separate written agreement with
+Renaissance Analytics.
+
+The PolyForm text, the added permission and the added conditions below apply
+together. Where the PolyForm text is narrower than the added permission, the
+added permission counts.
 
 This makes Genie's source available to everyone. It is not an "open source"
-licence as the Open Source Initiative defines one, because it leaves out
-commercial use.
+licence as the Open Source Initiative defines one, because it does not let
+everyone sell Genie or offer it as a paid product or service.
 
-Required Notice: Copyright (c) 2026 Wishborn (https://github.com/Renaissance-Analytics/genie)
-Required Notice: Genie is made by Wishborn. Copies and changed versions keep the Genie name and this notice.
+Required Notice: Copyright (c) 2026 Renaissance Analytics (https://github.com/Renaissance-Analytics/genie)
+Required Notice: Genie is made by Renaissance Analytics. Copies and changed versions keep the Genie name and this notice.
+
+
+Added permission: free use for everyone
+
+Anyone, companies included, may install and use Genie for free, also at work and
+for paid work. This does not allow selling Genie, or offering it or a changed
+copy as a paid product or service.
 
 
 Added conditions: no rebranding
@@ -20,13 +32,15 @@ is the software; "a copy" is all or part of it, changed or not.
 
 1. Keep the credit. A copy you give to others, or let others use, keeps the
    Required Notice lines above and says, where its users can see it, that it is
-   Genie by Wishborn, or is based on Genie by Wishborn.
+   Genie by Renaissance Analytics, or is based on Genie by
+   Renaissance Analytics.
 2. Do not rebrand it. You may not offer a copy as your own product or as somebody
    else's, or remove or replace Genie's name so as to hide where it comes from.
 3. Say what you changed. A changed copy says that it was changed and by whom, and
-   does not suggest that Wishborn made or endorses the changes.
-4. No rights to the marks. The Genie and Wishborn names and logos stay
-   Wishborn's. You may use them only as these conditions ask.
+   does not suggest that Renaissance Analytics made or endorses the changes.
+4. No rights to the marks. The names and logos of Genie and of
+   Renaissance Analytics belong to Renaissance Analytics. You may use them
+   only as these conditions ask.
 
 
 Third-party parts
@@ -123,7 +137,7 @@ code that loads, checks and shows them is not part of it. That content is
 licensed under the Creative Commons Attribution 4.0 International licence
 (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/, with this credit:
 
-    produced with OpenAI Codex for Wishborn, revised by Genie's maintainers
+    produced with OpenAI Codex for Renaissance Analytics, revised by Genie's maintainers
 
 The NOTICE file in that folder belongs with it: it says what the content is not,
 and what in it belongs to others.

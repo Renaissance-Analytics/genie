@@ -8,7 +8,7 @@ appId: ai.tynn.genie
 # Programs\Genie because v1's package name is genie; measured 2026-10-10 when the first one-click
 # build landed in Programs\genie2 beside it. test/upgrade.test.ts holds both.
 productName: Genie
-copyright: Genie
+copyright: Copyright (c) 2026 Renaissance Analytics
 
 directories:
   output: release
