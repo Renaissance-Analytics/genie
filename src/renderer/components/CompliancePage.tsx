@@ -35,7 +35,7 @@ export interface ComplianceSurfaceProps extends Omit<ComplianceBodyProps, 'works
 }
 
 const NATURE: Readonly<Record<ObligationNature, string>> = { law: 'Law', contract: 'By contract', attestation: 'Report', certification: 'Certificate', voluntary: 'By choice' };
-const WHO: Readonly<Record<AnsweredBy, string>> = { person: 'a person', agent: 'an agent' };
+const WHO: Readonly<Record<AnsweredBy, string>> = { person: 'a person', guest: 'a guest', agent: 'an agent' };
 const WORD: Readonly<Record<YesNo, string>> = { yes: 'Yes', no: 'No' };
 const STALE = 'May be out of date';
 const MUTED = 'text-xs text-[var(--fg-3)]';

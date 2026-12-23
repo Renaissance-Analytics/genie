@@ -20,8 +20,12 @@ export const PROFILE_VERSION = 1;
 export const complianceFile = (name: string): string => `${COMPLIANCE_DIR}/${name}`;
 
 export type YesNo = 'yes' | 'no';
-/** An agent answers from what it read in the repo; a person knows. So who answered is part of the answer. */
-export type AnsweredBy = 'person' | 'agent';
+/**
+ * An agent answers from what it read in the repo; a person knows, and a guest is somebody the person let in (Tynn #1198).
+ * It is what was WRITTEN DOWN, never proof of who answered: whoever can edit the file can write it. A guest is no more
+ * than that word: the file is committed, so it holds no name and no account.
+ */
+export type AnsweredBy = 'person' | 'guest' | 'agent';
 
 export interface ProfileAnswer {
     readonly answer: YesNo;
