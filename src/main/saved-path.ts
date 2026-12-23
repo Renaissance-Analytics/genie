@@ -2,8 +2,9 @@ import type { Platform } from '../core/toolchain.js';
 import type { CommandRunner } from './toolchain-prober.js';
 import { refreshPersistedPath, type EnvPort } from './toolchain-ops.js';
 
-/** Looks closer together than this share one read: a machine without the CLI does not pay for it at each check. */
-export const SAVED_PATH_EVERY_MS = 30_000;
+/** Looks closer together than this share one read: a machine without the CLI does not pay for it (0.2 s) at each. Short: a person
+ * who installs one and presses the check has to be told of it. */
+export const SAVED_PATH_EVERY_MS = 5_000;
 /** The read is ended here, and the look stands as it was. */
 export const SAVED_PATH_LIMIT_MS = 10_000;
 

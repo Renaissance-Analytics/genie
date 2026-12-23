@@ -160,6 +160,11 @@ describe('an agent that starts', () => {
         expect(src.match(/checkProviderHealth\(/g)).toHaveLength(1);
         expect(src).toMatch(/const measureProvider = .*savedPath\.check\(\(\) => checkProviderHealth\(/);
         expect(src).toMatch(/providerReady: /);
+        // Found by a start: its row and its agents' health are read again. Every other tool is looked for on it too.
+        expect(src).toMatch(/void providerHealth\.refresh\(provider\);\s+hostFeatures\?\.toolFound\(/);
+        expect(src).toMatch(/nativeFeatureToolchain\(\{[^}]*providerHealth, savedPath,/);
+        const native = readFileSync(new URL('../src/main/feature-native-toolchain.ts', import.meta.url), 'utf8');
+        expect(native.match(/onSavedPath\(\(\) => probeTool/g)).toHaveLength(2);
     });
 });
 

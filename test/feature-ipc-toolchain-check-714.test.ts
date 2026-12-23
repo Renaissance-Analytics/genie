@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +8,9 @@ import { composeServices } from './helpers/compose-alone.js';
 import { type ComposedServices } from '../src/main/compose.js';
 import { handleFeatureAction, type FeaturePorts, type FeatureState } from '../src/main/feature-ipc.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
-import type { FeatureAction } from '../src/renderer/features.js';
+import type { FeatureAction, ToolchainSection } from '../src/renderer/features.js';
+import { looksOnOpen } from '../src/renderer/toolchain-view.js';
+import { until } from './helpers/until.js';
 
 /**
  * Tynn #714 in main: `toolchain.checkUpdates` checks the rows ONE AT A TIME (never two probes at once), pushes each row's
@@ -139,7 +142,40 @@ describe('#714 — the check, one tool at a time', () => {
     });
 });
 
+describe('the page opens within six hours of a scan', () => {
+    it('only what was not there is looked for, and found; the time of the last check stays', async () => {
+        answers['rustc'] = tool('rustc', '1.90.0', 'up-to-date', '1.90.0');
+        const snap = await act({ kind: 'toolchain.check' } as FeatureAction);
+        expect(order).toEqual(['rustc']);
+        const tc = snap.toolchain as unknown as { checkedAt: number; tools: ToolStatus[] };
+        expect(tc.tools.map((x) => [x.tool, x.installed])).toEqual([['git', '2.56.0'], ['composer', '2.10.2'], ['npm', '11.1.0'], ['rustc', '1.90.0']]);
+        expect(tc.checkedAt).toBe(1);
+    });
+
+    it('the page asks then, and not when everything is there and the scan is new (control)', () => {
+        const tc = (tools: ToolStatus[], checkedAt: number | null): ToolchainSection => ({ tools, checkedAt }) as ToolchainSection;
+        expect(looksOnOpen(tc(known(), 9_000), 9_000)).toBe(true);
+        expect(looksOnOpen(tc(known().slice(0, 3), 9_000), 9_000)).toBe(false);
+        expect(looksOnOpen(tc(known().slice(0, 3), 9_000), 9_000 + 6 * 3_600_000)).toBe(true);
+        expect(looksOnOpen(null, 9_000)).toBe(true);
+        expect(readFileSync('src/renderer/components/FeatureSurfaces.tsx', 'utf8')).toMatch(/!asked\.current && looksOnOpen\(tc, Date\.now\(\)\)/);
+    });
+});
+
 describe('#714 — Stop', () => {
+    it('during the look for what was not there: the rest is not looked for, and nothing says it was all checked', async () => {
+        let release!: () => void;
+        gate['rustc'] = new Promise<void>((resolve) => { release = resolve; });
+        const state = { ...scanned(), toolStatuses: [...known(), tool('go', null, 'not-installed')] };
+        const run = act({ kind: 'toolchain.checkUpdates' } as FeatureAction, state);
+        await until(() => order.includes('rustc'));
+        await act({ kind: 'toolchain.stopCheck' } as FeatureAction);
+        release();
+        const tc = (await run).toolchain as unknown as { checkedAt: number };
+        expect(order).toEqual(['git', 'composer', 'npm', 'rustc']);
+        expect(tc.checkedAt).toBe(1);
+    });
+
     it('stops after the tool in flight: the rest are not probed, the run is over, the last-checked time is NOT stamped', async () => {
         let release!: () => void;
         gate['composer'] = new Promise<void>((resolve) => { release = resolve; });

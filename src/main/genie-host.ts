@@ -2082,7 +2082,9 @@ async function main(): Promise<void> {
         providerReady: async (provider) => {
             const before = processEnv.get('PATH');
             await savedPath.check(() => locateProviderProgram(provider, realProviderHealthPorts(execFileRunner)), (program) => program === null);
-            if (processEnv.get('PATH') !== before) void providerHealth.refresh(provider);
+            if (processEnv.get('PATH') === before) return;
+            void providerHealth.refresh(provider);
+            hostFeatures?.toolFound(PROVIDER_TOOL[provider] ?? provider);
         },
         mcp: {
             setView: (view) => mcp!.setView(view as never),
@@ -2727,7 +2729,7 @@ async function main(): Promise<void> {
         progress,
         log: (line) => { say(line); lifecycleLog(line); },
     }, update, (outcome) => (outcome.kind === 'repaired' ? null : outcome.reason));
-    const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, download: downloadFeature, busy: step => hostFeatures?.busy(step),
+    const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, download: downloadFeature, busy: step => hostFeatures?.busy(step),
         // PHP security patches within a line (Tynn #1066): the php sites, a restart onto the new patch, the person's Deck
         // and the agents of each workspace with a site on it, told by Genie (an app's message, read as data).
         phpPatch: {

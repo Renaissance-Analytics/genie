@@ -19,10 +19,9 @@ import { browserRoute, classifyNavigation } from '../../core/browser-policy.js';
 import { mobilePageUrl } from '../../core/mobile.js';
 import { PairGuide } from './PairGuide.js';
 import { toneLabel, updateTarget, type ToolStatus } from '../../core/toolchain.js';
-import { shouldCheckUpdates } from '../../core/toolchain-indexes.js';
 import { isLineBound, notBelow, type LineBoundTool } from '../../core/toolchain-update.js';
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
-import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, cliFix, copiesWords, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
+import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, cliFix, copiesWords, formatElapsed, installNote, langView, looksOnOpen, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
 import { ToolLogo } from './ToolLogo.js';
 import { NAV_GROUPS, NEW_PROJECT_DEFAULTS, sectionOf, type SectionId } from '../../core/settings-nav.js';
 import { SETTINGS, searchSettings, type SettingDef } from '../../core/settings.js';
@@ -1346,7 +1345,8 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     const asked = useRef(false);
     useEffect(() => {
         // Open with a scan six hours old and it reads the newest versions again by itself (Tynn #1241); the host has the last word.
-        if (!asked.current && shouldCheckUpdates(tc?.checkedAt ?? null, Date.now())) {
+        // With one that is newer, the host looks only for what was not there.
+        if (!asked.current && looksOnOpen(tc, Date.now())) {
             asked.current = true;
             onAction({ kind: 'toolchain.check' });
         }

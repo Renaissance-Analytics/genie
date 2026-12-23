@@ -6,7 +6,9 @@
  *   1. No `claude` anywhere, and a `codex` that ends with an error: the list at the top and each card say the same of both.
  *   2. `claude` is then installed: on Windows into a folder only the machine's saved PATH names (as npm does), elsewhere as a
  *      script of the person's in ~/.local/bin, which Genie's PATH lacks. "Check for updates" finds it, with no restart of Genie.
- *   3. Not on Windows: its own installer then puts its copy there, a link to a version folder, and that one is found.
+ *   3. An agent that could not start for want of it then starts from its Start button, with Genie's MCP server, and answers. The
+ *      stand-in is scripts/stub-claude-cli-1067.mjs: a session of it speaks the real CLI's protocol.
+ *   4. Not on Windows: its own installer then puts its copy there, a link to a version folder, and that one is found.
  *
  *   node scripts/toolchain-cli-found-cdp.mjs [out-dir]
  *
@@ -17,10 +19,11 @@ import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 if (process.env.GENIE_TEST_MACHINE !== '1' && !['genie'].includes(process.env.USERNAME ?? process.env.USER ?? '')) {
     console.error('refusing: this starts Electron and writes the saved PATH; test machines only (GENIE_TEST_MACHINE=1)');
@@ -67,7 +70,26 @@ function program(dir, name, js) {
 }
 const VERSION = '2.1.300';
 const INSTALLED = '2.1.301';
-const claudeOf = (version) => `if (process.argv.includes('--version')) console.log('${version} (Claude Code)'); else console.log(JSON.stringify({ loggedIn: true }));`;
+/** Claude Code of this version at `dir/name`: npm's shim on Windows, a script elsewhere, over the stand-in in a folder of its own. Answers its state folder. */
+function claudeAt(dir, name, version) {
+    const own = join(root, `claude-${version}`), state = join(own, 'state');
+    mkdirSync(state, { recursive: true });
+    copyFileSync(resolve('scripts/stub-claude-cli-1067.mjs'), join(own, 'cli.mjs'));
+    writeFileSync(join(state, 'version.txt'), version);
+    writeFileSync(join(state, 'had-a-turn'), '1'); // its first turn is not the long one
+    mkdirSync(dir, { recursive: true });
+    if (WIN) {
+        const inPackage = join(dir, 'node_modules', '@anthropic-ai', 'claude-code');
+        mkdirSync(inPackage, { recursive: true });
+        writeFileSync(join(inPackage, 'cli.js'), `import(${JSON.stringify(pathToFileURL(join(own, 'cli.mjs')).href)});`);
+        writeFileSync(join(dir, `${name}.cmd`), shim('node_modules\\@anthropic-ai\\claude-code\\cli.js'));
+    } else {
+        writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${join(own, 'cli.mjs')}" "$@"\n`);
+        chmodSync(join(dir, name), 0o755);
+    }
+    return state;
+}
+const readOr = (file) => { try { return readFileSync(file, 'utf8'); } catch { return ''; } };
 const broken = join(root, 'broken');
 program(broken, 'codex', `console.error('codex: this copy is damaged'); process.exit(1);`);
 // The machine's own PATH without a folder that has either CLI, and the damaged Codex.
@@ -76,6 +98,11 @@ const folders = (Object.entries(process.env).find(([key]) => key.toLowerCase() =
 for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key];
 env.PATH = [broken, ...folders].join(delimiter);
 note(`left out of the PATH, as a CLI is in it: ${(process.env.PATH ?? process.env.Path ?? '').split(delimiter).filter((dir) => dir && !folders.includes(dir)).join(' ') || 'none'}`);
+// A workspace with a Claude agent, as a person's machine has it.
+const workspace = join(root, 'workspace');
+mkdirSync(workspace);
+execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
+const AGENT = JSON.parse(readFileSync(join(home, '.genie', 'runtime', 'agents.json'), 'utf8')).find((a) => a.provider === 'claude').id;
 const powershell = (command, vars = {}) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', env: { ...process.env, ...vars } }).trim();
 const electron = createRequire(import.meta.url)('electron');
 
@@ -204,6 +231,20 @@ const says = (key) => cdp.evaluate((k) => {
     return { list: inList?.textContent ?? null, listButton: inList?.querySelector('button')?.textContent.trim() ?? null, card: card?.textContent ?? null, cardButton: card?.querySelector('[data-card-primary] button')?.textContent.trim() ?? null };
 }, key);
 
+/** The agent's page: what it says of its state, and whether its session runs. */
+const agentSays = () => cdp.evaluate((id) => window.genieTest.agentDetail(id).then((d) => ({
+    running: d?.session?.running === true && d.session.starting === false, refusal: d?.refusal ?? null,
+    diagnosis: document.querySelector('[data-diagnosis-fault]')?.textContent ?? null, refused: document.querySelector('[data-start-refusal]')?.textContent ?? null,
+    canStart: Boolean(document.querySelector('[data-bar-actions] [data-action="start"], [data-bar-actions] [data-action="restart"]')) })), AGENT);
+/** Start, or Restart on an agent whose last start failed: the bar has one of the two. */
+const pressStart = () => click(cdp, '[data-bar-actions] [data-action="start"], [data-bar-actions] [data-action="restart"]');
+const goTo = (hash) => cdp.evaluate((to) => { window.location.hash = to; return true; }, hash);
+async function agentUntil(yes, ms) {
+    let said = await agentSays();
+    for (const end = Date.now() + ms; !yes(said) && Date.now() < end; said = await agentSays()) await sleep(500);
+    return said;
+}
+
 let app = launch();
 let cdp = null;
 let saved = null;
@@ -223,13 +264,24 @@ try {
     await sleep(400);
     await shot('2-the-two-cards');
 
+    // Its agent cannot start, and says why.
+    await goTo(`#genie://agent/${AGENT}?tab=stream`);
+    await agentUntil((s) => s.canStart, 30_000);
+    check(await pressStart(), '1f-start-pressed-without-the-cli');
+    const without = await agentUntil((s) => /not installed/i.test(`${s.diagnosis} ${s.refused} ${s.refusal}`), 60_000);
+    check(!without.running && /not installed/i.test(`${without.diagnosis} ${without.refused} ${without.refusal}`), '1g-the-agent-says-it-is-not-installed', JSON.stringify(without));
+    await shot('3-agent-without-the-cli');
+    await goTo('#genie://settings/toolchain');
+    await waitFor(cdp, `Boolean(document.querySelector('[data-surface="toolchain"] [data-tool-card="claude-code"]'))`, 30_000);
+
     // 2. INSTALLED WHILE GENIE RUNS
     const bin = WIN ? join(root, 'npm') : join(home, '.local', 'bin');
-    program(bin, 'claude', claudeOf(VERSION));
+    const state = claudeAt(bin, 'claude', VERSION);
     if (WIN) {
         saved = powershell("[Environment]::GetEnvironmentVariable('Path','User')");
         powershell("[Environment]::SetEnvironmentVariable('Path', ([Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:ADD), 'User')", { ADD: bin });
-        await sleep(31_000); // the saved PATH is read at most every 30 s
+        note(powershell("foreach ($hive in 'HKCU:\\Environment', 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment') { $key = Get-Item $hive; \"$hive $($key.GetValueKind('Path')): $($key.GetValue('Path', '', 'DoNotExpandEnvironmentNames'))\" }").replace(/\r?\n/g, '\n  '));
+        await sleep(6_000); // the saved PATH is read at most every 5 s
     }
     const host = hostPid();
     check(await click(cdp, '[data-action="toolchain-check-updates"]'), '2a-check-for-updates-clicked');
@@ -239,19 +291,41 @@ try {
     check(host !== null && hostPid() === host, '2c-by-the-same-genie-host');
     await cdp.evaluate(() => { document.querySelector('[data-tool-card="claude-code"]')?.scrollIntoView({ block: 'center' }); return true; });
     await sleep(400);
-    await shot('3-found');
+    await shot('4-found');
 
-    // 3. AS ITS OWN INSTALLER PUTS IT THERE
+    // 3. ITS AGENT STARTS, WITH NO RESTART OF GENIE
+    await goTo(`#genie://agent/${AGENT}?tab=stream`);
+    const ready = await agentUntil((s) => s.canStart && s.diagnosis === null, 30_000);
+    check(ready.diagnosis === null, '3a-the-agent-no-longer-says-not-installed', JSON.stringify(ready));
+    if (!ready.running) check(await pressStart(), '3b-start-pressed');
+    const runs = await agentUntil((s) => s.running, 60_000);
+    check(runs.running && runs.refused === null, '3c-the-agent-runs', JSON.stringify(runs));
+    const events = () => readOr(join(state, 'events.log'));
+    const session = () => events().split('\n').find((line) => / session start /.test(line)) ?? '';
+    note(`the stand-in's session: ${session().slice(0, 900)}`);
+    let servers = [];
+    try { servers = Object.keys(JSON.parse(readFileSync(/--mcp-config (.+?\.json)/.exec(session())?.[1] ?? '', 'utf8')).mcpServers ?? {}); } catch (error) { note(`its MCP file: ${error.code ?? error.message}`); }
+    check(servers.includes('genie'), '3d-it-was-given-genies-mcp-server', servers.join(' '));
+    await cdp.evaluate((id) => { void window.genieTest.prompt(id, 'Say something.'); return true; }, AGENT);
+    let answered = false;
+    for (const end = Date.now() + 60_000; !answered && Date.now() < end;) { answered = /(?<!reading )turn 1 ended/.test(events()); if (!answered) await sleep(500); }
+    check(answered, '3e-it-answers', answered ? '' : events().slice(-600));
+    await sleep(1_000);
+    await shot('5-agent-runs');
+    check(host !== null && hostPid() === host, '3f-still-the-same-genie-host');
+
+    // 4. AS ITS OWN INSTALLER PUTS IT THERE
     if (!WIN) {
         const versions = join(home, '.local', 'share', 'claude', 'versions');
-        program(versions, INSTALLED, claudeOf(INSTALLED));
+        claudeAt(versions, INSTALLED, INSTALLED);
         rmSync(join(bin, 'claude'));
         symlinkSync(join(versions, INSTALLED), join(bin, 'claude'));
-        check(await click(cdp, '[data-action="toolchain-check-updates"]'), '3a-check-for-updates-clicked');
+        await goTo('#genie://settings/toolchain');
+        check(await waitFor(cdp, `Boolean(document.querySelector('[data-action="toolchain-check-updates"]'))`) && await click(cdp, '[data-action="toolchain-check-updates"]'), '4a-check-for-updates-clicked');
         const own = await waitFor(cdp, [(version) => document.querySelector('[data-tool-card="claude-code"]')?.textContent.includes(version) === true, INSTALLED], 120_000);
         const now = await says('claude-code');
-        check(own && !/isn't installed/.test(now.list ?? '') && !/Not installed/.test(now.card ?? ''), '3b-the-installers-copy-is-found', JSON.stringify(now));
-        await shot('4-installers-copy');
+        check(own && !/isn't installed/.test(now.list ?? '') && !/Not installed/.test(now.card ?? ''), '4b-the-installers-copy-is-found', JSON.stringify(now));
+        await shot('6-installers-copy');
     }
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.message : String(error));

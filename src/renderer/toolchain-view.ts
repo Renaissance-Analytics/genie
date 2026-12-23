@@ -17,6 +17,7 @@
 import type { ToolStatus } from '../core/toolchain.js';
 import { PREREQUISITES, updateTarget } from '../core/toolchain.js';
 import { DOCKER_DAEMON_WORDS } from '../core/docker-engine.js';
+import { shouldCheckUpdates } from '../core/toolchain-indexes.js';
 import { newerOnLine, patchWithinLine } from '../core/toolchain-update.js';
 import type { FeatureAction, InstallPreview, ToolchainSection } from './features.js';
 
@@ -444,3 +445,7 @@ export function unpinnedSitesLine(current: string | null, system: string | null,
     if (listed) return 'Sites with no version chosen cannot start until one of these is the default: choose it above.';
     return 'Sites with no version chosen cannot start until PHP is installed: there is no system PHP.';
 }
+
+/** Does the Toolchain page ask the host as it opens: never scanned, a scan that is old, or a tool that was not there. */
+export const looksOnOpen = (tc: ToolchainSection | null | undefined, now: number): boolean =>
+    shouldCheckUpdates(tc?.checkedAt ?? null, now) || (tc?.tools ?? []).some((t) => t.installed === null);

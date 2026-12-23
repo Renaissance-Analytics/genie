@@ -461,6 +461,9 @@ export class HostFeatures {
         await this.#reprobe(langs.flatMap(rowsOfLang));
     }
 
+    /** A tool came on this machine outside the Toolchain (an agent's start found its CLI): its row is read again. */
+    toolFound(tool: string): void { void this.#reprobe([tool]); }
+
     /**
      * Tynn #1130: …and the PHP ROW is read again. A background patch moves the default (8.4.28 → 8.4.29), and the row kept
      * the last full scan: the launcher's Updates read "PHP 8.4.28" with 8.4.29 installed.

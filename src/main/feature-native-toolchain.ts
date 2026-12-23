@@ -7,6 +7,7 @@ import { writeCliUpdateMark } from './cli-update-marks.js';
 import { execFileRunner, probeToolLive, probeToolsLive, execFileText } from './toolchain-runner.js';
 import { latestIndex, runUpdate, type CommandRunner, type LanguageUpdatePorts } from './toolchain-prober.js';
 import { pacmanDbPath, pacmanSync, withPacmanLatest } from './pacman.js';
+import type { SavedPath } from './saved-path.js';
 import { planInstall, withProviderHealth, type PackageManager, type Platform } from '../core/toolchain.js';
 import { applyPlaywrightEnv, checkAndRepair, detectPackageManager, rememberedPackageManager, ensurePhpCaBundle, installTool, nodeToolchainFs, phpCaBundleNow, phpWorkerEnv, preferGenieNode, processEnv, refreshPersistedPath, restoreToolchainEnv, toolchainPaths, type ToolchainOpsPorts } from './toolchain-ops.js';
 import { listDefaults, nodeLinkFs, restoreDefaultsEnv, setDefault } from './toolchain-defaults.js';
@@ -45,6 +46,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     cliDrain?: NonNullable<FeaturePorts['toolchain']>['cliDrain'];
     /** Tynn #1163: a scan's own run of an agent CLI (`claude --version`) takes its turn with that CLI's updates. Absent = at once. */
     cliReading?: <T>(provider: string, read: () => Promise<T>) => Promise<T>;
+    /** What is not found is looked for once more on the PATH Windows has saved (saved-path.ts). Absent = on Genie's own PATH alone. */
+    savedPath?: SavedPath;
 
     /**
      * PHP security patches within a line (Tynn #1066, main/php-patch-keeper.ts): the php sites, their restart, the
@@ -298,6 +301,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         const run = () => execFileRunner(binary, args, options);
         return provider !== undefined && deps.cliReading ? deps.cliReading(provider, run) : run();
     };
+    const onSavedPath = <T>(look: () => Promise<T>, missing: (found: T) => boolean): Promise<T> => (deps.savedPath ? deps.savedPath.check(look, missing) : look());
     // One that failed is not run again at every start, and its row says so (Tynn #1155).
     const cliFailures = new CliUpdateFailures(join(toolchainDataDir(), 'cli-update-failures.json'));
     const agentRows = async (statuses: ToolStatus[]): Promise<ToolStatus[]> => withDocker(withUpdateFailures(withProviderHealth(statuses, await providerHealth.refreshAll()), cliFailures));
@@ -306,10 +310,10 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             repairCli: (provider, progress) => runCliRepair(provider, cliPorts(progress)),
             // Not signed in on the Toolchain: the provider's own login, as the Agent view's Log in opens it (Tynn #698).
             // An agent CLI the health check finds cannot run reads Broken, with why (Tynn #698).
-            probe: async () => agentRows(await probeToolsLive(latestFor, probeRunner)),
+            probe: async () => agentRows(await onSavedPath(() => probeToolsLive(latestFor, probeRunner), (found) => found.some((t) => t.installed === null))),
             // Tynn #714: one tool, for the one-at-a-time "Check for updates".
             probeTool: async (name) => {
-                const status = await probeToolLive(name, latestFor, probeRunner);
+                const status = await onSavedPath(() => probeToolLive(name, latestFor, probeRunner), (found) => found?.installed === null);
                 if (status === null) throw new Error('Genie does not manage this tool');
                 return (await agentRows([status]))[0]!;
             },
