@@ -152,7 +152,8 @@ import { randomUUID } from 'node:crypto';
 import { openAgentThread, openDurableStore, readHistory, readPromptRows, RUN_FIELD, ThreadStore } from '../core/thread-store.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { AttachmentReply } from '../core/thread-store.js';
-import type { OlderReply } from '../core/older-chat.js';
+import { olderAsk, type OlderReply } from '../core/older-chat.js';
+import { pageRows, readMessagesBefore } from '../core/thread-pages.js';
 import { promptDeliveries, type PromptAction, type PromptDelivery } from '../core/prompt-delivery.js';
 import { isProviderCommand, slashCommandOf, unsupportedSlashCommand } from '../core/provider-commands.js';
 import { lastNumberedTurn, numberRow, numberTurns } from '../core/turn-numbers.js';
@@ -2882,9 +2883,22 @@ export class SessionHost {
         }
     }
 
-    /** Nothing before the ledger is read yet (Tynn #1252, the red commit). */
-    olderMessages(_agentId: AgentId, _asked: unknown): Promise<OlderReply> {
-        return Promise.resolve({ ok: true, rows: [], before: null });
+    /**
+     * THE MESSAGES BEFORE THE LEDGER (Tynn #1252): the ledger is the newest rows, bounded, and tool rows and notices can be
+     * nearly all of them. A page of what the chat shows from before `ask.before`, read from this host's own store when a chat
+     * asks; the rows of the run now going are left out, they are live. Never waits for the writes still landing: they are
+     * newer than anything asked for here, and a busy agent always has some.
+     */
+    async olderMessages(agentId: AgentId, asked: unknown): Promise<OlderReply> {
+        const ask = olderAsk(asked);
+        if (ask === null) return { ok: false, reason: 'olderMessages names where to read before' };
+        try {
+            const run = this.#running.get(agentId)?.runId;
+            const page = await readMessagesBefore(this.#store(), agentId, ask, run === undefined ? {} : { run });
+            return { ok: true, rows: pageRows(agentId, page), before: page.before };
+        } catch (error) {
+            return { ok: false, reason: `the history could not be read (${error instanceof Error ? error.message : String(error)})` };
+        }
     }
 
     /**
@@ -2909,8 +2923,9 @@ export class SessionHost {
                     this.#histories.set(agentId, { before, rows, turns: lastNumberedTurn(rows) });
                     this.#emit(agentId);
                 })
-                // Announced too (Tynn #659): a window waiting on the read must hear it is over, or it waits for good.
-                .catch(() => { this.#histories.set(agentId, { before, rows: [], turns: 0 }); this.#emit(agentId); });
+                // Announced too (Tynn #659): a window waiting on the read must hear it is over, or it waits for good. And SAID
+                // (Tynn #1252): an empty ledger read as "nothing was recorded", and the chat showed its mail cards alone.
+                .catch(() => { this.#histories.set(agentId, { before, rows: [{ id: `${agentId}:earlier`, event: { kind: 'earlier', count: 0, turns: 0 }, at: null }], turns: 0 }); this.#emit(agentId); });
         }
         const loaded = cached !== undefined && cached !== 'loading' && cached.before === before ? cached : null;
         // Built ONCE per run (`#standInFor`), so serving it costs nothing per event: built per call, it walked the whole

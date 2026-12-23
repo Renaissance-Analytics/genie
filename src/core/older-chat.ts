@@ -1,3 +1,4 @@
+import { messageLines } from './chat-window.js';
 import type { StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 
@@ -39,13 +40,20 @@ export function olderAsk(value: unknown): OlderAsk | null {
  * The lines a row gives the chat to read. A thought is one: it is drawn closed. Mail and provider bookkeeping are none, so
  * neither ever counts as the conversation.
  */
-export function olderLines(_event: StreamEvent): number {
-    return 0;
+export function olderLines(event: StreamEvent): number {
+    if (event.kind === 'message') return (event.mail?.length ?? 0) > 0 ? 0 : messageLines(event);
+    if (event.kind === 'think') return event.text.trim() === '' ? 0 : 1;
+    return event.kind === 'stopped' || event.kind === 'divider' ? 1 : 0;
 }
 
 /** Whether these rows hold at least `lines` lines of messages. Read from the end, only as far as it needs. */
-export function holdsLines(_rows: readonly TimedEvent[], _lines: number): boolean {
-    return true;
+export function holdsLines(rows: readonly TimedEvent[], lines: number): boolean {
+    let held = 0;
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+        held += olderLines(rows[i]!.event);
+        if (held >= lines) return true;
+    }
+    return lines <= 0;
 }
 
 /**
@@ -53,8 +61,10 @@ export function holdsLines(_rows: readonly TimedEvent[], _lines: number): boolea
  * recorded row after it says from which position. `before: null` = it holds no recorded row at all (the read failed), so
  * the pages start from the end of the log. `null` = not cut: everything is in it.
  */
-export function ledgerCut(_rows: readonly TimedEvent[]): { readonly before: number | null } | null {
-    return null;
+export function ledgerCut(rows: readonly TimedEvent[]): { readonly before: number | null } | null {
+    if (rows[0]?.event.kind !== 'earlier') return null;
+    const at = /:h(\d+)$/.exec(rows[1]?.id ?? '');
+    return { before: at === null ? null : Number(at[1]) };
 }
 
 /** What the window holds of the log before an agent's ledger (renderer/older-chat.ts). */
