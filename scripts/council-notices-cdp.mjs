@@ -12,7 +12,7 @@
  *   - the council itself is made before the app starts, by Genie's own HostCouncils over the same keyring, because no page
  *     makes one yet (Tynn #867).
  * One picture of each kind of item, and the run checks that each leaves when it is decided:
- *   1 a proposal at the owner's gate   2 an escalation   3 objections below the threshold   4 a quorum that cannot be met
+ *   1 a proposal at the owner's gate, said once   2 an escalation, and a note refused for an env value in it   3 objections below the threshold   4 a quorum that cannot be met
  *   5 a member that must be asked and is gone
  * And the acceptance: three agents vote, a stopped one is woken by its mail, no item is there while nobody has to decide, and
  * the ruling is checked with Genie ended, by another program that has only the ruling and the public key.
@@ -62,6 +62,9 @@ const genieHome = join(home, '.genie');
 const runtime = join(genieHome, 'runtime');
 const workspacePath = join(root, 'sample-project');
 for (const d of [runtime, data, workspacePath, join(genieHome, 'credentials')]) mkdirSync(d, { recursive: true });
+/** A value of the workspace's env, for a note that holds it (Tynn #1199). */
+const ENV_VALUE = 'plum-tree-sample-9';
+writeFileSync(join(workspacePath, '.env'), `SAMPLE_API_KEY=${ENV_VALUE}\n`);
 writeFileSync(join(workspacePath, 'project.json'), `${JSON.stringify({ name: 'sample-project', repos: [{ name: 'sample-project', slug: 'host', path: '.' }], tynn: { projectId: PROJECT } }, null, 2)}\n`);
 writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: WORKSPACE, path: workspacePath }], null, 2));
 const stub = join(ROOT, 'scripts', 'stub-codex.mjs');
@@ -212,6 +215,23 @@ const shown = (part) => until(`the toast of ${part}`, () => toast(part), 45_000)
 const gone = (part) => until(`the toast of ${part} to leave`, async () => (await toast(part)) === null, 45_000);
 /** A real press on the toast's own button. */
 const press = (part, option) => ev((want, opt) => { const t = [...document.querySelectorAll('[data-approval-toast^="council_"]')].find((x) => x.getAttribute('data-approval-toast').includes(want)); const b = t?.querySelector(`[data-approval-option="${opt}"]`); if (!b) return false; b.click(); return true; }, part, option);
+/** Typed into that toast's note field, as the person does. */
+const typeNote = (part, text) => ev((want, words) => {
+    const t = [...document.querySelectorAll('[data-approval-toast^="council_"]')].find((x) => x.getAttribute('data-approval-toast').includes(want));
+    const field = t?.querySelector('[data-approval-note]');
+    const input = field?.matches('input') ? field : field?.querySelector('input');
+    if (!input) return false;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, words);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+}, part, text);
+/** What that toast's note field says before anything is typed. */
+const noteSays = (part) => ev((want) => {
+    const t = [...document.querySelectorAll('[data-approval-toast^="council_"]')].find((x) => x.getAttribute('data-approval-toast').includes(want));
+    return t?.querySelector('[data-approval-note] input, input[data-approval-note]')?.getAttribute('placeholder') ?? null;
+}, part);
+/** Every passing notice in the window, drawn or behind "+N more". */
+const passingNow = () => ev(`(() => { document.querySelector('[data-alert-more]')?.click(); return new Promise((r) => setTimeout(() => r([...document.querySelectorAll('[data-alert-toast]')].map((t) => t.textContent)), 300)); })()`);
 const waitingHere = () => ev(`window.genieTest.snapshot().then((s) => (s.deckItems ?? []).filter((i) => i.id.startsWith('council_')).map((i) => i.id))`);
 /** That toast alone: one item, one picture. `end`: scrolled to what is said last, where the votes are. */
 async function shotOf(name, part, end = false) {
@@ -326,9 +346,15 @@ try {
     const gated = await propose('gated');
     const words = await shown(`${gated}/start`) ?? '';
     check([`planner asks to put ${gated} to the council UI kit`, 'Approve opens the vote now', 'planner wrote, title: Use tabs for indentation', 'planner wrote, for it: Each reader'].every((w) => words.includes(w)), '1a-the-gate-says-what-is-asked-and-what-to-do', words.slice(0, 240));
-    const passing = await ev(`document.body.innerText`);
-    check(!passing.includes('@—') && passing.includes('Waits for approval'), '1g-the-passing-toast-names-the-agent-alone');
+    // SAID ONCE (Tynn #1199): the card that stays, and no passing notice beside it.
+    const passing = (await passingNow()).filter((t) => t.includes('Waits for approval'));
+    check(passing.length === 0, '1g-no-passing-notice-says-it-beside-its-card', JSON.stringify(passing));
+    check(await noteSays(`${gated}/start`) === 'Note for planner (optional)', '1h-the-note-at-the-gate-is-for-its-agent', String(await noteSays(`${gated}/start`)));
     await shot('1-gate-in-the-window');
+    // CONTROL: a passing notice of something with no card is drawn in this window, now.
+    await ev(() => { window.genieAlertProbe({ kind: 'finished', workspace: 'sample', agent: 'planner', agentId: null, detail: 'a control' }); return true; });
+    const control = await until('the control notice', async () => (await passingNow()).find((t) => t.includes('a control')), 5_000);
+    check(Boolean(control), '1i-control-another-notice-is-drawn', String(control));
     await shotOf('1-gate', `${gated}/start`);
     const keysBefore = genieKeys().length;
     check(await press(`${gated}/start`, 'approve') && Boolean(await gone(`${gated}/start`)), '1b-approve-takes-it-away');
@@ -356,9 +382,21 @@ try {
     check(!conflict.includes('..'), '2d-each-sentence-ends-once');
     await shotOf('2-escalation', `${convention}/1/escalated`);
     await shotOf('2-escalation-the-objection', `${convention}/1/escalated`, true);
+    // THE NOTE (Tynn #1199): everyone on it reads it, so it may hold no value of the workspace's env.
+    check(await noteSays(`${convention}/1/escalated`) === 'Note for everyone on this proposal (optional)', '2e-the-note-field-says-who-reads-it', String(await noteSays(`${convention}/1/escalated`)));
+    await typeNote(`${convention}/1/escalated`, `Set it to ${ENV_VALUE} first`);
+    await press(`${convention}/1/escalated`, 'reject');
+    const refused = await until('the refusal of the note', async () => { const t = await toast(`${convention}/1/escalated`); return t?.includes('the value of SAMPLE_API_KEY') ? t : null; }, 20_000) ?? '';
+    check(refused.includes('Nothing was recorded') && !refused.includes(ENV_VALUE), '2f-a-note-with-an-env-value-is-refused-by-its-name', refused.slice(-260));
+    check((await council('planner', { action: 'get', ref: convention })).proposal?.state === 'escalated', '2g-and-nothing-was-decided');
+    await shotOf('2-note-refused', `${convention}/1/escalated`);
+    await typeNote(`${convention}/1/escalated`, 'Go ahead, the viewer is next');
     check(await press(`${convention}/1/escalated`, 'approve') && Boolean(await gone(`${convention}/1/escalated`)), '2b-approve-takes-it-away');
     const over = await council('builder', { action: 'ruling', ref: convention });
     check(over.verified === true && over.ruling.override?.acknowledged?.length === 1 && over.ruling.decided_by === `owner:${USER.id}`, '2c-the-ruling-says-the-owner-decided-over-that-objection', JSON.stringify(over.ruling.override));
+
+    const toAll = await until('the note to reach the other two', async () => { const has = await Promise.all(['builder', 'checker'].map(async (n) => (await inboxOf(n)).some((m) => m.body?.includes('Go ahead, the viewer is next')))); return has.every(Boolean); }, 20_000);
+    check(Boolean(toAll), '2h-the-note-reaches-the-others-on-it');
 
     // 3. BELOW THE THRESHOLD.
     const soft = await propose('soft');
@@ -385,15 +423,11 @@ try {
     check(await press('member/', 'remove-member') && Boolean(await gone('member/')), '5b-removing-it-takes-it-away');
     const next = await propose('gated');
     await shown(`${next}/start`);
-    /** Every passing notice of an approval, drawn or behind "+N more". */
-    const passingNow = () => ev(`(() => { document.querySelector('[data-alert-more]')?.click(); return new Promise((r) => setTimeout(() => r([...document.querySelectorAll('[data-alert-toast]')].map((t) => t.textContent).filter((t) => t.includes('Waits for approval'))), 300)); })()`);
-    const before = await passingNow();
-    check(before.length === 1 && before[0].includes(next), '6b-only-what-still-waits-has-a-passing-notice', JSON.stringify(before));
+    const before = (await passingNow()).filter((t) => t.includes('Waits for approval'));
+    check(before.length === 0, '6b-while-it-waits-its-card-alone-says-it', JSON.stringify(before));
     // DECIDED ELSEWHERE: its own agent takes it back.
     await council('planner', { action: 'withdraw', ref: next });
     check(Boolean(await gone(`${next}/start`)) && (await waitingHere()).length === 0, '6-taken-back-by-its-agent-it-leaves-by-itself');
-    // Well inside the 8 seconds it would pass away by itself.
-    check((await passingNow()).length === 0, '6c-and-its-passing-notice-goes-with-it');
     const tools = (await rpc('planner', 'tools/list', {}))?.result?.tools ?? [];
     check(tools.length > 5 && !/council_|let-run|remove-member|deck\.answer/.test(JSON.stringify(tools)), '7-no-tool-of-an-agent-answers-one', `${tools.length} tools`);
     await shot('6-nothing-waits');

@@ -19,8 +19,6 @@ export type SignInAnswer = { ok: true; terminalId: string; route: string } | { o
 export interface SignInPorts {
     /** LoginHost.start: the provider's own login, its active account's (or the one named). */
     readonly login: (provider: string, accountId?: string) => { ok: true; terminalId: string; account?: string } | { ok: false; reason: string };
-    /** A switch of account: the provider's own login in its one home, with the steps on screen (Tynn #753). */
-    readonly switchLogin: (provider: string) => { ok: true; terminalId: string } | { ok: false; reason: string };
     /** The provider an agent runs on; null = no such agent. */
     readonly providerOf: (agentId: string) => string | null;
     /** LoginHost.cancel, by the login's terminal: the person left the step. */
@@ -35,6 +33,8 @@ export interface SignInPorts {
      * hidden login, Anthropic's page opened in the person's browser. `choose`: the account a switch named (its email), if any.
      */
     readonly claudeBrowser?: ((choose: string | undefined, context: CallContext | undefined, switching: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>) | undefined;
+    /** The same for Codex (Tynn #1190); `null`: the active account is the main one, whose sign-in is Codex's own in a terminal. */
+    readonly codexBrowser?: ((choose: string | undefined, context: CallContext | undefined, switching: boolean) => Promise<{ ok: true } | { ok: false; reason: string } | null>) | undefined;
 }
 
 export interface HostSignIns {
@@ -44,7 +44,7 @@ export interface HostSignIns {
     loginFor(provider: string, context?: CallContext): Promise<SignInAnswer>;
 }
 
-/** The account to choose is words for the steps only: kept short, on one line, never a control character (it goes into a route). */
+/** The account to choose is a name to look for: kept short, on one line, never a control character. */
 function chooseOf(raw: unknown): string | undefined {
     return typeof raw === 'string' && raw.trim() !== '' && raw.length <= 320 && !/[\u0000-\u001f\u007f]/.test(raw) ? raw.trim() : undefined;
 }
@@ -56,12 +56,13 @@ export function hostSignIns(ports: SignInPorts): HostSignIns {
         ports.openWindow(context, at, () => ports.cancel(started.terminalId));
         return { ok: true, terminalId: started.terminalId, route: at };
     };
-    const browser = async (choose: string | undefined, context: CallContext | undefined, switching: boolean): Promise<SignInAnswer> => {
-        const r = await ports.claudeBrowser!(choose, context, switching);
-        return r.ok ? { ok: true, browser: true } : r;
+    /** The provider's sign-in in the browser; `null` when it has none, or a terminal is the right place for this one. */
+    const browser = async (provider: string, choose: string | undefined, context: CallContext | undefined, switching: boolean): Promise<SignInAnswer | null> => {
+        const r = await (provider === 'claude' ? ports.claudeBrowser : provider === 'codex' ? ports.codexBrowser : undefined)?.(choose, context, switching) ?? null;
+        return r?.ok ? { ok: true, browser: true } : r;
     };
     const loginFor = async (provider: string, context?: CallContext): Promise<SignInAnswer> =>
-        provider === 'claude' && ports.claudeBrowser ? browser(undefined, context, false) : shown(ports.login(provider), (id, account) => loginRoute(id, provider, false, undefined, account), context);
+        await browser(provider, undefined, context, false) ?? shown(ports.login(provider), (id, account) => loginRoute(id, provider, false, undefined, account), context);
     return {
         loginFor,
         providerLogin: async (agentId, context) => {
@@ -74,8 +75,8 @@ export function hostSignIns(ports: SignInPorts): HostSignIns {
         switchAccount: async (provider, choose, context) => {
             if (typeof provider !== 'string' || provider === '') return { ok: false, reason: 'No provider named.' };
             const named = chooseOf(choose);
-            if (provider === 'claude' && ports.claudeBrowser) return browser(named, context, true);
-            return shown(ports.switchLogin(provider), (id) => loginRoute(id, provider, true, named), context);
+            // Never a terminal: a switch that logs out and in again signs the main account out (Tynn #1190).
+            return await browser(provider, named, context, true) ?? { ok: false, reason: `Genie has no account switch for the provider "${provider}".` };
         },
     };
 }

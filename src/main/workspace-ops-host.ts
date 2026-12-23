@@ -8,6 +8,7 @@ import { routerText } from './agent-routers.js';
 import { DEFAULT_ENV_FILE, envFileName } from '../core/dotenv.js';
 import { parseTynnOwner, parseTynnProject, tynnAddPlan, tynnEnvelopePath, tynnLink, type TynnAddPlan, type TynnLink, type TynnOwner, type TynnProject } from '../core/tynn.js';
 import { addRepo } from '../core/repo-registry.js';
+import { SETTINGS } from '../core/settings.js';
 import { remoteChoiceProblem, type Published, type RemoteChoice } from '../core/agi-remote.js';
 import { publishEnvelope, type AgiRemotePorts } from './agi-remote-host.js';
 
@@ -449,6 +450,9 @@ export function missingFolderRefusal(missing: { pathIfMissing(workspaceId: strin
     return gone === null ? null : `${record.workspaceId}'s folder is not there (${gone}): locate it from the Dashboard before starting ${record.name}`;
 }
 
+/** The cap by its name on the settings page. */
+const CAP_LABEL = SETTINGS.find((s) => s.key === 'agent_cap')!.label;
+
 export function startRefusal(ports: {
     readonly registry: { workspace(id: string): { readonly id: string; readonly asleep?: boolean | undefined } | null };
     /** The workspaces whose folder is not there now (missing-workspaces.ts). Absent: this caller keeps no such flag. */
@@ -460,7 +464,7 @@ export function startRefusal(ports: {
     const gone = missingFolderRefusal(ports.missing, record);
     if (gone !== null) return gone;
     // §6.1 caps: a start past the cap is refused with the number and the setting named — never queued, never silent.
-    if (load && load.running >= load.cap) return `${record.workspaceId} is at its cap of ${load.cap} running agents; stop one or raise agent_cap in the workspace settings before starting ${record.name}`;
+    if (load && load.running >= load.cap) return `${record.workspaceId} is at its cap of ${load.cap} running agents; stop one, or raise “${CAP_LABEL}” in the workspace's Settings, before starting ${record.name}`;
     return null;
 }
 

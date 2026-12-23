@@ -4,6 +4,7 @@ import { AUTONOMY_UNTRUSTED } from '../../core/agent-ops.js';
 import type { Approval, OptionTone } from '../../core/approval.js';
 import type { DeckLine } from '../../core/deck.js';
 import { visibleApprovalText } from '../../core/approval-text.js';
+import { isAlertUrl } from '../../core/security-notices.js';
 
 /**
  * A PARKED APPROVAL — the one thing on screen that an agent is genuinely blocked on.
@@ -55,6 +56,8 @@ export interface ApprovalCardProps {
     flat?: boolean | undefined;
     /** Offers no note: nobody would read one (DeckItem.noNote). */
     noNote?: boolean | undefined;
+    /** What the note field says instead of naming the agent (DeckItem.noteHint). */
+    noteHint?: string | undefined;
 }
 
 /** Where "Trust this workspace" stands on a card. */
@@ -92,7 +95,7 @@ export function ApprovalText({ text }: { text: string }) {
     return <>{visibleApprovalText(text).map((part, i) => (part.named ? <span key={i} data-approval-named="" className="rounded bg-[var(--warning)]/15 px-0.5 font-semibold text-[var(--warning)]">{part.text}</span> : part.text))}</>;
 }
 
-export function ApprovalCardView({ approval, lines, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false, noNote = false }: ApprovalCardProps & { note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void }) {
+export function ApprovalCardView({ approval, lines, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false, noNote = false, noteHint }: ApprovalCardProps & { note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void }) {
     // Asked ONLY because the workspace isn't trusted, on a surface that can trust it: the way out is offered right here.
     const canTrust = approval.why === AUTONOMY_UNTRUSTED && onTrustWorkspace !== undefined;
     // The board's heading and meta, each only when the request reported the piece; the question itself always.
@@ -124,7 +127,10 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
                 </div>
                 {lines && lines.length > 0 ? (
                     <div data-approval-lines="" className="mt-2 grid gap-1.5 text-xs leading-snug text-[var(--fg-2)] [overflow-wrap:anywhere]">
-                        {lines.map((line, i) => <p key={i}>{line.label ? <b className="font-semibold text-[var(--fg-1)]"><ApprovalText text={line.label} />: </b> : null}<ApprovalText text={line.text} /></p>)}
+                        {/* A name with an alert's page opens it, as in the Deck's row (Tynn #1195): a line of its own, tall enough to press. */}
+                        {lines.map((line, i) => <p key={i}>{line.label && isAlertUrl(line.link) ? (
+                            <Button variant="ghost" size="xs" href={line.link} target="_blank" rel="noreferrer" data-approval-link="" className="flex h-auto min-h-11 w-fit max-w-full items-center justify-start whitespace-normal p-0 text-left text-xs font-medium text-[var(--accent)] underline"><ApprovalText text={line.label} /></Button>
+                        ) : line.label ? <b className="font-semibold text-[var(--fg-1)]"><ApprovalText text={line.label} />: </b> : null}<ApprovalText text={line.text} /></p>)}
                     </div>
                 ) : null}
                 {approval.command && approval.command !== approval.question ? (
@@ -156,12 +162,15 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
                 value={note}
                 onValueChange={onNote}
                 size="sm"
-                placeholder={agentName ? `Note for ${agentName} (optional)` : 'Note (optional)'}
-                aria-label="Note with your answer"
+                placeholder={noteHint ?? (agentName ? `Note for ${agentName} (optional)` : 'Note (optional)')}
+                aria-label={noteHint ?? 'Note with your answer'}
                 className="mb-2"
             />}
             <div data-approval-actions="" className="flex shrink-0 flex-wrap gap-2">
-                {approval.options.map((option) => (
+                {approval.options.map((option) => (isAlertUrl(option.link) ? (
+                    // Opened on this device, never answered to the host (Tynn #1195).
+                    <Button size="xs" labelClassName="contents" key={option.id} href={option.link} target="_blank" rel="noreferrer" data-approval-option={option.id} data-tone={option.tone} className={`h-auto min-h-11 rounded-md border px-2.5 py-1 text-xs ${TONE[option.tone]}`}>{option.label}</Button>
+                ) : (
                     <Button size="xs" labelClassName="contents"
                         key={option.id}
                         type="button"
@@ -178,7 +187,7 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
                         {option.label}
                         {!flat && KEY_HINT[option.tone] ? <span data-key-hint={KEY_HINT[option.tone]} className="ml-1.5 rounded-sm border border-current/30 px-1 font-mono text-[10px] opacity-70">{KEY_HINT[option.tone]}</span> : null}
                     </Button>
-                ))}
+                )))}
             </div>
             {/* The host would not take the last answer: say why, here, where the press was. The buttons above are live again. */}
             {refusal ? <div data-approval-refusal="" role="alert" className="mt-2 text-xs text-[var(--danger)]">{refusal}</div> : null}
