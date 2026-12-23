@@ -195,7 +195,7 @@ jobs:
               echo "::error::v$ver already has a release and it is already public — this workflow only builds drafts; nothing was changed"
               bad=1
             fi
-            at="$(gh api "repos/$GITHUB_REPOSITORY/commits/v$ver" --jq .sha 2>/dev/null || true)"
+            at="$(gh api "repos/$GITHUB_REPOSITORY/commits/v$ver" --jq .sha 2>/dev/null)" || at=""
             if [ -n "$at" ] && [ "$at" != "$GITHUB_SHA" ]; then
               echo "::error::the tag v$ver already exists at $at, not at this round's commit $GITHUB_SHA — the bridge is built at its round's commit; nothing was changed"
               bad=1
@@ -479,7 +479,7 @@ jobs:
           bridge: ${{ needs.tracks-guard.outputs.bridge }}
           build: ${{ needs.tracks-guard.outputs.build }}
         run: |
-          at="$(gh api "repos/$GITHUB_REPOSITORY/commits/v$bridge" --jq .sha 2>/dev/null || true)"
+          at="$(gh api "repos/$GITHUB_REPOSITORY/commits/v$bridge" --jq .sha 2>/dev/null)" || at=""
           if [ "$at" = "$GITHUB_SHA" ]; then
             echo "the tag v$bridge is already at this commit (a previous run made it)"
           elif [ -n "$at" ]; then
