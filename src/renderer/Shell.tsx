@@ -59,6 +59,8 @@ import { AddFromGitForm, AddWorkspacePreview, type AddPreviewView, type GithubBr
 import type { RepoListing } from '../core/github.js';
 import { TynnProjectPicker, type TynnProjectsView } from './components/TynnProjectPicker.js';
 import { WorkspaceRuntimeModal } from './components/WorkspaceRuntimeModal.js';
+import { ComplianceSurface } from './components/CompliancePage.js';
+import { complianceWorkspace } from '../core/compliance-view.js';
 import { BrowserSurface, FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface, type RemoteConnectProps } from './components/FeatureSurfaces.js';
 import { InboxFlyout } from './components/InboxFlyout.js';
 import { GenieMailInbox } from './components/PersonInbox.js';
@@ -475,6 +477,7 @@ export function Shell({
     readCommits,
     loadToolOutput,
     loadAttachment,
+    compliance,
     tynnBoard,
     tynnIssues,
     onPopOutFiles,
@@ -579,6 +582,11 @@ export function Shell({
     // A read-only share's terminals send nothing that acts (Tynn #691), wherever one is drawn. One object per bridge.
     const shownTerminals = useMemo(() => (readOnly ? readOnlyTerminals(terminals) : terminals), [readOnly, terminals]);
     const parsed = parseRoute(route);
+    // COMPLIANCE OPENS ON THE WORKSPACE LAST VISITED (Tynn #518): its row names none, so the window remembers.
+    const awake = snapshot.workspaces?.filter((w) => !hiddenWorkspaces.has(w.id)) ?? null;
+    const visited = parsed.surface === 'compliance' ? parsed.workspaceId : routeWorkspace(route, snapshot.agents);
+    const lastVisited = useRef<string | null>(null);
+    useEffect(() => { if (visited !== null) lastVisited.current = visited; }, [visited]);
     // The open workspace's agents' activity feeds, kept live by the host's pushes — its Dashboard's lanes.
     const activityFeeds = useActivityFeeds(activity, parsed.surface === 'workspace' ? parsed.workspaceId : null);
     const updateState = useUpdateState(updates);
@@ -1042,6 +1050,17 @@ export function Shell({
                     {canServe && parsed.surface === 'knowledge' ? <ErrorBoundary surface="Knowledge"><KnowledgeSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'flows' ? <ErrorBoundary surface="Flows"><FlowsSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'hosting' ? <ErrorBoundary surface="Hosting" resetKeys={[parsed.tab]}><HostingSurface tab={parsed.tab} commandRun={parsed.commandRun} data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} adding={features.hosting?.adding ? { kind: 'site', ...features.hosting.adding } : features.services?.adding ? { kind: 'service', ...features.services.adding } : undefined} onCloseForm={() => onFeature({ kind: features.hosting?.adding ? 'hosting.cancelForm' : 'services.cancelForm' })} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'compliance' ? (
+                        <ErrorBoundary surface="Compliance" resetKeys={[parsed.workspaceId]}>
+                            <ComplianceSurface
+                                bridge={compliance}
+                                workspaces={awake}
+                                workspaceId={complianceWorkspace(parsed.workspaceId, lastVisited.current, awake ?? [])}
+                                readOnly={readOnly ? 'This link only reads.' : remote?.viewOnly === true ? 'This window only watches.' : null}
+                                onPickWorkspace={(workspaceId) => onNavigate(formatRoute({ ...parsed, workspaceId }))}
+                            />
+                        </ErrorBoundary>
+                    ) : null}
                     {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updateState, onCheck: () => { void updates.check(); } }} marketplace={marketplace} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onDesignSignIn }} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'browser' ? <ErrorBoundary surface="Browser"><BrowserSurface data={features} onAction={onFeature} onNavigate={onNavigate} onBrowserBounds={onBrowserBounds} /></ErrorBoundary> : null}
 
@@ -1164,6 +1183,8 @@ export function Shell({
                             workspace={workspaceFor(parsed.workspaceId)!}
                             terminals={shownTerminals}
                             readOnly={readOnly}
+                            // A window of one workspace has no sidebar, so its Compliance is reached from the workspace's bar (Tynn #518).
+                            {...(scoped && servable.includes('compliance') ? { onOpenCompliance: () => onNavigate(formatRoute({ surface: 'compliance', workspaceId: parsed.workspaceId, chat: parsed.chat, pin: parsed.pin })) } : {})}
                             files={files}
                             {...(onOpenScratchTerminal && !readOnly ? { onOpenScratchTerminal: () => onOpenScratchTerminal(parsed.workspaceId) } : {})}
                             sitePanels={sitePanels}

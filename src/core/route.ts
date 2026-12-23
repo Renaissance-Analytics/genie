@@ -262,6 +262,9 @@ export function parseRoute(input: string): Route {
             return { surface: 'hosting', ...(HOSTING_TABS.includes(tab as HostingTab) ? { tab: tab as HostingTab } : {}), ...(tab === 'processes' && processId && workspaceId ? { commandRun: { processId, workspaceId } } : {}), ...common };
         }
 
+        case 'compliance':
+            return { surface: 'compliance', workspaceId: params.get('workspace') || null, ...common };
+
         // The AgentInbox is a flyout now, not a page: an old link to the page opens the flyout over the Dashboard.
         case 'inbox':
             return dashboard({ ...common, inbox: common.inbox ?? '' });
@@ -287,6 +290,9 @@ export function formatRoute(route: Route): string {
                 params.set('process', route.commandRun.processId);
                 params.set('workspace', route.commandRun.workspaceId);
             }
+            break;
+        case 'compliance':
+            if (route.workspaceId !== null) params.set('workspace', route.workspaceId);
             break;
         case 'dashboard':
             if (route.item) params.set('item', route.item);

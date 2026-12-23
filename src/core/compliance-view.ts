@@ -47,16 +47,45 @@ export interface ComplianceView {
     readonly leftOut: readonly LeftOutGroup[];
 }
 
-export function complianceView(_scope: ComplianceScope): ComplianceView {
-    return { applies: [], unresolved: [], doesNotApply: [], questions: [], answered: 0, checked: null, outOfDate: 0, leftOut: [] };
+export function complianceView(scope: ComplianceScope): ComplianceView {
+    const standing = (is: ObligationStanding['standing']) => scope.obligations.filter((o) => o.standing === is);
+    const questions = new Map<string, { id: string; ask: string; decides: string[] }>();
+    for (const o of scope.obligations) {
+        for (const q of o.open) {
+            const asked = questions.get(q.question_id) ?? { id: q.question_id, ask: q.ask, decides: [] };
+            asked.decides.push(o.title);
+            questions.set(q.question_id, asked);
+        }
+    }
+    const title = new Map<string, string>(scope.obligations.map((o) => [o.id, o.title]));
+    const groups = new Map<string, { titles: string[]; because: readonly RuledOut[]; work: { id: string; title: string }[] }>();
+    for (const w of scope.left_out) {
+        const key = [...w.obligation_ids].sort().join(' ');
+        const group = groups.get(key) ?? { titles: w.obligation_ids.map((id) => title.get(id) ?? id), because: w.because, work: [] };
+        group.work.push({ id: w.id, title: w.title });
+        groups.set(key, group);
+    }
+    const records = [...scope.obligations, ...scope.work, ...scope.left_out];
+    const days = records.map((r) => r.as_of).sort();
+    return {
+        applies: standing('applies'),
+        unresolved: standing('unresolved'),
+        doesNotApply: standing('does_not_apply'),
+        questions: [...questions.values()],
+        answered: scope.profile.state === 'known' ? scope.profile.answers.length : 0,
+        checked: days.length === 0 ? null : { from: days[0]!, to: days.at(-1)! },
+        outOfDate: records.filter((r) => r.may_be_out_of_date).length,
+        leftOut: [...groups.values()],
+    };
 }
 
 /** The question to ask now: the first that was not skipped; when all were, the first again. */
-export function nextQuestion(questions: readonly AskedQuestion[], _skipped: ReadonlySet<string>): AskedQuestion | null {
-    return questions[0] ?? null;
+export function nextQuestion(questions: readonly AskedQuestion[], skipped: ReadonlySet<string>): AskedQuestion | null {
+    return questions.find((q) => !skipped.has(q.id)) ?? questions[0] ?? null;
 }
 
 /** The workspace the page shows: the one its address names, else the one last visited, else the first. A hibernated one is in no list. */
-export function complianceWorkspace(_asked: string | null, _last: string | null, _workspaces: readonly { readonly id: string; readonly asleep?: boolean | undefined }[]): string | null {
-    return null;
+export function complianceWorkspace(asked: string | null, last: string | null, workspaces: readonly { readonly id: string; readonly asleep?: boolean | undefined }[]): string | null {
+    const awake = workspaces.filter((w) => w.asleep !== true);
+    return [asked, last].find((id) => awake.some((w) => w.id === id)) ?? awake[0]?.id ?? null;
 }

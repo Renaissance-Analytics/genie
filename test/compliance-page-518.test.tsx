@@ -29,6 +29,7 @@ import { EMPTY_SNAPSHOT, SERVABLE, type GenieSnapshot } from '../src/renderer/br
 import { ComplianceBody, ComplianceSurface } from '../src/renderer/components/CompliancePage.js';
 import { MobileShell } from '../src/renderer/components/MobileShell.js';
 import { EMPTY_FEATURES } from '../src/renderer/features.js';
+import { registerAppIcons } from '../src/renderer/icons.js';
 import { connectRemote } from '../src/renderer/remote-bridge.js';
 import { Shell } from '../src/renderer/Shell.js';
 import { allowEveryPairing } from './support/allow-every-pairing.js';
@@ -325,6 +326,17 @@ describe('answers that cannot be read', () => {
         expect(box.textContent).toContain('the connection closed');
         await draw(<ComplianceBody bridge={{ ...bridgeTo(), scope: async () => { throw new Error('it broke'); } }} workspaceId="shop" />);
         await until('the other reason', () => box.textContent!.includes('it broke'));
+        // An older Genie's own words name no way forward.
+        await draw(<ComplianceBody bridge={{ ...bridgeTo(), scope: async () => ({ ok: false, reason: '"compliance.scope" is not a bridge method' }) }} workspaceId="shop" />);
+        await until('what to do', () => box.textContent!.includes('Update Genie on that machine'));
+        expect(box.textContent).not.toContain('bridge method');
+    });
+
+    it('what an agent or a pull changed meanwhile is there when the window is looked at again', async () => {
+        await page();
+        await put(answered({ 'Q-SOC2-ASKED': 'yes' }, 'agent'));
+        await act(async () => { window.dispatchEvent(new Event('focus')); });
+        await until('the new answer', () => inGroup('applies').includes('OBL-SOC2'));
     });
 
     it('another workspace\'s late answer is not shown here', async () => {
@@ -353,8 +365,8 @@ describe('who only reads', () => {
         await click(at('[data-obligation="OBL-PCI-DSS"] [data-action="toggle-obligation"]'));
         await until('its record', () => at('[data-given="Q-CARD-DATA"]') !== null);
         expect(all('[data-answer], [data-action="take-back"], [data-action="skip-question"]')).toHaveLength(0);
-        await draw(<ComplianceBody bridge={bridgeTo()} workspaceId="shop" />);
-        expect(all('[data-answer], [data-action="take-back"]').length, 'CONTROL').toBeGreaterThan(0);
+        await page();
+        await until('CONTROL: who may answer is offered it', () => all('[data-answer]').length > 0);
     });
 
     it('a workspace nobody answered for says that', async () => {
@@ -371,6 +383,7 @@ describe('the page never judges', () => {
     const judged = () => [...words().filter((w) => JUDGES.test(w) || /compliant/i.test(w)), ...words().flatMap((w) => claimsIn(w, NOT_CLAIMS).map((c) => c.sentence))];
 
     it('no element reads "compliant" or "pass", no score, and no tick', async () => {
+        registerAppIcons();
         await put(answered({ 'Q-SOC2-ASKED': 'yes', 'Q-CARD-DATA': 'no', 'Q-EU-PERSONAL-DATA': 'yes' }));
         await draw(<ComplianceSurface bridge={bridgeTo()} workspaceId="shop" workspaces={[{ id: 'shop', path: '/w/shop', name: 'Shop' }]} />);
         await until('the page is read', () => at('[data-compliance-ready]') !== null);
@@ -379,6 +392,7 @@ describe('the page never judges', () => {
         await until('three records', () => all('[data-given]').length === 3);
         expect(words().length).toBeGreaterThan(80);
         expect(judged()).toEqual([]);
+        expect(box.innerHTML, 'CONTROL: the icons are drawn').toContain('lucide-circle-dot');
         expect(box.innerHTML).not.toMatch(/--success|lucide-(?:circle-|square-|badge-|shield-)?check/);
         box.append(Object.assign(document.createElement('b'), { textContent: 'Pass' }), Object.assign(document.createElement('b'), { textContent: 'This shop is compliant.' }));
         expect(judged().length, 'CONTROL: it sees one').toBeGreaterThan(1);
@@ -408,6 +422,10 @@ describe('in the window', () => {
         await draw(shell('genie://compliance?workspace=shop'));
         await until('the one named', () => at('[data-surface="compliance"] [data-compliance-ready="shop"]') !== null);
         expect(at('[data-surface="dashboard"]')).toBeNull();
+        // Before the workspaces are read it says nothing about them.
+        await draw(shell('genie://compliance', { snapshot: { ...snapshot, workspaces: null } }));
+        expect(at('[data-surface="compliance"] [data-skeleton]')).not.toBeNull();
+        expect(box.textContent).not.toContain('Add a workspace first');
     });
 
     it('a guest of one workspace reaches that workspace\'s page and no other\'s; one that only reads is offered no answer', async () => {
@@ -425,17 +443,18 @@ describe('in the window', () => {
         expect(at('[data-compliance-read-only]')).not.toBeNull();
         expect(all('[data-answer]')).toHaveLength(0);
         await draw(shell('genie://compliance?workspace=shop', { windowScope: scope(false), remote }));
-        expect(all('[data-answer]').length, 'CONTROL: one that drives is').toBeGreaterThan(0);
+        await until('CONTROL: one that drives is offered it', () => all('[data-answer]').length > 0);
         // A window its host's person set to watch only.
         await draw(shell('genie://compliance?workspace=shop', { remote: { ...remote, viewOnly: true } }));
+        await until('watching only', () => at('[data-compliance-read-only]') !== null);
         expect(all('[data-answer]')).toHaveLength(0);
     });
 });
 
 describe('from another machine and from the phone', () => {
-    it('reads and answers over the one protocol, and a host without it says so', async () => {
+    it('reads and answers over the one protocol', async () => {
         const devices = await DeviceStore.open(dir, { now: Date.now, random: () => 'w518' });
-        const connect = async (own: object) => {
+        const connect = async (own: ReturnType<typeof complianceOwnAnswers>) => {
             let accept!: (c: ServerConnection) => void;
             const pins = new PairingPins({ now: Date.now });
             const remote = new RemoteHost({ api: hostRemoteApi({ hostName: 'shop-host', own, alone: buildHostApi(protocolContractDeps(dir)) }), hostName: 'shop-host', baton: new Baton(), devices, pins, confirm: allowEveryPairing, transport: { onConnection: (l) => { accept = l; return () => {}; } } });
