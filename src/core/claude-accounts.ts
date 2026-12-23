@@ -67,8 +67,9 @@ export function mismatchWords(differences: readonly ClaudeAccountDifference[]): 
 /**
  * WHETHER A RUNNING AGENT MOVES TO THE ACTIVE ACCOUNT NOW (Tynn #1011). A running `claude` has its directory fixed at spawn, so
  * the move is a new process on the SAME thread, and only at a clean idle: no turn, no running tool, no approval or question
- * waiting, nothing queued (that runs on the old process first; the move follows). The thread must be in the store under the
- * new account (`probeSessionStore`); anything else never forks it: the agent stays where it is and is told.
+ * waiting, nothing queued (that runs on the old process first; the move follows). Its chat is the machine's, so it goes on with it
+ * on any account; one that is gone from the machine never holds a move back: the agent goes on in a new chat with what Genie recorded
+ * (Tynn #1244). Only when Genie could not look does it stay, and is told: a chat that may be there is not given up unasked.
  */
 export interface RespawnInput {
     readonly launchedConfigDir: string | null;
@@ -86,20 +87,20 @@ export type RespawnDecision =
     | { readonly kind: 'stay' }
     | { readonly kind: 'wait' }
     | { readonly kind: 'respawn'; readonly threadId: string | null }
-    | { readonly kind: 'note'; readonly text: string };
+    | { readonly kind: 'note'; readonly why: 'indeterminate' };
 
 export function respawnDecision(input: RespawnInput): RespawnDecision {
     if (input.launchedConfigDir === input.activeConfigDir) return { kind: 'stay' };
     if (input.inTurn || input.backgroundRunning || input.pendingApproval || input.pendingQuestion || input.queued > 0) return { kind: 'wait' };
-    if (input.threadId === null) return { kind: 'respawn', threadId: null };
+    if (input.threadId === null || input.store === 'absent') return { kind: 'respawn', threadId: null };
     if (input.store === 'present') return { kind: 'respawn', threadId: input.threadId };
-    return { kind: 'note', text: input.store === 'absent' ? 'its conversation is not in the shared session store' : 'Genie could not tell whether its conversation is in the shared session store' };
+    return { kind: 'note', why: input.store };
 }
 
-/** What an agent is told when it cannot move: it keeps running where it is; nothing about its work changes. */
-export function stayedWords(input: { from: string; to: string; why: string; provider?: string }): string {
+/** What an agent is told when it cannot move: it keeps running where it is. `restart`: Restart starts it there on a new chat (Tynn #1244). */
+export function stayedWords(input: { from: string; to: string; why: string; provider?: string; restart?: boolean }): string {
     const name = input.provider === 'codex' ? 'Codex' : 'Claude';
-    return `The active ${name} account is ${input.to} now, but this agent keeps running on ${input.from}: ${input.why}. Its conversation and work are unchanged. Switch to another ${name} account to move it.`;
+    return `The active ${name} account is ${input.to} now, but this agent keeps running on ${input.from}: ${input.why}. ${input.restart === true ? `Its work is unchanged. Restart on ${input.to} now starts a new chat there with what Genie recorded.` : `Its chat and its work are unchanged. Switch to another ${name} account to move it.`}`;
 }
 
 /** NO TERMINAL FOR A CLAUDE SIGN-IN (Tynn #1011; the owner: "I should not see any terminals"): what the terminal path says now. */

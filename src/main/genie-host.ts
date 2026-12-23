@@ -71,6 +71,7 @@ import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN,
 import { accountStartRefusal, removeCodexAccountDir } from './codex-account-dirs.js';
 import { describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexAccount } from './codex-accounts.js';
 import { removeAccountDir, signInFolderRefusal } from './claude-account-dirs.js';
+import { AgentChats } from './agent-chats.js';
 import { HostRegistryStore } from './agent-stores-replica.js';
 import { ProviderModelCache } from '../core/provider-models.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
@@ -565,6 +566,12 @@ async function main(): Promise<void> {
     accounts.syncClaudeDirs();
     // Every Codex one too: its conversations still the main account's (Tynn #1190).
     for (const line of accounts.syncCodexDirs()) say(`accounts: ${line}`);
+    // Chats are the machine's (Tynn #1244): what a start, a move and Take Over do before they look for one.
+    const agentChats = new AgentChats({
+        places: (provider) => accounts.chatPlaces(provider),
+        join: (account, free) => { if (account.configDir !== undefined) (account.provider === 'codex' ? accounts.prepareCodexDir(account.configDir, free) : accounts.prepareClaudeDir(account.configDir, free)); },
+        log: (line) => { say(line); },
+    });
     // The person's settings that follow a switch (Tynn #1182): each account's folder matched to the choice, now and before each launch.
     const settingsFollow = new SettingsFollow({
         main: (provider) => (isAcpProvider(provider) ? legacyProviderHomes()[provider] : null),
@@ -902,6 +909,8 @@ async function main(): Promise<void> {
         if (account.provider !== 'codex' || account.configDir === undefined) return;
         try { if (accounts.trustInCodexDir(account.configDir, cwd) === 'left') say(`accounts: ${account.label}: its config.toml was left as it is, so the workspace's trust was not added to it`); } catch (error) { say(`accounts: ${account.label}: the workspace's trust could not be added: ${error instanceof Error ? error.message : String(error)}`); }
     };
+    /** Nothing runs in that account's folder but, perhaps, agents (their session host knows): no Take Over, no sign-in. */
+    const chatFolderFree = (account: AccountRecord): boolean => account.configDir !== undefined && takeOverHost.openIn(account.configDir) === 0 && !claudeSignIns.busy(account.configDir) && !codexSignIns.busy(account.configDir) && (logins?.openIn(account.configDir) ?? 0) === 0;
     // TAKE OVER'S ONE OWNER (Tynn #553, P5d.5c): who has a TUI open. This host opens no window; whoever clicked opens its own.
     const takeOverHost = new TakeOverHost({
         accountFor: record => accounts.activeFor(record.provider),
@@ -914,6 +923,7 @@ async function main(): Promise<void> {
             trustForLaunch(account, cwd);
             return null;
         },
+        chatReady: (record) => { const account = accounts.activeFor(record.provider); agentChats.ready(record, account, chatFolderFree(account) && account.configDir !== undefined && host.runningIn(account.configDir) === 0); },
         terminals: terminalHost,
         openWindow: () => {},
         mcp: () => { const e = mcp?.endpoint() ?? null; return e ? { mcpUrl: e.url, token: e.token } : null; },
@@ -2252,14 +2262,14 @@ async function main(): Promise<void> {
         later: (run, ms) => { const timer = setTimeout(run, ms); timer.unref?.(); return () => clearTimeout(timer); },
     });
     const host = new SessionHost({
-        // The active account, and where a start looks for a conversation the active account's history lacks (Tynn #1131): the
-        // same lookup doctor mode's loaded agent gets (session-accounts.ts, Tynn #1142).
+        // The active account: the same lookup doctor mode's loaded agent gets (session-accounts.ts, Tynn #1142).
         ...sessionAccountsOf(accounts),
         // Nothing launches in a folder a sign-in is running in (prism-acp: one process per folder; Tynn #1011).
         launchBlocked: (account) => (account.configDir !== undefined && (claudeSignIns.busy(account.configDir) || codexSignIns.busy(account.configDir)) ? 'That account is signing in; it starts once the sign-in is over.' : null),
         // Nor on a CLI this start may be replacing (Tynn #1153): held, and shown as progress (Tynn #1159).
         // Nor without Genie's own MCP (Tynn #1230).
         launchHeld: (provider) => providerHold.words(provider) ?? mcpHold.words(GENIE_MCP),
+        chatReady: (record, account, free) => { agentChats.ready(record, account, free && chatFolderFree(account)); },
         prepareAccount: (account) => { settingsFollow.prepare(account); },
         accountReady: (account) => accountStartRefusal(account, (dir) => accounts.prepareCodexDir(dir)),
         trustedLaunch: (account, cwd) => { trustForLaunch(account, cwd); },

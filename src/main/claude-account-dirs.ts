@@ -19,14 +19,14 @@ import { claudeAccounts, ClaudeSharedSessionsError, type ClaudeSharedSessionsRef
 
 /** Every refusal prism-acp's `prepare` can give, with Genie's words for it. The words name no path. */
 const REFUSAL_WORDS: Readonly<Record<ClaudeSharedSessionsRefusal, string>> = {
-    realFolder: 'This account already keeps its own conversation history, so it cannot share the others\'. Genie leaves that history exactly as it is.',
-    linkedElsewhere: 'This account\'s conversation history already points somewhere else, so Genie leaves it as it is rather than replace it.',
-    occupied: 'Something that is not a folder is where this account\'s conversation history goes, so Genie leaves it as it is.',
-    unexpectedLink: 'This account\'s conversation history is linked although it was meant to be separate, so Genie will not use it as it is.',
-    storeMissing: 'The shared conversation history Claude Code keeps could not be found, so this account cannot share it yet.',
-    storeInvalid: 'The shared conversation history is not in a place Genie can link to, so this account cannot share it.',
+    realFolder: 'Chats are kept in one place on this computer, and this account\'s folder has some of its own. Genie leaves them as they are until nothing runs on this account.',
+    linkedElsewhere: 'Chats are kept in one place on this computer, and this account\'s folder leads somewhere else. Genie leaves it as it is until nothing runs on this account.',
+    occupied: 'Chats are kept in one place on this computer, and this account\'s folder cannot lead there: a file is in the way. Genie leaves it as it is.',
+    unexpectedLink: 'This account\'s folder leads to the chats on this computer although it was meant not to, so Genie will not use it as it is.',
+    storeMissing: 'The folder Claude Code keeps the chats on this computer in could not be found, so this account cannot be used yet.',
+    storeInvalid: 'The chats on this computer are not in a place Genie can link to, so this account cannot be used.',
     configDirInvalid: 'The folder for this account could not be made ready (it is not a folder, or it is Claude Code\'s own default one).',
-    linkFailed: 'The system refused to link this account\'s conversation history to the shared one.',
+    linkFailed: 'The system refused to link this account\'s folder to the chats on this computer.',
 };
 export const SHARED_SESSIONS_REFUSALS = Object.keys(REFUSAL_WORDS) as readonly ClaudeSharedSessionsRefusal[];
 
@@ -51,9 +51,9 @@ export function prepareAccountDir(configDir: string, store: string): PreparedAcc
 
 /**
  * WHETHER A FOLDER'S STATE STOPS A SIGN-IN IN IT (the review of #2139). The folder is made ready again before every sign-in,
- * so an account whose removal stopped half-way never signs in without its shared-history link. An account that already keeps
- * a history of its own, or whose history points somewhere else, is the person's arrangement: left exactly as it is, and it
- * may sign in. Anything else (the link could not be made, the store is not there) stops the sign-in, in those words.
+ * so an account whose removal stopped half-way never signs in without its link to the machine's chats. One whose folder still
+ * holds chats, or leads somewhere else, may sign in: it is joined to the machine's chats once nothing runs in it (Tynn #1244,
+ * agent-chats.ts). Anything else (the link could not be made, the store is not there) stops the sign-in, in those words.
  */
 export function signInFolderRefusal(prepared: PreparedAccountDir): string | null {
     if (prepared.ok || prepared.code === 'realFolder' || prepared.code === 'linkedElsewhere') return null;
@@ -108,6 +108,16 @@ export function syncCleanupPeriod(configDir: string, defaultHome: string): void 
 /** A directory Genie made for an account: `<accounts root>/<account id>`, nothing else. */
 export const ACCOUNT_DIR = /^account_[0-9a-f]{32}$/;
 
+const SET_ASIDE = /^(projects|sessions|archived_sessions)-own(?:-\d+)?$/;
+/** What was set aside in an account's folder when it was joined to the machine's chats (Tynn #1244, agent-chats.ts), of one of its chat folders or of any. */
+export function setAsideIn(configDir: string, name?: string): string[] {
+    let entries: string[];
+    try { entries = readdirSync(configDir); } catch { return []; }
+    return entries.filter((entry) => { const found = SET_ASIDE.exec(entry); return found !== null && (name === undefined || found[1] === name); }).map((entry) => join(configDir, entry));
+}
+/** Whether chats of its own are among what was set aside: a folder, not a link to another place. */
+export const keepsOwnChats = (configDir: string): boolean => setAsideIn(configDir).some((path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true);
+
 /** Remove a link as a link (a junction on Windows is removed with rmdir), never what it points to. */
 export function removeLink(path: string): void {
     try { unlinkSync(path); } catch { rmdirSync(path); }
@@ -129,8 +139,8 @@ export function removeTree(path: string): void {
  * REMOVE THE DIRECTORY GENIE MADE FOR AN ACCOUNT (Tynn #1011, "Sign out and remove"), after Claude Code has signed it out.
  * Its `projects` is a LINK to everyone's shared conversations: it is removed as a link and never followed, so nobody's
  * history goes with it (a recursive delete that followed it would empty the shared store: the junction trap). Only a
- * directory Genie made (`<accounts root>/account_<id>`) is ever touched; one that kept its OWN history (a real `projects`)
- * is not removed, since that history is the person's. No file's contents are read.
+ * directory Genie made (`<accounts root>/account_<id>`) is ever touched; one that kept its OWN history (a real `projects`,
+ * or one set aside in it) is not removed, since those chats are the person's. No file's contents are read.
  */
 export function removeAccountDir(configDir: string, accountsRoot: string): { ok: true } | { ok: false; reason: string; partial?: boolean } {
     const dir = resolve(configDir);
@@ -142,8 +152,8 @@ export function removeAccountDir(configDir: string, accountsRoot: string): { ok:
         if (!st) return { ok: true };
         if (st.isSymbolicLink() || !st.isDirectory()) return { ok: false, reason: 'The account\'s folder is not a plain folder, so Genie leaves it as it is.' };
         const projects = lstatSync(join(dir, 'projects'), { throwIfNoEntry: false });
-        if (projects && !projects.isSymbolicLink()) {
-            return { ok: false, reason: 'This account kept its own conversation history, so its folder is left on disk for you to keep or delete.' };
+        if ((projects && !projects.isSymbolicLink()) || keepsOwnChats(dir)) {
+            return { ok: false, reason: 'There are chats in this account\'s folder that are nowhere else, so it is left on disk for you to keep or delete.' };
         }
         removeTree(dir);
         return { ok: true };

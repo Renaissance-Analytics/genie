@@ -17,7 +17,7 @@ import type { McpServerReport } from '../core/mcp-missing.js';
 import type { StartRefused } from '../core/start-refused.js';
 import type { Comms } from '../core/comms.js';
 import { supervisorFailureWords } from '../core/supervisor-failure.js';
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { providerProgramProblem, resolveProviderProgram, type ProviderProgramPorts } from '../core/provider-program.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
 import { deferredDriverFactory } from './deferred-driver.js';
@@ -28,6 +28,7 @@ import { CLAUDE_COMMAND_TOOLS } from '../core/claude-tools.js';
 import { withToolSetting } from './tool-setting.js';
 import { CLAUDE_DRIVER_CAPABILITIES, CODEX_DRIVER_CAPABILITIES, ClaudeDriver, CodexDriver, claudeAccounts, probeSessionStore } from '@particle-academy/prism-acp';
 import { respawnDecision, stayedWords } from '../core/claude-accounts.js';
+import { buildCarryOver, GENIE_RECORD, newChatWords, RECORD_CHARS, RECORD_TURNS } from '../core/carry-over.js';
 import { staysWhy, switchNoteFor } from '../core/account-switch.js';
 
 /**
@@ -105,7 +106,12 @@ export interface StartHow {
     readonly quiet?: boolean;
     readonly movedFrom?: AccountRecord;
     readonly why?: StartWhy;
+    /** A new chat that opens with what Genie recorded of the earlier one (Tynn #1244): that one is `gone`, or the person `asked` for it. */
+    readonly fromRecord?: 'gone' | 'asked';
 }
+
+/** The longest a new chat's first work waits for Genie's record of the earlier one: past it, it goes without. */
+const RECORD_READ_MS = 15_000;
 
 /** How long a start may go unanswered before the person is told (Tynn #558). A normal start takes about a second. */
 export const START_REPORT_MS = 20_000;
@@ -572,10 +578,15 @@ export function accountLaunchDir(account: Pick<AccountRecord, 'provider' | 'conf
 /** A Claude Code session id: the only kind of id whose absence from a store is a fact (prism-acp's probe reports others absent unread). */
 const SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** "Is this thread in that account's store": prism-acp's own answer for Claude; it, and Codex's (`codexThreadIn`), look for the file and read none. */
+/** "Is this thread in that account's store": prism-acp's own answer for Claude; it, and Codex's (`codexThreadIn`), look for the file and read none.
+ * Prism-acp cannot tell of a store with nothing in it (it may be the wrong one). Genie knows it is the right one, and that is what Claude Code's own
+ * clean-up leaves of a machine whose chats are all old: the chat is gone (Tynn #1244). A store that is not there, or cannot be read, stays unknown. */
 export function realThreadInAccount(threadId: string, configDir: string | null, provider = 'claude'): 'present' | 'absent' | 'indeterminate' {
     if (provider === 'codex') return codexThreadIn(threadId, configDir ?? legacyProviderHomes().codex);
-    return probeSessionStore(threadId, { configDir: configDir ?? join(userHome(), '.claude') }).existence;
+    const home = configDir ?? join(userHome(), '.claude');
+    const { existence } = probeSessionStore(threadId, { configDir: home });
+    if (existence !== 'indeterminate') return existence;
+    try { return readdirSync(join(home, 'projects')).length === 0 ? 'absent' : existence; } catch { return existence; }
 }
 
 export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) => {
@@ -654,6 +665,8 @@ interface Running {
     movedFrom?: AccountRecord;
     /** Work waits here for the move to the active account (`#waitsForMove`, Tynn #1190). */
     heldForMove?: boolean;
+    /** Work waits here while Genie's record of the earlier chat is read (Tynn #1244): the first prompt carries it. */
+    readingRecord?: boolean;
     /** What waited goes to this run after all, now: not held again for the same move. */
     releasing?: boolean;
     /** The record and folder this run was started with: what a move to another account starts again (Tynn #1011). */
@@ -687,7 +700,9 @@ export class SessionHost {
     readonly #driverFor: DriverFor;
     readonly #activeAccount: ((provider: string) => AccountRecord | null) | undefined;
     readonly #threadInAccount: (threadId: string, configDir: string | null, provider: string) => 'present' | 'absent' | 'indeterminate';
-    readonly #accountsOf: ((provider: string) => readonly AccountRecord[]) | undefined;
+    readonly #chatReady: ((record: AgentRecord, account: AccountRecord, free: boolean) => void) | undefined;
+    /** The chat a run of the agent was told by Claude Code itself that there is none of (Tynn #1244): its next start does not ask for it again. */
+    readonly #refusedChat = new Map<AgentId, string>();
     readonly #launchBlocked: ((account: AccountRecord) => string | null) | undefined;
     readonly #launchHeld: ((provider: string) => string | null) | undefined;
     readonly #onAccountUsed: ((account: AccountRecord) => void) | undefined;
@@ -874,9 +889,7 @@ export class SessionHost {
          * by default. Asked before an agent is moved to a new active account; anything but `present` keeps it where it is.
          */
         threadInAccount?: (threadId: string, configDir: string | null, provider: string) => 'present' | 'absent' | 'indeterminate';
-        /** The provider's accounts in the book (Tynn #1131): where a start looks for the conversation the active one lacks. */
-        accountsOf?: (provider: string) => readonly AccountRecord[];
-        /** Stub (Tynn #1244): not asked yet. */
+        /** Before a start or a move on that account (Tynn #1244): its folder leads to the machine's chats, the agent's own among them. `free`: nothing runs in it. Never throws. */
         chatReady?: (record: AgentRecord, account: AccountRecord, free: boolean) => void;
         /** Why nothing may launch in that account's folder now (a sign-in is running there, Tynn #1011), or `null`. */
         launchBlocked?: (account: AccountRecord) => string | null;
@@ -947,7 +960,7 @@ export class SessionHost {
         this.#driverFor = options.driverFor ?? realDriverFor;
         this.#activeAccount = options.activeAccount;
         this.#threadInAccount = options.threadInAccount ?? realThreadInAccount;
-        this.#accountsOf = options.accountsOf;
+        this.#chatReady = options.chatReady;
         this.#launchBlocked = options.launchBlocked;
         this.#launchHeld = options.launchHeld;
         this.#onAccountUsed = options.onAccountUsed;
@@ -1316,17 +1329,6 @@ export class SessionHost {
             if (found && reason === null) account = found;
             if (reason !== null) { this.refusals.set(record.id, reason); this.#emit(record.id); return { ok: false, reason }; }
         }
-        // THE CONVERSATION IS ON THE ACCOUNT IT RESUMES ON (Tynn #1131). A start that names no account takes the active one;
-        // one that would resume a Claude conversation asks that account's history first (`#threadInAccount`, by its folder).
-        // Absent there and present on another account: it runs on THAT one and says it stays (the header's Restart on <new>
-        // now starts it fresh, asked first). Absent everywhere: a new conversation, said in its chat (Tynn #1230; below, once
-        // nothing holds this start, so a start kept for later looks again). `--resume` on an account that
-        // lacks the conversation ends the run with Claude Code's "No conversation found" before anything of Genie's is up.
-        // A start that names its account is a move whose store was asked just before it, or a move back where it ran.
-        const stayed = how.account === undefined && account ? this.#resumeAccount(record, account) : null;
-        const lost = stayed === 'lost';
-        const staysFrom = stayed === null || stayed === 'lost' ? null : stayed.from;
-        if (stayed !== null && stayed !== 'lost') account = stayed.on;
         // Never a launch in a folder a sign-in is running in (prism-acp: one process per folder at a time; Tynn #1011).
         const signingIn = account ? this.#launchBlocked?.(account) ?? null : null;
         // Nor on a CLI that may be being replaced (Tynn #1153): that one is a hold, marked as one (Tynn #1159).
@@ -1338,10 +1340,19 @@ export class SessionHost {
             this.refusals.set(record.id, blocked); this.#emit(record.id);
             return { ok: false, reason: blocked, ...(held ? { held: true as const } : {}) };
         }
+        // THE CHAT IS THE MACHINE'S (Tynn #1244): it goes on with on the active account, whichever it was made on. The account's folder
+        // is made to lead to the machine's chats, and a chat left elsewhere is put back, before anything looks for it. A start that
+        // names its account is a move that did this just before it, or a move back where the agent ran.
+        const looks = how.account === undefined && account !== undefined;
+        if (looks) this.#chatReady?.(record, account!, this.#nothingIn(account!));
         // Nor on an account whose folder does not share the conversations (Tynn #1190): looked at, and put right, before every start.
         const notReady = account ? this.#accountReady?.(account) ?? null : null;
         if (notReady !== null) { this.refusals.set(record.id, notReady); this.#emit(record.id); return { ok: false, reason: notReady }; }
-        // Its conversation is nowhere: this run has none to resume. The record keeps the old id until the new one is reported.
+        // Its chat is nowhere on this machine: this run has none to resume (`--resume` of it ends Claude Code at once), and opens with
+        // what Genie recorded of it. The record keeps the old id until the new one is reported.
+        // The CLI's own word that there is none counts too: a Restart after it, or its card's "Start a new conversation", opens so.
+        const refusedChat = this.#refusedChat.get(record.id);
+        const lost = how.fromRecord === 'gone' || (refusedChat !== undefined && (record.threadId === null || record.threadId === refusedChat)) || (looks && this.#chatGone(record, account!));
         if (lost) record = { ...record, threadId: null };
         // Genie's provided servers after the rest (Tynn #1017), unless off for this agent or its workspace, read per launch.
         const withBuiltIn = (servers: readonly McpServer[]): readonly McpServer[] => {
@@ -1457,7 +1468,7 @@ export class SessionHost {
         const runId = randomUUID();
         const entry: Running = { session: null as unknown as AgentSession, provider: record.provider, rows, startedAt, runId, nextRowId: 0, sounded: new Set<string>(), mcp: mcpServers.map((s) => s.name), accepts: promptAcceptsFor(record.provider), resumed: Boolean(record.threadId), cancelDeclared: turnCancelFor(record.provider) === true, run: ++this.#runs, readings: new LiveReadings(), background: new BackgroundCount(), marker: { id: `${record.id}:run`, event: { kind: 'run', resumed: Boolean(record.threadId), ...(how.quiet === true ? { quiet: true } : {}) }, at: startedAt }, numbered: null, ledger: null,
             ...(account ? { account, launchedConfigDir: accountLaunchDir(account) } : {}), ...(how.movedFrom ? { movedFrom: how.movedFrom } : {}),
-            startRecord: record, cwd };
+            startRecord: record, cwd, ...(lost || how.fromRecord !== undefined ? { readingRecord: true } : {}) };
 
         // The plan kept from before this run: shown at once, until the run reports its own (identity.ts `plan`).
         if (record.plan && record.plan.length > 0) entry.readings.seedPlan(record.plan);
@@ -1512,7 +1523,7 @@ export class SessionHost {
             } : {}),
             // THE ONE PLACE THAT DECIDES IT: a run launched in a trusted workspace takes no work once it no longer is. It goes to the next run.
             // And READ NOW (Tynn #364): work for a run launched trusted waits for a fresh read unless the person's own yes stands.
-            mayTakeWork: () => !this.#shutdownPending && !(this.#running.get(record.id)?.launchedUntrusted === false && this.#untrustedNow?.(record) === true) && this.#readNow(record) && !this.#waitsForMove(record.id),
+            mayTakeWork: () => !this.#shutdownPending && !(this.#running.get(record.id)?.launchedUntrusted === false && this.#untrustedNow?.(record) === true) && this.#readNow(record) && this.#running.get(record.id)?.readingRecord !== true && !this.#waitsForMove(record.id),
             onLimitBreach: (reason) => this.#limitBreach(record.id, this.#runLogin(entry), reason),
             /*
              * A change the UI renders — a parked approval, an answered one, a turn ending.
@@ -1521,6 +1532,7 @@ export class SessionHost {
              * happened to arrive, and a blocked agent produces no further rows by definition.
              */
             onStateChange: () => {
+                if (record.threadId !== null && session.startFailure?.cause === 'no-conversation') this.#refusedChat.set(record.id, record.threadId);
                 // HELD, OR NOT ANY MORE (Tynn #1089): said once per change, after the gate has the reading that held it.
                 if (session.held !== heldBefore) {
                     heldBefore = session.held;
@@ -1620,11 +1632,6 @@ export class SessionHost {
 
         entry.session = session;
         this.#running.set(record.id, entry);
-        // On the account that has its conversation, not the active one (Tynn #1131): it stays, and says why.
-        if (staysFrom !== null) {
-            this.#stayedWhy.set(record.id, { to: staysFrom.id, why: staysWhy('absent', staysFrom.label) });
-            this.#movesChanged();
-        }
         this.#lifecycle?.starting?.(record.id, entry.run, how.why ?? 'start');
         // An account's first use (Tynn #1084): its usage is read now if it has none of its own (the probe's rules decide).
         if (account) { try { this.#onAccountUsed?.(account); } catch { /* a reader's failure is not the launch's */ } }
@@ -1667,7 +1674,8 @@ export class SessionHost {
         try {
             startPhase(deferred ? 'preparing' : 'handshake');
             session.start();
-            if (lost) session.notice(`The earlier conversation was not found in Claude Code's history, so ${record.name} started a new one. It does not remember what was said before.`);
+            this.#refusedChat.delete(record.id);
+            if (entry.readingRecord === true) void this.#openWithRecord(record, entry, lost);
             // NEVER SILENT (Tynn #558): a start that has not come up says what it is waiting for. It may still come up.
             if (session.starting) {
                 startReport = setTimeout(() => {
@@ -1791,7 +1799,7 @@ export class SessionHost {
         let count = 0;
         for (const [id, entry] of this.#running) {
             if (entry.provider !== provider || (agentId !== undefined && id !== agentId) || !this.#movesTo(entry)) continue;
-            // One whose conversation cannot move is restarted only FRESH, a new conversation, and only when the person said so.
+            // One that does not move by itself is restarted only FRESH, on a new chat, and only when the person said so.
             const stays = this.#staysWhy(entry) !== null;
             if (stays && options.fresh !== true) continue;
             this.#toldStayed.delete(id);
@@ -1801,20 +1809,42 @@ export class SessionHost {
         return count;
     }
 
+    /** Whether nothing runs in that account's folder: what is in the way of its link may be set aside (Tynn #1244). */
+    #nothingIn(account: AccountRecord): boolean {
+        const dir = accountLaunchDir(account);
+        return dir !== null && this.runningIn(dir) === 0;
+    }
+
     /**
-     * WHERE A RESUME CAN RUN (Tynn #1131): `null` when the start goes ahead on `account` as it is (not Claude, no conversation
-     * yet, an id the store cannot be asked about, or its history has it or cannot tell); `{ on, from }` when `account`'s
-     * history lacks it and another account's has it (it runs `on` that one, staying `from` the active); `'lost'` when no
-     * account's history has it: the start goes ahead on `account` with a new conversation (Tynn #1230). Only a UUID's absence is a fact: the store reports any other id absent without looking.
+     * WHETHER THE AGENT'S CHAT IS GONE FROM THE MACHINE (Tynn #1230, #1244), looked for where a start on `account` would. Only a
+     * UUID's absence is a fact: the store reports any other id absent without looking. One Genie cannot tell of is resumed.
      */
-    #resumeAccount(record: AgentRecord, account: AccountRecord): { on: AccountRecord; from: AccountRecord } | 'lost' | null {
+    #chatGone(record: AgentRecord, account: AccountRecord): boolean {
         const thread = record.threadId;
-        if (record.provider !== 'claude' || thread === null || !threadIdIsResumable(thread) || !SESSION_UUID.test(thread)) return null;
-        const dir = claudeLaunchConfigDir(account);
-        if (this.#threadInAccount(thread, dir, record.provider) !== 'absent') return null;
-        const holder = (this.#accountsOf?.(record.provider) ?? []).find((a) => a.provider === record.provider && a.id !== account.id && claudeLaunchConfigDir(a) !== dir && this.#threadInAccount(thread, claudeLaunchConfigDir(a), a.provider) === 'present');
-        if (holder) return { on: holder, from: account };
-        return 'lost';
+        if ((record.provider !== 'claude' && record.provider !== 'codex') || thread === null || !threadIdIsResumable(thread) || !SESSION_UUID.test(thread)) return false;
+        return this.#threadInAccount(thread, accountLaunchDir(account), record.provider) === 'absent';
+    }
+
+    /**
+     * A NEW CHAT THAT IS NOT BLANK (Tynn #1244): what Genie recorded of the earlier one goes above its first prompt, as a provider
+     * switch's does (core/carry-over.ts), whatever account or provider it was on; it takes the place of what a switch held for it. Until it
+     * is read, for {@link RECORD_READ_MS} at the most, the work waits; then the agent's chat says what it starts with.
+     */
+    async #openWithRecord(record: AgentRecord, entry: Running, gone: boolean): Promise<void> {
+        let late: ReturnType<typeof setTimeout> | undefined;
+        const tooLate = new Promise<null>((resolve) => { late = setTimeout(() => { resolve(null); }, RECORD_READ_MS); late.unref?.(); });
+        const rows = await Promise.race([this.historyRows(record.id, { limit: HISTORY_LIMIT, maxBytes: HISTORY_ROWS_MAX_BYTES }).then((h) => h.rows, () => null), tooLate]);
+        clearTimeout(late);
+        if (this.#running.get(record.id) !== entry) return;
+        // Turns are numbered over the agent's whole life, so the first one read says whether there were any before it.
+        const first = rows?.flatMap((r) => (r.event.kind === 'turn' ? [r.event.n] : []))[0] ?? (record.lastTurn ?? 0) + 1;
+        const carried = buildCarryOver({ from: GENIE_RECORD, to: record.provider, agentName: record.name, rows: rows ?? [], plan: record.plan ?? [], since: null, more: first > 1, maxTurns: RECORD_TURNS, maxChars: RECORD_CHARS });
+        if (carried !== null) entry.session.carry(carried);
+        const words = newChatWords({ agentName: record.name, gone, carried, spoken: (record.lastTurn ?? 0) > 0 });
+        entry.readingRecord = false;
+        if (words !== null) entry.session.notice(words);
+        entry.session.releaseWork();
+        this.#emit(record.id);
     }
 
     /** The account a run is on now: the active one when it runs in the active account's folder, else the one it launched on. */
@@ -2042,6 +2072,8 @@ export class SessionHost {
         if (first.kind === 'stay' || first.kind === 'wait') return;
         // The new account's folder is signing in: the move waits for its end (the next change asks again).
         if (this.#launchBlocked?.(active) != null || this.#launchHeld?.(active.provider) != null) return;
+        // Its folder leads to the machine's chats, this agent's among them, before anything is asked of it (Tynn #1244).
+        if (record !== null) this.#chatReady?.({ ...record, threadId }, active, this.#nothingIn(active));
         // Its folder is made ready before the store is asked through it (Tynn #1190: Codex's conversations are behind its links). One
         // that cannot be ready starts nothing, so nothing is stopped for it, whoever asked.
         if ((this.#accountReady?.(active) ?? null) !== null) {
@@ -2055,13 +2087,14 @@ export class SessionHost {
         // Only now is the store asked: it is the one look before anything is stopped.
         // FRESH (Tynn #1084): the person chose a new conversation on the active account; its thread is not asked for.
         const store = threadId === null || fresh ? null : this.#threadInAccount(threadId, activeConfigDir, active.provider);
-        // Codex names a conversation as it starts but keeps it from the first message on: an agent nobody has spoken to has none to
+        // A provider names a chat as it starts but keeps it from the first message on: an agent nobody has spoken to has none to
         // lose, and starts there with a new one.
-        const unspoken = store === 'absent' && entry.provider === 'codex' && !entry.resumed && !session.inTurn && session.turns === 0;
+        const unspoken = store === 'absent' && !entry.resumed && !session.inTurn && session.turns === 0;
         const decision = store === null || unspoken ? (fresh || unspoken ? { kind: 'respawn' as const, threadId: null } : first) : respawnDecision({ ...base, store });
         if (decision.kind === 'note') {
-            this.#stayedWhy.set(agentId, { to: active.id, why: staysWhy(store === 'absent' ? 'absent' : 'indeterminate', active.label) });
-            this.#tellStayed(agentId, entry.account, active, decision.text);
+            const why = staysWhy(decision.why, active.label);
+            this.#stayedWhy.set(agentId, { to: active.id, why });
+            this.#tellStayed(agentId, entry.account, active, why, false, true);
             this.#emit(agentId);
             this.#movesChanged();
             return;
@@ -2071,7 +2104,9 @@ export class SessionHost {
         const cwd = entry.cwd;
         if (record === null || cwd === undefined) return;
         // The SAME thread, always: the one the provider reported, if the record has not caught up with it yet. FRESH: none.
-        const runRecord: AgentRecord = { ...record, threadId: fresh || unspoken ? null : threadId };
+        // GONE from the machine (Tynn #1244): none either, and the new chat opens with what Genie recorded.
+        const gone = store === 'absent' && !unspoken;
+        const runRecord: AgentRecord = { ...record, threadId: fresh ? null : decision.threadId };
         // WHAT THIS MOVE ENDS (Tynn #1119), read before the old process is stopped: its background agents and shells, its
         // session-only scheduled jobs, and the turn a forced move cuts. The new run is told, as its first word from Genie.
         const cut = cutWork(entry.rows, this.#clock());
@@ -2084,7 +2119,7 @@ export class SessionHost {
             this.stop(agentId, { graceful: false });
             const verdict = await this.ended(agentId);
             if (verdict && !verdict.verified && verdict.survivors.length > 0) return;
-            const started = this.start(runRecord, cwd, { account: active, quiet: true, movedFrom: from, why: 'account-move' });
+            const started = this.start(runRecord, cwd, { account: active, quiet: true, movedFrom: from, why: 'account-move', ...(gone ? { fromRecord: 'gone' as const } : fresh ? { fromRecord: 'asked' as const } : {}) });
             if (!started.ok) { this.#moveBack(runRecord, cwd, from, active); return; }
             this.#toldStayed.delete(agentId);
             if (this.#stayedWhy.delete(agentId)) this.#movesChanged();
@@ -2120,7 +2155,9 @@ export class SessionHost {
                 if (this.#running.get(id)) { this.stop(id, { graceful: false }); await this.ended(id); }
                 // Before it is handed what waits: that must not wait for the same move again.
                 if (to) this.#toldStayed.set(id, to.id);
-                const again = this.start(this.#currentRecord?.(id) ?? record, cwd, { account: from, quiet: true, why: 'account-move-back' });
+                const now = this.#currentRecord?.(id) ?? record;
+                const gone = this.#chatGone(now, from) || (now.threadId === null && (now.lastTurn ?? 0) > 0);
+                const again = this.start(gone ? { ...now, threadId: null } : now, cwd, { account: from, quiet: true, why: 'account-move-back', ...(gone ? { fromRecord: 'gone' as const } : {}) });
                 // What the move carried goes to this run instead (Tynn #1089): carried is never left waiting for nobody.
                 if (again.ok) await this.deliverOwed(id);
                 if (again.ok && to) {
@@ -2138,10 +2175,10 @@ export class SessionHost {
         try { this.#onMovesChanged?.(); } catch { /* not the move's */ }
     }
 
-    #tellStayed(agentId: AgentId, from: AccountRecord, to: AccountRecord, why: string, always = false): void {
+    #tellStayed(agentId: AgentId, from: AccountRecord, to: AccountRecord, why: string, always = false, restart = false): void {
         if (!always && this.#toldStayed.get(agentId) === to.id) return;
         this.#toldStayed.set(agentId, to.id);
-        this.#running.get(agentId)?.session.notice(stayedWords({ from: from.label, to: to.label, why, provider: to.provider }));
+        this.#running.get(agentId)?.session.notice(stayedWords({ from: from.label, to: to.label, why, provider: to.provider, restart }));
     }
 
     /**

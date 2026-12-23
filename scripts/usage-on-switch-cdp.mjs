@@ -14,16 +14,20 @@
  *   U4 atlas's header and chat say "On Aux · moves to Main at next idle" with Restart on Main now (shot 03)
  *   U5 "Check usage now" on Aux reads Aux at once (shot 04)
  *   U6 Restart on Main now moves atlas to Main, on its thread: the banner goes, the header says On Main (shot 05)
- *   U7 Switch back to Aux, whose history does not hold atlas's conversation: atlas STAYS on Main and says why, in its header,
- *      its chat line and the panel (shots 06, 07), never "moves at next idle"
+ *   U7 Switch back to Aux, whose folder cannot lead to the chats (a file is in the way): atlas STAYS on Main and says why, in its
+ *      header, its chat line and the panel (shots 06, 07), never "moves at next idle"
  *   U9 (Tynn #1131) at 1000 and 760 px wide the header's account line and its buttons stay inside the page (shots 10)
- *   U10 (Tynn #1131) Restart while it stays: it comes back on Main, its own thread; never --resume in Aux's folder (shot 11)
- *   U8 Restart on Aux now asks first: a new conversation (shot 08); Confirm starts atlas fresh on Aux, no --resume (shot 09)
+ *   U8 Restart on Aux now asks first: a new chat (shot 08); Confirm starts atlas fresh on Aux, no --resume, with what Genie
+ *      recorded of the earlier one (shot 09)
+ *   U10 (Tynn #1244) with the file gone, to Main and back to Aux: atlas goes on with its OWN chat on both, and Aux's folder leads
+ *      to the machine's chats again (shot 11)
+ * Aux's folder starts with chats of its own (its CLI ran there while the link was missing): the host joins it to the machine's chats
+ * as it starts, and sets those aside whole (U1c).
  */
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { spawn, execFileSync } from 'node:child_process';
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -83,7 +87,7 @@ try {
     copyFileSync(resolve('scripts/usage-on-switch-stub-claude.mjs'), stub); chmodSync(stub, 0o755);
     const auxDir = join(genie, 'accounts', 'claude', AUX);
     mkdirSync(auxDir, { recursive: true });
-    // Aux's own history holds other conversations, not atlas's: once atlas is on Main, it CANNOT move back to Aux (U7).
+    // Aux's folder has chats of its own, not atlas's: they are set aside and the folder joined to the machine's chats (U1c).
     mkdirSync(join(auxDir, 'projects', '-elsewhere'), { recursive: true });
     writeFileSync(join(auxDir, 'projects', '-elsewhere', '0d1e2f30-4a5b-4c6d-8e7f-1084bbbb0002.jsonl'), '{}\n');
     // Who is signed in where, and each folder's limits (the share used), as the stand-in reports them.
@@ -104,7 +108,7 @@ try {
         { id: 'account_legacy_codex', provider: 'codex', legacy: true, label: 'Account 1', labelEdited: false, home: join(root, '.codex'), identity: { name: null, email: null, plan: null }, createdAt: created },
         { id: AUX, provider: 'claude', legacy: false, label: 'Aux', labelEdited: true, home: join(root, '.claude'), identity: { name: null, email: 'aux@example.invalid', plan: 'max' }, createdAt: created, configDir: auxDir, method: 'subscription' },
     ] }, null, 2));
-    // Its conversation is in the shared session store (the default home's, which an account folder shares), so it can move.
+    // Its chat is among the machine's (the default home's, which an account's folder leads to), so it can move.
     mkdirSync(join(root, '.claude', 'projects', '-workspace'), { recursive: true });
     writeFileSync(join(root, '.claude', 'projects', '-workspace', `${SESSION}.jsonl`), `${JSON.stringify({ type: 'summary', sessionId: SESSION })}\n`);
 
@@ -144,6 +148,8 @@ try {
     await until('atlas mid-turn', () => page.evaluate(`document.querySelector(${q(CHAT)})?.getAttribute('data-chat-busy') === 'true'`), 90_000);
     const agentRun = calls().find((c) => !c.probe && c.args.includes('--print'));
     check('U1a', agentRun?.dir === auxDir, 'atlas runs in Aux\'s own folder', agentRun?.dir);
+    const auxChats = join(auxDir, 'projects'), linked = () => lstatSync(auxChats, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+    check('U1c', linked() && existsSync(join(auxDir, 'projects-own', '-elsewhere', '0d1e2f30-4a5b-4c6d-8e7f-1084bbbb0002.jsonl')), 'Aux\'s folder leads to the machine\'s chats, and the ones it had are kept beside it', readdirSync(auxDir));
     const line = await maybe('the stream\'s limit line', async () => page.evaluate(`[...document.querySelectorAll('[data-surface="agent"] *')].map((e) => e.textContent).find((t) => /window left on Aux/.test(t ?? '') && t.length < 160) ?? null`), 30_000);
     check('U1b', Boolean(line), 'the stream\'s rate-limit line names the account it came from (on Aux)', line);
 
@@ -203,11 +209,14 @@ try {
     check('U6c', relaunch !== undefined && relaunch.dir === null, 'on its own thread (--resume), in the default home', relaunch ? `${relaunch.dir} ${relaunch.args.join(' ')}` : JSON.stringify(calls().filter((c) => !c.probe).map((c) => [c.dir, c.args.slice(0, 6).join(' ')])));
     await shot('05-after-restart-on-main');
 
-    // U7: back to Aux. Atlas's conversation is not in Aux's history, so it cannot move: it says it stays, and why.
+    // U7: back to Aux, with a file where its folder leads to the chats: Genie cannot look for atlas's there, so it stays, and says why.
+    // A link is taken off as a link (a junction on Windows with rmdir), never what it leads to.
+    try { unlinkSync(auxChats); } catch { rmdirSync(auxChats); }
+    writeFileSync(auxChats, 'in the way');
     if (!(await page.evaluate(`Boolean(document.querySelector(${q(POP)}))`))) await click(CHIP);
     await until('the popover (U7)', () => page.evaluate(`Boolean(document.querySelector(${q(POP)}))`), 10_000);
     check('U7a', await press(`${POP} [data-account="${AUX}"] [data-action="account-switch"]`), 'Switch on Aux takes a click');
-    const WHY = "its conversation can't be opened on Aux";
+    const WHY = 'Genie could not look for its chat on this computer';
     const staysBanner = await maybe('the stays banner', async () => { const t = await text(`${POP} [data-accounts-still-on]`); return t && t.includes('stays on Main') ? t : null; }, 60_000);
     check('U7b', (staysBanner ?? '').includes(`1 agent stays on Main: ${WHY}`) && !(staysBanner ?? '').includes('until idle') && (staysBanner ?? '').includes('Restart on Aux now'), 'the panel: 1 agent stays on Main, and why; Restart on Aux now', staysBanner);
     await shot('06-stays-panel');
@@ -246,26 +255,10 @@ try {
     await page.send('Emulation.clearDeviceMetricsOverride');
     await sleep(500);
 
-    // U10 (Tynn #1131): Restart while it stays. The start asks Aux's history first: it lacks the conversation, Main has it,
-    // so atlas comes back on Main on its own thread. Never `--resume` in Aux's folder (the owner's "No conversation found").
-    const beforeRestart = calls().filter((c) => !c.probe && c.args.includes('--print')).length;
-    check('U10a', await press('[data-surface="agent"] [data-action="restart"]'), 'the header\'s Restart takes a click');
-    await sleep(1500);
-    await until('the composer after Restart', () => call(focusOn, FIELD), 30_000).catch(() => null);
-    await page.send('Input.insertText', { text: 'U1131 after the restart' });
-    check('U10a2', await call(pressSend, `${BOX} [data-react-fancy-prompt-input-send]`), 'a message to atlas after the Restart');
-    const relaunched = await maybe('atlas relaunched after Restart', async () => calls().filter((c) => !c.probe && c.args.includes('--print')).slice(beforeRestart)[0] ?? null, 60_000);
-    const afterRestart = calls().filter((c) => !c.probe && c.args.includes('--print')).slice(beforeRestart);
-    check('U10b', Boolean(relaunched) && relaunched.dir === null && relaunched.args.includes('--resume') && relaunched.args[relaunched.args.indexOf('--resume') + 1] === SESSION, 'it came back in Main\'s home (the default), on its own thread', relaunched ? `${relaunched.dir} ${relaunched.args.join(' ')}` : null);
-    check('U10c', !afterRestart.some((c) => c.dir === auxDir && c.args.includes('--resume')), 'never --resume in Aux\'s folder, whose history lacks it', afterRestart.map((c) => [c.dir, c.args.slice(0, 6).join(' ')]));
-    const staysAgain = await maybe('the stays header after Restart', () => text(`[data-agent-runs-on="${MAIN}"][data-stays="true"]`), 30_000);
-    check('U10d', staysAgain === `Stays on Main: ${WHY}`, 'the header still says it stays on Main, and why, with Restart on Aux now', staysAgain);
-    await shot('11-after-restart-still-on-main');
-
     // U8: Restart on Aux now asks first, then starts atlas FRESH on Aux.
     check('U8a', await press('[data-surface="agent"] [data-action="move-now"][data-fresh="true"], [data-action="move-now"][data-fresh="true"]'), 'the header offers Restart on Aux now');
     const ask = await maybe('the confirm', () => text('[data-move-fresh-confirm]'), 5_000);
-    check('U8b', /new conversation on Aux/.test(ask ?? '') && /can't move/.test(ask ?? ''), 'it asks first: a new conversation on Aux, because this one can\'t move', ask);
+    check('U8b', (ask ?? '').includes('Restart fresh on Aux? It starts a new chat with what Genie recorded of this one. The rest of this chat is not carried over.'), 'it asks first, and says what the new chat has', ask);
     await shot('08-confirm-fresh');
     const before = calls().filter((c) => !c.probe && c.args.includes('--print')).length;
     check('U8c', await press('[data-move-fresh-confirm] [data-action="move-fresh-confirm"]'), 'Confirm takes a click');
@@ -275,8 +268,38 @@ try {
     await page.send('Input.insertText', { text: 'U1084 fresh start' });
     await page.evaluate(`(() => { const b = document.querySelector(${q(`${BOX} [data-react-fancy-prompt-input-send]`)}); if (!b || b.disabled) return false; b.click(); return true; })()`);
     const fresh = await maybe('the fresh launch', async () => calls().filter((c) => !c.probe && c.args.includes('--print')).slice(before).find((c) => c.dir === auxDir) ?? null, 60_000);
-    check('U8e', Boolean(fresh) && !fresh.args.includes('--resume'), 'a NEW conversation in Aux\'s own folder (no --resume)', fresh ? `${fresh.dir} ${fresh.args.join(' ')}` : JSON.stringify(calls().slice(-4)));
+    check('U8e', Boolean(fresh) && !fresh.args.includes('--resume'), 'a NEW chat in Aux\'s own folder (no --resume)', fresh ? `${fresh.dir} ${fresh.args.join(' ')}` : JSON.stringify(calls().slice(-4)));
+    const chatSays = (words) => maybe(words, () => page.evaluate(`(document.querySelector(${q(CHAT)})?.textContent ?? '').includes(${q(words)})`), 30_000);
+    check('U8f', await chatSays('atlas started a new chat. It starts with the last'), 'its chat says it is a new one, and what it starts with');
+    check('U8g', await chatSays('Context carried from Genie\'s record'), 'its first message carried what Genie recorded');
     await shot('09-fresh-on-aux');
+
+    // U10 (Tynn #1244): the file is gone. To Main and back to Aux, on its own chat each time: the machine's, not an account's.
+    unlinkSync(auxChats);
+    const launches = () => calls().filter((c) => !c.probe && c.args.includes('--print'));
+    const say = async (words) => {
+        await until('the composer', () => call(focusOn, FIELD), 30_000);
+        await page.send('Input.insertText', { text: words });
+        return call(pressSend, `${BOX} [data-react-fancy-prompt-input-send]`);
+    };
+    const switchTo = async (id) => {
+        if (!(await page.evaluate(`Boolean(document.querySelector(${q(POP)}))`))) await click(CHIP);
+        await until('Switch', () => press(`${POP} [data-account="${id}"] [data-action="account-switch"]`), 30_000);
+        const there = await maybe('atlas there', () => page.evaluate(`Boolean(document.querySelector('[data-agent-runs-on="${id}"]:not([data-stays]):not([data-moves-to])'))`), 90_000);
+        await click(CHIP); await sleep(300);
+        return there;
+    };
+    const resumedIn = (from, where) => maybe('atlas resumed', async () => launches().slice(from).find((c) => c.dir === where && c.args.includes('--resume') && c.args[c.args.indexOf('--resume') + 1] === SESSION) ?? null, 60_000);
+    let from = launches().length;
+    check('U10a', await switchTo(MAIN), 'atlas moved to Main by itself');
+    await say('U1244 on Main');
+    check('U10b', await resumedIn(from, null), 'on its own chat there (--resume)', launches().slice(from).map((c) => [c.dir, c.args.slice(0, 6).join(' ')]));
+    from = launches().length;
+    check('U10c', await switchTo(AUX), 'and back to Aux by itself: it does not stay');
+    await say('U1244 on Aux');
+    check('U10d', await resumedIn(from, auxDir), 'on its own chat there too (--resume), in Aux\'s folder', launches().slice(from).map((c) => [c.dir, c.args.slice(0, 6).join(' ')]));
+    check('U10e', linked(), 'whose folder leads to the machine\'s chats again');
+    await shot('11-own-chat-on-aux');
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (error) {
     failure = error instanceof Error ? error.message : String(error);

@@ -83,14 +83,13 @@ export function accountSwitchNote(label: string, headroom: Headroom | null, nowM
 }
 
 /**
- * WHY AN AGENT STAYS ON ITS OLD ACCOUNT (Tynn #1084), in plain words: its conversation cannot be opened on the new account (it is
- * not in that account's history), or Genie could not tell. Said on its header, its chat line and the panel, never "moves at next
- * idle", which would never come true.
+ * WHY AN AGENT DOES NOT MOVE BY ITSELF (Tynn #1084), in plain words: Genie could not look for its chat, or the new
+ * account's folder could not be joined to the machine's chats. Never because of which account a chat was made on, or because the chat is gone (Tynn #1244).
+ * Said on its header, its chat line and the panel, never "moves at next idle", which would never come true.
  */
-export function staysWhy(store: 'absent' | 'indeterminate' | 'folder', to: string): string {
-    // Its folder does not lead to the conversations every account of the provider shares, and could not be made to (Tynn #1190).
-    if (store === 'folder') return `${to} can't open the shared conversations`;
-    return store === 'absent' ? `its conversation can't be opened on ${to}` : `Genie could not tell whether ${to} can open its conversation`;
+export function staysWhy(store: 'indeterminate' | 'folder', to: string): string {
+    if (store === 'folder') return `the folder of ${to} does not lead to the chats on this computer`;
+    return 'Genie could not look for its chat on this computer';
 }
 
 /**

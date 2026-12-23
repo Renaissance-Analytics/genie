@@ -831,7 +831,7 @@ function AgentViewBody({
                             // THE ACCOUNT IT IS REALLY ON (Tynn #1084): where it moves at its next idle, or that it STAYS and why.
                             <span data-agent-runs-on={session.account.id} data-moves-to={session.account.movesTo?.id} data-stays={session.account.stays ? 'true' : undefined}
                                 title={session.account.stays
-                                    ? `It cannot move to ${session.account.stays.label}: ${session.account.stays.why}. Restart on ${session.account.stays.label} starts a new conversation there.`
+                                    ? `It did not move to ${session.account.stays.label}: ${session.account.stays.why}. Restart on ${session.account.stays.label} now starts a new chat there.`
                                     : session.account.movesTo ? `Still running on ${session.account.label} until its current work is idle; then it continues on ${session.account.movesTo.label}` : `Running on ${session.account.label}`}
                                 className={`min-w-0 max-w-full shrink truncate text-xs ${session.account.movesTo || session.account.stays ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>
                                 {session.account.stays
@@ -851,13 +851,13 @@ function AgentViewBody({
                             </Button>
                         ) : null}
                         {actions.moveNow && onMoveNow && session?.account?.stays ? (
-                            // It cannot carry its conversation: Restart starts it FRESH there, asked first (MoveFreshConfirm).
+                            // It does not move by itself: Restart starts it FRESH there, asked first (MoveFreshConfirm).
                             <span className="relative shrink-0">
                                 <Button size="xs"
                                     type="button"
                                     data-action="move-now"
                                     data-fresh="true"
-                                    title={`Start it on ${session.account.stays.label} as a new conversation (asked first)`}
+                                    title={`Start it on ${session.account.stays.label} with a new chat (asked first)`}
                                     onClick={() => setAskFresh(true)}
                                     className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
                                 >
