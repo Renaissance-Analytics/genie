@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Button, Input } from '@particle-academy/react-fancy';
 import { workspaceLabel } from '../../core/workspace-label.js';
 import type { KnowledgeForm, Problem, ServiceForm, SiteFormDefaults, SiteMode } from '../../core/forms.js';
+import { exactPin, isExactPin, pickPinned, pinWords } from '../../core/php-versions.js';
 import type { FeatureAction } from '../features.js';
 import { PROCESS_SCHEDULE_PRESETS } from '../../core/scheduled-task.js';
 import { CUSTOM_KINDS, DEFAULT_CUSTOM_NAME, parseEnvLines, SERVICE_CATALOG } from '../../core/services.js';
@@ -53,6 +54,7 @@ export interface AddSiteFormProps {
 export function AddSiteForm({ defaults, problems, onSubmit, onCancel, phpVersions = [], formId = 'add-site', submitLabel = 'Add site', root }: AddSiteFormProps) {
     // An Edit opens on the site's pin; a pin to a version not installed here is shown as that, never swapped.
     const pinned = defaults.phpVersion ?? '';
+    const runs = pinned === '' ? undefined : pickPinned(phpVersions.map((version) => ({ version, dir: '' })), pinned)?.version;
     return (
         <form
             data-form={formId}
@@ -100,10 +102,13 @@ export function AddSiteForm({ defaults, problems, onSubmit, onCancel, phpVersion
                 <select name="phpVersion" data-php-version-select="" defaultValue={pinned} className="rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm">
                     <option value="">The PHP on your PATH</option>
                     {phpVersions.map((v) => <option key={v} value={v}>PHP {v} — managed by Genie</option>)}
+                    {/* Held to one patch (Tynn #1237): it gets no later security fix, and Genie keeps that patch for it. */}
+                    {phpVersions.map((v) => <option key={exactPin(v)} value={exactPin(v)}>{`PHP ${v} — exactly this patch, never updated`}</option>)}
                     {/* A pin to a version that is not installed stays visible as what it is, never silently swapped. */}
                     {/* A LINE pin (`8.4`, Genie 1's shape) runs the newest managed 8.4.x — say so rather than "not installed". */}
-                    {pinned && !phpVersions.includes(pinned) ? <option value={pinned}>{phpVersions.some((v) => v.startsWith(`${pinned}.`)) ? `PHP ${pinned} — the newest ${pinned} Genie manages` : `PHP ${pinned} — not installed`}</option> : null}
+                    {pinned && !phpVersions.includes(pinned) && !(isExactPin(pinned) && runs) ? <option value={pinned}>{!runs ? `PHP ${pinWords(pinned)} — not installed` : runs.startsWith(`${pinned}.`) ? `PHP ${pinned} — the newest ${pinned} Genie manages` : `PHP ${pinned} — runs ${runs}`}</option> : null}
                 </select>
+                {phpVersions.length > 0 ? <span data-php-version-help="" className="text-xs text-[var(--fg-3)]">A version moves to the newer patches of its line when Genie updates it. “Exactly this patch” stays on that one, gets no security fixes, and Genie keeps it for this site.</span> : null}
                 <ProblemLine field="phpVersion" problems={problems} />
             </Row>
             <label className="flex items-center gap-2 text-sm">
