@@ -23,6 +23,10 @@ import { mayHoldKey, type FollowFound, type FollowPartId } from '../core/account
  * A PLUGIN'S OWN HOOKS COME WITH IT. `disableAllHooks` is the only switch for them, and in an account's settings it also turns off the
  * project's hooks, Genie's own Stop hook among them (config-sync-targets.ts), so it is not set and the choice says so instead.
  *
+ * A DENY OR ASK RULE WITH A KEY IN IT IS NOT PASSED ON, AND NEITHER IS WHAT WOULD RUN IT UNASKED (Tynn #1186). Claude Code reads deny,
+ * then ask, then allow, and a deny holds in every mode; without it, an allow rule or a mode that asks nothing would let the denied
+ * command run on the other account. So those stay too, and the person is told that a deny rule is missing there.
+ *
  * WHAT THE ACCOUNT CHANGED IS THE ACCOUNT'S. Genie notes what it wrote (`.genie-follow.json`, only allowed values) and touches that
  * again only while it is still what Genie wrote. A folder or file the account has of its own is left. A part that no longer follows
  * is taken away the same way: a link as a link, never what it points to.
@@ -34,6 +38,8 @@ const FOLDERS: Readonly<Partial<Record<FollowPartId, readonly string[]>>> = {
 const LOOK_KEYS = ['model', 'effortLevel', 'alwaysThinkingEnabled', 'outputStyle', 'language', 'theme', 'editorMode'] as const;
 const RULE_LISTS = ['allow', 'deny', 'ask', 'additionalDirectories'] as const;
 const MODES: readonly unknown[] = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions'];
+/** The modes that run nothing the rules would have asked about. */
+const ASKING_MODES: readonly unknown[] = ['default', 'plan', 'dontAsk'];
 const PLUGIN_ID = /^[\w.-]{1,100}@[\w.-]{1,100}$/;
 const NOTE = '.genie-follow.json';
 
@@ -71,7 +77,7 @@ function hooksOf(settings: Json): { follow: Json; count: number } {
             if (!isObject(group) || !Array.isArray(group['hooks'])) continue;
             count += group['hooks'].length;
             // Only commands: an HTTP hook carries headers, and what else there is may carry anything.
-            const hooks = group['hooks'].filter((h) => isObject(h) && h['type'] === 'command' && typeof h['command'] === 'string' && !mayHoldKey(JSON.stringify(h)))
+            const hooks = group['hooks'].filter((h) => isObject(h) && h['type'] === 'command' && typeof h['command'] === 'string' && !mayHoldKey(h['command']) && !mayHoldKey(JSON.stringify(h)))
                 .map((h) => { const { type, command, timeout } = h as Json; return { type, command, ...(typeof timeout === 'number' ? { timeout } : {}) }; });
             if (hooks.length > 0) kept.push({ ...(typeof group['matcher'] === 'string' ? { matcher: group['matcher'] } : {}), hooks });
         }
@@ -86,6 +92,54 @@ function statusLineOf(settings: Json): Json | null {
     return { type: 'command', command: s['command'], ...(typeof s['padding'] === 'number' ? { padding: s['padding'] } : {}) };
 }
 
+/** `Bash(curl *)` as its tool and what it says of it. Tools that one rule covers together count as one. */
+function ruleOf(rule: string): { readonly tool: string; readonly says: string | null } {
+    const [, tool = rule, says] = /^([^()]*)(?:\(([\s\S]*)\))?$/.exec(rule) ?? [];
+    return { tool: /^(Read|Grep|Glob|LS|NotebookRead)$/.test(tool) ? 'Read' : /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(tool) ? 'Edit' : tool, says: says === undefined || /^:?\*?$/.test(says) ? null : says };
+}
+/** Up to its first `*`, and whether there is one. */
+const startOf = (says: string): { readonly text: string; readonly open: boolean } => { const s = says.replace(/:\*$/, ' *'), i = s.indexOf('*'); return { text: (i < 0 ? s : s.slice(0, i)).trim(), open: i >= 0 }; };
+
+/** Whether an allow rule may let through something a deny or ask rule names. Yes where Genie cannot tell. */
+export function mayAllow(allow: string, stopped: string): boolean {
+    const a = ruleOf(allow), s = ruleOf(stopped);
+    if (a.tool !== s.tool) return a.tool.includes('*') || s.tool.includes('*') || s.tool.startsWith(`${a.tool}__`);
+    // Only Bash rules are the command's own text: a path or a PowerShell name can be written in more than one way.
+    if (a.tool !== 'Bash' || a.says === null || s.says === null) return true;
+    const from = startOf(a.says), to = startOf(s.says), program = to.text.split(/\s/)[0]!;
+    return from.text === to.text || (from.open && to.text.startsWith(from.text)) || (to.open && from.text.startsWith(to.text))
+        // Behind another program: `timeout 5 curl *`, `sudo curl *`.
+        || a.says.split(/\s+/).slice(1).some((w) => w.replace(/:?\*$/, '') === program);
+}
+
+interface Rules { readonly lists: ReadonlyMap<string, readonly string[]>; readonly mode: unknown; readonly found: Pick<FollowFound, 'keyedRules' | 'keyedDeny' | 'keyedAsk' | 'heldAllow' | 'heldMode'> }
+/** The permission rules that may follow, and how many stay behind for what reason. */
+function rulesOf(settings: Json): Rules {
+    const p = isObject(settings['permissions']) ? settings['permissions'] : {};
+    const all = new Map(RULE_LISTS.map((name) => [name, strings(p[name])] as const)), keyed = (name: typeof RULE_LISTS[number]) => all.get(name)!.filter(mayHoldKey);
+    const lists = new Map<string, readonly string[]>(RULE_LISTS.map((name) => [name, all.get(name)!.filter((r) => !mayHoldKey(r))]));
+    const deny = keyed('deny'), ask = keyed('ask'), stops = [...deny, ...ask], allow = lists.get('allow')!;
+    const follow = allow.filter((rule) => !stops.some((s) => mayAllow(rule, s)));
+    lists.set('allow', follow);
+    const known = MODES.includes(p['defaultMode']), heldMode = known && stops.length > 0 && !ASKING_MODES.includes(p['defaultMode']);
+    return { lists, mode: known && !heldMode ? p['defaultMode'] : undefined, found: { keyedRules: keyed('allow').length, keyedDeny: deny.length, keyedAsk: ask.length, heldAllow: allow.length - follow.length, heldMode } };
+}
+
+const KEY_NAMES = 'escape|esc|enter|return|tab|space|up|down|left|right|home|end|pageup|pagedown|backspace|delete|insert|wheelup|wheeldown|f\\d{1,2}';
+/** `ctrl+x ctrl+k`: up to four keys, each a character or a named one after its modifiers. */
+const KEYSTROKE = new RegExp(`^(?:(?:(?:ctrl|control|shift|alt|opt|option|meta|cmd|command|super|win)\\+)*(?:${KEY_NAMES}|\\S)(?: (?=\\S)|$)){1,4}$`, 'i');
+/** `chat:submit`, or `command:` and a command's name. */
+const KEY_ACTION = /^(command(:[\w-]{1,60}){1,3}|[A-Za-z]{1,40}:[A-Za-z]{1,40})$/;
+/** The shortcuts that may follow (code.claude.com/docs/en/keybindings): contexts, keystrokes and actions. Nothing else in the file. */
+function shortcutsOf(file: Json): Json | null {
+    const bindings = (Array.isArray(file['bindings']) ? file['bindings'] : []).flatMap((block: unknown) => {
+        if (!isObject(block) || typeof block['context'] !== 'string' || !/^[A-Za-z]{1,40}$/.test(block['context']) || !isObject(block['bindings'])) return [];
+        const keys = Object.entries(block['bindings']).filter(([key, action]) => KEYSTROKE.test(key) && (action === null || (typeof action === 'string' && KEY_ACTION.test(action) && !mayHoldKey(action))));
+        return keys.length > 0 ? [{ context: block['context'], bindings: Object.fromEntries(keys) }] : [];
+    });
+    return bindings.length > 0 ? { bindings } : null;
+}
+
 /** THE ALLOW-LIST: what of these settings the parts pass on, and nothing else. A key it does not name does not exist for it. */
 export function allowedUnits(settings: Json, parts: readonly FollowPartId[]): Units {
     const values = new Map<string, unknown>(), lists = new Map<string, readonly string[]>();
@@ -97,9 +151,9 @@ export function allowedUnits(settings: Json, parts: readonly FollowPartId[]): Un
         if (PLUGIN_ID.test(id) && typeof on === 'boolean') values.set(`enabledPlugins/${id}`, on);
     }
     if (parts.includes('permissions') && isObject(settings['permissions'])) {
-        const p = settings['permissions'];
-        for (const name of RULE_LISTS) { const list = strings(p[name]).filter((r) => !mayHoldKey(r)); if (list.length > 0) lists.set(`permissions/${name}`, list); }
-        if (MODES.includes(p['defaultMode'])) values.set('permissions/defaultMode', p['defaultMode']);
+        const rules = rulesOf(settings);
+        for (const [name, list] of rules.lists) if (list.length > 0) lists.set(`permissions/${name}`, list);
+        if (rules.mode !== undefined) values.set('permissions/defaultMode', rules.mode);
     }
     if (parts.includes('hooks')) {
         const { follow } = hooksOf(settings);
@@ -128,7 +182,8 @@ function write(settings: Json, path: string, value: unknown): void {
 
 /**
  * THE ACCOUNT'S SETTINGS WITH WHAT FOLLOWS IN THEM. A value is written while the account holds what Genie last wrote (or, the first
- * time, nothing); one the account changed or took away stays as it is. A list is the account's own entries and the ones that follow.
+ * time, nothing); one the account changed or took away stays as it is. A list is the account's own entries, then the ones that follow in
+ * the main one's order: a rule that comes back later is where it is in the main one, not at the end.
  */
 export function mergeUnits(settings: Json, now: Units, last: Pick<Note, 'values' | 'lists'>): { settings: Json; values: Json; lists: Record<string, readonly string[]> } {
     const out: Json = { ...settings }, values: Json = {}, lists: Record<string, readonly string[]> = {};
@@ -144,7 +199,7 @@ export function mergeUnits(settings: Json, now: Units, last: Pick<Note, 'values'
         const had = last.lists[path] ?? [], next = now.lists.get(path) ?? [];
         const current = strings(read(out, path));
         const gone = had.filter((r) => !current.includes(r));
-        const list = [...new Set([...current.filter((r) => !had.includes(r) || next.includes(r)), ...next.filter((r) => !gone.includes(r))])];
+        const list = [...new Set([...current.filter((r) => !had.includes(r) && !next.includes(r)), ...next.filter((r) => !gone.includes(r))])];
         if (list.length > 0 || current.length > 0) write(out, path, list.length > 0 ? list : undefined);
         if (next.length > 0) lists[path] = next;
     }
@@ -315,9 +370,8 @@ export function applyClaudeFollow(input: { readonly main: string; readonly dir: 
     file('CLAUDE.md', () => (parts.includes('instructions') && lstatSync(join(main, 'CLAUDE.md'), { throwIfNoEntry: false }) ? importLine(resolve(main, 'CLAUDE.md')) : null), importLine(resolve(main, 'CLAUDE.md')));
     file('keybindings.json', () => {
         if (!parts.includes('look')) return null;
-        const keys = readObject(join(main, 'keybindings.json'));
-        const text = keys && Object.keys(keys).length > 0 ? `${JSON.stringify(keys, null, 2)}\n` : null;
-        return text !== null && mayHoldKey(text) ? null : text;
+        const keys = shortcutsOf(readObject(join(main, 'keybindings.json')) ?? {});
+        return keys && `${JSON.stringify(keys, null, 2)}\n`;
     });
     const settled = step('settings.json', { values: last.values, lists: last.lists as Record<string, readonly string[]> }, () => {
         // A settings file that is not a JSON object is the person's to fix, on either side: nothing is changed.
@@ -350,7 +404,7 @@ export function findClaudeSettings(main: string): FollowFound {
             permissions: rules.length,
             hooks: hooks + (statusLine ? 1 : 0),
         },
-        hooks, statusLine, keyedRules: rules.filter(mayHoldKey).length,
+        hooks, statusLine, ...rulesOf(settings).found,
         keyedHooks: hooks - following + (statusLine && statusLineOf(settings) === null ? 1 : 0),
     };
 }

@@ -34,6 +34,7 @@ export const BUILTIN_TOOL_SUMMARIES: Readonly<Record<string, { readonly family: 
     plan: { family: 'attention', summary: 'Show and update the agent’s step-by-step plan.' },
     agentinbox: { family: 'messaging', summary: 'Find other agents, message them, read replies.' },
     mail: { family: 'messaging', summary: 'Read and send email through the workspace mailbox.' },
+    council: { family: 'messaging', summary: 'Propose and vote in the councils an agent is a member of.' },
     createAgent: { family: 'messaging', summary: 'Start a new agent in a workspace.' },
     knowledge: { family: 'workspace', summary: 'Read and record notes that outlast a session.' },
     lists: { family: 'workspace', summary: 'Keep lists the person can see and tick off.' },

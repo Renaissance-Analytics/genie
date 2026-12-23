@@ -308,6 +308,8 @@ import { readV1Settings } from './v1-settings.js';
 import { Store } from './store.js';
 import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
+import { workspaceEnv } from './workspace-env.js';
+import { dotEnvTargets } from '../core/dotenv.js';
 import { nodeMissingWorkspaces } from './missing-workspaces.js';
 import { hostAgentWake, wireHostMailWake } from './host-mail-wake.js';
 import { wireHostPlanKeepalive, type HostPlanKeepalive } from './host-plan-keepalive.js';
@@ -958,7 +960,10 @@ async function main(): Promise<void> {
     let tynnAccountNow: TynnAccount | null = null;
     void tynnOpening.then((account) => { tynnAccountNow = account; }, () => {});
     // THE COUNCILS (Tynn #864). A member's proof is its agent here and the person signed in, so each change of either is looked at.
-    const councils = new HostCouncils({ home, keychain, registered: (id) => hostRegistry.registered(id), owner: () => councilOwner(tynnAccountNow), log: say });
+    const councils = new HostCouncils({ home, keychain, registered: (id) => hostRegistry.registered(id), owner: () => councilOwner(tynnAccountNow), log: say,
+        // What no council may be told: the workspace's variables, and the .env files of its folders and its sites (Tynn #865).
+        env: (workspaceId) => workspaceEnv(shellEnv(workspaceId), [...new Set([hostRegistry.workspace(workspaceId)?.path, ...dotEnvTargets(hostingNow?.sites.list() ?? [], workspaceId)].filter((dir) => dir !== undefined))]),
+    });
     void tynnOpening.then((account) => { account.onChange(() => { void councils.recheck(); }); void councils.recheck(); }, () => {});
     workspacesListeners.add(() => { void councils.recheck(); });
     // GITHUB'S ACCOUNT (P3.4 cut c): its tokens and the authenticated git are here, and never cross to a window.
@@ -3363,6 +3368,8 @@ async function main(): Promise<void> {
         terminalEnv: shellEnv,
         // Tynn #833: an agent's Stop is its own (`by`); a person's flow only through the person's approval on the Deck. Tynn #839: Run now names who pressed it.
         flows: { store: hostFlows, runNow: (id, by) => hostFlows.runNow(id, by), stopRun: (id, by) => flowsService.stopRun(id, by), approve: (caller, action, detail, call) => approvals.gate(caller, action, detail, call) },
+        // THE AGENTS' `council` (Tynn #865): an agent's own actions in this host's councils, and none of an owner's.
+        councils: councils.forAgents,
         // THE AGENTS' `mail` (Genie Mail G6): the inbox book and the shared Mailpit, both this host's.
         ...(hostingStack?.mail ? { mail: hostingStack.mail } : {}),
         // THE AGENTS' `sites` AND `services` (Tynn #444): this host's own hosting (P5a) under its own supervisor — what the

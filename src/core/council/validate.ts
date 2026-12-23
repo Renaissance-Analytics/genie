@@ -155,7 +155,12 @@ function rules(kind: RecordKind, value: Record<string, unknown>): Problem[] {
     }
     if (kind === 'signed-ballot') out.push(...validateRecord('ballot', value.ballot).map((p) => ({ ...p, path: at('ballot', p.path) })));
     if (kind === 'ruling') {
-        const { override, decided_by, state } = value as unknown as Ruling;
+        const { override, decided_by, state, rounds } = value as unknown as Ruling;
+        const last = rounds.at(-1)?.weighing;
+        // What members voted on is decided by them, or over them by an owner who says why (spec §2.6).
+        if (!override && last && decided_by !== 'tally' && state !== 'revoked') bad('override', 'is not given, and an owner decided what was voted on');
+        const blocked = last !== undefined && (last.threshold === null ? last.blocking_weight > 0 : last.blocking_weight >= last.threshold);
+        if (override?.decision === 'approve' && blocked && !override.acknowledged.length) bad('override.acknowledged', 'names none of the objections it was approved over');
         if (override && override.by !== decided_by) bad('override.by', 'is not who decided');
         if (override && state === (override.decision === 'approve' ? 'rejected' : 'approved')) bad('override.decision', 'is not what was decided');
     }

@@ -332,8 +332,8 @@ describe('on screen', () => {
         expect(block.textContent).toContain('your agents keep these settings from Main');
         expect(block.textContent).toContain('Your own hooks, the status line, environment variables and your own MCP servers stay with Main.');
         // Hooks a plugin or skill brings come with it: never promised away, and not said when neither follows.
-        expect(block.textContent).toContain('A plugin or skill that follows can still run hooks of its own.');
-        expect(settings(view('choose', ['look']), onAct).textContent).not.toContain('hooks of its own');
+        expect(block.textContent).toContain('A plugin, skill or subagent that follows can still run hooks and MCP servers of its own.');
+        expect(settings(view('choose', ['look']), onAct).textContent).not.toContain('MCP servers of its own.');
         settings(view('same', SAME), onAct);
         expect(block.querySelectorAll('[data-follow-part]')).toHaveLength(0);
         await click([...block.querySelectorAll('button, [role="radio"]')].find((b) => b.textContent?.trim() === 'Choose'));

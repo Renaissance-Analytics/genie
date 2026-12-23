@@ -111,6 +111,13 @@ describe('the registrations', () => {
     });
 });
 
+describe('who a message is from (Tynn #865: a council vote counts only from its member)', () => {
+    it('is the calling session, whatever the arguments say', async () => {
+        await call('agentinbox', { terminalId: 't-kai', action: 'send', to: 'kai', text: 'hello', from: kai.id }, { 'genie-session': 't-atlas' });
+        expect(inbox.all().filter((m) => m.text === 'hello').map((m) => [m.from, m.to])).toEqual([[atlas.id, kai.id]]);
+    });
+});
+
 describe('imDone', () => {
     it('glows the terminal, files the handoff, and says both landed', async () => {
         const r = await call('imDone', { terminalId: 't-atlas', handoff: 'stopped at step 4' });

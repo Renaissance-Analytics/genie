@@ -19,6 +19,7 @@ const kept = new Map<string, string>();
 const keychain = {
     get: async (name: string) => (kept.has(name) ? { kind: 'value' as const, value: kept.get(name)! } : { kind: 'missing' as const }),
     set: async (name: string, value: string) => { kept.set(name, value); return { ok: true as const }; },
+    delete: async (name: string) => { kept.delete(name); return { ok: true as const }; },
 };
 const RULES = {
     owners: ['p1'], admission: { by: 'owner' }, default_weight: 1, default_silence_policy: 'escalate', ballot_visibility: 'members', owner_votes: false,
@@ -31,7 +32,7 @@ describe('HostCouncils', () => {
         dirs.push(home);
         const agents = new Set(['a1']);
         const said: string[] = [];
-        const start = () => { const h = new HostCouncils({ home, keychain, registered: (id) => agents.has(id), owner: () => ({ kind: 'person', id: 'p1' }), log: (line) => said.push(line) }); held.push(h); return h; };
+        const start = () => { const h = new HostCouncils({ home, keychain, registered: (id) => agents.has(id), owner: () => ({ kind: 'person', id: 'p1' }), log: (line) => said.push(line), env: async () => [] }); held.push(h); return h; };
         const councils = start();
         const file = join(home, 'runtime', 'councils.db');
         await councils.recheck();
