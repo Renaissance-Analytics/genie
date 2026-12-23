@@ -105,17 +105,18 @@ describe('what a skill runs, from its file', () => {
     });
 });
 
+type Extras = NonNullable<Parameters<typeof realDriverFor>[3]>;
 /** A Claude agent as Genie starts it, its questions answered from its setting at that moment. */
-function agent(setting: () => AgentPermissions | undefined, where: { untrusted?: boolean } = {}) {
+function agent(setting: () => AgentPermissions | undefined, where: { untrusted?: Extras['untrusted'] } = {}) {
     captured.length = 0;
     const asked: PermissionRequestLike[] = [];
     const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'claude', name: 'moic' });
-    const account = { id: 'a', configDir } as unknown as NonNullable<NonNullable<Parameters<typeof realDriverFor>[3]>['account']>;
-    realDriverFor(record, ws, null, { account })!({
+    const account = { id: 'a', configDir } as unknown as NonNullable<Extras['account']>;
+    realDriverFor(record, ws, null, { account, ...(where.untrusted ? { untrusted: where.untrusted } : {}) })!({
         cwd: ws,
         events: {
             onRequestPermission: async (request) => {
-                const decided = permissionDecisionFor(setting(), where);
+                const decided = permissionDecisionFor(setting(), { untrusted: where.untrusted !== undefined });
                 if (decided !== 'ask') return answerFor(request, decided);
                 asked.push(request);
                 return { outcome: 'cancelled' };
@@ -139,14 +140,17 @@ describe('the agent’s tool setting and its skills', () => {
 
     it('a skill that is only words is used at once, whatever the setting, and nobody is asked', async () => {
         skill(project(), 'notes', 'Words');
+        skill(configDir, 'mine', 'Words');
+        const own = await writeGenieInstructions(join(root, 'own'), []);
         await new Promise((r) => setTimeout(r, 50));
         for (const setting of ['all', 'ask', 'edits', undefined] as const) {
             const a = agent(() => setting);
-            expect(await a.use('notes'), String(setting)).toEqual(yes);
+            for (const name of ['notes', 'mine']) expect(await a.use(name), `${name}, ${setting}`).toEqual(yes);
             expect(a.asked).toEqual([]);
         }
-        const untrusted = agent(() => 'all', { untrusted: true });
-        expect(await untrusted.use('notes')).toEqual(yes);
+        const untrusted = agent(() => 'all', { untrusted: own });
+        for (const name of ['mine', `genie-own:${GENIE_SKILLS[0]!.name}`]) expect(await untrusted.use(name), name).toEqual(yes);
+        expect(untrusted.asked).toEqual([]);
     });
 
     it('a skill with a command follows the setting of that moment, and the question shows the command', async () => {
