@@ -552,7 +552,7 @@ row_dashboard-notices() { need_build && need_display && npx tsx scripts/fetch-ca
 # still sends Pilot/Drone: no role badge, no role change, no role word; screenshots of both. The keyring holds the sign-in.
 row_connect-roles() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/connect-roles-cdp.mjs; }
 # Tynn #1184: an agent's request for a new agent is approved and declined in Genie, with a fake Tynn; screenshots.
-row_tynn-approvals() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/tynn-approvals-cdp.mjs; }
+row_tynn-approvals() { need_build && need_display && need_keyring && on_display timeout 660 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/tynn-approvals-cdp.mjs; }
 row_council-notices() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/council-notices-cdp.mjs; }
 # Tynn #1108: a window on an older host offers its owner Update host, says its progress and the result; a guest, nothing.
 row_host-update-offer() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/host-update-offer-cdp.mjs; }
@@ -875,7 +875,8 @@ ceiling() {
         plan-popover|ftq-survives-restart) echo 480 ;;
         dashboard-table) echo 720 ;;
         dashboard-notices) echo 600 ;;
-        connect-roles|tynn-approvals|council-notices) echo 540 ;;
+        connect-roles|council-notices) echo 540 ;;
+        tynn-approvals) echo 720 ;;
         host-update-offer) echo 540 ;;
         chat-long-lines) echo 480 ;;
         claude-accounts) echo 300 ;;

@@ -204,8 +204,8 @@ describe('whether Tynn\'s list has been read (what the recorder asks)', () => {
     it('is true after an answered list and through an outage; false signed out, refused, or with another sign-in; and it says when it turns', async () => {
         const s = { credential: 'c1' as string | null, status: 200 };
         const approvals = new TynnApprovals({
-            tynn: { signedIn: () => s.credential !== null, credentialId: () => s.credential, request: async () => ({ ok: s.status < 300, status: s.status, json: async () => ({ approvals: [] }) }) },
-            workspaceOf: () => 'shop', agentNamed: () => null, create: async () => ({ ok: false, reason: '' }), start: async () => ({ ok: true }), log: () => {}, now: () => 1,
+            tynn: { signedIn: () => s.credential !== null, credentialId: () => s.credential, person: () => null, request: async () => ({ ok: s.status < 300, status: s.status, json: async () => ({ approvals: [] }) }) },
+            workspaceOf: () => 'shop', agentNamed: () => null, create: async () => ({ ok: false, reason: '' }), start: async () => ({ ok: true }), kept: { load: () => [], save: async () => {} }, held: () => false, log: () => {}, now: () => 1,
         });
         let turned = 0;
         const read = async (over: Partial<typeof s>) => { Object.assign(s, over); await approvals.tick(); return approvals.isRead(); };
