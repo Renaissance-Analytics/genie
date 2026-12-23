@@ -87,6 +87,8 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     'accounts.list': [], 'accounts.act': [{ kind: 'rename', id: 'acct_1', label: 'Work' }], 'accounts.dismissOffer': ['offer_1'],
     // The activity history (Tynn #1139): this host keeps no log, and says so the same both ways.
     'activityLog.list': [], 'activityLog.see': [{ ids: ['cue_1'] }], 'activityLog.probe': [{ action: { agentId: null, kind: 'ghci' } }],
+    // Compliance (Tynn #510): this host does not answer it, and says so the same both ways.
+    'compliance.scope': ['work'], 'compliance.record': ['work', 'OBL-SOC2'], 'compliance.answer': ['work', { 'Q-SOC2-ASKED': 'yes' }],
     'inbox.sendFile': ['agent_a', 'hello', 'sample.txt', 'b2s='],
     'files.children': ['work', ''], 'files.open': ['work', 'missing.txt'],
     'files.readMedia': ['work', 'missing.png'], 'files.upload': ['work', '', null],
