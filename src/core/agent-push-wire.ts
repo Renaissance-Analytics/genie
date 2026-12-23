@@ -49,9 +49,14 @@ export function rowsPatch<R>(prev: HeldRows<R> | null, next: readonly R[]): Rows
         const keep = prev.length > 0 && next[prev.length - 1] !== prev.last ? prev.length - 1 : prev.length;
         return { base: prev.seq, keep, append: next.slice(keep) };
     }
-    const max = Math.min(prev.rows.length, next.length);
+    /*
+     * ANOTHER ARRAY (the history was read, a turn renumbered), compared with WHAT WAS SENT (Tynn #1235). The array sent may
+     * have grown since, and its newest row then been replaced: read as it is now, a row added after the push counted as
+     * sent. The window never got it, was one place off from there on, and a growing reply was put after itself.
+     */
+    const max = Math.min(prev.length, next.length);
     let keep = 0;
-    while (keep < max && prev.rows[keep] === next[keep]) keep += 1;
+    while (keep < max && (keep === prev.length - 1 ? prev.last : prev.rows[keep]) === next[keep]) keep += 1;
     return { base: prev.seq, keep, append: next.slice(keep) };
 }
 
