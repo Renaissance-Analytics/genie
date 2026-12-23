@@ -366,6 +366,8 @@ function Row-launcher-unit {
 # default while its test body had 30 s (test/ci-windows-test-budget.test.ts).
 function Row-unit {
     Need-Install; Need-Electron
+    # Said here too, and only on ours: a test that asks this machine's own Windows Hello runs on a test machine alone (Tynn #1193).
+    if ($env:USERNAME -eq 'genie') { $env:GENIE_TEST_MACHINE = '1' }
     $samples = Join-Path $Out 'proc-samples.log'
     $results = Join-Path $Out 'vitest-results.json'
     $shell = if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell' }
