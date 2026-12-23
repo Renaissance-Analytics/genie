@@ -311,7 +311,7 @@ export class ServiceRegistry {
         // 2026-10-16 — a new random password could not open the kept volume: "password authentication failed").
         const kept = def.custom ? undefined : this.#data.kept?.[name];
         const admin: EngineAdmin | undefined = tenancy ? (kept?.admin ?? { user: tenancy.adminUser, password: this.#deps.randomPassword() }) : undefined;
-        const credentials: Credentials = left ? { ...left.credentials } : kept && !admin ? { ...kept.credentials } : admin || def.config || def.custom
+        const credentials: Credentials = left ? { ...left.credentials, database } : kept && !admin ? { ...kept.credentials } : admin || def.config || def.custom
             ? {}
             // Redis's `--requirepass`; Meilisearch's master key (its only credential — namespace isolation, as Genie 1's).
             : def.engine === 'redis' || def.engine === 'meilisearch'

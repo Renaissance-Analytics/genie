@@ -142,7 +142,7 @@ describe('the card on a workspace’s Settings', () => {
 });
 
 describe('the window and the host supply it', () => {
-    const code = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    const code = (file: string) => readFileSync(file, 'utf8');
     it('the window gives the workspace page its card', () => {
         const app = code('src/renderer/App.tsx');
         expect(app).toMatch(/const agentFiles = useAgentFiles\(resolvedBridge\?\.features, features, setFeatures, workspaceRow\);/);
