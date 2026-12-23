@@ -1,0 +1,95 @@
+import { PROFILE_PATH, type YesNo } from './compliance/profile.js';
+import type { ComplianceScope, ObligationStanding, RuledOut, ScopedRecord } from './compliance/scope.js';
+import type { IsoDate } from './compliance/types.js';
+
+/**
+ * WHAT THE COMPLIANCE PAGE DRAWS (Tynn #518), pure: the host's scope arranged for a person. The page is a client: it reads no
+ * file and decides nothing about what applies. `core/compliance/scope.ts` does that, on the host.
+ */
+
+type Refused = { readonly ok: false; readonly reason: string };
+
+/** `you`: what an answer given here is written down as. The host's word for its caller (compliance-protocol.ts). */
+export type ScopeReply = { readonly ok: true; readonly scope: ComplianceScope; readonly you?: 'person' | 'guest' } | Refused;
+export type RecordReply = ({ readonly ok: true } & ScopedRecord) | Refused;
+/** `held`: nothing is wrong with the answer; it waits for something to be settled about the repo. */
+export type AnswerReply = { readonly ok: true; readonly changed: boolean } | (Refused & { readonly held?: string });
+
+/** The host's Compliance, as a page on any machine reaches it. */
+export interface ComplianceBridge {
+    scope(workspaceId: string): Promise<ScopeReply>;
+    record(workspaceId: string, id: string): Promise<RecordReply>;
+    answer(workspaceId: string, given: Readonly<Record<string, YesNo | null>>): Promise<AnswerReply>;
+}
+
+/** An open question, once, with what it decides. */
+export interface AskedQuestion {
+    readonly id: string;
+    readonly ask: string;
+    readonly decides: readonly string[];
+}
+
+/** Work left out for the same reason. */
+export interface LeftOutGroup {
+    readonly titles: readonly string[];
+    readonly because: readonly RuledOut[];
+    readonly work: readonly { readonly id: string; readonly title: string }[];
+}
+
+export interface ComplianceView {
+    readonly applies: readonly ObligationStanding[];
+    readonly unresolved: readonly ObligationStanding[];
+    readonly doesNotApply: readonly ObligationStanding[];
+    readonly questions: readonly AskedQuestion[];
+    readonly answered: number;
+    /** The days the content was checked: the first and the last of its records'. */
+    readonly checked: { readonly from: IsoDate; readonly to: IsoDate } | null;
+    readonly outOfDate: number;
+    readonly leftOut: readonly LeftOutGroup[];
+}
+
+export function complianceView(scope: ComplianceScope): ComplianceView {
+    const standing = (is: ObligationStanding['standing']) => scope.obligations.filter((o) => o.standing === is);
+    const questions = new Map<string, { id: string; ask: string; decides: string[] }>();
+    for (const o of scope.obligations) {
+        for (const q of o.open) {
+            const asked = questions.get(q.question_id) ?? { id: q.question_id, ask: q.ask, decides: [] };
+            asked.decides.push(o.title);
+            questions.set(q.question_id, asked);
+        }
+    }
+    const title = new Map<string, string>(scope.obligations.map((o) => [o.id, o.title]));
+    const groups = new Map<string, { titles: string[]; because: readonly RuledOut[]; work: { id: string; title: string }[] }>();
+    for (const w of scope.left_out) {
+        const key = [...w.obligation_ids].sort().join(' ');
+        const group = groups.get(key) ?? { titles: w.obligation_ids.map((id) => title.get(id) ?? id), because: w.because, work: [] };
+        group.work.push({ id: w.id, title: w.title });
+        groups.set(key, group);
+    }
+    const records = [...scope.obligations, ...scope.work, ...scope.left_out];
+    const days = records.map((r) => r.as_of).sort();
+    return {
+        applies: standing('applies'),
+        unresolved: standing('unresolved'),
+        doesNotApply: standing('does_not_apply'),
+        questions: [...questions.values()],
+        answered: scope.profile.state === 'known' ? scope.profile.answers.length : 0,
+        checked: days.length === 0 ? null : { from: days[0]!, to: days.at(-1)! },
+        outOfDate: records.filter((r) => r.may_be_out_of_date).length,
+        leftOut: [...groups.values()],
+    };
+}
+
+/** What an agent is asked about a profile that does not read. It mends the file; the answers stay the person's. */
+export const mendWords = (reason: string): string => `Mend ${PROFILE_PATH} so that Genie can read it again. Genie says: "${reason}" Keep every answer that is in it. Where two versions disagree, ask me which one is right; do not answer for me.`;
+
+/** The question to ask now: the first that was not skipped; when all were, the first again. */
+export function nextQuestion(questions: readonly AskedQuestion[], skipped: ReadonlySet<string>): AskedQuestion | null {
+    return questions.find((q) => !skipped.has(q.id)) ?? questions[0] ?? null;
+}
+
+/** The workspace the page shows: the one its address names, else the one last visited, else the first. A hibernated one is in no list. */
+export function complianceWorkspace(asked: string | null, last: string | null, workspaces: readonly { readonly id: string; readonly asleep?: boolean | undefined }[]): string | null {
+    const awake = workspaces.filter((w) => w.asleep !== true);
+    return [asked, last].find((id) => awake.some((w) => w.id === id)) ?? awake[0]?.id ?? null;
+}
