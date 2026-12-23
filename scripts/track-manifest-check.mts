@@ -14,8 +14,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readArchive } from './pack-track.mjs';
+import { leftOut } from './program-parts.mjs';
 import { APP_NOTICES, BROWSER_NOTICES, LAUNCHER_NOTICES } from './third-party-notices.mjs';
-import { licencePaths } from './track-packages.mjs';
+import { licencePaths, programName } from './track-packages.mjs';
 import { LICENSOR } from '../src/core/licensor.js';
 import { clientOf, verifyManifest, type PackageTrack } from '../src/core/track-manifest.js';
 
@@ -27,6 +28,7 @@ const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 /** The added permission, in the words the person approved. */
 const FREE_USE = 'Added permission: free use for everyone Anyone, companies included, may install and use Genie for free, also at work and for paid work. This does not allow selling Genie, or offering it or a changed copy as a paid product or service.';
+const lazyVal = (JSON.parse(readFileSync('package-lock.json', 'utf8')) as { packages: Record<string, { version: string }> }).packages['node_modules/lazy-val']!.version;
 let failed = 0;
 const say = (ok: boolean, line: string) => { console.log(`### ${ok ? 'OK  ' : 'FAIL'} ${line}`); if (!ok) failed++; };
 
@@ -68,8 +70,27 @@ for (const stem of stems) {
     // What others made (Tynn #1202): the list this build made, whole, and in it what this package is known to hold.
     const list = packed(others);
     const made = track === 'browser' ? BROWSER_NOTICES : readFileSync(track === 'launcher' ? LAUNCHER_NOTICES : APP_NOTICES, 'utf8');
-    const known = track === 'launcher' ? ['ed25519-dalek', 'wry', 'ureq'] : track === 'browser' ? [] : ['react-dom', 'tailwindcss', 'node-pty', 'electron-updater', '@napi-rs/keyring-win32-x64-msvc', '@napi-rs/keyring-linux-x64-gnu'];
+    const known = track === 'launcher' ? ['ed25519-dalek', 'wry', 'ureq'] : track === 'browser' ? [] : ['react-dom', 'tailwindcss', 'node-pty', 'electron-updater', 'lazy-val', '@napi-rs/keyring-win32-x64-msvc', '@napi-rs/keyring-linux-x64-gnu'];
     say(list.length > 0 && list === made && known.every((k) => list.includes(`\n${k} `)), `${stem}: carries the third-party notices this build made (${others}, ${Math.round(Buffer.byteLength(list) / 1024)} KB, sha256 ${sha(Buffer.from(list)).slice(0, 16)})`);
+    // Held to what is in the package itself (Tynn #1224): every packed module by its package.json, Caddy's Go modules and the
+    // launcher's Rust by what the programs say they were made from.
+    const file = (path: string) => entries.find((e) => e.path === path)?.data;
+    const caddyAt = `resources/runtime/${p === 'win32' ? 'caddy.exe' : 'caddy'}`, launcherAt = programName('launcher', platform);
+    const nameOf = (e: { data: Buffer }) => { const j = JSON.parse(e.data.toString('utf8')) as { name?: string; version?: string }; return j.name && j.version ? [`${j.name} ${j.version}`] : []; };
+    // The client's are in its app.asar, and are the host's: lazy-val, whose publisher gives no text, stands for them there.
+    const modules = track === 'host' ? entries.filter((e) => /^app[/]node_modules[/](?:.*[/]node_modules[/])?(?:@[^/]+[/])?[^/]+[/]package[.]json$/.test(e.path)).flatMap(nameOf)
+        : track === 'client' ? [`lazy-val ${lazyVal}`] : [];
+    const held = { modules, caddy: track === 'host' ? file(caddyAt) : undefined, launcher: track === 'launcher' ? file(launcherAt) : undefined };
+    if (track === 'host') say(held.caddy !== undefined && modules.includes(`lazy-val ${lazyVal}`), `${stem}: holds ${caddyAt} and lazy-val ${lazyVal} (${modules.length} modules)`);
+    if (track === 'launcher') say(held.launcher !== undefined, `${stem}: holds ${launcherAt}`);
+    if (track !== 'browser') {
+        const missing = leftOut({ notices: list, ...held });
+        say(missing.length === 0, `${stem}: its notices have the licence of all it holds (${missing.length === 0 ? 'none left out' : missing.slice(0, 5).join('; ')})`);
+        // CONTROL: the same list without one of them is refused, for each kind.
+        const without = (name: RegExp) => leftOut({ notices: list.split('\n').filter((l) => !name.test(l)).join('\n'), ...held });
+        const kinds: Array<[string, RegExp]> = track === 'launcher' ? [['Rust', /^Rust standard library /]] : [['lazy-val', /^lazy-val /], ...(track === 'host' ? [['a Go module', /^go[.]uber[.]org[/]zap /], ['Go', /^Go /]] as Array<[string, RegExp]> : [])];
+        for (const [kind, name] of kinds) say(without(name).length === 1, `${stem}: CONTROL without ${kind} its notices are refused (${without(name).join('; ') || 'they were not'})`);
+    }
     if (track === 'client' || track === 'host') {
         // Electron's own two, as the installed electron package has them.
         for (const [here, there] of [['LICENSE.electron.txt', 'LICENSE'], ['LICENSES.chromium.html', 'LICENSES.chromium.html']] as const) {

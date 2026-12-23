@@ -28,6 +28,7 @@
     "docs:sdk": "tsx scripts/gen-sdk-docs.ts",
     "check:package": "tsx scripts/check-package.ts",
     "write:notices": "tsx scripts/write-notices.ts",
+    "write:caddy-modules": "tsx scripts/write-caddy-modules.ts",
     "publish:plugin": "tsx scripts/publish-plugin.ts"
   },
   "dependencies": {
