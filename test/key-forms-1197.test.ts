@@ -18,11 +18,14 @@ const FORMS: Readonly<Record<string, { readonly stays: readonly string[]; readon
         stays: [
             `mysql -e "CREATE USER me IDENTIFIED BY 'x'"`, `mysql -e 'ALTER USER me IDENTIFIED BY "x"'`, `mysql -e "GRANT ALL ON app.* TO me IDENTIFIED BY 'x'"`, `mysql -e "ALTER USER me IDENTIFIED WITH caching_sha2_password BY 'x'"`, `mysql -e "create user me identified by 'x y;z'"`,
             `psql -c "ALTER USER me PASSWORD 'x'"`, `psql -c "ALTER USER me WITH PASSWORD 'x'"`, `psql -c "create role me login encrypted password 'x'"`, `sqlcmd -Q "CREATE LOGIN me WITH PASSWORD = 'x'"`, `mysql -e "SET PASSWORD FOR me = PASSWORD('x')"`, `psql --command="ALTER ROLE me PASSWORD 'x'"`,
-            `psql -c 'ALTER USER me PASSWORD '\\''x'\\'''`, `psql -c "ALTER USER me PASSWORD \\"x\\""`, `echo "ALTER ROLE me PASSWORD 'x'" | psql`, `bash -c "mysql -e \\"CREATE USER me IDENTIFIED BY 'x'\\""`,
+            `psql -c 'ALTER USER me PASSWORD '\\''x'\\'''`,
+            // Still in single quotes, so the shell passes the dollar on: typed out, not a variable.
+            `psql -c 'ALTER USER me PASSWORD '\\''$PW'\\'''`,
+            `psql -c "ALTER USER me PASSWORD \\"x\\""`, `echo "ALTER ROLE me PASSWORD 'x'" | psql`, `bash -c "mysql -e \\"CREATE USER me IDENTIFIED BY 'x'\\""`,
             `mysql -e "CREATE USER a IDENTIFIED BY ''; CREATE USER b IDENTIFIED BY 'x'"`, `mysql <<EOF\nCREATE USER me IDENTIFIED BY 'x';\nEOF`, `psql <<-'SQL'\nALTER USER me PASSWORD 'x';\nSQL`,
         ],
         follows: [
-            `mysql -e "CREATE USER me IDENTIFIED BY '$PW'"`, `mysql -e "CREATE USER me IDENTIFIED BY ''"`, `psql -c "ALTER USER me PASSWORD '\${PW}'"`, `psql -c 'ALTER USER me PASSWORD '\\''$PW'\\'''`, `psql -c "ALTER USER me PASSWORD NULL"`, `psql -c "ALTER USER me PASSWORD '<password>'"`, `psql -c "ALTER USER me PASSWORD :'pw'"`,
+            `mysql -e "CREATE USER me IDENTIFIED BY '$PW'"`, `mysql -e "CREATE USER me IDENTIFIED BY ''"`, `psql -c "ALTER USER me PASSWORD '\${PW}'"`, `psql -c 'ALTER USER me PASSWORD '\\'"$PW"\\'`, `psql -c "ALTER USER me PASSWORD NULL"`, `psql -c "ALTER USER me PASSWORD '<password>'"`, `psql -c "ALTER USER me PASSWORD :'pw'"`,
             `mysql -e "ALTER USER me PASSWORD EXPIRE"`, `psql -c "SELECT id FROM users WHERE name = 'x'"`, `psql -c "CREATE USER me"`, `psql -c "GRANT ALL ON app TO me"`, `git commit -m "Users are identified by 'id' now"`, `grep -rn "password 'x'" src`, `git commit -m "Let people create users"`,
             `mysql <<EOF\nCREATE USER me IDENTIFIED BY '$PW';\nEOF`, `psql <<EOF\nSELECT 'password';\nEOF`,
         ],
