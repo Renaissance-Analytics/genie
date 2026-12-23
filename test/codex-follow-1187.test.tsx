@@ -151,6 +151,14 @@ describe('which sandbox Codex uses on Windows follows', () => {
         apply(); apply();
         expect(at('windows', 'sandbox')).toBeUndefined();
     });
+    it('its own, taken out later: the main one’s does not come in its place', () => {
+        writeFileSync(join(dir, 'config.toml'), '[windows]\nsandbox = "elevated"\n');
+        config(`${WRITE}[windows]\nsandbox = "unelevated"\n`); apply();
+        expect(at('windows', 'sandbox')).toBe('elevated');
+        writeFileSync(join(dir, 'config.toml'), withTomlValue(mine(), ['windows', 'sandbox'], undefined)!);
+        apply();
+        expect(at('windows', 'sandbox')).toBeUndefined();
+    });
     it('the chosen profile counts', () => {
         config(`profile = "w"\n${WRITE}[windows]\nsandbox = "elevated"\n[profiles.w.windows]\nsandbox = "unelevated"\n`);
         apply();

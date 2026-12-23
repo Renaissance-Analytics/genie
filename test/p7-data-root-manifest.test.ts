@@ -329,6 +329,7 @@ const NOT_THE_ROOTS: ReadonlyArray<{ readonly why: string; readonly names: reado
         names: ['project.json', 'profile.json', '.mcp.json', '.lsp.json', 'mcp.json', 'settings.local.json', 'scheduled_tasks.json', 'config.toml', 'tabs.json', 'genie-trash.json', 'index.json', 'history.jsonl', 'index.lock'] },
     { why: 'a project’s package files, read to learn what it runs', names: ['package.json', 'package-lock.json', 'yarn.lock'] },
     { why: 'inside a plugin or GApp package, or the plugin Genie generates for an agent', names: ['genie-package.json', 'plugin.json'] },
+    { why: 'Codex’s own hooks, in its main home or a plugin’s package: looked for and never written (Tynn #1187)', names: ['hooks.json'] },
     { why: 'files of a runtime Genie installed (under genie2-toolchain/, machine) or of the OS', names: ['php.ini', 'Thumbs.db'] },
     { why: 'Genie 1’s database and its CA files, in Genie 1’s own folder: read once for the import, never written', names: ['genie.db', 'gen-ca.crt', 'gen-ca.key'] },
     { why: 'a protocol method’s name (host.lock, remote.lock), not a file', names: ['host.lock', 'remote.lock'] },
