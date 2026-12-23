@@ -60,7 +60,7 @@ const shim = (script) => `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\
 /** `name` in `dir`, a program that runs this JavaScript. */
 function program(dir, name, js) {
     mkdirSync(dir, { recursive: true });
-    if (!WIN) { writeFileSync(join(dir, name), `#!/usr/bin/env node\n${js}\n`); chmodSync(join(dir, name), 0o755); return; }
+    if (!WIN) { writeFileSync(join(dir, name), `#!${process.execPath}\n${js}\n`); chmodSync(join(dir, name), 0o755); return; }
     writeFileSync(join(dir, `${name}-program.js`), js);
     writeFileSync(join(dir, `${name}.cmd`), shim(`${name}-program.js`));
 }
@@ -73,6 +73,7 @@ const folders = (Object.entries(process.env).find(([key]) => key.toLowerCase() =
     .filter((dir) => dir && !['claude', 'codex'].some((name) => ['', '.exe', '.cmd'].some((end) => existsSync(join(dir, `${name}${end}`)))));
 for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key];
 env.PATH = [broken, ...folders].join(delimiter);
+note(`left out of the PATH, as a CLI is in it: ${(process.env.PATH ?? process.env.Path ?? '').split(delimiter).filter((dir) => dir && !folders.includes(dir)).join(' ') || 'none'}`);
 const powershell = (command, vars = {}) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', env: { ...process.env, ...vars } }).trim();
 const electron = createRequire(import.meta.url)('electron');
 
