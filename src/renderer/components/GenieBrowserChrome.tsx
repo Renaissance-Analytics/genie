@@ -110,7 +110,7 @@ export function GenieBrowserChrome(p: GenieBrowserChromeProps) {
                         leading={<span data-browser-lock="" className="text-[var(--success)]"><Icon name="lock" size="xs" /></span>}
                     />
                 </form>
-                {p.onOpenInYourBrowser && onScreenHost && /\.gen$/i.test(onScreenHost) ? (
+                {p.onOpenInYourBrowser && s.elsewhere !== true && onScreenHost && /\.gen$/i.test(onScreenHost) ? (
                     <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-browser-nav="open-in-your-browser" aria-label="Open in your browser" title={`Open ${onScreenHost} in your normal browser (Genie asks your computer once if it needs to)`} onClick={() => { void p.onOpenInYourBrowser!(onScreenHost); }} className={`${chromeButton} flex items-center gap-1 text-xs`}>
                         <Icon name="globe" size="xs" />
                         Open in your browser

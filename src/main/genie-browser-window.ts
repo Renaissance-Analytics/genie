@@ -231,7 +231,7 @@ export class GenieBrowser {
     }
 
     snapshot(): BrowserSnapshot {
-        return { ...this.#state, notice: this.#notice, noticeRestart: this.#noticeRestart, handedOff: this.#handedOff, presetId: this.#presetId, presets: DEVICE_PRESETS.map((p) => ({ id: p.id, label: p.label })), sites: [...this.#ports.enabledHosts()], ...(this.#ports.siteLabels ? { siteLabels: this.#ports.siteLabels() } : {}) };
+        return { ...this.#state, notice: this.#notice, noticeRestart: this.#noticeRestart, handedOff: this.#handedOff, presetId: this.#presetId, presets: DEVICE_PRESETS.map((p) => ({ id: p.id, label: p.label })), sites: [...this.#ports.enabledHosts()], ...(this.#ports.loopback === false ? { elsewhere: true as const } : {}), ...(this.#ports.siteLabels ? { siteLabels: this.#ports.siteLabels() } : {}) };
     }
 
     /** The rule, with this window's sites read now. */
