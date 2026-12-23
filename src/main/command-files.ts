@@ -1,3 +1,4 @@
+import type { Stats } from 'node:fs';
 import { readdir, readFile, readlink, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { absent, frontmatter, installedPlugins, managedFolder, projectsAbove, type SkillPlaces } from './skill-steps.js';
@@ -58,7 +59,7 @@ function isNamed(parts: readonly string[], skills: boolean): boolean {
 
 const under = (parts: readonly string[], folder: readonly string[]): readonly string[] | null => (folder.length > 0 && folder.every((p, i) => parts[i] === p) ? parts.slice(folder.length) : null);
 
-const statOf = (path: string): ReturnType<typeof stat> | Promise<null> => stat(path).catch((e: unknown) => { if (absent(e)) return null; throw e; });
+const statOf = (path: string): Promise<Stats | null> => stat(path).catch((e: unknown) => { if (absent(e)) return null; throw e; });
 const exists = async (path: string): Promise<boolean> => (await statOf(path)) !== null;
 
 /** A folder in `skills` with a plugin's manifest is a plugin. */
