@@ -93,6 +93,8 @@ export interface IwEvent {
     readonly item?: IwItem;
     /** `closed`: how many went. */
     readonly count?: number;
+    /** `closed`: the security alerts among them, by key (Tynn #1195). */
+    readonly closedAlerts?: readonly string[];
     /** An activity's actor — a GitHub login, already reduced to the characters a login can have. */
     readonly by?: string | null;
     /** A review's state (`approved`, `changes_requested`, `commented`). */
@@ -215,6 +217,9 @@ export class IssueWatchFeed {
 /** Genie 1's mode sentences (genie main/agents/agent-mode.ts), word for word. */
 export const MANUAL_FRAMING = 'This is for your awareness — do not act on it unless a person asks you to.';
 export const AUTOMATED_FRAMING = 'You are expected to act on this yourself, unattended.';
+
+/** Tynn #1195: not said yet. */
+export const SECURITY_FRAMING = 'A security alert is yours to fix or dismiss on GitHub.';
 
 const TITLE_MAX = 120;
 

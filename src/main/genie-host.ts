@@ -3360,7 +3360,7 @@ async function main(): Promise<void> {
         issueWatch: hostIssueWatchTools({ issueWatch, projectFor: workspaceTynnProject, recheckSignIn: () => { void recheckTynn(); } }),
         // An agent says it handled a security alert (Tynn #1118): its word is shown, GitHub is asked again at once, and
         // only GitHub closing it stops the asking.
-        securityNotices: { handled: (_workspaceId, ref, mark) => { const known = securityNotices.handled(ref, { ...mark, at: Date.now() }); if (known) recheckSecurity(); return known; } },
+        securityNotices: { handled: (_workspaceId, ref, mark) => { const known = securityNotices.handled(ref, { ...mark, at: Date.now() }) !== null; if (known) recheckSecurity(); return known; } },
         forwardedCalls,
         // THE AGENTS' `playwright` (Tynn #846): what Genie has, and asking it for a version.
         playwright: playwrightToolPort({ toolchainDir: playwrightToolchain, fs: nodePhpVersionsFs(), installer: playwrightInstaller, workspacePath: (id) => hostRegistry.workspace(id)?.path ?? null }),

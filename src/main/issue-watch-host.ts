@@ -1,7 +1,7 @@
 import type { BoardLiveSignal } from '../core/tynn-board.js';
 import { issueWatchSecurityAlerts, issueWatchSoundKinds, PANEL_RECENT, type IssueWatchSummary, type IwEntry, type IwEvent, type WatchedReposView } from '../core/issue-watch.js';
 import type { IssueWatchSoundKind } from '../core/issue-watch-signal.js';
-import { securityAlertOf, type SecurityAlert } from '../core/security-notices.js';
+import { securityAlertOf, type HandEvent, type SecurityAlert } from '../core/security-notices.js';
 import { IssueWatchDelivery, type IssueWatchDeliveryPorts } from './issue-watch-delivery.js';
 import { IssueWatchClient, type SocketLike } from './issue-watch-client.js';
 import { TynnBoardLive, type TynnLiveFeed } from './tynn-board-live.js';
@@ -59,6 +59,17 @@ export type IssueWatchHostEvent =
     /** `alerts`: a `ghsecurity` sound's NEW security alerts (Tynn #1118): its notice and what its chip shows. */
     | { readonly kind: 'sound'; readonly sound: IssueWatchSound; readonly alerts?: readonly SecurityAlert[] };
 
+/** Where the security alerts are kept (main/security-alerts-host.ts), told what is heard and who was handed it (Tynn #1195). */
+export interface IssueWatchSecurity {
+    /** New alerts: told BEFORE the delivery, so each is known when an agent is queued for it. */
+    heard(alerts: readonly SecurityAlert[]): void;
+    /** Alerts that left Tynn's list: closed on GitHub, most likely. */
+    gone(keys: readonly string[]): void;
+    hand(event: HandEvent): void;
+    /** The open alerts no agent has. */
+    unheld(): ReadonlySet<string>;
+}
+
 export interface IssueWatchServicePorts {
     /** The host's Tynn account, once it is open; null = not open yet, or signed out. */
     readonly tynn: () => HostTynn | null;
@@ -67,6 +78,7 @@ export interface IssueWatchServicePorts {
     /** A workspace's Tynn project (its project.json `tynn.projectId`); null = not linked. */
     readonly projectFor: (workspaceId: string) => string | null;
     readonly delivery: IssueWatchDeliveryPorts;
+    readonly security?: IssueWatchSecurity;
     readonly now?: () => number;
     readonly log?: (line: string) => void;
 }

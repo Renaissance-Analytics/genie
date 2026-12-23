@@ -1,4 +1,5 @@
-import { issueWatchNotice, issueWatchPrefsFor, wantsEvent, type IssueWatchSetting, type IwEvent } from '../core/issue-watch.js';
+import type { HandEvent } from '../core/security-notices.js';
+import { issueWatchNotice, issueWatchPrefsFor, wantsEvent, type IssueWatchSetting, type IwEvent, type IwItem } from '../core/issue-watch.js';
 
 /**
  * ISSUEWATCH REACHES THE AGENTS (Tynn #806; the owner: "push updates from github directly to agent workflow like the
@@ -56,6 +57,10 @@ export class IssueWatchDelivery {
         }
         for (const id of touched) for (const l of this.#listeners) l(id);
     }
+
+    // Tynn #1195, the shapes only.
+    offer(_projectId: string, _alerts: readonly IwItem[]): void {}
+    onHand(_listener: (event: HandEvent) => void): () => void { return () => {}; }
 
     /** The delivery's trigger: an agent has something waiting. */
     onQueued(listener: (agentId: string) => void): () => void {

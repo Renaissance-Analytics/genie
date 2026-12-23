@@ -125,7 +125,7 @@ export interface GenieToolsDeps {
     /** The security alerts Genie raised (Tynn #1118). Absent = none kept here. */
     readonly securityNotices?: {
         /** An agent says it handled one: its note is shown; only GitHub closing it stops the asking. `false` = no alert here by that ref. */
-        handled(workspaceId: string, ref: string, mark: { by: string; verb: string; note: string }): boolean;
+        handled(workspaceId: string, ref: string, mark: { by: string; verb: string; note: string }): boolean | 'ambiguous';
     };
     /** A workspace's folder (the registry's), for the ArtBoard a decided question writes to (Tynn #835). Absent = the folder an asking agent was seen in. */
     readonly workspacePath?: (workspaceId: string) => string | null;

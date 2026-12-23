@@ -21,6 +21,27 @@ export const SECURITY_DECK_PREFIX = 'genie:security:';
 export const SECURITY_OPEN_OPTION = 'open';
 export const SECURITY_DISMISS_OPTION = 'dismiss';
 
+/** The one notice several asking alerts share. Not an alert's id: those are `owner/repo:kind:n`. */
+export const SECURITY_GROUP_DECK_ID = `${SECURITY_DECK_PREFIX}asking`;
+
+/** Still open on GitHub this long after it arrived, whoever has it: the person is asked. */
+export const SECURITY_OVERDUE_MS = 24 * 3_600_000;
+/** An agent it waits for may be mid-turn, paused by a limit or not started yet: this long, then nobody has it. */
+export const SECURITY_HAND_WAIT_MS = 3_600_000;
+/** Another workspace watching the same repo hears it on its own push: this long before "no agent" is said. */
+export const SECURITY_NOBODY_MS = 60_000;
+/** A closed alert leaves the list this long after it arrived: its Activity row is gone by then too. */
+const SECURITY_CLOSED_KEEP_MS = 7 * 86_400_000;
+
+/** The outcome an agent names when only the person can deal with an alert (`checkIssues` handled). */
+export const NEEDS_PERSON = 'needs-person';
+
+/** An agent and an alert: `queued` for it, being given to it now (`giving`), or told in a turn that ended well (`has`). */
+export type HandStage = 'queued' | 'giving' | 'has';
+export interface AlertHand { readonly id: string; readonly name: string; readonly stage: HandStage; readonly at: number }
+/** What the delivery says of some alerts and one agent; `dropped` = it will not get them. */
+export interface HandEvent { readonly keys: readonly string[]; readonly agent: { readonly id: string; readonly name: string }; readonly stage: HandStage | 'dropped' }
+
 /** What an agent did about an alert: who, the verb ("dismissed", "fixed"), and its words. */
 export interface HandledMark { readonly by: string; readonly verb: string; readonly note: string; readonly at?: number }
 
@@ -46,6 +67,8 @@ export interface SecurityAlert {
     readonly handled: HandledMark | null;
     /** What GitHub said when last read; `null` = not read yet (it asks, as an open one does). */
     readonly github: GithubAlertState | null;
+    /** The agents it was handed to, by the delivery's word. Absent = none. */
+    readonly hands?: readonly AlertHand[];
 }
 
 /** What a chip carries of an alert (core/sound-cues.ts `CueAbout`): enough to say it and open it, and its notice's id. */
@@ -206,7 +229,7 @@ export class SecurityNoticeBook {
     readonly #listeners = new Set<() => void>();
     readonly #save: ((file: SecurityNoticeFile) => void) | null;
 
-    constructor(ports: { load?: () => unknown; save?: (file: SecurityNoticeFile) => void } = {}) {
+    constructor(ports: { load?: () => unknown; save?: (file: SecurityNoticeFile) => void; now?: () => number } = {}) {
         this.#save = ports.save ?? null;
         const kept = ports.load?.() as { alerts?: unknown; dismissed?: unknown } | null | undefined;
         for (const a of Array.isArray(kept?.alerts) ? kept.alerts : []) {
@@ -230,12 +253,12 @@ export class SecurityNoticeBook {
     }
 
     /** An agent handled the alert `ref` names: `false` when no alert here has that ref. */
-    handled(ref: string, mark: HandledMark): boolean {
+    handled(ref: string, mark: HandledMark): { readonly key: string } | 'ambiguous' | null {
         const hit = [...this.#alerts.entries()].find(([, a]) => a.ref === ref);
-        if (!hit) return false;
+        if (!hit) return null;
         this.#alerts.set(hit[0], { ...hit[1], handled: mark });
         this.#changed();
-        return true;
+        return { key: hit[1].key };
     }
 
     /** What GitHub said of the alert `id`; `false` when it is not one here. */
@@ -253,7 +276,7 @@ export class SecurityNoticeBook {
      * RE-READ FROM GITHUB every alert it has not said is closed, one at a time (at most 20 a pass). A read that fails —
      * signed out, no permission, GitHub down — changes nothing: the alert keeps asking.
      */
-    async recheck(read: (path: string) => Promise<unknown>): Promise<void> {
+    async recheck(read: (path: string) => Promise<unknown>, _keys?: readonly string[]): Promise<void> {
         const due = [...this.#alerts.entries()].filter(([, a]) => a.github?.state !== 'closed').slice(0, 20);
         for (const [id, alert] of due) {
             const path = githubAlertPath(alert);
@@ -264,6 +287,11 @@ export class SecurityNoticeBook {
             } catch { /* not read: it keeps asking */ }
         }
     }
+
+    // Tynn #1195, the shapes only.
+    hand(_event: HandEvent): void {}
+    unheld(): ReadonlySet<string> { return new Set(); }
+    tick(): void {}
 
     dismiss(id: string): boolean {
         if (!this.#alerts.delete(id)) return false;
