@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import type { ClaudeSharedSessionsRefusal } from '@particle-academy/prism-acp';
 import type { AccountRecord } from '../core/accounts.js';
 import { withOwnStores, withTrustedFolder } from '../core/codex-config.js';
+import type { RemovedDir } from './claude-sign-ins.js';
 import { readText, type PreparedAccountDir } from './claude-account-dirs.js';
 
 /**
@@ -25,38 +26,44 @@ const WORDS: Readonly<Partial<Record<ClaudeSharedSessionsRefusal, string>>> = {
     configDirInvalid: 'The folder for this account could not be made ready (it is not a folder, or it is Codex\'s own main one).',
     linkFailed: 'The system refused to link this account\'s conversations to the shared ones.',
 };
+/** Links one folder to another: a junction on Windows, which needs no rights of its own. */
+export type LinkFolder = (target: string, path: string) => void;
+const linkFolder: LinkFolder = (target, path) => { symlinkSync(target, path, process.platform === 'win32' ? 'junction' : 'dir'); };
 const refuse = (code: ClaudeSharedSessionsRefusal): PreparedAccountDir => ({ ok: false, code, reason: WORDS[code]! });
 const same = (a: string, b: string): boolean => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
 const real = (path: string): string | null => { try { return realpathSync.native(path); } catch { return null; } };
 /** The main account's own folder, by its name or by where a link leads: never treated as an added account's. */
 const isMain = (dir: string, mainHome: string): boolean => same(resolve(dir), resolve(mainHome)) || same(real(dir) ?? resolve(dir), real(mainHome) ?? resolve(mainHome));
 
+/** Stub (red): Genie cannot remove a Codex account's folder yet. */
+export function removeCodexAccountDir(_configDir: string, _accountsRoot: string, _unlink?: (path: string) => void): RemovedDir { return { ok: false, partial: true, reason: 'Genie cannot remove a Codex account\'s folder yet.' }; }
+
 /** Make the account's folder ready, its conversations the main home's. Never throws: a refusal comes back with its words. */
-export function prepareCodexAccountDir(configDir: string, mainHome: string): PreparedAccountDir {
+export function prepareCodexAccountDir(configDir: string, mainHome: string, link: LinkFolder = linkFolder): PreparedAccountDir {
     try {
         const dir = resolve(configDir);
         const at = lstatSync(dir, { throwIfNoEntry: false });
         // Linked to itself, the main home would lose every conversation it has.
         if (isMain(dir, mainHome) || (at !== undefined && (at.isSymbolicLink() || !at.isDirectory()))) return refuse('configDirInvalid');
         // Every answer first, so a refusal leaves the folder as it was.
-        const link: string[] = [];
+        const missing: string[] = [];
         for (const name of CODEX_SHARED) {
             const store = join(mainHome, name), own = join(dir, name);
             mkdirSync(store, { recursive: true, mode: 0o700 });
             const st = lstatSync(own, { throwIfNoEntry: false });
-            if (st === undefined) link.push(name);
+            if (st === undefined) missing.push(name);
             else if (st.isSymbolicLink()) { if (!same(real(own) ?? '', real(store) ?? store)) return refuse('linkedElsewhere'); }
             else if (!st.isDirectory()) return refuse('occupied');
             // An empty one (Codex makes it by itself) holds nothing to lose.
             else if (readdirSync(own).length > 0) return refuse('realFolder');
-            else link.push(name);
+            else missing.push(name);
         }
         mkdirSync(dirname(dir), { recursive: true });
         mkdirSync(dir, { recursive: true, mode: 0o700 });
-        for (const name of link) {
+        for (const name of missing) {
             const own = join(dir, name);
             if (lstatSync(own, { throwIfNoEntry: false }) !== undefined) rmdirSync(own);
-            try { symlinkSync(realpathSync.native(join(mainHome, name)), own, process.platform === 'win32' ? 'junction' : 'dir'); } catch { return refuse('linkFailed'); }
+            try { link(realpathSync.native(join(mainHome, name)), own); } catch { return refuse('linkFailed'); }
         }
         edit(dir, (text) => withOwnStores(text));
         return { ok: true };

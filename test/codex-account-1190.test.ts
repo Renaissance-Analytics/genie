@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +11,7 @@ import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import { AccountsHost, type AccountsOptions } from '../src/main/accounts-host.js';
 import { ClaudeSignIns, CODEX_SIGN_IN, type ClaudeLoginOptions } from '../src/main/claude-sign-ins.js';
 import { claudeSignedInNow } from '../src/main/claude-accounts-live.js';
-import { accountStartRefusal, prepareCodexAccountDir, trustFolderInCodexAccount } from '../src/main/codex-account-dirs.js';
+import { accountStartRefusal, prepareCodexAccountDir, removeCodexAccountDir, trustFolderInCodexAccount } from '../src/main/codex-account-dirs.js';
 import { codexAccountEnv, describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexAccount } from '../src/main/codex-accounts.js';
 import { checkProviderHealth, type ProviderHealthPorts } from '../src/main/provider-health.js';
 import { codexDriverAccountOptions, listModelsOptionsFor, realDriverFor, SessionHost, type DriverFor } from '../src/main/session-host.js';
@@ -84,6 +84,91 @@ describe('the folder: both of the main account\'s stores linked, its own sign-in
         expect(prepareCodexAccountDir(alias, main)).toMatchObject({ ok: false, code: 'configDirInvalid' });
         expect(lstatSync(join(main, 'sessions')).isSymbolicLink()).toBe(false);
         expect(readFileSync(join(main, 'sessions', 'a.jsonl'), 'utf8')).toBe('turns');
+    });
+});
+
+describe('removing it: the links go as links first, and nothing of the main account\'s with them', () => {
+    const accounts = () => join(dir, 'accounts', 'codex');
+    const history = { 'sessions/2026/a.jsonl': 'turns', 'archived_sessions/b.jsonl': 'old' };
+    const mainHas = () => Object.fromEntries(Object.keys(history).map((name) => [name, existsSync(join(main, name)) ? readFileSync(join(main, name), 'utf8') : null]));
+    beforeEach(() => {
+        for (const [name, text] of Object.entries(history)) put(join(main, name), text);
+        expect(prepareCodexAccountDir(own, main)).toEqual({ ok: true });
+        put(join(own, 'log', 'deep', 'own.log'), 'its own');
+    });
+
+    it('the folder goes, the main account keeps every conversation', () => {
+        expect(removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
+        expect(existsSync(own)).toBe(false);
+        expect(mainHas()).toEqual(history);
+        // Again: nothing left to do.
+        expect(removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
+    });
+
+    it('a link that did not come off: nothing at all is deleted, and it can be finished later', () => {
+        const tried: string[] = [];
+        expect(removeCodexAccountDir(own, accounts(), (path) => { tried.push(path); })).toMatchObject({ ok: false, partial: true });
+        expect(tried).toEqual([join(own, 'sessions'), join(own, 'archived_sessions')]);
+        expect(readFileSync(join(own, 'log', 'deep', 'own.log'), 'utf8')).toBe('its own');
+        expect(mainHas()).toEqual(history);
+        expect(removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
+    });
+
+    it.each(['sessions', 'archived_sessions'])('its own conversations in %s are the person\'s: the folder stays, both links too', (name) => {
+        rmSync(join(own, name)); put(join(own, name, 'mine.jsonl'), 'mine');
+        const other = name === 'sessions' ? 'archived_sessions' : 'sessions';
+        const answer = removeCodexAccountDir(own, accounts());
+        expect(answer).toMatchObject({ ok: false, reason: expect.stringMatching(/own conversations/) });
+        expect(answer).not.toHaveProperty('partial');
+        expect(readFileSync(join(own, name, 'mine.jsonl'), 'utf8')).toBe('mine');
+        expect(lstatSync(join(own, other)).isSymbolicLink()).toBe(true);
+        expect(mainHas()).toEqual(history);
+    });
+
+    it('any other link in it goes as a link', () => {
+        put(join(dir, 'elsewhere', 'kept.txt'), 'kept');
+        symlinkSync(join(dir, 'elsewhere'), join(own, 'log', 'elsewhere'), WINDOWS ? 'junction' : 'dir');
+        expect(removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
+        expect(readFileSync(join(dir, 'elsewhere', 'kept.txt'), 'utf8')).toBe('kept');
+    });
+
+    it('a folder Genie did not make is never touched: the main one, another place, or a link', () => {
+        for (const place of [main, join(dir, 'accounts', 'codex', 'mine'), join(dir, `account_${'1'.repeat(32)}`)]) {
+            put(join(place, 'x.txt'), 'x');
+            const answer = removeCodexAccountDir(place, accounts());
+            expect(answer).toMatchObject({ ok: false, reason: expect.stringMatching(/not a folder Genie made/) });
+            expect(readFileSync(join(place, 'x.txt'), 'utf8')).toBe('x');
+        }
+        const alias = join(accounts(), `account_${'2'.repeat(32)}`); symlinkSync(main, alias, WINDOWS ? 'junction' : 'dir');
+        expect(removeCodexAccountDir(alias, accounts())).toMatchObject({ ok: false, reason: expect.stringMatching(/not a plain folder/) });
+        expect(mainHas()).toEqual(history);
+    });
+});
+
+describe('an account that could not be added leaves no folder behind', () => {
+    const options = (): AccountsOptions => ({ root: join(dir, 'genie'), legacyHomes: { claude: join(dir, 'home', '.claude'), codex: main } });
+    const left = () => readdirSync(join(dir, 'genie', 'accounts', 'codex'));
+
+    it('its second link fails: the folder and its first link go, the main account keeps its files', async () => {
+        put(join(main, 'sessions', 'a.jsonl'), 'turns');
+        const made: string[] = [];
+        const book = await AccountsHost.open({ ...options(), linkFolder: (target, path) => { if (made.length === 1) throw new Error('refused'); symlinkSync(target, path, WINDOWS ? 'junction' : 'dir'); made.push(path); } });
+        await expect(book.addCodex({ label: 'Second' })).rejects.toThrow(/refused to link/);
+        expect(made).toHaveLength(1);
+        expect(left()).toEqual([]);
+        expect(readFileSync(join(main, 'sessions', 'a.jsonl'), 'utf8')).toBe('turns');
+        expect(book.list().filter((a) => a.provider === 'codex')).toHaveLength(1);
+    });
+
+    it('the book cannot be written: the same', async () => {
+        put(join(main, 'sessions', 'a.jsonl'), 'turns');
+        const book = await AccountsHost.open(options());
+        const file = join(dir, 'genie', 'runtime', 'accounts.json');
+        rmSync(file); put(join(file, 'in-the-way'), 'x');
+        await expect(book.addCodex({ label: 'Second' })).rejects.toThrow();
+        expect(left()).toEqual([]);
+        expect(readFileSync(join(main, 'sessions', 'a.jsonl'), 'utf8')).toBe('turns');
+        expect(book.list().filter((a) => a.provider === 'codex')).toHaveLength(1);
     });
 });
 
@@ -472,6 +557,7 @@ it('the host is wired to it', () => {
     expect(host).toMatch(/cli: CODEX_SIGN_IN,\s+addClaude: \(\{ label \}\) => accounts\.addCodex/);
     expect(host).toMatch(/claudeSignIns\.busy\(account\.configDir\) \|\| codexSignIns\.busy\(account\.configDir\)/);
     expect(host).toMatch(/account\.provider === 'codex' \? readCodexUsage\(account\.configDir!/);
+    expect(host).toMatch(/removeDir: \(configDir\) => removeCodexAccountDir\(configDir, join\(home, 'accounts', 'codex'\)\)/);
     expect(host).toMatch(/accountReady: \(account\) => accountStartRefusal\(account, \(dir\) => accounts\.prepareCodexDir\(dir\)\)/);
     // Every Codex account's actions go to Codex's sign-ins, the main one's too: switching back to it is one of them.
     expect(host).toMatch(/accounts\.get\(id\)\?\.provider === 'codex' \? codexSignIns : claudeSignIns/);

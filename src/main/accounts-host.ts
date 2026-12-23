@@ -5,7 +5,7 @@ import { accountIdentityOf, accountLabel, accountLabelOf, legacyAccountId, unkno
 import { forgetRefusal } from '../core/account-settings.js';
 import { isClaudeLoginMethod } from '../core/claude-accounts.js';
 import { prepareAccountDir, syncCleanupPeriod, type PreparedAccountDir } from './claude-account-dirs.js';
-import { prepareCodexAccountDir, trustFolderInCodexAccount } from './codex-account-dirs.js';
+import { type LinkFolder, prepareCodexAccountDir, trustFolderInCodexAccount } from './codex-account-dirs.js';
 import { runtimeDir } from './paths.js';
 import { readJson, writeJsonAtomic } from './store.js';
 
@@ -16,6 +16,8 @@ export interface AccountsOptions {
     readonly mintId?: () => string;
     /** The ONE session store every Claude account directory links its history to (Tynn #1011): the default home's `projects`. */
     readonly sharedSessionStore?: string;
+    /** How a Codex account's folder is linked to the main one's; the system's own way when absent. */
+    readonly linkFolder?: LinkFolder;
 }
 
 const MANAGED_ID = /^account_[0-9a-f]{32}$/;
@@ -156,7 +158,7 @@ export class AccountsHost {
         return this.#queue(async () => {
             const base = this.#newAccount('codex', input.label, null);
             const configDir = resolve(this.#options.root, 'accounts', 'codex', base.id);
-            const prepared = prepareCodexAccountDir(configDir, this.#options.legacyHomes.codex);
+            const prepared = prepareCodexAccountDir(configDir, this.#options.legacyHomes.codex, this.#options.linkFolder);
             if (!prepared.ok) throw new Error(prepared.reason);
             const account: AccountRecord = { ...base, configDir };
             const next = [...this.#accounts, account];
