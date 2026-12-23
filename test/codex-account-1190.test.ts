@@ -7,7 +7,7 @@ import type { AccountRecord } from '../src/core/accounts.js';
 import { isCodexSignInUrl } from '../src/core/codex-accounts.js';
 import { tomlStatements, withOwnStores, withTrustedFolder } from '../src/core/codex-config.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
-import { systemProcessTree, type ProcessInfo, type ProcessTree } from '../src/core/process-tree.js';
+import { sameProcess, subtreeOf, systemProcessTree, type ProcessInfo, type ProcessTree } from '../src/core/process-tree.js';
 import { AccountsHost, type AccountsOptions } from '../src/main/accounts-host.js';
 import { ClaudeSignIns, CODEX_SIGN_IN, type ClaudeLoginOptions } from '../src/main/claude-sign-ins.js';
 import { claudeSignedInNow } from '../src/main/claude-accounts-live.js';
@@ -279,6 +279,21 @@ describe('the book', () => {
     });
 });
 
+/**
+ * The machine's processes, but only this worker's own: a stop here can neither see nor end what another worker started. One seen under
+ * this worker once stays its own, so one whose parent ended first is not lost sight of.
+ */
+function ownTree(): ProcessTree {
+    let seen: ProcessInfo[] = [];
+    const own = (table: readonly ProcessInfo[] | null): readonly ProcessInfo[] | null => {
+        if (table === null) return null;
+        const self = table.filter((p) => p.pid === process.pid);
+        seen = subtreeOf(table, [...self, ...seen.filter((s) => table.some((p) => sameProcess(p, s)))]);
+        return seen;
+    };
+    return { ...systemProcessTree, snapshot: () => own(systemProcessTree.snapshot()), read: async () => own(await systemProcessTree.read!()) };
+}
+
 describe('what runs on the account runs in its folder', () => {
     const account = (over: Partial<AccountRecord> = {}): AccountRecord => ({ id: `account_${'1'.repeat(32)}`, provider: 'codex', label: 'Second', labelEdited: true, home: main, legacy: false, identity: { name: null, email: null, plan: null }, createdAt: '2026-12-22T00:00:00Z', configDir: own, ...over });
     const homes = (env: Readonly<Record<string, string | undefined>> | undefined) => Object.entries(env ?? {}).filter(([k]) => /^codex_home$/i.test(k));
@@ -316,15 +331,16 @@ describe('what runs on the account runs in its folder', () => {
         const work = join(dir, 'work');
         mkdirSync(work); standin('silent', true);
         vi.stubEnv('GENIE2_CODEX_BINARY', CLI.binaryArgs[0]!);
-        expect(await systemProcessTree.read!(), 'CONTROL: this machine\'s processes can be read').not.toBeNull();
+        const tree = ownTree();
         const verdicts: unknown[] = [];
-        const host = new SessionHost({ userData: dir, driverFor: realDriverFor, stopGraceMs: 0, mcpServersFor: () => [], prepareMcpServers: async () => [], activeAccount: () => account(),
+        const host = new SessionHost({ userData: dir, driverFor: realDriverFor, processTree: tree, stopGraceMs: 0, mcpServersFor: () => [], prepareMcpServers: async () => [], activeAccount: () => account(),
             lifecycle: { spawned: () => {}, ended: (_id, _run, verdict) => { verdicts.push(verdict); }, straggler: () => {} } });
         const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'codex', name: 'atlas' });
         try {
             expect(host.start(record, work)).toEqual({ ok: true });
             await vi.waitFor(() => expect(asked()[0]).toMatch(/^app-server in .*work$/), { timeout: 30_000 });
             expect(host.runningIn(own)).toBe(1);
+            expect((await tree.read!())?.filter((p) => p.pid !== process.pid), 'CONTROL: the tree shows what this run started').not.toHaveLength(0);
         } finally { host.stopAll(); await host.drained(10_000); }
         expect(verdicts).toEqual([expect.objectContaining({ verified: true })]);
         expect(host.runningIn(own)).toBe(0);

@@ -47,7 +47,7 @@ export interface AlertDef {
     /** What the Default chime plays for it (Genie 1's): someone needs you NOW, or something you waited on ended. */
     readonly motif: ChimeMotif;
     readonly verb: string;
-    /** It waits on the person though it is not in the needs-you group (a new security alert): see alertWaitsOnYou. */
+    /** Its row is kept whatever its sound, though it is not in the needs-you group (a new security alert): see alertWaitsOnYou. */
     readonly waitsOnYou?: true;
 }
 
@@ -257,7 +257,8 @@ export function previewSound(kind: AlertKind, choice: boolean | string | undefin
 /**
  * WHAT WAITS ON THE PERSON IS NEVER HIDDEN BY ITS SOUND (Tynn #1118; the owner: "anything I need to act on should never be
  * buried"): an agent asking, an approval, a broken agent, a rate-limit pause, Genie needing him (the needs-you group), and a
- * new security alert. Its chip and its toast are kept whatever its sound row says; the sound decides only whether it plays.
+ * new security alert. Its row and its toast are kept whatever its sound row says; the sound decides only whether it plays.
+ * A security alert's row is where it is listed while an agent has it; whether it asks the person is core/security-notices.ts.
  */
 export function alertWaitsOnYou(kind: AlertKind): boolean {
     const def = ALERT_KINDS.find((k) => k.kind === kind);
