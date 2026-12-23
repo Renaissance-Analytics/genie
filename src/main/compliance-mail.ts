@@ -3,14 +3,17 @@ import { readFile } from 'node:fs/promises';
 import { writeJsonAtomic } from './store.js';
 
 /**
- * HOW A WRITE THAT WAITED ENDED, told to the agent that asked for it (Tynn #512): one mail, when it was saved, dropped or
+ * HOW A WRITE THAT WAITED ENDED, told to the agent that asked for it (Tynn #512), and how a run of a Flow that Genie
+ * brings did (Tynn #513). For a write: one mail, when it was saved, dropped or
  * refused, so an agent never has to ask. The write itself is only in memory (compliance-held.ts). That an agent was
  * promised a mail is a file, so that the next start of Genie says of a write that went with the last one that it is lost.
  *
  * Nothing here decides anything about the write.
  */
 
-export type HeldEnd = 'saved' | 'dropped' | { readonly refused: string };
+export type HeldEnd = 'saved' | 'dropped' | { readonly refused: string } | { readonly told: string };
+/** What a promise is about: a write that waits for a person, or a run that is under way. */
+export type Awaited = 'write' | 'run';
 
 export interface HeldMailPorts {
     /** Where the promises are kept; null keeps them for this run only. */
@@ -22,6 +25,7 @@ export interface HeldMailPorts {
 interface Promised {
     readonly agentId: string;
     readonly what: string;
+    readonly about: Awaited;
     /** A mail that could not be sent: it is, at the next start. */
     readonly text: string | null;
 }
@@ -31,16 +35,19 @@ function promisesOf(raw: unknown): Map<string, Promised> {
     const entries = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? Object.entries(raw) : [];
     return new Map(entries.flatMap(([id, given]): [string, Promised][] => {
         const p = given as Partial<Promised> | null;
-        return isText(p?.agentId) && isText(p.what) ? [[id, { agentId: p.agentId, what: p.what, text: isText(p.text) ? p.text : null }]] : [];
+        return isText(p?.agentId) && isText(p.what) ? [[id, { agentId: p.agentId, what: p.what, about: p.about === 'run' ? 'run' : 'write', text: isText(p.text) ? p.text : null }]] : [];
     }));
 }
 
 const endedText = (what: string, end: HeldEnd): string => {
     if (end === 'saved') return `Genie: saved now, after it waited for a person: ${what}.`;
     if (end === 'dropped') return `Genie: not saved: ${what}. It waited for a person, who chose not to save it. Do not send it again unless they ask for it.`;
+    if ('told' in end) return `Genie: ended: ${what}. ${end.told}`;
     return `Genie: not saved: ${what}. It waited for a person, and could not be written then. ${end.refused}`;
 };
-const lostText = (what: string): string => `Genie: lost: ${what}. It waited for a person when Genie stopped. It was not saved, and waits no more. If it still matters, look at how things stand now and send it again.`;
+const lostText = ({ what, about }: Promised): string => about === 'run'
+    ? `Genie: interrupted: ${what}. Genie stopped while it was under way, so it did not finish and there is no report of it. If it still matters, run it again.`
+    : `Genie: lost: ${what}. It waited for a person when Genie stopped. It was not saved, and waits no more. If it still matters, look at how things stand now and send it again.`;
 
 export class HeldMail {
     readonly #ports: HeldMailPorts;
@@ -50,12 +57,12 @@ export class HeldMail {
 
     constructor(ports: HeldMailPorts = { file: null, send: async () => undefined }) { this.#ports = ports; }
 
-    /** Promises an agent a mail about a write that waits: what to end it by, or null when the promise cannot be kept. */
-    waits(agentId: string, what: string): Promise<string | null> {
+    /** Promises an agent a mail about a write that waits, or a run: what to end it by, or null when the promise cannot be kept. */
+    waits(agentId: string, what: string, about: Awaited = 'write'): Promise<string | null> {
         return this.#inTurn(async () => {
             const id = randomUUID();
             this.#mine.add(id);
-            const promised = (await this.#read()).set(id, { agentId, what, text: null });
+            const promised = (await this.#read()).set(id, { agentId, what, about, text: null });
             try { await this.#save(); return id; } catch (error) { promised.delete(id); this.#failed('keep a promise', error); return null; }
         });
     }
@@ -71,7 +78,7 @@ export class HeldMail {
     /** At the host's start: whatever an earlier run promised went with it. */
     tellLost(): Promise<void> {
         return this.#inTurn(async () => {
-            for (const [id, p] of [...(await this.#read())]) if (!this.#mine.has(id)) await this.#send(id, p, p.text ?? lostText(p.what));
+            for (const [id, p] of [...(await this.#read())]) if (!this.#mine.has(id)) await this.#send(id, p, p.text ?? lostText(p));
         });
     }
 
