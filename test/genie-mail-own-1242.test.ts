@@ -41,10 +41,23 @@ const OWN = 'genie-shared-mailpit-1.30';
 const GENIE1 = 'genie-svc-mailpit-1.30';
 const PULLED = 'axllent/mailpit:v1.30';
 
+/** `docker create`'s own arguments, as `docker container inspect` gives them back. */
+function inspected(args: readonly string[]) {
+    const all = (flag: string) => args.flatMap((a, i) => (a === flag ? [args[i + 1]!] : []));
+    const PortBindings: Record<string, { HostIp: string; HostPort: string }[]> = {};
+    for (const spec of all('-p')) { const [HostIp, HostPort, inner] = spec.split(':'); PortBindings[`${inner}/tcp`] = [{ HostIp: HostIp!, HostPort: HostPort! }]; }
+    return {
+        Config: { Image: args.find((a) => a.includes('mailpit:'))!, Env: all('-e'), Labels: Object.fromEntries(all('--label').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])) },
+        HostConfig: { PortBindings },
+    };
+}
+
 function fakeDocker(options: { image?: boolean } = {}) {
     const calls: (readonly string[])[] = [];
     const containers = new Map<string, string>([[GENIE1, 'running']]);
-    const w = { calls, containers, up: true, image: options.image ?? true, pullFails: null as string | null };
+    /** What Docker holds of a container beside its state, as `docker container inspect` answers it. */
+    const made = new Map<string, Record<string, unknown>>();
+    const w = { calls, containers, made, up: true, image: options.image ?? true, pullFails: null as string | null };
     const run: DockerRunner = async (args) => {
         calls.push(args);
         const [cmd, sub] = args;
@@ -54,9 +67,10 @@ function fakeDocker(options: { image?: boolean } = {}) {
         if (cmd === 'pull') { if (w.pullFails) return { stdout: w.pullFails, exitCode: 1 }; w.image = true; return { stdout: '', exitCode: 0 }; }
         if (cmd === 'container' && sub === 'inspect') {
             const st = containers.get(args[2]!);
-            return st ? { stdout: JSON.stringify([{ State: { Status: st, StartedAt: 't' } }]), exitCode: 0 } : { stdout: `Error: No such container: ${args[2]}`, exitCode: 1 };
+            return st ? { stdout: JSON.stringify([{ Id: `id-of-${args[2]}`, State: { Status: st, StartedAt: 't' }, ...made.get(args[2]!) }]), exitCode: 0 } : { stdout: `Error: No such container: ${args[2]}`, exitCode: 1 };
         }
-        if (cmd === 'create') { containers.set(args[2]!, 'created'); return { stdout: '', exitCode: 0 }; }
+        if (cmd === 'create') { containers.set(args[2]!, 'created'); made.set(args[2]!, inspected(args)); return { stdout: '', exitCode: 0 }; }
+        if (cmd === 'rm') { const name = args.at(-1)!.replace(/^id-of-/, ''); containers.delete(name); made.delete(name); return { stdout: '', exitCode: 0 }; }
         if (cmd === 'start') { containers.set(args[1]!, 'running'); return { stdout: '', exitCode: 0 }; }
         if (cmd === 'stop') { containers.set(args[1]!, 'exited'); return { stdout: '', exitCode: 0 }; }
         return { stdout: '', exitCode: 0 };
@@ -85,11 +99,11 @@ async function seed(home: string, instances: readonly ServiceInstance[]) {
     await mkdir(runtimeDir(home), { recursive: true });
     await writeFile(join(runtimeDir(home), 'services.json'), JSON.stringify({ instances }), 'utf8');
 }
-async function registryOver(docker: ReturnType<typeof fakeDocker>, instances: readonly ServiceInstance[] = [genie1, beta], allocatePort?: () => number) {
+async function registryOver(docker: ReturnType<typeof fakeDocker>, instances: readonly ServiceInstance[] = [genie1, beta], allocatePort?: () => number, password = 'invented-000001') {
     await seed(dir, instances);
     let port = 40_000;
     return ServiceRegistry.open(dir, new ServiceDriver(docker.run), {
-        allocatePort: allocatePort ?? (() => ++port), randomPassword: () => 'invented-000001', sleep: async () => {}, now: () => 0,
+        allocatePort: allocatePort ?? (() => ++port), randomPassword: () => password, sleep: async () => {}, now: () => 0,
         mail: { authDir: join(dir, 'auth'), credentialsFor: () => null },
     });
 }
@@ -156,6 +170,69 @@ describe('1. Genie makes and starts its own', () => {
         await rm(dir, { recursive: true, force: true });
         await (await registryOver(fakeDocker())).ensureMail((s) => again.push(s));
         expect(again).toEqual(['start']);
+    });
+});
+
+describe('1b. a set-up cut off between making the container and recording it', () => {
+    /** Genie made its Mailpit and ended before it was written down: the container is there, and services.json has none of it. */
+    async function cutOff(state: 'running' | 'exited' | 'created') {
+        const docker = fakeDocker();
+        const first = await registryOver(docker);
+        await first.ensureMail();
+        const was = first.list().find(isOwn)!;
+        docker.containers.set(OWN, state);
+        docker.calls.length = 0;
+        return { docker, was };
+    }
+    /** The next Genie: other ports and another password come first to hand. */
+    const next = (docker: ReturnType<typeof fakeDocker>, instances?: readonly ServiceInstance[]) => { let port = 50_000; return registryOver(docker, instances, () => ++port, 'invented-000002'); };
+    /** What was done to a container, reads aside. */
+    const changes = (docker: ReturnType<typeof fakeDocker>) => docker.calls.filter((c) => ['create', 'start', 'stop', 'rm', 'rename'].includes(c[0]!)).map((c) => c.join(' '));
+
+    it.each(['running', 'exited'] as const)('%s, it may hold mail: taken up as it is, on its own ports and password, and recorded', async (state) => {
+        const { docker, was } = await cutOff(state);
+        const registry = await next(docker);
+        await registry.ensureMail();
+        const own = registry.list().filter(isOwn);
+        expect(own).toHaveLength(1);
+        expect(own[0]).toMatchObject({ publishedPort: was.publishedPort, publishedPorts: was.publishedPorts, credentials: was.credentials, active: false, slices: {}, mailAuth: true });
+        expect(changes(docker)).toEqual([`start ${OWN}`]);
+        expect(docker.containers.get(OWN)).toBe('running');
+    });
+
+    it('never started, so it never held mail: removed with its volume left, and made anew', async () => {
+        const { docker } = await cutOff('created');
+        const registry = await next(docker);
+        await registry.ensureMail();
+        expect(registry.list().find(isOwn)).toMatchObject({ publishedPort: 50_001, publishedPorts: { ui: 50_002 }, credentials: { password: 'invented-000002' } });
+        expect(changes(docker).map((c) => c.split(' ').slice(0, 1)[0])).toEqual(['rm', 'create', 'start']);
+        expect(changes(docker)[0]).toBe(`rm -f id-of-${OWN}`);
+        expect(docker.calls.some((c) => c[0] === 'volume')).toBe(false);
+    });
+
+    it('one of that name that is not this Genie’s is never touched, and the refusal names it', async () => {
+        type Made = { Config: { Image: string; Labels: Record<string, string> } };
+        const others: [string, (m: Made) => void][] = [
+            ['no label', (m) => { m.Config.Labels = {}; }],
+            ['another Genie’s label', (m) => { for (const k of Object.keys(m.Config.Labels)) m.Config.Labels[k] = 'another'; }],
+            ['another image', (m) => { m.Config.Image = 'example/other:1'; }],
+        ];
+        for (const state of ['running', 'exited', 'created'] as const) for (const [what, change] of others) {
+            const { docker } = await cutOff(state);
+            change(docker.made.get(OWN) as Made);
+            const registry = await next(docker);
+            await expect(registry.ensureMail(), `${what}, ${state}`).rejects.toThrow(OWN);
+            expect(changes(docker), `${what}, ${state}`).toEqual([]);
+            expect(docker.containers.get(OWN)).toBe(state);
+            expect(registry.list().filter(isOwn)).toEqual([]);
+        }
+    });
+
+    it('it ran, and another engine has its port since: left as it is, and said', async () => {
+        const { docker, was } = await cutOff('exited');
+        const registry = await next(docker, [genie1, { ...beta, publishedPort: was.publishedPort }]);
+        await expect(registry.ensureMail()).rejects.toThrow(OWN);
+        expect(changes(docker)).toEqual([]);
     });
 });
 
