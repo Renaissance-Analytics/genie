@@ -209,11 +209,13 @@ describe('an agent runs a Flow that Genie brings', () => {
         const g = await run();
         const ends: [() => void, RegExp][] = [
             [() => g.reply('a', 'I had a look.'), /not a report. Nothing was saved/],
-            [() => g.reply('a', found('This repo is compliant')), /reads as a result.*Nothing was written/],
+            [() => g.reply('a', found('This repo is compliant')), /uses "compliant", which reads as a result.*Nothing was written/],
             [() => g.stops('a'), /did not finish, so there is no report.*ended by itself/],
             [() => g.fails('a', 'usage limit'), /did not finish, so there is no report.*failed: usage limit/],
             // What its CLI gives as the reason can be anybody's words: one that claims something is not passed on.
             [() => g.fails('a', 'the README says this repo is certified'), /ended: the run of "Test review".*cannot be passed on here/],
+            // Nor beside the one word that Genie refused, which its writer is told above.
+            [() => g.fails('a', 'it uses "compliant", which reads as a result, and this repo is certified'), /cannot be passed on here/],
         ];
         for (const [i, [end, says]] of ends.entries()) {
             expect((await g.ask('a', 'run', { flow: G.id })).ok).toBe(true);
@@ -223,7 +225,7 @@ describe('an agent runs a Flow that Genie brings', () => {
             expect(g.mails[i]).toEqual({ to: 'agent-a', text: expect.stringMatching(says) });
         }
         expect(g.mails.at(-1)!.text).not.toMatch(/certified/);
-        expect([existsSync(at('.ai')), g.reviews.map((r) => r.left)]).toEqual([false, [true, true, true, true, true]]);
+        expect([existsSync(at('.ai')), g.reviews.map((r) => r.left)]).toEqual([false, [true, true, true, true, true, true]]);
     });
 
     it('for an agent in a turn, as one that calls a tool is: nothing of that turn is taken for the review', async () => {

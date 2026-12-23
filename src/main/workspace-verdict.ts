@@ -29,6 +29,5 @@ export function workspaceVerdicts({ trust, known }: WorkspaceVerdictPorts): Work
         if (view === null) return trust.durable(workspaceId) ? 'trusted' : 'unread';
         return view.trusted ? 'trusted' : 'untrusted';
     };
-    // RED FIRST: both as the host has it today.
-    return { armed: read('trusted'), unarmed: read('trusted') };
+    return { armed: read('trusted'), unarmed: read('unread') };
 }
