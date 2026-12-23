@@ -385,7 +385,7 @@ function keeper(opts: { managed: string[]; default?: string | null; sites?: PhpP
             return { kind: 'installed', version, dir: join(ROOT, version) };
         },
         defaultVersion: () => def,
-        replaceOlder: (version, from) => older.replace('php', { installed: version, replaces: from }),
+        replaceOlder: (update) => older.replace('php', update),
         failedBefore: (version) => older.failure('php', version),
         sites: () => opts.sites ?? [],
         notices,
