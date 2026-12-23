@@ -156,11 +156,14 @@ for (const c of CASES) {
         const row = rows.find((r) => r.name === init.body.agent_name); const publicId = String(++minted).padStart(26, '0'); row.tokens.push({ public_id: publicId, active: true });
         return answer({ token: `rpk_${publicId}.${'a'.repeat(64)}`, mcp_url: 'https://tynn.ai/mcp/tynn', agent: { id: row.id } });
     } };
-    const keys = hostAgentKeys({ vaultFile: join(dir, 'agents.json'), withConfig, tynn: () => account as never, workspaces: () => [{ id: 'workspace', path: ws }],
+    // The vault's folder is its own, as in Genie's: with anything else in it no key is made.
+    mkdirSync(join(dir, 'agent-credentials')); let note: string | null = null;
+    const keys = hostAgentKeys({ vaultFile: join(dir, 'agent-credentials', 'agents.json'), withConfig, tynn: () => account as never, workspaces: () => [{ id: 'workspace', path: ws }],
         keychain: { probe: async () => ({ ok: true as const }), get: async (name: string) => { const value = held.get(name); return value === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value }; }, set: async (name: string, value: string) => { held.set(name, value); return { ok: true as const }; } } });
     const book = new CallerBook();
     const host = new SessionHost({ userData: join(dir, 'home'), prepareMcpServers: async (record, cwd, signal) => {
         const got = await keys(record, cwd, signal);
+        note = got.note;
         if (got.note) host.notice(record.id, got.note);
         return [...genieMcpServers(endpoint, book.keyFor(record.id)), ...got.servers];
     } });
@@ -171,9 +174,10 @@ for (const c of CASES) {
     const failure = () => host.probe(agent.id)?.failure?.reason ?? host.refusals.get(agent.id) ?? (started.ok ? null : started.reason);
     for (const end = Date.now() + 75_000; modelTurns === 0 && failure() === null && Date.now() < end;) await sleep(100);
     await sleep(2000);
-    // An agent that runs was handed a Tynn server, so its CLI asks for one. Not seen at the proxy: it may have gone past it.
+    // A CLI that was handed a Tynn server asks for it. Not seen at the proxy: it may have gone past it.
     const tynnAsked = () => asked.some((a) => a.includes('tynn.ai') || a.includes('your-domain.invalid'));
-    for (const end = Date.now() + 20_000; modelTurns > 0 && !tynnAsked() && Date.now() < end;) await sleep(100);
+    const handedTynn = () => host.probe(agent.id)?.mcpServers?.includes('tynn') === true;
+    for (const end = Date.now() + 20_000; modelTurns > 0 && handedTynn() && !tynnAsked() && Date.now() < end;) await sleep(100);
     const text = (file: string) => { try { return readFileSync(join(ws, file), 'utf8'); } catch { return ''; } };
     const written = { claude: text('.mcp.json').includes(endpoint.url), codex: text('.codex/config.toml').includes(endpoint.url), cursor: text('.cursor/mcp.json').includes(endpoint.url), hook: text('.claude/settings.local.json').includes('imDone') };
     const names = Object.keys(c.servers); let now: Record<string, unknown> = {}; try { now = JSON.parse(text('.mcp.json')).mcpServers; } catch { /* said below */ }
@@ -183,6 +187,7 @@ for (const c of CASES) {
     say(`CASE ${c.name}\n    from ${c.source}`);
     say(`    AGENT ${got.ran ? 'RAN' : 'DID NOT RUN'} | Genie's MCP asked by the session: ${got.genie ? 'yes' : 'NO'} | handed ${got.handed.join(', ') || 'nothing'} | written ${Object.entries(written).map(([k, v]) => `${k}=${v ? 'yes' : 'NO'}`).join(' ')} | the entry ${kept ? 'kept' : 'taken out'}`);
     say(`    SYNC ${results.map((r) => `${r.label}: ${r.ok ? 'ok' : r.error}`).join(' | ')}`);
+    if (note !== null) say(`    NOTE ${note}`);
     if (failure() !== null) say(`    WORDS ${String(failure()).replaceAll(root, '<root>').slice(0, 600)}`);
     const expected = refused ? !got.ran && !got.genie && !Object.values(written).some(Boolean)
         : got.ran && got.genie && got.handed.includes('tynn') && Object.values(written).every(Boolean) && kept === c.kept;
@@ -190,7 +195,7 @@ for (const c of CASES) {
     if (!expected) wrong.push(c.name);
     say(`    ASKED OF THE PROXY (all refused): ${[...new Set(asked)].join(', ') || 'nothing'}`);
     host.stopAll(); await host.drained(5000); await host.settled();
-    if (got.ran && !tynnAsked()) { say('STOPPED: the CLI did not ask the proxy for its Tynn server, so nothing more is started'); process.exit(3); }
+    if (got.ran && got.handed.includes('tynn') && !tynnAsked()) { say('STOPPED: the CLI did not ask the proxy for its Tynn server, so nothing more is started'); process.exit(3); }
 }
 say(`${which} on ${process.platform}, ${FIXED ? 'the fix' : 'beta.69'}: ${CASES.length} cases, ${wrong.length === 0 ? 'ALL AS EXPECTED' : `NOT AS EXPECTED: ${wrong.join('; ')}`}`);
 say('RUN TO THE END');
