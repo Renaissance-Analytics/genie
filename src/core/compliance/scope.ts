@@ -90,8 +90,35 @@ function obligationStanding(o: Obligation, answers: ReadonlyMap<string, ProfileA
 
 /** `today` is a day, for the records that say when to look again. */
 export function scopeCompliance(content: ComplianceContent, profile: Profile, today: IsoDate): ComplianceScope {
-    void [content, profile, today];
-    return { profile: { state: 'none' }, obligations: [], work: [], left_out: [] };
+    const answers = profile.state === 'known' ? profile.answers : new Map<string, ProfileAnswer>();
+    const obligations = content.obligations.map((o) => obligationStanding(o, answers, today));
+    const byId = new Map<RecordId, ObligationStanding>(obligations.map((o) => [o.id, o]));
+    const graph = complianceGraph(content);
+    const obligationsOf = (id: RecordId): readonly ObligationId[] => graph.from(id).filter((l) => l.type === 'part_of').map((l) => l.to as ObligationId);
+
+    const stand = (kind: WorkStanding['kind'], record: ComplianceRecord, ids: readonly ObligationId[]): WorkStanding => {
+        const obligation_ids = [...new Set(ids)];
+        const of = obligation_ids.flatMap((id) => byId.get(id) ?? []);
+        // Left out only when EVERY obligation it is there for is ruled out. One that is there for none is good practice.
+        const out = of.length > 0 && of.length === obligation_ids.length && of.every((o) => o.standing === 'does_not_apply');
+        const standing: Standing = out ? 'does_not_apply' : of.length === 0 || of.some((o) => o.standing === 'applies') ? 'applies' : 'unresolved';
+        return { id: record.id, kind, title: record.title, standing, obligation_ids, because: out ? of.flatMap((o) => o.because) : [], ...checkedAt(record, today) };
+    };
+    const all = [
+        ...content.requirements.map((r) => stand('requirements', r, [r.obligation_id])),
+        ...content.controls.map((c) => stand('controls', c, graph.from(c.id).filter((l) => l.type === 'supports').flatMap((l) => obligationsOf(l.to)))),
+    ];
+    const questions = questionsOf(content);
+    return {
+        profile: profile.state !== 'known' ? profile : {
+            state: 'known',
+            answers: [...profile.answers].flatMap(([id, a]) => { const q = questions.get(id); return q ? [{ question_id: q.id, ask: q.ask, ...a }] : []; }),
+            not_asked: [...profile.answers.keys()].filter((id) => !questions.has(id)),
+        },
+        obligations,
+        work: all.filter((w) => w.standing !== 'does_not_apply'),
+        left_out: all.filter((w) => w.standing === 'does_not_apply'),
+    };
 }
 
 export interface ScopedRecord extends Checked {

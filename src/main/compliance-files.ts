@@ -54,14 +54,30 @@ export class ComplianceFiles {
 
     /** One of its files. Only no file is `missing`; everything else that is not text is `unreadable`, with why. */
     async read(folder: string, name: string): Promise<FoundText> {
-        void [folder, name];
-        return { state: 'missing' };
+        // A folder that is not there now (a drive that is away) says nothing about what is in it.
+        if (!isFolder(folder)) return unreadable('the workspace\'s folder is not there');
+        let path: string;
+        try {
+            path = this.#path(folder, name);
+        } catch {
+            return unreadable('it leads out of the workspace');
+        }
+        try {
+            const found = await stat(path);
+            if (!found.isFile()) return unreadable(`${name} is not a file`);
+            if (found.size > MAX_BYTES) return unreadable(`${name} is too large`);
+            return { state: 'text', text: new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path)) };
+        } catch (error) {
+            if (codeOf(error) === 'ENOENT') return { state: 'missing' };
+            return unreadable(error instanceof TypeError ? `${name} is not UTF-8 text` : `${name}, ${codeOf(error)}`);
+        }
     }
 
     /** Changes one file from what it holds: read, decided and written as one turn, whole or not at all. */
     change(folder: string, name: string, next: NextValue): Promise<WriteOutcome> {
-        void [folder, name, next];
-        return Promise.resolve({ ok: false, reason: 'not built' });
+        const mine = this.#turn.then(() => this.#change(folder, name, next));
+        this.#turn = mine.catch(() => undefined);
+        return mine;
     }
 
     async #change(folder: string, name: string, next: NextValue): Promise<WriteOutcome> {

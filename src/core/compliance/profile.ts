@@ -50,8 +50,26 @@ const notKnown = (reason: string): Profile => ({ state: 'not_known', reason });
 
 /** The file's text as a profile; `null` is no file. */
 export function readProfile(text: string | null): Profile {
-    void text;
-    return { state: 'none' };
+    if (text === null) return { state: 'none' };
+    let raw: unknown;
+    try {
+        raw = JSON.parse(text);
+    } catch {
+        return notKnown('The profile is not whole JSON. It may be half written, or hold a merge conflict.');
+    }
+    if (!isRecord(raw)) return notKnown('The profile is not a JSON object.');
+    if (typeof raw.version !== 'number' || !Number.isInteger(raw.version) || raw.version < 1) return notKnown('The profile does not say its version.');
+    if (raw.version > PROFILE_VERSION) return notKnown('A newer Genie wrote this profile. Update Genie to read it.');
+    if (!isRecord(raw.answers)) return notKnown('The profile has no list of answers.');
+    const answers = new Map<string, ProfileAnswer>();
+    for (const [id, given] of Object.entries(raw.answers)) {
+        if (!isQuestionId(id)) return notKnown('The profile answers something that is not a question.');
+        if (!isRecord(given) || !isYesNo(given.answer)) return notKnown(`The profile's answer to ${id} is neither yes nor no.`);
+        if (given.by !== 'person' && given.by !== 'agent') return notKnown(`The profile does not say who answered ${id}.`);
+        if (!isDay(given.on)) return notKnown(`The profile does not say when ${id} was answered.`);
+        answers.set(id, { answer: given.answer, by: given.by, on: given.on });
+    }
+    return { state: 'known', answers, raw };
 }
 
 /** What a caller sent as answers, checked against the questions there are. */
@@ -69,6 +87,26 @@ export type ChangedProfile = { readonly ok: true; readonly value: Readonly<Recor
  * is not known takes none: writing over it would lose what it holds. What a person answered, an agent does not change.
  */
 export function withAnswers(profile: Profile, changes: ProfileChanges, by: AnsweredBy, on: IsoDate): ChangedProfile {
-    void [profile, changes, by, on];
-    return { ok: false, reason: 'not built' };
+    if (profile.state === 'not_known') return { ok: false, reason: `${profile.reason} Nothing was saved, and the file was left as it is.` };
+    const known = profile.state === 'known' ? profile.answers : new Map<string, ProfileAnswer>();
+    const raw = profile.state === 'known' ? profile.raw : { version: PROFILE_VERSION };
+    const answers: Record<string, unknown> = { ...(isRecord(raw.answers) ? raw.answers : {}) };
+    let changed = false;
+    for (const [id, answer] of changes) {
+        const had = known.get(id);
+        if (by === 'agent' && had?.by === 'person') {
+            if (had.answer === answer) continue;
+            return { ok: false, reason: `A person answered ${id}, so an agent does not change it. Nothing was saved.` };
+        }
+        if (answer === null) {
+            if (had === undefined) continue;
+            delete answers[id];
+        } else {
+            if (had?.answer === answer && had.by === by) continue;
+            const before = answers[id];
+            answers[id] = { ...(isRecord(before) ? before : {}), answer, by, on };
+        }
+        changed = true;
+    }
+    return { ok: true, value: { ...raw, answers }, changed };
 }
