@@ -1,0 +1,75 @@
+import type { DefaultLang } from './toolchain-defaults.js';
+
+/**
+ * A LINE OF A LANGUAGE HAS ONE PATCH (Tynn #1237; the owner, 2026-12-23: "Updating should remove the previous versions"). The
+ * pure half: which installed versions are patches of one another. main/patch-replace.ts takes the older ones away.
+ *
+ * .NET's line is its SDK's feature band (10.0.4xx): a project's global.json accepts a newer patch of the band it names and no
+ * other band, so 10.0.402 never stands in for 10.0.305.
+ */
+export function patchLine(lang: DefaultLang, version: string): string {
+    const parts = version.split(/[.+]/);
+    if (lang === 'node' || lang === 'java') return parts[0]!;
+    const line = parts.slice(0, 2).join('.');
+    return lang === 'dotnet' ? `${line}.${Math.floor((Number.parseInt(parts[2] ?? '0', 10) || 0) / 100)}xx` : line;
+}
+
+/** Newest first; Java's build number (25.0.5+8) counts. */
+export function newestFirst(a: string, b: string): number {
+    const numbers = (v: string) => v.split(/[.+]/).map((n) => Number.parseInt(n, 10) || 0);
+    const pa = numbers(a);
+    const pb = numbers(b);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+        const d = (pb[i] ?? 0) - (pa[i] ?? 0);
+        if (d !== 0) return d;
+    }
+    return 0;
+}
+
+export interface PatchGroup {
+    readonly line: string;
+    readonly newest: string;
+    /** The older patches of that line, newest first. */
+    readonly older: readonly string[];
+}
+
+/** The lines of which more than one patch is installed. */
+export function crowdedLines(lang: DefaultLang, versions: readonly string[]): PatchGroup[] {
+    const lines = new Map<string, string[]>();
+    for (const version of [...versions].sort(newestFirst)) {
+        const line = patchLine(lang, version);
+        lines.set(line, [...(lines.get(line) ?? []), version]);
+    }
+    return [...lines].filter(([, vs]) => vs.length > 1).map(([line, [newest, ...older]]) => ({ line, newest: newest!, older }));
+}
+
+/** Why an older patch is still here. `use`: the newer one the person can make the default instead, when it is not by itself. */
+export interface KeptPatch { readonly why: string; readonly use?: string }
+
+/** What one replacement came to, for one line of one language. */
+export interface PatchOutcome {
+    readonly lang: DefaultLang;
+    readonly line: string;
+    /** The patch in use now. */
+    readonly version: string;
+    readonly removed: readonly string[];
+    /** Older patches still here, each with why. `quiet`: no update replaced it, so only its row says it. */
+    readonly kept: ReadonlyArray<KeptPatch & { readonly version: string; readonly quiet?: true }>;
+    /** The sites and processes now running on `version`. */
+    readonly moved: readonly string[];
+    /** The new patch did not serve and was taken away: which one, and why. `version` is then the older one. */
+    readonly failed?: { readonly version: string; readonly reason: string };
+}
+
+const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`);
+const sentence = (text: string): string => text.replace(/[. ]+$/, '');
+
+/** What the person reads about it; empty when there is nothing to say. */
+export function patchWords(name: string, outcomes: readonly PatchOutcome[]): string {
+    return outcomes.flatMap((o) => [
+        o.failed ? `${name} ${o.failed.version} was taken away again: ${sentence(o.failed.reason)}. ${name} ${o.version} stays in use.` : null,
+        o.moved.length > 0 && !o.failed ? `${list(o.moved)} ${o.moved.length === 1 ? 'runs' : 'run'} on ${o.version}.` : null,
+        o.removed.length > 0 ? `${name} ${list(o.removed)} ${o.removed.length === 1 ? 'was' : 'were'} removed.` : null,
+        ...o.kept.filter((k) => !k.quiet).map((k) => `${name} ${k.version} is still here: ${sentence(k.why)}.`),
+    ]).filter((w): w is string => w !== null).join(' ');
+}

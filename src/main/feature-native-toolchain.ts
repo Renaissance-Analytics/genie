@@ -11,7 +11,8 @@ import { planInstall, withProviderHealth, type PackageManager, type Platform } f
 import { applyPlaywrightEnv, checkAndRepair, detectPackageManager, rememberedPackageManager, ensurePhpCaBundle, installTool, nodeToolchainFs, phpCaBundleNow, phpWorkerEnv, preferGenieNode, processEnv, refreshPersistedPath, restoreToolchainEnv, toolchainPaths, type ToolchainOpsPorts } from './toolchain-ops.js';
 import { listDefaults, nodeLinkFs, restoreDefaultsEnv, setDefault } from './toolchain-defaults.js';
 import { applyMachinePath, machinePathStatus, nodeMachinePathFs, removeMachinePath, type MachinePathPorts } from './machine-path.js';
-import { defaultPathEntries } from '../core/toolchain-defaults.js';
+import { DEFAULT_LANGS, defaultPathEntries, LANG_LABEL, type DefaultLang } from '../core/toolchain-defaults.js';
+import { addedPackages, patchFailuresFile, patchMarksFile, PatchReplacer, type PatchRemoval, type PatchReplacePorts } from './patch-replace.js';
 import { goVersionsRoot, installGoVersion, listGoVersions, managedGo, removeGoVersion, type GoVersionsPorts } from './go-versions.js';
 import { installPythonVersion, listPythonVersions, managedPython, pythonVersionsRoot, removePythonVersion, type PythonVersionsPorts } from './python-versions.js';
 import { dotnetVersionsRoot, installDotnetVersion, listDotnetVersions, managedDotnet, removeDotnetVersion, type DotnetVersionsPorts } from './dotnet-versions.js';
@@ -24,9 +25,10 @@ import { httpFetchOver, installPhpVersion, listPhpVersions, managedPhp, nodePhpV
 import { availableParallelism, userInfo } from 'node:os';
 import { dockerAccount, probeDockerHealth, startDocker, withDockerHealth } from './docker-engine.js';
 import type { ToolStatus } from '../core/toolchain.js';
+import type { PatchOutcome } from '../core/patch-line.js';
 import { runtimeDir, userHome } from './paths.js';
-import { join } from 'node:path';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { PhpReleaseFeed } from './php-release-feed.js';
 import { catalogLine, currentPhpCatalog } from '../core/php-releases.js';
 import { VC_RUNTIME_FOR_TOOLSET } from '../core/php-versions.js';
@@ -48,9 +50,14 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
      * PHP security patches within a line (Tynn #1066, main/php-patch-keeper.ts): the php sites, their restart, the
      * person's Deck items and the agents' mail. Absent = a pass installs and moves the default, and tells nobody.
      */
-    phpPatch?: { sites(): readonly PhpPatchSite[]; restartSite?(siteId: string): Promise<void>; notices: PhpPatchNotices; tellAgents(workspaceId: string, subject: string, text: string): Promise<void>; log?(line: string): void;
+    phpPatch?: { sites(): readonly PhpPatchSite[]; notices: PhpPatchNotices; tellAgents(workspaceId: string, subject: string, text: string): Promise<void>; log?(line: string): void;
         /** The PHP list after a pass changed it (a patch installed, php.net's catalog moved): every window's Toolchain shows it. */
-        changed?(view: PhpVersionsView): void } }): NonNullable<FeaturePorts['toolchain']> {
+        changed?(view: PhpVersionsView): void };
+    /**
+     * A new patch takes the older one's place (Tynn #1237, main/patch-replace.ts): the php sites and their move, what runs from a
+     * folder. Absent (host start, before the sites are known) = nothing is removed.
+     */
+    patches?: Pick<PatchReplacePorts, 'sites' | 'moveSite' | 'restartUsers' | 'inUse' | 'log'> }): NonNullable<FeaturePorts['toolchain']> {
     const { providerHealth } = deps;
     // Tynn #970: Docker on Linux is a HEALTH beside its version, read as the user Genie runs as.
     const linuxUser = () => userInfo().username;
@@ -205,13 +212,14 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         fetchText: httpFetch.text,
         progress: (step) => deps.busy(step),
     });
+    /** Genie's own installed versions of a language. */
+    const managedOf = (l: DefaultLang): ReadonlyArray<{ readonly version: string; readonly dir: string }> => (l === 'node' ? managedNode(nodeVersionsPorts()) : l === 'go' ? managedGo(goVersionsPorts()) : l === 'python' ? managedPython(pythonVersionsPorts()) : l === 'dotnet' ? managedDotnet(dotnetVersionsPorts()) : l === 'rust' ? managedRust(rustVersionsPorts()) : l === 'ruby' ? managedRuby(rubyVersionsPorts()) : l === 'java' ? managedJava(javaVersionsPorts()) : managedPhp(phpVersionsBase()));
     // EACH LANGUAGE'S DEFAULT, set: the `current/<lang>` link repointed, then put first on the PATH Genie gives everything it
     // starts from now on (main/toolchain-defaults.ts). Shared by Toolchain's "make default" and an update (genie#1306).
     const setLanguageDefault = (lang: Parameters<typeof setDefault>[0], version: string | null) => {
         const platform = process.platform as Platform;
         const linkPorts = { platform, toolchainDir: toolchainDataDir(), fs: nodeLinkFs(platform) };
-        const managed = (l: typeof lang): string[] => (l === 'node' ? managedNode(nodeVersionsPorts()) : l === 'go' ? managedGo(goVersionsPorts()) : l === 'python' ? managedPython(pythonVersionsPorts()) : l === 'dotnet' ? managedDotnet(dotnetVersionsPorts()) : l === 'rust' ? managedRust(rustVersionsPorts()) : l === 'ruby' ? managedRuby(rubyVersionsPorts()) : l === 'java' ? managedJava(javaVersionsPorts()) : managedPhp(phpVersionsBase())).map((m) => m.version);
-        const outcome = setDefault(lang, version, { ...linkPorts, managed });
+        const outcome = setDefault(lang, version, { ...linkPorts, managed: (l) => managedOf(l).map((m) => m.version) });
         if (outcome.kind !== 'refused') restoreDefaultsEnv({ ...linkPorts, env: processEnv });
         return outcome;
     };
@@ -219,6 +227,37 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     // Tynn #1238: said before anything is taken away. It stands until the action has answered, the list read again included
     // (features-host.ts ends an action's busy line with the action).
     const removing = (name: string, version: string): void => { deps.busy(`Removing ${name} ${version}`); };
+    const linkOf = () => ({ platform: process.platform as Platform, toolchainDir: toolchainDataDir(), fs: nodeLinkFs(process.platform as Platform) });
+    const removeOf = (lang: DefaultLang, version: string): PatchRemoval | Promise<PatchRemoval> => {
+        switch (lang) {
+            // Every pin that keeps a version was read before this (patch-replace.ts): only an exact one does.
+            case 'php': return removePhpVersion(version, [], phpVersionsBase());
+            case 'node': return removeNodeVersion(version, nodeVersionsPorts());
+            case 'go': return removeGoVersion(version, goVersionsPorts());
+            case 'python': return removePythonVersion(version, pythonVersionsPorts());
+            case 'dotnet': return removeDotnetVersion(version, dotnetVersionsPorts());
+            case 'rust': return removeRustVersion(version, rustVersionsPorts());
+            case 'ruby': return removeRubyVersion(version, rubyVersionsPorts());
+            case 'java': return removeJavaVersion(version, javaVersionsPorts());
+        }
+    };
+    const older = new PatchReplacer({
+        sites: () => null,
+        moveSite: async () => ({ ok: false, fault: 'site', reason: 'its sites are not known yet' }),
+        inUse: async () => null,
+        ...deps.patches,
+        managed: managedOf,
+        remove: (lang, version) => { deps.busy(`Removing ${LANG_LABEL[lang]} ${version}`); return removeOf(lang, version); },
+        defaultVersion: (lang) => listDefaults(linkOf())[lang],
+        setDefault: (lang, version) => setLanguageDefault(lang, version),
+        added: (lang, from, to) => {
+            const dir = (version: string) => managedOf(lang).find((m) => m.version === version)?.dir;
+            const [a, b] = [dir(from), dir(to)];
+            return a === undefined || b === undefined ? [] : addedPackages(lang, a, b);
+        },
+        failures: patchFailuresFile(join(toolchainDataDir(), 'patch-failures.json')),
+        marks: patchMarksFile(join(toolchainDataDir(), 'patch-marks.json')),
+    });
     /**
      * UPDATING A LANGUAGE (genie#1306): Genie's own installer for it — the same one "Install" runs, checksum-verified, into
      * Genie's toolchain — then its default moved to the new version. Never a package manager: on the owner's machine every
@@ -322,16 +361,15 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 // Tynn #1066: the security patches due in each installed line, installed, the default and sites moved, told.
                 applyDue: async (progress) => {
                     const catalogBefore = phpFeed.catalog();
-                    const linkPorts = { platform: process.platform as Platform, toolchainDir: toolchainDataDir(), fs: nodeLinkFs(process.platform as Platform) };
                     const p = deps.phpPatch;
                     const result = await applyDuePhpUpdates({
                         refresh: () => phpFeed.refresh(),
                         managed: () => managedPhp(phpVersionsBase()),
                         install: (version, step) => installPhpVersion(version, true, { ...phpVersionsPorts(), progress: (s) => { busyLine(s); step(s); } }),
-                        defaultVersion: () => listDefaults(linkPorts).php,
-                        setDefault: (version) => setLanguageDefault('php', version),
+                        defaultVersion: () => listDefaults(linkOf()).php,
+                        replaceOlder: (version, from) => older.replace('php', { installed: version, replaces: from }),
+                        failedBefore: (version) => older.failure('php', version),
                         sites: () => p?.sites() ?? [],
-                        ...(p?.restartSite ? { restartSite: p.restartSite } : {}),
                         notices: p?.notices ?? silentNotices,
                         tellAgents: (workspaceId, subject, text) => p?.tellAgents(workspaceId, subject, text) ?? Promise.resolve(),
                         ...(p?.log ? { log: p.log } : {}),
@@ -370,8 +408,27 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             })(),
             // Each language's default: the `current/<lang>` link, applied to Genie's PATH at once (and at every launch).
             defaults: {
-                list: () => listDefaults({ platform: process.platform as Platform, toolchainDir: toolchainDataDir(), fs: nodeLinkFs(process.platform as Platform) }),
+                list: () => listDefaults(linkOf()),
                 set: (lang, version) => setLanguageDefault(lang, version),
+            },
+            // Tynn #1237: a new patch takes the older one's place, and what earlier updates left goes at each check.
+            older: {
+                replace: (lang, installed, replaces) => older.replace(lang, { installed, replaces }),
+                chose: (lang, version) => older.chose(lang, version),
+                left: (lang, version) => older.left(lang, version),
+                runs: (lang) => {
+                    const set = listDefaults(linkOf())[lang];
+                    if (set !== null || lang !== 'node' || process.platform !== 'win32') return set;
+                    // Windows with no default: an installed Node is put first on Genie's PATH by its folder (preferGenieNode).
+                    const first = (process.env['PATH'] ?? '').split(';').find((dir) => dir !== '' && existsSync(join(dir, 'node.exe')));
+                    return managedOf('node').find((m) => first !== undefined && resolve(first).toLowerCase() === resolve(m.dir).toLowerCase())?.version ?? null;
+                },
+                tidy: async () => {
+                    const all: PatchOutcome[] = [];
+                    for (const lang of DEFAULT_LANGS) all.push(...await older.replace(lang));
+                    return all;
+                },
+                kept: () => Object.fromEntries(DEFAULT_LANGS.flatMap((lang) => managedOf(lang).flatMap((m) => { const why = older.why(lang, m.version); return why === undefined ? [] : [[`${lang}:${m.version}`, why]]; }))),
             },
             // Genie's own Go (main/go-versions.ts) — same busy line. Its default is `defaults` above.
             go: {
