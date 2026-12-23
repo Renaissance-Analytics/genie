@@ -361,6 +361,16 @@ describe('a write that waits', () => {
         expect(g.mails).toEqual([{ to: 'agent-a', text: expect.stringMatching(/saved now/) }]);
     });
 
+    it('given again by its agent while it waits: one mail for both', async () => {
+        publicRepo();
+        const g = run();
+        await g.a('answer', NO);
+        await g.a('answer', NO);
+        expect(g.mails).toEqual([]);
+        await g.press('write');
+        expect(g.mails).toEqual([{ to: 'agent-a', text: expect.stringMatching(/saved now/) }]);
+    });
+
     it('that has to wait again is not over: no mail until it is, then one', async () => {
         publicRepo();
         const g = run();
