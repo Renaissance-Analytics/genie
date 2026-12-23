@@ -9,7 +9,8 @@
  *   1 the host is asked to let them in, and it says what they would get     2 a question of the host's agent, filled in with an
  *   option, a note and a pasted image     3 the Dashboard after Answer; the agent has the answer in its mail, image included
  *   4 a setting of the host, changed     5 the Share dialog on the host: Control of the whole workstation, in words
- *   6 the window of a link to one workspace, from which a setting of the host is refused
+ *   6 the window of a link to one workspace, from which a setting of the host is refused: its agent's question, filled in on the
+ *   workspace's page     7 after Answer there; the agent has it
  *
  * Prints a PASS/FAIL line per check, then `### full-control=PASS|FAIL`; exits non-zero on FAIL.
  */
@@ -78,8 +79,8 @@ const mailWith = (g, note) => until(() => onHost(g, (key, text) => (window.genie
 /** Answer it in the window of the host: an option, a note, an image where asked, then Answer. */
 async function answers(page, id, note, image, before, after) {
     const row = `[data-deck-item="${id}"]`, badge = '[data-waiting-badge="question"]';
-    // The Dashboard says "1 question" on its agent's row; pressing that opens the question under it.
-    const told = await has(page, badge, 60_000);
+    // The Dashboard says "1 question" on its agent's row; pressing that opens the question under it. The page of one workspace draws it.
+    const told = await has(page, `${badge}, ${row}`, 60_000);
     if (told && !(await has(page, row, 2_000))) await click(page, badge);
     if (!(await has(page, row, 20_000))) return { ok: false, detail: `the question is not in the window of the host (its badge: ${told === true})` };
     if (!(await has(page, `${row} [data-question-option="Tonight"]`, 5_000))) await click(page, `${row} [data-deck-expand], ${row} [data-action="deck-answer-anyway"]`);
@@ -174,7 +175,6 @@ try {
     // ── ONE WORKSPACE, WITH CONTROL: nothing of the workstation ──
     {
         const { g, page } = await joined(`workspace:${WORKSPACE}`);
-        await page.shot(join(OUT, '6-one-workspace.png'));
         // The HOST's setting, read on the host, before and after the one-workspace link asks for a change of it.
         const value = () => onHost(g, (key) => (window.genieTest ?? window.genie).features.snapshot().then((d) => d.settings.values?.[key] ?? null), SETTING);
         const was = await value();
@@ -182,6 +182,12 @@ try {
         await new Promise((r) => setTimeout(r, 3_000));
         const now = await value();
         check(said !== 'taken' && /full control of the whole workstation/.test(said) && !said.includes('features.act') && now === was, '5-one-workspace-changes-no-setting-of-the-host', `asked: ${said}; the host's setting: ${was} before, ${now} after`);
+        const note = 'Tonight is fine.';
+        const { asked, said: tool } = await asks(g, 'When should the import start?');
+        check(asked !== null, '6a-the-agent-asked', tool);
+        const done = await answers(page, asked, note, null, '6-one-workspace-question.png', '7-one-workspace-answered.png');
+        check(done.ok, '6b-a-link-to-one-workspace-answers-its-agent', done.detail);
+        check(Boolean((await mailWith(g, note))?.text.includes('Tonight')), '6c-the-agent-has-it');
         page.close();
         await finish();
     }
