@@ -2,9 +2,11 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createRef } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { alertsBetween } from '../src/core/alert-diff.js';
+import { toastFor } from '../src/core/alerts.js';
 import { EMPTY_TOASTS, isApprovalToast, toastReducer, toastView } from '../src/core/approval-toasts.js';
 import { PRESETS, verifyRecord } from '../src/core/council/index.js';
 import { needsYouCount, type DeckItem } from '../src/core/deck.js';
@@ -19,6 +21,7 @@ import { InboxStore } from '../src/main/inbox-store.js';
 import type { KeychainRead, KeychainResult, SecretName } from '../src/main/keychain.js';
 import { Store } from '../src/main/store.js';
 import { ApprovalToastStack } from '../src/renderer/components/ApprovalToasts.js';
+import { DeckRow } from '../src/renderer/components/DeckRow.js';
 import { MobileShell } from '../src/renderer/components/MobileShell.js';
 import { presentationFixture } from './helpers/features-host-presentation.js';
 import { CALLER_A } from './helpers/features-host-workspace-caller.js';
@@ -759,6 +762,44 @@ describe('what the person decides', () => {
         expect(html).toContain('data-toast-open=');
         // A guest of one workspace is not shown it: it holds other agents' votes.
         expect(filterSnapshotForWorkspace({ deckItems: items, agents: [], workspaces: [] } as never, 'ws-a')).toMatchObject({ deckItems: [] });
+    });
+});
+
+describe('the words on the card and the toast', () => {
+    it.each([['breaks the diff.', 'It cannot read tabs', 'app: breaks the diff. It cannot read tabs. Instead: Wait!'], ['who reads this?', 'Nobody!', 'app: who reads this? Nobody! Instead: Wait!'], ['it says “no.”', 'Yes…', 'app: it says “no.” Yes… Instead: Wait!'], ['breaks the diff', 'It cannot', 'app: breaks the diff. It cannot. Instead: Wait!']])('a sentence ends once: %s %s', async (note, reason, said) => {
+        const r = await rig({ workflow: ONE_ROUND });
+        const ref = await r.propose();
+        await r.vote('a', ref);
+        await r.vote('b', ref, { verdict: 'object', impacts: [{ target: 'app', severity: 'blocker', note }], reason, alternative: 'Wait!' });
+        await r.vote('c', ref);
+        await r.told();
+        expect(r.items()[0]!.lines!.find((l) => l.label === 'name-b objects')!.text).toBe(`blocker for ${said}`);
+    });
+
+    it('the passing toast names the agent alone when the item has no workspace', async () => {
+        const r = await rig({ workflow: ONE_ROUND });
+        await escalate(r);
+        await r.told();
+        const [alert] = alertsBetween({ deckItems: [], agents: [] }, { deckItems: r.items(), agents: [] });
+        expect(toastFor(alert!).title).toBe('name-a');
+        // CONTROL: with one, it is the address.
+        expect(toastFor({ ...alert!, workspace: 'w1' }, new Map([['w1', 'shop']])).title).toBe('name-a@shop');
+    });
+
+    it('NO NOTE IS OFFERED WHERE NOBODY READS ONE: a member that is gone; the others offer it', async () => {
+        const r = await rig({ workflow: ONE_ROUND });
+        await escalate(r);
+        r.world.agents.delete('agent-b');
+        await r.told();
+        const items = r.items();
+        const gone = items.find((i) => i.id.includes('/member/'))!, asked = items.find((i) => i.id.endsWith('/escalated'))!;
+        const drawn = (item: DeckItem) => [
+            renderToStaticMarkup(<ApprovalToastStack view={toastView(toastReducer(EMPTY_TOASTS, { kind: 'items', items: [item], dnd: false }), [item])} onAnswer={() => {}} onExpand={() => {}} />),
+            renderToStaticMarkup(<MobileShell host="test" locked={false} refusal={null} items={[item]} answering={null} onAnswer={() => {}} onDisconnect={() => {}} />),
+            renderToStaticMarkup(<DeckRow item={item} answering={null} onAnswer={() => {}} onOpenItem={() => {}} formRefusal={null} focusId={null} focusRef={createRef<HTMLDivElement>()} now={START} />),
+        ];
+        for (const html of drawn(gone)) { expect(html).toContain('data-approval-option="remove-member"'); expect(html).not.toContain('data-approval-note'); }
+        for (const html of drawn(asked)) expect(html).toContain('data-approval-note');
     });
 });
 
