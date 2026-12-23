@@ -27,7 +27,11 @@ beforeAll(async () => {
     dead = spawnSync(process.execPath, ['-e', '']).pid;
     live = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
     await new Promise((resolve) => { live.once('spawn', resolve); });
-});
+    // The harness asks Windows about this boot once, before its first lock, and gives it 15 seconds: not in a test's own time.
+    const first = await mkdtemp(join(tmpdir(), 'genie-1251-first-'));
+    await new FileSessionStore(first).withLock('first', () => undefined, 30, 1);
+    await rm(first, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+}, 60_000);
 afterAll(() => { live.kill(); });
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1251-')); here = await lockHere(dir); id = mintAgentId(); });
 afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
@@ -99,10 +103,13 @@ describe('on this computer, as it is', () => {
         await isTaken;
         const [file] = await readdir(lockOf());
         const written = JSON.parse(await readFile(join(lockOf(), file!), 'utf8')) as { identity: { boot_id: string; pid_namespace: string | null } };
-        // The test VM can read its own boot: otherwise the rest of this file would prove nothing about real locks.
-        expect(written.identity.pid_namespace).toBe(here.processes);
-        if (WIN) expect(Math.abs(windowsBootOf(written.identity.boot_id)! - here.bootedAt!)).toBeLessThan(BOOT_DRIFT_MS);
-        else expect(written.identity.boot_id).toBe(here.boot);
+        // Windows does not always answer the harness (a busy start): its lock then names no boot and no processes, and is judged below too.
+        if (WIN && written.identity.boot_id === 'unknown') expect(written.identity.pid_namespace).toBeNull();
+        else {
+            expect(written.identity.pid_namespace).toBe(here.processes);
+            if (WIN) expect(Math.abs(windowsBootOf(written.identity.boot_id)! - here.bootedAt!)).toBeLessThan(BOOT_DRIFT_MS);
+            else expect(written.identity.boot_id).toBe(here.boot);
+        }
         expect(await judgeLock(lockOf(), here)).toMatchObject({ state: 'held', why: 'alive', pid: process.pid });
         await held(new ThreadStore(dir));
         release();
@@ -183,9 +190,36 @@ describe('what proves an owner gone, on either system', () => {
         expect(await judged(windows(alive), 'earlier', BOOTED + MINUTE)).toBe('unknown');
     });
 
-    it('an owner that could not read its own boot, and a computer that cannot: held', async () => {
-        const nameless = { identity: { platform: 'win32', boot_id: 'unknown', pid_namespace: null } };
-        expect(await judged(windows(), 'this', BOOTED, nameless)).toBe('unknown');
+    /** What the harness writes when Windows did not answer it in time, or not at all. */
+    const nameless = { identity: { platform: 'win32', boot_id: 'unknown', pid_namespace: null } };
+
+    it('Windows did not tell the owner its boot: gone when its process is, or when the computer restarted since; a live one keeps it', async () => {
+        expect(await judged(windows(), 'this', BOOTED + MINUTE, nameless)).toBe('gone');
+        expect(await judged(windows(alive), 'this', BOOTED - 60 * MINUTE, nameless)).toBe('gone');
+        expect(await judged(windows(alive), 'this', BOOTED + MINUTE, nameless)).toBe('alive');
+        // The clock may have been set right since: so close to the start of this boot, the time alone does not take it from a live process.
+        expect(await judged(windows(alive), 'this', BOOTED - BOOT_DRIFT_MS / 2, nameless)).toBe('alive');
+        expect(await judged(windows({ local: false }), 'this', BOOTED - 60 * MINUTE, nameless)).toBe('shared');
+    });
+
+    it('Windows did not tell the owner its boot, and it was killed: the chat is saved again by itself', async () => {
+        await lock(ownerOf(4242, 'this', windows(), nameless), lockOf(), BOOTED + MINUTE);
+        const store = new ThreadStore(dir, { lockHere: async () => windows() });
+        await openAgentThread(store, id).record([row('saved again')]);
+        expect(await said(store)).toEqual(['saved again']);
+        expect(await names()).toEqual([`${digest(id)}.json.lock.gone-${NONCE}`]);
+    });
+
+    it('an owner in a Windows container: its number says nothing here, a restart of the computer does', async () => {
+        const inContainer = (boot: Boot) => ({ identity: { platform: 'win32', boot_id: bootId(boot, windows()), pid_namespace: null } });
+        for (const at of [windows(), windows(alive)]) {
+            expect(await judged(at, 'this', BOOTED + MINUTE, inContainer('this'))).toBe('unknown');
+            expect(await judged(at, 'this', BOOTED + MINUTE, inContainer('earlier'))).toBe('unknown');
+            expect(await judged(at, 'this', BOOTED - 60 * MINUTE, inContainer('earlier'))).toBe('gone');
+        }
+    });
+
+    it('an owner of another system, and a computer that cannot read its own boot: held', async () => {
         expect(await judged(linux({ boot: null }), 'earlier')).toBe('unknown');
         expect(await judged(windows(), 'this', BOOTED, { identity: { platform: 'linux', boot_id: OTHER_BOOT, pid_namespace: 'pid:[1]' } })).toBe('unknown');
     });
@@ -232,6 +266,13 @@ describe('no race with a live owner', () => {
         expect(await tries(store)).toBe('written');
         await mkdir(lockOf());
         expect(await tries(store)).toBe('written');
+    });
+
+    // The harness takes an empty folder over by itself on Linux; Windows renames nothing onto a folder, so there it would be held for ever.
+    it('a folder left empty is removed by Genie itself, not left for the harness', async () => {
+        await mkdir(lockOf());
+        expect(await new ThreadStore(dir).clearGoneLocks()).toBe(1);
+        expect(await names()).toEqual([]);
     });
 
     it('sixteen writers find the same dead lock: every row is there once', async () => {

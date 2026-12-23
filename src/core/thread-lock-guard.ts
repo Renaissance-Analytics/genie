@@ -117,21 +117,34 @@ export function windowsBootOf(id: string): number | null {
     return ticks ? Number(BigInt(ticks[1]!) / 10_000n) - TICKS_AT_1970_MS : null;
 }
 
+/**
+ * An owner on this Windows computer's own disk. The harness asks Windows for the boot with a PowerShell command. When that fails or takes
+ * over 15 seconds (a computer busy starting up), it writes the boot `unknown` and no processes, for a minute at a time. Such an owner is
+ * still a process of this computer: a dead number, or a lock written before this boot, proves it gone. A boot that IS named with no
+ * processes is the harness in a Windows container: its number is not one seen from here, and only a restart of this computer ends it.
+ */
+function windowsOwnerIsGone(owner: Owner, here: LockHere, takenAt: number): { readonly gone: string } | { readonly held: LockHeldWhy } {
+    const notTold = owner.boot === 'unknown' && owner.processes === null;
+    const inContainer = !notTold && owner.processes === null;
+    const began = windowsBootOf(owner.boot);
+    if (here.bootedAt === null || (began === null && !notTold) || (owner.processes !== null && owner.processes !== here.processes)) return { held: 'unknown' };
+    if (!inContainer && here.pidIsDead(owner.pid)) return { gone: 'its process is gone' };
+    // Only the time it was written is left to go by, so it must be clearly before this boot.
+    if (began === null) return takenAt < here.bootedAt - BOOT_DRIFT_MS ? { gone: 'the computer restarted' } : { held: 'alive' };
+    if (Math.abs(began - here.bootedAt) <= BOOT_DRIFT_MS) return { held: inContainer ? 'unknown' : 'alive' };
+    // Another process may have its number now: the lock is from before this boot by its boot id AND by when it was written.
+    return began < here.bootedAt && takenAt < here.bootedAt ? { gone: 'the computer restarted' } : { held: 'unknown' };
+}
+
 /** Whether a lock's owner is provably gone: why, or why not. `takenAt`: when its file was written. */
 export function ownerIsGone(owner: Owner, here: LockHere, takenAt: number): { readonly gone: string } | { readonly held: LockHeldWhy } {
     // It said so itself, wherever it runs: its work is done, only its clean-up is not.
     if (owner.released) return { gone: 'released' };
     // Another running computer may own it: nothing seen from here proves anything about its processes.
     if (!here.local) return { held: 'shared' };
-    if (owner.platform !== here.platform || owner.processes === null || here.processes === null) return { held: 'unknown' };
-    if (here.platform === 'win32') {
-        const began = windowsBootOf(owner.boot);
-        if (began === null || here.bootedAt === null || owner.processes !== here.processes) return { held: 'unknown' };
-        if (here.pidIsDead(owner.pid)) return { gone: 'its process is gone' };
-        if (Math.abs(began - here.bootedAt) <= BOOT_DRIFT_MS) return { held: 'alive' };
-        // Another process has its number now: the lock is from before this boot by its boot id AND by when it was written.
-        return began < here.bootedAt && takenAt < here.bootedAt ? { gone: 'the computer restarted' } : { held: 'unknown' };
-    }
+    if (owner.platform !== here.platform || here.processes === null) return { held: 'unknown' };
+    if (here.platform === 'win32') return windowsOwnerIsGone(owner, here, takenAt);
+    if (owner.processes === null) return { held: 'unknown' };
     if (here.platform !== 'linux' || here.boot === null) return { held: 'unknown' };
     if (owner.boot.toLowerCase() !== here.boot) return { gone: 'the computer restarted' };
     if (owner.processes !== here.processes) return { held: 'unknown' };
