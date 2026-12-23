@@ -1,5 +1,6 @@
 import { lstat, readFile, readdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { absent, foldersAbove } from './real-place.js';
 
 /**
  * A SKILL'S OWN STEPS, UNDER THE TOOL SETTING (Tynn #1192). A skill's file may hold commands Claude Code runs as it reads
@@ -44,7 +45,6 @@ interface SkillText { readonly text: string; readonly changed: number }
 /** A skill or command file, and the names it answers to; `null` in place of a name = its file gives one Genie cannot read. */
 interface Candidate extends SkillText { readonly names: readonly (string | null)[] }
 
-export const absent = (e: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes(String((e as { code?: unknown } | null)?.code));
 
 /** The file's text, read before its times: a change in between is seen as one. */
 async function fileAt(path: string): Promise<SkillText | null> {
@@ -131,15 +131,8 @@ async function worktreeFolders(projects: readonly string[]): Promise<string[]> {
 
 export const managedFolder = (places: SkillPlaces): string | undefined => places.managedDir ?? MANAGED[process.platform];
 
-/** The folder, and each one above it. */
-export function projectsAbove(cwd: string): string[] {
-    const projects = [cwd];
-    while (dirname(projects.at(-1)!) !== projects.at(-1)) projects.push(dirname(projects.at(-1)!));
-    return projects;
-}
-
 async function candidates(name: string, places: SkillPlaces): Promise<Candidate[]> {
-    const projects = projectsAbove(places.cwd), managed = managedFolder(places);
+    const projects = foldersAbove(places.cwd), managed = managedFolder(places);
     const folders = [...projects.map((p) => join(p, '.claude')), places.configDir, ...(managed ? [join(managed, '.claude')] : [])];
     const copies = (await Promise.all((await worktreeFolders(projects)).map(inFolder))).flat().map((c) => ({ ...c, changed: 0 }));
     const found = [...(await Promise.all(folders.map(inFolder))).flat(), ...copies].filter((c) => c.names.some((n) => n === null || n === name));

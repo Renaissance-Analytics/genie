@@ -21,8 +21,9 @@ vi.mock('@particle-academy/prism-acp', async (original) => ({
     ClaudeDriver: class { constructor(options: Record<string, unknown>, events: DriverEvents) { captured.push({ options, events }); } },
 }));
 import { SKILL_STEP_WORDS, skillSteps, type SkillPlaces } from '../src/main/skill-steps.js';
-import { COMMAND_FILE_WORDS, CommandFiles, commandWords, OWN_FILE_WORDS, partsOf, UNPLACED_WORDS, type CommandFilePlaces } from '../src/main/command-files.js';
+import { COMMAND_FILE_WORDS, CommandFiles, commandWords, OWN_FILE_WORDS, UNPLACED_WORDS, type CommandFilePlaces } from '../src/main/command-files.js';
 import { DATA_ROOT_RULES } from '../src/main/data-root.js';
+import { partsOf } from '../src/main/real-place.js';
 import { writeGenieInstructions } from '../src/main/genie-instructions.js';
 import { GENIE_SKILLS } from '../src/main/agent-skills.js';
 import { realDriverFor } from '../src/main/session-host.js';

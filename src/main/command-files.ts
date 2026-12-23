@@ -1,9 +1,9 @@
-import type { Stats } from 'node:fs';
-import { readdir, readFile, readlink, realpath, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { DATA_ROOT_RULES, isGeniesOwn } from './data-root.js';
-import { absent, frontmatter, installedPlugins, managedFolder, projectsAbove, type SkillPlaces } from './skill-steps.js';
+import { osTempFolder } from './paths.js';
+import { absent, foldersAbove, partsOf, realPlace, statOf, under } from './real-place.js';
+import { frontmatter, installedPlugins, managedFolder, type SkillPlaces } from './skill-steps.js';
 
 /**
  * THE FILES CLAUDE CODE RUNS SOMETHING FROM BY ITSELF (Tynn #1192): its settings, its agents, its plugins, the lists of MCP
@@ -34,27 +34,6 @@ const SKILL_FOLDERS = ['skills', 'commands'];
 /** A folder prism-acp makes in the temp folder: the program that asks, and the settings of the launch. */
 const LAUNCH_FOLDER = /^prism-acp-[a-z]+-[a-z0-9]{6}$/;
 
-/** The path's parts, to compare: Windows also reads `name.`, `name ` and `name::$DATA` as `name`. */
-export function partsOf(path: string, platform: string = process.platform): string[] {
-    const parts = (platform === 'win32' ? path.replace(/^[\\/]{2}\?[\\/]/, '') : path).split(platform === 'win32' ? /[\\/]+/ : /\/+/).filter((p) => p !== '');
-    return parts.map((p, i) => (platform !== 'win32' || (i === 0 && /^[a-z]:$/i.test(p)) ? p : p.replace(/:.*$/, '').replace(/[. ]+$/, '')).toLowerCase());
-}
-
-/** Where a write to that path ends up, although the file, its folder or what a link names need not exist yet. */
-export async function realPlace(path: string): Promise<string> {
-    let at = path;
-    const rest: string[] = [];
-    for (let i = 0; i < 100; i++) {
-        try { return join(await realpath(at), ...rest); } catch (e) { if (!absent(e)) throw e; }
-        const link = await readlink(at).catch(() => null);
-        if (link !== null) { at = resolve(await realpath(dirname(at)), link); continue; }
-        if (dirname(at) === at) return join(at, ...rest);
-        rest.unshift(basename(at));
-        at = dirname(at);
-    }
-    throw new Error('the path goes on without end');
-}
-
 /** Whether what is below a Claude folder is one of the files. */
 const isBelow = ([first = '', ...more]: readonly string[], skills: boolean): boolean =>
     (more.length === 0 && (SETTINGS.includes(first) || first === SCHEDULE)) || (more.length > 0 && (FOLDERS.includes(first) || (skills && SKILL_FOLDERS.includes(first))));
@@ -65,9 +44,6 @@ function isNamed(parts: readonly string[], skills: boolean): boolean {
         || parts.some((p, i) => p === '.claude-plugin' || (p === '.claude' && isBelow(parts.slice(i + 1), skills)));
 }
 
-const under = (parts: readonly string[], folder: readonly string[]): readonly string[] | null => (folder.length > 0 && folder.every((p, i) => parts[i] === p) ? parts.slice(folder.length) : null);
-
-const statOf = (path: string): Promise<Stats | null> => stat(path).catch((e: unknown) => { if (absent(e)) return null; throw e; });
 const exists = async (path: string): Promise<boolean> => (await statOf(path)) !== null;
 
 /** A folder in `skills` with a plugin's manifest is a plugin. */
@@ -109,7 +85,7 @@ export class CommandFiles {
 
     constructor(places: CommandFilePlaces) {
         this.#places = places;
-        this.#projects = projectsAbove(places.cwd);
+        this.#projects = foldersAbove(places.cwd);
         this.#folders = [...new Set([...this.#projects.map((p) => join(p, '.claude')), join(places.home, '.claude'), places.configDir])];
     }
 
@@ -144,7 +120,7 @@ export class CommandFiles {
         if (seen.some((p) => isNamed(p, skills) || this.#scripts.some((s) => s.length === p.length && under(p, s) !== null))) return true;
         if (await inSkillPlugin(written) || await inSkillPlugin(real)) return true;
         const inside = (place: string, what: (below: readonly string[]) => boolean = () => true): boolean => { const folder = partsOf(place); return seen.some((p) => { const below = under(p, folder); return below !== null && what(below); }); };
-        for (const temp of [resolve(tmpdir()), await realPlace(tmpdir())]) if (inside(temp, ([first = '']) => LAUNCH_FOLDER.test(first))) return true;
+        for (const temp of [resolve(osTempFolder()), await realPlace(osTempFolder())]) if (inside(temp, ([first = '']) => LAUNCH_FOLDER.test(first))) return true;
         for (const folder of this.#folders) if (inside(folder, (b) => isBelow(b, skills)) || inside(await realPlace(folder), (b) => isBelow(b, skills))) return true;
         // One of them that is itself a link: where it leads.
         const names = [...SETTINGS, SCHEDULE, ...FOLDERS, ...(skills ? SKILL_FOLDERS : [])], managed = managedFolder(this.#places);
