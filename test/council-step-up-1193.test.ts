@@ -129,13 +129,13 @@ describe('what the charter asks a second check for', () => {
 
     it('APPROVING WITHOUT A VOTE: the same, and what is said when no reason is given', async () => {
         const { p, r } = await rig(NEVER, { ...ONE_ROUND, initiation: 'owner_gate' });
-        expect(await r.act(await r.decision('approve', await r.propose({ kind_data: { file: 'tabs.ts' } })))).toEqual({ ok: true });
+        expect(await r.act(await r.decision('approve', await r.propose({ kind_data: { file: 'tabs.ts' } }), { reason: '' }))).toEqual({ ok: true });
         for (const words of [PROPOSAL.title, PROPOSAL.approach, 'tabs.ts', 'with no reason given']) expect(read(p.asked[0]), words).toContain(words);
     });
 
     it('a change of the rules names each rule that changes, from what to what, and no other', async () => {
         const { p, r } = await rig(EVERY);
-        const [charter, workflow] = [CHANGES.find(([, , , event]) => event === 'charter.amended')!, CHANGES.find(([name]) => name === 'how a kind is decided')!];
+        const [charter, workflow] = [CHANGES.find(([, , , event]) => event === 'charter.set')!, CHANGES.find(([name]) => name === 'how a kind is decided')!];
         expect(await r.act(await charter[2](r))).toEqual({ ok: true });
         expect(read(p.asked[0])).toMatch(/^Weight: 1, .* → 4, [^\n]*$/);
         expect(await r.act(await workflow[2](r))).toEqual({ ok: true });
@@ -445,7 +445,7 @@ describe('over the wire, with a password', () => {
         expect(r.store().proposal(r.council.id, ref)!.state).toBe('approved');
         expect(JSON.stringify(logged(r))).not.toContain(RIGHT);
         // ALL THAT IS KEPT FOR GOOD: which helper said yes, and digests of what was decided. Nothing of it opens anything.
-        const { check } = logged(r).at(-1)!.body;
+        const { check } = logged(r).filter((e) => e.body.check).at(-1)!.body;
         expect(check).toEqual({ schema: 'genie/owner-check.v1', act: expect.any(Object), nonce: expect.stringMatching(/^[0-9a-f]{32}$/), checked_at: expect.any(String), method: 'account-password', evidence: { helper: 'unix_chkpwd' } });
         for (const value of Object.values(check.act.params)) expect(value).toMatch(/^sha256:[0-9a-f]{64}$/);
     });

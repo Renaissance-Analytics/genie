@@ -80,7 +80,7 @@ export class ElevationBroker {
             this.#pending.set(id, { connectionId: caller.connectionId, settle, identity });
             const schedule = this.#ports.schedule ?? ((ms: number, fn: () => void) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); });
             cancelTimer = schedule(timeoutMs, () => settle({ refused: identity ? IDENTITY.late : `nobody answered the password prompt within ${Math.round(timeoutMs / 60_000)} minutes; nothing was run` }));
-            const sent = this.#ports.send(caller.connectionId, { kind: 'ask', id, title: question.title, items: question.items, commands: question.commands, attempt: question.attempt, retry: question.retry, expiresAt: now + timeoutMs, ...(identity ? { purpose: 'identity' } : {}) });
+            const sent = this.#ports.send(caller.connectionId, { kind: 'ask', id, title: question.title, items: question.items, commands: question.commands, attempt: question.attempt, retry: question.retry, expiresAt: now + timeoutMs, ...(identity ? { purpose: 'identity', shows: question.shows ?? [], ...(question.confirm ? { confirm: true } : {}) } : {}) });
             if (!sent) settle({ refused: identity ? IDENTITY.noClient : NO_CLIENT });
         });
     }

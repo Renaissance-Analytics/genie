@@ -76,10 +76,11 @@ export class OwnerProofs {
         return by.isOwner && !by.readonly && by.origin === 'local-window' ? null : { why: ONLY_HERE, elsewhere: true };
     }
 
-    /** Asks the person, for this act. */
+    /** Asks the person, for this act. `shows` is what its digests are of: a person confirms what they read, so with nothing to read nobody is asked. */
     async prove(asked: OwnerAct, by: AskedFrom, says: string, shows: readonly PromptLine[]): Promise<OwnerProof> {
         const cannot = await this.cannot(by);
         if (!this.#check || cannot) throw new CouncilError(cannot?.why ?? NO_OWNER_CHECK);
+        if (!shows.length) throw new CouncilError('Genie cannot show you what you would confirm, so it does not ask');
         // Two prompts at once would leave the person guessing which one they answer.
         if (this.#asking) throw new CouncilError('Genie is already asking you to show who you are. Answer that first');
         this.#asking = true;

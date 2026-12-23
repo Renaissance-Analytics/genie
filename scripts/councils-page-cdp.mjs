@@ -617,7 +617,7 @@ try {
     await shot('21-second-check-switches');
     const before = (await theCouncil())?.settings.version;
     await press('[data-council-save="charter"]');
-    check(Boolean(await says(prompt, 'knows that it is you')) && !/administrator|sudo/.test(await textOf(prompt)), '10i-switching-it-on-asks-who-you-are', await textOf(prompt));
+    check(Boolean(await says(prompt, 'knows that it is you')) && Boolean(await says('[data-elevation-shows]', '→')) && !/administrator|sudo/.test(await textOf(prompt)), '10i-switching-it-on-asks-who-you-are', await textOf(prompt));
     await shot('22-second-check-prompt');
     check(await answer(`${PASSWORD}-not`) && Boolean(await says('[data-elevation-retry]', '4 tries left')), '10j-a-wrong-password-is-not-taken', await textOf('[data-elevation-retry]'));
     await shot('23-second-check-wrong');
@@ -626,7 +626,15 @@ try {
     await goTo(`genie://councils/${slug}/${soloRef}`);
     check(Boolean(await says('[data-council-decision="approve"]', 'without a vote')), '10l-approving-without-a-vote-is-offered');
     await shot('24-approve-without-a-vote');
-    check(await press('[data-council-decision="approve"]') && await answer(PASSWORD) && Boolean(await seen('[data-council-state="approved"]')), '10m-and-goes-through-with-the-password', await textOf('[data-council-says="refused"]'));
+    await fill('[data-council-decide] textarea', 'It is broken for everybody.');
+    const pressedAlone = await press('[data-council-decision="approve"]');
+    check(pressedAlone && Boolean(await says('[data-elevation-shows]', 'Replace leading spaces with tabs in every file')) && Boolean(await says('[data-elevation-shows]', 'It is broken for everybody.')), '10v-what-is-confirmed-is-read-there', await textOf('[data-elevation-shows]'));
+    await shot('24-what-is-confirmed');
+    await size(720, 520);
+    check(await ev(() => { const box = document.querySelector('[data-elevation-prompt]')?.getBoundingClientRect(); return Boolean(box) && box.top >= 0 && box.bottom <= innerHeight && box.right <= innerWidth; }), '10w-and-its-buttons-stay-in-a-small-window');
+    await shot('24-what-is-confirmed-small');
+    await size(1440, 900);
+    check(await answer(PASSWORD) && Boolean(await seen('[data-council-state="approved"]')), '10m-and-goes-through-with-the-password', await textOf('[data-council-says="refused"]'));
     const soloRuling = await council('checker', { action: 'ruling', ref: soloRef });
     check(soloRuling.verified === true && /^sha256:/.test(soloRuling.ruling.override?.step_up_evidence_hash ?? ''), '10n-another-agent-checks-its-ruling', JSON.stringify(soloRuling.ruling.override));
     // Stopped by a member: deciding over it needs the check, which a phone cannot make.

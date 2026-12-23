@@ -88,8 +88,11 @@ export function elevationPromptEvent(payload: unknown): ElevationPromptEvent | n
     if (p.kind === 'close') return { kind: 'close', id: p.id };
     if (p.kind !== 'ask') return null;
     const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+    const lines = (v: unknown): v is PromptLine[] => Array.isArray(v) && v.length > 0 && v.every((x: unknown) => typeof x === 'object' && x !== null && typeof (x as PromptLine).label === 'string' && typeof (x as PromptLine).text === 'string');
+    // A check that does not say what it is of is not shown: nobody confirms what they cannot read.
+    if (p.purpose === 'identity' && !lines(p.shows)) return null;
     if (typeof p.title !== 'string' || !strings(p.items) || !strings(p.commands) || typeof p.attempt !== 'number' || (p.retry !== null && typeof p.retry !== 'string') || typeof p.expiresAt !== 'number' || (p.purpose !== undefined && p.purpose !== 'identity')) return null;
-    return { kind: 'ask', id: p.id, title: p.title, items: p.items, commands: p.commands, attempt: p.attempt, retry: p.retry as string | null, expiresAt: p.expiresAt, ...(p.purpose === 'identity' ? { purpose: p.purpose } : {}) };
+    return { kind: 'ask', id: p.id, title: p.title, items: p.items, commands: p.commands, attempt: p.attempt, retry: p.retry as string | null, expiresAt: p.expiresAt, ...(p.purpose === 'identity' ? { purpose: p.purpose, shows: (p.shows as PromptLine[]).map(({ label, text }) => ({ label, text })), ...(p.confirm === true ? { confirm: p.confirm } : {}) } : {}) };
 }
 
 /** What a client offers its page: the host's prompts, and the one way to answer one. */

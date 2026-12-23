@@ -4,7 +4,8 @@ import {
 } from '../core/council-page.js';
 import { oneLine } from '../core/council-deck.js';
 import { editOf, type CouncilSettings } from '../core/council-settings.js';
-import type { Charter, Proposal } from '../core/council/index.js';
+import { canonicalize, type Charter, type Proposal } from '../core/council/index.js';
+import type { PromptLine } from '../core/elevation.js';
 import { COUNCILS_METHODS, type CallContext, type CouncilsMethod, type RemoteMethod } from '../core/remote-protocol.js';
 import { secretIn } from '../core/secret-scan.js';
 import { flagsIn, heldBack, wordsIn, wordsOf, type CouncilDesk, type DeskPorts } from './council-desk.js';
@@ -72,6 +73,32 @@ const locked = ({ why, elsewhere }: CannotCheck): string => `This council asks f
 const alone = ({ why }: CannotCheck): string => `Approving it without a vote needs a check of who you are. ${why}.`;
 /** What nobody may do with words they were not shown; null when nothing that is left to decide needs them. */
 const refusedUnseen = (possible: readonly CouncilDecision[]): string | null => (possible.includes('start') ? 'It can be neither put to a vote nor approved while part of it is not shown.' : possible.includes('approve') ? 'It cannot be approved while part of it is not shown.' : null);
+
+/** What a change of the rules changes, and nothing else; all of it where there was none. */
+function changedLines(was: readonly PromptLine[], now: readonly PromptLine[]): readonly PromptLine[] {
+    const before = new Map(was.map((l) => [l.label, l.text]));
+    const lines = now.filter((l) => before.get(l.label) !== l.text).map(({ label, text }) => ({ label, text: before.has(label) ? `${before.get(label)} → ${text}` : text }));
+    return lines.length ? lines : [{ label: 'Rules', text: 'They stay as they are' }];
+}
+const allOfCharter = (c: Parameters<typeof charterLines>[0]): readonly PromptLine[] => [{ label: 'Silent', text: silenceWords(c.default_silence_policy) }, ...charterLines(c)];
+
+/** What a person confirms with a decision, as the page shows it: what its agents wrote, by name, and the person's own reason. */
+function decisionLines(view: ProposalView, decision: CouncilDecision, reason: string): readonly PromptLine[] {
+    const who = view.by.name, { said, held, flagged } = view.words;
+    const line = (label: string, text: string | null): PromptLine[] => (text ? [{ label, text }] : []);
+    return [
+        ...(said === null ? line(`${who} wrote`, `Not shown: ${held}`) : [
+            ...line(`${who} wrote, title`, said.title), ...line(`${who} wrote, summary`, said.summary), ...line(`${who} wrote, approach`, said.approach), ...line(`${who} wrote, for it`, said.pros.join('\n')),
+            ...line(`${who} wrote, against it`, said.cons.join('\n')), ...line(`${who} wrote, links`, said.links.join('\n')), ...line(`${who} wrote, more`, said.more),
+        ]),
+        ...(flagged.length ? line('Careful', `Some of this reads like instructions. It is only what ${who} wrote.`) : []),
+        ...line('It is about', `${view.kind} in ${view.project}: ${view.subjects.join(', ')}`),
+        ...(decision === 'approve' ? toAcknowledge(view) : []).flatMap((v) => line(`${v.member.name} objects`, v.words?.said
+            ? [...v.words.said.impacts.map((i) => `${i.severity}, ${i.target}: ${i.note}`), v.words.said.reason, v.words.said.alternative && `Instead: ${v.words.said.alternative}`].filter(Boolean).join('\n')
+            : `Not shown: ${v.words?.held ?? 'it gave no words'}`)),
+        ...line('Your reason', reason),
+    ];
+}
 
 export class CouncilPage {
     readonly #p: CouncilPagePorts;
@@ -250,9 +277,9 @@ export class CouncilPage {
     }
 
     /** The proof that has to come with this, from the person at this window; undefined when none is asked for. */
-    async #prove(store: CouncilStore, council: Council, ask: OwnerAsk, context: CallContext, says: string): Promise<OwnerProof | undefined> {
+    async #prove(store: CouncilStore, council: Council, ask: OwnerAsk, context: CallContext, says: string, shows: readonly PromptLine[]): Promise<OwnerProof | undefined> {
         const act: OwnerAct | null = store.toCheck(council.id, ask);
-        return act ? this.#p.proofs.prove(act, context, `${says} ${council.name}`, []) : undefined;
+        return act ? this.#p.proofs.prove(act, context, `${says} ${council.name}`, shows) : undefined;
     }
 
     async #setWorkflow(store: CouncilStore, council: Council, charter: Charter, { version, workflow }: Extract<CouncilAction, { kind: 'set-workflow' }>, context: CallContext): Promise<CouncilAnswer> {
@@ -267,7 +294,11 @@ export class CouncilPage {
         const rules = { ...workflow, escalate_to: now?.escalate_to ?? { persons: charter.owners }, after: now?.after ?? ['notify' as const] };
         // The first of this project: who must vote elsewhere must vote here too, or nobody would be asked.
         const join = all.some((w) => w.project === workflow.project) ? [] : members.filter((x) => !x.subjects[workflow.project] && Object.values(x.subjects).some((s) => s.length)).map((m) => m.member);
-        const proof = await this.#prove(store, council, { action: 'set_workflow', rules, was: version, join }, context, `Change how ${workflow.kind} is decided in`);
+        const proof = await this.#prove(store, council, { action: 'set_workflow', rules, was: version, join }, context, `Change how ${workflow.kind} is decided in`, [
+            { label: 'Kind', text: `${workflow.kind} in ${workflow.project}` },
+            ...changedLines(now ? workflowLines(now, (id) => this.#face(store, id).name) : [], workflowLines(rules, (id) => this.#face(store, id).name)),
+            ...(join.length ? [{ label: 'Must vote on it from now on', text: join.map((id) => this.#face(store, id).name).join(', ') }] : []),
+        ]);
         await store.setWorkflow(council.id, rules, version, { proof, join });
         return { ok: true };
     }
@@ -280,24 +311,24 @@ export class CouncilPage {
             if (cannot !== null) return no(cannot);
             if (action.kind === 'set-workflow') return this.#setWorkflow(store, council, charter, action, context);
             const { schema: _s, protocol: _p, council: _c, version: _v, key_id: _k, signature: _g, ...now } = charter, rules = { ...now, ...action.charter };
-            await store.amendCharter(council.id, rules, action.version, await this.#prove(store, council, { action: 'set_charter', rules, was: action.version }, context, 'Change the rules of'));
+            await store.amendCharter(council.id, rules, action.version, await this.#prove(store, council, { action: 'set_charter', rules, was: action.version }, context, 'Change the rules of', changedLines(allOfCharter(charter), allOfCharter(rules))));
             return { ok: true };
         }
         if (action.kind === 'add-member' || action.kind === 'remove-member' || action.kind === 'set-weight' || action.kind === 'set-steward') {
             const unable = charter.owner_step_up.member_change === 'required' ? await this.#p.proofs.cannot(context) : null, cannot = notMine ?? (unable && locked(unable));
             if (cannot !== null) return no(cannot);
             const name = action.member === null ? '' : this.#face(store, action.member).name;
-            const prove = (ask: OwnerAsk, says: string) => this.#prove(store, council, ask, context, says);
+            const prove = (ask: OwnerAsk, says: string, label: string, text: string) => this.#prove(store, council, ask, context, says, [{ label, text }]);
             if (action.kind === 'set-weight') {
                 const { member, was } = action, change = { weight: action.weight };
-                await store.updateMember(council.id, member, change, was, await prove({ action: 'update_member', member, change, was }, `Give ${name} the weight ${action.weight} in`));
+                await store.updateMember(council.id, member, change, was, await prove({ action: 'update_member', member, change, was }, `Give ${name} the weight ${action.weight} in`, `The weight of ${name}`, `${was} → ${action.weight}`));
             } else if (action.kind === 'set-steward') {
-                await store.setSteward(council.id, action.member, await prove({ action: 'set_steward', member: action.member }, action.member === null ? 'Have no steward in' : `Make ${name} the steward of`));
+                await store.setSteward(council.id, action.member, await prove({ action: 'set_steward', member: action.member }, action.member === null ? 'Have no steward in' : `Make ${name} the steward of`, 'Steward', name || 'Nobody'));
             } else if (action.kind === 'add-member') {
                 // It must vote on all the council's subjects, in each project the council works for.
                 const projects = [...new Set(store.workflows(council.id).map((w) => w.project))], member = { agent: action.member, subjects: Object.fromEntries(projects.map((p) => [p, council.subjects])) };
-                await this.#p.desk.admit(council.id, member, await prove({ action: 'add_member', member }, `Add ${name} to`));
-            } else await this.#p.desk.remove(council.id, action.member, await prove({ action: 'remove_member', member: action.member }, `Remove ${name} from`));
+                await this.#p.desk.admit(council.id, member, await prove({ action: 'add_member', member }, `Add ${name} to`, `${name} must vote on`, `${council.subjects.join(', ')}, in ${projects.join(', ')}`));
+            } else await this.#p.desk.remove(council.id, action.member, await prove({ action: 'remove_member', member: action.member }, `Remove ${name} from`, 'It leaves', name));
             return { ok: true };
         }
         const p = store.proposal(council.id, action.ref);
@@ -311,13 +342,16 @@ export class CouncilPage {
         if (refusal !== null) return no(refusal);
         const { shown } = action;
         if (shown.round !== (view.round?.round ?? null) || shown.digest !== (view.round?.digest ?? null)) return no(`${p.ref} has changed since you opened it. Read it again, then decide.`);
+        // What is confirmed below is digests of the proposal as it is kept, so it has to be the one the view was made from.
+        const now = store.proposal(council.id, p.ref);
+        if (!now || canonicalize(now) !== canonicalize(p)) return no(`${p.ref} has changed since you opened it. Read it again, then decide.`);
         if (action.kind === 'start') await store.letStart(council.id, p.ref, reason);
         else if (action.kind === 'approve' && p.state === 'awaiting_owner') {
             const why = reason || 'Approved by the owner in Genie, without a vote and with no reason given.';
-            await store.approveAlone(council.id, p.ref, { reason: why, proof: await this.#p.proofs.prove(store.aloneAct(council.id, p.ref, why), context, `Approve ${p.ref} in ${council.name} without a vote`, []) });
+            await store.approveAlone(council.id, p.ref, { reason: why, proof: await this.#p.proofs.prove(store.aloneAct(council.id, p.ref, why), context, `Approve ${p.ref} in ${council.name} without a vote`, decisionLines(view, 'approve', why)) });
         } else {
             const decision = action.kind, decided = { acknowledged: decision === 'approve' ? [...action.acknowledged].sort((a, b) => a - b) : [], reason: reason || `${decision === 'approve' ? 'Approved' : 'Rejected'} by the owner in Genie, with no reason given.` };
-            const proof = await this.#prove(store, council, { action: decision, ref: p.ref, ...decided }, context, `${{ approve: 'Approve', reject: 'Reject', revoke: 'Revoke' }[decision]} ${p.ref} in`);
+            const proof = await this.#prove(store, council, { action: decision, ref: p.ref, ...decided }, context, `${{ approve: 'Approve', reject: 'Reject', revoke: 'Revoke' }[decision]} ${p.ref} in`, decisionLines(view, decision, decided.reason));
             await store.decide(council.id, p.ref, { decision, ...decided, shown, proof });
         }
         return { ok: true };

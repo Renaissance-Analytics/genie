@@ -22,7 +22,7 @@ import { execFileRunner } from './toolchain-runner.js';
  * WRONG TRIES ARE COUNTED HERE, for the account and across restarts, since the helper itself counts none. A program that
  * runs as this person can call the helper without Genie; no count of Genie's reaches that.
  *
- * WINDOWS: Windows Hello's own dialog. Only the word Verified counts. That Hello is there is not that somebody passed it.
+ * WINDOWS: Genie's window shows what is confirmed, then Windows Hello's own dialog asks. Only the word Verified counts. That Hello is there is not that somebody passed it.
  */
 
 export const TRIES = 5;
@@ -114,14 +114,14 @@ const notOne = (password: string): string | null => (password === '' ? 'Type you
 export function passwordCheck(ports: PasswordPorts): OwnerCheck {
     return {
         cannot: async () => (ports.helper() === null ? NO_HELPER : null),
-        async ask({ by, says }) {
+        async ask({ by, says, shows }) {
             let retry: string | null = null;
             for (let attempt = 1; ; attempt += 1) {
                 const wait = await ports.tries.waits();
                 if (wait !== null) throw new CouncilError(wait);
                 const helper = ports.helper();
                 if (helper === null) throw new CouncilError(NO_HELPER);
-                const answer = await ports.ask(by, { purpose: 'identity', title: says, items: [], commands: [], attempt, retry });
+                const answer = await ports.ask(by, { purpose: 'identity', title: says, shows, items: [], commands: [], attempt, retry });
                 if ('refused' in answer) throw new CouncilError(answer.refused);
                 retry = notOne(answer.password);
                 if (retry !== null) continue;
@@ -205,7 +205,10 @@ export function helloCheck(ports: HelloPorts): OwnerCheck {
             if (!looking && (known === null || ports.now() - known.at >= LOOKED_MS)) void look();
             return known === null ? LOOKING : known.why;
         },
-        async ask({ says }) {
+        async ask({ by, says, shows }) {
+            // Windows’ dialog has room for a line. What is confirmed is read in Genie’s own window first.
+            const read = await ports.ask(by, { purpose: 'identity', confirm: true, title: says, shows, items: [], commands: [], attempt: 1, retry: null });
+            if ('refused' in read) throw new CouncilError(read.refused);
             const { code, out } = await ports.run(HELLO_VERIFY, says, HELLO_MS);
             if (code === 0 && out === 'Verified') return { method: 'windows-hello', evidence: { answer: out } };
             throw new CouncilError(code === null ? LATE : inWords(code === 0 ? out : '', NOT_SAID));
