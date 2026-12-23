@@ -44,7 +44,7 @@ export const WARNING = {
     not_known: 'Genie cannot tell whether this repo is public. A gap review committed to a public repo publishes its weak spots.',
 } as const;
 
-/** What "Take out of git" takes out: the whole folder, as its path from the repo's own top (`.ai/compliance/`). */
+/** What "Take out of git" takes out: the whole folder, as git is given it, from where Genie writes the `.gitignore` line. */
 export interface TakenOut {
     readonly folder: string;
     /** Git has reports in it, and they go too. */
@@ -88,5 +88,6 @@ export function consentItem(a: Asked): DeckItem {
             { id: COMPLIANCE_DROP_OPTION, label: 'Don’t save', tone: 'neutral' as const },
         ] },
         forwardedFrom: null,
+        ...(a.tracked ? { takesOut: a.tracked.folder } : {}),
     };
 }

@@ -370,7 +370,7 @@ function ignoreLine(folder: string, from: string): { readonly root: string; read
     return kept === '' || kept.startsWith('..') ? null : { root, line: `/${kept}/` };
 }
 
-/** The folder "Take out of git" gives to git, from the repo's top. The warning names the same one. */
+/** The folder "Take out of git" gives to git, from `root`. The warning names the same one. */
 const takenOut = (add: { readonly line: string }): string => add.line.slice(1, -1);
 
 /** The last line wins in git, so it goes at the end, in the file's own line endings; nothing else in it is touched. */
