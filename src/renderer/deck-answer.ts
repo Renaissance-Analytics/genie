@@ -15,17 +15,20 @@ export function answerDeckForm(features: Pick<GenieBridge['features'], 'act'>, i
 }
 
 /**
- * A person's answer to one of the host's own items, awaited where they gave it (Tynn #519): null once it is done, else why
- * not, in words. One that was answered already is done.
+ * What became of a person's answer to one of the host's own items. `done`: the host carried out this choice. `gone`: the
+ * item waited no longer, so it was answered somewhere else and this choice did nothing; which way it went is not known here.
  */
-export async function answerWaiting(features: Pick<GenieBridge['features'], 'act'>, item: DeckItem, optionId: string, took?: (data: FeatureData) => void): Promise<string | null> {
+export type WaitingAnswered = { readonly state: 'done' } | { readonly state: 'gone' } | { readonly state: 'failed'; readonly why: string };
+
+/** A person's answer to one of the host's own items, awaited where they gave it (Tynn #519). */
+export async function answerWaiting(features: Pick<GenieBridge['features'], 'act'>, item: DeckItem, optionId: string, took?: (data: FeatureData) => void): Promise<WaitingAnswered> {
     try {
         const data = await features.act({ kind: 'deck.answer', item, optionId });
         took?.(data);
-        return null;
+        return { state: 'done' };
     } catch (error) {
         // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
         const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
-        return isDeckItemGone(reason) ? null : reason;
+        return isDeckItemGone(reason) ? { state: 'done' } : { state: 'failed', why: reason };
     }
 }

@@ -196,11 +196,90 @@ describe('what the person chooses, Genie does', () => {
         const first = asking();
         await warned();
         const [item] = held.items();
-        await act(async () => { expect(await press(item!, 'write')).toBeNull(); });
+        await act(async () => { expect(await press(item!, 'write')).toEqual({ state: 'done' }); });
         await until('the next question', () => asking() !== first);
         expect([warning(), at('[data-compliance-unsaved]')]).toEqual([null, null]);
-        // Too late is no failure: it was done.
-        expect(await press(item!, 'write')).toBeNull();
+        // Too late is no failure, and it is not done either: nothing was carried out for it.
+        expect(await press(item!, 'write')).toEqual({ state: 'gone' });
+    });
+
+    /** The page of a machine that has not heard yet: it shows the item as it was until `hears`. */
+    const behind = async (onAnswerWaiting: Body['onAnswerWaiting'] = press) => {
+        let item: DeckItem | null = null;
+        const show = () => <ComplianceBody bridge={bridge} workspaceId="shop" waiting={item} onAnswerWaiting={onAnswerWaiting} />;
+        await draw(show());
+        await until('the page is read', () => at('[data-compliance-ready]') !== null);
+        await answerOne();
+        await until('it waits', () => held.items().length === 1 && at('[data-compliance-next]')!.getAttribute('aria-busy') === 'false');
+        item = waitingHere(held.items(), 'shop');
+        await draw(show());
+        expect(options()).toHaveLength(3);
+        return { item: item!, hears: async () => { item = waitingHere(held.items(), 'shop'); await draw(show()); } };
+    };
+
+    it.each([['drop', 'ignore', 0], ['write', 'drop', 1], ['ignore', 'write', 1]] as const)('answered with "%s" on another machine, then "%s" pressed on a page that has not heard: it says that it was answered already, never that this was done', async (there, here, kept) => {
+        const real = bridge.scope;
+        let reads = 0;
+        bridge = { ...bridge, scope: (id) => { reads += 1; return real(id); } };
+        const page = await behind();
+        const question = asking();
+        expect(await press(page.item, there)).toEqual({ state: 'done' });
+        const before = reads;
+        await click(option(here));
+        await until('the item is gone', () => warning() === null);
+        // Not what was pressed, for that did not happen; nor what was chosen there, for the page does not know.
+        expect(at('[data-compliance-settled]')?.textContent ?? null).toBeNull();
+        expect(at('[data-compliance-elsewhere]')!.textContent).toMatch(/already answered somewhere else/);
+        expect(at('[data-compliance-elsewhere]')!.textContent).not.toMatch(/saved|\.gitignore/i);
+        expect([...box.querySelectorAll('[role="alert"]')].map((e) => e.textContent)).toEqual([]);
+        expect([at('[data-waiting-failed]'), at('[data-compliance-unsaved]')]).toEqual([null, null]);
+        // What holds now is read again.
+        await until('what holds now', () => reads > before && (asking() !== question) === (kept === 1));
+        expect(saved()).toBe(kept);
+        await page.hears();
+        expect(at('[data-compliance-elsewhere]')).not.toBeNull();
+        // Until the next thing is done.
+        await answerOne();
+        await until('it is put away', () => at('[data-compliance-elsewhere]') === null);
+    });
+
+    it('answered on another machine, and something else waits by now: that is shown, and can be answered', async () => {
+        const page = await behind();
+        await press(page.item, 'drop');
+        await bridge.answer('shop', { 'Q-CARD-DATA': 'no' });
+        const next = held.items()[0]!;
+        expect(next.id).not.toBe(page.item.id);
+        await click(option('ignore'));
+        await until('the old one is gone', () => warning() === null);
+        await page.hears();
+        expect(warning()!.getAttribute('data-compliance-waiting')).toBe(next.id);
+        expect([at('[data-compliance-settled]'), at('[data-compliance-elsewhere]'), at('[data-waiting-failed]')]).toEqual([null, null, null]);
+        expect(saved()).toBe(0);
+        // That one is answered elsewhere too, with nothing pressed here: what was said of the old one does not come back.
+        expect(await press(next, 'write')).toEqual({ state: 'done' });
+        await page.hears();
+        await until('what holds now', () => at('[data-compliance-next]')!.getAttribute('aria-busy') === 'false' && warning() === null);
+        expect([at('[data-compliance-settled]'), at('[data-compliance-elsewhere]')]).toEqual([null, null]);
+        expect(saved()).toBe(1);
+    });
+
+    it('done, but the word of it was lost, and pressed again: it was answered already, and nobody is said to have done it elsewhere', async () => {
+        let lost = true;
+        const page = await behind(async (item, id) => {
+            const got = await press(item, id);
+            if (!lost) return got;
+            lost = false;
+            return { state: 'failed', why: 'The connection was lost.' };
+        });
+        await click(option('write'));
+        await until('why', () => at('[data-waiting-failed]') !== null);
+        await click(option('write'));
+        await until('the item is gone', () => warning() === null);
+        expect(at('[data-compliance-settled]')?.textContent ?? null).toBeNull();
+        expect(at('[data-compliance-elsewhere]')!.textContent).toMatch(/already answered/);
+        expect(at('[data-compliance-elsewhere]')!.textContent).not.toMatch(/somewhere else|nothing/);
+        await page.hears();
+        expect(saved()).toBe(1);
     });
 
     it('that cannot be saved any more is said, though nothing waits now', async () => {

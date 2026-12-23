@@ -7,6 +7,7 @@ import type { DeckItem } from '../../core/deck.js';
 import type { Obligation, ObligationNature } from '../../core/compliance/types.js';
 import { complianceView, mendWords, nextQuestion, type AskedQuestion, type ComplianceBridge, type LeftOutGroup, type RecordReply } from '../../core/compliance-view.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
+import type { WaitingAnswered } from '../deck-answer.js';
 import { useCompliance, type Answering, type Compliance, type Unsaved } from '../use-compliance.js';
 
 /**
@@ -32,8 +33,8 @@ export interface ComplianceBodyProps {
     readonly ask?: { readonly name: string; readonly run: (text: string) => void } | undefined;
     /** What waits for a person before it is saved here (compliance-view.ts `waitingHere`). */
     readonly waiting?: DeckItem | null | undefined;
-    /** Answers it on the host: null once it is done, else why not. Absent: this person may not (the host's owner decides). */
-    readonly onAnswerWaiting?: ((item: DeckItem, optionId: string) => Promise<string | null>) | undefined;
+    /** Answers it on the host, and says what became of that. Absent: this person may not (the host's owner decides). */
+    readonly onAnswerWaiting?: ((item: DeckItem, optionId: string) => Promise<WaitingAnswered>) | undefined;
 }
 
 export interface ComplianceSurfaceProps extends Omit<ComplianceBodyProps, 'workspaceId'> {
@@ -351,10 +352,10 @@ function useWaiting(item: DeckItem | null, onAnswer: ComplianceBodyProps['onAnsw
         setBusy(optionId);
         setFailed(null);
         setDone(null);
-        void onAnswer(item, optionId).then((why) => {
+        void onAnswer(item, optionId).then((got) => {
             if (!live.current) return;
             setBusy(null);
-            if (why !== null) { setFailed({ itemId: item.id, optionId, why }); return; }
+            if (got.state === 'failed') { setFailed({ itemId: item.id, optionId, why: got.why }); return; }
             setDone({ itemId: item.id, optionId });
             settled();
         });
