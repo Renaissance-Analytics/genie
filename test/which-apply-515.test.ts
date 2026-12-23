@@ -142,7 +142,11 @@ describe('a repo with Stripe and no health data', () => {
         const hipaa = await standingIn(g, 'OBL-HIPAA');
         expect(hipaa).toMatchObject({ standing: 'does_not_apply', because: [{ question_id: PHI, answered_by: 'person', no_means: expect.stringMatching(/covered entities/) }] });
         expect(Object.keys(await saved()).sort()).toEqual([CARD, PHI].sort());
-        for (const said of [mail, ...g.mails, WHICH_APPLY_PROMPT]) { expect(claimsIn(said)).toEqual([]); expect(said).not.toMatch(/\bscore\b|\bpass(?:es|ed)?\b/i); }
+        // One question of ours has such a word, and it is the law's own condition: "pass one of the three sizes".
+        const RESULT = /\bscore\b|\bpass(?:es|ed)?\b/i;
+        expect(ALL.filter((id) => RESULT.test(askOf(id)))).toEqual(['Q-CALIFORNIA']);
+        expect(askOf('Q-CALIFORNIA').match(/\bpass\b[^(]*/gi)).toEqual(['pass one of the three sizes ']);
+        for (const said of [mail, ...g.mails, WHICH_APPLY_PROMPT]) { expect(claimsIn(said)).toEqual([]); expect(said.replaceAll(askOf('Q-CALIFORNIA'), '')).not.toMatch(RESULT); }
     });
 
     it('its questions go to the review as they are, each once, and the one that runs it is told Genie asks the person', async () => {
