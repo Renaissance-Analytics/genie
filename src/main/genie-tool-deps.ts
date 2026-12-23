@@ -92,6 +92,8 @@ export interface GenieToolParts {
     readonly playwright?: PlaywrightToolPort;
     /** `council` (Tynn #865): what an agent may do in this host's councils. Absent = no such tool (the window, doctor mode). */
     readonly councils?: import('./council-desk.js').CouncilsForAgents;
+    /** `compliance` (Tynn #512): what an agent may ask and answer of its own workspace. Absent = no such tool (the window, doctor mode). */
+    readonly compliance?: import('./mcp-tools-compliance.js').ComplianceForAgents;
     readonly log?: (line: string) => void;
 }
 
@@ -187,6 +189,7 @@ export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
             },
         } : {}),
         ...(p.councils ? { council: { resolveCaller: p.resolveCaller, councils: p.councils, ...(p.log ? { log: p.log } : {}) } } : {}),
+        ...(p.compliance ? { compliance: { resolveCaller: p.resolveCaller, compliance: p.compliance, ...(p.log ? { log: p.log } : {}) } } : {}),
         ...(p.playwright ? {
             playwright: {
                 resolveCaller: p.resolveCaller,

@@ -21,7 +21,7 @@ import { NO_PAGES_HERE, notAvailableHere, type HostCapabilities } from '../core/
 // `mail` from its start (Genie Mail G6, Tynn #492): the inbox book and the shared Mailpit are the host's.
 // `createAgent` since Tynn #1015: the approval queue and the registry are the host's, so it works with no window.
 // `checkIssues` since Tynn #934 task #1474: IssueWatch is the host's (P5c), so an agent and a flow's step ask it with no window.
-export const HOST_NATIVE_TOOLS: ReadonlySet<string> = new Set(['agentinbox', 'ForceTheQuestion', 'imDone', 'lists', 'plan', 'knowledge', 'thumbsUp', 'processes', 'flows', 'manageTerminals', 'sites', 'services', 'mail', 'playwright', 'createAgent', 'checkIssues', 'council']);
+export const HOST_NATIVE_TOOLS: ReadonlySet<string> = new Set(['agentinbox', 'ForceTheQuestion', 'imDone', 'lists', 'plan', 'knowledge', 'thumbsUp', 'processes', 'flows', 'manageTerminals', 'sites', 'services', 'mail', 'playwright', 'createAgent', 'checkIssues', 'council', 'compliance']);
 
 /**
  * The actions of a host tool that still need the WINDOW: forwarded to it like a window tool, the rest answered here. None
