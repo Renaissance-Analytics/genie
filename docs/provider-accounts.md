@@ -126,7 +126,8 @@ rule that stays behind takes with it the allow rules, and a permission mode, tha
 Settings say that a deny rule is missing on the other accounts. `keybindings.json` is written from its contexts, keystrokes and
 actions, never copied. What the account changed is
 kept: `.genie-follow.json` in its folder notes what Genie wrote and which allow rules and folders the account took out again, so they
-stay out when they stop following for a while. A deny or ask rule over 4,000 characters stays behind as one with a key does. The choice is one per provider (`account_settings_follow`); a
+stay out when they stop following for a while. It also notes which rules are the account's own and the main one's too: Genie never
+deletes such a rule, and one the person takes out is not written back. A deny or ask rule over 4,000 characters stays behind as one with a key does. The choice is one per provider (`account_settings_follow`); a
 provider without a follower has none.
 
 A plugin or a skill that follows brings its own hooks and MCP servers, whatever is chosen for hooks. Claude Code's only switch for
