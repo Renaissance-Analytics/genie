@@ -8,6 +8,8 @@ import type { TrustApi } from './hosting-trust.js';
  * so no trust record, or a workspace the registry does not have.
  */
 export type WorkspaceVerdict = 'trusted' | 'untrusted' | 'unread';
+/** With what Genie has nothing to go by, each said for itself: waiting changes neither. */
+export type UnarmedVerdict = WorkspaceVerdict | 'no hosting' | 'unknown';
 
 export interface WorkspaceVerdictPorts {
     /** Null: this host has no hosting. */
@@ -19,15 +21,20 @@ export interface WorkspaceVerdicts {
     /** For its kept processes and its flows (Tynn #364): a person armed each, so with nothing to go by none is held. */
     readonly armed: (workspaceId: string) => WorkspaceVerdict;
     /** For what Genie starts that no person armed (Tynn #513, #514): with nothing to go by, nothing starts. */
-    readonly unarmed: (workspaceId: string) => WorkspaceVerdict;
+    readonly unarmed: (workspaceId: string) => UnarmedVerdict;
 }
 
 export function workspaceVerdicts({ trust, known }: WorkspaceVerdictPorts): WorkspaceVerdicts {
-    const read = (nothingToGoBy: WorkspaceVerdict) => (workspaceId: string): WorkspaceVerdict => {
-        if (trust === null || !known(workspaceId)) return nothingToGoBy;
+    const unarmed = (workspaceId: string): UnarmedVerdict => {
+        if (!known(workspaceId)) return 'unknown';
+        if (trust === null) return 'no hosting';
         const view = trust.view(workspaceId);
         if (view === null) return trust.durable(workspaceId) ? 'trusted' : 'unread';
         return view.trusted ? 'trusted' : 'untrusted';
     };
-    return { armed: read('trusted'), unarmed: read('unread') };
+    const armed = (workspaceId: string): WorkspaceVerdict => {
+        const verdict = unarmed(workspaceId);
+        return verdict === 'unknown' || verdict === 'no hosting' ? 'trusted' : verdict;
+    };
+    return { armed, unarmed };
 }
