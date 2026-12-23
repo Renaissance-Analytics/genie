@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -59,11 +60,29 @@ describe('Genie\'s LICENSE', () => {
         const licence = text('LICENSE');
         const at = licence.indexOf('Exception: the compliance content');
         expect(at).toBeGreaterThan(0);
-        // Everything else stays as it was: the exception is the only place that gives a licence.
-        expect(licence.slice(0, at)).toMatch(/All rights reserved/);
+        // The exception is the only place that gives the content's licence.
         expect(licence.slice(0, at)).not.toMatch(/Creative Commons/);
         const exception = licence.slice(at);
         for (const s of [`${CONTENT}/`, 'Creative Commons Attribution 4.0', CC_BY, `\n    ${APPROVED}\n`, 'NOTICE']) expect(exception).toContain(s);
+    });
+
+    // The person's choice, 2026-12-23: friendly to open source, no commercial use, no rebranding.
+    it('is the PolyForm Noncommercial text, word for word', () => {
+        const licence = text('LICENSE');
+        const from = licence.indexOf('# PolyForm Noncommercial License 1.0.0');
+        const to = licence.indexOf('Exception: the compliance content');
+        expect(from).toBeGreaterThan(0);
+        // The published text (polyformproject/polyform-licenses 1.0.0): changed, it is another licence and may not carry the name.
+        expect(createHash('sha256').update(`${licence.slice(from, to).trim()}\n`).digest('hex')).toBe('c0ea4a896d2c8c394b29f9427589996db826cd501c512279ff0ed3ef48fabbe5');
+    });
+
+    it('says beside it that commercial use needs an agreement, and that nobody may rebrand Genie', () => {
+        const licence = text('LICENSE');
+        const ours = licence.slice(0, licence.indexOf('# PolyForm Noncommercial License 1.0.0'));
+        expect(ours).not.toMatch(/All rights reserved/i);
+        for (const s of ['Both apply', 'Commercial use needs a separate written agreement with Wishborn', 'It is not an "open source" licence', 'Keep the credit', 'Do not rebrand it', 'Say what you changed', 'No rights to the marks']) expect(oneLine(ours), s).toContain(s);
+        // These lines travel with every copy: the PolyForm text says so of lines that begin this way.
+        expect(ours.split('\n').filter((l) => l.startsWith('Required Notice: ')).length).toBe(2);
     });
 });
 
