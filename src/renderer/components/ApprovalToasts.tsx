@@ -1,6 +1,7 @@
 import { Button } from '@particle-academy/react-fancy';
 import { useEffect, useReducer } from 'react';
 import { personLine } from '../../core/person-text.js';
+import { isCouncilRoute } from '../../core/council-page.js';
 import type { DeckItem } from '../../core/deck.js';
 import { EMPTY_TOASTS, toastReducer, toastView, type ToastStackView } from '../../core/approval-toasts.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
@@ -70,7 +71,7 @@ function ToastCard({ item, busy, onAnswer, onOpenAgent, onTrustWorkspace, worksp
                 <WorkspaceSwatch color={where.color} />
                 <span data-approval-toast-workspace="" className="min-w-0 flex-1 truncate">{where.name}</span>
                 {onOpenAgent && item.agentId ? (
-                    <Button type="button" size="xs" variant="ghost" data-toast-open={item.id} onClick={() => onOpenAgent(item)} title="Open this agent's chat">Open</Button>
+                    <Button type="button" size="xs" variant="ghost" data-toast-open={item.id} onClick={() => onOpenAgent(item)} title={isCouncilRoute(item.link) ? 'Open it in its council' : "Open this agent's chat"}>Open</Button>
                 ) : null}
             </div>
             <ApprovalCard

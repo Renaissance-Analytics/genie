@@ -3324,7 +3324,7 @@ function persistable(event: StreamEvent, runId: string | undefined): JsonObject 
  * `approvalFrom` matches tone — on the protocol's kind, never a label). Allow with no allow_once offered is NOT allowed
  * by some other option: it is refused. Refusal with no reject_once offered is a cancel, which the provider reads as no.
  */
-function answerFor(request: PermissionRequestLike, decision: 'allow' | 'deny'): PermissionOutcomeLike {
+export function answerFor(request: PermissionRequestLike, decision: 'allow' | 'deny'): PermissionOutcomeLike {
     const idOf = (kind: string): string | null => {
         for (const raw of request.options) {
             const id = raw['optionId'];
