@@ -234,6 +234,8 @@ const call = (method, ...args) => ev(async (name, given) => {
     });
 }, method, args);
 const answer = async (workspace, given) => (await call('compliance.answer', workspace, given)).value;
+/** Genie's line is there, once. Beside it are the lines for its agent files (src/main/agent-gitignore.ts), which it writes into every workspace. */
+const ignored = (workspace) => { try { return readFileSync(join(folders[workspace], '.gitignore'), 'utf8').split('\n').filter((l) => l === '/.ai/compliance/').length === 1; } catch { return false; } };
 const saved = (workspace) => { try { return JSON.parse(readFileSync(join(folders[workspace], PROFILE), 'utf8')).answers; } catch { return null; } };
 
 try {
@@ -341,9 +343,11 @@ try {
     await shot('7-page-the-warning');
     await pressAt('[data-waiting-option="ignore"]');
     const added = await settled('ignore');
-    check(added?.startsWith('Saved.') === true && (await until('the next question', async () => (await nextAsked()) !== before, 10_000)) === true && Object.keys(saved('catalog') ?? {}).length === 1 && readFileSync(join(folders.catalog, '.gitignore'), 'utf8') === '/.ai/compliance/\n', '8-genie-adds-the-line-saves-the-answer-and-asks-the-next', JSON.stringify(added));
+    check(added?.startsWith('Saved.') === true && (await until('the next question', async () => (await nextAsked()) !== before, 10_000)) === true && Object.keys(saved('catalog') ?? {}).length === 1 && ignored('catalog'), '8-genie-adds-the-line-saves-the-answer-and-asks-the-next', JSON.stringify({ added, before, now: await nextAsked(), saved: saved('catalog'), ignored: ignored('catalog') }));
     await shot('8-page-added-to-gitignore');
 
+    // Genie wrote its own lines there as it opened the workspace; from now on it cannot write to it.
+    rmSync(join(folders.blocked, '.gitignore'), { force: true });
     mkdirSync(join(folders.blocked, '.gitignore'));
     await answerOnPage('blocked');
     await pressAt('[data-waiting-option="ignore"]');
