@@ -233,6 +233,14 @@ describe('Windows: Hello', () => {
         expect(HELLO_AVAILABLE).not.toContain('RequestVerificationAsync');
     });
 
+    it('the Windows unit row says it runs on a test machine, only when it does: without that the next test is skipped there', () => {
+        const row = /^function Row-unit {$([^]*?)^}$/m.exec(readFileSync(join(import.meta.dirname, '../scripts/ci/windows.ps1'), 'utf8').replaceAll('\r', ''))?.[1] ?? '';
+        const said = row.indexOf("if ($env:USERNAME -eq 'genie') { $env:GENIE_TEST_MACHINE = '1' }");
+        expect(said).toBeGreaterThan(0);
+        expect(row.indexOf('npm test --')).toBeGreaterThan(said);
+        expect(row.match(/GENIE_TEST_MACHINE = /g)).toHaveLength(1);
+    });
+
     // A test machine has no Hello. On somebody's own this would ask them.
     it.runIf(process.platform === 'win32' && process.env.GENIE_TEST_MACHINE === '1')('THE REAL SCRIPTS, where no Hello is set up: not available, and asking is refused', async () => {
         const available = await runHello(HELLO_AVAILABLE, '', 60_000), asked = await runHello(HELLO_VERIFY, 'Approve “ui-kit-0001”', 60_000);
