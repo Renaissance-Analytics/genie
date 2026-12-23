@@ -451,7 +451,7 @@ export const ChatFlyout = stableView(ChatFlyoutBody, 'ChatFlyout');
 function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
     thread, onWindowLines, contextUsage = null, approval, approvalInToast = false, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
-    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onAccountRetry, onDesignLogin, onMoveNow, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
+    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, onAccountRetry, onDesignLogin, onMoveNow, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
 }: ChatFlyoutProps) {
     countRender('ChatFlyout');
     const keeper = drafts === 'loading' ? undefined : drafts;
@@ -984,7 +984,11 @@ function ChatFlyoutBody({
                     onDiscardAll={queue.undelivered.length > 0 && onDiscardDraft ? () => { for (const m of queue.undelivered) onDiscardDraft(m.id); } : undefined}
                 />
                 {/* The board's error rule: a broken session ends the transcript with the failure, in red. */}
-                {thread?.context?.tone === 'bad' ? (
+                {thread?.context?.start ? (
+                    <div data-chat-error="" className="border-y border-[var(--danger)] py-2">
+                        <StartFailureCard key={thread.agentId} failure={thread.context.start} onFix={onFixStart ? (fix) => onFixStart(thread.agentId, fix) : undefined} />
+                    </div>
+                ) : thread?.context?.tone === 'bad' ? (
                     <div data-chat-error="" className="flex items-center gap-2 border-y border-[var(--danger)] py-1.5 font-mono text-[11px] text-[var(--danger)]">
                         <Icon name="circle-alert" size="xs" />
                         {thread.context.stop ? (

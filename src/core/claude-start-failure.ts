@@ -1,3 +1,5 @@
+import { CLAUDE_CLI_TOO_OLD } from './claude-cli-version.js';
+
 /**
  * CLAUDE CODE QUIT AS IT STARTED (Tynn #1218). Its process ended before it answered Genie's first request. The driver says
  * so in its own words ("Claude exited before permission-hook initialization completed"), which name no cause and are never
@@ -23,10 +25,28 @@ export interface StartFailure {
 /** What is said until its last lines are read, a moment later. */
 export const QUIT_AT_START = 'Claude Code quit as it started.';
 
+const DRIVER_WORDS = /^Claude exited before (?:permission-hook|restricted) initialization completed$/;
+
 /** The driver's words for it become Genie's; any other problem is kept as it is. */
 export function startProblemWords(problem: string): string {
-    return problem;
+    return DRIVER_WORDS.test(problem) ? QUIT_AT_START : problem;
 }
+
+/** In this order: a signed-out Claude Code asked for a conversation says both. */
+const CAUSES: ReadonlyArray<readonly [Exclude<StartCause, 'unknown'>, RegExp]> = [
+    ['signed-out', /^Not logged in\b|\bPlease run \/login\b/],
+    ['no-conversation', /^No conversation found (?:with session ID\b|to continue\b)/],
+    ['too-old', /^error: unknown option '|^It looks like your version of Claude Code \(.+\) needs an update/],
+    ['settings', /^Error processing (?:--)?settings: |^Error: (?:Settings file (?:not found|exceeds)|Invalid JSON provided to --settings)/],
+];
+
+const WORDS: Readonly<Record<StartCause, string>> = {
+    'too-old': 'This Claude Code is too old for Genie: it does not know an option Genie starts it with.',
+    'signed-out': 'Claude Code is signed out, so it did not start.',
+    'no-conversation': 'Claude Code does not have this conversation on this account, so it did not start.',
+    settings: 'Claude Code refused a settings file, so it did not start. Correct the file, then try again.',
+    unknown: QUIT_AT_START,
+};
 
 export const START_FIXES: Readonly<Record<StartCause, { readonly fix: StartFix; readonly label: string; readonly busy: string }>> = {
     'too-old': { fix: 'update', label: 'Update Claude Code', busy: 'Updating…' },
@@ -36,12 +56,55 @@ export const START_FIXES: Readonly<Record<StartCause, { readonly fix: StartFix; 
     unknown: { fix: 'retry', label: 'Try again', busy: 'Starting…' },
 };
 
-/** One line of a provider's stderr as it may be shown. */
+const LINES = 8;
+const LINE_CHARS = 300;
+/** A crash can print a whole bundled file as one line: no more of it is read. */
+const LINE_READ = 4000;
+const OUT = '[hidden]';
+
+const ESCAPES = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, 'g');
+/** Control characters but the tab, and the ones that hide or turn text around. */
+const UNSEEN = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+
+/**
+ * SECRETS IN WHAT IT SAID. The driver takes out only the API key it handed over itself. Claude Code also reads MCP servers
+ * with their headers, settings with an `env`, proxies with a password, and its own login, and an error can quote any of them.
+ */
+const SECRETS: ReadonlyArray<readonly [RegExp, string]> = [
+    [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi, `$1 ${OUT}`],
+    [/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}/g, OUT],
+    [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?/g, OUT],
+    [/\b(?:gh[pousr]_|github_pat_|glpat-|xox[abprs]-|dop_v1_|vcp_)[A-Za-z0-9_-]{8,}/g, OUT],
+    [/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, OUT],
+    // https://name:password@host
+    [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, `$1${OUT}@`],
+    // token=…, "apiKey": "…", X-Api-Key: …, ANTHROPIC_AUTH_TOKEN=…
+    [/((?:token|secret|password|passwd|passphrase|api[-_]?key|access[-_]?key|private[-_]?key|credentials?|authorization|cookie)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|(?!Bearer\b|Basic\b)[^\s,;&"'}]+)/gi, `$1${OUT}`],
+    [/\b[A-Fa-f0-9]{32,}\b/g, OUT],
+    // Any other long run of letters of both cases and digits: a key, never a word or a path.
+    [/\b(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{36,}/g, OUT],
+];
+
+/** One line of a provider's stderr as it may be shown: plain text, no secrets, not longer than a line. */
 export function shownLine(line: string): string {
-    return line;
+    let out = line.slice(0, LINE_READ).replace(ESCAPES, '').replace(UNSEEN, '').trimEnd();
+    for (const [pattern, put] of SECRETS) out = out.replace(pattern, put);
+    return out.length > LINE_CHARS ? `${out.slice(0, LINE_CHARS - 1)}…` : out;
 }
 
-/** The card, when `failure` is that Claude Code did not get through its start; `null` for every other failure. */
-export function claudeStartFailure(_failure: string | null, _code: number | null, _signal: string | null, _stderr: readonly string[]): StartFailure | null {
-    return null;
+const endedWords = (code: number | null, signal: string | null): string | null => (signal ? `ended by ${signal}` : code === null ? null : `exit code ${code}`);
+
+/**
+ * The card, when `failure` (the session's, in Genie's words) is that Claude Code did not get through its start; `null` for
+ * every other failure and every other provider. `stderr` is what this run wrote, oldest first.
+ */
+export function claudeStartFailure(failure: string | null, code: number | null, signal: string | null, stderr: readonly string[]): StartFailure | null {
+    // It answered, with a version Genie cannot use (core/claude-cli-version.ts): the driver ended it, so how it ended says nothing.
+    if (failure === CLAUDE_CLI_TOO_OLD) return { cause: 'too-old', words: CLAUDE_CLI_TOO_OLD, said: [], ended: null };
+    if (failure !== QUIT_AT_START) return null;
+    const lines = stderr.map((line) => line.replace(ESCAPES, '').trim()).filter((line) => line !== '');
+    const cause = CAUSES.find(([, text]) => lines.some((line) => text.test(line)))?.[0] ?? 'unknown';
+    // A crash prints its stack last: the frames push out the line that says what happened.
+    const said = lines.filter((line) => !/^at .+[:(]/.test(line)).slice(-LINES).map(shownLine);
+    return { cause, words: cause === 'unknown' && said.length === 0 ? 'Claude Code quit as it started and gave no reason.' : WORDS[cause], said, ended: endedWords(code, signal) };
 }

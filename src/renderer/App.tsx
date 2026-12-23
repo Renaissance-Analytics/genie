@@ -51,6 +51,7 @@ import { copyToClipboard } from './clipboard.js';
 import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, SERVABLE, pageBridge, tynnBoardHostOf, tynnIssuesHostOf, type AgentDetail, type GenieBridge, type GenieSnapshot } from './bridge.js';
 import { setDashboardFilter } from './dashboard-filter.js';
 import { useHostHome, withPickerStart } from './host-home.js';
+import { fixStart } from './start-fix.js';
 import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type FeatureAction, type FeatureData } from './features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
@@ -2670,6 +2671,12 @@ function DesktopApp({ bridge }: AppProps) {
             onStopToolCall={(agentId, toolCallId) => { void resolvedBridge?.stopToolCall?.(agentId, toolCallId).then((r) => { if (!r.ok) showAlert({ title: 'Stop this call', body: r.reason }); }, () => {}); }}
             onResumeLimit={(agentId) => { void resolvedBridge?.resumeLimit(agentId); }}
             onProviderLogin={(agentId) => { void resolvedBridge?.providerLogin(agentId).then((r) => { if (r.ok) openCompanion(r, 'Log in'); else showAlert({ title: 'Log in', body: r.reason }); }, () => {}); }}
+            onFixStart={(agentId, fix) => fixStart(agentId, fix, {
+                restart: restartOne,
+                fresh: (id) => resolvedBridge ? resolvedBridge.agents.restart(id, 'fresh') : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
+                signIn: (id) => resolvedBridge ? resolvedBridge.providerLogin(id).then((r) => { if (r.ok) openCompanion(r, 'Log in'); return r; }) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
+                act: (action) => (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => { setFeatures(data); return data; }),
+            })}
             onAccountRetry={(agentId) => { void resolvedBridge?.accountRetry?.(agentId); }}
             onDesignLogin={(agentId) => { void resolvedBridge?.designLogin?.(agentId).then((r) => { if (r.ok) openCompanion(r, 'Design sign-in'); else showAlert({ title: 'Design sign-in', body: r.reason }); }, () => {}); }}
             onMoveNow={(agentId, options) => { void accountsAct({ kind: 'move-now', provider: 'claude', agentId, ...(options?.fresh ? { fresh: true as const } : {}) }).then((r) => { if (!r.ok) showAlert({ title: 'Restart on the active account', body: r.reason }); }, () => {}); }}

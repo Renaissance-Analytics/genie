@@ -1666,7 +1666,7 @@ export class AgentSession {
                      */
                     if (this.#failure === null) {
                         // prism-acp's refusal of an old Claude Code becomes what to do (core/claude-cli-version.ts).
-                        this.#failure = providerProblemWords(problem);
+                        this.#failure = startProblemWords(providerProblemWords(problem));
                         this.#failedAt = this.#now();
                     }
                 },
@@ -1728,6 +1728,15 @@ export class AgentSession {
                     this.#stopAskedBy = null;
                     // Kept as node reported it — the one fact about the END of the process Genie actually has.
                     this.#exit = { code, signal };
+                    // CLAUDE CODE QUIT AS IT STARTED (Tynn #1218): only now is all it wrote here, and how it ended known.
+                    this.#startFailure = claudeStartFailure(this.#failure, code, signal, this.#stderr);
+                    if (this.#startFailure) {
+                        this.#failure = this.#startFailure.words;
+                        // These lines go to the ledger and to the screen: without the secrets an error may quote.
+                        this.#stderr = this.#stderr.map(shownLine);
+                        // As a turn refused for want of a login: Genie brings the agent back once the person is signed in.
+                        if (this.#startFailure.cause === 'signed-out') this.#signedOut = true;
+                    }
 
                     /*
                      * **An exit is the end of the story, not an eraser.**
@@ -2910,7 +2919,7 @@ export class AgentSession {
             this.#turnState = 'failed';
             // The provider's own reason (`authentication_failed`, `overloaded`…) says more than the CLI's generic one.
             const reason = outcome.failure?.reason ?? outcome.raw;
-            this.#failure = reason === null ? null : providerProblemWords(reason);
+            this.#failure = reason === null ? null : startProblemWords(providerProblemWords(reason));
             this.#failedAt = this.#now();
         } else {
             this.#turnState = 'idle';

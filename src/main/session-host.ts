@@ -3065,6 +3065,8 @@ export class SessionHost {
                       // How the process ended, as node reported it — for the Process ended block.
                       exit: session.exit,
                       at: session.failedAt,
+                      // Claude Code did not start (Tynn #1218): the card's cause, its words and how it ended.
+                      ...(session.startFailure ? { start: session.startFailure } : {}),
                   }
                 : null;
 
