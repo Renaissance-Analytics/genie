@@ -56,8 +56,8 @@ $Rows = @(
     'deps', 'electron-binary',
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
-    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'toolchain-remove', 'dashboard-notices', 'chat-long-lines', 'ftq-survives-restart',
-    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'question-note-images', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
+    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'toolchain-remove', 'toolchain-offers', 'dashboard-notices', 'chat-long-lines', 'ftq-survives-restart',
+    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
@@ -424,6 +424,8 @@ function Row-plan-popover { Need-Build; Need-TestMachine; Run 'plan-popover-cdp'
 function Row-dashboard-table { Need-Build; Need-TestMachine; Run 'dashboard-table-cdp' { node scripts/dashboard-table-cdp.mjs } }
 # Tynn #1240, #1238: a version removed with the mouse; the host answers while 40,000 files go; one in use says why it stayed.
 function Row-toolchain-remove { Need-Build; Need-TestMachine; Run 'toolchain-remove-cdp' { node scripts/toolchain-remove-cdp.mjs } }
+# Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
+function Row-toolchain-offers { Need-Build; Need-TestMachine; Run 'toolchain-offers-cdp' { node scripts/toolchain-offers-cdp.mjs } }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 # Its Reach ACTION toast needs Genie's front door: the pinned Caddy fetched first (build\runtime), placed by the script (Tynn #1068).
 function Row-dashboard-notices { Need-Build; Need-TestMachine; Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; Run 'dashboard-notices-cdp' { node scripts/dashboard-notices-cdp.mjs } }
@@ -458,6 +460,8 @@ function Row-question-maximize { Need-Build; Need-TestMachine; Run 'question-max
 function Row-question-window-fills { Need-Build; Need-TestMachine; Run 'question-window-fills-cdp' { node scripts/question-window-fills-cdp.mjs } }
 # Tynn #1105: an image pasted or dropped into a question's note reaches the asking agent's mail as an attachment.
 function Row-question-note-images { Need-Build; Need-TestMachine; Run 'question-note-images-cdp' { node scripts/question-note-images-cdp.mjs } }
+# Tynn #1250: an agent updates or withdraws its question while the person types in it, in its window and on the Dashboard.
+function Row-question-draft-kept { Need-Build; Need-TestMachine; Run 'question-draft-kept-cdp' { node scripts/question-draft-kept-cdp.mjs } }
 # Esc unsends a message still in the send buffer, files and all, in the real chat with a real key press (Tynn #1029).
 function Row-esc-unsend { Need-Build; Need-TestMachine; Run 'esc-unsend-cdp' { node scripts/esc-unsend-cdp.mjs } }
 function Row-usage-on-switch { Need-Build; Need-TestMachine; Run 'usage-on-switch-cdp' { node scripts/usage-on-switch-cdp.mjs } }
@@ -613,6 +617,8 @@ function Row-launcher-self-update {
         Remove-Item Env:GENIE_TRACK_BUILD, Env:GENIE_MANIFEST_PUBLIC_KEYS -ErrorAction SilentlyContinue
     }
     Invoke-LauncherUpdatesRow 'launcher-self-update' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'launcher-self-update'); LAUNCHER_ROW_KEY_DIR = $Setup; LAUNCHER_ROW_NEW_LAUNCHER = (Join-Path $Repo 'native\launcher\target-l6\release\genie.exe'); CDP_PORT = '9418'; LAUNCHER_ROW_DEADLINE_MS = '1500000' }
+    # Update all, one click, with 14 agents: the launcher first, and the new one does the rest (Tynn #1234).
+    Invoke-LauncherUpdatesRow 'launcher-first' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'launcher-first'); LAUNCHER_ROW_KEY_DIR = $Setup; LAUNCHER_ROW_NEW_LAUNCHER = (Join-Path $Repo 'native\launcher\target-l6\release\genie.exe'); CDP_PORT = '9418'; LAUNCHER_ROW_DEADLINE_MS = '1500000' }
 }
 # THE PACKAGES PER TRACK (Tynn #1058 L3): the client (electron-builder's unpacked app named genie-client, no host bundle),
 # the browser (browser.json, its own track, run on that client build: no second copy of the app), the host (P6-1's copy laid out at build time) and the launcher,
@@ -755,9 +761,10 @@ function Ceiling([string]$name) {
         { $_ -in 'spawn-host', 'app-stopped' } { return 120 }
         { $_ -in 'no-pty', 'smoke', 'layout', 'local-door-break', 'local-door', 'gapp-open', 'trust-step' } { return 360 }
         'accounts-popover' { return 540 }
-        { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'question-note-images', 'site-open-in-your-browser' } { return 480 }
+        { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'question-note-images', 'question-draft-kept', 'site-open-in-your-browser' } { return 480 }
         'dashboard-table' { return 720 }
         'toolchain-remove' { return 1500 }
+        'toolchain-offers' { return 720 }
         'dashboard-notices' { return 600 }
         'chat-long-lines' { return 480 }
         'php-live-shots' { return 1200 }

@@ -69,8 +69,15 @@ describe('1. the drawer (renderer)', () => {
     });
 
     it('an HTML-only message says it has only HTML, and shows none of it', () => {
-        const html = view({ openId: 'm4', message: { ...OPENED, text: '', htmlOnly: true } });
+        const html = view({ openId: 'm4', message: { ...OPENED, text: '', htmlOnly: true, webInbox: true } });
         expect(html).toContain('data-mail-html-only=""');
+        expect(html).toContain('This message has only HTML. Genie shows mail as text, so it is not drawn here; Genie Mail’s web inbox (mail.gen) shows it.</p>');
+    });
+
+    it('where mail.gen is another Mailpit’s (Genie 1’s), it says the mail has no text version, and names no way that does not work (Tynn #1242)', () => {
+        const html = view({ openId: 'm4', message: { ...OPENED, text: '', htmlOnly: true } });
+        expect(html).toContain('>This mail has no text version.</p>');
+        expect(html).not.toMatch(/web inbox|[(]mail[.]gen[)]/);
     });
 
     it('nothing caught: a few words, no list; Genie Mail not running: why', () => {

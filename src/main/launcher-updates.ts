@@ -18,6 +18,10 @@ import type { UpdaterPort } from './updater.js';
  *   starts the new host, and goes back if it does not answer — and only then do the windows leave and this host exit
  *   (UpdatesService); a client-only one asks for its track alone.
  *
+ * - `launcherFirst` (Tynn #1234): the launcher updates before the host, since it is the launcher that swaps the host. Asked
+ *   for before anything of this host stops, and waited for: a new launcher answers, or the old one says why it was kept. Either
+ *   way the host's update goes on, with the launcher there is.
+ *
  * THE LAUNCHER MAY BE REPLACING ITSELF (Tynn #1129): for a few seconds its endpoint is the old one's, nobody's, then the
  * new one's. The two questions an install cannot lose (`prepareInstall`, `handOver`) are asked again through that, for up
  * to LAUNCHER_HAND_OVER_MS; a refusal in the launcher's own words is final and is asked once.
@@ -49,6 +53,9 @@ interface Row {
     readonly current?: unknown;
     readonly state?: unknown;
     readonly offer?: { readonly build?: unknown } | null;
+    /** Why its last update did not happen; `at` counts up with each (native/launcher/src/updates.rs `apply_failed`). */
+    readonly applyFailed?: { readonly at?: unknown } | null;
+    readonly why?: unknown;
 }
 
 interface Offered {
@@ -83,7 +90,41 @@ function notesOf(list: readonly Row[], offered: Offered): NotesTrack[] {
     });
 }
 
-export function launcherUpdaterPort(call: LauncherCall, ownPid: number, wait: LauncherWait = {}): UpdaterPort & { handOver(): Promise<void> } {
+/** The launcher's row in its own list, or null when it does not answer. */
+async function launcherRow(call: LauncherCall): Promise<Row | null> {
+    try {
+        return (await rows(call, 'launcher.updates')).find((r) => r.track === 'launcher') ?? null;
+    } catch {
+        return null;
+    }
+}
+
+const failureOf = (row: Row): string => JSON.stringify([row.applyFailed?.at ?? null, row.why ?? null]);
+
+/** The launcher's own update, when it has one ready, and its end: see `launcherFirst` above. */
+async function updateLauncherFirst(call: LauncherCall, wait: LauncherWait): Promise<void> {
+    const before = await launcherRow(call);
+    if (before === null || before.state !== 'ready') return;
+    const pidNow = async (): Promise<unknown> => {
+        const answer = await call('launcher.status');
+        return answer.ok ? (answer.value as { launcher?: { pid?: unknown } } | null)?.launcher?.pid : undefined;
+    };
+    const old = await pidNow();
+    const answer = await call('launcher.apply', [{ track: 'launcher' }]);
+    // Refused, or put off for a host update already under way: nothing to wait for.
+    if (old === undefined || !answer.ok || (answer.value as { handingOver?: unknown } | null)?.handingOver !== true) return;
+    const until = Date.now() + (wait.waitMs ?? LAUNCHER_HAND_OVER_MS);
+    while (Date.now() < until) {
+        await new Promise((r) => setTimeout(r, wait.everyMs ?? LAUNCHER_ASK_AGAIN_MS));
+        const pid = await pidNow();
+        if (pid === undefined) continue;
+        if (pid !== old) return;
+        const row = await launcherRow(call);
+        if (row !== null && failureOf(row) !== failureOf(before)) return;
+    }
+}
+
+export function launcherUpdaterPort(call: LauncherCall, ownPid: number, wait: LauncherWait = {}): UpdaterPort & { handOver(): Promise<void>; launcherFirst(): Promise<void> } {
     let offered: Offered | null = null;
     const patient = throughHandOver(call, wait);
     return {
@@ -101,6 +142,7 @@ export function launcherUpdaterPort(call: LauncherCall, ownPid: number, wait: La
             return { version: offered.build, scope, launcher, notes: notesOf(list, offered) };
         },
         download: async (onProgress) => { onProgress(100); },
+        launcherFirst: () => updateLauncherFirst(call, wait),
         prepareInstall: async () => {
             const still = ready(await rows(patient, 'launcher.updates'));
             if (offered === null || still === null || still.track !== offered.track || still.build !== offered.build) {
@@ -119,7 +161,7 @@ export function launcherUpdaterPort(call: LauncherCall, ownPid: number, wait: La
 }
 
 export interface UpdatesCalls {
-    call(method: string, args: readonly unknown[], caller: { window: boolean; launcher?: boolean }): Promise<unknown>;
+    call(method: string, args: readonly unknown[], caller: { window: boolean; launcher?: boolean; launcherFirst?: boolean }): Promise<unknown>;
 }
 
 /**
@@ -139,7 +181,8 @@ export function launcherHostUpdate(service: UpdatesCalls, hostName: string): (wh
         if ((state?.phase !== 'available' && state?.phase !== 'downloaded') || version === null) {
             return { started: false, reason: `${hostName} is up to date: there is no host update to install.` };
         }
-        void service.call('install', [], caller).catch(() => undefined);
+        // Asked by a person elsewhere, not by the launcher: its own update comes first (Tynn #1234).
+        void service.call('install', [], { ...caller, launcherFirst: true }).catch(() => undefined);
         return { started: true, reason: `${hostName} is updating to ${version}: its agents pause at a safe moment and come back after.` };
     };
 }

@@ -35,6 +35,9 @@ html,body{height:100%;overflow:hidden;user-select:none}
 .urow .used .link{font-size:12px;cursor:pointer}
 .urow .affected{max-height:132px;overflow-y:auto;margin-top:4px;padding:4px 8px;border-radius:8px;background:rgba(0,0,0,.18);font-size:12px;line-height:1.5;color:var(--muted)}
 .urow .affected div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.urow .earlier{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.foot .pair{display:flex;gap:10px}
+.foot .pair .btn{flex:1;min-width:0;padding-left:10px;padding-right:10px}
 .urow .busy{font-size:12.5px;color:var(--muted)}
 </style>
 </head>
@@ -115,7 +118,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
       <p class="muted center" id="back-said"></p>
       <ul class="agents compact" id="back-agents"></ul>
       <div class="foot">
-        <button class="btn primary wide" id="back-open">Open Genie</button>
+        <div class="pair"><button class="btn wide" id="back-list">See updates</button><button class="btn primary wide" id="back-open">Open Genie</button></div>
         <a class="link center" id="back-log">See what went wrong (host log)</a>
       </div>
     </div>
@@ -172,8 +175,9 @@ html,body{height:100%;overflow:hidden;user-select:none}
   var held = {};
   function holding(key, t) { var now = JSON.stringify(t); if (held.hasOwnProperty(key) && held[key] !== now) delete held[key]; return held.hasOwnProperty(key); }
   function updateButton(key, t, cls, label, kind, extra) {
-    var busy = holding(key, t);
-    var b = el('button', cls, busy ? 'Updating…' : t.applyFailed ? 'Retry' : label);
+    // `step` (Tynn #1234): where the launcher is with what was asked, this row's part of it.
+    var busy = holding(key, t) || !!t.step;
+    var b = el('button', cls, t.step === 'waiting' ? 'Waiting…' : busy ? 'Updating…' : t.applyFailed ? 'Retry' : label);
     b.disabled = busy;
     b.onclick = function () {
       if (held.hasOwnProperty(key)) return;
@@ -199,11 +203,13 @@ html,body{height:100%;overflow:hidden;user-select:none}
     g.appendChild(title);
     if (t.state === 'ready') {
       if (t.track === 'host') g.appendChild(el('div', 'note host-note', 'Includes a client update · your agents keep working'));
-      else if (t.track === 'launcher') g.appendChild(el('div', 'note', 'Updates itself · nothing stops'));
+      else if (t.track === 'launcher') g.appendChild(el('div', 'note', 'Updates first · nothing stops'));
       else g.appendChild(el('div', 'note', 'No restart of your host'));
       var notes = firstLine(t.offer && t.offer.notes);
       if (notes) g.appendChild(el('div', 'muted tiny', notes));
-      if (t.applyFailed && !holding(trackKey(t), t)) g.appendChild(el('div', 'why bounded', t.applyFailed.why || 'This update did not happen.'));
+      // An older update's failure, in one line; its whole reason is the line's tooltip (Tynn #1232).
+      if (t.earlier) { var was = el('div', 'earlier', 'The update to ' + (t.earlier.build || 'an earlier build') + ' did not work'); was.setAttribute('title', t.earlier.why || ''); g.appendChild(was); }
+      if (t.applyFailed && !t.step && !holding(trackKey(t), t)) g.appendChild(el('div', 'why bounded', t.applyFailed.why || 'This update did not happen.'));
     } else if (t.state === 'refused' || t.state === 'failed') {
       g.appendChild(el('div', 'why bounded', t.why || 'This update could not be made ready.'));
     }
@@ -319,13 +325,13 @@ html,body{height:100%;overflow:hidden;user-select:none}
     var tracks = d.tracks || [];
     var byTrack = {}; tracks.forEach(function (t) { byTrack[t.track] = t; });
     var fresh = [];
-    ['host', 'client', 'browser'].forEach(function (k) { if (byTrack[k]) fresh.push(row(byTrack[k])); });
+    // The launcher at the top: it updates first, then the rest (Tynn #1234).
+    ['launcher', 'host', 'client', 'browser'].forEach(function (k) { if (byTrack[k]) fresh.push(row(byTrack[k])); });
     // The host's tools (Tynn #716, L7): read from the host, each updated by the host's own installer, no restart.
     if (byTrack.host) toolRows(d.tools || {}).forEach(function (r) { fresh.push(r); });
     var apps = quietRow('i-apps', 'Genie Apps', 'each app on its own · no restart of your host', 'Coming soon');
     apps.setAttribute('data-key', 'apps');
     fresh.push(apps);
-    if (byTrack.launcher) fresh.push(row(byTrack.launcher));
     // What is still offered keeps its hold; a row that no longer offers what was clicked is forgotten.
     var offered = {};
     tracks.forEach(function (t) { if (t.state === 'ready') offered[trackKey(t)] = true; });
@@ -346,7 +352,9 @@ html,body{height:100%;overflow:hidden;user-select:none}
     drawnRows = now;
     var ready = tracks.filter(function (t) { return t.state === 'ready'; }).length;
     setText($('ready-pill'), ready > 0 ? ready + ' ready' : 'up to date');
-    if ($('all').disabled !== (ready === 0)) $('all').disabled = ready === 0;
+    var off = ready === 0 || d.atWork === true;
+    if ($('all').disabled !== off) $('all').disabled = off;
+    setText($('all'), d.atWork === true ? 'Updating…' : 'Update all');
     setText($('check'), d.checking ? 'Checking…' : 'Check now');
   }
 
@@ -411,7 +419,8 @@ html,body{height:100%;overflow:hidden;user-select:none}
     var busy = ['draining', 'stopping', 'swapping', 'starting', 'rolling-back'].indexOf(h.phase) >= 0;
     var refused = (d.tracks || []).filter(function (t) { return t.state === 'refused' && /signature is not Genie/.test(t.why || ''); })[0];
     if (busy) { renderHost(h); show('s-host', 'Updating the host'); return; }
-    if (h.phase === 'rolled-back' && dismissed.back !== h.at) { renderBack(h); show('s-back', 'Genie'); return; }
+    // Once, and never in the way of a newer update (Tynn #1232): the launcher says both (`dismissed`, `newer`).
+    if (h.phase === 'rolled-back' && !h.dismissed && !h.newer && dismissed.back !== h.at) { renderBack(h); show('s-back', 'Genie'); return; }
     if (refused && dismissed.error !== refused.track + (refused.offer && refused.offer.build)) {
       $('err-update').textContent = NAMES[refused.track] + ' ' + ((refused.offer && refused.offer.build) || '');
       $('err-have').textContent = NAMES[refused.track] + ' ' + (refused.current || '');
@@ -426,7 +435,10 @@ html,body{height:100%;overflow:hidden;user-select:none}
   $('check').onclick = function () { say('check'); };
   $('later').onclick = function () { say('later'); };
   $('all').onclick = function () { $('all').disabled = true; say('applyAll'); };
-  $('back-open').onclick = function () { dismissed.back = data && data.hostUpdate && data.hostUpdate.at; say('openGenie'); window.render(data); };
+  // Here at once; the launcher keeps it for the next window and the next launcher.
+  function leaveBack(kind) { dismissed.back = data && data.hostUpdate && data.hostUpdate.at; say(kind); window.render(data); }
+  $('back-open').onclick = function () { leaveBack('openGenie'); };
+  $('back-list').onclick = function () { leaveBack('seeUpdates'); };
   $('back-log').onclick = function () { say('hostLog'); };
   document.querySelectorAll('[data-act]').forEach(function (i) { i.onclick = function (e) { e.stopPropagation(); say(i.getAttribute('data-act')); }; });
   $('tb').addEventListener('mousedown', function (e) { if (e.button === 0 && !e.target.closest('.tb-ctl')) say('drag'); });

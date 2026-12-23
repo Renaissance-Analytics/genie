@@ -118,7 +118,7 @@ describe('removing it: the links go as links first, and nothing of the main acco
         rmSync(join(own, name)); put(join(own, name, 'mine.jsonl'), 'mine');
         const other = name === 'sessions' ? 'archived_sessions' : 'sessions';
         const answer = await removeCodexAccountDir(own, accounts());
-        expect(answer).toMatchObject({ ok: false, reason: expect.stringMatching(/own conversations/) });
+        expect(answer).toMatchObject({ ok: false, reason: expect.stringMatching(/^There are chats in this account's folder that are nowhere else/) });
         expect(answer).not.toHaveProperty('partial');
         expect(readFileSync(join(own, name, 'mine.jsonl'), 'utf8')).toBe('mine');
         expect(lstatSync(join(own, other)).isSymbolicLink()).toBe(true);
@@ -425,7 +425,7 @@ describe('nothing starts on an account that no longer shares the conversations',
         const r = await rig();
         break_(r.home);
         const started = r.host.start(r.record, dir);
-        expect(started).toMatchObject({ ok: false, reason: expect.stringMatching(/^Second: .*its own conversations.*Switch to another Codex account, then start this agent again\.$/) });
+        expect(started).toMatchObject({ ok: false, reason: expect.stringMatching(/^Second: .*this account's folder has some of its own.*Switch to another Codex account, then start this agent again\.$/) });
         expect(r.host.refusals.get(r.record.id)).toBe((started as { reason: string }).reason);
         await new Promise((done) => setTimeout(done, 100));
         expect(r.spawned()).toBe(0);

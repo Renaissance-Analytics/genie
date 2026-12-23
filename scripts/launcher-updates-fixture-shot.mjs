@@ -15,6 +15,13 @@
  * 30 agents, redrawn once a second as the launcher does. The list is scrolled to its end by the mouse wheel and must still be
  * there 2.5 s later, its last agent in view, with the progress bar and the buttons inside the window.
  *
+ * AFTER A HOST UPDATE THAT WENT BACK (Tynn #1232), at 14 and 30 agents: with a newer build ready the window opens on the list,
+ * the old failure one line of the host's row; its own screen has both its buttons whole and in the window; See updates,
+ * clicked as a person does, opens the list with the reason and Retry on the row.
+ *
+ * THE LAUNCHER FIRST (Tynn #1234): everything ready, the launcher at the top; Update all at work, the launcher updating and the
+ * rest waiting; and a launcher that was kept, why and Retry on its row, while the host goes on.
+ *
  * Out: <out>/<name>.png and measure.json. Exit 0 every check passed, 1 one failed, 2 cannot run.
  */
 import { spawnSync } from 'node:child_process';
@@ -52,6 +59,21 @@ const hostView = (phase, n) => ({ ...VIEW, hostUpdate: {
     said: phase === 'rolled-back' ? `The new host did not answer in time, so Genie went back to 2026.12.18-1. ${n * 3 / 5} of your ${n} agents are back, ${n / 5} are starting, ${n / 5} did not start. The host's log: /tmp/genie-host.log` : null,
     agents: { count: n, names: agentsOf(n), states: agentsOf(n).map((name, i) => ({ name, state: STATES[i % 5] })) },
 } });
+// The same after a host update that went back: a newer build ready, or the failed one still on offer (Tynn #1232).
+const FAILED = '2026.12.18-2';
+const wentBack = (n, newer) => {
+    const v = hostView('rolled-back', n);
+    const why = v.hostUpdate.said;
+    const [host, ...rest] = VIEW.tracks;
+    const row = newer ? { ...host, earlier: { why, at: 1, build: FAILED } } : { ...host, offer: { ...host.offer, build: FAILED }, applyFailed: { why, at: 1, build: FAILED } };
+    return { ...v, tracks: [row, ...rest], hostUpdate: { ...v.hostUpdate, newer } };
+};
+// The launcher first (Tynn #1234): each track ready, with what the launcher says of its part (`step`, `applyFailed`).
+const LABELS = ['launcher', 'host', 'client', 'browser'];
+const firstView = (atWork, over = {}) => ({ ...VIEW, ready: 4, atWork, tools: { ...VIEW.tools, rows: VIEW.tools.rows.slice(0, 1) },
+    tracks: LABELS.map((track) => ({ track, current: '2026.12.18-1', channel: 'stable', state: 'ready', offer: { build: '2026.12.19-1', notes: null, prerelease: false }, ...(track === 'host' ? { restartsHost: true } : {}), ...over[track] })) });
+const waits = { step: 'waiting' };
+const KEPT = 'The new launcher 2026.12.19-1 did not take over within 30 s, so it was ended and this one kept.';
 const pageOf = (view) => ui('updates.html')
     .replace('/*GENIE_CSS*/', `${ui('base.css')}\n${ui('theme-c.css')}`)
     .replace('/*GENIE_UPDATES*/null', JSON.stringify(view).replace(/</g, '\\u003c'))
@@ -63,7 +85,14 @@ const SHOTS = [
     { name: 'updates-php-38-processes', width: 520, height: 640, open: false },
     { name: 'updates-php-38-processes-show-all', width: 520, height: 640, open: true },
     { name: 'updates-php-38-processes-short-screen', width: 520, height: 569, open: true },
-    ...[15, 30].flatMap((n) => [640, 569].flatMap((height) => [
+    ...[14, 30].flatMap((n) => [
+        { name: `went-back-newer-ready-${n}-agents`, width: 520, height: 640, open: false, went: 'newer', view: wentBack(n, true) },
+        { name: `went-back-see-updates-${n}-agents`, width: 520, height: 569, open: false, went: 'dismissed', press: 'back-list', view: wentBack(n, false) },
+    ]),
+    { name: 'launcher-first-all-ready', width: 520, height: 640, open: false, first: ['Update', 'Update', 'Update', 'Update', 'Update all'], view: firstView(false) },
+    { name: 'launcher-first-updating', width: 520, height: 640, open: false, first: ['Updating…', 'Waiting…', 'Waiting…', 'Waiting…', 'Updating…'], view: firstView(true, { launcher: { step: 'updating' }, host: waits, client: waits, browser: waits }) },
+    { name: 'launcher-first-kept', width: 520, height: 640, open: false, first: ['Retry', 'Waiting…', 'Updating…', 'Waiting…', 'Updating…'], why: KEPT, view: firstView(true, { launcher: { applyFailed: { why: KEPT, at: 1, build: '2026.12.19-1' } }, host: waits, client: { step: 'updating' }, browser: waits }) },
+    ...[14, 15, 30].flatMap((n) => [640, 569].flatMap((height) => [
         { name: `host-updating-${n}-agents-${height}`, width: 520, height, agents: n, list: 'host-agents', view: hostView('draining', n) },
         { name: `host-went-back-${n}-agents-${height}`, width: 520, height, agents: n, list: 'back-agents', view: hostView('rolled-back', n) },
     ])),
@@ -86,6 +115,11 @@ app.whenReady().then(async () => {
         // As the launcher hands it to its webview (wry's with_html): the page itself.
         await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(fs.readFileSync(path.join(work, s.page), 'utf8')));
         await sleep(600);
+        if (s.press) {
+            const at = await w.webContents.executeJavaScript("(() => { const e = document.getElementById('" + s.press + "'); const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()");
+            for (const type of ['mouseDown', 'mouseUp']) w.webContents.sendInputEvent({ type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+            await sleep(400);
+        }
         if (s.open) {
             // A person's click: on the Show all link's middle.
             const at = await w.webContents.executeJavaScript("(() => { const e = document.querySelector('#ulist [data-tool=\\"php\\"] [data-act-affected]'); if (!e) return null; const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()");
@@ -106,7 +140,7 @@ app.whenReady().then(async () => {
                 const box = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), height: Math.round(r.height) }; };
                 const list = document.getElementById('\${s.list}'), body = list.parentElement;
                 return { vh: innerHeight, docHeight: document.documentElement.scrollHeight, body: { client: body.clientHeight, scroll: body.scrollHeight }, list: { ...box(list), scrollTop: list.scrollTop, client: list.clientHeight, scroll: list.scrollHeight, rows: list.children.length }, last: box(list.lastElementChild),
-                    hero: box(body.querySelector('.hero')), heroWant: parseFloat(getComputedStyle(body.querySelector('.hero')).height), bar: box(body.querySelector('.bar')), foot: box(body.querySelector('.foot')), button: box(body.querySelector('.foot button')), said: box(body.querySelector('p')) };
+                    hero: box(body.querySelector('.hero')), heroWant: parseFloat(getComputedStyle(body.querySelector('.hero')).height), bar: box(body.querySelector('.bar')), foot: box(body.querySelector('.foot')), button: box(body.querySelector('.foot button')), buttons: [...body.querySelectorAll('.foot button')].map((b) => ({ ...box(b), text: b.textContent, fits: b.scrollWidth <= b.clientWidth })), said: box(body.querySelector('p')) };
             })()\`);
             fs.writeFileSync(path.join(out, s.name + '.png'), (await w.webContents.capturePage()).toPNG());
             measured.push({ ...s, view: undefined, scrolled, ...seen });
@@ -117,12 +151,15 @@ app.whenReady().then(async () => {
             const box = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) }; };
             const list = document.getElementById('ulist'), all = document.getElementById('all'), php = document.querySelector('#ulist [data-tool="php"]');
             const names = php && php.querySelector('[data-affected]');
-            return { vw: innerWidth, vh: innerHeight, docHeight: document.documentElement.scrollHeight, foot: box(all), list: { client: list.clientHeight, scroll: list.scrollHeight }, phpRow: box(php), phpText: php ? php.textContent : null,
+            const host = document.querySelector('#ulist [data-track="host"]'), earlier = host && host.querySelector('.earlier');
+            const tracks = [...document.querySelectorAll('#ulist [data-track]')].map((r) => { const b = r.querySelector('button'), y = r.querySelector('.why'); return { track: r.getAttribute('data-track'), button: b && b.textContent, off: b && b.disabled, fits: !b || b.scrollWidth <= b.clientWidth, why: y && y.textContent }; });
+            return { tracks, all: { text: all.textContent, off: all.disabled }, screen: ['s-list', 's-host', 's-error', 's-back'].filter((i) => !document.getElementById(i).hidden), hostRow: host && { ...box(host), button: host.querySelector('button').textContent, why: host.querySelector('.why') ? host.querySelector('.why').textContent : null, earlier: earlier && { text: earlier.textContent, fits: earlier.scrollWidth <= earlier.clientWidth, height: box(earlier).bottom - box(earlier).top } },
+                vw: innerWidth, vh: innerHeight, docHeight: document.documentElement.scrollHeight, foot: box(all), list: { client: list.clientHeight, scroll: list.scrollHeight }, phpRow: box(php), phpText: php ? php.textContent : null,
                 names: names ? { count: names.children.length, client: names.clientHeight, scroll: names.scrollHeight } : null };
         })()\`);
         const img = await w.webContents.capturePage();
         fs.writeFileSync(path.join(out, s.name + '.png'), img.toPNG());
-        measured.push({ ...s, ...m });
+        measured.push({ ...s, view: undefined, ...m });
         w.destroy();
     }
     fs.writeFileSync(path.join(out, 'measure.json'), JSON.stringify(measured, null, 2));
@@ -133,7 +170,7 @@ app.whenReady().then(async () => {
 const electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
 const args = [join(work, 'main.cjs'), ...(WIN ? [] : ['--no-sandbox']), work, OUT];
 const xvfb = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
-const r = spawnSync(xvfb ? 'xvfb-run' : electron, xvfb ? ['--auto-servernum', '--server-args=-screen 0 1280x900x24', electron, ...args] : args, { stdio: 'inherit', timeout: 120_000 });
+const r = spawnSync(xvfb ? 'xvfb-run' : electron, xvfb ? ['--auto-servernum', '--server-args=-screen 0 1280x900x24', electron, ...args] : args, { stdio: 'inherit', timeout: 240_000 });
 if (r.status !== 0) { console.error(`electron ended ${r.status ?? r.signal}`); process.exit(2); }
 
 const measured = JSON.parse(readFileSync(join(OUT, 'measure.json'), 'utf8'));
@@ -148,12 +185,22 @@ for (const m of measured) {
         check(m.scrolled > 0 && m.list.scrollTop === m.scrolled && m.list.scrollTop >= m.list.scroll - m.list.client - 1, `${m.name}: the list stays where it was scrolled to, through the redraws`, { scrolled: m.scrolled, after: m.list.scrollTop });
         check(m.last.bottom <= m.list.bottom + 1 && m.last.top >= m.list.top, `${m.name}: the last agent can be read`, { last: m.last, list: m.list });
         check(inside(m.foot) && m.foot.top >= m.list.bottom, `${m.name}: the foot is in the window, under the list`, m.foot);
+        if (m.list && m.name.startsWith('host-went-back')) check(m.buttons.length === 2 && m.buttons.every((b) => inside(b) && b.height >= 30 && b.fits), `${m.name}: See updates and Open Genie are both whole and in the window`, m.buttons);
         if (m.button) check(inside(m.button) && m.button.height >= 30, `${m.name}: its button is whole and in the window`, m.button);
         if (m.bar) check(inside(m.bar) && m.bar.height === 8, `${m.name}: the progress bar is whole and in the window`, m.bar);
         continue;
     }
     check(m.docHeight <= m.vh, `${m.name}: the page is no taller than its window (${m.vh})`, { docHeight: m.docHeight });
     check(Boolean(m.foot) && m.foot.bottom <= m.vh && m.foot.top >= 0, `${m.name}: Update all is inside the window`, m.foot);
+    if (m.first) {
+        check(m.tracks.map((t) => t.track).join() === LABELS.join(), `${m.name}: the launcher is at the top`, m.tracks.map((t) => t.track));
+        const working = m.all.text === 'Updating…';
+        check([...m.tracks.map((t) => t.button), m.all.text].join() === m.first.join() && m.all.off === working && m.tracks.every((t) => t.fits && t.off === /…$/.test(t.button)), `${m.name}: each row says where it is, and what is at work cannot be clicked`, { tracks: m.tracks, all: m.all });
+        check((m.tracks[0].why ?? null) === (m.why ?? null), `${m.name}: the launcher's row says why, when it was kept`, m.tracks[0]);
+    }
+    if (m.went) check(m.screen.join() === 's-list', `${m.name}: the window is on the list`, m.screen);
+    if (m.went === 'newer') check(m.hostRow?.button === 'Update' && m.hostRow.why === null && m.hostRow.earlier?.text === `The update to ${FAILED} did not work` && m.hostRow.earlier.fits && m.hostRow.earlier.height <= 22, `${m.name}: the newer update's own button, the old failure one line`, m.hostRow);
+    if (m.went === 'dismissed') check(m.hostRow?.button === 'Retry' && /went back/.test(m.hostRow.why ?? '') && !m.hostRow.earlier, `${m.name}: the reason and Retry on the host's row`, m.hostRow);
     check(Boolean(m.phpRow) && m.phpRow.bottom - m.phpRow.top <= (m.open ? 240 : 90), `${m.name}: the PHP row is bounded`, m.phpRow);
     if (!m.open) check(!NAMES.some((n) => (m.phpText ?? '').includes(n)) && /Used by 38 processes/.test(m.phpText ?? ''), `${m.name}: the row says how many, naming none`, (m.phpText ?? '').slice(0, 160));
     else check(m.clicked && m.names?.count === 38 && m.names.scroll > m.names.client, `${m.name}: Show all lists all 38 in a list that scrolls`, m.names);

@@ -149,7 +149,10 @@ describe('the capability table', () => {
         expect(capabilityOf('activityLog.probe')).toBe('local');
         // 204 with `workspaces.moveCancel` (Tynn #1140): a write, workspace-scoped, the host owner's only, like the move it stops.
         // 210 with the councils (Tynn #867): `councils.overview` and `councils.proposal` (reads) and `councils.act` (a write).
-        expect(REMOTE_METHODS.length).toBe(210);
+        // 211 with `agents.olderMessages` (a page of an agent's messages from before its ledger, Tynn #1252): a read, agent-scoped.
+        expect(REMOTE_METHODS.length).toBe(211);
+        expect(capabilityOf('agents.olderMessages')).toBe('read');
+        expect(AGENT_SCOPED_METHODS).toContain('agents.olderMessages');
         expect((['councils.overview', 'councils.proposal', 'councils.act'] as const).map((m) => capabilityOf(m))).toEqual(['read', 'read', 'write']);
         // 207 before them, with Compliance (Tynn #510): `compliance.scope` and `compliance.record` (reads) and `compliance.answer` (a
         // write), workspace-scoped: a share-link guest reaches its own workspace's, as its files and settings.

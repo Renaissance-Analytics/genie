@@ -67,12 +67,13 @@ describe('the surface', () => {
         expect(inGroup('agents')).toEqual(['claude-code']);
     });
 
-    it('never the word "unknown"; every installed tool can be updated from here (COUNTED: six rows, six actions)', () => {
+    it('never the word "unknown"; Update only where there is a newer version (Tynn #1241; COUNTED: six rows, one Update, four Check now)', () => {
         const html = render(scan);
         expect(html).not.toMatch(/>unknown</);
         expect(html).toMatch(/Update to 8\.5\.11/);
         expect(html).toMatch(/Up to date/);
-        // php: "Update to"; node: current, no button; the four with no known latest: "Update".
-        expect(html.match(/data-action="toolchain-update"/g)).toHaveLength(5);
+        // php: "Update to"; node: current; the four whose newest is not known say so.
+        expect(html.match(/data-action="toolchain-update"/g)).toHaveLength(1);
+        expect(html.match(/data-action="toolchain-check-tool"/g)).toHaveLength(4);
     });
 });

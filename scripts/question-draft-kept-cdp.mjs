@@ -1,0 +1,347 @@
+#!/usr/bin/env node
+/**
+ * NOTHING THE PERSON TYPES IN A QUESTION IS LOST (Tynn #1250), in the real app with real key presses.
+ *
+ *   node scripts/question-draft-kept-cdp.mjs [out-dir]   (the `question-draft-kept` row; CI or a test machine only)
+ *
+ * The owner, 2026-12-23: "I was just typing in the FTQ and the agent updated the question and I lost everything I was typing."
+ * The agent is the stub (scripts/stub-codex.mjs) in ASK mode: it asks, updates and withdraws through Genie's own
+ * ForceTheQuestion, with its own key, WHILE keys are being pressed here one at a time, in the middle of a sentence. Each time
+ * the text, the field, the focus and the cursor's place are read back: in the question window, then on the Dashboard, where
+ * the update also moves the question's row under another one.
+ *
+ * Shots: 01-updated-while-typing, 02-new-version, 03-withdrawn-while-typing (the question window), 04-deck-updated-while-typing,
+ * 05-deck-withdrawn-while-typing, 06-agent-mail (the main window). Exit 0 all proven; 1 a check failed; 2 cannot run here.
+ */
+import { callFunction } from './cdp-call.mjs';
+import { isGeniePage, mainWindow } from './cdp-main-window.mjs';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { spawn, spawnSync } from 'node:child_process';
+import { endOwnRun } from './end-own-tree.mjs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+process.env.GENIE_PAGE_PROBE ??= '1';
+if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron, and runs only on CI or a test machine'); process.exit(2); }
+const WIN = process.platform === 'win32';
+const RUN_BEGAN = Date.now();
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'question-draft-kept'));
+const PORT = Number(process.env.QUESTION_DRAFT_CDP_PORT ?? 9498);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (text) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${text}`);
+mkdirSync(OUT, { recursive: true });
+
+const root = mkdtempSync(join(tmpdir(), 'question-draft-kept-'));
+const home = join(root, 'home');
+const data = join(root, 'user-data');
+const genieHome = join(home, '.genie');
+const runtime = join(genieHome, 'runtime');
+mkdirSync(runtime, { recursive: true });
+mkdirSync(data, { recursive: true });
+mkdirSync(join(home, 'AppData', 'Roaming'), { recursive: true });
+mkdirSync(join(home, 'AppData', 'Local'), { recursive: true });
+
+// THE SEED. Fixture names only (no person).
+const WS = { id: 'orbitapi', name: 'orbit-api' };
+const AGENT = { key: 'meridian', id: `agent_${'d8'.repeat(16)}` };
+const wsPath = join(homedir(), 'projects', WS.name);
+mkdirSync(wsPath, { recursive: true });
+writeFileSync(join(wsPath, 'project.json'), `${JSON.stringify({ name: WS.name }, null, 2)}\n`);
+writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: WS.id, path: wsPath }], null, 2));
+writeFileSync(join(runtime, 'agents.json'), JSON.stringify([{
+    id: AGENT.id, workspaceId: WS.id, provider: 'codex', name: AGENT.key, instructions: null, threadId: null,
+    createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none',
+}], null, 2));
+writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }, null, 2));
+
+const stub = join(ROOT, 'scripts', 'stub-codex.mjs');
+chmodSync(stub, 0o755);
+const ASK_MARKER = join(tmpdir(), 'genie-stub-codex-ask');
+for (const f of [ASK_MARKER, `${ASK_MARKER}.asked`, `${ASK_MARKER}.result`, `${ASK_MARKER}.then`, join(tmpdir(), 'genie-stub-codex-plan'), join(tmpdir(), 'genie-stub-codex-ticker')]) rmSync(f, { force: true });
+
+class Cdp {
+    #socket; #next = 1; #pending = new Map();
+    static async connect(url) {
+        const cdp = new Cdp();
+        cdp.#socket = new WebSocket(url);
+        cdp.#socket.addEventListener('message', (event) => {
+            const frame = JSON.parse(event.data);
+            const done = cdp.#pending.get(frame.id);
+            if (typeof done === 'function') { cdp.#pending.delete(frame.id); done(frame); }
+        });
+        await new Promise((resolveOpen, reject) => { cdp.#socket.addEventListener('open', resolveOpen, { once: true }); cdp.#socket.addEventListener('error', () => reject(new Error('CDP socket error')), { once: true }); });
+        return cdp;
+    }
+    send(method, params = {}, ms = 15_000) {
+        const id = this.#next++;
+        return new Promise((r, reject) => {
+            const timer = setTimeout(() => { this.#pending.delete(id); reject(new Error(`no answer to ${method} within ${ms} ms`)); }, ms);
+            this.#pending.set(id, (frame) => { clearTimeout(timer); r(frame); });
+            this.#socket.send(JSON.stringify({ id, method, params }));
+        });
+    }
+    /** Code text, or a function run in the page with `args` as its arguments (scripts/cdp-call.mjs), or [fn, ...args]. */
+    async evaluate(expression, ...args) {
+        if (Array.isArray(expression)) [expression, ...args] = expression;
+        const asked = typeof expression === 'function' ? callFunction((m, p) => this.send(m, p), expression, args) : this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+        const frame = await Promise.race([asked, sleep(30_000).then(() => { throw new Error(`no answer in 30 s: ${String(expression).slice(0, 80)}`); })]);
+        if (frame.error) throw new Error(`CDP error: ${JSON.stringify(frame.error)}`);
+        if (frame.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
+        return frame.result?.result?.value;
+    }
+    close() { try { this.#socket.close(); } catch { /* closed */ } }
+}
+
+const nodeDir = dirname(process.execPath);
+const env = {
+    ...process.env,
+    HOME: home, USERPROFILE: home, GENIE_HOME: genieHome,
+    APPDATA: join(home, 'AppData', 'Roaming'),
+    LOCALAPPDATA: join(home, 'AppData', 'Local'),
+    XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
+    GENIE2_CODEX_BINARY: stub, GENIE_PAGE_PROBE: '1',
+    PATH: `${nodeDir}${delimiter}${process.env.PATH ?? ''}`,
+};
+for (const key of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN']) delete env[key];
+const electron = createRequire(import.meta.url)('electron');
+const logFd = openSync(join(OUT, 'electron.log'), 'a');
+const app = spawn(electron, ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=basic']), `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: !WIN, windowsHide: false });
+
+const processes = () => (WIN ? '' : spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout ?? '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(' '); return { pid: Number(l.slice(0, i)), args: l.slice(i + 1) }; });
+/** A process of this run: its environment names this run's GENIE_HOME (Linux, /proc). */
+const ownEnv = (pid) => { try { return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`GENIE_HOME=${genieHome}`); } catch { return false; } };
+async function endEverything() {
+    let left = false;
+    rmSync(ASK_MARKER, { force: true });
+    let hostPid = null;
+    try { hostPid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
+    for (const p of processes()) if (p.args.includes(data) || p.args.includes(genieHome) || p.pid === hostPid) { try { process.kill(p.pid, 'SIGKILL'); } catch { /* gone */ } }
+    if (WIN) {
+        const ended = await endOwnRun({ app, hostPid, since: RUN_BEGAN, log: say });
+        if (!ended.ok) { left = true; say(`FAIL LEFT RUNNING by this row's own cleanup: ${ended.words}`); }
+    } else {
+        try { process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ }
+        // Anything this run started carries its GENIE_HOME: one started while the app was going down (genie-host, its
+        // children) is found by that and ended too, until none is left (10 s), and what stays is said.
+        const ours = () => processes().filter((p) => p.pid !== process.pid && (p.args.includes(data) || p.args.includes(genieHome) || p.pid === hostPid || ownEnv(p.pid)));
+        for (const until = Date.now() + 10_000; ours().length > 0 && Date.now() < until;) {
+            for (const p of ours()) { try { process.kill(p.pid, 'SIGKILL'); } catch { /* gone */ } }
+            await sleep(250);
+        }
+        const stayed = ours();
+        if (stayed.length > 0) { left = true; say(`FAIL LEFT RUNNING by this row's own cleanup: ${stayed.map((p) => `${p.pid} ${p.args.slice(0, 120)}`).join('; ')}`); }
+    }
+    try { rmSync(root, { recursive: true, force: true }); } catch { /* the VM is deleted anyway */ }
+    return left;
+}
+const finish = async (code) => { const left = await endEverything(); process.exit(left ? 1 : code); };
+setTimeout(() => { say('FAIL the run\'s own deadline, 10 minutes'); finish(1); }, 10 * 60_000).unref?.();
+
+const proof = { checks: [], notes: [], seen: {} };
+const check = (name, ok, detail) => { proof.checks.push({ name, ok: Boolean(ok), detail }); say(`${ok ? 'PASS' : 'FAIL'} ${name}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); return Boolean(ok); };
+
+let main;
+let ask;
+async function waitOn(cdp, label, expression, ms = 30_000) {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+        try { if (await cdp.evaluate(...[].concat(expression))) return true; } catch { /* no document yet */ }
+        await sleep(300);
+    }
+    proof.notes.push(`timed out waiting for ${label}`);
+    say(`NOTE timed out waiting for ${label}`);
+    return false;
+}
+const targets = async () => (await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(5_000) })).json();
+const questionTarget = async () => (await targets()).find((t) => t.type === 'page' && t.webSocketDebuggerUrl && isGeniePage(t.url, 'question')) ?? null;
+async function shot(cdp, name) {
+    await sleep(700);
+    const r = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    if (!r.result?.data) throw new Error(`${name}: no image came back`);
+    writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, 'base64'));
+    say(`shot ${name}`);
+}
+async function click(cdp, selector) {
+    const at = await cdp.evaluate((sel) => { const el = document.querySelector(sel); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const hit = document.elementFromPoint(x, y); return { x, y, reaches: Boolean(hit && (hit === el || el.contains(hit))) }; }, selector);
+    if (!at || !at.reaches) return false;
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+    return true;
+}
+
+const question = (header, text, labels) => [{ header, question: text, options: labels.map((label) => ({ label })) }];
+const ENGINE = question('Engine', 'Which engine should the build use?', ['Postgres', 'SQLite']);
+const ENGINE_2 = question('Engine', 'Which engine should the build **and the tests** use?', ['Postgres', 'MySQL']);
+const REGION = question('Region', 'Which region should the preview run in?', ['East', 'West']);
+const CACHE = question('Cache', 'Which cache should the preview use?', ['Redis', 'Memory']);
+const CACHE_2 = question('Cache', 'Which cache should the preview **and the workers** use?', ['Redis', 'Valkey']);
+
+/** The agent calls ForceTheQuestion again, from its own process (scripts/stub-codex.mjs, ASK MODE's `.then`). */
+const agentCalls = (args) => { writeFileSync(`${ASK_MARKER}.then.part`, JSON.stringify(args)); renameSync(`${ASK_MARKER}.then.part`, `${ASK_MARKER}.then`); };
+const answers = () => { try { return readFileSync(`${ASK_MARKER}.result`, 'utf8'); } catch { return ''; } };
+/** The ids Genie gave the questions asked so far, in order. */
+const ids = () => [...new Set(answers().match(/q_[0-9a-zA-Z-]{8,}/g) ?? [])];
+async function nthId(n) { for (const until = Date.now() + 30_000; Date.now() < until;) { if (ids().length >= n) return ids()[n - 1]; await sleep(200); } throw new Error(`the agent's question ${n} was never asked: ${answers().slice(-300)}`); }
+
+const ARROW_LEFT = { key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, nativeVirtualKeyCode: 37 };
+async function press(cdp, key) {
+    const k = typeof key === 'string' ? { key, text: key, unmodifiedText: key } : key;
+    await cdp.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...k });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...k, text: undefined, unmodifiedText: undefined });
+}
+async function type(cdp, text, gapMs = 40) { for (const ch of text) { await press(cdp, ch); await sleep(gapMs); } }
+/** Everything a person would see of the question in `scope`, and where their cursor is. */
+const seen = async (cdp, scope) => JSON.parse(await cdp.evaluate((sel) => {
+    const at = document.querySelector(sel);
+    const note = at?.querySelector('[data-question-note="0"]') ?? null;
+    const words = (s) => at?.querySelector(s)?.textContent ?? null;
+    return JSON.stringify({
+        shown: Boolean(at), text: note?.value ?? null, typing: note !== null && document.activeElement === note, cursor: note ? [note.selectionStart, note.selectionEnd] : null,
+        question: words('[data-question-text="0"]'), changed: words('[data-question-changed]'), left: words('[data-question-left]'), gone: words('[data-question-picks-gone]'),
+        picked: [...(at?.querySelectorAll('[data-question-option][aria-pressed="true"]') ?? [])].map((o) => o.getAttribute('data-question-option')),
+        actions: [...(at?.querySelectorAll('form [data-action]') ?? [])].map((b) => b.getAttribute('data-action')),
+    });
+}, scope));
+const has = (cdp, label, selector, ms) => waitOn(cdp, label, [(sel) => Boolean(document.querySelector(sel)), selector], ms);
+/**
+ * THE SENTENCE: "use the one", the cursor moved back into it, and then more words typed there while `happens` reaches the page.
+ * The keys go on until `sign` is on screen and some way past it.
+ */
+async function typeWhile(cdp, scope, happens, sign, words) {
+    await type(cdp, 'use the one');
+    for (let i = 0; i < 3; i++) await press(cdp, ARROW_LEFT);
+    const before = await seen(cdp, scope);
+    await type(cdp, words.slice(0, 4));
+    happens();
+    let typed = words.slice(0, 4);
+    let arrivedAt = -1;
+    for (const ch of words.slice(4)) {
+        await press(cdp, ch); typed += ch; await sleep(60);
+        if (arrivedAt < 0 && await cdp.evaluate((sel) => Boolean(document.querySelector(sel)), `${scope} ${sign}`)) arrivedAt = typed.length;
+    }
+    return { before, arrivedAt, keys: words.length, want: { text: `use the ${words}one`, cursor: [8 + words.length, 8 + words.length] } };
+}
+const WORDS = 'fast and local kind of engine, because it starts in a second here, the small ';
+const kept = (now, run) => now.text === run.want.text && now.typing && JSON.stringify(now.cursor) === JSON.stringify(run.want.cursor);
+const inTime = (run) => run.arrivedAt > 0 && run.arrivedAt < run.keys;
+/** What the person sent the agent, newest last. */
+const mailTo = async () => { const key = [AGENT.id, 'human'].sort().join('|'); const data = JSON.parse(await main.evaluate((k) => window.genieTest.features.act({ kind: 'inbox.thread', key: k, limit: 20 }).then((d) => JSON.stringify(d?.inbox?.thread ?? null)), key)); return (data?.messages ?? []).filter((m) => m.from === 'human').map((m) => m.text ?? ''); };
+async function mailWith(pattern) { for (const until = Date.now() + 20_000; Date.now() < until;) { const m = (await mailTo()).find((t) => pattern.test(t)); if (m) return m; await sleep(400); } return null; }
+
+let failed = false;
+try {
+    const page = await (async () => { const until = Date.now() + 90_000; while (Date.now() < until) { try { const p = mainWindow(await targets()); if (p) return p; } catch { /* not up */ } await sleep(500); } return null; })();
+    if (!page) throw new Error('the Electron window never appeared on its debugger port');
+    main = await Cdp.connect(page.webSocketDebuggerUrl);
+    await main.send('Runtime.enable');
+    await main.send('Page.enable');
+    await main.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await waitForPageProbe(main);
+    check('0. the app is up, on a seeded home of its own', await has(main, 'the Dashboard', '[data-surface="dashboard"]', 60_000));
+    if (await has(main, "the What's new window (if it shows)", '[data-action="whats-new-close"]', 15_000)) {
+        const closed = await closeWhatsNew((e) => main.evaluate(e));
+        check("0b. the What's new window is closed with its Close button", closed.closed);
+    }
+
+    writeFileSync(ASK_MARKER, JSON.stringify({ owner: process.pid, questions: ENGINE, quiet: true }));
+    await main.evaluate((id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), AGENT.id);
+    await waitOn(main, `${AGENT.key}'s session`, [(id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), AGENT.id], 60_000);
+    await main.evaluate((id) => window.genieTest.prompt(id, 'ask me which engine to use').then((r) => JSON.stringify(r)), AGENT.id);
+    let qt = null;
+    for (const until = Date.now() + 60_000; !qt && Date.now() < until;) { try { qt = await questionTarget(); } catch { /* not up */ } if (!qt) await sleep(500); }
+    if (!check('1. the agent asked and the question window opened', qt !== null, answers().slice(-300))) throw new Error('no question window');
+    ask = await Cdp.connect(qt.webSocketDebuggerUrl);
+    await ask.send('Runtime.enable');
+    await ask.send('Page.enable');
+    await ask.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    const engineId = await nthId(1);
+    const WINDOW = '[data-question-window]';
+    await has(ask, 'the question', `${WINDOW} [data-question-note="0"]`, 20_000);
+
+    // THE UPDATE ARRIVES MID-SENTENCE.
+    check('2. SQLite is picked and the cursor is in the note', await click(ask, '[data-question-option="SQLite"]') && await click(ask, '[data-question-note="0"]'));
+    const updated = await typeWhile(ask, WINDOW, () => agentCalls({ action: 'update', questionId: engineId, questions: ENGINE_2 }), '[data-question-changed]', WORDS);
+    proof.seen.updated = { ...updated, now: await seen(ask, WINDOW) };
+    check('3. CONTROL: the keys were typed into the middle of the sentence, and the update came between two of them', JSON.stringify(updated.before.cursor) === '[8,8]' && inTime(updated), { arrivedAt: updated.arrivedAt, keys: updated.keys });
+    check('4. updated while typing: every character is there, and the cursor is where it was', kept(proof.seen.updated.now, updated), proof.seen.updated.now);
+    check('5. the version begun on is still the one shown, and the window says who changed it', /should the build use\?/.test(proof.seen.updated.now.question ?? '') && /meridian changed this question/.test(proof.seen.updated.now.changed ?? '') && proof.seen.updated.now.picked[0] === 'SQLite', proof.seen.updated.now);
+    await shot(ask, '01-updated-while-typing');
+
+    // THE NEW VERSION, one press away.
+    check('6. "Show the new version" takes a click', await click(ask, '[data-action="question-show-new"]'));
+    await sleep(300);
+    const fresh = proof.seen.fresh = await seen(ask, WINDOW);
+    check('7. the new wording, the note carried over whole, the pick that is gone named', /and the tests use\?/.test(fresh.question ?? '') && fresh.text === updated.want.text && fresh.picked.length === 0 && /SQLite/.test(fresh.gone ?? '') && fresh.changed === null, fresh);
+    await shot(ask, '02-new-version');
+
+    // WITHDRAWN MID-SENTENCE.
+    check('8. the cursor is in the note again', await click(ask, '[data-question-note="0"]'));
+    await ask.evaluate((sel) => { const f = document.querySelector(sel); f.select(); }, '[data-question-note="0"]');
+    const withdrawn = await typeWhile(ask, WINDOW, () => agentCalls({ action: 'cancel', questionId: engineId }), '[data-question-left]', WORDS);
+    const after = proof.seen.withdrawn = await seen(ask, WINDOW);
+    check('9. withdrawn while typing: every character is there, and the cursor is where it was', inTime(withdrawn) && kept(after, withdrawn), { arrivedAt: withdrawn.arrivedAt, ...after });
+    check('10. it says so, and offers to send it, to copy it and to close it', /no longer asked/.test(after.left ?? '') && ['question-tell', 'question-copy', 'question-let-go'].every((a) => after.actions.includes(a)) && !after.actions.includes('deck-submit'), after.actions);
+    await shot(ask, '03-withdrawn-while-typing');
+    check('11. Send takes a click', await click(ask, '[data-action="question-tell"]'));
+    const told = proof.seen.told = await mailWith(/no longer asked when I sent this/);
+    check('12. the agent got what was written, as a message', told !== null && told.includes(withdrawn.want.text), told);
+    let closed = false;
+    for (const until = Date.now() + 20_000; !closed && Date.now() < until;) { closed = (await questionTarget()) === null; if (!closed) await sleep(300); }
+    check('13. with nothing left in it, the window closed', closed);
+    ask.close(); ask = undefined;
+
+    // THE DASHBOARD: two questions, the first one updated and moved under the second while its note is typed in.
+    agentCalls({ action: 'ask', questions: CACHE });
+    const cacheId = await nthId(2);
+    agentCalls({ action: 'ask', questions: REGION });
+    const regionId = await nthId(3);
+    const CACHE_ROW = `[data-deck-item="${cacheId}"]`;
+    const REGION_ROW = `[data-deck-item="${regionId}"]`;
+    // Its badge on the agent's row opens what waits under it.
+    const BADGE = `[data-waiting-badges="${AGENT.id}"] [data-waiting-badge]`;
+    await has(main, "the agent's badge", BADGE);
+    if (!(await main.evaluate((sel) => Boolean(document.querySelector(sel)), CACHE_ROW))) await click(main, BADGE);
+    check('14. both questions are on the Dashboard, under their agent', await has(main, 'the first', `${CACHE_ROW} [data-question-note="0"]`) && await has(main, 'the second', `${REGION_ROW} [data-question-note="0"]`));
+    const order = () => main.evaluate((a, b) => { const x = document.querySelector(a), y = document.querySelector(b); return x && y ? (x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING ? 'first' : 'second') : null; }, CACHE_ROW, REGION_ROW);
+    const orderBefore = await order();
+    check('15. Memory is picked and the cursor is in the note', await click(main, `${CACHE_ROW} [data-question-option="Memory"]`) && await click(main, `${CACHE_ROW} [data-question-note="0"]`));
+    const moved = await typeWhile(main, CACHE_ROW, () => agentCalls({ action: 'update', questionId: cacheId, questions: CACHE_2, priority: 'low' }), '[data-question-changed]', WORDS);
+    const deck = proof.seen.deck = { now: await seen(main, CACHE_ROW), orderBefore, orderAfter: await order(), arrivedAt: moved.arrivedAt };
+    check('16. CONTROL: the update came between two keys, and moved the row under the other one', inTime(moved) && orderBefore === 'first' && deck.orderAfter === 'second', deck);
+    check('17. on the Dashboard: every character is there, and the cursor is where it was', kept(deck.now, moved), deck.now);
+    check('18. the version begun on is still the one shown, and the row says who changed it', /preview use\?/.test(deck.now.question ?? '') && /meridian changed this question/.test(deck.now.changed ?? ''), deck.now);
+    await shot(main, '04-deck-updated-while-typing');
+
+    // AN ANSWER TO THE VERSION BEGUN ON IS TOLD AS THAT.
+    check('19. Answer takes a click', await click(main, `${CACHE_ROW} [data-action="deck-submit"]`));
+    const old = proof.seen.oldAnswer = await mailWith(/Answer to version 1 of your question/);
+    check('20. the agent is told which version was answered, with its wording and the pick', old !== null && /at version 2 now/.test(old) && /Which cache should the preview use\?/.test(old) && /Memory/.test(old) && old.includes(moved.want.text), old);
+
+    check('21. the cursor is in the other question\'s note', await click(main, `${REGION_ROW} [data-question-note="0"]`));
+    const gone = await typeWhile(main, REGION_ROW, () => agentCalls({ action: 'cancel', questionId: regionId }), '[data-question-left]', WORDS);
+    const row = proof.seen.deckWithdrawn = await seen(main, REGION_ROW);
+    check('22. withdrawn while typing on the Dashboard: every character is there, and the cursor is where it was', inTime(gone) && kept(row, gone), { arrivedAt: gone.arrivedAt, ...row });
+    await shot(main, '05-deck-withdrawn-while-typing');
+    check('23. Close takes a click', await click(main, `${REGION_ROW} [data-action="question-let-go"]`));
+    check('24. and only then it leaves', await waitOn(main, 'the row to go', [(sel) => !document.querySelector(sel), REGION_ROW], 10_000));
+
+    await main.evaluate((hash) => { window.location.hash = hash; return true; }, `genie://dashboard?inbox=${encodeURIComponent([AGENT.id, 'human'].sort().join('|'))}`);
+    check('25. the agent\'s inbox shows the version answered', await waitOn(main, 'the answer in the Inbox', () => document.body.innerText.includes('Answer to version 1 of your question'), 15_000));
+    await shot(main, '06-agent-mail');
+} catch (error) {
+    failed = true;
+    say(`FAIL ${error?.stack ?? error}`);
+    proof.error = String(error?.message ?? error);
+    for (const [c, n] of [[ask, '99-failed-question'], [main, '99-failed-main']]) { try { if (c) await shot(c, n); } catch { /* no window */ } }
+    try { if (existsSync(`${ASK_MARKER}.result`)) proof.notes.push(readFileSync(`${ASK_MARKER}.result`, 'utf8')); } catch { /* none */ }
+}
+for (const c of [ask, main]) c?.close();
+proof.ok = !failed && proof.checks.every((c) => c.ok);
+writeFileSync(join(OUT, 'proof.json'), `${JSON.stringify(proof, null, 2)}\n`);
+say(proof.ok ? 'ALL PROVEN' : `NOT PROVEN: ${proof.checks.filter((c) => !c.ok).map((c) => c.name).join('; ') || proof.error}`);
+await finish(proof.ok ? 0 : 1);

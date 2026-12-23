@@ -291,7 +291,7 @@ export class HostFeatures {
         } } : {}) };
         const deck = this.ports.deck;
         try {
-            const handled = await this.#applyMail(action, next) || await applyPersonalFeatureAction(this.#services, action, state, next,
+            const handled = await this.#applyMail(action, next, context) || await applyPersonalFeatureAction(this.#services, action, state, next,
                 { remoteAccess: { apply: () => this.ports.applyRemote() }, ...(ui?.openFlowEditor ? { openFlowEditor: route => ui.openFlowEditor!(route) } : {}) },
                 featureOriginOf(context, caller.picks))
                 || (this.#hosting ? await applyHostingFeatureAction(this.#hosting, action, state, next,
@@ -339,10 +339,15 @@ export class HostFeatures {
     }
 
     /** THE SIDEBAR INBOX (Tynn #1135): Genie Mail's list and one message, answered to the action that asked. */
-    async #applyMail(action: FeatureAction, next: FeatureState): Promise<boolean> {
-        if (action.kind !== 'mail.list' && action.kind !== 'mail.read') return false;
+    async #applyMail(action: FeatureAction, next: FeatureState, context: CallContext): Promise<boolean> {
+        if (action.kind !== 'mail.list' && action.kind !== 'mail.read' && action.kind !== 'mail.setUp') return false;
         if (!this.#mail) throw new Error('this Genie has no Genie Mail (doctor mode runs none); nothing was read');
-        if (action.kind === 'mail.list') next.mailList = await this.#mail.list(typeof action.limit === 'number' && Number.isFinite(action.limit) ? action.limit : undefined);
+        // Making and starting an engine on this machine is its owner's; a guest is answered with how it stands (Tynn #1242).
+        const setUp = context.isOwner && !context.readonly;
+        if (action.kind === 'mail.setUp') {
+            if (!setUp) throw new Error('only this machine’s owner sets Genie Mail up');
+            await this.#mail.setUp();
+        } else if (action.kind === 'mail.list') next.mailList = await this.#mail.list(typeof action.limit === 'number' && Number.isFinite(action.limit) ? action.limit : undefined, { setUp });
         else next.mailMessage = await this.#mail.read(action.id);
         return true;
     }

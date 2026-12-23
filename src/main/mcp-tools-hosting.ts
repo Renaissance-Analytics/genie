@@ -10,7 +10,7 @@ import { validateServiceForm, type ServiceForm, type SiteForm, type SiteMode } f
 import { normalizeSiteName } from '../core/gen-name.js';
 import { pinWords } from '../core/php-versions.js';
 import type { Stack } from '../core/serve-config.js';
-import { mailpitInboxUrl } from '../core/mailpit-name.js';
+import { mailpitInboxUrl, mailpitNameLeadsTo, opensInDrawer } from '../core/mailpit-name.js';
 import { CUSTOM_KINDS, DEFAULT_CUSTOM_NAME, engineKindOf, imageFor, SERVICE_CATALOG, sliceIsDroppable, variantExtensions, type ServiceInstance } from '../core/services.js';
 import {
     createService, createSite, detachService, detectSite, openSite, removeService, removeSite, restartSite, serviceLogs, siteDefaultsIn, siteEditProblems, siteEditTarget, siteLogs, siteStatus, startService, startSite, stopService, stopSite, updateService, updateSite, useService,
@@ -163,7 +163,7 @@ function visibleTo(i: ServiceInstance, workspaceId: string): boolean {
  * An engine without its credentials: an answer never carries one (`env` is where a process's connection lives).
  * `inUse` = this is the engine of its kind the workspace's env comes from (core/services.ts `chooseEngines`).
  */
-function serviceView(i: ServiceInstance, workspaceId: string, status?: Pick<EngineStatusView, 'status' | 'note'>, inUse?: ReadonlySet<string>): Record<string, unknown> {
+function serviceView(s: HostingServices, i: ServiceInstance, workspaceId: string, status?: Pick<EngineStatusView, 'status' | 'note'>, inUse?: ReadonlySet<string>): Record<string, unknown> {
     // A multi-tenant engine (adopted, or a new shared one) is active per workspace: its slice's.
     const active = i.slices !== undefined ? i.slices[workspaceId]?.active === true : i.active;
     return {
@@ -185,7 +185,8 @@ function serviceView(i: ServiceInstance, workspaceId: string, status?: Pick<Engi
         ...(sliceIsDroppable(i.engine) && workspaceId === OS_WORKSPACE && i.slices ? { apps: Object.entries(i.slices).map(([ws, s]) => ({ workspaceId: ws, id: s.identifier, key: s.identifier })) } : {}),
         // The surfaces beside the primary port, by name — and Mailpit's web inbox as the address to open.
         ...(i.publishedPorts && Object.keys(i.publishedPorts).length > 0 ? { surfaces: { ...i.publishedPorts } } : {}),
-        ...(mailpitInboxUrl(i) !== null ? { inbox: mailpitInboxUrl(i) } : {}),
+        // Genie's own while `mail.gen` is Genie 1's: that address is somebody else's mail, so what does read it is named (Tynn #1242).
+        ...(mailpitInboxUrl(i) === null ? {} : opensInDrawer(i) && !mailpitNameLeadsTo(i, s.engines.list()) ? { readMail: 'its mail is read with the `mail` tool' } : { inbox: mailpitInboxUrl(i) }),
         ...(i.engine === 'custom' && i.image ? { image: i.image } : {}),
         ...(i.adopted ? { takenOverFromGenie1: true } : {}),
         ...(status ? { status: status.status, ...(status.note ? { note: status.note } : {}) } : {}),
@@ -271,7 +272,7 @@ export function hostingTools(deps: HostingToolsDeps): Registration[] {
                 case 'list': {
                     const views = (await s.engineStatuses()).filter((v) => visibleTo(v.instance, caller.workspaceId));
                     const inUse = inUseBy(s, caller.workspaceId);
-                    return ok({ ok: true, services: views.map((v) => serviceView(v.instance, caller.workspaceId, v, inUse)) });
+                    return ok({ ok: true, services: views.map((v) => serviceView(s, v.instance, caller.workspaceId, v, inUse)) });
                 }
                 case 'env': {
                     const { variables, masked } = maskEnv(s.engines.envFor(caller.workspaceId));
@@ -362,7 +363,7 @@ export function hostingTools(deps: HostingToolsDeps): Registration[] {
                     const r = await createService(s, form, true);
                     if (r.kind === 'problems') return err(r.problems.map((p) => p.message).join(' '), { problems: r.problems });
                     if (r.kind === 'needs-consent') return err(`${r.image} was not pulled: ${r.note}`);
-                    return ok({ ok: true, outcome: r.kind, service: serviceView(r.instance, caller.workspaceId, await statusOf(r.instance.id), inUseBy(s, caller.workspaceId)), note: ENV_NOTE });
+                    return ok({ ok: true, outcome: r.kind, service: serviceView(s, r.instance, caller.workspaceId, await statusOf(r.instance.id), inUseBy(s, caller.workspaceId)), note: ENV_NOTE });
                 }
                 case 'createDatabase': {
                     const i = own(str(args.id));
@@ -379,7 +380,7 @@ export function hostingTools(deps: HostingToolsDeps): Registration[] {
                     const verdict = await deps.approve(caller, 'services.createDatabase', `the database ${database} on ${labelOf(i)} (127.0.0.1:${i.publishedPort}), owned by this workspace’s role ${owner}${extensions} — created by Genie as the engine’s superuser; no other workspace can connect to it`, context);
                     if (verdict !== 'allowed') return err(refusalWords(verdict, `creating the database ${database}`, 'nothing was created'));
                     const r = await s.engines.createDatabase(i.id, caller.workspaceId, database);
-                    return ok({ ok: true, database: r.database, owner: r.owner, service: serviceView(r.instance, caller.workspaceId, await statusOf(i.id), inUseBy(s, caller.workspaceId)), note: `connect as this workspace’s own user (the env’s DB_USERNAME / PGUSER) with ${r.database} as the database; the env’s DB_DATABASE still names the workspace’s own one` });
+                    return ok({ ok: true, database: r.database, owner: r.owner, service: serviceView(s, r.instance, caller.workspaceId, await statusOf(i.id), inUseBy(s, caller.workspaceId)), note: `connect as this workspace’s own user (the env’s DB_USERNAME / PGUSER) with ${r.database} as the database; the env’s DB_DATABASE still names the workspace’s own one` });
                 }
                 case 'use':
                 case 'detach': {
@@ -391,7 +392,7 @@ export function hostingTools(deps: HostingToolsDeps): Registration[] {
                     if (action === 'detach' && i.scope.kind !== 'shared') return err(`${labelOf(i)} is this workspace’s own engine: stop or remove it to stop using it; nothing was done`);
                     if (action === 'use' && i.scope.kind === 'shared' && i.slices === undefined && !i.active) return err(`${labelOf(i)} is shared with one connection for every workspace and is not its engine’s active version; it cannot be chosen for one workspace; nothing was done`);
                     if (action === 'use' && i.engine === 'custom' && i.kind === undefined) return err(`the custom image ${i.version} has not said which engine it is (add it again with \`kind\`), so it cannot be this workspace’s engine of a kind; nothing was done`);
-                    if (action === 'use' && before?.id === i.id && !i.detached?.includes(caller.workspaceId)) return ok({ ok: true, using: serviceView(i, caller.workspaceId, await statusOf(i.id), inUseBy(s, caller.workspaceId)), note: `this workspace already uses ${labelOf(i)} for ${kind}; the person was not asked` });
+                    if (action === 'use' && before?.id === i.id && !i.detached?.includes(caller.workspaceId)) return ok({ ok: true, using: serviceView(s, i, caller.workspaceId, await statusOf(i.id), inUseBy(s, caller.workspaceId)), note: `this workspace already uses ${labelOf(i)} for ${kind}; the person was not asked` });
                     if (action === 'detach' && i.detached?.includes(caller.workspaceId)) return ok({ ok: true, detached: i.id, note: `this workspace is already detached from ${labelOf(i)}; the person was not asked` });
                     const now = before ? labelOf(before) : `no ${kind}`;
                     const detail = action === 'use'
@@ -403,7 +404,7 @@ export function hostingTools(deps: HostingToolsDeps): Registration[] {
                     return ok({
                         ok: true,
                         kind,
-                        using: choice.chosen ? serviceView(choice.chosen, caller.workspaceId, await statusOf(choice.chosen.id), inUseBy(s, caller.workspaceId)) : null,
+                        using: choice.chosen ? serviceView(s, choice.chosen, caller.workspaceId, await statusOf(choice.chosen.id), inUseBy(s, caller.workspaceId)) : null,
                         ...(choice.chosen ? {} : { note: `this workspace now has no ${kind}: its processes get no ${kind} variables from Genie. A .env Genie wrote earlier still names the old engine until it is edited` }),
                         ...(choice.chosen ? { note: ENV_NOTE } : {}),
                     });
@@ -412,7 +413,7 @@ export function hostingTools(deps: HostingToolsDeps): Registration[] {
                     const i = own(str(args.id));
                     if (typeof i === 'string') return err(i);
                     await startService(s, i.id);
-                    return ok({ ok: true, service: serviceView(i, caller.workspaceId, await statusOf(i.id)) });
+                    return ok({ ok: true, service: serviceView(s, i, caller.workspaceId, await statusOf(i.id)) });
                 }
                 case 'stop': {
                     const i = own(str(args.id));
@@ -420,7 +421,7 @@ export function hostingTools(deps: HostingToolsDeps): Registration[] {
                     const notMine = mineOutright(i);
                     if (notMine) return err(notMine);
                     await stopService(s, i.id);
-                    return ok({ ok: true, service: serviceView(i, caller.workspaceId, await statusOf(i.id)) });
+                    return ok({ ok: true, service: serviceView(s, i, caller.workspaceId, await statusOf(i.id)) });
                 }
                 case 'update': {
                     const i = own(str(args.id));
@@ -432,7 +433,7 @@ export function hostingTools(deps: HostingToolsDeps): Registration[] {
                     if (verdict !== 'allowed') return err(refusalWords(verdict, 'updating this engine', 'nothing was updated'));
                     const r = await updateService(s, i.id, { consent: true, confirmed: true, expectedImage: preview.image, approvedDependents: preview.dependents });
                     if (r.kind === 'needs-consent') return err('the engine image or its dependents changed after approval; ask again so the person can review the new impact');
-                    return ok({ ok: true, update: r, service: serviceView(i, caller.workspaceId, await statusOf(i.id)) });
+                    return ok({ ok: true, update: r, service: serviceView(s, i, caller.workspaceId, await statusOf(i.id)) });
                 }
                 case 'remove': {
                     // Refused outright, never put to the person: an agent does not delete data, approved or not.
@@ -647,7 +648,7 @@ export const SERVICES_TOOL: BuiltinTool = declareBuiltinTool(
         + 'Genie pulls the image, creates, starts and stops the container, and gives every terminal and site in this workspace the connection variables (DB_*, DATABASE_URL, REDIS_URL, MAIL_*, REVERB_*, MEILISEARCH_*, AWS_*…). '
         + 'Actions: `catalog` — the engines and versions Genie offers, with each image and variant (postgres: `pgvector`). '
         + '`update` {id} — the person approves a fresh pull of this engine’s existing image tag and recreation in place. The approval names every affected workspace/site/process. Name, data volumes, ports and credentials stay; a stopped engine stays stopped. '
-        + '`list` — this workspace’s engines and the shared ones, with live status (Mailpit’s `inbox` is its web inbox); `inUse` marks the one of each kind the env comes from. '
+        + '`list` — this workspace’s engines and the shared ones, with live status (Mailpit’s `inbox` is its web inbox; without one, `readMail` says what reads its mail); `inUse` marks the one of each kind the env comes from. '
         + '`env` — the variables a process here gets: names and values, secrets masked. '
         + '`logs` {id, tail?} — the last lines the engine wrote (default 500), credentials masked. '
         + '`exec` {command, cwd? (a folder in this workspace; default its root)} — run ONE command line (a migration, a seed, a database client) through the shell WITH this workspace’s current service variables; the person approves the command first; answers its exit code and output, every credential masked. Use it rather than reading Genie’s files for a password. '

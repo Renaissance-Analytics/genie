@@ -15,9 +15,9 @@
  */
 
 import type { ToolStatus } from '../core/toolchain.js';
-import { PREREQUISITES } from '../core/toolchain.js';
+import { PREREQUISITES, updateTarget } from '../core/toolchain.js';
 import { DOCKER_DAEMON_WORDS } from '../core/docker-engine.js';
-import { patchWithinLine } from '../core/toolchain-update.js';
+import { newerOnLine, patchWithinLine } from '../core/toolchain-update.js';
 import type { FeatureAction, InstallPreview, ToolchainSection } from './features.js';
 
 /** A language Genie keeps versions of: its versions view, its default, and its install/remove actions. */
@@ -44,7 +44,7 @@ export const toolTitle = (key: string): string => TITLES[key] ?? key;
 export const cardKeyOfTool = (tool: string): string => (tool === 'rustc' ? 'rust' : tool);
 
 /**
- * - `ok`: installed, current; `quiet`: installed, newest not known (never the word "unknown", TC1);
+ * - `ok`: installed, current; `quiet`: installed, newest not known, or newer than Genie can go to (never the word "unknown", TC1);
  * - `update`: a newer version is offered; `problem`: it needs the person (the strip says why); `missing`: not here.
  */
 export type CardState = 'ok' | 'quiet' | 'update' | 'problem' | 'missing';
@@ -92,7 +92,7 @@ export function patchFor(lang: LangKey, version: string, view: View): string | n
 const stateOfTool = (t: ToolStatus): CardState =>
     t.tone === 'broken' || t.tone === 'security-update' || t.signedOut === true || t.daemon !== undefined ? 'problem'
     : t.tone === 'not-installed' ? 'missing'
-    : t.tone === 'update-available' ? 'update'
+    : updateTarget(t) !== null ? 'update'
     : t.tone === 'up-to-date' ? 'ok'
     : 'quiet';
 
@@ -113,14 +113,17 @@ function langCard(tc: ToolchainSection, lang: LangKey, view: View, tool: ToolSta
     // Java: the newest LTS line; the others: what main lists first (its newest).
     const first = lang === 'java' ? [...addable].sort((a, b) => (b.line ?? 0) - (a.line ?? 0))[0] : addable[0];
     const missing = view.managed.length === 0 && view.system === null && (tool === null || tool.installed === null);
+    // Beside the system's copy only what is newer on its line is a button (Tynn #1239); anything else of Genie's is in the panel.
+    const overSystem = sideBySide && view.managed.length === 0 && view.system !== null && !view.installRefused ? newerOnLine(lang, view.system.version, view.available) : null;
     const primary = !sideBySide ? undefined
         : patched?.version ? { kind: 'patch' as const, from: patched.from, version: patched.version }
-        : view.managed.length === 0 && !view.installRefused && first ? { kind: 'install' as const, version: first.version, label: installLabel(lang, first) }
+        : overSystem !== null ? { kind: 'install' as const, version: overSystem, label: `Install ${overSystem}` }
+        : view.managed.length === 0 && view.system === null && !view.installRefused && first ? { kind: 'install' as const, version: first.version, label: installLabel(lang, first) }
         : undefined;
     const state: CardState = tool !== null && stateOfTool(tool) === 'problem' ? 'problem'
         : advisory ? 'problem'
         : missing ? 'missing'
-        : patched?.version || (tool !== null && tool.tone === 'update-available') ? 'update'
+        : patched?.version || overSystem !== null ? 'update'
         : tool !== null ? stateOfTool(tool)
         : 'ok';
     return {
@@ -248,10 +251,10 @@ export function toolchainProblems(tc: ToolchainSection, servicesWaiting = 0): To
     // Security first.
     for (const c of cards.values()) {
         if (c.tool && c.tool.tone === 'security-update') {
-            const to = c.tool.patch ?? c.tool.latest ?? undefined;
+            const to = updateTarget(c.tool);
             out.push({
                 key: c.key, card: c.key, title: `${c.title}${c.tool.installed ? ` ${c.tool.installed}` : ''} has a security fix`, why: c.tool.advisory ?? null,
-                label: to ? `Update to ${to}` : 'Update', action: { kind: 'toolchain.update', tool: c.tool.tool, ...(to ? { version: to } : {}) },
+                label: to !== null ? `Update to ${to}` : 'Details', action: to !== null ? { kind: 'toolchain.update', tool: c.tool.tool, version: to } : null,
             });
         }
         const view = c.lang ? langView(tc, c.lang) : undefined;
