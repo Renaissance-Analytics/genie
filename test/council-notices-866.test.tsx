@@ -603,7 +603,7 @@ describe('what the person decides', () => {
         const ref = await r.propose();
         await r.told();
         const [item] = r.items();
-        expect(item).toMatchObject({ id: `council_ui-kit/${ref}/start`, title: `name-a asks to put ${ref} to the council UI kit`, agentId: 'agent-a', link: 'genie://agent/agent-a', workspaceId: null });
+        expect(item).toMatchObject({ id: `council_ui-kit/${ref}/start`, title: `name-a asks to put ${ref} to the council UI kit`, agentId: 'agent-a', link: `genie://councils/ui-kit/${ref}`, workspaceId: null });
         for (const words of ['Approve opens the vote now', 'name-a wrote, title: Use tabs', 'name-a wrote, summary: Tabs everywhere', 'name-a wrote, what is voted on: Replace spaces with tabs.', 'name-a wrote, for it: smaller', 'name-a wrote, against it: churn']) expect(r.text(item!)).toContain(words);
         expect(r.options(item!)).toEqual(['approve', 'reject']);
         await r.press(item!, 'approve', 'Go ahead.');
@@ -709,7 +709,7 @@ describe('what the person decides', () => {
         await r.told();
         const [item, ...more] = r.items();
         expect(more).toEqual([]);
-        expect(item).toMatchObject({ title: 'name-b is suspended from the council UI kit, and it must be asked', agentId: 'agent-b', link: 'genie://agent/agent-b' });
+        expect(item).toMatchObject({ title: 'name-b is suspended from the council UI kit, and it must be asked', agentId: 'agent-b', link: 'genie://councils/ui-kit' });
         for (const words of ['It is no longer registered in Genie.', 'No vote can start on style, icons in ui', 'bring it back in Genie and this goes away by itself']) expect(r.text(item!)).toContain(words);
         await expect(r.propose()).rejects.toThrow('is suspended');
         r.restart();
@@ -1049,7 +1049,9 @@ describe('only the person decides', () => {
         const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f)).map((f) => f.replaceAll('\\', '/'));
         const holding = (re: RegExp) => files.filter((f) => re.test(readFileSync(join(root, f), 'utf8'))).sort();
         expect(holding(/councilNotices\??\.answer\(/)).toEqual(['main/deck-answer.ts']);
-        expect(holding(/\.(?:letStart|decide)\(council, ref/)).toEqual(['main/council-notices.ts']);
+        // ...nor the Councils page's (Tynn #867): the store's decisions have these two callers, and the page's one method no other.
+        expect(holding(/\.(?:letStart|decide)\(council(?:\.id)?, (?:p\.)?ref/)).toEqual(['main/council-notices.ts', 'main/council-page.ts']);
+        expect(holding(/'councils\.act'/)).toEqual(['core/remote-protocol.ts', 'main/council-page.ts', 'main/remote-host.ts', 'renderer/remote-bridge.ts']);
         const host = readFileSync(join(root, 'main/genie-host.ts'), 'utf8');
         expect(host.indexOf('startCouncilNotices(councilNotices')).toBeGreaterThan(host.indexOf('wireHostMailWake({'));
         expect(host).toMatch(/clocks\.push\(startCouncilNotices\(/);

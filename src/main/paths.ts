@@ -1,4 +1,4 @@
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /**
@@ -44,6 +44,9 @@ export function genieHome(home: string = homedir()): string {
 
 /** The person's OS profile, for reading/updating their shell startup files; never a root for Genie's data. */
 export function userHome(): string { return homedir(); }
+
+/** The OS's temp folder, to know a program's own files there (Tynn #1192); never a place for Genie's. */
+export function osTempFolder(): string { return tmpdir(); }
 
 /** The existing provider homes are recorded as legacy references only; accounts never inspect their contents. */
 export function legacyProviderHomes(env: Readonly<Record<string, string | undefined>> = process.env, home: string = homedir()): { claude: string; codex: string } {
