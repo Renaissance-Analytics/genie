@@ -31,7 +31,7 @@ const ELSEWHERE = [
     'timeout 5 npm test', 'timeout 5 npm *', 'timeout 5 npm run *', 'timeout -k 1 5 npm *', 'time npm *', 'nice -n 5 make *', 'nohup node *', 'stdbuf -o0 grep *', 'xargs rm *', 'xargs -n 1 echo *', 'xargs -I {} cp {} *', 'env', 'env npm *', 'env A=1 npm *', 'A=1 npm *', 'NODE_ENV=test npm test',
     'command -v *', 'command -V *', 'command ls *', 'timeout 5 env npm *', 'env A=1 timeout 5 npm test', 'timeout 5', 'timeout --help', 'git *', 'npm *', 'timeouts *', 'environment *', 'timeout 5 curlie *', 'timeout 5 curl-config *',
     'sudo npm *', 'sudo -u root npm *', 'sudo -n timeout 5 npm test',
-    'sudo -nu root npm *', 'sudo -uroot npm *', 'sudo -nuroot npm *', 'sudo -E npm *', 'xargs -0n 1 echo *', 'xargs -0n1 echo *', 'xargs -0I {} cp {} *', 'xargs -i cp {} *', 'xargs --replace cp {} *', 'timeout -vk 1 5 npm *', 'timeout -vk1 5 npm *', 'env -iu B npm *', 'nice -n5 make *', 'nice -5 make *', 'command -pv *',
+    'sudo -nu root npm *', 'sudo -uroot npm *', 'sudo -nuroot npm *', 'sudo -E npm *', 'xargs -0n 1 echo *', 'xargs -0n1 echo *', 'xargs -0I {} cp {} *', 'xargs -i cp {} *', 'xargs --replace cp {} *', 'xargs -i npm *', 'xargs --replace npm *', 'timeout -vk 1 5 npm *', 'timeout -vk1 5 npm *', 'env -iu B npm *', 'nice -n5 make *', 'nice -5 make *', 'command -pv *',
     // Measured: main's deny rule does not stop these, so nothing is lost without it.
     'sh -c *', 'bash -c *', 'npx *', 'npx -y *',
     // Measured: Claude Code does not run what is behind these on an allow rule for them alone.
