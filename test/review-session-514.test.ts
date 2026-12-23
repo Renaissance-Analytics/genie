@@ -58,6 +58,10 @@ describe('how it is launched', () => {
     it('the servers to leave out of Codex: the person\'s, and those of every project folder above the workspace', async () => {
         expect(codexServerNames('[mcp_servers.docs]\ncommand = "x"\n[mcp_servers.docs.env]\nA = "1"\n[mcp_servers."with space"]\n[other.mcp_servers_no]\nx = 1')).toEqual(['docs', 'with space']);
         expect(codexServerNames('mcp_servers.top = { command = "x" }\n[mcp_servers]\ninline = { command = "x" }\ndotted.command = "x"\n[tools]\nweb = true')).toEqual(['top', 'inline', 'dotted']);
+        // All of them in one table, on one line or more.
+        expect(codexServerNames('model = "x"\nmcp_servers = { docs = { command = "x", args = ["a, b = {", \'}\'], env = { A = "1" } }, "with space" = { url = "http://x" }, db.command = "x" }\n[tools]\nweb = true')).toEqual(['docs', 'with space', 'db']);
+        expect(codexServerNames('mcp_servers = {\n  docs = { command = "x" }, # one, two = 2\n  db = { command = "y" },\n}\nother = { no = 1 }')).toEqual(['docs', 'db']);
+        expect(codexServerNames('mcp_servers = {}\n[tools]\nmcp_servers = { no = 1 }')).toEqual([]);
         expect(codexServerNames('# [mcp_servers.commented]\nmodel = "x"')).toEqual([]);
         const root = await mkdtemp(join(tmpdir(), 'genie-514-toml-'));
         try {
