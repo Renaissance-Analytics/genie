@@ -7,7 +7,7 @@ import { absent, foldersAbove, partsOf, realPlace, statOf, under } from './real-
 import { frontmatter, installedPlugins, managedFolder, type SkillPlaces } from './skill-steps.js';
 
 /**
- * THE FILES CLAUDE CODE RUNS SOMETHING FROM BY ITSELF (Tynn #1192): its settings, its agents, its plugins, the lists of MCP
+ * THE FILES CLAUDE CODE RUNS SOMETHING FROM BY ITSELF (Tynn #1192): its settings, its agents, its plugins and modules, the lists of MCP
  * and language servers, a script one of those names, and what Genie passed at the launch. And THE FILES GENIE KEEPS FOR ITSELF
  * (data-root.ts lists them), and those git runs something from (git-files.ts). A write to one follows the agent's tool setting; any other write goes through at once. What such
  * a script loads in turn is project code, and is none of them.
@@ -29,7 +29,7 @@ export interface CommandFilePlaces extends SkillPlaces {
     readonly root: string;
 }
 
-const FOLDERS = ['agents', 'plugins'];
+const FOLDERS = ['agents', 'plugins', 'dev-mods'];
 const SETTINGS = ['settings.json', 'settings.local.json'];
 const SCHEDULE = 'scheduled_tasks.json';
 const SKILL_FOLDERS = ['skills', 'commands'];
