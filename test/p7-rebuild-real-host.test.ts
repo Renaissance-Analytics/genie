@@ -3,7 +3,7 @@ import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DeckItem } from '../src/core/deck.js';
 import { parseHostRecord, type HostRecord } from '../src/core/engine-protocol.js';
@@ -144,6 +144,8 @@ const LEFT_IN_THREADS = ['5ab2ad554899ec5e4af1175766e17108.json.lock', '5ab2ad55
 /** The STATE files of a folder under a root, by the rule table: never a raw listing, which reads another process's locks and temp files too. */
 const stateFilesOf = (root: string, folder: string): string[] => readdirSync(join(root, ...folder.split('/'))).filter((name) => classifyDataPath(`${folder}/${name}`)?.kind === 'state').sort();
 let keyFile: string;
+/** What that folder holds and no more: the two threads put there, and the log of the one agent the mail woke (`wokenAgentsLog`). */
+const knownThreads = (): string[] => [...Object.keys(THREADS), basename(threadLogFile('', agents[0]!.id))].sort();
 let origin: string;
 let workspace: string;
 let before: Awaited<ReturnType<typeof workOf>>;
@@ -243,7 +245,7 @@ describe('the fixture: a root a host really lived on', () => {
         expect(before.workspaces).toEqual(['ws']);
         expect(before.mail).toContain('mail that waited through the rebuild');
         expect(before.flows).toContain('the flow that came back');
-        expect(stateFilesOf(origin, 'runtime/sessions')).toEqual(Object.keys(THREADS).sort());
+        expect(stateFilesOf(origin, 'runtime/sessions')).toEqual(knownThreads());
         // CONTROL: the leftovers are really in that folder, beside the threads.
         for (const name of LEFT_IN_THREADS) expect(readdirSync(join(origin, 'runtime', 'sessions'))).toContain(name);
     });
@@ -263,11 +265,14 @@ describe.each([
     let own: OwnProtocolClient;
     let close: () => void;
     let deck: DeckItem[];
+    let cameAlong: string[];
 
     beforeAll(async () => {
         home = putBack({ secrets });
         // CONTROL: nothing of the machine came along.
         for (const m of ['runtime/host.json', 'runtime/host.token', 'runtime/machine.json', 'mcp-endpoint.json', 'runtime/children.json', 'runtime/ptys.json']) expect(existsSync(join(home, ...m.split('/'))), m).toBe(false);
+        // Listed before a host runs here: whatever is in the folder now came from the old machine.
+        cameAlong = readdirSync(join(home, 'runtime', 'sessions')).sort();
         host = await startHost(home, keyFile);
         ({ own, close } = await windowOn(host));
         deck = await attachDeck(own, expected);
@@ -275,9 +280,11 @@ describe.each([
     afterAll(async () => { close?.(); if (host) await stopHost(host); });
 
     it('NO LOCK AND NO TEMP FILE OF THE OLD MACHINE CAME ALONG: the threads folder put back holds the threads', () => {
+        // Every name, by no rule: a lock, a temp file or any other stranger would be in this list.
+        expect(cameAlong).toEqual(knownThreads());
         const there = readdirSync(join(home, 'runtime', 'sessions'));
         expect(there.filter((name) => LEFT_IN_THREADS.includes(name))).toEqual([]);
-        expect(stateFilesOf(home, 'runtime/sessions')).toEqual(Object.keys(THREADS).sort());
+        expect(stateFilesOf(home, 'runtime/sessions')).toEqual(knownThreads());
     });
 
     it('the host says it found its state with no machine files', () => {
