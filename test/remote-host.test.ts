@@ -335,11 +335,11 @@ describe('reads, writes, the baton', () => {
     });
 
     // Add workspace parity 11: New can now create a GitHub repository with the HOST's GitHub sign-in and push to it, and
-    // declare it on the host owner's Tynn project. Like every other add route, it changes the host itself: owner only.
-    it('New workspace (which may create a repository under the host owner’s GitHub) is the owner’s: a guest is refused (CONTROL: the owner)', async () => {
+    // declare it on the host owner's Tynn project. Like every other add route, it changes the host itself: it takes full control.
+    it('New workspace (which may create a repository under the host owner’s GitHub) takes full control: a guest of one workspace is refused (CONTROL: the owner)', async () => {
         const guest = await tynnLinkGuest('tynn');
         expect(await guest.call('baton.take')).toMatchObject({ ok: true });
-        expect(await guest.call('workspaces.create', 'acme', '/w', { kind: 'github', owner: 'ada', private: true })).toMatchObject({ ok: false, reason: expect.stringContaining('only its owner can') });
+        expect(await guest.call('workspaces.create', 'acme', '/w', { kind: 'github', owner: 'ada', private: true })).toMatchObject({ ok: false, reason: 'Only the owner of alphar, or someone with full control of the whole workstation, can do that' });
         // The control: the same call by the owner, once the guest has handed the baton back, goes through.
         expect(await guest.call('baton.release')).toMatchObject({ ok: true });
         const o = await owner('laptop');
@@ -348,29 +348,33 @@ describe('reads, writes, the baton', () => {
     });
 
     // Tynn #1184: a Deck answer to `tynnreq_` is decided in Tynn on the owner's sign-in.
-    it('an agent’s request to Tynn is answered by the owner; a workspace guest and a guest of the host are refused (CONTROL: the owner)', async () => {
+    it('an agent’s request to Tynn is answered by the owner and by a guest with full control; a workspace guest and any read-only link are refused', async () => {
         const answer = { kind: 'deck.answer', item: { id: 'tynnreq_r1' }, optionId: 'approve' };
         const everything = connectRelay({ label: 'wren', isOwner: false, workspaceId: null, readonly: false });
         await everything.hello({ kind: 'relay' }, 'wren');
         const looking = connectRelay({ label: 'finch', isOwner: true, workspaceId: null, readonly: true });
         await looking.hello({ kind: 'relay' }, 'finch');
-        for (const guest of [await tynnLinkGuest('tynn'), everything, looking]) {
+        const reading = connectRelay({ label: 'lark', isOwner: false, workspaceId: null, readonly: true });
+        await reading.hello({ kind: 'relay' }, 'lark');
+        for (const guest of [await tynnLinkGuest('tynn'), reading, looking]) {
             await guest.call('baton.take');
             expect(await guest.call('features.act', answer)).toMatchObject({ ok: false });
             await guest.call('baton.release');
         }
         expect(api.calls.map((c) => c.method)).not.toContain('features.act');
-        const o = await owner('laptop');
-        expect(await o.call('baton.take')).toMatchObject({ ok: true });
-        expect(await o.call('features.act', answer)).toMatchObject({ ok: true });
-        expect(api.calls.map((c) => c.method)).toContain('features.act');
+        for (const may of [await owner('laptop'), everything]) {
+            expect(await may.call('baton.take')).toMatchObject({ ok: true });
+            expect(await may.call('features.act', answer)).toMatchObject({ ok: true });
+            await may.call('baton.release');
+        }
+        expect(api.calls.filter((c) => c.method === 'features.act')).toHaveLength(2);
     });
 
     it('a workspace guest cannot use the owner pairing to read or triage Issues (CONTROL: the owner)', async () => {
         const guest = await tynnLinkGuest('tynn');
         expect(await guest.call('baton.take')).toMatchObject({ ok: true });
         for (const method of ['workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPageAction'] as const) {
-            expect(await guest.call(method, 'tynn', {})).toMatchObject({ ok: false, reason: expect.stringContaining('only its owner can') });
+            expect(await guest.call(method, 'tynn', {})).toMatchObject({ ok: false, reason: 'Only the owner of alphar, or someone with full control of the whole workstation, can do that' });
             expect(api.calls.map((c) => c.method)).not.toContain(method);
         }
         expect(await guest.call('baton.release')).toMatchObject({ ok: true });
@@ -382,11 +386,11 @@ describe('reads, writes, the baton', () => {
         }
     });
 
-    it('an upgrade is gated on OWNERSHIP, not the baton; lock is the owner’s kill-switch for every write', async () => {
+    it('an upgrade takes FULL CONTROL, not the baton; lock is the owner’s kill-switch for every write', async () => {
         const guest = await tynnLinkGuest('tynn');
         expect(await guest.call('baton.take')).toMatchObject({ ok: true });
-        expect(await guest.call('updates.install')).toEqual({ kind: 'result', id: 2, ok: false, reason: 'only the host owner may upgrade this Genie' });
-        expect(await guest.call('host.lock')).toEqual({ kind: 'result', id: 3, ok: false, reason: 'only the host owner may lock alphar' });
+        expect(await guest.call('updates.install')).toEqual({ kind: 'result', id: 2, ok: false, reason: 'only someone with full control of this Genie may upgrade it' });
+        expect(await guest.call('host.lock')).toEqual({ kind: 'result', id: 3, ok: false, reason: 'Only the owner of alphar can do that' });
 
         const o = await owner('laptop');
         expect(await o.call('updates.install')).toMatchObject({ ok: true, value: { report: 'stopped 2 processes' } });
@@ -399,7 +403,7 @@ describe('reads, writes, the baton', () => {
     it('host-only methods are refused with where to do them', async () => {
         const a = await owner('laptop');
         await a.call('baton.take');
-        expect(await a.call('features.setBrowserBounds', { x: 0, y: 0, width: 1, height: 1 })).toEqual({ kind: 'result', id: 2, ok: false, reason: "features.setBrowserBounds places a view on alphar's own window; there is nothing to do remotely" });
+        expect(await a.call('features.setBrowserBounds', { x: 0, y: 0, width: 1, height: 1 })).toEqual({ kind: 'result', id: 2, ok: false, reason: "that places a view in alphar's own window; there is nothing to do from another machine" });
         expect(api.calls.map((c) => c.method)).not.toContain('features.setBrowserBounds');
     });
 });
@@ -534,7 +538,6 @@ describe('a whole-workstation guest never receives the remote secrets in a push 
     // Deny by default: a channel the host has not classified, or one carrying a remote section, is not sent at all.
     const withheld: Array<[string, string, unknown]> = [
         ['a channel the host has not classified (even one carrying a remote section)', 'something-new', { remote: { pin: { code: '771122' } } }],
-        ['the host’s update state (a whole-workstation guest may not act on updates)', 'updates', { phase: 'ready' }],
     ];
     for (const [what, channel, payload] of withheld) {
         it(`never: ${what} — while the owner still receives it`, async () => {
@@ -545,6 +548,18 @@ describe('a whole-workstation guest never receives the remote secrets in a push 
             expect(await g.next()).toMatchObject({ kind: 'event', channel: 'agent:agent_b' });
         });
     }
+
+    it('the host’s update state: heard with full control, which may act on it; never once the person here has put them on View', async () => {
+        const { g, o } = await hostGuestAndOwner();
+        api.emit('updates', { phase: 'ready' });
+        for (const c of [g, o]) expect(await c.next()).toMatchObject({ kind: 'event', channel: 'updates', payload: { phase: 'ready' } });
+        host.setMode('wren', 'view');
+        api.emit('updates', { phase: 'later' });
+        api.emit('agent:agent_b', { agent: { id: 'agent_b' }, rows: [] });
+        const heard: Array<string | undefined> = [];
+        do heard.push(((await g.next()) as { channel?: string }).channel); while (!heard.includes('agent:agent_b'));
+        expect(heard).not.toContain('updates');
+    });
 
     it('still receives the whole workstation: every workspace’s snapshot, agents, activity and terminals (CONTROL)', async () => {
         const { g } = await hostGuestAndOwner();
@@ -600,11 +615,11 @@ describe('taking control (Tynn #529)', () => {
         expect(await a.call('baton.take')).toMatchObject({ kind: 'result', ok: true });
     });
 
-    it('a guest never takes control from the owner, and says so; the owner takes control from a guest (CONTROL)', async () => {
+    it('a guest of one workspace never takes control from the owner, and says so; the owner takes control from it (CONTROL)', async () => {
         const o = await owner('laptop');
         expect(await o.call('baton.take')).toMatchObject({ ok: true });
         const guest = await tynnLinkGuest('tynn');
-        expect(await guest.call('baton.take', { force: true })).toMatchObject({ kind: 'result', ok: false, reason: 'laptop is driving alphar, and only the owner can take control from the owner' });
+        expect(await guest.call('baton.take', { force: true })).toMatchObject({ kind: 'result', ok: false, reason: 'laptop is driving alphar, and only someone with full control of it can take control from them' });
         expect(await o.call('prompt', 'agent_a', 'still mine')).toMatchObject({ ok: true });
 
         // The control: the guest drives; the owner takes control from it.
@@ -668,10 +683,10 @@ describe('Take over from another machine (Tynn #529 part A)', () => {
         expect(api.calls.filter((x) => x.method === 'takeOver')).toEqual([{ method: 'takeOver', args: ['agent_a'] }]);
     });
 
-    it('a guest never takes over from another machine', async () => {
+    it('a guest of one workspace never takes over from another machine', async () => {
         const g = await tynnLinkGuest('tynn');
         expect(await g.call('baton.take')).toMatchObject({ ok: true });
-        expect(await g.call('takeOver', 'agent_a')).toMatchObject({ ok: false, reason: 'only the owner of alphar can take over its agents from another machine' });
+        expect(await g.call('takeOver', 'agent_a')).toMatchObject({ ok: false, reason: 'Only the owner of alphar, or someone with full control of the whole workstation, can do that' });
         expect(api.calls.map((x) => x.method)).not.toContain('takeOver');
     });
 

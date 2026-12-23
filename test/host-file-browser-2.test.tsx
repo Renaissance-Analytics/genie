@@ -51,7 +51,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
-describe('adding to the host, from any window — the owner’s', () => {
+describe('adding to the host, from any window — with full control of it', () => {
     it('the owner previews a clone and a Tynn envelope with the PARENT picked in the window, and lists Tynn projects', async () => {
         const o = await as(OWNER);
         expect(await o.call('workspaces.previewAddFromGit', 'https://example.com/a.git', '/w')).toMatchObject({ ok: true });
@@ -60,11 +60,17 @@ describe('adding to the host, from any window — the owner’s', () => {
         expect(api.calls).toEqual(['workspaces.previewAddFromGit ["https://example.com/a.git","/w"]', 'workspaces.tynnProjects []', 'workspaces.previewAddFromTynn ["42","/w"]']);
     });
 
-    it('a guest is refused each (CONTROL: the same calls passed for the owner)', async () => {
+    const ADDS = [['workspaces.previewAddFromGit', 'https://example.com/a.git', '/w'], ['workspaces.tynnProjects'], ['workspaces.previewAddFromTynn', '42', '/w']] as const;
+    it('a guest of the whole workstation with Control does each too', async () => {
         const g = await as({ label: 'Pat', isOwner: false, workspaceId: null, readonly: false });
-        for (const [method, ...args] of [['workspaces.previewAddFromGit', 'https://example.com/a.git', '/w'], ['workspaces.tynnProjects'], ['workspaces.previewAddFromTynn', '42', '/w']] as const) {
-            expect(await g.call(method, ...args)).toMatchObject({ ok: false, reason: `${method} changes alphar itself; only its owner can` });
-        }
+        for (const [method, ...args] of ADDS) expect(await g.call(method, ...args), method).toMatchObject({ ok: true });
+        expect(api.calls).toHaveLength(ADDS.length);
+    });
+
+    it.each([['of one workspace', { workspaceId: 'tynn', readonly: false }], ['who only reads', { workspaceId: null, readonly: true }]])('a guest %s is refused each, and the host is not asked', async (_who, over) => {
+        const g = await as({ label: 'Pat', isOwner: false, ...over });
+        for (const [method, ...args] of ADDS) expect(await g.call(method, ...args), method).toMatchObject({ ok: false, reason: 'Only the owner of alphar, or someone with full control of the whole workstation, can do that' });
+        expect(api.calls).toEqual([]);
     });
 });
 

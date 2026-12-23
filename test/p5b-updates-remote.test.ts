@@ -15,8 +15,8 @@ import { allowEveryPairing } from './support/allow-every-pairing.js';
 
 /**
  * P5b: with the updater in genie-host, the window's `updates` is a REPLICA of the host's. A remote or phone connection
- * still reaches it through the window's host API, under today's rules: `updates.check/download/install` are the owner's
- * alone, refused to a guest BEFORE anything reaches the host.
+ * still reaches it through the window's host API: `updates.check/download/install` take full control of the host, and are
+ * refused to any other guest BEFORE anything reaches the host.
  */
 
 const available = { phase: 'available', version: '2.0.1', percent: null, error: null, checkedAt: 9 } satisfies UpdateState;
@@ -43,14 +43,15 @@ function serve(deps: HostApiDeps) {
     let accept!: (connection: ServerConnection) => void;
     const host = new RemoteHost({ api, hostName: 'p5b-host', baton: new Baton(), devices, pins: new PairingPins({ now: Date.now }), confirm: allowEveryPairing,
         transport: { onConnection: (listener) => { accept = listener; return () => {}; } } });
-    return async (kind: 'owner' | 'guest') => {
+    return async (kind: 'owner' | 'full control' | 'on View' | 'only reads' | 'one workspace') => {
         const pair = inMemoryPair();
         closes.push(() => pair.client.close());
-        const guest = kind === 'guest';
-        accept(guest ? { ...pair.server, preAuth: { kind: 'relay', label: 'guest', isOwner: false, workspaceId: null, readonly: false } } : pair.server);
+        const guest = kind !== 'owner';
+        accept(guest ? { ...pair.server, preAuth: { kind: 'relay', label: 'guest', isOwner: false, workspaceId: kind === 'one workspace' ? 'work' : null, readonly: kind === 'only reads' } } : pair.server);
         const client = connectRemote(pair.client, guest ? { kind: 'relay' } : { kind: 'pin', code: host.issuePin().code }, 'p5b-phone');
         clients.push(client);
         expect(await client.ready).toEqual({ ok: true });
+        if (kind === 'on View') host.setMode('guest', 'view');
         return client;
     };
 }
@@ -64,17 +65,17 @@ function withReplica() {
     return { deps, toHost };
 }
 
-describe('a remote or phone connection keeps today’s owner-only updates.* rules', () => {
-    it.each(['check', 'download', 'install', 'forceDrain'] as const)('updates.%s from a guest is refused, and nothing reaches the host', async (name) => {
+describe('a remote or phone connection updates the host with full control only (Tynn #1264)', () => {
+    it.each((['check', 'download', 'install', 'forceDrain'] as const).flatMap((n) => (['on View', 'only reads', 'one workspace'] as const).map((who) => [n, who] as const)))('updates.%s from a guest (%s) is refused, and nothing reaches the host', async (name, who) => {
         const { deps, toHost } = withReplica();
-        const guest = await serve(deps)('guest');
+        const guest = await serve(deps)(who);
         await expect((guest.bridge as unknown as { updates: Record<string, () => Promise<unknown>> }).updates[name]!()).rejects.toThrow();
         expect(toHost).not.toHaveBeenCalled();
     });
 
-    it.each(['check', 'download', 'install', 'forceDrain'] as const)('updates.%s from the owner reaches genie-host through the window’s replica', async (name) => {
+    it.each((['check', 'download', 'install', 'forceDrain'] as const).flatMap((n) => (['owner', 'full control'] as const).map((who) => [n, who] as const)))('updates.%s reaches genie-host through the window’s replica (%s)', async (name, who) => {
         const { deps, toHost } = withReplica();
-        const owner = await serve(deps)('owner');
+        const owner = await serve(deps)(who);
         await (owner.bridge as unknown as { updates: Record<string, () => Promise<unknown>> }).updates[name]!();
         expect(toHost).toHaveBeenCalledTimes(1);
         expect(toHost.mock.calls[0]![0]).toBe(name);

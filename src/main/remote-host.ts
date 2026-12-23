@@ -36,6 +36,7 @@ import {
     type ServerConnection,
     type ServerTransport,
     type WireMessage,
+    type PreAuth,
 } from '../core/remote-protocol.js';
 import { CAP_UNSUPPORTED_RESULT, SUPPORT_WINDOW_DAYS, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_ELEVATION_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';

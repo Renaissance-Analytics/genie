@@ -1,7 +1,8 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { hasFullControl } from '../src/core/full-control.js';
 import { Baton, PairingPins } from '../src/core/remote.js';
 import { REMOTE_METHODS, capabilityOf, inMemoryPair, parseMessage, type ClientTransport, type PreAuth, type WireMessage } from '../src/core/remote-protocol.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
@@ -166,6 +167,13 @@ async function staged(c: ReturnType<typeof client>, bytes: Uint8Array): Promise<
 }
 const asked = (method: string) => fake.calls.filter((x) => x.method === method).length;
 const act = (c: ReturnType<typeof client>, action: unknown) => c.call('features.act', action);
+/** What was pushed to it on `channel`, once a push has come: one is sent a moment after what it tells of. */
+const pushed = async (c: ReturnType<typeof client>, channel: string): Promise<unknown> => {
+    await vi.waitFor(() => expect(c.events.map((e) => e.channel)).toContain(channel));
+    return c.events.find((e) => e.channel === channel)!.payload;
+};
+/** Everything pushed to it so far has arrived: an answer comes after what was sent before it. */
+const caughtUp = async (c: ReturnType<typeof client>) => { await c.call('snapshot'); };
 /** No refusal a person reads names a method. */
 const plain = (r: Reply) => {
     const reason = (r as { reason?: string }).reason ?? '';
@@ -253,8 +261,12 @@ describe('what a person with Control of the workstation does', () => {
         await c.call('baton.release');
         const o = await admitted('O');
         fake.emit('features', features);
-        expect(c.events.find((e) => e.channel === 'features')?.payload).toMatchObject(bare);
-        expect(o.events.find((e) => e.channel === 'features')?.payload).toMatchObject({ remote: { pin: { code: '771122' } } });
+        const heard = await pushed(c, 'features');
+        expect(heard).toMatchObject(bare);
+        for (const sent of [reply, heard]) expect(JSON.stringify(sent)).not.toMatch(/771122|a phone|"d1"|"c9"|"p1"/);
+        const own = await pushed(o, 'features');
+        expect(own).toMatchObject({ remote: { pin: { code: '771122' }, devices: [{ id: 'd1' }], connections: [{ id: 'c9' }] } });
+        expect(JSON.stringify(own), 'Allow is pressed on this screen only, for the owner’s devices too').not.toContain('"p1"');
     });
 
     it('browses the whole disk, as the owner does; on View or read-only, only the workspaces', async () => {
@@ -298,7 +310,8 @@ describe('what a person with Control of the workstation does', () => {
     it('updates the host, and is told how its update goes; on View neither', async () => {
         const c = await admitted('C'), v = await admitted('V'), w = await admitted('W', { drive: false });
         fake.emit('updates', { phase: 'downloading' });
-        expect(c.events).toContainEqual({ channel: 'updates', payload: { phase: 'downloading' } });
+        expect(await pushed(c, 'updates')).toEqual({ phase: 'downloading' });
+        await caughtUp(v); await caughtUp(w);
         for (const g of [v, w]) expect(g.events.filter((e) => e.channel === 'updates')).toEqual([]);
         // This host has no launcher to ask: what it says is about the update, not about who asked.
         const said = await c.call('host.update');
@@ -324,10 +337,39 @@ describe('what a person with Control of the workstation does', () => {
             expect(r, method).toMatchObject({ ok: false }); plain(r);
         }
         fake.emit('updates', { phase: 'x' });
+        await caughtUp(c);
         expect(c.events.filter((e) => e.channel === 'updates')).toEqual([]);
         host.setMode('wren', 'control');
         await c.call('baton.take');
         expect(await act(c, answer)).toMatchObject({ ok: true });
+    });
+});
+
+describe('the one rule', () => {
+    it.each([
+        ['the owner', { isOwner: true, workspaceId: null }, true], ['the whole workstation with Control', { isOwner: false, workspaceId: null, readonly: false }, true],
+        ['one workspace', { isOwner: false, workspaceId: 'w', readonly: false }, false], ['no workspace at all', { isOwner: false, workspaceId: '', readonly: false }, false],
+        ['read-only', { isOwner: false, workspaceId: null, readonly: true }, false], ['View', { isOwner: false, workspaceId: null, viewOnly: true }, false],
+        ['the owner, read-only', { isOwner: true, workspaceId: null, readonly: true }, false], ['the owner on View', { isOwner: true, workspaceId: null, viewOnly: true }, false],
+    ])('%s', (_who, who, full) => { expect(hasFullControl(who)).toBe(full); });
+
+    it('the owner’s own device on a read-only link still reads what is the host’s, and changes none of it', async () => {
+        const o = connectRelay({ label: 'finch', isOwner: true, workspaceId: null, readonly: true });
+        o.send({ kind: 'hello', auth: { kind: 'relay' }, label: 'finch' });
+        await o.next();
+        for (const [method, args] of [['accounts.list', []], ['updates.state', []], ['workspaces.tynnProjects', []], ['host.listDir', ['/etc']]] as const) expect(await o.call(method, ...args), method).toMatchObject({ ok: true });
+        for (const [method, args] of [['features.act', [{ kind: 'settings.set', key: 'theme', value: 'light' }]], ['host.update', []], ['updates.install', []]] as const) { const r = await o.call(method, ...args); expect(r, method).toMatchObject({ ok: false }); plain(r); }
+    });
+
+    it('a locked host stops a guest with full control as it stops any guest; the owner unlocks it', async () => {
+        const c = await admitted('C'), o = await admitted('O', { drive: false });
+        expect(await o.call('host.lock')).toMatchObject({ ok: true });
+        for (const [method, args] of [['features.act', [{ kind: 'settings.set', key: 'theme', value: 'light' }]], ['host.update', []], ['updates.install', []], ['takeOver', [A]], ['host.unlock', []]] as const) expect(await c.call(method, ...args), method).toMatchObject({ ok: false });
+        expect(asked('features.act') + asked('updates.install') + asked('takeOver')).toBe(0);
+        // This host has no launcher to ask: that it is locked is said before that.
+        expect(await c.call('host.update')).toMatchObject({ ok: false, reason: 'this Genie is locked' });
+        expect(await o.call('host.unlock')).toMatchObject({ ok: true });
+        expect(await act(c, { kind: 'settings.set', key: 'theme', value: 'light' })).toMatchObject({ ok: true });
     });
 });
 

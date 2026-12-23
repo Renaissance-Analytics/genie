@@ -17,8 +17,9 @@ import type { Council, CouncilOwner, CouncilStore, Member, SaidVote } from './co
 /**
  * THE COUNCILS PAGE'S HOST SIDE (Tynn #867, spec §7): what every client is answered, and the owner's decisions.
  *
- * WHO MAY IS DECIDED HERE, from the caller the transport admitted and the person signed in: the host's owner, not reading
- * only, and named in the charter. A guest of the whole host sees the councils and changes nothing; a guest of one workspace is
+ * WHO MAY IS DECIDED HERE, from the caller the transport admitted and the person signed in: whoever has full control of the host (core/full-control.ts), not reading
+ * only, and named in the charter. What a guest with full control decides is recorded as the owner's, whose sign-in it is decided with. A
+ * guest of the whole host without it sees the councils and changes nothing; a guest of one workspace is
  * not shown them at all (remote-host.ts), since a council holds the votes of other workspaces' agents.
  *
  * WHAT IS DECIDED IS WHAT WAS SHOWN: the round and digest go into the store's own write, which refuses another; what was held
