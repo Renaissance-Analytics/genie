@@ -161,6 +161,10 @@ export interface WorkspaceOpsProps {
     readonly agentFiles?: {
         readonly report: AgentFilesReport | null;
         readonly results: readonly SyncResult[] | null;
+        /** Sync now was clicked and has not answered yet (Tynn #1238). */
+        readonly syncing: boolean;
+        /** Why the last Sync now did not run; null = it ran, or none was asked. */
+        readonly problem: string | null;
         readonly onSync: () => void;
     } | undefined;
     /**
