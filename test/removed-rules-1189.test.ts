@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { followChoiceOf } from '../src/core/account-settings-follow.js';
-import { applyClaudeFollow } from '../src/main/claude-settings-follow.js';
+import { followChoiceOf, leftBehind } from '../src/core/account-settings-follow.js';
+import { applyClaudeFollow, findClaudeSettings } from '../src/main/claude-settings-follow.js';
 
 /**
  * A RULE THE PERSON TOOK OUT OF AN ACCOUNT STAYS OUT (Tynn #1189, issue #865), also when it stopped following for a while. What the
@@ -111,5 +111,27 @@ describe('a note an older Genie left', () => {
         old(['Bash(curl -u me:pw https://host)', 'Bash(b)']); set(dir, { allow: ['Bash(b)'] });
         follow({ allow: ['Bash(b)'] });
         expect(note()).not.toContain('me:pw');
+    });
+});
+
+describe('a deny or ask rule too long to pass on is one that stayed behind (Tynn #1186 review)', () => {
+    const LONG = `Bash(curl https://example.invalid/${'a/'.repeat(2_500)}*)`, ALLOW = ['Bash(curl *)', 'Bash(git status)'];
+    const said = () => leftBehind({ choice: { mode: 'same', parts: SAME }, found: findClaudeSettings(main), main: 'Main', on: 'Weekly' })?.words;
+    it.each(['deny', 'ask'])('%s: what it would stop is held back, and it is said', (list) => {
+        follow({ allow: ALLOW, [list]: [LONG, 'Bash(rm *)'], defaultMode: 'bypassPermissions' });
+        expect(mine()).toEqual({ allow: ['Bash(git status)'], [list]: ['Bash(rm *)'] });
+        expect(said()).toBe(`1 ${list} rule too long to check stayed with Main: nothing on Weekly ${list === 'deny' ? 'stops what it denies' : 'asks first about what it names'}. 1 allow rule and the permission mode that would run it unasked stayed too.`);
+    });
+    it('one with a key and one too long are said together', () => {
+        follow({ deny: [LONG, KEYED_DENY] });
+        expect(said()).toBe('2 deny rules that may hold a key or are too long to check stayed with Main: nothing on Weekly stops what they deny.');
+    });
+    it('one Genie cannot read holds back every allow rule', () => {
+        follow({ allow: [...ALLOW, 'Read'], deny: [`Bash(curl ${'a '.repeat(2_500)}`] });
+        expect(mine()).toEqual({});
+    });
+    it('a long allow rule is only left out', () => {
+        follow({ allow: [LONG, ...ALLOW] });
+        expect(mine()).toEqual({ allow: ALLOW }); expect(said()).toBeUndefined();
     });
 });
