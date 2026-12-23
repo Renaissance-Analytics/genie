@@ -39,6 +39,9 @@ What others made in it is listed in the client's THIRD-PARTY-NOTICES file, and i
 LICENSE.electron.txt and LICENSES.chromium.html beside the client's program.
 `;
 
+export const APP_UNLISTED = '';
+export const LAUNCHER_UNLISTED = '';
+
 const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const slashes = (path) => path.replaceAll(String.fromCharCode(92), '/');
 
@@ -174,6 +177,11 @@ export function problemsOf(parts, rules) {
 const byName = (a, b) => compare(a.name, b.name) || compare(a.version, b.version);
 const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const declared = (p) => (typeof p.license === 'string' && p.license) || (typeof p.license?.type === 'string' && p.license.type) || (Array.isArray(p.licenses) && p.licenses.map((l) => l.type ?? l).join(' OR ')) || null;
+
+/** The committed decisions. NOT BUILT YET: the tests come first. */
+export function readRules() {
+    return { rules: { allowed: [], accepted: {} }, problems: [] };
+}
 
 /** The npm packages in the app: those the bundles hold, and the production packages, which are packed whole. */
 export function npmParts({ root, bundles }) {

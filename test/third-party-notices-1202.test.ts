@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-    bundled, BROWSER_NOTICES, crateParts, kindsIn, noticesText, npmParts, packageOf, problemsOf, satisfied, unlisted, type LicenceRules, type ThirdParty,
+    APP_UNLISTED, bundled, BROWSER_NOTICES, crateParts, kindsIn, LAUNCHER_UNLISTED, noticesText, npmParts, packageOf, problemsOf, readRules, satisfied, unlisted, type LicenceRules, type ThirdParty,
 } from '../scripts/third-party-notices.mjs';
 
 /**
@@ -135,12 +136,48 @@ describe('the build stops', () => {
         expect(noticesText({ parts: [part({ licence: null })], rules: RULES, whose: 'x', source: 'y' })).toContain('\nalpha 1.0.0: MIT (by its licence text)\n');
     });
 
+    const MPL = { licence: 'MPL-2.0', texts: [{ file: 'LICENSE', text: 'Mozilla Public License Version 2.0, whole' }] };
+
     it('until a person accepts that exact version, and the file then says why', () => {
-        const rules = { ...RULES, accepted: { 'npm:alpha@1.0.0': 'Its author confirmed MIT.' } };
+        const rules = { ...RULES, accepted: { 'npm:alpha@1.0.0': { licence: 'MPL-2.0', reason: 'Genie ships it unchanged.' } } };
+        expect(problemsOf([part(MPL)], rules)).toEqual([]);
+        expect(problemsOf([part({ ...MPL, version: '1.0.1' })], rules)).toHaveLength(1);
+        expect(problemsOf([part({ ...MPL, from: 'crate' })], rules)).toHaveLength(1);
+        const text = noticesText({ parts: [part(MPL)], rules, whose: 'x', source: 'y' });
+        expect(text).toContain('\nalpha 1.0.0: MPL-2.0. Genie ships it unchanged.\n');
+        expect(text).toContain('Mozilla Public License Version 2.0, whole');
+    });
+
+    it('a part is accepted under one licence, for itself alone', () => {
+        const rules = { ...RULES, accepted: { 'npm:alpha@1.0.0': { licence: 'Unicode-3.0', reason: 'Its text is below.' } } };
+        // Another part under the same licence still stops the build, and so does the same part under another one.
+        expect(problemsOf([part({ ...MPL, licence: 'Unicode-3.0', name: 'beta' })], rules)).toHaveLength(1);
+        expect(problemsOf([part(MPL)], rules).join()).toMatch(/MPL-2[.]0.*accepted under Unicode-3[.]0/);
+        expect(problemsOf([part({ ...MPL, licence: '(MIT OR Apache-2.0) AND Unicode-3.0' })], rules)).toEqual([]);
+    });
+
+    it('accepted is not enough where there is no text: that comes from its own repository, or the build stops', () => {
+        const accepted = { licence: 'MIT', reason: 'Its text is the one of its repository.' };
+        expect(problemsOf([part({ texts: [] })], { ...RULES, accepted: { 'npm:alpha@1.0.0': accepted } }).join()).toMatch(/no licence text/);
+        const upstream = { file: 'alpha.txt', from: 'https://example.test/LICENSE', sha256: 'x', text: MIT('Upstream') };
+        const rules = { ...RULES, accepted: { 'npm:alpha@1.0.0': { ...accepted, upstream } } };
         expect(problemsOf([part({ texts: [] })], rules)).toEqual([]);
-        expect(problemsOf([part({ texts: [], version: '1.0.1' })], rules)).toHaveLength(1);
-        expect(problemsOf([part({ texts: [], from: 'crate' })], rules)).toHaveLength(1);
-        expect(noticesText({ parts: [part({ texts: [] })], rules, whose: 'x', source: 'y' })).toContain('\nalpha 1.0.0: MIT. Its author confirmed MIT.\n');
+        const text = noticesText({ parts: [part({ texts: [] })], rules, whose: 'x', source: 'y' });
+        expect(text).toContain(MIT('Upstream'));
+        expect(text).toContain('\nalpha 1.0.0: MIT. Its text is the one of its repository.\n');
+    });
+
+    it('a text from a repository is the very file it was taken from, by its hash', () => {
+        const kept = `${MIT('Upstream')}\n`;
+        const write = (sha256: string) => {
+            put('scripts/third-party-licences/alpha.txt', kept);
+            put('scripts/third-party-licences.json', { allowed: ['MIT'], accepted: { 'npm:alpha@1.0.0': { licence: 'MIT', reason: 'r.', upstream: { file: 'alpha.txt', from: 'https://example.test', sha256 } } } });
+        };
+        write(createHash('sha256').update(kept).digest('hex'));
+        expect(readRules(dir).problems).toEqual([]);
+        expect(readRules(dir).rules.accepted['npm:alpha@1.0.0']?.upstream?.text).toBe(MIT('Upstream'));
+        write('0'.repeat(64));
+        expect(readRules(dir).problems.join()).toMatch(/npm:alpha@1[.]0[.]0.*alpha[.]txt is not the file/);
     });
 
     it.each([
@@ -186,6 +223,36 @@ describe('the list is made by the build', () => {
     it('every bundle records what is in it, and the build ends with the list', () => {
         for (const [config, name] of [['vite.config.ts', 'renderer'], ['vite.main.config.ts', 'main'], ['vite.preload.config.ts', 'preload']] as const) expect(readFileSync(config, 'utf8'), config).toContain(`recordBundle('${name}')`);
         expect(JSON.parse(readFileSync('package.json', 'utf8')).scripts.build).toMatch(/npm run build:preload && node scripts[/]third-party-notices[.]mjs app$/);
+    });
+
+    it('every decision names one version, its licence and why, and a kept text names its commit and is that file', () => {
+        const { rules, problems } = readRules('.');
+        expect(problems).toEqual([]);
+        expect(Object.keys(rules.accepted).length).toBeGreaterThan(20);
+        for (const [key, a] of Object.entries(rules.accepted)) {
+            expect(key).toMatch(/^(?:npm|crate):(?:@[a-z0-9-]+[/])?[a-z0-9_-]+@[0-9]+[.][0-9]+[.][0-9]+$/);
+            expect(a.licence, key).toMatch(/^[A-Za-z0-9.-]+$/);
+            expect(a.reason, key).toMatch(/[.]$/);
+            if (a.upstream) expect(a.upstream.from, key).toMatch(/^https:[/][/]github[.]com[/][^/]+[/][^/]+[/]blob[/][0-9a-f]{40}[/]LICENSE$/);
+        }
+    });
+
+    it('option-ext (MPL-2.0) says where its source is, and is shipped as it was published', () => {
+        const mpl = readRules('.').rules.accepted['crate:option-ext@0.2.0'];
+        expect(mpl?.reason).toContain('https://crates.io/crates/option-ext/0.2.0');
+        expect(mpl?.reason).toContain('unchanged');
+        // cargo takes it from the registry by this checksum, and nothing puts another in its place.
+        const lock = readFileSync('native/launcher/Cargo.lock', 'utf8').replaceAll('\r\n', '\n');
+        expect(lock).toContain('name = "option-ext"\nversion = "0.2.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"');
+        for (const f of ['native/launcher/Cargo.toml', 'native/launcher/.cargo/config.toml']) expect(readFileSync(f, 'utf8'), f).not.toMatch(/^ *[[](?:patch|replace|source|paths)/m);
+    });
+
+    it('what is not listed one by one is said: Go in Caddy, and Rust itself', () => {
+        expect(APP_UNLISTED).toBe("Caddy's program contains Go modules that are not listed here one by one.");
+        expect(LAUNCHER_UNLISTED).toBe('The launcher contains the Rust standard library, whose parts are not listed here one by one.');
+        const script = readFileSync('scripts/third-party-notices.mjs', 'utf8');
+        for (const [fn, line] of [['writeAppNotices', 'APP_UNLISTED'], ['writeLauncherNotices', 'LAUNCHER_UNLISTED']] as const) expect(script.slice(script.indexOf(`export function ${fn}`)).split('\n}\n')[0], fn).toContain(`also: ${line}`);
+        expect(noticesText({ parts: [part()], rules: RULES, whose: 'x', source: 'y', also: 'Said plainly.' })).toContain('\nSaid plainly.\n');
     });
 
     it('the allowed kinds are the four families whose only ask is their notice', () => {
