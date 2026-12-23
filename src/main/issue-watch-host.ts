@@ -1,7 +1,7 @@
 import type { BoardLiveSignal } from '../core/tynn-board.js';
-import { issueWatchSecurityAlerts, issueWatchSoundKinds, PANEL_RECENT, type IssueWatchSummary, type IwEntry, type IwEvent, type WatchedReposView } from '../core/issue-watch.js';
+import { isSecurityItem, issueWatchSecurityAlerts, issueWatchSoundKinds, PANEL_RECENT, type IssueWatchSummary, type IwEntry, type IwEvent, type WatchedReposView } from '../core/issue-watch.js';
 import type { IssueWatchSoundKind } from '../core/issue-watch-signal.js';
-import { securityAlertOf, type SecurityAlert } from '../core/security-notices.js';
+import { securityAlertOf, type HandEvent, type SecurityAlert } from '../core/security-notices.js';
 import { IssueWatchDelivery, type IssueWatchDeliveryPorts } from './issue-watch-delivery.js';
 import { IssueWatchClient, type SocketLike } from './issue-watch-client.js';
 import { TynnBoardLive, type TynnLiveFeed } from './tynn-board-live.js';
@@ -59,6 +59,17 @@ export type IssueWatchHostEvent =
     /** `alerts`: a `ghsecurity` sound's NEW security alerts (Tynn #1118): its notice and what its chip shows. */
     | { readonly kind: 'sound'; readonly sound: IssueWatchSound; readonly alerts?: readonly SecurityAlert[] };
 
+/** Where the security alerts are kept (main/security-alerts-host.ts), told what is heard and who was handed it (Tynn #1195). */
+export interface IssueWatchSecurity {
+    /** New alerts: told BEFORE the delivery, so each is known when an agent is queued for it. */
+    heard(alerts: readonly SecurityAlert[]): void;
+    /** Alerts that left Tynn's list: closed on GitHub, most likely. */
+    gone(keys: readonly string[]): void;
+    hand(event: HandEvent): void;
+    /** The open alerts no agent has. */
+    unheld(): ReadonlySet<string>;
+}
+
 export interface IssueWatchServicePorts {
     /** The host's Tynn account, once it is open; null = not open yet, or signed out. */
     readonly tynn: () => HostTynn | null;
@@ -67,6 +78,7 @@ export interface IssueWatchServicePorts {
     /** A workspace's Tynn project (its project.json `tynn.projectId`); null = not linked. */
     readonly projectFor: (workspaceId: string) => string | null;
     readonly delivery: IssueWatchDeliveryPorts;
+    readonly security?: IssueWatchSecurity;
     readonly now?: () => number;
     readonly log?: (line: string) => void;
 }
@@ -88,6 +100,7 @@ export class IssueWatchService {
     constructor(ports: IssueWatchServicePorts) {
         this.#ports = ports;
         this.#delivery = new IssueWatchDelivery(ports.delivery);
+        this.#delivery.onHand((event) => { ports.security?.hand(event); });
         this.#client = new IssueWatchClient({
             // The signed-in Tynn SESSION: the person's id and session-bound requests.
             tynn: () => {
@@ -100,6 +113,7 @@ export class IssueWatchService {
             schedule: (fn, ms) => ports.schedule(fn, ms),
             onEvents: (projectId, events) => {
                 this.#recent.set(projectId, [...[...events].reverse(), ...(this.#recent.get(projectId) ?? [])].slice(0, PANEL_RECENT));
+                this.#sayAlerts(events);
                 this.#delivery.onEvents(projectId, events);
                 this.#changed();
                 // The person's GitHub sound rows (core/alerts.ts): one per kind per batch, for a window open NOW to play.
@@ -112,6 +126,9 @@ export class IssueWatchService {
                 this.#delivered.set(entry.projectId, this.#now());
                 // The project's repo switches, read once when its first entry arrives (then after changes and Refresh).
                 if (!this.#watched.has(entry.projectId)) void this.#loadRepos(entry.projectId);
+                // Alerts still open that no agent has: kept from before a restart, or an agent that hears them only now.
+                const unheld = ports.security?.unheld();
+                if (unheld && unheld.size > 0) this.#delivery.offer(entry.projectId, entry.items.filter((i) => isSecurityItem(i) && unheld.has(i.key)));
                 this.#changed();
             },
             onState: (state) => {
@@ -201,6 +218,13 @@ export class IssueWatchService {
         const r = await this.#client.watchedRepos(projectId);
         this.#watched.set(projectId, r.ok ? { state: 'ok', ...r.repos } : { state: 'unavailable', reason: r.reason });
         this.#changed();
+    }
+
+    #sayAlerts(events: readonly IwEvent[]): void {
+        const alerts = issueWatchSecurityAlerts(events).map((item) => securityAlertOf(item, this.#now()));
+        if (alerts.length > 0) this.#ports.security?.heard(alerts);
+        const gone = events.flatMap((e) => e.closedAlerts ?? []);
+        if (gone.length > 0) this.#ports.security?.gone(gone);
     }
 
     #now(): number {
