@@ -40,6 +40,8 @@ export interface TakeOverOptions {
     prepareAccount?: (record: AgentRecord, cwd: string) => string | null | void;
     /** The settings file Genie starts Claude Code with (Tynn #1253), or `null`: none. */
     claudeSettings?: () => string | null;
+    /** The agent's chat is where the TUI looks for it (Tynn #1244), on every account. Never throws. */
+    chatReady?: (record: AgentRecord) => void;
     terminals: Pick<TerminalsApi, 'open' | 'close' | 'onData' | 'onExit'>;
     /** Open (or re-open — the opener decides whether that means focus) a window on a route. */
     openWindow: (route: string) => void;
@@ -74,6 +76,7 @@ export class TakeOverHost {
     readonly #accountFor: TakeOverOptions['accountFor'];
     readonly #prepareAccount: TakeOverOptions['prepareAccount'];
     readonly #claudeSettings: () => string | null;
+    readonly #chatReady: TakeOverOptions['chatReady'];
     readonly #listeners = new Set<() => void>();
     readonly #openWindow: (route: string) => void;
     readonly #clock: () => number;
@@ -87,6 +90,7 @@ export class TakeOverHost {
         this.#accountFor = options.accountFor;
         this.#prepareAccount = options.prepareAccount;
         this.#claudeSettings = options.claudeSettings ?? (() => null);
+        this.#chatReady = options.chatReady;
         this.#openWindow = options.openWindow;
         this.#clock = options.clock ?? (() => Date.now());
         this.#mcp = options.mcp ?? (() => null);
@@ -142,6 +146,7 @@ export class TakeOverHost {
             if (!account || account.provider !== record.provider) return { ok: false, reason: 'The agent’s provider account is unavailable; repair its account before Take Over.' };
             // An account Genie added has a folder of its own (Tynn #1011, Codex #1190); the provider's main one names none (Tynn #753).
             configDir = account.configDir;
+            this.#chatReady?.(record);
             const refused = configDir !== undefined ? this.#prepareAccount?.(record, cwd) : null;
             if (typeof refused === 'string') return { ok: false, reason: refused };
         }

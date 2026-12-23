@@ -12,12 +12,24 @@ import { wholeReplies } from './whole-replies.js';
  * {@link CARRY_OVER_TURNS} turns and {@link CARRY_OVER_CHARS} characters, the oldest dropped first, and what was cut is
  * said at the top. Then the agent's current plan. An earlier carry-over is never carried again (no nesting).
  *
+ * A CHAT THAT IS GONE FROM THE MACHINE is carried the same way ({@link GENIE_RECORD}, Tynn #1244): the new chat, on the same provider,
+ * opens with what Genie recorded of the earlier one. There `since` is `null`: nothing of it is anywhere else.
+ *
  * It is held on the agent's record and attached ONCE to the next prompt, above the person's words (core/session.ts); the
  * chat marks that turn with {@link carriedLabel}, opening to the exact text sent.
  */
 
 export const CARRY_OVER_TURNS = 40;
 export const CARRY_OVER_CHARS = 24_000;
+/** Where a carry-over comes from when it is Genie's own record of a chat that could not be opened. */
+export const GENIE_RECORD = 'Genie\'s record';
+/**
+ * How much of a chat that is gone goes into the new one. More than a switch carries: there the earlier chat is still with the other
+ * provider, here this is all the agent has. 60,000 characters are about 15,000 tokens, under a tenth of the smallest context either
+ * provider runs with; tool calls are a line each, so 100 turns of real work fit in it before the characters run out.
+ */
+export const RECORD_TURNS = 100;
+export const RECORD_CHARS = 60_000;
 /** What a switch asks the agent host for to build one (`historyRows`): enough rows and bytes for the caps above, never the whole ledger. */
 export const CARRY_OVER_ROWS = 400;
 export const CARRY_OVER_BYTES = 128 * 1024;
@@ -42,6 +54,8 @@ export interface CarryOverInput {
     readonly plan: readonly PlanStepRecord[];
     /** Only rows recorded after this time (epoch ms): switching BACK carries only what happened since the agent left. `null` = all. */
     readonly since: number | null;
+    /** There were turns before the first of `rows`: they are said to be left out, and how many there were is not. */
+    readonly more?: boolean;
     readonly maxTurns?: number;
     readonly maxChars?: number;
 }
@@ -57,6 +71,17 @@ export function carriedLabel(carry: { from: string; turns: number }): string {
 }
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
+
+/** What the agent's chat says of a new one begun because the earlier could not be opened (Tynn #1244); `null`: nothing had been said in it. */
+export function newChatWords(input: { readonly agentName: string; readonly gone: boolean; readonly carried: Pick<CarryOver, 'turns'> | null; readonly spoken: boolean }): string | null {
+    const { carried } = input;
+    if (carried === null && !input.spoken) return null;
+    const begins = input.gone ? `The earlier chat is no longer on this computer, so ${input.agentName} started a new one.` : `${input.agentName} started a new chat.`;
+    const has = carried === null ? 'It does not remember what was said before.'
+        : carried.turns === 0 ? 'It starts with the plan Genie recorded.'
+            : `It starts with the last ${carried.turns === 1 ? 'turn' : `${carried.turns} turns`} Genie recorded.`;
+    return `${begins} ${has}`;
+}
 
 /** The lines each turn says, oldest turn first. Rows before the first turn marker are a turn of their own. */
 function turnsOf(input: CarryOverInput): string[][] {
@@ -113,12 +138,14 @@ export function buildCarryOver(input: CarryOverInput): CarryOver | null {
     if (all.length === 0 && planLines.length === 0) return null;
 
     const head = (turns: number, cutText: boolean): string[] => {
-        const scope = all.length > turns ? `the last ${turns} of ${all.length} turns` : `all ${turns} turn${turns === 1 ? '' : 's'}`;
+        const scope = input.more === true ? `the last ${turns} turn${turns === 1 ? '' : 's'}` : all.length > turns ? `the last ${turns} of ${all.length} turns` : `all ${turns} turn${turns === 1 ? '' : 's'}`;
         const cut = all.length - turns;
         return [
             carryOverHeading(input.from),
-            `Genie carried this from your conversation on ${input.from}, so you can continue it on ${input.to}. It is context, not a request: the person's message follows it.`,
-            `Included: ${scope} (at most ${maxTurns} turns and ${maxChars.toLocaleString('en-US')} characters)${cut > 0 ? `; ${cut} earlier turn${cut === 1 ? ' was' : 's were'} left out` : ''}${cutText ? '; the oldest included turn is cut short' : ''}.`,
+            input.from === GENIE_RECORD
+                ? 'Your earlier chat could not be opened, so this is a new one. This is what Genie recorded of it: the messages, and the title of each tool call without its output. It is context, not a request: the next message follows it.'
+                : `Genie carried this from your conversation on ${input.from}, so you can continue it on ${input.to}. It is context, not a request: the person's message follows it.`,
+            `Included: ${scope} (at most ${maxTurns} turns and ${maxChars.toLocaleString('en-US')} characters)${input.more === true ? '; earlier turns were left out' : cut > 0 ? `; ${cut} earlier turn${cut === 1 ? ' was' : 's were'} left out` : ''}${cutText ? '; the oldest included turn is cut short' : ''}.`,
             '',
         ];
     };

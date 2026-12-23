@@ -1989,6 +1989,11 @@ export class AgentSession {
         this.#heldShownAs = shownAs;
     }
 
+    /** What the next prompt carries above its words, when it is known only after the start (Tynn #1244); as `carryOver` in the options. */
+    carry(carryOver: CarryOver): void {
+        this.#carryOver = carryOver;
+    }
+
     /** Work is held (`mayTakeWork`, a limit, a start). */
     get workWaiting(): boolean {
         return this.#afterTurn.length > 0;

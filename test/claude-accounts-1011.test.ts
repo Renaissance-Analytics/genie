@@ -139,7 +139,7 @@ describe('accountsActionOf: the new account actions, checked', () => {
 
 const idle: RespawnInput = { launchedConfigDir: '/a', activeConfigDir: '/b', inTurn: false, pendingApproval: false, pendingQuestion: false, backgroundRunning: false, queued: 0, threadId: 'thread-1', store: 'present' };
 
-describe('respawnDecision: a switch reaches a running agent only at a clean idle, on the same thread, never forked', () => {
+describe('respawnDecision: a switch reaches a running agent only at a clean idle, on the same thread', () => {
     it('nothing to do when the run already uses the active account', () => {
         expect(respawnDecision({ ...idle, activeConfigDir: '/a' })).toEqual({ kind: 'stay' });
         expect(respawnDecision({ ...idle, launchedConfigDir: null, activeConfigDir: null })).toEqual({ kind: 'stay' });
@@ -155,11 +155,11 @@ describe('respawnDecision: a switch reaches a running agent only at a clean idle
     it('an agent with no thread yet re-spawns fresh: there is nothing to fork', () => {
         expect(respawnDecision({ ...idle, threadId: null, store: 'absent' })).toEqual({ kind: 'respawn', threadId: null });
     });
-    it('a thread the new account cannot find (or cannot say) is never forked: the agent stays and is told', () => {
-        for (const store of ['absent', 'indeterminate'] as const) {
-            const d = respawnDecision({ ...idle, store });
-            expect(d.kind).toBe('note');
-        }
+    it('a thread that is gone from the machine holds no move back: a new one there (Tynn #1244)', () => {
+        expect(respawnDecision({ ...idle, store: 'absent' })).toEqual({ kind: 'respawn', threadId: null });
+    });
+    it('a thread Genie could not look for is never given up unasked: the agent stays and is told', () => {
+        expect(respawnDecision({ ...idle, store: 'indeterminate' })).toEqual({ kind: 'note', why: 'indeterminate' });
     });
 });
 

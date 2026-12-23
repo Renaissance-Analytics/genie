@@ -199,8 +199,8 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                     {view.stillOn && view.stillOn.length > 0 ? (
                         /*
                          * AGENTS NOT YET ON THE ACTIVE ACCOUNT (Tynn #1084). One that moves at its next idle says so, and Restart moves it
-                         * now on its conversation. One whose conversation cannot move STAYS, and says why; its Restart starts it fresh
-                         * on the active account, a new conversation, asked first.
+                         * now on its conversation. One whose chat Genie could not look for STAYS, and says why; its Restart starts it
+                         * fresh on the active account, a new chat, asked first.
                          */
                         <Callout color="amber" icon={<Icon name="info" size="sm" />} data-accounts-still-on="">
                             {view.stillOn.filter((s) => s.stays === undefined).map((s) => <p key={`${s.accountId}|moves`}>{`${s.count} ${s.count === 1 ? 'agent' : 'agents'} still on ${s.label} until idle`}</p>)}

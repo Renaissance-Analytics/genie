@@ -67,7 +67,7 @@ describe('SessionHost: the active Claude account changes under a running agent',
             userData: dir, driverFor, processTree: tree, stopGraceMs: 0,
             activeAccount: () => active,
             onAction: (_id, kind) => { actions.push(kind); },
-            // The conversation is in A's history (it started there); `store` is what B's says. A start asks too (Tynn #1131).
+            // A look through A's folder finds the chat; `store` is what one through B's says. A start looks too (Tynn #1131).
             threadInAccount: (threadId, configDir) => { probed.push({ threadId, configDir }); return configDir === (B.configDir ?? null) ? opts.store ?? 'present' : 'present'; },
         });
         hosts.push(host);
@@ -146,8 +146,8 @@ describe('SessionHost: the active Claude account changes under a running agent',
         } finally { vi.useRealTimers(); }
     });
 
-    it('a thread the new account cannot find is never forked: the agent stays on its old process and account, told once', async () => {
-        const w = world({ store: 'absent' });
+    it('a thread Genie could not look for is never forked: the agent stays on its old process and account, told once', async () => {
+        const w = world({ store: 'indeterminate' });
         w.host.start(w.record, dir);
         w.switchTo(B);
         await new Promise((r) => setTimeout(r, 20));
