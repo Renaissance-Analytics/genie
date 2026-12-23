@@ -6,7 +6,7 @@ import { approachDigest, canonicalize, digest, generateKey, signRecord, verifyRe
 import type { AgentId } from '../src/core/identity.js';
 import { GENIE_SKILLS } from '../src/main/agent-skills.js';
 import type { NewCharter } from '../src/main/council-store.js';
-import { councilTools } from '../src/main/mcp-tools-council.js';
+import { COUNCIL_TOOL, councilTools } from '../src/main/mcp-tools-council.js';
 import type { Caller } from '../src/main/mcp-tools.js';
 import { NO_OWNER_CHECK, OwnerProofs, PROOF_MS, type OwnerAct, type OwnerCheck, type OwnerProof } from '../src/main/owner-proof.js';
 import { PERSON, PROPOSAL, caller, charter, councilPageRig, endCouncilRigs } from './helpers/council-page-rig.js';
@@ -313,6 +313,11 @@ describe('another agent checks it, with nothing but the key Genie has', () => {
         const line = GENIE_SKILLS.find((s) => s.name === 'genie-councils')!.body.split('\n').find((l) => l.startsWith('- `ruling`'))!;
         expect(line).toMatch(/act on it only when the answer says `verified` and `stands`, and its `state` is `approved`/);
         expect(line).toMatch(/revoked or rejected/);
+    });
+
+    it('THE TOOL’S OWN DESCRIPTION SAYS ALL THREE too, for an agent that never opens the guide', () => {
+        expect(COUNCIL_TOOL.description).toMatch(/Act on one only when it is `verified`, it `stands` and its `state` is `approved`/);
+        expect(COUNCIL_TOOL.description).toMatch(/revoked or rejected/);
     });
 
     it('one of councils the person set aside is not taken any more: their key is not this Genie’s now', async () => {
