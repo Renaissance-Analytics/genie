@@ -155,6 +155,8 @@ export const runHelper: PasswordPorts['run'] = (helper, args, password) =>
 // --- Windows Hello ---------------------------------------------------------------------------------------------------------
 
 export interface HelloPorts {
+    /** Asks the window the act came from (elevation-broker.ts): what is confirmed is read there, and Windows' own dialog follows. */
+    ask: PasswordPorts['ask'];
     /** Runs one of the two scripts, with `message` on its stdin. `code` null: it did not end in time, or did not start. */
     run(script: string, message: string, timeoutMs: number): Promise<{ readonly code: number | null; readonly out: string }>;
     now(): number;
@@ -231,6 +233,6 @@ const NOT_HERE = 'Genie can check who you are on Linux and Windows only so far';
 /** This machine's own check. Handed over by genie-host, to host-councils.ts alone. */
 export function ownerCheckHere({ home, ask, changed, log, platform = process.platform }: OwnerCheckPorts): OwnerCheck {
     if (platform === 'linux') return passwordCheck({ ask, helper: passwordHelper, run: runHelper, user: () => userInfo().username, tries: new OwnerTries(join(runtimeDir(home), 'owner-check.json')), ...(log ? { log } : {}) });
-    if (platform === 'win32') return helloCheck({ run: runHello, now: Date.now, changed });
+    if (platform === 'win32') return helloCheck({ ask, run: runHello, now: Date.now, changed });
     return { cannot: async () => NOT_HERE, ask: async () => { throw new CouncilError(NOT_HERE); } };
 }

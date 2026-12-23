@@ -86,7 +86,7 @@ describe('the switches in a council’s settings', () => {
 
 describe('the prompt', () => {
     const TYPED = ['made', 'up'].join('-');
-    const ask = (id: string, over: object = {}): ElevationPromptEvent => ({ kind: 'ask', id, purpose: 'identity', title: 'Approve ui-kit-0001 in UI kit', items: [], commands: [], attempt: 1, retry: null, expiresAt: 0, ...over });
+    const ask = (id: string, over: object = {}): ElevationPromptEvent => ({ kind: 'ask', id, purpose: 'identity', title: 'Approve ui-kit-0001 in UI kit', shows: [{ label: 'atlas wrote, approach', text: 'Replace spaces with tabs.\nAll of them.' }, { label: 'Your reason', text: 'We need it.' }], items: [], commands: [], attempt: 1, retry: null, expiresAt: 0, ...over });
     const shown = () => {
         let listener: (e: ElevationPromptEvent) => void = () => {};
         const answers: [string, string | null][] = [];
@@ -101,6 +101,10 @@ describe('the prompt', () => {
         const box = at('[data-elevation-prompt="p1"]');
         expect(box.textContent).toContain('Approve ui-kit-0001 in UI kit');
         expect(box.textContent).toContain('that it is you');
+        // What is confirmed, before the field.
+        expect([...box.querySelectorAll('[data-elevation-shows] dt')].map((el) => el.textContent)).toEqual(['atlas wrote, approach', 'Your reason']);
+        expect([...box.querySelectorAll('[data-elevation-shows] dd')].map((el) => el.textContent)).toEqual(['Replace spaces with tabs.\nAll of them.', 'We need it.']);
+        expect(at('[data-elevation-shows]').compareDocumentPosition(at('[data-elevation-password]')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(box.textContent).not.toMatch(/administrator|sudo|It runs/);
         expect(has('[data-elevation-commands]')).toBe(false);
         host.querySelector<HTMLInputElement>('[data-elevation-password]')!.value = TYPED;
@@ -110,6 +114,20 @@ describe('the prompt', () => {
         p.emit({ kind: 'close', id: 'p1' });
         p.emit(ask('p2', { attempt: 2, retry: 'That password was not accepted. 4 tries left' }));
         expect(at('[data-elevation-retry]').textContent).toBe('That password was not accepted. 4 tries left.');
+    });
+
+    it('where Windows asks: the same to read, nothing to type, and a button that goes on', async () => {
+        const p = shown();
+        p.emit(ask('p1', { confirm: true }));
+        expect(at('[data-elevation-shows]').textContent).toContain('Replace spaces with tabs.');
+        expect(has('[data-elevation-password]')).toBe(false);
+        expect(at('[data-elevation-prompt]').textContent).toContain('Windows Hello');
+        await press('[data-action="elevation-allow"]');
+        expect(p.answers).toEqual([['p1', '']]);
+        p.emit({ kind: 'close', id: 'p1' });
+        p.emit(ask('p2', { confirm: true }));
+        await press('[data-action="elevation-cancel"]');
+        expect(p.answers.at(-1)).toEqual(['p2', null]);
     });
 
     it('two at once: the first stays until it is over, then the other comes', () => {

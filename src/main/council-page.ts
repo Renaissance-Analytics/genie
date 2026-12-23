@@ -252,7 +252,7 @@ export class CouncilPage {
     /** The proof that has to come with this, from the person at this window; undefined when none is asked for. */
     async #prove(store: CouncilStore, council: Council, ask: OwnerAsk, context: CallContext, says: string): Promise<OwnerProof | undefined> {
         const act: OwnerAct | null = store.toCheck(council.id, ask);
-        return act ? this.#p.proofs.prove(act, context, `${says} ${council.name}`) : undefined;
+        return act ? this.#p.proofs.prove(act, context, `${says} ${council.name}`, []) : undefined;
     }
 
     async #setWorkflow(store: CouncilStore, council: Council, charter: Charter, { version, workflow }: Extract<CouncilAction, { kind: 'set-workflow' }>, context: CallContext): Promise<CouncilAnswer> {
@@ -314,7 +314,7 @@ export class CouncilPage {
         if (action.kind === 'start') await store.letStart(council.id, p.ref, reason);
         else if (action.kind === 'approve' && p.state === 'awaiting_owner') {
             const why = reason || 'Approved by the owner in Genie, without a vote and with no reason given.';
-            await store.approveAlone(council.id, p.ref, { reason: why, proof: await this.#p.proofs.prove(store.aloneAct(council.id, p.ref, why), context, `Approve ${p.ref} in ${council.name} without a vote`) });
+            await store.approveAlone(council.id, p.ref, { reason: why, proof: await this.#p.proofs.prove(store.aloneAct(council.id, p.ref, why), context, `Approve ${p.ref} in ${council.name} without a vote`, []) });
         } else {
             const decision = action.kind, decided = { acknowledged: decision === 'approve' ? [...action.acknowledged].sort((a, b) => a - b) : [], reason: reason || `${decision === 'approve' ? 'Approved' : 'Rejected'} by the owner in Genie, with no reason given.` };
             const proof = await this.#prove(store, council, { action: decision, ref: p.ref, ...decided }, context, `${{ approve: 'Approve', reject: 'Reject', revoke: 'Revoke' }[decision]} ${p.ref} in`);

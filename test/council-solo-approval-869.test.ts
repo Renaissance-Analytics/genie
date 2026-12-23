@@ -4,11 +4,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { approachDigest, canonicalize, digest, generateKey, signRecord, verifyRecord, type Ruling } from '../src/core/council/index.js';
 import type { AgentId } from '../src/core/identity.js';
+import { GENIE_SKILLS } from '../src/main/agent-skills.js';
 import type { NewCharter } from '../src/main/council-store.js';
 import { councilTools } from '../src/main/mcp-tools-council.js';
 import type { Caller } from '../src/main/mcp-tools.js';
 import { NO_OWNER_CHECK, OwnerProofs, PROOF_MS, type OwnerAct, type OwnerCheck, type OwnerProof } from '../src/main/owner-proof.js';
-import { HERE, PERSON, PROPOSAL, caller, charter, councilPageRig, endCouncilRigs } from './helpers/council-page-rig.js';
+import { HERE, PERSON, PROPOSAL, READS, caller, charter, councilPageRig, endCouncilRigs } from './helpers/council-page-rig.js';
 
 /**
  * AN OWNER APPROVES ALONE, AND ANOTHER AGENT CHECKS IT (Tynn #869, for #825). How the person is checked is Tynn #1193
@@ -183,7 +184,7 @@ describe('a proof', () => {
         const at = { now: 1_000_000 };
         const p = person();
         const proofs = new OwnerProofs(p.check, () => at.now);
-        return { at, p, proofs, proof: await proofs.prove(ACT, HERE, 'x') };
+        return { at, p, proofs, proof: await proofs.prove(ACT, HERE, 'x', READS) };
     };
 
     it('works once', async () => {
@@ -224,21 +225,21 @@ describe('a proof', () => {
 
     it('each time has its own challenge, and what is asked cannot be changed by who asks', async () => {
         const { p, proofs } = await made();
-        await proofs.prove(ACT, HERE, 'x');
+        await proofs.prove(ACT, HERE, 'x', READS);
         expect(new Set(p.asked.map((a) => a.challenge)).size).toBe(2);
         const sly = new OwnerProofs({ cannot: async () => null, ask: async ({ act }) => { (act as { ref: string }).ref = 'ui-kit-0009'; return { method: 'test', evidence: {} }; } });
-        expect(sly.spend(await sly.prove(ACT, HERE, 'x'), ACT).record.act.ref).toBe('ui-kit-0001');
+        expect(sly.spend(await sly.prove(ACT, HERE, 'x', READS), ACT).record.act.ref).toBe('ui-kit-0001');
     });
 
     it('there is none without a way to check', async () => {
-        await expect(new OwnerProofs(null).prove(ACT, HERE, 'x')).rejects.toThrow(NO_OWNER_CHECK);
+        await expect(new OwnerProofs(null).prove(ACT, HERE, 'x', READS)).rejects.toThrow(NO_OWNER_CHECK);
         const { r, p } = await approved();
         const second = await r.propose();
         const before = r.store().events().length;
         await expect(r.store().approveAlone(r.council.id, second, { reason: 'x', proof: {} as OwnerProof })).rejects.toThrow('not one Genie made');
         // One for another proposal of the same council.
         const third = await r.propose();
-        const proof = await r.councils.proofs.prove(r.store().aloneAct(r.council.id, third, 'x'), HERE, 'x');
+        const proof = await r.councils.proofs.prove(r.store().aloneAct(r.council.id, third, 'x'), HERE, 'x', READS);
         await expect(r.store().approveAlone(r.council.id, second, { reason: 'x', proof })).rejects.toThrow('not what is decided');
         expect(p.asked).toHaveLength(2);
         expect(r.store().events()).toHaveLength(before + 2);
@@ -291,6 +292,24 @@ describe('another agent checks it, with nothing but the key Genie has', () => {
         const ask = tool(r);
         expect(await ask('d', { action: 'ruling', record: ruling })).toMatchObject({ verified: true, stands: false, what_now: expect.stringContaining('Do not act on this one') });
         expect(await ask('b', { action: 'ruling', ref })).toMatchObject({ verified: true, stands: true, ruling: { state: 'revoked' } });
+    });
+
+    // Both are signed, both are the last on their proposal, and neither lets anybody do anything.
+    it.each([['revoked', 'ref'], ['revoked', 'record'], ['rejected', 'ref'], ['rejected', 'record']] as const)('ONE THAT %s IT approves nothing, and says so: by its %s', async (state, by) => {
+        const r = await councilPageRig({ ...GATE, check: person().check });
+        const ref = await r.propose();
+        if (state === 'revoked') expect(await r.act(await r.decision('approve', ref))).toEqual({ ok: true });
+        // CONTROL: an approved one says nothing of the kind.
+        if (state === 'revoked') { const ok = await tool(r)('b', { action: 'ruling', ref }); expect(ok).toMatchObject({ verified: true, stands: true, state: 'approved' }); expect(ok).not.toHaveProperty('what_now'); }
+        expect(await r.act(await r.decision(state === 'revoked' ? 'revoke' : 'reject', ref, { reason: 'It broke.' }))).toEqual({ ok: true });
+        const { ruling } = (await r.store().ruling(r.council.id, ref))!;
+        expect(await tool(r)('b', { action: 'ruling', ...(by === 'ref' ? { ref } : { record: ruling }) })).toMatchObject({ verified: true, stands: true, state, what_now: expect.stringMatching(new RegExp(`${state}.*approves nothing.*Do not act`)) });
+    });
+
+    it('THE GUIDE SAYS ALL THREE: verified, stands, and a state that is approved', () => {
+        const line = GENIE_SKILLS.find((s) => s.name === 'genie-councils')!.body.split('\n').find((l) => l.startsWith('- `ruling`'))!;
+        expect(line).toMatch(/act on it only when the answer says `verified` and `stands`, and its `state` is `approved`/);
+        expect(line).toMatch(/revoked or rejected/);
     });
 
     it('one of councils the person set aside is not taken any more: their key is not this Genie’s now', async () => {

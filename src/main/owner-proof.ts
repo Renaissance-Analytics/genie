@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { CouncilError, canonicalize, digest } from '../core/council/index.js';
+import type { PromptLine } from '../core/elevation.js';
 import type { CallContext } from '../core/remote-protocol.js';
 
 /**
@@ -40,7 +41,7 @@ export interface OwnerCheck {
     /** Why this machine cannot check anybody, or null. */
     cannot(): Promise<string | null>;
     /** `challenge` is of this act and this one time; what the person confirms has to cover it. null: they did not confirm. */
-    ask(asked: { readonly act: OwnerAct; readonly challenge: string; readonly by: AskedFrom; /** The act, for the person. */ readonly says: string }): Promise<{ readonly method: string; readonly evidence: Readonly<Record<string, unknown>> } | null>;
+    ask(asked: { readonly act: OwnerAct; readonly challenge: string; readonly by: AskedFrom; /** The act, for the person. */ readonly says: string; /** What the act's digests are of, for the person to read before they confirm. */ readonly shows: readonly PromptLine[] }): Promise<{ readonly method: string; readonly evidence: Readonly<Record<string, unknown>> } | null>;
 }
 
 /** What was checked, kept beside the ruling. The ruling carries its digest. */
@@ -76,19 +77,19 @@ export class OwnerProofs {
     }
 
     /** Asks the person, for this act. */
-    async prove(asked: OwnerAct, by: AskedFrom, says: string): Promise<OwnerProof> {
+    async prove(asked: OwnerAct, by: AskedFrom, says: string, shows: readonly PromptLine[]): Promise<OwnerProof> {
         const cannot = await this.cannot(by);
         if (!this.#check || cannot) throw new CouncilError(cannot?.why ?? NO_OWNER_CHECK);
         // Two prompts at once would leave the person guessing which one they answer.
         if (this.#asking) throw new CouncilError('Genie is already asking you to show who you are. Answer that first');
         this.#asking = true;
-        try { return await this.#ask(this.#check, asked, by, says); } finally { this.#asking = false; }
+        try { return await this.#ask(this.#check, asked, by, says, shows); } finally { this.#asking = false; }
     }
 
-    async #ask(check: OwnerCheck, asked: OwnerAct, by: AskedFrom, says: string): Promise<OwnerProof> {
+    async #ask(check: OwnerCheck, asked: OwnerAct, by: AskedFrom, says: string, shows: readonly PromptLine[]): Promise<OwnerProof> {
         const text = canonicalize(asked), nonce = randomBytes(16).toString('hex');
         const act = (): OwnerAct => JSON.parse(text) as OwnerAct;
-        const passed = await check.ask({ act: act(), challenge: digest(canonicalize({ schema: 'genie/owner-challenge.v1', act: act(), nonce })), by, says });
+        const passed = await check.ask({ act: act(), challenge: digest(canonicalize({ schema: 'genie/owner-challenge.v1', act: act(), nonce })), by, says, shows });
         if (!passed) throw new CouncilError('It was not confirmed that it is you, so nothing was decided');
         const at = this.#now();
         const record: CheckRecord = { schema: 'genie/owner-check.v1', act: act(), nonce, checked_at: new Date(at).toISOString(), method: passed.method, evidence: passed.evidence };

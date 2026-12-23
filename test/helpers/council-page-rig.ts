@@ -24,13 +24,15 @@ export const charter = (over: Partial<NewCharter> = {}): NewCharter => ({
 /** This machine's own window. */
 export const HERE: AskedFrom = { connectionId: 'conn_1', origin: 'local-window', isOwner: true, readonly: false };
 export const NEVER = { override: 'not_required', revoke: 'not_required', rules_change: 'not_required', member_change: 'not_required' } as const;
+/** What a person would read before they confirm, where the test is not about it. */
+export const READS = [{ label: 'It', text: 'something' }];
 /** A check everybody passes, for what is set up before the test. */
 export const PASSES: OwnerCheck = { cannot: async () => null, ask: async ({ challenge }) => ({ method: 'test', evidence: { signed: challenge } }) };
 /** Asks a council's owner for a second check from now on: a change that needs one itself. */
 export async function switchOn(councils: { store(): CouncilStore; readonly proofs: OwnerProofs }, council: string, owner_step_up: NewCharter['owner_step_up']): Promise<void> {
     const { schema: _s, protocol: _p, council: _c, version: _v, key_id: _k, signature: _g, ...now } = councils.store().charter(council)!;
     const rules = { ...now, owner_step_up }, act = councils.store().toCheck(council, { action: 'set_charter', rules });
-    await councils.store().amendCharter(council, rules, undefined, act ? await councils.proofs.prove(act, HERE, 'x') : undefined);
+    await councils.store().amendCharter(council, rules, undefined, act ? await councils.proofs.prove(act, HERE, 'x', READS) : undefined);
 }
 
 const running: HostCouncils[] = [];

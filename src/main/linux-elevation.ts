@@ -8,8 +8,7 @@ import {
     sudoCheckArgs,
     sudoStepArgs,
     type ElevatedBatch,
-    type ElevatedResult,
-} from '../core/elevation.js';
+    type ElevatedResult, type PromptLine } from '../core/elevation.js';
 import type { ElevationOutcome, PrivilegedStep } from './elevate.js';
 
 /**
@@ -39,6 +38,10 @@ export interface PasswordQuestion {
     readonly retry: string | null;
     /** A check of who the person is: it runs nothing. */
     readonly purpose?: 'identity';
+    /** Of a check: what the person confirms, in full. */
+    readonly shows?: readonly PromptLine[];
+    /** Of a check: nothing is typed, the system asks after this. Any answer but Cancel goes on. */
+    readonly confirm?: true;
 }
 
 export type AskPassword = (question: PasswordQuestion) => Promise<PasswordAnswer>;

@@ -53,6 +53,9 @@ export const CAP_IDENTITY_PROMPT = 'identity-prompt';
 /** The client's answer: `[id, password]`, or `[id, null]` for Cancel. The password goes nowhere but sudo's stdin. */
 export const ELEVATION_ANSWER_METHOD = 'elevation.answer';
 
+/** One line of what the person confirms, as they read it. */
+export interface PromptLine { readonly label: string; readonly text: string }
+
 /** What the client is shown. Carries no secret: the password only ever travels the other way. */
 export type ElevationPromptEvent =
     | {
@@ -69,6 +72,10 @@ export type ElevationPromptEvent =
           readonly expiresAt: number;
           /** It checks who the person is, and runs nothing (Tynn #1193). Absent: the administrator password of a step. */
           readonly purpose?: 'identity';
+          /** Of a check: what the person confirms, in full. Always there with one. */
+          readonly shows?: readonly PromptLine[];
+          /** Of a check: nothing is typed here. The system's own dialog asks after this. */
+          readonly confirm?: true;
       }
     /** The prompt is over (answered, timed out, the step refused): the client closes it. */
     | { readonly kind: 'close'; readonly id: string };

@@ -19,7 +19,7 @@ import { hostRemoteApi } from '../src/main/remote-access-host.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost } from '../src/main/remote-host.js';
 import { connectRemote } from '../src/renderer/remote-bridge.js';
-import { HERE, NEVER, PASSES, caller, councilPageRig, endCouncilRigs, switchOn } from './helpers/council-page-rig.js';
+import { HERE, NEVER, PASSES, PROPOSAL, READS, caller, councilPageRig, endCouncilRigs, switchOn } from './helpers/council-page-rig.js';
 import { allowEveryPairing } from './support/allow-every-pairing.js';
 import { protocolContractDeps } from './support/protocol-contract-deps.js';
 
@@ -115,6 +115,53 @@ describe('what the charter asks a second check for', () => {
         expect(spent).toHaveBeenCalledTimes(1);
     });
 
+    /** What the person reads, as one text. */
+    const read = (a: Asked | undefined) => (a?.shows ?? []).map((l) => `${l.label}: ${l.text}`).join('\n');
+    it.each(DECISIONS)('%s: THE PERSON READS WHAT THEY CONFIRM, the proposal as it is kept and their own reason, not digests', async (name, on, press) => {
+        const { p, r } = await rig(step(on));
+        expect(await r.act({ ...((await press(r)) as object), reason: 'The viewer is fixed first.' })).toEqual({ ok: true });
+        const said = read(p.asked[0]);
+        for (const words of ['name-a', PROPOSAL.title, PROPOSAL.summary, PROPOSAL.approach, ...PROPOSAL.pros, ...PROPOSAL.cons, 'convention in ui: style', 'Your reason: The viewer is fixed first.']) expect(said, words).toContain(words);
+        expect(said).not.toContain('sha256:');
+        // Over an objection: that too, by who made it.
+        if (name === 'Approve') for (const words of ['name-b', 'blocker', 'breaks the diff', 'The diff tool cannot read tabs.']) expect(said, words).toContain(words);
+    });
+
+    it('APPROVING WITHOUT A VOTE: the same, and what is said when no reason is given', async () => {
+        const { p, r } = await rig(NEVER, { ...ONE_ROUND, initiation: 'owner_gate' });
+        expect(await r.act(await r.decision('approve', await r.propose({ kind_data: { file: 'tabs.ts' } })))).toEqual({ ok: true });
+        for (const words of [PROPOSAL.title, PROPOSAL.approach, 'tabs.ts', 'with no reason given']) expect(read(p.asked[0]), words).toContain(words);
+    });
+
+    it('a change of the rules names each rule that changes, from what to what, and no other', async () => {
+        const { p, r } = await rig(EVERY);
+        const [charter, workflow] = [CHANGES.find(([, , , event]) => event === 'charter.amended')!, CHANGES.find(([name]) => name === 'how a kind is decided')!];
+        expect(await r.act(await charter[2](r))).toEqual({ ok: true });
+        expect(read(p.asked[0])).toMatch(/^Weight: 1, .* → 4, [^\n]*$/);
+        expect(await r.act(await workflow[2](r))).toEqual({ ok: true });
+        expect(read(p.asked[1])).toMatch(/^Kind: convention in ui\nTime to vote: .* → .*5 h more[^\n]*$/);
+    });
+
+    it('WHAT IS NOT SHOWN ON THE PAGE is not in the question either: the reason is said, and never the words', async () => {
+        const { p, r } = await rig(step('revoke'));
+        const ref = await r.propose();
+        for (const n of ['a', 'b', 'c']) await r.vote(n, ref);
+        r.world.env = async (workspace) => (workspace === 'ws-a' ? [['API_KEY', PROPOSAL.approach]] : []);
+        expect(await r.act(await r.decision('revoke', ref, { reason: 'It broke.' }))).toEqual({ ok: true });
+        expect(read(p.asked[0])).toContain('Not shown: it holds what looks like');
+        expect(read(p.asked[0])).not.toContain(PROPOSAL.approach);
+    });
+
+    it('a proposal that changed between the reading and the question is not asked about', async () => {
+        const { p, r } = await rig(step('override'));
+        const ref = await r.blocked(), action = await r.decision('approve', ref), store = r.store(), real = store.proposal.bind(store);
+        let calls = 0;
+        vi.spyOn(store, 'proposal').mockImplementation((council, name) => { const now = real(council, name); calls += 1; return calls > 1 && now ? { ...now, approach: 'Something else.' } : now; });
+        expect(await r.act(action)).toMatchObject({ ok: false, reason: expect.stringContaining('has changed') });
+        expect(calls).toBeGreaterThan(1);
+        expect(p.asked).toEqual([]);
+    });
+
     it('starting a vote, and rejecting what was never voted on, ask for none', async () => {
         const { p, r } = await rig(EVERY, { ...ONE_ROUND, initiation: 'owner_gate' });
         expect(await r.act(await r.decision('start', await r.propose()))).toEqual({ ok: true });
@@ -163,7 +210,7 @@ describe('the ruling', () => {
 });
 
 describe('a proof is for one thing', () => {
-    const proofFor = async (r: Rig, ask: OwnerAsk) => r.councils.proofs.prove(r.store().toCheck(r.council.id, ask)!, HERE, 'x');
+    const proofFor = async (r: Rig, ask: OwnerAsk) => r.councils.proofs.prove(r.store().toCheck(r.council.id, ask)!, HERE, 'x', READS);
 
     it('ONE FOR ONE PROPOSAL APPROVES NO OTHER, nor is it for another decision, reason or objection; and it works once', async () => {
         const { r } = await rig(step('override', 'member_change'));
@@ -174,6 +221,9 @@ describe('a proof is for one thing', () => {
         await expect(s.decide(id, one, { decision: 'reject', acknowledged: [], reason: 'x', proof: await proof() })).rejects.toThrow('not what is decided');
         await expect(s.decide(id, one, { decision: 'approve', acknowledged: ids[one]!, reason: 'y', proof: await proof() })).rejects.toThrow('not what is decided');
         await expect(s.removeMember(id, 'agent-a', await proof())).rejects.toThrow('not what is decided');
+        // Rejecting names no objection, so nothing but the proposal itself tells these two apart.
+        const no = await proofFor(r, { action: 'reject', ref: one, reason: 'x', acknowledged: [] });
+        await expect(s.decide(id, two, { decision: 'reject', acknowledged: [], reason: 'x', proof: no })).rejects.toThrow('not what is decided');
         const good = await proof();
         await s.decide(id, one, { decision: 'approve', acknowledged: ids[one]!, reason: 'x', proof: good });
         await expect(s.decide(id, two, { decision: 'approve', acknowledged: ids[two]!, reason: 'x', proof: good })).rejects.toThrow('used already');
@@ -381,6 +431,9 @@ describe('over the wire, with a password', () => {
         const answer = mine.councils.act(await r.decision('approve', ref));
         const first = await mine.next(1);
         expect(first).toMatchObject({ purpose: 'identity', title: `Approve ${ref} in UI kit` });
+        // It arrives in the window with what is approved, and with the reason.
+        for (const words of [PROPOSAL.approach, 'breaks the diff']) expect(JSON.stringify(first.shows), words).toContain(words);
+        expect(first.shows?.at(-1)?.label).toBe('Your reason');
         expect(await other.elevation.answer(first.id, RIGHT)).toBe(false);
         expect(ran).toEqual([]);
         expect(await mine.elevation.answer(first.id, 'nope')).toBe(true);
@@ -391,6 +444,10 @@ describe('over the wire, with a password', () => {
         expect(other.heard).toEqual([]);
         expect(r.store().proposal(r.council.id, ref)!.state).toBe('approved');
         expect(JSON.stringify(logged(r))).not.toContain(RIGHT);
+        // ALL THAT IS KEPT FOR GOOD: which helper said yes, and digests of what was decided. Nothing of it opens anything.
+        const { check } = logged(r).at(-1)!.body;
+        expect(check).toEqual({ schema: 'genie/owner-check.v1', act: expect.any(Object), nonce: expect.stringMatching(/^[0-9a-f]{32}$/), checked_at: expect.any(String), method: 'account-password', evidence: { helper: 'unix_chkpwd' } });
+        for (const value of Object.values(check.act.params)) expect(value).toMatch(/^sha256:[0-9a-f]{64}$/);
     });
 
     it('a window that only says it is this one is not: the host goes by the connection it admitted', async () => {
