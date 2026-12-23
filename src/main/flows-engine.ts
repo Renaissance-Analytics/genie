@@ -6,6 +6,7 @@ import { FileTriggerWatches, nodeWatch } from './flow-file-watch.js';
 import { agentPrompter, createFlowRunner, deliverKeptOnNextRun, flowSender, supervisedCommand, type AgentSessionsPort } from './flow-runner.js';
 import { FlowScheduler } from './flow-scheduler.js';
 import type { FlowStore } from './flow-store.js';
+import type { ReviewSessions } from './review-session.js';
 import { ensureFlowToolKinds, questionWaiter, type FlowToolCall } from './flow-tools.js';
 
 /**
@@ -37,7 +38,7 @@ export interface FlowsEngineDeps {
      */
     readonly escapesPromptValues?: (address: string) => boolean;
     /** Where a Flow that Genie brings hands in its report, and by what its agent hears (Tynn #513). Absent = none runs here. */
-    readonly builtins?: Pick<BuiltinFlowsDeps, 'report' | 'mail'>;
+    readonly builtins?: Pick<BuiltinFlowsDeps, 'report' | 'mail' | 'trust'> & { readonly review: BuiltinFlowsDeps['review'] & Pick<ReviewSessions, 'ask'> };
 }
 
 export interface FlowsEngine {
@@ -106,23 +107,23 @@ export function startFlowsEngine(deps: FlowsEngineDeps): FlowsEngine {
         watch: nodeWatch.watch,
         onEvent: (event) => { for (const l of fileListeners) l(event); },
     });
-    // The Flows Genie brings, on the same runner over ports that only prompt the agent a run is for (Tynn #513).
-    const builtins = deps.builtins ? new BuiltinFlows({
-        ...deps.builtins,
-        // Nobody to say = not known, which starts none of these.
-        trust: deps.trust ?? (() => 'unread'),
+    // The Flows Genie brings, on the same runner over ports that only ask the run's own session (Tynn #513, #514).
+    const { builtins: brings } = deps;
+    const builtins = brings ? new BuiltinFlows({
+        ...brings,
         run: createFlowRunner({
             now: deps.now,
             asleep: deps.asleep,
             ports: (flow) => builtinPorts(
-                agentPrompter({ sessions: deps.sessions, resolve: deps.resolve, agent: deps.agent, asleep: deps.asleep, by: flowSender(flow.name) }),
-                flow.createdBy.kind === 'agent' ? flow.createdBy.id : '', deps.escapesPromptValues),
+                (_agent, text) => brings.review.ask(flow.workspaceId, text),
+                // A value never names a skill to it: what a step hands on came out of the repo.
+                flow.createdBy.kind === 'agent' ? flow.createdBy.id : '', () => true),
         }),
     }) : null;
     return {
         scheduler,
         ...(builtins ? { builtins } : {}),
         setToolCaller: (call) => { toolCall = call; handTools(call); },
-        stop: () => { offKept(); fileWatches.stop(); fileSource.stop(); scheduler.stop(); },
+        stop: () => { builtins?.quit(); offKept(); fileWatches.stop(); fileSource.stop(); scheduler.stop(); },
     };
 }

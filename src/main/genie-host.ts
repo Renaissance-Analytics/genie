@@ -221,6 +221,7 @@ import { ComplianceFiles } from './compliance-files.js';
 import { ComplianceHeld } from './compliance-held.js';
 import { HeldMail } from './compliance-mail.js';
 import { ComplianceHost } from './compliance-host.js';
+import { codexServersOf, reviewDriverFor, ReviewSessions } from './review-session.js';
 import { complianceOwnAnswers } from './compliance-protocol.js';
 import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
 import { uploadSender } from './uploads.js';
@@ -334,6 +335,7 @@ import type { SocketLike } from './issue-watch-client.js';
 import { dialTynnSocket } from './tynn-socket.js';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
 import { workspaceNameFor } from './workspace-names.js';
+import { workspaceVerdicts } from './workspace-verdict.js';
 import { gitTreeStatus } from './git-ports.js';
 import { setThreadStoreSlowLog } from '../core/thread-store.js';
 import { supervisorFailureWords } from '../core/supervisor-failure.js';
@@ -868,13 +870,10 @@ async function main(): Promise<void> {
      * A WORKSPACE'S VERDICT FOR ITS KEPT PROCESSES AND FLOWS (Tynn #364): `untrusted` once a read says so (the person's
      * Untrust, or what would run and was never trusted) — they are held; `unread` before the first read, unless the person's
      * own yes stands — the launch restore waits for it; `trusted` otherwise. With no hosting nothing is held, as before.
+     * `hostUnarmedTrust`: for the Flows Genie brings and their reviews, which no person armed. With no hosting, or in a
+     * workspace the registry does not have, none starts (workspace-verdict.ts).
      */
-    const hostTrustState = (workspaceId: string): 'trusted' | 'untrusted' | 'unread' => {
-        if (!hostingStack || !hostRegistry.workspace(workspaceId)) return 'trusted';
-        const view = hostingStack.trust.view(workspaceId);
-        if (view === null) return hostingStack.trust.durable(workspaceId) ? 'trusted' : 'unread';
-        return view.trusted ? 'trusted' : 'untrusted';
-    };
+    const { armed: hostTrustState, unarmed: hostUnarmedTrust } = workspaceVerdicts({ trust: hostingStack?.trust ?? null, known: (id) => hostRegistry.workspace(id) !== null });
     /** A registered workspace's folder takes Genie's files only once trusted; with no hosting, none is. */
     const hostMayWriteInto = (folder: string): Promise<boolean> => (hostingStack
         ? hostingStack.trust.mayWriteInto(folder)
@@ -3244,6 +3243,21 @@ async function main(): Promise<void> {
             // The scheduled tasks earlier betas imported as FLOWS move to the processes they were in Genie 1 — once, by a marker.
             if (processBookNow) await moveScheduledTasksOutOfFlows(store, processBookNow, (id) => hostRegistry.workspace(id)?.path ?? null).catch((error: unknown) => say(`scheduled tasks could not be moved out of Flows: ${error instanceof Error ? error.message : String(error)}`));
             const cwdOf = (r: AgentRecord): string => hostRegistry.workspace(r.workspaceId)?.path ?? osaHome;
+            // The session a review is done in (Tynn #514): one at a time in a workspace, gone with its run, and with this host.
+            const reviews = new ReviewSessions({
+                file: join(home, 'review-sessions.json'), log: say,
+                agent: (id) => hostRegistry.find(id as AgentId) ?? null,
+                agentsIn: (workspaceId) => hostRegistry.listAgents().filter((a) => a.workspaceId === workspaceId),
+                folder: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null,
+                trusted: (workspaceId) => hostUnarmedTrust(workspaceId) === 'trusted',
+                blocked: (provider) => {
+                    const dir = isAcpProvider(provider) ? accounts.activeFor(provider).configDir : undefined;
+                    return dir !== undefined && claudeSignIns.busy(dir) ? 'That account is signing in. Try again once the sign-in is over.' : null;
+                },
+                run: (provider, read) => cliReadings.run(provider, read),
+                driver: async (record, cwd, id) => reviewDriverFor(record, cwd, id, { account: accounts.activeFor(record.provider), ...(record.provider === 'codex' ? { serversOff: await codexServersOf(cwd) } : {}) }),
+            });
+            void reviews.sweep();
             const engineFlows = startFlowsEngine({
                 store,
                 now: Date.now,
@@ -3288,7 +3302,7 @@ async function main(): Promise<void> {
                     return agent?.provider === 'codex' && hostUntrustedNow(agent);
                 },
                 // The Flows Genie brings (Tynn #513): their one write is a report through the compliance door, told by the same mail.
-                builtins: { report: (workspaceId, given, agentId) => compliance.writeReport(workspaceId, given, agentId), mail: complianceMail },
+                builtins: { report: (workspaceId, given, agentId) => compliance.writeReport(workspaceId, given, agentId), mail: complianceMail, review: reviews, trust: hostUnarmedTrust },
             });
             // Genie's tools as flow steps: the host's MCP server's own (its native ones in place, the window's forwarded).
             const regs = mcp?.registrations() ?? [];

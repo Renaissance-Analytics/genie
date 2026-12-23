@@ -7,13 +7,16 @@ import type { FlowPorts } from './flow-executors.js';
 import { importFlowDocument } from './flow-kinds.js';
 import type { createFlowRunner } from './flow-runner.js';
 import type { FlowRecord } from './flow-store.js';
+import type { ReviewSessions } from './review-session.js';
+import type { UnarmedVerdict } from './workspace-verdict.js';
 
 /**
  * RUNNING THE FLOWS GENIE BRINGS (Tynn #513; core/builtin-flows.ts says why they need no arming).
  *
- * A run is started by an agent, for itself, in its own workspace. It has no record in the flow store, no schedule and no
- * trigger, so nothing of a flow's life (arm, edit, copy over, remove) applies to it. It lives in memory: when Genie stops
- * under it, it is over, and its agent is told so at the next start by the promise its mail is (compliance-mail.ts).
+ * A run is started by an agent, in its own workspace, and done in a session of Genie's own that can only read
+ * (review-session.ts, Tynn #514): the agent itself is not prompted. One at a time in a workspace. It has no record in the
+ * flow store, no schedule and no trigger, so nothing of a flow's life (arm, edit, copy over, remove) applies to it. It lives
+ * in memory: when Genie stops under it, it is over, and its agent is told so at the next start by the promise its mail is (compliance-mail.ts).
  */
 export interface RunFor {
     readonly id: string;
@@ -35,11 +38,21 @@ export interface BuiltinFlowsDeps {
     /** The one write of a run: a report, through the one door (Tynn #511). `agentId` hears if it has to wait. */
     readonly report: (workspaceId: string, given: unknown, agentId: string) => Promise<WriteOutcome>;
     readonly mail: Pick<HeldMail, 'waits' | 'ended'>;
-    /** The workspace's verdict. An armed flow has a person's yes behind it; these have not, so only `trusted` starts one. */
-    readonly trust: (workspaceId: string) => 'trusted' | 'untrusted' | 'unread';
+    /** The session a run is done in. The ports of `run` ask it. */
+    readonly review: Pick<ReviewSessions, 'refusal' | 'open' | 'end' | 'endAll'>;
+    /** The workspace's verdict (`unarmed`, workspace-verdict.ts). An armed flow has a person's yes behind it; these have not, so only `trusted` starts one. */
+    readonly trust: (workspaceId: string) => UnarmedVerdict;
 }
 
 const refuse = (reason: string): { readonly ok: false; readonly reason: string } => ({ ok: false, reason: `${reason} Nothing was run.` });
+
+/** Why nothing starts, for the agent that asked and for the person on the Compliance page. */
+const NOT_TRUSTED: Readonly<Record<Exclude<UnarmedVerdict, 'trusted'>, string>> = {
+    untrusted: 'This workspace is not trusted on this computer, so no Flow runs in it.',
+    unread: 'Genie is still reading whether this workspace is trusted. Try again in a moment.',
+    'no hosting': 'Genie\'s hosting did not start on this machine, so Genie cannot tell whether this workspace is trusted, and this review does not start. Restart Genie.',
+    unknown: 'Genie does not know this workspace, so this review does not start.',
+};
 
 /** What is wrong with a definition, or null. Genie's own are held to this by a test, and each once more as it is run. */
 export function builtinFlowProblem(flow: BuiltinFlow): string | null {
@@ -52,7 +65,7 @@ export function builtinFlowProblem(flow: BuiltinFlow): string | null {
     return steps.some((n) => canonicalKind(String(n.kind)) === 'genie/agent_prompt' && n.config?.agent !== RUN_AGENT) ? 'it prompts an agent other than the one that runs it' : null;
 }
 
-/** The ports of a run: it prompts the agent it is for, and everything else a flow can do is refused. */
+/** The ports of a run: a prompt to the agent it is for goes to `prompt` (the run's own session), and everything else a flow can do is refused. */
 export function builtinPorts(prompt: FlowPorts['promptAgent'], agentId: string, escapesPromptValues?: (address: string) => boolean): FlowPorts {
     const no = async (): Promise<never> => { throw new Error('a Flow that Genie brings only reads and reports'); };
     return {
@@ -65,6 +78,7 @@ export function builtinPorts(prompt: FlowPorts['promptAgent'], agentId: string, 
 export class BuiltinFlows {
     readonly #deps: BuiltinFlowsDeps;
     readonly #running = new Set<string>();
+    #quitting = false;
     readonly #listeners = new Set<() => void>();
 
     constructor(deps: BuiltinFlowsDeps) { this.#deps = deps; }
@@ -83,10 +97,12 @@ export class BuiltinFlows {
         const problem = builtinFlowProblem(flow);
         if (problem !== null) return refuse(`This Flow cannot be run: ${problem}.`);
         const trust = this.#deps.trust(workspaceId);
-        if (trust === 'untrusted') return refuse('This workspace is not trusted on this computer, so no Flow runs in it.');
-        if (trust !== 'trusted') return refuse('Genie is still reading whether this workspace is trusted. Try again in a moment.');
+        if (trust !== 'trusted') return refuse(NOT_TRUSTED[trust]);
+        const refusal = this.#deps.review.refusal(agent.id);
+        if (refusal !== null) return refuse(refusal);
         const key = keyOf(workspaceId, id);
-        if (this.#running.has(key)) return refuse(`"${flow.title}" is running in this workspace already. Its report will be in \`runs\`.`);
+        const under = BUILTIN_FLOWS.find((f) => this.#running.has(keyOf(workspaceId, f.id)));
+        if (under) return refuse(`"${under.title}" is running in this workspace already. Its report will be in \`runs\`.`);
         // Taken before anything is waited for, so that two asked for together are not both started.
         this.#running.add(key);
         const end = (): void => { this.#running.delete(key); this.#changed(); };
@@ -95,9 +111,16 @@ export class BuiltinFlows {
         this.#changed();
         void this.#run(workspaceId, flow, agent).catch(() => 'It failed, and Genie cannot say why. There is no report.')
             // Over first: an agent that reads the mail may run it again.
-            .then((told) => { end(); return this.#deps.mail.ended(note, { told }); }).catch(() => undefined);
+            .then((told) => {
+                end();
+                // Genie is stopping: the promise stays, and the next start says that the run was interrupted.
+                return this.#quitting ? undefined : this.#deps.mail.ended(note, { told });
+            }).catch(() => undefined);
         return { ok: true, title: flow.title };
     }
+
+    /** Genie stops: every run's session is told to end before this returns. */
+    quit(): void { this.#quitting = true; void this.#deps.review.endAll(); }
 
     /** One run, whole; how it ended, in words. */
     async #run(workspaceId: string, flow: BuiltinFlow, agent: RunFor): Promise<string> {
@@ -107,7 +130,9 @@ export class BuiltinFlows {
             id: flow.id, workspaceId, name: flow.title, document: flow.document as Record<string, unknown>, armed: false,
             createdBy: { kind: 'agent', id: agent.id, name: agent.name }, createdAt: at, updatedAt: at, refusals: [], runs: [],
         };
-        const ran = await this.#deps.run(record, null, { output: (nodeId, value) => { outputs[nodeId] = value; } });
+        try { await this.#deps.review.open(workspaceId, agent.id); } catch (error) { return `It did not start, so there is no report: ${(error as Error).message}`; }
+        // Its session goes with the run, however that ends; the report is written after.
+        const ran = await this.#deps.run(record, null, { output: (nodeId, value) => { outputs[nodeId] = value; } }).finally(() => this.#deps.review.end(workspaceId));
         if (ran.outcome !== 'ran') return `It did not finish, so there is no report: ${ran.reason}`;
         let given: unknown;
         try { given = flow.report(outputs); } catch { return 'It ended, and what came back is not a report. Nothing was saved.'; }
