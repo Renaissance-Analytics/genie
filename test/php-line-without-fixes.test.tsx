@@ -8,6 +8,7 @@ import { listPhpVersions, type PhpVersionsPorts, type PhpVersionsView } from '..
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type FeatureData } from '../src/renderer/features.js';
 import { toolchainProblems, toolchainTally } from '../src/renderer/toolchain-view.js';
+import { markupText } from './helpers/markup-text.js';
 
 /**
  * A PHP LINE THAT GETS NO FIXES SAYS ONLY THAT (Tynn #1237, the pictures of 2026-12-23): "PHP 7.4.33 has a security fix" stood
@@ -32,7 +33,7 @@ const draw = (toolchain: FeatureData['toolchain']) => renderToStaticMarkup(<Tool
 const row = (html: string, version: string) => {
     const at = html.indexOf(`data-php-version="${version}"`);
     expect(at, `the row of ${version}`).toBeGreaterThan(-1);
-    return html.slice(html.indexOf('>', at) + 1, html.indexOf('</li>', at)).replace(/<[^>]*>/g, ' ');
+    return markupText(html.slice(html.indexOf('>', at) + 1, html.indexOf('</li>', at)), ' ');
 };
 
 describe('a PHP line that gets no fixes', () => {
