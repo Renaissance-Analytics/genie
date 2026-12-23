@@ -36,6 +36,7 @@ import type { GithubCapability } from '../../core/github.js';
 import type { FeatureAction, FeatureData, InstallPreview, ProcessLogOpen, FirewallRuleFacts, FirewallRuleView, FrontDoorStatus, HostedSite, RemoteSection, SiteEditing, ToolCheckState, ToolchainRefusal } from '../features.js';
 import type { KeyringView } from '../../main/linux-keyring.js';
 import { useSiteActions, type SitePending, type SiteRefusal } from '../site-actions.js';
+import { useWorking, type Working } from '../working.js';
 import type { RemoteState } from '../remote-bridge.js';
 import type { KnownHost } from '../remote-session.js';
 import { agoText } from '../../core/remote-window.js';
@@ -1311,6 +1312,8 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     // `undefined`: nothing chosen yet; `null`: the person closed the panel; a key: the tool they chose.
     const [chosen, setChosen] = useState<string | null | undefined>(initial ?? undefined);
     const [now, setNow] = useState(() => Date.now());
+    // A removal shows on its row from the click (Tynn #1238), and goes on showing if the panel is closed and opened again.
+    const working = useWorking();
     const onAction: SurfaceProps['onAction'] = (action) => {
         if (action.kind === 'toolchain.update') setPending({ tool: action.tool, ...(action.version ? { version: action.version } : {}) });
         const card = cardOfAction(action);
@@ -1436,7 +1439,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                         <aside data-toolchain-aside="" className="flex min-h-0 w-full flex-col overflow-y-auto bg-[var(--bg-1)] @min-[860px]:w-[340px] @min-[860px]:shrink-0 @min-[860px]:border-l @min-[860px]:border-[var(--border-1)]">
                             {/* Tynn #1066: where the cards are hidden by the panel, what "need you" counts is still named here. */}
                             {problems.length > 0 ? <div data-toolchain-aside-problems="" className="pb-1 @min-[860px]:hidden"><ProblemsStrip problems={problems} busy={running} onAction={onAction} onOpen={setChosen} /></div> : null}
-                            <ToolPanel card={selectedCard} tc={tc} busy={busy !== null} check={selectedCard.lang ? checkRows[selectedCard.lang] : undefined} onAction={onAction} onClose={() => setChosen(null)} />
+                            <ToolPanel card={selectedCard} tc={tc} busy={busy !== null} check={selectedCard.lang ? checkRows[selectedCard.lang] : undefined} working={working} onAction={onAction} onClose={() => setChosen(null)} />
                         </aside>
                     ) : null}
                 </div>
@@ -1793,7 +1796,7 @@ const LANG_COPY: Readonly<Record<LangKey, { readonly heading: string; readonly n
  * radio, the system copy, the sites pinned to each, a patch per version, Remove, and Install another version); Playwright's
  * browsers; or, for a tool Genie keeps one copy of, what it is and where it updates from.
  */
-function ToolPanel({ card, tc, busy, check, onAction, onClose }: { card: ToolCard; tc: ToolchainData; busy: boolean; check: ToolCheckState | undefined; onAction: SurfaceProps['onAction']; onClose: () => void }) {
+function ToolPanel({ card, tc, busy, check, working, onAction, onClose }: { card: ToolCard; tc: ToolchainData; busy: boolean; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; onClose: () => void }) {
     const view = card.lang ? langView(tc, card.lang) : undefined;
     const current = card.lang ? tc.defaults?.[card.lang] ?? null : null;
     const dir = (view?.managed.find((m) => m.version === current) as { dir?: string } | undefined)?.dir;
@@ -1831,7 +1834,7 @@ function ToolPanel({ card, tc, busy, check, onAction, onClose }: { card: ToolCar
                 </p>
             ) : null}
             {card.lang && view ? (
-                <LanguagePanel lang={card.lang} view={view} current={current} busy={busy} check={check} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined)} />
+                <LanguagePanel lang={card.lang} view={view} current={current} busy={busy} check={check} working={working} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined)} />
             ) : card.key === 'playwright' && tc.playwright ? (
                 <PlaywrightBrowsers playwright={tc.playwright} busy={busy} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === 'playwright')} />
             ) : (
@@ -1853,7 +1856,7 @@ function ToolPanel({ card, tc, busy, check, onAction, onClose }: { card: ToolCar
  * its patch (installed BESIDE it, never switching anything); and Install another version — or, where Genie installs none
  * here, why. Every handle is the one its section had before #962 (`data-<lang>-version`, `-install`, `-refusal`…).
  */
-function LanguagePanel({ lang, view, current, busy, check, onAction, refusals }: { lang: LangKey; view: NonNullable<ReturnType<typeof langView>>; current: string | null; busy: boolean; check: ToolCheckState | undefined; onAction: SurfaceProps['onAction']; refusals: readonly ToolchainRefusal[] }) {
+function LanguagePanel({ lang, view, current, busy, check, working, onAction, refusals }: { lang: LangKey; view: NonNullable<ReturnType<typeof langView>>; current: string | null; busy: boolean; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; refusals: readonly ToolchainRefusal[] }) {
     const copy = LANG_COPY[lang];
     const addable = view.available.filter((a) => !a.installed);
     const attr = (suffix: string, value: string | number) => ({ [`data-${lang}-${suffix}`]: String(value) });
@@ -1886,7 +1889,9 @@ function LanguagePanel({ lang, view, current, busy, check, onAction, refusals }:
                                     {`Install ${patch}`}
                                 </Button>
                             ) : null}
-                            <Button size="xs" type="button" variant="ghost" aria-label={`Remove ${copy.name} ${m.version}`} labelClassName="contents" className="gap-1" disabled={busy || pinned || isDefault} title={pinned ? `Used by ${usedBy!.join(', ')}: move them to another version first` : isDefault ? `${copy.name} ${m.version} is the default: make another version the default first` : `Remove ${copy.name} ${m.version}`} onClick={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)}><Icon name="trash-2" size="xs" />Remove</Button>
+                            <RemoveVersion name={copy.name} version={m.version} working={working} what={`${lang}:${m.version}`}
+                                held={pinned ? `Used by ${usedBy!.join(', ')}: move them to another version first` : isDefault ? `${copy.name} ${m.version} is the default: make another version the default first` : null}
+                                busy={busy} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
                             {advisory ? <span {...attr('advisory', m.version)} className="basis-full text-xs text-[var(--danger)]">{advisory}</span> : null}
                         </li>
                     );
@@ -1922,6 +1927,25 @@ function LanguagePanel({ lang, view, current, busy, check, onAction, refusals }:
                 <InstallAnother lang={lang} addable={addable} busy={busy} onAction={onAction} />
             ) : null}
         </section>
+    );
+}
+
+/**
+ * REMOVE ONE VERSION (Tynn #1238; the owner: "I clicked remove but nothing happened visibly until it was done"). "Removing…" with
+ * a spinner from the click until the host has answered, pressed once. Then the row is gone; or the host's refusal is above the
+ * versions, or, when no answer came at all, the row says that.
+ */
+function RemoveVersion({ name, version, what, working, held, busy, onRemove }: { name: string; version: string; what: string; working: Working; held: string | null; busy: boolean; onRemove: () => unknown }) {
+    const key = `remove:${what}`;
+    const on = working.on(key);
+    const failed = working.failed(key);
+    return (
+        <>
+            <Button size="xs" type="button" variant="ghost" aria-label={`${on ? 'Removing' : 'Remove'} ${name} ${version}`} aria-busy={on} data-removing={on ? version : undefined} labelClassName="contents" className="gap-1" disabled={on || busy || held !== null} title={held ?? `Remove ${name} ${version}`} onClick={() => { working.start(key, onRemove); }}>
+                {on ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />Removing…</> : <><Icon name="trash-2" size="xs" />Remove</>}
+            </Button>
+            {failed !== null && !on ? <span data-remove-failed="" role="alert" className="basis-full text-xs text-[var(--danger)]">{`Not removed: ${failed}`}</span> : null}
+        </>
     );
 }
 

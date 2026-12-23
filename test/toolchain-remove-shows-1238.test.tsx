@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { nativeFeatureToolchain } from '../src/main/feature-native-toolchain.js';
 import { ProviderHealthBook } from '../src/main/provider-health.js';
+import { toolchainTrash } from '../src/main/tree-trash.js';
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
 import { REMOVE_KIND } from '../src/renderer/toolchain-view.js';
@@ -90,7 +91,7 @@ describe('the row, from the click to its end', () => {
 describe('the host says it too', () => {
     let home: string;
     beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'genie-1238-')); });
-    afterEach(() => { rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+    afterEach(async () => { await toolchainTrash.idle(); rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
     it.each(LAYOUTS)('$name: the busy line names what is being removed', async (layout) => {
         const dir = join(home, 'genie2-toolchain');
         putVersion(layout, dir);
