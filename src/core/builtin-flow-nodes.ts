@@ -18,7 +18,7 @@ import type { ElementDefinition } from './catalog.js';
  * Genie 2 tool): manageTerminals, manageProcess → processes, manageSite → sites, manageService → services, knowledge,
  * checkIssues, openFileForUser, imDone, agentinbox, ForceTheQuestion. Not offered: Genie 1's runAgent, setEnv/checkEnv,
  * manageWorkspaces/provisionWorkspaces (Genie 2 has no such tool); Genie 2's thumbsUp and plan (an agent's own session),
- * createAgent, workspaceTabs and pages (the workspace's default agent only), flows and lists (an agent's own records), council (a vote is a member's own session's) — a
+ * createAgent, workspaceTabs and pages (the workspace's default agent only), flows and lists (an agent's own records), council (a vote is a member's own session's), compliance (its answers are an agent's own; a review's Flow has steps of its own) — a
  * flow cannot act as any of those callers.
  */
 

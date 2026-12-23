@@ -27,7 +27,7 @@ const clocks = (id: ObligationId, who: RegExp, notify: RegExp) => obligation(id)
 describe('what ships', () => {
     it('is the code and these content files, nothing else', () => {
         expect(readdirSync('src/core/compliance', { recursive: true }).map((f) => String(f).replaceAll('\\', '/')).sort()).toEqual([
-            'ask.ts', 'claims.ts', 'consent.ts', 'content', 'content/NOTICE', 'content/controls.ts', 'content/forms.ts', 'content/guides.ts', 'content/index.ts', 'content/notices.ts', 'content/obligations.ts', 'content/requirements.ts', 'content/sources.ts', 'forms.ts', 'graph.ts', 'plans.ts', 'profile.ts', 'report.ts', 'scope.ts', 'types.ts', 'validate.ts',
+            'agent-answers.ts', 'ask.ts', 'claims.ts', 'consent.ts', 'content', 'content/NOTICE', 'content/controls.ts', 'content/forms.ts', 'content/guides.ts', 'content/index.ts', 'content/notices.ts', 'content/obligations.ts', 'content/requirements.ts', 'content/sources.ts', 'forms.ts', 'graph.ts', 'plans.ts', 'profile.ts', 'report.ts', 'scope.ts', 'types.ts', 'validate.ts',
         ]);
     });
 
@@ -283,7 +283,7 @@ describe('standards, corrected', () => {
     it('SOC 2 is a report, for few readers, over a period long enough', () => {
         const soc2 = obligation('OBL-SOC2');
         expect(soc2.nature).toBe('attestation');
-        expect(soc2.answers!.find((a) => /certification/i.test(a.ask))?.answer).toMatch(/^No.*attestation report/i);
+        expect(soc2.answers!.find((a) => /certification/i.test(a.ask))?.answer).toMatch(/^SOC 2 is a report by an auditor, and not a certification\..*attestation report/i);
         expect(soc2.answers!.find((a) => /publish/i.test(a.ask))?.answer).toMatch(/restricted.*SOC 3/i);
         expect(requirement('REQ-SOC2-PERIOD').summary).toMatch(/two months/);
         expect(requirement('REQ-SOC2-PERIOD').source_ids).toEqual(['SRC-SOC2-GUIDE']);

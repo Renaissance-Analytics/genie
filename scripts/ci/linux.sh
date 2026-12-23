@@ -41,7 +41,7 @@ SETUP="$OUT/setup"
 ROWS=(
     deps electron-binary
     typecheck unit build bundles sounds
-    seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page host-update-offer chat-long-lines ftq-survives-restart
+    seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart
     trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
     flows zip64 host-plain-node mailpit launcher-unit
     package package-fuse
@@ -556,6 +556,8 @@ row_tynn-approvals() { need_build && need_display && need_keyring && on_display 
 # Tynn #511: compliance files git would commit wait on the Deck for a person, with a fake GitHub saying what is public; screenshots.
 row_compliance-write() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/compliance-write-cdp.mjs; }
 row_council-notices() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/council-notices-cdp.mjs; }
+# Tynn #1200: the Compliance page opened from the rail, one question answered, its count beside the host's; screenshots.
+row_compliance-page() { need_build && need_display && need_keyring && on_display timeout 420 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/compliance-page-cdp.mjs; }
 # The Councils page (Tynn #867): a person makes a council, its agents vote, the person decides, on the desktop and a phone.
 row_councils-page() { need_build && need_display && need_keyring && on_display timeout 540 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/councils-page-cdp.mjs; }
 # Tynn #1108: a window on an older host offers its owner Update host, says its progress and the result; a guest, nothing.
@@ -886,6 +888,7 @@ ceiling() {
         councils-page) echo 600 ;;
         host-update-offer) echo 540 ;;
         chat-long-lines) echo 480 ;;
+        compliance-page) echo 480 ;;
         claude-accounts) echo 300 ;;
         codex-accounts) echo 540 ;;
         sound-picker|question-maximize) echo 300 ;;
@@ -1107,7 +1110,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

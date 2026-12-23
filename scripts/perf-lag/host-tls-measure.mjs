@@ -161,6 +161,7 @@ try {
     const tunnels = [];
     const proxy = createHttpServer();
     proxy.on('connect', (req, client, head) => {
+        client.on('error', () => client.destroy());
         tunnels.push(req.url);
         const [host, port] = req.url.split(':');
         const up = netConnect(Number(port), host === 'localhost' ? '127.0.0.1' : host, () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up); });
@@ -182,7 +183,7 @@ try {
     tunnels.length = 0;
     const direct = await said('DIRECT')(good.url, GET).then((r) => r.status, (error) => errorOf(error));
     check('control-a-direct-answer-does-not-touch-it', direct === 200 && tunnels.length === 0, `${direct}, ${tunnels.length} tunnel(s)`);
-    const explicitPort = await new Promise((r) => { const other = createHttpServer(); other.on('connect', (_req, client) => client.end('HTTP/1.1 502 No\r\n\r\n')); other.listen(0, '127.0.0.1', () => { const port = other.address().port; other.close(() => r(port)); }); });
+    const explicitPort = await new Promise((r) => { const other = createHttpServer(); other.on('connect', (_req, client) => { client.on('error', () => client.destroy()); client.end('HTTP/1.1 502 No\r\n\r\n'); }); other.listen(0, '127.0.0.1', () => { const port = other.address().port; other.close(() => r(port)); }); });
     const gone = await said(`PROXY 127.0.0.1:${explicitPort}`)(good.url, GET).then((r) => `answered ${r.status}`, (error) => `${error?.proxy ?? 'no proxy named'}: ${error?.message}`);
     check('a-dead-proxy-is-named-and-nothing-goes-around-it', gone.startsWith(`127.0.0.1:${explicitPort}`), gone);
     const sayings = [];
@@ -192,7 +193,7 @@ try {
     const envWins = await hostHttpsFetch({ machineRoots: inTheStore, env: { HTTPS_PROXY: `http://127.0.0.1:${proxyPort}` }, proxyRoutes: () => parseProxyAnswer(`PROXY 127.0.0.1:${explicitPort}`) })(good.url, GET).then((r) => r.status, (error) => errorOf(error));
     check('an-explicit-https-proxy-wins-over-the-os-answer', envWins === 200 && tunnels.length === 1, `${envWins}, ${tunnels.length} tunnel(s)`);
     const asks = createHttpServer();
-    asks.on('connect', (_req, client) => client.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n'));
+    asks.on('connect', (_req, client) => { client.on('error', () => client.destroy()); client.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n'); });
     await new Promise((r) => asks.listen(0, '127.0.0.1', r));
     const signIn = await said(`PROXY 127.0.0.1:${asks.address().port}`)(good.url, GET).then((r) => `answered ${r.status}`, (error) => `${error?.proxy ?? 'no proxy named'}: ${error?.message}`);
     check('a-proxy-asking-for-a-sign-in-says-so', signIn.includes('407') && !signIn.startsWith('no proxy'), signIn);
