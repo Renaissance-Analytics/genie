@@ -15,6 +15,8 @@
  * with the Dashboard open: 7 while it waits, 8 after; with two waiting, the hand stays for the second.
  * An Approve whose answer is lost (Tynn #1196): 9 Genie says it cannot confirm it yet, with Try again; Genie is then ended and
  * started again, and 10 the agent runs by itself, once. 11 the card when an agent of that name is already here.
+ * An approved agent that could not start (Tynn #1203), refused by the workspace's own agent cap: 12 the notice, with Try again
+ * and no box for a note; started by hand, 13 the notice is gone; then stopped, and 14 the next Genie does not start it again.
  * And the agent's own door to Genie (its MCP server, with its real key) lists no tool that answers one.
  *
  * Prints a PASS/FAIL line per check, then `### tynn-approvals=PASS|FAIL`; exits non-zero on FAIL.
@@ -83,7 +85,7 @@ const iso = (minutes) => new Date(Date.now() + minutes * 60_000).toISOString();
 const request = (id, name, role, reason) => ({ id, kind: 'agent', project_id: PROJECT, project_name: 'Sample Project', digest: `digest-${id}`, requested_at: iso(-1), expires_at: iso(7 * 24 * 60),
     agent_request: { name, agent: 'planner', role, reason, description: 'Reviews finished Slices and records what it found.', note: 'It never reviews its own work.',
         can: ['reading the project', 'commenting', 'recording a review'], cannot: ['building Slices', 'accepting work', 'managing releases'] } });
-const tynn = { waiting: [request('ask-1', 'reviewer', 'Reviewer', 'Two Slices are waiting for an independent review.')], agents: [], minted: [], posts: [], decided: new Map(), down: false };
+const tynn = { waiting: [request('ask-1', 'reviewer', 'Reviewer', 'Two Slices are waiting for an independent review.')], agents: [], minted: [], posts: [], lists: 0, decided: new Map(), down: false };
 /** What Tynn does with an answer: the first one decides, and it says how the request stands. */
 function decideInTynn(row, status) {
     tynn.waiting = tynn.waiting.filter((r) => r !== row);
@@ -104,7 +106,7 @@ function tynnAnswers(req, res) {
         if (req.headers['tynn-version'] !== '2026-12-01') return reply(426, { code: 'update_genie' });
         if (path === '/api/v1/me') return reply(200, USER);
         if (path === '/api/v1/projects') return reply(200, { data: [{ id: PROJECT, name: 'Sample Project', slug: 'sample-project' }] });
-        if (path === '/api/v1/me/approvals') return reply(200, { approvals: tynn.waiting });
+        if (path === '/api/v1/me/approvals') { tynn.lists += 1; return reply(200, { approvals: tynn.waiting }); }
         const decide = req.method === 'POST' ? /^\/api\/v1\/me\/approvals\/([^/]+)\/(approve|reject)$/.exec(path) : null;
         if (decide) {
             tynn.posts.push({ id: decide[1], verb: decide[2], body });
@@ -248,6 +250,9 @@ async function launch(tag) {
 }
 
 const toast = (id) => ev((want) => document.querySelector(`[data-approval-toast^="tynnreq_${want}"]`)?.textContent ?? null, id);
+/** Whether that toast has a box for a note; null when it is not there. */
+const noteBox = (id) => ev((want) => { const t = document.querySelector(`[data-approval-toast^="tynnreq_${want}"]`); return t ? t.querySelector('[data-approval-note]') !== null : null; }, id);
+const agentRuns = (id) => ev((want) => window.genieTest.agentDetail(want).then((d) => d?.session?.running === true), id);
 const shown = (id) => until(`the toast of ${id}`, () => toast(id));
 const gone = (id) => until(`the toast of ${id} to leave`, async () => (await toast(id)) === null);
 /** A real press on the toast's own button. */
@@ -276,6 +281,7 @@ try {
     const proxy = createHttpServer();
     servers.push(proxy);
     proxy.on('connect', (req, client, head) => {
+        client.on('error', () => client.destroy());
         if (!(req.url ?? '').startsWith('tynn.ai:')) { client.end('HTTP/1.1 502 Only Tynn Here\r\n\r\n'); return; }
         const up = netConnect(fakePort, '127.0.0.1', () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up); });
         up.on('error', () => client.destroy());
@@ -372,7 +378,7 @@ try {
     decideInTynn(tynn.waiting[0], 'executed');
     const sentBefore = tynn.posts.length;
     const lost = await until('the notice', async () => { const t = await toast('left_'); return t?.includes('cannot confirm yet that auditor was approved') ? t : null; });
-    check(Boolean(lost) && lost.includes('Try again') && lost.includes('Dismiss') && (await toast('ask-4')) === null, '8a-what-cannot-be-confirmed-is-said-with-try-again', String(lost).slice(0, 260));
+    check(Boolean(lost) && lost.includes('Try again') && lost.includes('Dismiss') && (await toast('ask-4')) === null && (await noteBox('left_')) === false, '8a-what-cannot-be-confirmed-is-said-with-try-again', String(lost).slice(0, 260));
     await shot('9-cannot-confirm-yet');
     const autoSent = tynn.posts.length;
     check(await press('left_', 'retry') && Boolean(await until('Try again to ask Tynn', () => tynn.posts.length > autoSent, 10_000)), '8b-try-again-asks-tynn-at-once', `${sentBefore} -> ${autoSent} -> ${tynn.posts.length}`);
@@ -403,6 +409,42 @@ try {
     await gone('ask-7');
     await sleep(2_000);
     check((await agents()).filter((a) => a.name === 'auditor').length === 1 && (await waitingHere()) === 0, '10b-approving-it-makes-no-second-one');
+
+    // 12. APPROVED, BUT IT CANNOT START (Tynn #1203): the workspace is at its own cap. The notice takes no note.
+    const cap = (n) => ev((ws, value) => window.genieTest.workspaces.setSetting(ws, 'agent_cap', value).then((r) => r?.ok === true), WORKSPACE, n);
+    check(await cap('1'), '11a-the-workspace-may-run-one-agent');
+    tynn.waiting = [request('ask-8', 'writer', 'Reviewer', 'The guide needs a second reader.')];
+    await shown('ask-8');
+    check((await noteBox('ask-8')) === true, '11b-CONTROL-the-request-itself-takes-a-note');
+    await press('ask-8', 'approve');
+    const stuck = await until('the notice', async () => { const t = await toast('left_'); return t?.includes('writer is approved in Tynn, but it is not running here') ? t : null; });
+    const writer = (await agents()).find((a) => a.name === 'writer');
+    check(Boolean(stuck) && stuck.includes('Try again') && Boolean(writer) && !(await agentRuns(writer.id)), '11c-approved-and-not-running-is-said', String(stuck).slice(0, 260));
+    check((await noteBox('left_')) === false, '11d-the-notice-has-no-box-for-a-note', String(await noteBox('left_')));
+    const keptNow = () => JSON.parse(readFileSync(keptFile, 'utf8'));
+    check(Boolean(await until('its Approve to be kept as approved', () => keptNow().length === 1 && keptNow()[0].name === 'writer' && keptNow()[0].approved === true, 10_000)), '11e-its-approve-is-kept', readFileSync(keptFile, 'utf8').slice(0, 300));
+    await shot('12-approved-but-not-running');
+
+    // 13. THE PERSON STARTS IT THEMSELVES: the notice and the kept Approve go.
+    await cap('8');
+    const byHand = await ev((id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), writer.id);
+    check(Boolean(await until('writer to run', () => agentRuns(writer.id))) && Boolean(await gone('left_')), '12a-started-by-hand-the-notice-is-gone', String(byHand));
+    check(Boolean(await until('the kept file to be empty', () => keptNow().length === 0, 15_000)), '12b-and-its-approve-is-over', readFileSync(keptFile, 'utf8').slice(0, 200));
+    await shot('13-started-by-hand-notice-gone');
+
+    // 14. THE PERSON STOPS IT, and Genie starts again: it stays stopped.
+    await ev((id) => { window.genieTest.stopAgent(id); return true; }, writer.id);
+    check(Boolean(await until('writer to stop', async () => !(await agentRuns(writer.id)))), '13a-the-person-stopped-it');
+    check(await endApp(), '13b-genie-is-ended');
+    const listsBefore = tynn.lists;
+    const startsBefore = records().length;
+    check((await launch('c')) === USER.name, '13c-genie-is-back');
+    await ev(`window.location.hash = '#genie://dashboard'; true`);
+    check(Boolean(await until('the list of Tynn to be read', () => tynn.lists > listsBefore)), '13d-CONTROL-it-read-the-list');
+    await sleep(8_000);
+    const keys = tynn.minted.filter((m) => m.agent === 'writer').map((m) => m.token);
+    check(!(await agentRuns(writer.id)) && !records().slice(startsBefore).some((r) => keys.includes(r.servers?.tynn?.bearer)) && (await waitingHere()) === 0, '13e-it-was-not-started-again', `starts since: ${records().length - startsBefore}`);
+    await shot('14-stopped-stays-stopped');
 
     // 6. A NARROW WINDOW.
     tynn.waiting = [request('ask-5', 'checker', 'Reviewer', 'Two Slices are waiting for an independent review.')];

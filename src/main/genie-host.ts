@@ -178,7 +178,7 @@ import { resolveAddress as resolveOnRoster } from '../core/inbox.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { createThroughAddAgent } from './mcp-tools-agents.js';
 import { CouncilNotices, councilMailer, startCouncilNotices } from './council-notices.js';
-import { startTynnApprovals, TynnApprovals } from './tynn-approvals.js';
+import { readKeptFile, startTynnApprovals, TynnApprovals } from './tynn-approvals.js';
 import { COUNCIL_DECK_PREFIX } from '../core/council-deck.js';
 import { TYNN_APPROVAL_DECK_PREFIX } from '../core/tynn-approvals.js';
 import { tynnApprovedAgent } from './tynn-approved-agent.js';
@@ -219,6 +219,7 @@ import { accountsOwnAnswers, type AccountsPort } from './accounts-protocol.js';
 import { ActivityLogStore, ActivityRecorder, activityLogOwnAnswers, activityLogPortOf } from './activity-log-host.js';
 import { ComplianceFiles } from './compliance-files.js';
 import { ComplianceHeld } from './compliance-held.js';
+import { HeldMail } from './compliance-mail.js';
 import { ComplianceHost } from './compliance-host.js';
 import { complianceOwnAnswers } from './compliance-protocol.js';
 import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
@@ -1550,7 +1551,9 @@ async function main(): Promise<void> {
     // Compliance (Tynn #510): each workspace's profile and the content scoped to it. The agents' tool (#512) takes this too.
     // Its one door to a repo (Tynn #511) asks GitHub on the sign-in there is; what git would commit waits on the Deck, for a person.
     const complianceHeld = new ComplianceHeld({ file: join(home, 'compliance-choices.json'), workspaceName: (id) => { const w = hostRegistry.workspace(id); return w && w.asleep !== true ? workspaceNameFor(w.path) : null; } });
-    const complianceDoor = new ComplianceFiles({ held: complianceHeld, isPrivate: async (owner, repo) => githubAccountNow?.repoIsPrivate(owner, repo) ?? null });
+    // An agent whose write waited gets one mail by how it ended (Tynn #512), the way the person's answer to its question does.
+    const complianceMail = new HeldMail({ file: join(home, 'compliance-waiting.json'), send: async (agentId, text) => { if (hostRegistry.registered(agentId)) await own.inbox.send({ from: HUMAN, to: agentId as AgentId, text }); }, log: say });
+    const complianceDoor = new ComplianceFiles({ held: complianceHeld, mail: complianceMail, isPrivate: async (owner, repo) => githubAccountNow?.repoIsPrivate(owner, repo) ?? null });
     const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, files: complianceDoor });
     const remoteAccessHost = await RemoteAccessHost.open({
         home,
@@ -2473,8 +2476,9 @@ async function main(): Promise<void> {
             if (started?.held) return { ok: true, held: true };
             return started?.ok === false ? { ok: false, reason: started.reason ?? 'it could not be started' } : { ok: true };
         },
+        running: (agentId) => host.probe(agentId as AgentId)?.running === true,
         // An Approve is on disk until its agent runs (Tynn #1196): its request, never a key or a token (KeptApprove).
-        kept: { load: () => { try { return JSON.parse(readFileSync(tynnApprovesFile, 'utf8')); } catch { return []; } }, save: (rows) => writeJsonAtomic(tynnApprovesFile, rows, PRIVATE_FILE) },
+        kept: { load: () => readKeptFile(tynnApprovesFile), save: (rows) => writeJsonAtomic(tynnApprovesFile, rows, PRIVATE_FILE) },
         held: safeNow,
         log: say,
     });
@@ -2508,12 +2512,14 @@ async function main(): Promise<void> {
     });
     phoneRegistry.setDeckSource(featureDeckItems);
     // From here what is not on the Deck has left it (Tynn #1188), except a request to Tynn whose list is not read yet, and what a council asks before the councils are.
-    activityRecorder.deckReadable((id) => (id.startsWith(TYNN_APPROVAL_DECK_PREFIX) ? tynnApprovals.isRead() : id.startsWith(COUNCIL_DECK_PREFIX) ? councilNotices.isRead() : true));
+    activityRecorder.deckReadable((id) => (id.startsWith(TYNN_APPROVAL_DECK_PREFIX) ? tynnApprovals.isRead(id) : id.startsWith(COUNCIL_DECK_PREFIX) ? councilNotices.isRead() : true));
     // A PHP security patch Genie installed by itself (Tynn #1066) is on the Deck at once, not at the next estate change.
     phpPatchNotices.onChange(() => phoneRegistry.touch());
     // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.
     securityNotices.onChange(() => phoneRegistry.touch());
     tynnApprovals.onChange(() => phoneRegistry.touch());
+    // An approved agent the person started themselves ends its notice and its kept Approve at once (Tynn #1203).
+    host.subscribe((id) => { void tynnApprovals.seen(hostRegistry.find(id)?.name); });
     complianceHeld.onChange(() => phoneRegistry.touch());
     councilNotices.onChange(() => phoneRegistry.touch());
     councilPageNow = new CouncilPage({
@@ -3421,6 +3427,8 @@ async function main(): Promise<void> {
         stalledTurns, restart: (id) => (phoneApi ? phoneApi.invoke('agents.restart', [id, 'graceful', 'keepalive']) : Promise.reject(new Error('Genie’s agents are still starting'))) });
     clocks.push(planKeepalive);
     wireHostMailWake({ inbox: own.inbox, host, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow });
+    // After the wake is wired, so that an agent of an earlier run is told what went with it (Tynn #512).
+    void complianceMail.tellLost();
     // After the wake, which hears only mail sent once it is wired. A member's proof and whose councils these are both follow the sign-in and the registry, so each is looked at again too.
     clocks.push(startCouncilNotices(councilNotices, (listener) => { workspacesListeners.add(listener); void tynnOpening.then((account) => { account.onChange(listener); listener(); }, () => {}); const off = councils.onChange(listener); return () => { workspacesListeners.delete(listener); off(); }; }));
     bootStep('sessions', stepAt);
@@ -3478,6 +3486,8 @@ async function main(): Promise<void> {
         flows: { store: hostFlows, runNow: (id, by) => hostFlows.runNow(id, by), stopRun: (id, by) => flowsService.stopRun(id, by), approve: (caller, action, detail, call) => approvals.gate(caller, action, detail, call) },
         // THE AGENTS' `council` (Tynn #865): an agent's own actions in this host's councils, and none of an owner's.
         councils: councils.forAgents,
+        // THE AGENTS' `compliance` (Tynn #512): each agent's own workspace, and nothing that lets a file through to git.
+        compliance,
         // THE AGENTS' `mail` (Genie Mail G6): the inbox book and the shared Mailpit, both this host's.
         ...(hostingStack?.mail ? { mail: hostingStack.mail } : {}),
         // THE AGENTS' `sites` AND `services` (Tynn #444): this host's own hosting (P5a) under its own supervisor — what the

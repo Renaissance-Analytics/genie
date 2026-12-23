@@ -25,6 +25,7 @@ export async function startSlowDownloads() {
     const sockets = new Set();
     const server = createServer((_req, res) => { res.writeHead(405, { Connection: 'close' }); res.end('CONNECT only'); });
     server.on('connect', (req, client, head) => {
+        client.on('error', () => client.destroy());
         const at = /^([^:]+):(\d+)$/.exec(req.url ?? '');
         if (!at) { client.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
         const entry = { host: at[1], bytes: 0, startedAt: Date.now(), endedAt: null, slowed: rate > 0 };

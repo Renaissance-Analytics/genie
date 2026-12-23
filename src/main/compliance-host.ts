@@ -1,9 +1,16 @@
 import { loadCompliance } from '../core/compliance/content/index.js';
-import { PROFILE_FILE, profileChangesOf, readProfile, withAnswers, type AnsweredBy, type Profile } from '../core/compliance/profile.js';
-import { readReport, reportInputOf, reportPlace, reportText, REPORTS_FOLDER } from '../core/compliance/report.js';
+import { complianceFile, PROFILE_FILE, profileChangesOf, readProfile, withAnswers, type AnsweredBy, type Profile } from '../core/compliance/profile.js';
+import { readReport, reportInputOf, reportPlace, reportsIn, reportText, REPORTS_FOLDER, type ReportId } from '../core/compliance/report.js';
 import { questionsOf, scopeCompliance, scopedRecord, type ComplianceScope, type ScopedRecord } from '../core/compliance/scope.js';
 import type { ComplianceContent, IsoDate } from '../core/compliance/types.js';
 import { ComplianceFiles, type FoundText, type WriteOutcome } from './compliance-files.js';
+
+/** A workspace as an agent's question is answered from it: the content, what of it concerns the workspace, and the day. */
+export interface ComplianceView {
+    readonly content: ComplianceContent;
+    readonly scope: ComplianceScope;
+    readonly today: IsoDate;
+}
 
 /**
  * COMPLIANCE, ON THE HOST (Tynn #510): each workspace's answers, read from its repo at every call, and the content scoped
@@ -52,31 +59,63 @@ export class ComplianceHost {
         return found ? { ok: true, ...found } : { ok: false, reason: 'There is no record with that id.' };
     }
 
-    /** Answers questions, or takes answers back. `by` is the host's own word for who called, never the caller's. */
-    async answer(workspaceId: string, given: unknown, by: AnsweredBy): Promise<WriteOutcome> {
+    async view(workspaceId: string): Promise<({ readonly ok: true } & ComplianceView) | Refused> {
+        const folder = this.#folderOf(workspaceId);
+        return folder === null ? NO_WORKSPACE : { ok: true, content: this.#shown(), scope: await this.#scope(folder), today: this.#today() };
+    }
+
+    /** The reports in this workspace's repo, the newest first. */
+    async runs(workspaceId: string): Promise<{ readonly ok: true; readonly today: IsoDate; readonly path: string; readonly reports: readonly ReportId[]; readonly others: number } | Refused> {
+        const folder = this.#folderOf(workspaceId);
+        if (folder === null) return NO_WORKSPACE;
+        try {
+            return { ok: true, today: this.#today(), path: complianceFile(REPORTS_FOLDER), ...reportsIn(await this.#files.names(folder, REPORTS_FOLDER)) };
+        } catch (error) {
+            return { ok: false, reason: (error as Error).message };
+        }
+    }
+
+    /** One of them, whole. An id is one `runs` gives, so nothing but a report of this workspace is ever opened. */
+    async result(workspaceId: string, id: string): Promise<{ readonly ok: true; readonly path: string; readonly report: ReportId; readonly bodies: ReadonlyMap<string, string>; readonly content: ComplianceContent; readonly today: IsoDate } | Refused> {
+        const folder = this.#folderOf(workspaceId);
+        const runs = await this.runs(workspaceId);
+        if (folder === null || !runs.ok) return runs.ok ? NO_WORKSPACE : runs;
+        const report = runs.reports.find((r) => r.id === id);
+        if (!report) return { ok: false, reason: 'This workspace has no report with that id.' };
+        const name = `${REPORTS_FOLDER}/${report.id}.md`;
+        const found = await this.#files.read(folder, name);
+        const read = readReport(name, found.state === 'text' ? found.text : null);
+        if (read.state !== 'known') return { ok: false, reason: 'That report cannot be read whole, so what it found is not known. It was left as it is.' };
+        return { ok: true, path: complianceFile(name), report, bodies: read.bodies, content: this.#shown(), today: this.#today() };
+    }
+
+    /** Answers questions, or takes answers back. `by` is the host's own word for who called, never the caller's.
+     * `agentId`: who hears by mail how it ended, if it has to wait. */
+    async answer(workspaceId: string, given: unknown, by: AnsweredBy, agentId: string | null = null): Promise<WriteOutcome> {
         const folder = this.#folderOf(workspaceId);
         if (folder === null) return NO_WORKSPACE;
         const changes = profileChangesOf(given, questionsOf(this.#shown()));
         if (changes === null) return { ok: false, reason: 'Each answer names a question there is, with yes, no, or null to take it back.' };
-        return this.#files.change({ workspaceId, folder }, PROFILE_FILE, (found) => withAnswers(profileOf(found), changes, by, this.#today()));
+        return this.#files.change({ workspaceId, folder }, PROFILE_FILE, (found) => withAnswers(profileOf(found), changes, by, this.#today()),
+            agentId === null ? null : { agentId, what: `your answers to ${[...changes.keys()].join(', ')}` });
     }
 
     /**
      * Writes a review of the workspace as a new report, and says where. No client method yet: a review calls it on
      * the host. What changed is told against the last report of the same review that this repo has.
      */
-    async writeReport(workspaceId: string, given: unknown): Promise<WriteOutcome> {
+    async writeReport(workspaceId: string, given: unknown, agentId: string | null = null): Promise<WriteOutcome> {
         const folder = this.#folderOf(workspaceId);
         if (folder === null) return NO_WORKSPACE;
         const content = this.#shown();
         const read = reportInputOf(given, content);
         if (!read.ok) return read;
-        const on = this.#today(), { input } = read;
+        const on = this.#today(), { input } = read, what = `the ${input.flow} report of ${on}`;
         return this.#files.add({ workspaceId, folder }, REPORTS_FOLDER, {
-            what: `the ${input.flow} report of ${on}`,
+            what,
             place: (names) => reportPlace(names, input.flow, on),
             text: (found, last) => reportText(input, on, last === null ? { state: 'none' } : readReport(last, found.state === 'text' ? found.text : null), content),
-        });
+        }, agentId === null ? null : { agentId, what });
     }
 
     async #scope(folder: string): Promise<ComplianceScope> {
