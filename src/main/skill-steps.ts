@@ -149,6 +149,11 @@ async function candidates(name: string, places: SkillPlaces): Promise<Candidate[
 /** The commands written in a skill's words: `` !`…` ``, and a block fenced with `` ```! ``. */
 const written = (text: string): string[] => [...text.matchAll(/```+!([\s\S]*?)(?:```|$)|!`([^`]*)/g)].map((m) => (m[1] ?? m[2] ?? '').trim());
 
+/** Where the arguments go in: `$ARGUMENTS`, `$ARGUMENTS[0]`, `$0`, `$name`, `${…}`. */
+const PLACE = String.raw`\$(?:\{[^}\n]*\}|\w+)(?:\[[^\]\n]*\])?`;
+/** A place beside a mark, or beside another place: what the arguments bring can join up with it. */
+const BESIDE = new RegExp(`(?:[!\`]|${PLACE})${PLACE}|${PLACE}[!\`]`);
+
 export async function skillSteps(name: string, args: string, places: SkillPlaces): Promise<SkillSteps> {
     let found: Candidate[];
     try { found = await candidates(name.replace(/^\//, ''), places); } catch { return { steps: [], unsure: SKILL_STEP_WORDS.unread }; }
@@ -156,7 +161,7 @@ export async function skillSteps(name: string, args: string, places: SkillPlaces
         ...written(c.text),
         ...(/(^|[\s{,"'])hooks["']?[ \t]*:/m.test(frontmatter(c.text)) ? [SKILL_STEP_WORDS.hooks] : []),
         // The arguments are put into the words before they are read for commands.
-        ...(/[!`]\$/.test(c.text) && /[!`]/.test(args) ? [args] : []),
+        ...(BESIDE.test(c.text) && /[!`]/.test(args) ? [args] : []),
     ]);
     steps.push(...written(args));
     // A worktree's copy says what to ask about, never that the skill itself was read.
