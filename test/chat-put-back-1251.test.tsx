@@ -20,7 +20,7 @@ import { keepGoingPrompt } from '../src/core/plan-keepalive.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
 import { readSaid, saidIn, SAID_ROWS } from '../src/core/provider-chat.js';
 import { SIGNED_IN_AGAIN } from '../src/core/provider-login.js';
-import { providerStopNote } from '../src/core/provider-stops.js';
+import { explainProviderStop, providerStopNote } from '../src/core/provider-stops.js';
 import { missing, putBackMissed, SETTLE_MS } from '../src/core/put-back.js';
 import { redockReorientation } from '../src/core/redock.js';
 import { LIMIT_RESUME_PROMPT, OVERLOAD_RESUME_PROMPT, type DriverEvents } from '../src/core/session.js';
@@ -313,7 +313,7 @@ describe('what is not put back', () => {
         await recordLate(store, key, exchange(1, T, 'go on', 'done'));
         await recordLate(store, key, exchange(2, T + 60 * MINUTE, 'go on', 'done'));
         const file = claudeChat([
-            ...said(1, T + 1500, `${providerStopNote({ code: 'x', meaning: 'y', words: 'z' } as never, 1)}\n\n---\n\ngo on`, 'done'),
+            ...said(1, T + 1500, `${providerStopNote(explainProviderStop('cyberPolicy', { providerMessage: 'a\n\n---\n\nb' }), 1)}\n\n---\n\ngo on`, 'done'),
             ...said(2, T + 30 * MINUTE, 'go on', 'done'),
             ...said(3, T + 60 * MINUTE - 1500, 'go on', 'done'),
         ]);
@@ -391,7 +391,7 @@ describe('whose words a line of the provider\'s file is', () => {
         expect(words(user(T, 'AgentInbox delivery: 1 message\n[]'))).toBeNull();
         const carried = buildCarryOver({ from: 'codex', to: 'claude', agentName: 'atlas', since: null, plan: [], rows: [{ at: T, event: { kind: 'message', speaker: 'agent', peerName: null, text: 'above\n\n---\n\nbelow' } }] })!.text;
         const warning = rateLimitWarning({ windows: [{ window: '5h', leftPct: 4, resetsAtMs: T + DAY, over: false }] } as never, T)!;
-        const above = [switchNoteFor({ to: 'B', from: 'A', movesLater: false, headroom: null, nowMs: T }), switchNoteFor({ to: 'B', from: 'A', movesLater: true, headroom: null, nowMs: T }), providerStopNote({ code: 'x', meaning: 'y', words: 'z' } as never, 2), warning, redockReorientation(iso(T))];
+        const above = [switchNoteFor({ to: 'B', from: 'A', movesLater: false, headroom: null, nowMs: T }), switchNoteFor({ to: 'B', from: 'A', movesLater: true, headroom: null, nowMs: T }), providerStopNote(explainProviderStop('cyberPolicy', { providerMessage: 'a\n\n---\n\nb' }), 2), warning, redockReorientation(iso(T))];
         for (const note of [...above, carried]) expect(words(user(T, `${note}\n\n---\n\nmy own words`))).toBe('you: my own words');
         expect(words(user(T, `${above.join('\n\n---\n\n')}\n\n---\n\nmy own words`))).toBe('you: my own words');
         for (const theirs of ['one part\n\n---\n\nanother part', 'You have a point.\n\n---\n\nDo it.', 'Your plan has a hole.']) expect(words(user(T, theirs))).toBe(`you: ${theirs}`);
@@ -431,7 +431,9 @@ describe('the file of a conversation', () => {
 
     it('the note of how far it was compared is among the files Genie knows', () => {
         expect(classifyDataPath(`runtime/sessions/${'a'.repeat(32)}.compared.json`)).toEqual(classifyDataPath(`runtime/sessions/${'a'.repeat(32)}.segments.json`));
-        expect(classifyDataPath(`runtime/sessions/${'a'.repeat(32)}.jsonl.put-back.tmp`)).toEqual(classifyDataPath(`runtime/sessions/${'a'.repeat(32)}.segments.json.tmp`));
+        // A write's own leftover, as every such file there: it names itself, and is this machine's.
+        const [ours, known] = ['.jsonl.put-back.tmp', '.segments.json.tmp'].map((end) => classifyDataPath(`runtime/sessions/${'a'.repeat(32)}${end}`));
+        expect(ours).toMatchObject({ kind: 'machine', holds: known!.holds });
     });
 });
 
@@ -446,7 +448,7 @@ describe('where the provider\'s own file is looked for', () => {
     });
 
     it('the host gives its agents the folders of the accounts it knows', () => {
-        const host = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
+        const host = readFileSync('src/main/genie-host.ts', 'utf8');
         expect(host).toMatch(/new SessionHost\(\{[\s\S]{0,2500}chatHomes: \(provider\) => chatHomesOf\(provider, accounts\.list\(\), legacyProviderHomes\(\)\),/);
     });
 });
