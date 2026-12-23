@@ -27,6 +27,7 @@ const review = (seen = 'A list is kept in docs/services.md') => ({ flow: 'gap-re
 const NO = { 'Q-CARD-DATA': 'no' };
 const REPORT = '.ai/compliance/reports/2026-12-23-gap-review.md';
 const PROFILE = '.ai/compliance/profile.json';
+const OLD = '{"version":1,"answers":{}}';
 const HUB = 'https://github.com/example/shop.git';
 
 let dir: string, folder: string;
@@ -281,7 +282,6 @@ describe('the line in .gitignore', () => {
 });
 
 describe('files git already has (Tynn #519)', () => {
-    const OLD = '{"version":1,"answers":{}}';
     const commit = () => git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-m', 'x');
     const had = async () => {
         repo(HUB);
@@ -406,11 +406,27 @@ describe('who may answer', () => {
             await g.write();
             Object.assign(f.service.ports, { deck: { ...f.service.ports.deck!, deckItems: () => g.held.items(), complianceDoor: g.door } });
             const act = (over: object, optionId = 'write') => f.act({ kind: 'deck.answer', item: g.held.items()[0]!, optionId }, { ...CALLER_A, ...over });
-            for (const optionId of ['write', 'ignore', 'untrack', 'drop']) {
-                await expect(act({ isOwner: false, origin: 'relay', connectionId: 'g1' }, optionId)).rejects.toThrow('only the owner');
-                await expect(act({ readonly: true, connectionId: 'g2' }, optionId)).rejects.toThrow('only the owner');
-            }
-            expect([existsSync(at('.ai')), existsSync(at('.gitignore')), g.held.items().length]).toEqual([false, false, 1]);
+            /** Everything this item can be answered with. What it does not offer is refused to anybody. */
+            const refused = async (offered: string[]) => {
+                const { answer } = g.held.items()[0]!;
+                expect(answer.kind === 'inline' ? answer.options.map((o) => o.id) : []).toEqual(offered);
+                for (const optionId of offered) {
+                    await expect(act({ isOwner: false, origin: 'relay', connectionId: 'g1' }, optionId)).rejects.toThrow('only the owner');
+                    await expect(act({ readonly: true, connectionId: 'g2' }, optionId)).rejects.toThrow('only the owner');
+                }
+                expect(g.held.items()).toHaveLength(1);
+            };
+            await refused(['ignore', 'write', 'drop']);
+            expect([existsSync(at('.ai')), existsSync(at('.gitignore'))]).toEqual([false, false]);
+            await act({}, 'drop');
+            // The other card: git has the file.
+            await mkdir(at('.ai/compliance'), { recursive: true });
+            await writeFile(at(PROFILE), OLD);
+            git('add', '.');
+            await g.host.answer('shop', NO, 'person');
+            await refused(['untrack', 'write', 'drop']);
+            expect([await readFile(at(PROFILE), 'utf8'), existsSync(at('.gitignore')), git('ls-files')]).toEqual([OLD, false, `${PROFILE}\n`]);
+            await g.write();
             await act({});
             expect(existsSync(at(REPORT))).toBe(true);
         } finally { await f.close(); }
