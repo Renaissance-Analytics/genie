@@ -1,5 +1,5 @@
 import type { AlertKind } from './alerts.js';
-import { isTynnAnswerAgain, TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
+import { isTynnAnswerAgain, TYNN_APPROVAL_DECK_PREFIX, TYNN_NOTICE_DECK_PREFIX } from './tynn-approvals.js';
 import { COUNCIL_DECK_PREFIX, isCouncilAnswerAgain } from './council-deck.js';
 import { noticeClass, type DeckItem } from './deck.js';
 
@@ -31,6 +31,8 @@ export interface AlertSnapshot {
 function kindOf(item: DeckItem): AlertKind | null {
     if (isTynnAnswerAgain(item.id) || isCouncilAnswerAgain(item.id)) return null;
     if (item.id.startsWith('q_')) return 'question';
+    // It needs the person and asks for no approval; its card is there to say it, so it is only heard (Tynn #1210).
+    if (item.id.startsWith(TYNN_NOTICE_DECK_PREFIX)) return 'genieneeds';
     if (item.id.startsWith('appr_') || item.id.startsWith('approval:') || item.id.startsWith(TYNN_APPROVAL_DECK_PREFIX) || item.id.startsWith(COUNCIL_DECK_PREFIX)) return 'approval';
     if (item.id.startsWith('msg_')) return 'mail';
     // A notice of Genie's own that waits on the person sounds as one (Tynn #1068); one that only tells adds no alert here.
@@ -49,7 +51,7 @@ export function alertsBetween(prev: AlertSnapshot | null, next: AlertSnapshot): 
         const kind = kindOf(item);
         if (!kind) continue;
         // Genie's own ask with no agent behind it is said as Genie's (its workspace is Genie's own, `__genie__`), never "—@—".
-        const genies = kind === 'genieneeds' && item.agentId === null;
+        const genies = kind === 'genieneeds' && item.source === 'genie' && item.agentId === null;
         alerts.push({ kind, workspace: genies ? '__genie__' : item.workspaceId ?? '—', agent: genies ? 'Genie' : item.agentName ?? item.agentId ?? '—', agentId: item.agentId, detail: item.title, deckId: item.id });
     }
     const wasBroken = new Set(prev.agents.filter((a) => a.state === 'broken').map((a) => a.id));
