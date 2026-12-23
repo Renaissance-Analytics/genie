@@ -60,6 +60,7 @@ import type { RepoListing } from '../core/github.js';
 import { TynnProjectPicker, type TynnProjectsView } from './components/TynnProjectPicker.js';
 import { WorkspaceRuntimeModal } from './components/WorkspaceRuntimeModal.js';
 import { CouncilsSurface } from './components/CouncilsPage.js';
+import { councilWaitingHere } from '../core/council-deck.js';
 import { ASK_FOR_COUNCIL, isCouncilRoute } from '../core/council-page.js';
 import { ComplianceSurface } from './components/CompliancePage.js';
 import { complianceWorkspace } from '../core/compliance-view.js';
@@ -566,10 +567,6 @@ export function Shell({
     // App redirects it — draws that page here meanwhile, never a surface of the workstation's.
     const scoped = windowScope.kind === 'workspace' ? windowScope : null;
     const readOnly = scoped?.readonly === true;
-    // THE APPROVAL TOASTS' STATE (Tynn #730), held here because the agent's page and the chat need to know which approvals a
-    // toast carries: the toast is where those are answered, and they show a marker instead of a second set of buttons.
-    const toasts = useApprovalToasts(snapshot.deckItems ?? NO_DECK_ITEMS, features.settings.values?.do_not_disturb === true);
-    const toastIds = useMemo(() => new Set(toasts.view.ids), [toasts.view.ids]);
     /*
      * GENIE'S NOTICES AS TOASTS (Tynn #1068): Genie's own items, and anything with no agent row on the Dashboard to sit on, in
      * the same column. The board's agents: the roster's, less the hibernated or sleeping workspaces' (the Dashboard draws none
@@ -579,10 +576,6 @@ export function Shell({
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [snapshot.agents, snapshot.osAgent, snapshot.workspaces, snapshot.hibernatedWorkspaces]);
     const noticeFocus = useRef<HTMLDivElement | null>(null);
-    const notices = useNoticeToasts(snapshot.deckItems ?? NO_DECK_ITEMS, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
-        if (item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
-    });
-    const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     const route = routeInScope(askedRoute, windowScope, snapshot.agents);
     // Read-only (a share) or view only (the host's person chose it, Tynn #732): nothing offers Take control.
     const remoteShown = remote && (readOnly || remote.viewOnly === true) ? { ...remote, onTakeControl: undefined } : remote;
@@ -598,6 +591,24 @@ export function Shell({
     // Whom it can ask: the agent the chat is with when it is of that workspace, else the workspace's default, else its first.
     const complianceAgent = complianceId === null ? undefined
         : snapshot.agents.find((a) => a.id === chatSubjectInScope(chatThread?.agentId ?? null, { kind: 'workspace', workspaceId: complianceId, readonly: false }, snapshot.agents, snapshot.workspaces));
+    /*
+     * WHAT IS OPEN ON THE PAGE IS NO CARD OVER IT (Tynn #867): the page shows it, with what there is to press. Every page that
+     * shows a waiting item names it in `onPage`, and no stack below is given it.
+     */
+    const councilWaiting = useMemo(() => (servable.includes('councils') && parsed.surface === 'councils' ? councilWaitingHere(snapshot.deckItems, parsed.council, parsed.ref) : NO_DECK_ITEMS),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [snapshot.deckItems, servable, route]);
+    const onPage = useMemo(() => new Set(councilWaiting.map((i) => i.id)), [councilWaiting]);
+    const cardItems = useMemo(() => (onPage.size === 0 ? snapshot.deckItems ?? NO_DECK_ITEMS : (snapshot.deckItems ?? NO_DECK_ITEMS).filter((i) => !onPage.has(i.id))), [snapshot.deckItems, onPage]);
+    const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !onPage.has(t.deckId));
+    // THE APPROVAL TOASTS' STATE (Tynn #730), held here because the agent's page and the chat need to know which approvals a
+    // toast carries: the toast is where those are answered, and they show a marker instead of a second set of buttons.
+    const toasts = useApprovalToasts(cardItems, features.settings.values?.do_not_disturb === true);
+    const toastIds = useMemo(() => new Set(toasts.view.ids), [toasts.view.ids]);
+    const notices = useNoticeToasts(cardItems, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
+        if (item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
+    });
+    const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     // The open workspace's agents' activity feeds, kept live by the host's pushes — its Dashboard's lanes.
     const activityFeeds = useActivityFeeds(activity, parsed.surface === 'workspace' ? parsed.workspaceId : null);
     const updateState = useUpdateState(updates);
@@ -1070,7 +1081,7 @@ export function Shell({
                     {canServe && parsed.surface === 'knowledge' ? <ErrorBoundary surface="Knowledge"><KnowledgeSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'flows' ? <ErrorBoundary surface="Flows"><FlowsSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'hosting' ? <ErrorBoundary surface="Hosting" resetKeys={[parsed.tab]}><HostingSurface tab={parsed.tab} commandRun={parsed.commandRun} data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} adding={features.hosting?.adding ? { kind: 'site', ...features.hosting.adding } : features.services?.adding ? { kind: 'service', ...features.services.adding } : undefined} onCloseForm={() => onFeature({ kind: features.hosting?.adding ? 'hosting.cancelForm' : 'services.cancelForm' })} /></ErrorBoundary> : null}
-                    {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={askForCouncil} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={askForCouncil} waiting={councilWaiting} onAnswerWaiting={(item, optionId) => onAnswerDeckItem(item, optionId)} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'compliance' ? (
                         <ErrorBoundary surface="Compliance" resetKeys={[parsed.workspaceId]}>
                             <ComplianceSurface
@@ -1300,7 +1311,7 @@ export function Shell({
                         </div>
                     ) : null}
                 </main>
-                <ToastColumn>
+                <ToastColumn leaveRoom={parsed.surface === 'councils'}>
                 {scoped ? null : <ErrorBoundary surface="Approvals">
                 <ApprovalToastStack
                     view={toasts.view}
@@ -1326,7 +1337,7 @@ export function Shell({
                     }}
                 />
                 </ErrorBoundary>}
-                {alertToasts && onDismissAlert ? <AlertToasts toasts={alertToasts} onDismiss={onDismissAlert} /> : null}
+                {cardAlerts && onDismissAlert ? <AlertToasts toasts={cardAlerts} onDismiss={onDismissAlert} /> : null}
                 </ToastColumn>
                 </div>
 
