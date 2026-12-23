@@ -465,7 +465,7 @@ function Waits({ asked, unsaved, touch }: { asked: Asked; unsaved: Unsaved | nul
                         <p className="text-[13px]">{why}</p>
                         <Actions>
                             {options.map((o) => (
-                                <Button key={o.id} size={size} type="button" icon={failed?.optionId === o.id ? 'refresh-cw' : OPTION_ICON[o.id]} data-waiting-option={o.id} aria-label={failed?.optionId === o.id ? `Retry: ${o.label}` : undefined}
+                                <Button key={o.id} size={size} type="button" icon={failed?.optionId === o.id ? 'refresh-cw' : OPTION_ICON[o.id] ?? 'circle-help'} data-waiting-option={o.id} aria-label={failed?.optionId === o.id ? `Retry: ${o.label}` : undefined}
                                     disabled={busy !== null} loading={busy === o.id} aria-busy={busy === o.id} onClick={() => give(o.id)} className={thumb(touch)}>{failed?.optionId === o.id ? 'Retry' : o.label}</Button>
                             ))}
                         </Actions>
