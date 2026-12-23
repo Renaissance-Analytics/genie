@@ -250,6 +250,60 @@ describe('a decision is of what was shown', () => {
         expect(await r.act(await r.decision('reject', ref, { reason: `Use ${key} instead` }))).toMatchObject({ ok: false, reason: expect.stringContaining('Nothing was recorded') });
         expect(r.store().proposal(r.council.id, ref)!.state).toBe('awaiting_revision');
     });
+
+    // The same check a note on the Deck gets (council-notices.ts `noteRefusal`, Tynn #1199): the agents read both.
+    const VALUE = ['held', 'value', 'q7Zk2mXw9Lr4'].join('-');
+
+    it('A REASON WITH A VALUE FROM A MEMBER’S ENV is refused, by its name and never the value (CONTROL: before it was one)', async () => {
+        const r = await councilPageRig();
+        const ref = await r.blocked();
+        // agent-b's workspace: not the one of who started it.
+        r.world.env = async (workspace) => (workspace === 'ws-b' ? [['PORT', '4102'], ['API_KEY', VALUE]] : []);
+        const reject = await r.decision('reject', ref, { reason: `Set it to ${VALUE} first` });
+        expect(await r.act(reject)).toEqual({ ok: false, reason: 'Your note holds what looks like the value of API_KEY in the env of name-b’s workspace, and agents would read it. Nothing was recorded: take it out and answer again.' });
+        expect(r.store().proposal(r.council.id, ref)!.state).toBe('awaiting_revision');
+        r.world.env = async () => [];
+        expect(await r.act(reject)).toEqual({ ok: true });
+    });
+
+    it('and so are the words with which one is let start', async () => {
+        const r = await councilPageRig({ workflow: { initiation: 'owner_gate' } });
+        const ref = await r.propose();
+        r.world.env = async (workspace) => (workspace === 'ws-a' ? [['DB_PASSWORD', VALUE]] : []);
+        expect(await r.act(await r.decision('start', ref, { reason: VALUE }))).toMatchObject({ ok: false, reason: expect.stringContaining('the value of DB_PASSWORD in the env of name-a’s workspace') });
+        expect(r.store().proposal(r.council.id, ref)!.state).toBe('awaiting_owner');
+    });
+
+    it('while a member’s env cannot be read a reason is refused, without what the reading said; a decision without one goes through', async () => {
+        const r = await councilPageRig();
+        const ref = await r.blocked();
+        r.world.env = async (workspace) => { if (workspace === 'ws-c') throw new Error(`EACCES ${VALUE}`); return []; };
+        const said = await r.act(await r.decision('reject', ref, { reason: 'Not now' }));
+        expect(said).toMatchObject({ ok: false, reason: expect.stringContaining('The env of name-c’s workspace could not be read') });
+        expect(JSON.stringify(said)).not.toContain(VALUE);
+        expect(r.store().proposal(r.council.id, ref)!.state).toBe('awaiting_revision');
+        expect(await r.act(await r.decision('reject', ref, { reason: '' }))).toEqual({ ok: true });
+    });
+
+    it('THEN IT SAYS ONLY TO TRY AGAIN: a revoke needs its reason, so none is offered without one (the Deck, where a note can be left out, does)', async () => {
+        const r = await councilPageRig();
+        const ref = await r.propose();
+        for (const n of ['a', 'b', 'c']) await r.vote(n, ref);
+        r.world.env = async (workspace) => { if (workspace === 'ws-c') throw new Error('locked'); return []; };
+        const revoke = await r.decision('revoke', ref, { reason: 'The editor dropped tabs.' });
+        expect(await r.act(revoke)).toEqual({ ok: false, reason: 'The env of name-c’s workspace could not be read, so Genie cannot tell whether your note holds a secret. Nothing was recorded: try again.' });
+        expect(r.store().proposal(r.council.id, ref)!.state).toBe('approved');
+        r.world.env = async () => [];
+        expect(await r.act(revoke)).toEqual({ ok: true });
+    });
+
+    it('a member that was taken out is not asked about: it reads nothing any more', async () => {
+        const r = await councilPageRig();
+        const ref = await r.blocked();
+        expect(await r.act({ kind: 'remove-member', council: r.council.id, member: 'agent-c' })).toEqual({ ok: true });
+        r.world.env = async (workspace) => (workspace === 'ws-c' ? [['API_KEY', VALUE]] : []);
+        expect(await r.act(await r.decision('reject', ref, { reason: `Set it to ${VALUE} first` }))).toEqual({ ok: true });
+    });
 });
 
 describe('a person makes one', () => {
