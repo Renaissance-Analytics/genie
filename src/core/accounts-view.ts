@@ -36,6 +36,8 @@ export interface AccountView {
     readonly method?: 'subscription' | 'console';
     /** Tynn #1011: what Claude Code reports for it now (prism-acp `describe` + `compare`); absent = not known now. */
     readonly live?: ClaudeAccountLive;
+    /** Tynn #1205: it is paid per use, or (`unknown`) Genie does not know how it is paid and treats it so. Absent: a subscription. */
+    readonly perUse?: 'known' | 'unknown';
     /** Tynn #1084: its usage is being read now, or why the last read failed. Absent: nothing to say. */
     readonly usage?: UsageProbeState;
 }

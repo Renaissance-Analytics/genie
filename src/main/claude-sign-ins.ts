@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { claudeAccounts, claudeSignInUrl, type ClaudeAccountOptions } from '@particle-academy/prism-acp';
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { forgetRefusal } from '../core/account-settings.js';
-import type { AccountsAction } from '../core/account-settings.js';
+import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
+import type { AccountPayment } from '../core/account-payment.js';
 import { isCodexSignInUrl } from '../core/codex-accounts.js';
 import { claudeEmailHint, isClaudeSignInUrl, type ClaudeSignInFailure, type ClaudeSignInView } from '../core/claude-accounts.js';
 import type { CallContext } from '../core/remote-protocol.js';
@@ -79,6 +80,10 @@ export interface ClaudeSignInPorts {
     readonly designSignInsIn?: (configDir: string) => number;
     /** Whether Claude Code says that account is signed in now; `null` when it could not be asked. */
     readonly signedInNow: (account: AccountRecord) => Promise<boolean | null>;
+    /** How an account is paid (Tynn #1205) and who is billed; `fresh`: its provider is asked again first. */
+    readonly payment: (id: string, fresh: boolean) => Promise<{ readonly payment: AccountPayment; readonly billedTo: string | null }>;
+    /** The provider's agents running now: the ones a switch puts on the account. */
+    readonly agents: () => number;
     /** Make the folder ready again (its history the shared one) before a sign-in runs in it. Throws, in words, when it cannot. */
     readonly prepare: (configDir: string) => void;
     /** A sign-in in that folder is over, however it ended, and the folder is free: what waited on it may go. */
@@ -116,7 +121,7 @@ interface How {
     readonly retry: AccountsAction;
 }
 
-type Result = { ok: true } | { ok: false; reason: string };
+type Result = AccountsActResult;
 const MACOS = 'Signing in from Genie is not supported on macOS yet.';
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -203,7 +208,7 @@ export class ClaudeSignIns {
      * Sign an account in. An account of its own signs in where it is; one in the default home is signed in in a new folder of
      * its own (its email prefilled) and, once in, takes that entry's place and becomes active.
      */
-    async signIn(id: string, context?: CallContext, how: { readonly activate?: boolean } = {}): Promise<Result> {
+    async signIn(id: string, context?: CallContext, how: { readonly activate?: boolean; readonly perUse?: boolean } = {}): Promise<Result> {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         const account = this.#p.get(id);
         if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
@@ -226,7 +231,7 @@ export class ClaudeSignIns {
      * A NEW ACCOUNT: a new folder, signed in in the browser, active once it is. Add account (Tynn #1181) names it, so it has that
      * name while it signs in and after a Retry, and may leave the active account as it is. Each name is an intent of its own.
      */
-    async useAnother(method: 'subscription' | 'console', context?: CallContext, how: { readonly label?: string | undefined; readonly activate?: boolean | undefined } = {}): Promise<Result> {
+    async useAnother(method: 'subscription' | 'console', context?: CallContext, how: { readonly label?: string | undefined; readonly activate?: boolean | undefined; readonly perUse?: boolean | undefined } = {}): Promise<Result> {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         const named = how.label !== undefined ? { label: how.label } : {};
         const activate = how.activate !== false;
@@ -245,7 +250,7 @@ export class ClaudeSignIns {
      * `signIn: false` is the switch Genie makes by itself (Tynn #1160): a signed-out account is refused with that reason. It
      * opens no page nobody asked for, and joins no sign-in the person is in the middle of.
      */
-    async switchTo(id: string, context?: CallContext, how: { readonly signIn?: false } = {}): Promise<Result> {
+    async switchTo(id: string, context?: CallContext, how: { readonly signIn?: false; readonly perUse?: boolean } = {}): Promise<Result> {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         const account = this.#p.get(id);
         if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
@@ -261,6 +266,11 @@ export class ClaudeSignIns {
         try { await this.#p.setActive(id); } catch (error) { return { ok: false, reason: words(error) }; }
         this.#p.activated(this.#cli.provider, id);
         return { ok: true };
+    }
+
+    /** Whether the person is asked before this account becomes the active one; `null`: it may. */
+    async perUseAsked(_id: string, _confirmed: boolean): Promise<Extract<Result, { ok: false }> | null> {
+        return null;
     }
 
     async #signedInNow(account: AccountRecord): Promise<boolean | null> { try { return await this.#p.signedInNow(account); } catch { return null; } }

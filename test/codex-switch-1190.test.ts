@@ -116,7 +116,10 @@ describe('the active Codex account changes under a running agent', () => {
     it('a busy one finishes first, and until then the panel counts it as still on the old account', async () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         const w = world();
+        expect(w.host.runningOf('codex')).toBe(0);
         w.start();
+        // Who a switch is for (Tynn #1205): the provider's agents running now.
+        expect([w.host.runningOf('codex'), w.host.runningOf('claude')]).toEqual([1, 0]);
         expect(w.host.prompt(w.record.id, 'work', 'you')).toBe(true);
         w.switchTo(second());
         await vi.advanceTimersByTimeAsync(200);

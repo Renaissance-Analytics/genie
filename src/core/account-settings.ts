@@ -1,4 +1,5 @@
 import { followProvider, isFollowMode, knownParts, type FollowMode, type FollowPartId } from './account-settings-follow.js';
+import type { PerUseQuestion } from './account-payment.js';
 import type { AccountView } from './accounts-view.js';
 
 /**
@@ -11,12 +12,12 @@ export type AccountsAction =
     | { readonly kind: 'rename'; readonly id: string; readonly label: string }
     | { readonly kind: 'forget'; readonly id: string }
     /** Tynn #1011: make it the provider's active account; every agent draws on it from its next turn, on the same thread. */
-    | { readonly kind: 'set-active'; readonly id: string }
+    | { readonly kind: 'set-active'; readonly id: string; /** The person said yes to who is billed (Tynn #1205). */ readonly perUse?: true }
     /**
      * Switch to THIS account, by its id (the review of #2139): the host makes it active when Claude Code says it is signed in,
      * and signs it in in the browser (active once it is) only when it is not.
      */
-    | { readonly kind: 'switch'; readonly id: string }
+    | { readonly kind: 'switch'; readonly id: string; readonly perUse?: true }
     /** Tynn #1011: sign in in the browser (prism-acp login()); never a terminal. */
     | { readonly kind: 'sign-in'; readonly id: string }
     /** Stop it, or put away one that already failed (Tynn #1160). */
@@ -29,7 +30,7 @@ export type AccountsAction =
      * Tynn #1011: a new account, signed in in the browser. Add account (Tynn #1181) names it (`label`), and leaves the active
      * account as it is with `activate: false`; without that it becomes the active one once it is signed in.
      */
-    | { readonly kind: 'use-another'; readonly method: 'subscription' | 'console'; /** Absent: Claude (Tynn #1190). */ readonly provider?: 'codex'; readonly label?: string; readonly activate?: false }
+    | { readonly kind: 'use-another'; readonly method: 'subscription' | 'console'; /** Absent: Claude (Tynn #1190). */ readonly provider?: 'codex'; readonly label?: string; readonly activate?: false; readonly perUse?: true }
     /**
      * Tynn #1084: read the provider's accounts' usage. From the panel opening (and every 5 min while open): each account under
      * the probe's 15-min rules. With an id and `manual` ("Check usage now"): that account, at once.
@@ -44,7 +45,8 @@ export type AccountsAction =
     /** Tynn #1182: the notice about what stayed behind, put away until something else stays. */
     | { readonly kind: 'dismiss-left'; readonly provider: string; readonly key: string };
 
-export type AccountsActResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+/** `confirm` (Tynn #1205): not done yet. The account is paid per use, so the person is asked first; the same action with `perUse` is their yes. */
+export type AccountsActResult = { readonly ok: true } | { readonly ok: false; readonly reason: string; readonly confirm?: PerUseQuestion };
 
 /** The offer-window choice (`switch_offer_windows`, S8), as the MultiSwitch shows it. */
 export const SWITCH_OFFER_WINDOW_CHOICES: ReadonlyArray<{ value: '5h' | 'weekly' | 'both'; label: string }> = [

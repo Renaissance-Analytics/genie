@@ -1,3 +1,4 @@
+import type { AccountPayment } from './account-payment.js';
 import { shortDateTime } from './clock-words.js';
 import type { Headroom } from './headroom.js';
 
@@ -43,7 +44,7 @@ export function accountRoom(reading: Headroom | null | undefined, nowMs: number,
 }
 
 /** An account the rule may choose. `signedIn` false: known to be signed out; `null` or absent: not known, so the switch asks. */
-export interface ActiveOutAccount { readonly id: string; readonly provider: string; readonly label: string; readonly signedIn?: boolean | null }
+export interface ActiveOutAccount { readonly id: string; readonly provider: string; readonly label: string; readonly signedIn?: boolean | null; /** Absent is not known: as if paid per use (Tynn #1205). */ readonly payment?: AccountPayment }
 
 interface Named { readonly id: string; readonly label: string }
 
