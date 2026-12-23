@@ -196,7 +196,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('limit-alerts-armed.json', 'which rate-limit alerts already fired'),
     machine('limit-alert-notices.json', 'the rate-limit notices not yet dismissed'),
     machine('activity-log.json', 'the Activity history: what sounded, its context, and what each person has seen (Tynn #1139)'),
-    machine('security-notices.json', 'the GitHub security alerts raised, an agent’s word and GitHub’s state on each, and those dismissed (Tynn #1118)'),
+    machine('security-notices.json', 'the GitHub security alerts kept: which agents have each, an agent’s word and GitHub’s state on it, and those dismissed (Tynn #1118, #1195)'),
     machine('tynn-approves.json', 'the agents the person approved in Genie whose start is not finished: the request, never a key (Tynn #1196)'),
     machine('switch-offers.json', 'the account switches offered'),
     machine('claude-design-state.json', 'what was last seen of each account’s Claude Design authorization'),
