@@ -107,6 +107,7 @@ import { ConnectRemote } from './components/FeatureSurfaces.js';
 import { upgradeHost as runHostUpgrade, type HostUpgradeStep } from '../core/host-upgrade.js';
 import { hostBehind, hostUpdateOffered, hostUpdateRunning, runHostUpdate, type HostUpdateStep } from '../core/host-update-offer.js';
 import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
+import { openedHere } from './opened-here.js';
 import { webSocketTransport } from './ws-transport.js';
 import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHash, mobilePhase, mobileView, previewKind, previewMime, reconnectDelay, type MobileEntry } from '../core/mobile.js';
 import { offerKeep, phonePlatform } from '../core/pairing-guide.js';
@@ -2538,6 +2539,7 @@ function DesktopApp({ bridge }: AppProps) {
             deckFormRefusal={deckFormRefusal}
             deckBusy={deckBusy}
             onAnswerDeckItem={(item, optionId, note) => {
+                if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;
                 // The Deck answers for an agent the route is NOT on, so the id comes from the
                 // item rather than from the URL — and the item's id says which channel it takes.
                 const route = deckAnswerRoute(item, optionId, note ?? '');

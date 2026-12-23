@@ -34,11 +34,12 @@
  * 10-activity-before-restart-1280.png, 11-activity-after-host-restart-1280.png (toast column hidden for these two); each also
  * at 1920 px (10b-, 11b-…-wide-1920.png), and both widths measured (Tynn #1141, 26-27): Genie's own Deck rows say "Genie"
  * where their workspace goes, no "__gen" is readable, the event text keeps ≥140 px, and wide every column is drawn; then
- * SEVERAL ALERTS THAT NEED THE PERSON (Tynn #1195, 28-33), kept from before that restart, each for its own reason (a leaked
+ * SEVERAL ALERTS THAT NEED THE PERSON (Tynn #1195, 28-34), kept from before that restart, each for its own reason (a leaked
  * secret, an agent's word, a day open): one toast, counted once, every title and reason read off the screen where it is drawn, at
  * 1050 wide and in a narrow window; opened on the Activity tab; on a paired phone (Linux: the phone needs a tailnet, which is a
  * stand-in there); an alert no agent has asks nobody while Tynn has not been heard from; Dismiss all ends them:
- * 12-several-need-you-1050.png, 13-several-need-you-narrow-760.png, 14-several-opened-1050.png, 15-several-on-a-phone.png.
+ * 12-several-need-you-1050.png, 13-several-need-you-narrow-760.png, 14-several-opened-1050.png, 15-several-on-a-phone.png;
+ * then that alert's day ends, and it asks alone: on the phone its Open on GitHub is a link (34): 16-one-on-a-phone.png.
  * proof.json. Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -215,6 +216,8 @@ const logFd = openSync(join(OUT, 'electron.log'), 'a');
 const launch = (port) => spawn(electron, ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=basic']), `--remote-debugging-port=${port}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: !WIN, windowsHide: false });
 let app = launch(PORT);
 let appBegan = RUN_BEGAN;
+/** The paired phone's page, kept for step 34. */
+let phoneCdp = null;
 let phone = null;
 const hostPidNow = () => { try { return JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid ?? null; } catch { return null; } };
 
@@ -550,7 +553,9 @@ try {
     // What it kept, with the several beside it, as it would have kept them itself.
     const keptFile = join(genieHome, 'security-notices.json');
     const kept = JSON.parse(readFileSync(keptFile, 'utf8'));
-    writeFileSync(keptFile, JSON.stringify({ ...kept, alerts: [...kept.alerts, ...SEVERAL.map((s) => s.alert), SEC_UNOFFERED] }));
+    // The one no agent has asks nobody (step 32) until its day ends, well after the several are put away (33): then it asks alone (34).
+    const dayEnds = Date.now() + 170_000;
+    writeFileSync(keptFile, JSON.stringify({ ...kept, alerts: [...kept.alerts, ...SEVERAL.map((s) => s.alert), { ...SEC_UNOFFERED, at: dayEnds - DAY }] }));
     appBegan = Date.now();
     app = launch(PORT + 1);
     await connectWindow(PORT + 1);
@@ -661,7 +666,7 @@ try {
         check('31b. on the phone the notice has Dismiss all and no box for a note', phoneAsks.boxes === 0 && phoneAsks.buttons.join() === 'Dismiss all', phoneAsks);
         await ev([(sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'start' }); const b = document.querySelector(`${sel} [data-approval-body]`); if (b) b.scrollTop = 0; return true; }, phoneCard]);
         await shot('15-several-on-a-phone');
-        cdp.close();
+        phoneCdp = cdp;
         cdp = desktop;
     }
 
@@ -677,6 +682,19 @@ try {
     await sleep(600);
     const countAfter = await ev(counted);
     check('33. Dismiss all ends them: no alert is a toast, and only the other asks are counted', allGone && (await ev(securityToasts)).length === 0 && countAfter.chip === countAfter.others && countAfter.rail === countAfter.others, countAfter);
+    if (Date.now() >= dayEnds) throw new Error('too slow: the last alert may have asked beside the several');
+
+    // ONE ALERT ALONE, on the phone: its page opens there, not on the machine it is paired with.
+    if (phoneCdp) {
+        cdp = phoneCdp;
+        const oneCard = `[data-mobile-item="${secId(SEC_UNOFFERED)}"]`;
+        const oneUp = await waitFor('the one alert on the phone', [(sel) => Boolean(document.querySelector(sel)), oneCard], 110_000);
+        const one = await ev([(sel) => [...document.querySelectorAll(`${sel} [data-approval-option]`)].map((e) => ({ id: e.getAttribute('data-approval-option'), tag: e.tagName, href: e.href ?? null, target: e.target ?? null, height: Math.round(e.getBoundingClientRect().height) })), oneCard]);
+        const opens = one.filter((o) => o.id === 'open');
+        check('34. on the phone one alert alone has Open on GitHub as a link to its own page, tall enough to press', oneUp && opens.length === 1 && opens[0].tag === 'A' && opens[0].href === SEC_UNOFFERED.url && opens[0].target === '_blank' && opens[0].height >= 44 && one.some((o) => o.id === 'dismiss' && o.tag === 'BUTTON'), one);
+        await ev([(sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'start' }); return true; }, oneCard]);
+        await shot('16-one-on-a-phone');
+    }
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);

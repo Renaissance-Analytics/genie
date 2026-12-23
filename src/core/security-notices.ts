@@ -216,7 +216,7 @@ export function securityDeckItem(alert: SecurityAlert, asks: string | null, grou
         answer: {
             kind: 'inline',
             options: [
-                { id: SECURITY_OPEN_OPTION, label: 'Open on GitHub', tone: 'ok' },
+                { id: SECURITY_OPEN_OPTION, label: 'Open on GitHub', tone: 'ok', ...(isAlertUrl(alert.url) ? { link: alert.url } : {}) },
                 ...(toast ? [{ id: SECURITY_DISMISS_OPTION, label: 'Dismiss', tone: 'neutral' as const }] : []),
             ],
         },

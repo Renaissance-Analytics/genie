@@ -165,7 +165,10 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
                 className="mb-2"
             />}
             <div data-approval-actions="" className="flex shrink-0 flex-wrap gap-2">
-                {approval.options.map((option) => (
+                {approval.options.map((option) => (isAlertUrl(option.link) ? (
+                    // Opened on this device, never answered to the host (Tynn #1195).
+                    <Button size="xs" labelClassName="contents" key={option.id} href={option.link} target="_blank" rel="noreferrer" data-approval-option={option.id} data-tone={option.tone} className={`h-auto min-h-11 rounded-md border px-2.5 py-1 text-xs ${TONE[option.tone]}`}>{option.label}</Button>
+                ) : (
                     <Button size="xs" labelClassName="contents"
                         key={option.id}
                         type="button"
@@ -182,7 +185,7 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
                         {option.label}
                         {!flat && KEY_HINT[option.tone] ? <span data-key-hint={KEY_HINT[option.tone]} className="ml-1.5 rounded-sm border border-current/30 px-1 font-mono text-[10px] opacity-70">{KEY_HINT[option.tone]}</span> : null}
                     </Button>
-                ))}
+                )))}
             </div>
             {/* The host would not take the last answer: say why, here, where the press was. The buttons above are live again. */}
             {refusal ? <div data-approval-refusal="" role="alert" className="mt-2 text-xs text-[var(--danger)]">{refusal}</div> : null}
