@@ -29,6 +29,7 @@ export interface GenieMcpServerInput {
     readonly registrations: readonly Registration[];
     /** An in-memory transport for tests; absent = the real loopback. */
     readonly transport?: ServerTransport | undefined;
+    readonly checkTimeoutMs?: number | undefined;
     /** 0 lets the OS pick; the URL carries the port actually bound. */
     readonly port?: number | undefined;
     /**
@@ -41,7 +42,7 @@ export interface GenieMcpServerInput {
 export type Verification = { ok: true; versions: readonly string[] } | { ok: false; reason: string };
 
 export interface GenieMcpServer {
-    start(): Promise<{ url: string; token: string }>;
+    start(options?: { readonly otherPort?: boolean }): Promise<{ url: string; token: string }>;
     stop(): Promise<void>;
     /** `null` until started and after stopped — config sync and terminals read this, never a stale URL. */
     endpoint(): { url: string; token: string } | null;

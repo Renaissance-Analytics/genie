@@ -19,7 +19,7 @@ export type MachineFeatureServices = Pick<WindowServices, 'remote' | 'pairing' |
 };
 export type MachineFeaturePorts = Pick<FeaturePorts, 'tynnAccount' | 'githubAccount' | 'keyring' | 'issueWatch'
     | 'issueWatchRefresh' | 'issueWatchSetRepo' | 'storage' | 'tailscale' | 'firewall' | 'toolchain' | 'tynnWorkstation'
-    | 'remoteAccess' | 'appVersion' | 'whatsNew'>;
+    | 'remoteAccess' | 'appVersion' | 'whatsNew' | 'genieMcp'>;
 
 /** The account, or a refusal in words: without one nothing pretends to sign in. */
 function tynnAccountOf(ports: MachineFeaturePorts): TynnAccountPort {

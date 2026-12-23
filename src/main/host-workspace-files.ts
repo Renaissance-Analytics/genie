@@ -16,6 +16,7 @@ export interface WorkspaceFilesSyncPorts {
     onWorkspacesChanged(listener: () => void): () => void;
     tynnSignedIn(): boolean;
     onTynnChanged(listener: () => void): () => void;
+    onMcpServing(listener: () => void): () => void;
     tynnProject(workspaceId: string): string | null;
     syncAgentDocs(path: string): Promise<unknown>;
     syncConfig(path: string): Promise<readonly { ok: boolean; label: string; error?: string | null }[]>;

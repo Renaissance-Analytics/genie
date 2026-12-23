@@ -76,6 +76,8 @@ export interface FeaturePorts {
      * answered on the Deck or a toast (beta.33 item 16). Absent = no sessions here, and a note is refused, never dropped.
      */
     readonly deliverToAgent?: ((agentId: string, text: string) => boolean | Promise<boolean>) | undefined;
+    /** Genie's own MCP server (Tynn #1230): try again now. Absent = this Genie does not run it. */
+    readonly genieMcp?: { retry(): void };
     /** Tailscale on this machine (main/tailscale-cli.ts, Tynn #821): its cached status, up, install. */
     readonly tailscale?: {
         status(): import('./tailscale-cli.js').TailscaleStatus | null;

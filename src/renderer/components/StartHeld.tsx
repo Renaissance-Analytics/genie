@@ -1,4 +1,5 @@
 import { Icon } from '@particle-academy/react-fancy';
+import type { McpProblem } from '../../core/genie-mcp-wait.js';
 
 /**
  * A HELD START'S WORDS (Tynn #1159, core/start-refused.ts): Genie is checking or updating the agent's CLI and the agent starts
@@ -13,3 +14,8 @@ export function StartHeld({ words, spin = true, className = '' }: { words: strin
         </div>
     );
 }
+
+export interface HeldRetry { readonly trying: boolean; readonly run: () => void }
+
+/** As it is now: no button. */
+export function mcpRetryOf(_problem: McpProblem | null | undefined, _act: ((action: { kind: 'integrations.mcpRetry' }) => unknown) | undefined): HeldRetry | undefined { return undefined; }

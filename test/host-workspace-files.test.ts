@@ -16,12 +16,14 @@ function rig(start: { id: string; path: string; project?: string }[], signedIn =
     const lines: string[] = [];
     const registryListeners = new Set<() => void>();
     const tynnListeners = new Set<() => void>();
+    const mcpListeners = new Set<() => void>();
     const fail = new Set<string>();
     const ports: WorkspaceFilesSyncPorts = {
         workspaces: () => workspaces,
         onWorkspacesChanged: (listener) => { registryListeners.add(listener); return () => { registryListeners.delete(listener); }; },
         tynnSignedIn: () => tynn,
         onTynnChanged: (listener) => { tynnListeners.add(listener); return () => { tynnListeners.delete(listener); }; },
+        onMcpServing: (listener) => { mcpListeners.add(listener); return () => { mcpListeners.delete(listener); }; },
         tynnProject: (id) => workspaces.find((w) => w.id === id)?.project ?? null,
         syncAgentDocs: async (path) => { calls.push(`docs ${path}`); if (fail.has(`docs ${path}`)) throw new Error('disk full'); },
         syncConfig: async (path) => {
@@ -37,7 +39,8 @@ function rig(start: { id: string; path: string; project?: string }[], signedIn =
         add: (w: { id: string; path: string; project?: string }) => { workspaces = [...workspaces, w]; for (const l of [...registryListeners]) l(); },
         touch: () => { for (const l of [...registryListeners]) l(); },
         tynn: (on: boolean) => { tynn = on; for (const l of [...tynnListeners]) l(); },
-        listening: () => registryListeners.size + tynnListeners.size,
+        serving: () => { for (const l of [...mcpListeners]) l(); },
+        listening: () => registryListeners.size + tynnListeners.size + mcpListeners.size,
     };
 }
 
@@ -98,11 +101,23 @@ describe('genie-host keeps every workspace\'s agent files (step 2e-2)', () => {
         ]);
     });
 
+    it('Genie’s MCP came up after this began: every workspace’s config is written then, by itself (Tynn #1230)', async () => {
+        const r = rig([{ id: 'tynn', path: '/w/tynn' }, { id: 'genie', path: '/w/genie' }]);
+        r.fail.add('config /w/tynn').add('config /w/genie');
+        syncWorkspaceFiles(r.ports);
+        await r.settle();
+        r.calls.length = 0;
+        r.fail.clear();
+        r.serving();
+        await r.settle();
+        expect(r.calls.sort()).toEqual(['config /w/genie', 'config /w/tynn']);
+    });
+
     it('stopped, it listens to nothing and writes nothing more', async () => {
         const r = rig([{ id: 'tynn', path: '/w/tynn', project: 'p1' }]);
         const stop = syncWorkspaceFiles(r.ports);
         await r.settle();
-        expect(r.listening()).toBe(2);
+        expect(r.listening()).toBe(3);
         stop();
         expect(r.listening()).toBe(0);
         r.calls.length = 0;

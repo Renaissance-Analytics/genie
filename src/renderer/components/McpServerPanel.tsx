@@ -2,6 +2,7 @@ import { Badge, Button, Icon, Input } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { filterMcpTools, groupMcpTools, type McpToolRow } from '../../core/mcp-tool-summaries.js';
 import { copyToClipboard } from '../clipboard.js';
+import type { HeldRetry } from './StartHeld.js';
 
 export type McpVerification = { ok: true; versions: readonly string[] } | { ok: false; reason: string } | null;
 
@@ -9,6 +10,8 @@ export interface McpServerPanelProps {
     readonly url: string | null;
     readonly verified: McpVerification;
     readonly tools: readonly McpToolRow[];
+    readonly problem?: string | null;
+    readonly retry?: HeldRetry | undefined;
     /** Tools whose rows start open (a test; the person opens them). */
     readonly defaultOpen?: readonly string[];
     readonly initialQuery?: string;

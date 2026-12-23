@@ -9,6 +9,7 @@ import type { AgentStores } from './agent-stores-host.js';
 import { genieToolDeps } from './genie-tool-deps.js';
 import { CallerBook, genieMcpServers, sessionCallerOf } from './mcp-callers.js';
 import { allGenieTools } from './mcp-registrations.js';
+import type { GenieMcpWait } from '../core/genie-mcp-wait.js';
 import { genieMcpServer, type GenieMcpServer, type Verification } from './mcp-server.js';
 import { hostRegistrations, type ForwardedToolCall } from './mcp-host-tools.js';
 import { withActionSignal } from './mcp-signal.js';
@@ -115,6 +116,8 @@ export interface HostMcpPorts {
     /** The OSA's home, `<root>/osa` (P7: from the host's root, never homedir()'s `.genie`). */
     readonly osaDir: string;
     readonly log: (line: string) => void;
+    readonly changed?: () => void;
+    readonly makeServer?: typeof genieMcpServer;
     /** The plugins' tools, the host's own (ADF A3: main/plugins-host.ts `hostPluginTools`). Absent = this host offers none. */
     readonly plugins?: PluginToolsDeps['plugins'] & { readonly run: PluginToolsDeps['run'] };
 }
@@ -132,6 +135,8 @@ export interface HostMcp {
     endpoint(): { url: string; token: string } | null;
     /** Settled once the server has started, or failed to (said in `status`): what writing a workspace's config waits for. */
     ready(): Promise<void>;
+    wait(): GenieMcpWait | null;
+    retry(): void;
     status(): { endpoint: { url: string; token: string } | null; verified: Verification | null; tools: McpToolRow[] };
     /** Every tool as this server serves it (the host's own, and the window's forwarded): what a flow's tool steps call. */
     registrations(): readonly import('./mcp-tools.js').Registration[];
@@ -259,6 +264,8 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
         sessionServers: (record) => genieMcpServers(server?.endpoint() ?? null, book.keyFor(record.id)),
         endpoint: () => server?.endpoint() ?? null,
         ready: async () => { await starting; },
+        wait: () => null,
+        retry: () => {},
         status: () => ({ endpoint: server?.endpoint() ?? null, verified, tools }),
         stop: async () => { await server?.stop().catch(() => undefined); await endpointWrite; },
         refreshTools: () => {
