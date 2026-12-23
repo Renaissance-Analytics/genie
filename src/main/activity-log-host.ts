@@ -8,6 +8,7 @@ import {
     logAdd,
     logCuesFor,
     logDeck,
+    logOver,
     logPrune,
     logSee,
     reusesDeckId,
@@ -106,6 +107,11 @@ export class ActivityLogStore {
         return this.#apply(logDeck(this.#state, present, gone));
     }
 
+    /** The rows of what is over are seen, by everyone ({@link logOver}). */
+    over(which: (row: NewCue) => boolean): boolean {
+        return this.#apply(logOver(this.#state, which));
+    }
+
     has(id: string): boolean {
         return this.#state.rows.some((r) => r.id === id);
     }
@@ -196,7 +202,7 @@ export function activityLogOwnAnswers(port: ActivityLogPort | (() => ActivityLog
 }
 
 export interface ActivityRecorderPorts {
-    readonly store: Pick<ActivityLogStore, 'add'> & Partial<Pick<ActivityLogStore, 'deck' | 'has'>>;
+    readonly store: Pick<ActivityLogStore, 'add'> & Partial<Pick<ActivityLogStore, 'deck' | 'has' | 'over'>>;
     /** genie-host's settings now: which sound rows are set to a sound (a row set to None is not cued). */
     readonly settings: () => Readonly<Record<string, unknown>>;
     /** An agent as it is NOW: its name, workspace, its last answer's first line and its plan's step (the event's context). */
@@ -274,6 +280,8 @@ export class ActivityRecorder {
     readonly #added = new Set<string>();
     /** Every Deck id this run has had on its Deck. */
     readonly #had = new Set<string>();
+    /** The agents last seen held on a limit. */
+    readonly #held = new Set<string>();
     #readable: ((deckId: string) => boolean) | null = null;
 
     constructor(ports: ActivityRecorderPorts) {
@@ -324,7 +332,19 @@ export class ActivityRecorder {
         if (snapshot.deckItems !== null) this.#prev = snapshot;
     }
 
-    limits(_agents: readonly { readonly id: string; readonly limit?: GateView | null | undefined }[]): void {}
+    /**
+     * EACH AGENT'S LIMIT AS IT IS NOW: "Paused by a limit" is over once the agent runs with room, on its account or another
+     * (Tynn #1089), so no sidebar row keeps its pause. An agent with no run says nothing. One of this run's rows waits until the
+     * agent was seen held: a look from just before the hold is not its end.
+     */
+    limits(agents: readonly { readonly id: string; readonly limit?: GateView | null | undefined }[]): void {
+        for (const { id, limit } of agents) {
+            if (!limit) continue;
+            if (limit.state !== 'open') { this.#held.add(id); continue; }
+            const wasHeld = this.#held.delete(id);
+            this.#ports.store.over?.((row) => row.kind === 'limited' && row.agentId === id && (wasHeld || !this.#added.has(row.id)));
+        }
+    }
 
     toolchain(tools: readonly ToolStatus[]): void {
         for (const alert of toolchainSecurityAlerts(this.#tools, tools)) this.#alert(alert, `toolchain:${alert.detail}`);
