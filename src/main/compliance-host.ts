@@ -5,6 +5,12 @@ import { questionsOf, scopeCompliance, scopedRecord, type ComplianceScope, type 
 import type { ComplianceContent, IsoDate } from '../core/compliance/types.js';
 import { ComplianceFiles, type FoundText, type WriteOutcome } from './compliance-files.js';
 
+/** The Flows that Genie brings (builtin-flows.ts), as an agent's tool lists and starts them. */
+export interface ReviewFlows {
+    list(workspaceId: string): readonly { readonly id: string; readonly title: string; readonly says: string; readonly running: boolean }[];
+    start(workspaceId: string, id: string, agent: { readonly id: string; readonly name: string }): Promise<{ readonly ok: true; readonly title: string } | Refused>;
+}
+
 /** A workspace as an agent's question is answered from it: the content, what of it concerns the workspace, and the day. */
 export interface ComplianceView {
     readonly content: ComplianceContent;
@@ -26,9 +32,12 @@ export interface ComplianceHostPorts {
     readonly files?: ComplianceFiles;
     readonly content?: () => ComplianceContent;
     readonly today?: () => IsoDate;
+    /** Null while the flows are opening. */
+    readonly flows?: () => ReviewFlows | null;
 }
 
 const profileOf = (found: FoundText): Profile => (found.state === 'unreadable' ? { state: 'not_known', reason: found.reason } : readProfile(found.state === 'text' ? found.text : null));
+const FLOWS_OPENING: Refused = { ok: false, reason: 'Genie\'s Flows are still opening. Try again in a moment. Nothing was run.' };
 const NO_WORKSPACE: Refused = { ok: false, reason: 'There is no such workspace on this host.' };
 
 export class ComplianceHost {
@@ -36,12 +45,14 @@ export class ComplianceHost {
     readonly #files: ComplianceFiles;
     readonly #load: () => ComplianceContent;
     readonly #today: () => IsoDate;
+    readonly #flows: () => ReviewFlows | null;
     #content: ComplianceContent | null = null;
 
     constructor(ports: ComplianceHostPorts) {
         this.#folderOf = ports.folderOf;
         this.#files = ports.files ?? new ComplianceFiles();
         this.#load = ports.content ?? loadCompliance;
+        this.#flows = ports.flows ?? (() => null);
         this.#today = ports.today ?? (() => new Date().toISOString().slice(0, 10));
     }
 
@@ -62,6 +73,20 @@ export class ComplianceHost {
     async view(workspaceId: string): Promise<({ readonly ok: true } & ComplianceView) | Refused> {
         const folder = this.#folderOf(workspaceId);
         return folder === null ? NO_WORKSPACE : { ok: true, content: this.#shown(), scope: await this.#scope(folder), today: this.#today() };
+    }
+
+    /** The reviews Genie brings, and whether each is under way here. */
+    async flows(workspaceId: string): Promise<{ readonly ok: true; readonly today: IsoDate; readonly flows: ReturnType<ReviewFlows['list']> } | Refused> {
+        if (this.#folderOf(workspaceId) === null) return NO_WORKSPACE;
+        const flows = this.#flows();
+        return flows === null ? FLOWS_OPENING : { ok: true, today: this.#today(), flows: flows.list(workspaceId) };
+    }
+
+    /** Starts one for an agent, in its own workspace; it hears by mail how it ended. */
+    async run(workspaceId: string, flowId: string, agent: { readonly id: string; readonly name: string }): Promise<{ readonly ok: true; readonly today: IsoDate; readonly title: string } | Refused> {
+        if (this.#folderOf(workspaceId) === null) return NO_WORKSPACE;
+        const started = await (this.#flows()?.start(workspaceId, flowId, agent) ?? FLOWS_OPENING);
+        return started.ok ? { ...started, today: this.#today() } : started;
     }
 
     /** The reports in this workspace's repo, the newest first. */

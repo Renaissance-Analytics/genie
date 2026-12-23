@@ -134,6 +134,14 @@ export function runsAnswer(found: { readonly today: IsoDate; readonly path: stri
     };
 }
 
+export function flowsAnswer(found: { readonly today: IsoDate; readonly flows: readonly { readonly id: string; readonly title: string; readonly says: string; readonly running: boolean }[] }): Answered {
+    return {
+        as_of: found.today, source: 'The Flows built into Genie',
+        ...(found.flows.length === 0 ? { says: 'Genie brings no review Flow yet, so there is nothing to `run`.' } : {}),
+        flows: found.flows,
+    };
+}
+
 /** What an answer may hold of findings before they are asked for one control at a time. */
 const MOST = 30_000;
 

@@ -1,3 +1,5 @@
+import { isBuiltinFlowId } from '../core/builtin-flows.js';
+import type { BuiltinFlows } from './builtin-flows.js';
 import type { StopAnswer } from './flow-scheduler.js';
 import type { Actor, ArmResult, FlowRecord, FlowRun, FlowStore } from './flow-store.js';
 import type { FlowScheduler } from './flow-scheduler.js';
@@ -39,11 +41,13 @@ export type FlowSchedulerApi = Pick<FlowsReplica, 'runNow' | 'inFlightCount' | '
 export class FlowsService {
     #store: FlowStore | null = null;
     #scheduler: FlowScheduler | null = null;
+    /** The Flows Genie brings (Tynn #513): counted as running here, and in no list a window or a tool can change. */
+    #builtins: BuiltinFlows | null = null;
     readonly #listeners = new Set<(event: FlowsEvent) => void>();
     readonly #held: ((workspaceId: string) => string | null) | undefined;
 
     /** Served at once; the flows are attached when they open (genie-host opens them at the first window's v1 import). */
-    constructor(parts?: { store: FlowStore; scheduler: FlowScheduler }, options: FlowsServiceOptions = {}) {
+    constructor(parts?: { store: FlowStore; scheduler: FlowScheduler; builtins?: BuiltinFlows }, options: FlowsServiceOptions = {}) {
         this.#held = options.held;
         if (parts) this.attach(parts);
     }
@@ -53,9 +57,14 @@ export class FlowsService {
         if (this.#store) this.#emit({ kind: 'dump', dump: this.dump() });
     }
 
-    attach(parts: { store: FlowStore; scheduler: FlowScheduler }): void {
+    /** Null until the flows are open. */
+    builtins(): BuiltinFlows | null { return this.#builtins; }
+
+    attach(parts: { store: FlowStore; scheduler: FlowScheduler; builtins?: BuiltinFlows }): void {
         this.#store = parts.store;
         this.#scheduler = parts.scheduler;
+        this.#builtins = parts.builtins ?? null;
+        parts.builtins?.onChange(() => this.changed());
         parts.store.onChange(() => this.#emit({ kind: 'dump', dump: this.dump() }));
         parts.store.onRun((flowId, run) => this.#emit({ kind: 'run', flowId, run }));
         this.#emit({ kind: 'dump', dump: this.dump() });
@@ -66,7 +75,7 @@ export class FlowsService {
             const held = this.#held?.(flow.workspaceId) ?? null;
             return held === null ? flow : { ...flow, held };
         });
-        return { flows, inFlight: this.#scheduler?.inFlightCount() ?? 0 };
+        return { flows, inFlight: (this.#scheduler?.inFlightCount() ?? 0) + (this.#builtins?.inFlightCount() ?? 0) };
     }
 
     onEvent(listener: (event: FlowsEvent) => void): () => void {
@@ -77,6 +86,8 @@ export class FlowsService {
     async call(method: string, args: readonly unknown[]): Promise<unknown> {
         if (!WINDOW_CALLS.has(method)) throw new Error(`a window cannot call flows.${method}`);
         if (!this.#store || !this.#scheduler) throw new Error('the flows are still opening; try again in a moment');
+        // The one door of every window, client and agent's `flows` tool: what Genie brings is not theirs to change, arm or run here.
+        if (typeof args[0] === 'string' && isBuiltinFlowId(args[0])) throw new Error('that Flow is built into Genie: it cannot be changed, armed or run from here');
         // Who pressed it (Tynn #839): an agent's Run now names the agent (the MCP tool, through genie-host); anything else is the person's.
         if (method === 'runNow') return this.#scheduler.runNow(String(args[0]), agentActor(args[1]) ?? { kind: 'user' });
         // A window is the PERSON's (Tynn #833): its Stop is theirs, whatever it says.

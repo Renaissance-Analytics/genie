@@ -3,7 +3,7 @@ import type { LiveSession } from '../core/roster.js';
 import type { PromptContext } from '../core/session.js';
 import type { NoticeMail, StreamEvent } from '../core/stream-event.js';
 import { inboxAgentPaused } from '../core/inbox.js';
-import { AppTurnBudget, appDelivery, isAppSender, type AppDelivery, type AppWakeCap } from '../core/app-inbox.js';
+import { AppTurnBudget, appDelivery, isAppCaused, type AppDelivery, type AppWakeCap } from '../core/app-inbox.js';
 
 /**
  * §6.4 THE INBOX PUSH — GENIE'S, FOR EVERY PROVIDER. When mail lands for an agent, Genie puts the notice into that
@@ -233,7 +233,7 @@ export function wireInboxPush(ports: InboxPushPorts): () => void {
             // Only apps' mail: spent from the app wake cap if it opens a turn; past the cap, told when the window allows.
             // Held then even mid-turn: whether the provider folds it (no turn) or holds it (its own turn) is known only
             // once it is handed over.
-            const appCaused = ports.appBudget !== undefined && r.mail !== undefined && r.mail.length > 0 && r.mail.every((m) => isAppSender(m.from));
+            const appCaused = ports.appBudget !== undefined && r.mail !== undefined && r.mail.length > 0 && r.mail.every((m) => isAppCaused(m.from));
             if (appCaused) {
                 const wait = ports.appBudget!.waitMs(id);
                 if (wait > 0) {
@@ -345,7 +345,7 @@ export function appMailPushPorts(input: {
     const { capOf } = input;
     const budget = new AppTurnBudget(input.now, capOf ? (agentId) => capOf(agentId as AgentId) : undefined);
     return {
-        appMail: (to, message) => (isAppSender(message.from) ? appDelivery(input.modeOf(to) ?? 'manual', budget.waitMs(to) === 0) : null),
+        appMail: (to, message) => (isAppCaused(message.from) ? appDelivery(input.modeOf(to) ?? 'manual', budget.waitMs(to) === 0) : null),
         appBudget: budget,
         schedule: input.schedule,
         coalesceMs: INBOX_COALESCE_MS,
