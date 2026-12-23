@@ -45,7 +45,7 @@ export interface GenieMcpServerInput {
     readonly remember?: { read(): { port: number; token: string } | null; write(value: { port: number; token: string }): void } | undefined;
 }
 
-export type Verification = { ok: true; versions: readonly string[] } | { ok: false; reason: string };
+export type Verification = { ok: true; versions: readonly string[] } | { ok: false; reason: string; /** It only ran out of time: the host may have been too busy to answer itself. */ timedOut?: true };
 
 export interface GenieMcpServer {
     /** Open the door, or (Tynn #1230) close it and open one again: `otherPort` = not the one it had. */

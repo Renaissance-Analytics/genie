@@ -9,10 +9,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MCP_STARTING, mcpWaitOf, type McpProblem } from '../src/core/genie-mcp-wait.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
+import { parseManifest } from '../src/core/plugins.js';
 import { ProviderHold } from '../src/core/provider-hold.js';
 import { startHostMcp, type HostMcp, type HostMcpPorts } from '../src/main/host-mcp.js';
 import { GENIE_MCP, heldForMcp, holdForMcp, McpListening, McpPortError, type McpListeningPorts } from '../src/main/mcp-listening.js';
 import { genieMcpServer, type GenieMcpServer, type Verification } from '../src/main/mcp-server.js';
+import type { PluginToolRef } from '../src/main/mcp-tools-plugins.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { AgentView } from '../src/renderer/components/AgentView.js';
 import { McpServerPanel } from '../src/renderer/components/McpServerPanel.js';
@@ -26,12 +28,14 @@ import { mcpRetryOf } from '../src/renderer/components/StartHeld.js';
  */
 const OK: Verification = { ok: true, versions: ['2026-07-28'] };
 const SILENT: Verification = { ok: false, reason: 'no answer in 10 s' };
+/** The check ran out of time: a silent port, or a host too busy to answer itself. */
+const LATE: Verification = { ok: false, reason: 'no answer in 10 s', timedOut: true };
 const tick = async () => { for (let i = 0; i < 60; i += 1) await Promise.resolve(); };
 
 describe('the server is tried until it serves', () => {
     /** Each opening takes the next of `answers`; the last one stays. An Error = the port does not open. */
-    function rig(answers: Array<Verification | Error>) {
-        const opened: boolean[] = [], pauses: number[] = [], log: string[] = [];
+    function rig(answers: Array<Verification | Error>, askedAgain?: Verification) {
+        const opened: boolean[] = [], asked: number[] = [], pauses: number[] = [], log: string[] = [];
         const state: { next: (() => void) | null; changes: number; gate: Promise<void> | null; now: Verification | Error } = { next: null, changes: 0, gate: null, now: answers[0]! };
         const ports: McpListeningPorts = {
             open: async (otherPort) => {
@@ -41,13 +45,19 @@ describe('the server is tried until it serves', () => {
                 if (state.now instanceof Error) throw state.now;
                 return { url: `http://127.0.0.1:${4000 + opened.length}/mcp` };
             },
-            check: async () => state.now as Verification,
+            check: async () => {
+                const times = (asked[opened.length - 1] ?? 0) + 1;
+                asked[opened.length - 1] = times;
+                return times > 1 && askedAgain ? askedAgain : state.now as Verification;
+            },
             changed: () => { state.changes += 1; },
             log: (line) => { log.push(line); },
             later: (run, ms) => { pauses.push(ms); state.next = run; return () => { state.next = null; }; },
         };
         const listening = new McpListening(ports);
         return {
+            /** How often each opening was asked. */
+            asked,
             listening, opened, pauses, log, changes: () => state.changes, waiting: () => state.next !== null,
             /** The pause is over. */
             pause: async () => { const run = state.next; state.next = null; run?.(); await tick(); },
@@ -63,6 +73,30 @@ describe('the server is tried until it serves', () => {
         expect(r.listening.serving).toBe(true);
         expect(r.listening.wait()).toBeNull();
         expect(r.log.join('\n')).toContain('it did not answer on http://127.0.0.1:4001/mcp: no answer in 10 s; trying another port');
+    });
+
+    it('a check that only ran out of time is asked again on the same port, and the port is kept', async () => {
+        const r = rig([LATE], OK);
+        await r.listening.try();
+        expect(r.listening.serving).toBe(true);
+        expect(r.opened).toEqual([false]);
+        expect(r.asked).toEqual([2]);
+        expect(r.log).toEqual(['mcp: http://127.0.0.1:4001/mcp has not answered yet (no answer in 10 s); asking again on the same port']);
+    });
+
+    it('out of time twice, it goes to another port, which is asked twice too', async () => {
+        const r = rig([LATE]);
+        await r.listening.try();
+        expect(r.opened).toEqual([false, true]);
+        expect(r.asked).toEqual([2, 2]);
+        expect(r.listening.serving).toBe(false);
+    });
+
+    it('a refusal or a wrong answer is not asked twice: it goes to another port', async () => {
+        const r = rig([{ ok: false, reason: 'connect ECONNREFUSED' }, { ok: false, reason: 'server/discover answered 502' }]);
+        await r.listening.try();
+        expect(r.opened).toEqual([false, true]);
+        expect(r.asked).toEqual([1, 1]);
     });
 
     it('a round that failed is followed by another by itself, after a pause that grows', async () => {
@@ -169,7 +203,7 @@ describe('the server itself', () => {
         const transport: ServerTransport = { listen: async () => ({ url: `http://127.0.0.1:${port}/mcp`, token: 't' }), close: async () => {} };
         server = genieMcpServer({ registrations: [], transport, checkTimeoutMs: 200 });
         await server.start();
-        expect(await Promise.race([server.verify(), new Promise((r) => setTimeout(() => r('still waiting'), 3_000))])).toEqual({ ok: false, reason: 'no answer in 0.2 s' });
+        expect(await Promise.race([server.verify(), new Promise((r) => setTimeout(() => r('still waiting'), 3_000))])).toEqual({ ok: false, reason: 'no answer in 0.2 s', timedOut: true });
     });
 });
 
@@ -227,6 +261,98 @@ describe('with Genie’s host', () => {
         await tick();
         expect(opened).toBe(3);
         expect(own.endpoint()).toEqual(at);
+    });
+
+    it('a host that stalls past the limit while it checks itself keeps its port', async () => {
+        const urls: string[] = [], answers: Verification[] = [];
+        const own = startHostMcp(ports({ makeServer: (input) => {
+            const server = genieMcpServer({ ...input, checkTimeoutMs: 1_000 });
+            return {
+                ...server,
+                start: async (options) => { const at = await server.start(options); urls.push(at.url); return at; },
+                verify: async () => {
+                    const asked = server.verify();
+                    // The question is on its way and nothing in this process runs, the server that would answer it included.
+                    if (answers.length === 0) for (const end = Date.now() + 1_300; Date.now() < end;) { /* stalled */ }
+                    const answer = await asked;
+                    answers.push(answer);
+                    return answer;
+                },
+            };
+        } }));
+        mcp = own;
+        await own.ready();
+        expect(answers[0]).toMatchObject({ ok: false, reason: 'no answer in 1 s' });
+        expect(urls).toHaveLength(1);
+        expect(answers).toHaveLength(2);
+        expect(own.endpoint()?.url).toBe(urls[0]);
+    });
+
+    /** An installed plugin's tools as Genie reads them from its genie-package.json. */
+    const pluginOf = (id: string, schemas: Record<string, unknown>): PluginToolRef[] => {
+        const parsed = parseManifest({ id, name: id, version: '1.0.0', publisher: { name: 'Acme', keyId: 'k' },
+            mcpTools: Object.entries(schemas).map(([name, inputSchema]) => ({ name, description: `Run ${name}`, inputSchema, run: 'tools/x.js', process: 'subprocess', gated: false })) });
+        if (!parsed.ok) throw new Error(parsed.reason);
+        return parsed.manifest.mcpTools.map((tool) => ({ pluginId: id, dir, manifest: parsed.manifest, tool }));
+    };
+    const FINE = { type: 'object', properties: { path: { type: 'string' } } };
+    /** Its header is the one Genie's own `terminalId` is sent in, so it cannot be registered. */
+    const CLASHES = { type: 'object', properties: { id: { type: 'string', 'x-mcp-header': 'TerminalId' } } };
+    const offering = (refs: () => readonly PluginToolRef[], log: string[]) => ports({ log: (line) => { log.push(line); }, plugins: { tools: refs, guard: () => null, run: never } });
+    /** Over the real door, as an agent asks. */
+    const listed = async (own: HostMcp): Promise<string[]> => {
+        const { url, token } = own.endpoint()!;
+        const _meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
+        const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta } }) });
+        return ((await res.json()) as { result: { tools: Array<{ name: string }> } }).result.tools.map((t) => t.name);
+    };
+
+    it('at the start, a plugin’s tool that cannot be registered is left out and named in the log; the others are served', async () => {
+        const log: string[] = [];
+        const refs = pluginOf('acme.lint', { fine: FINE, clashes: CLASHES, list: { type: 'object', properties: { files: { type: 'array', 'x-mcp-header': 'Files' } } } });
+        const own = startHostMcp(offering(() => refs, log));
+        mcp = own;
+        await own.ready();
+        expect(own.wait()).toBeNull();
+        // What agents are offered, what Settings lists and what a flow can call are the same tools.
+        for (const names of [await listed(own), own.status().tools.map((t) => t.name), own.registrations().map((r) => r.definition.name)]) {
+            expect(names).toEqual(expect.arrayContaining(['imDone', 'agentinbox', 'acme.lint.fine']));
+            expect(names).not.toContain('acme.lint.clashes');
+            expect(names).not.toContain('acme.lint.list');
+        }
+        const said = log.filter((line) => line.includes('was left out'));
+        expect(said).toHaveLength(2);
+        expect(said[0]).toMatch(/^mcp: the plugin tool acme\.lint\.clashes was left out: .*annotated more than once/);
+        expect(said[1]).toMatch(/^mcp: the plugin tool acme\.lint\.list was left out: ./);
+    });
+
+    it('at the start, a plugin whose schema is nested far too deep does not stop Genie’s own tools', async () => {
+        const log: string[] = [];
+        let deep: Record<string, unknown> = { type: 'object' };
+        for (let i = 0; i < 20_000; i += 1) deep = { type: 'object', properties: { a: deep } };
+        const refs = [...pluginOf('acme.deep', { dig: deep }), ...pluginOf('acme.lint', { fine: FINE })];
+        const own = startHostMcp(offering(() => refs, log));
+        mcp = own;
+        await own.ready();
+        expect(own.endpoint()).not.toBeNull();
+        const names = await listed(own);
+        expect(names).toEqual(expect.arrayContaining(['imDone', 'acme.lint.fine']));
+        expect(names).not.toContain('acme.deep.dig');
+        expect(log.some((line) => line.startsWith('mcp: the plugin tool acme.deep.dig was left out: '))).toBe(true);
+    });
+
+    it('while it serves, a plugin’s tool that cannot be registered does not hold back another plugin’s', async () => {
+        const log: string[] = [];
+        let refs: PluginToolRef[] = [];
+        const own = startHostMcp(offering(() => refs, log));
+        mcp = own;
+        await own.ready();
+        refs = [...pluginOf('acme.lint', { clashes: CLASHES }), ...pluginOf('acme.format', { fine: FINE })];
+        own.refreshTools();
+        const names = await listed(own);
+        expect(names).toEqual(expect.arrayContaining(['imDone', 'acme.format.fine']));
+        expect(names).not.toContain('acme.lint.clashes');
+        expect(log.some((line) => line.startsWith('mcp: the plugin tool acme.lint.clashes was left out: '))).toBe(true);
     });
 
     it('an endpoint file with a port that cannot be one does not stop it', async () => {
