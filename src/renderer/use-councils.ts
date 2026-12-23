@@ -91,5 +91,5 @@ export function useCouncils(bridge: CouncilsBridge | undefined, council: string 
 /** THE ASK FROM THE PHONE'S COUNCILS PAGE: in that agent's box when it opens, once. Opened again later, its box is its own. */
 export function useAskOnce(): { ask(agentId: string): void; draftFor(agentId: string): string | undefined; taken(): void } {
     const [askedFor, setAskedFor] = useState<string | null>(null);
-    return { ask: setAskedFor, draftFor: (agentId) => (askedFor === agentId ? ASK_FOR_COUNCIL.text : undefined), taken: () => {} };
+    return { ask: setAskedFor, draftFor: (agentId) => (askedFor === agentId ? ASK_FOR_COUNCIL.text : undefined), taken: () => setAskedFor(null) };
 }

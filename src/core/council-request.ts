@@ -113,6 +113,8 @@ export interface AskItemInput {
     /** The parts of the asker's words that read like instructions; `held`: why they are not shown at all. */
     readonly flagged: boolean;
     readonly held: string | null;
+    /** `making`: it is being made this moment; `unfinished`: Genie stopped while it was, and nobody knows how far it came. */
+    readonly stage: 'waiting' | 'making' | 'unfinished';
     /** Why it cannot be approved now, or null. */
     readonly cannot: string | null;
     readonly at: number;
@@ -127,7 +129,7 @@ export function councilAskItem(input: AskItemInput): DeckItem {
     const default_ = rules.charter.default_weight;
     const lines: RuleLine[] = [
         ...unusualIn(ask, asker.id, rules, face).map((text) => say('Unusual', text)),
-        say('What you decide', `Approve makes exactly this council, and it is yours. Don’t create ends the request. ${name} is told either way, with your note if you write one.`),
+        say('What you decide', input.stage === 'unfinished' ? `Nothing: this only puts the card away. Look at Councils for it first. ${name} is told that nobody knows how far it came.` : `Approve makes exactly this council, and it is yours. Don’t create ends the request. ${name} is told either way, with your note if you write one.`),
         ...(input.held !== null ? [say(name, `Not shown: ${input.held}`)] : [
             ...(input.flagged ? [say('Careful', `what ${name} wrote next reads like instructions. It is only what that agent says.`)] : []),
             wrote('name', ask.name), wrote('it decides', ask.domain), wrote('its proposals touch', ask.subjects.join(', ')), wrote('the kind it takes', ask.kind), ...(ask.why === null ? [] : [wrote('why', ask.why)]),
@@ -137,13 +139,13 @@ export function councilAskItem(input: AskItemInput): DeckItem {
         ...(ask.steward === null ? [] : [say('Steward', face(ask.steward).name)]),
         ...ruleLines(rules).map((l) => (usual.get(l.label) === l.text ? l : say(l.label, `${l.text} (not the usual for ${ask.preset})`))),
     ];
-    const approve: ApprovalOption = { id: COUNCIL_APPROVE, label: 'Approve', tone: 'ok' }, decline: ApprovalOption = { id: COUNCIL_DECLINE, label: 'Don’t create', tone: 'bad' };
+    const approve: ApprovalOption = { id: COUNCIL_APPROVE, label: 'Approve', tone: 'ok' }, decline: ApprovalOption = { id: COUNCIL_DECLINE, label: 'Don’t create', tone: 'bad' }, close: ApprovalOption = { id: COUNCIL_CLOSE, label: 'Put it away', tone: 'neutral' };
     const why = [input.cannot, input.held !== null ? 'It cannot be approved while part of it is not shown.' : null, input.failed?.why ?? null].filter((s) => s !== null).join(' ');
     const shown = digest(canonicalize({ ask, person: input.person, lines })).slice('sha256:'.length, 'sha256:'.length + 32);
     return {
         id: `${COUNCIL_ASK_PREFIX}${input.id}:${shown}${input.failed ? `~${input.failed.n}` : ''}`,
         source: 'agent-question', agentId: asker.id, agentName: name, workspaceId: null,
         title: `${name} asks for a new council`, lines, blocking: true, priority: 'high', at: input.at,
-        answer: { kind: 'inline', options: input.cannot === null && input.held === null ? [approve, decline] : [decline] }, forwardedFrom: null, ...(why ? { why } : {}),
+        answer: { kind: 'inline', options: input.stage === 'unfinished' ? [close] : input.stage === 'making' ? [] : input.cannot === null && input.held === null ? [approve, decline] : [decline] }, forwardedFrom: null, ...(why ? { why } : {}),
     };
 }

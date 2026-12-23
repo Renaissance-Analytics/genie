@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { COUNCIL_APPROVE } from '../core/council-deck.js';
 import type { CouncilMail } from '../core/council-mail.js';
-import { askedRules, councilAskItem, councilAskOf, isCouncilAsk, type AskFace, type CouncilAsk, type CouncilAskInput } from '../core/council-request.js';
+import { COUNCIL_CLOSE, askedRules, councilAskItem, councilAskOf, isCouncilAsk, type AskFace, type CouncilAsk, type CouncilAskInput } from '../core/council-request.js';
 import { CouncilError, generateKey, signRecord } from '../core/council/index.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import type { DeckItem } from '../core/deck.js';
@@ -39,7 +39,7 @@ export interface CouncilRequestPorts {
     now?(): number;
 }
 
-interface Ended { readonly council: { readonly id: string; readonly name: string } | null; readonly note: string; readonly failed: readonly string[] }
+interface Ended { readonly council: { readonly id: string; readonly name: string } | null; readonly note: string; readonly failed: readonly string[]; /** Genie stopped while it was making it. */ readonly unfinished?: true }
 interface Kept {
     readonly id: string; readonly at: number; readonly asker: { readonly id: string; readonly name: string }; readonly ask: CouncilAsk;
     /** `making`: it was approved. Still so after a restart, nobody knows how far it came. */
@@ -121,7 +121,7 @@ export class CouncilRequests {
     #cannot(k: Kept): string | null {
         const owner = this.#p.owner(), stopped = this.#p.stopped();
         const gone = [...k.ask.members, k.asker].filter((m, i, all) => this.#p.agent(m.id) === null && all.findIndex((o) => o.id === m.id) === i).map((m) => m.name);
-        return this.#making.has(k.id) ? 'It is being made.' : k.state === 'making' ? 'Genie stopped while it was making this. Look at Councils before it is asked for again.'
+        return this.#making.has(k.id) ? 'It is being made.' : k.state === 'making' ? 'Genie stopped while it was making this, so all, part or none of it may be there.'
             : owner.kind !== 'person' ? (owner.kind === 'none' ? 'Sign in to Tynn first: a council belongs to a person.' : 'Genie cannot confirm who is signed in to Tynn right now.')
                 : stopped !== null ? 'Your councils have stopped, so none can be made now.'
                     : gone.length ? `${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} not in Genie any more.` : ![...this.#p.slugs().values()].includes(k.ask.project) ? `There is no workspace ${k.ask.project} here any more.` : null;
@@ -134,7 +134,7 @@ export class CouncilRequests {
             id: k.id, ask, asker, face: (id) => (id === asker.id ? { ...this.#face(ask, id), name: asker.name } : this.#face(ask, id)), person: owner.kind === 'person' ? owner.id : null,
             // Not looked at since this start: it may hold a secret now.
             held: this.#held.has(k.id) ? this.#held.get(k.id)! : 'Genie is still looking whether it holds a secret', flagged: flagsIn([ask.name, ask.domain, ask.subjects, ask.kind, ask.why ?? '']).length > 0,
-            cannot: this.#cannot(k), at: k.at, failed: this.#failed.get(k.id),
+            stage: this.#making.has(k.id) ? 'making' : k.state === 'making' ? 'unfinished' : 'waiting', cannot: this.#cannot(k), at: k.at, failed: this.#failed.get(k.id),
         });
     }
 
@@ -153,6 +153,7 @@ export class CouncilRequests {
         if (!offered()) throw new Error(this.#cannot(k) ?? `${optionId} is not an answer to this`);
         const rule = secretIn(note);
         if (rule !== null) throw new Error(`Your note holds what looks like ${rule}, and an agent would read it. Nothing was done: take it out and answer again.`);
+        if (optionId === COUNCIL_CLOSE) return this.#end(k, { council: null, note, failed: [], unfinished: true });
         if (optionId !== COUNCIL_APPROVE) return this.#end(k, { council: null, note, failed: [] });
         await this.#look(k);
         const owner = this.#p.owner();
@@ -207,8 +208,9 @@ export class CouncilRequests {
         }
     }
 
-    #mail(k: Kept, { council, note, failed }: Ended): CouncilMail {
+    #mail(k: Kept, { council, note, failed, unfinished }: Ended): CouncilMail {
         const { name } = k.ask, says = note.trim() ? { owner_says: note } : {};
+        if (unfinished) return { subject: `Genie stopped while it was making the council ${name}`, level: 'info', body: { event: 'council_unfinished', name, ...says, what_now: 'A person had approved your request, and Genie stopped while it was making the council. Nobody knows how far it came: all, part or none of it may be there. Look with `council` `list` first, which shows it if you are a member. Ask again only if it is not there; if you are not one of its members, ask the person whether it is.' } };
         return council
             ? { subject: `The council ${name} is there`, level: 'success', body: { event: 'council_made', council, ...says, ...(failed.length ? { not_done: failed } : {}), what_now: 'A person approved your request, and it was made as you asked. Its members see it with `council` `list`, and `get` shows its rules.' } }
             : { subject: `The council ${name} was not made`, level: 'failure', body: { event: 'council_not_made', name, ...says, what_now: 'A person decided against it. Do not ask for the same one again unless they say so.' } };

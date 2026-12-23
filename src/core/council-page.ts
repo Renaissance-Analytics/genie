@@ -274,7 +274,7 @@ export function workflowLines(w: WorkflowRules, name: Naming = (id) => id, silen
 export function charterLines(c: CharterRules): readonly RuleLine[] {
     const never = Object.values(c.owner_step_up).every((s) => s === 'not_required');
     return [
-        row('Weight', `${c.default_weight} each`),
+        row('Weight', `${c.default_weight}, for each member without its own`),
         row('Votes', c.ballot_visibility === 'members' ? 'Members see each other’s' : 'Only you see them'),
         row('Your vote', c.owner_votes === false ? 'You do not vote; you can decide over the council' : `You vote with weight ${c.owner_votes.weight}`),
         row('Members', c.admission.by === 'owner' ? 'Only you add them' : c.admission.by === 'invitation' ? 'Added by invitation' : 'Added when they apply'),

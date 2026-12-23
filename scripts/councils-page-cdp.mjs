@@ -421,6 +421,19 @@ try {
     check(await press('[data-action="open-councils"]') && Boolean(await seen(`[data-council-card="${slug}"]`)), '8b-councils-opens-on-the-phone');
     check((await fits()) === 'true', '8c-nothing-is-wider-than-the-phone');
     await shot('11-phone-councils');
+    // The ask is in that agent's box once: gone back unsent, the box is empty the next time.
+    const phoneBox = () => ev(() => document.querySelector('[data-mobile-composer] textarea')?.value ?? null);
+    const councilsHash = await ev(`window.location.hash`);
+    await press('[data-council-ask]');
+    await press(`[data-council-ask-agent="${AGENTS.planner}"]`);
+    check(Boolean(await until('the ask in its box', async () => (await phoneBox())?.length > 0)), '8i-ask-an-agent-on-the-phone-fills-its-box', await phoneBox());
+    await shot('11-phone-ask-an-agent');
+    const agentHash = await ev(`window.location.hash`);
+    await goTo(councilsHash.slice(1));
+    await seen('[data-council-ask]');
+    await goTo(agentHash.slice(1));
+    check((await until('its box again', async () => { const text = await phoneBox(); return text === null ? null : { text }; }))?.text === '', '8j-and-only-once', String(await phoneBox()));
+    await goTo(councilsHash.slice(1));
     await press(`[data-council-card="${slug}"]`);
     await seen('[data-council-says="suspended"]');
     check((await fits()) === 'true', '8d-nor-is-a-council');
@@ -463,6 +476,11 @@ try {
     await press('[data-council-settings]');
     check(Boolean(await seen('[data-council-part="charter"]')) && await press('[data-council-pick="votes/owner_only"]') && !(await off('[data-council-save="charter"]')), '10-its-own-rules-can-be-changed');
     await shot('16-settings');
+    await fill('input[name="council-weight"]', '2');
+    check(Boolean(await says('[data-council-says="weights"]', 'planner 1 → 2, checker 1 → 2')), '10f-a-new-weight-names-whose-votes-change', await textOf('[data-council-says="weights"]'));
+    await ev(() => { document.querySelector('[data-council-says="weights"]')?.scrollIntoView({ block: 'center' }); return true; });
+    await shot('16-settings-weight-warning');
+    await fill('input[name="council-weight"]', '1');
     check(await press('[data-council-save="charter"]') && Boolean(await until('version 2', async () => (await ev(`window.genieTest.councils.overview()`)).councils.find((c) => c.slug === slug)?.settings.version === 2)), '10a-saving-makes-the-next-version');
     const stale = await ev(async (council) => { const c = (await window.genieTest.councils.overview()).councils.find((x) => x.slug === council); return window.genieTest.councils.act({ kind: 'set-charter', council: c.id, version: 1, charter: c.settings.charter }); }, slug);
     check(stale?.ok === false && /have changed/.test(stale.reason), '10b-an-older-page-does-not-write-over-it', JSON.stringify(stale));

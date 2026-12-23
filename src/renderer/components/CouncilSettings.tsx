@@ -41,7 +41,7 @@ export function CouncilSettingsPage({ council: c, view, state }: Props) {
                 <ul className="flex flex-col gap-2">{c.members.map((m) => <MemberRow key={`${m.id}/${m.weight}`} member={m} council={c} busy={state.busy} act={save} />)}</ul>
             </Part>
             <Part title="Its own rules" mark="charter">
-                {may ? <CharterForm key={s.version} now={s.charter} busy={state.busy} onSave={(charter) => { void save({ kind: 'set-charter', council: c.id, version: s.version, charter }); }} /> : null}
+                {may ? <CharterForm key={s.version} now={s.charter} members={c.members} busy={state.busy} onSave={(charter) => { void save({ kind: 'set-charter', council: c.id, version: s.version, charter }); }} /> : null}
                 <Lines lines={may ? s.lines.filter((l) => !['Silent', 'Weight', 'Votes'].includes(l.label)) : s.lines} />
             </Part>
             {s.workflows.map((w) => {
@@ -77,15 +77,18 @@ function MemberRow({ member: m, council: c, busy, act }: { member: MemberFace; c
     );
 }
 
-function CharterForm({ now, busy, onSave }: { now: CharterEdit; busy: string | null; onSave: (charter: CharterEdit) => void }) {
+function CharterForm({ now, members, busy, onSave }: { now: CharterEdit; members: readonly MemberFace[]; busy: string | null; onSave: (charter: CharterEdit) => void }) {
     const [silence, setSilence] = useState(now.default_silence_policy), [votes, setVotes] = useState(now.ballot_visibility), [text, setText] = useState(`${now.default_weight}`);
-    const weight = whole(text, 0);
+    const weight = whole(text, 0), theirs = members.filter((m) => !m.own);
     const changed = silence !== now.default_silence_policy || votes !== now.ballot_visibility || weight !== now.default_weight;
     return (
         <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (changed && weight !== null && busy === null) onSave({ default_silence_policy: silence, ballot_visibility: votes, default_weight: weight }); }}>
             <Choice name="silence" label="When a member who must vote stays silent" value={silence} onPick={setSilence} options={[{ id: 'escalate', label: 'I decide', icon: 'hand' }, { id: 'proceed_and_notify', label: 'It goes on without that member', icon: 'circle-play' }]} />
             <Choice name="votes" label="Who sees each vote" value={votes} onPick={setVotes} options={[{ id: 'members', label: 'The members', icon: 'eye' }, { id: 'owner_only', label: 'Only I', icon: 'eye-off' }]} />
-            <span className="w-40"><Input label="Weight of a new member" name="council-weight" inputMode="numeric" value={text} onValueChange={setText} /></span>
+            <span className="w-64 max-w-full"><Input label="Weight of a member without its own" name="council-weight" inputMode="numeric" value={text} onValueChange={setText} /></span>
+            {weight === null || weight === now.default_weight ? null : theirs.length
+                ? <Said tone="warn" icon="scale" mark="weights">Their votes weigh this from the next round: {theirs.map((m) => `${m.name} ${m.weight} → ${weight}`).join(', ')}</Said>
+                : <Said tone="neutral" icon="scale" mark="weights">Nobody’s weight changes: each member has its own.</Said>}
             {changed ? <div className="flex items-center gap-3"><Button type="submit" size="sm" icon="check" data-council-save="charter" loading={busy === 'set-charter'} disabled={busy !== null || weight === null}>Save</Button>{weight === null ? <span className="text-xs text-[var(--fg-3)]">The weight is a whole number from 0</span> : null}</div> : null}
         </form>
     );

@@ -69,12 +69,12 @@ export class HostCouncils {
     }
 
     /**
-     * WHAT A PERSON DOES WITH COUNCILS THAT STOPPED (Tynn #867). The copy and what is set aside are the file and the two that
-     * go with it while it is open, as they are: nothing is repaired, and its key stays in the keychain. Answers the folder.
+     * WHAT A PERSON DOES WITH COUNCILS THAT STOPPED (Tynn #867). The copy and what is set aside are the files as they are:
+     * nothing is repaired, and its key stays in the keychain. Answers the folder.
      */
-    #keep(put: (from: string, to: string) => void, back?: (from: string, to: string) => void): string {
+    #keep(ends: readonly string[], put: (from: string, to: string) => void, back?: (from: string, to: string) => void): string {
         if (this.#closed) throw new Error('Genie is shutting down');
-        const from = ['', '-wal', '-shm'].map((end) => `councils.db${end}`).filter((name) => existsSync(join(runtimeDir(this.#options.home), name)));
+        const from = ends.map((end) => `councils.db${end}`).filter((name) => existsSync(join(runtimeDir(this.#options.home), name)));
         if (!existsSync(this.#file)) throw new Error('There is no council file here.');
         const stamp = new Date((this.#options.now ?? Date.now)()).toISOString().replace(/[:.]/g, '-'), all = join(runtimeDir(this.#options.home), 'councils-kept');
         let folder = join(all, stamp);
@@ -91,14 +91,18 @@ export class HostCouncils {
         return folder;
     }
 
-    saveCopy(): string { return this.#keep(copyFileSync); }
+    /**
+     * The database and its log, which holds what is not in the database yet. `-shm` is no record: it is SQLite's index of the
+     * log, mapped and locked by whoever has it open, and made again from the log when the copy is opened.
+     */
+    saveCopy(): string { return this.#keep(['', '-wal'], copyFileSync); }
 
     /** Puts them away and starts with none. */
     setAside(): string {
         // Open, the file cannot be moved on Windows.
         this.#store?.close();
         this.#store = null;
-        try { return this.#keep(renameSync, renameSync); } finally { this.#failed = null; for (const listener of [...this.#listeners]) listener(); }
+        try { return this.#keep(['', '-wal', '-shm'], renameSync, renameSync); } finally { this.#failed = null; for (const listener of [...this.#listeners]) listener(); }
     }
 
     close(): void {
