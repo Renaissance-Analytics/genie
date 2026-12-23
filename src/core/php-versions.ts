@@ -418,9 +418,14 @@ export function phpCaSettings(existingIni: string | null, bundle: string | null,
     return { ...(cainfo !== undefined ? { cainfo } : {}), ...(cafile !== undefined ? { cafile } : {}) };
 }
 
-/** The opcache file cache's directory for a managed version — it must exist before php-cgi starts. */
+/**
+ * The opcache file cache's directory for a managed version — it must exist before php-cgi starts. BESIDE THE VERSIONS, not in
+ * the version's own folder (Tynn #1245): `php-versions/8.4.29` keeps its files in `php-cache/8.4.29`,
+ * so Genie can clear it (main/php-cache.ts) and a version's folder holds the PHP and nothing else.
+ */
 export function phpCacheDir(versionDir: string): string {
-    return `${versionDir}\\opcache`;
+    const at = versionDir.replace(/[\\/]+$/, '').split(/[\\/]/);
+    return [...at.slice(0, -2), 'php-cache', at[at.length - 1]].join('\\');
 }
 
 /** php.net's gzipped source tarball: `php-8.4.27.tar.gz`. */

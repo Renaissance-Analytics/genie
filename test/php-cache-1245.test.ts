@@ -121,7 +121,7 @@ describe('the limit', () => {
         expect(readdirSync(cacheOf())).toEqual([]);
     });
 
-    it('the cache of the PHP that Genie 1 installed has the same limit', async () => {
+    it('the cache of the PHP that unpinned sites run has the same limit', async () => {
         const old = join(toolchain, 'php-opcache');
         phpWrites(old, 80);
         const { k } = keeper();
