@@ -244,6 +244,18 @@ describe('a review, from Run to its report', () => {
         await until('the report', () => at(`[data-report="${TODAY}-gap-review"]`) !== null);
     });
 
+    it.each([
+        ['no hosting', "Genie's hosting did not start on this machine, so Genie cannot tell whether this workspace is trusted, and this review does not start. Restart Genie. Nothing was run."],
+        ['unknown', 'Genie does not know this workspace, so this review does not start. Nothing was run.'],
+    ] as const)('where Genie has nothing to go by (%s), the page says so, and never to try again in a moment', async (trust, words) => {
+        const g = await genie({ trust });
+        await runs(g);
+        await click(`${card()} [data-action="run-review"]`);
+        await until('why', () => at(`${card()} [data-review-refused]`) !== null);
+        expect(at(`${card()} [data-review-refused]`)!.textContent).toBe(words);
+        expect(g.prompts).toEqual([]);
+    });
+
     it('a run refused says why there and then, and a press while it starts is one run', async () => {
         const g = await genie({ trust: 'untrusted' });
         await runs(g);

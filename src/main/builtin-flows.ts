@@ -12,7 +12,7 @@ import { importFlowDocument } from './flow-kinds.js';
 import type { createFlowRunner } from './flow-runner.js';
 import type { FlowRecord } from './flow-store.js';
 import type { ReviewSessions } from './review-session.js';
-import type { WorkspaceVerdict } from './workspace-verdict.js';
+import type { UnarmedVerdict } from './workspace-verdict.js';
 
 /**
  * RUNNING THE FLOWS GENIE BRINGS (Tynn #513; core/builtin-flows.ts says why they need no arming).
@@ -51,10 +51,18 @@ export interface BuiltinFlowsDeps {
     /** The session a run is done in. The ports of `run` ask it. */
     readonly review: Pick<ReviewSessions, 'refusal' | 'open' | 'end' | 'endAll'>;
     /** The workspace's verdict (`unarmed`, workspace-verdict.ts). An armed flow has a person's yes behind it; these have not, so only `trusted` starts one. */
-    readonly trust: (workspaceId: string) => WorkspaceVerdict;
+    readonly trust: (workspaceId: string) => UnarmedVerdict;
 }
 
 const refuse = (reason: string): { readonly ok: false; readonly reason: string } => ({ ok: false, reason: `${reason} Nothing was run.` });
+
+/** Why nothing starts, for the agent that asked and for the person on the Compliance page. */
+const NOT_TRUSTED: Readonly<Record<Exclude<UnarmedVerdict, 'trusted'>, string>> = {
+    untrusted: 'This workspace is not trusted on this computer, so no Flow runs in it.',
+    unread: 'Genie is still reading whether this workspace is trusted. Try again in a moment.',
+    'no hosting': 'Genie\'s hosting did not start on this machine, so Genie cannot tell whether this workspace is trusted, and this review does not start. Restart Genie.',
+    unknown: 'Genie does not know this workspace, so this review does not start.',
+};
 
 /** What is wrong with a definition, or null. Genie's own are held to this by a test, and each once more as it is run. */
 export function builtinFlowProblem(flow: BuiltinFlow): string | null {
@@ -119,8 +127,7 @@ export class BuiltinFlows {
         const problem = builtinFlowProblem(flow);
         if (problem !== null) return refuse(`This Flow cannot be run: ${problem}.`);
         const trust = this.#deps.trust(workspaceId);
-        if (trust === 'untrusted') return refuse('This workspace is not trusted on this computer, so no Flow runs in it.');
-        if (trust !== 'trusted') return refuse('Genie is still reading whether this workspace is trusted. Try again in a moment.');
+        if (trust !== 'trusted') return refuse(NOT_TRUSTED[trust]);
         const refusal = this.#deps.review.refusal(agent.id);
         if (refusal !== null) return refuse(refusal);
         const key = keyOf(workspaceId, id);
