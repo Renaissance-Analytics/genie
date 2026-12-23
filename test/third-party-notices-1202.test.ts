@@ -233,7 +233,11 @@ describe('the list is made by the build', () => {
             expect(key).toMatch(/^(?:npm|crate):(?:@[a-z0-9-]+[/])?[a-z0-9_-]+@[0-9]+[.][0-9]+[.][0-9]+$/);
             expect(a.licence, key).toMatch(/^[A-Za-z0-9.-]+$/);
             expect(a.reason, key).toMatch(/[.]$/);
-            if (a.upstream) expect(a.upstream.from, key).toMatch(/^https:[/][/]github[.]com[/][^/]+[/][^/]+[/]blob[/][0-9a-f]{40}[/]LICENSE$/);
+// Its repository's file at that version's commit. One is from a later package of the same publisher, and says so.
+            if (key === 'npm:@particle-academy/fancy-diff@0.5.1') {
+                expect(a.upstream?.from).toBe('https://registry.npmjs.org/@particle-academy/fancy-diff/-/fancy-diff-0.7.0.tgz');
+                expect(a.reason).toContain('version 0.7.0');
+            } else if (a.upstream) expect(a.upstream.from, key).toMatch(/^https:[/][/]github[.]com[/][^/]+[/][^/]+[/]blob[/][0-9a-f]{40}[/]LICENSE$/);
         }
     });
 

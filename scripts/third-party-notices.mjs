@@ -13,7 +13,7 @@
  * IT FAILS THE BUILD on a part whose licence is not on the allowed list (scripts/third-party-licences.json), or that brings
  * no whole licence text. A person settles such a part: they add its exact version to `accepted`, with the licence it is taken
  * under and the reason, which is written in the file. That licence is then good for that part alone. One that brings no text
- * needs its own repository's, from that version's commit, kept in scripts/third-party-licences and held by its hash.
+ * needs its publisher's own, from that version's commit where there is one, kept in scripts/third-party-licences and held by its hash.
  *
  * THE SAME COMMIT GIVES THE SAME BYTES on Windows and Linux: sorted by code point, LF alone, no path and no date, and
  * a package that is only for one system is listed on all of them. The file counts in the tracks' fingerprints.

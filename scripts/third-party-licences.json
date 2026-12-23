@@ -118,6 +118,15 @@
       "licence": "Unicode-3.0",
       "reason": "Its text is below."
     },
+    "npm:@particle-academy/fancy-diff@0.5.1": {
+      "licence": "MIT",
+      "reason": "This version came without its licence text; it is below as its publisher put it in version 0.7.0.",
+      "upstream": {
+        "file": "fancy-diff.txt",
+        "from": "https://registry.npmjs.org/@particle-academy/fancy-diff/-/fancy-diff-0.7.0.tgz",
+        "sha256": "9c194b64f52c76e677eb84a3e30f369c82727ea58abe50670d5de3f9ccd23270"
+      }
+    },
     "npm:@particle-academy/fancy-git-ui@0.5.0": {
       "licence": "MIT",
       "reason": "Its publisher shortened the MIT text; it is below as the publisher wrote it.",
