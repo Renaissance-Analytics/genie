@@ -21,7 +21,7 @@ import { LAYOUTS, putVersion } from './helpers/toolchain-layouts.js';
  */
 type Tc = NonNullable<FeatureData['toolchain']>;
 const viewWith = (versions: readonly string[]) => ({ managed: versions.map((version) => ({ version, dir: `/t/${version}` })), system: null, available: [] });
-const scene = (lang: string, versions: readonly string[], more: Partial<Tc> = {}): Tc => ({ tools: [], checkedAt: 1, [lang]: viewWith(versions), ...more });
+const scene = (lang: string, versions: readonly string[], more: Partial<Tc> = {}): Tc => ({ tools: [], checkedAt: Date.now(), [lang]: viewWith(versions), ...more });
 function gate<T>() { let settle: (value: T) => void = () => {}; let fail: (e: Error) => void = () => {}; const answer = new Promise<T>((ok, no) => { settle = ok; fail = no; }); return { settle, fail, answer }; }
 
 let root: Root; let box: HTMLElement;
@@ -85,6 +85,27 @@ describe('the row, from the click to its end', () => {
         await act(async () => { if (end instanceof Error) g.fail(end); else g.settle(end); });
         expect(box.querySelector('[data-go-version="1.27.3"] [data-remove-failed]')?.textContent).toContain('the connection to this machine was lost');
         expect(remove('1.27.3')!.disabled).toBe(false);
+    });
+});
+
+/** A grey Remove says why on the page (the owner: every action gives feedback), not only when the mouse rests on it. */
+describe('a version that cannot be removed says why, where its button is', () => {
+    const NO_DEFAULTS = { node: null, go: null, php: null, python: null, dotnet: null, rust: null, ruby: null, java: null };
+    const why = (lang: string, version: string) => box.querySelector(`[data-${lang}-version="${version}"] [data-remove-held]`)?.textContent ?? null;
+    it.each(LAYOUTS)('$name: the default says to choose another first, and the version beside it says nothing', async ({ lang, version }) => {
+        await draw(scene(lang, [version, '9.9.9'], { defaults: { ...NO_DEFAULTS, [lang]: version } }), lang, () => {});
+        expect(remove(version)!.disabled).toBe(true);
+        expect(why(lang, version)).toBe('Default: choose another first');
+        // The one beside it can be removed, so there is nothing to say.
+        expect(remove('9.9.9')!.disabled).toBe(false);
+        expect(why(lang, '9.9.9')).toBeNull();
+    });
+
+    it.each([{ usedBy: ['shop.gen'], who: 'Used by shop.gen', todo: 'Move it to another version first' }, { usedBy: ['shop.gen', 'blog.gen'], who: 'Used by 2 sites', todo: 'Move them to another version first' }])('$who: that and what to do are both on the row', async ({ usedBy, who, todo }) => {
+        await draw({ tools: [], checkedAt: Date.now(), php: { managed: [{ version: '8.4.27', dir: '/t/8.4.27', usedBy }, { version: '8.5.12', dir: '/t/8.5.12', usedBy: [] }], system: null, available: [] } }, 'php', () => {});
+        expect(remove('8.4.27')!.disabled).toBe(true);
+        expect(box.querySelector('[data-php-version="8.4.27"] [data-used-by]')?.textContent).toBe(who);
+        expect(why('php', '8.4.27')).toBe(todo);
     });
 });
 

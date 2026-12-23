@@ -439,7 +439,7 @@ describe('nothing starts on an account that no longer shares the conversations',
         expect(r.host.start(r.record, dir)).toEqual({ ok: true });
         await vi.waitFor(() => expect(r.spawned() > 0 || Boolean(r.host.probe(r.record.id)?.failure)).toBe(true), { timeout: 10_000 });
         expect(r.spawned()).toBe(0);
-        expect(JSON.stringify(r.host.probe(r.record.id)?.failure)).toMatch(/no longer shares your conversations/);
+        expect(JSON.stringify(r.host.probe(r.record.id)?.failure)).toMatch(/no longer leads to the chats on this computer/);
     });
 
     it('a link that is only gone is made again, and it starts', async () => {
