@@ -1,6 +1,6 @@
 import type { DeckItem } from '../core/deck.js';
 import type { QuestionImage } from '../core/question-images.js';
-import { draftWritten, dropDraft, noLongerAsked, pruneDrafts, putDraft, type QuestionDraft, type QuestionDrafts } from '../core/question-drafts.js';
+import { draftHeld, draftWritten, dropDraft, noLongerAsked, pruneDrafts, putDraft, type QuestionDraft, type QuestionDrafts } from '../core/question-drafts.js';
 import { draftAs } from '../core/kept-question-draft.js';
 import { isWindowQuestion, isWindowStale, nextQuestion, waitingBehind, windowQueue } from '../core/question-queue.js';
 import { isRemoteQuestionId } from '../core/remote-question-id.js';
@@ -134,7 +134,7 @@ export class QuestionWindow {
         const items = this.#deps.items();
         this.#takeUp(items);
         this.#noteLeft(items);
-        const kept = [...this.#left.values()].filter((i) => draftWritten(this.#drafts[i.id])).map(noLongerAsked);
+        const kept = [...this.#left.values()].filter((i) => draftHeld(this.#drafts[i.id])).map(noLongerAsked);
         // A stale one (its agent removed) that is on screen, or that holds something the person wrote.
         const stale = items.filter((i) => isWindowStale(i) && ((this.#window !== null && i.id === this.#current) || draftWritten(this.#drafts[i.id])));
         const queue = [...stale, ...windowQueue(items), ...kept].sort((a, b) => a.at - b.at);
@@ -326,7 +326,7 @@ export class QuestionWindow {
             if (!isRemoteQuestionId(was.id) && draftWritten(this.#drafts[was.id])) { this.#parkedAt.delete(was.id); this.#byDnd.delete(was.id); }
         }
         // One without a word in it is only remembered in case the first of them is on its way: the last few are enough.
-        const empty = [...this.#left.keys()].filter((id) => !draftWritten(this.#drafts[id]));
+        const empty = [...this.#left.keys()].filter((id) => !draftHeld(this.#drafts[id]));
         for (const id of empty.slice(0, Math.max(0, empty.length - LEFT_REMEMBERED))) this.#left.delete(id);
     }
 

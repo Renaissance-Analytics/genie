@@ -317,7 +317,10 @@ for (const [where, Surface] of [['the Deck', Deck], ['the phone', Phone]] as con
             const field = beginTyping();
             draw(<Surface items={[]} />);
             clearField(field);
+            // Nothing to copy or send until there is something in it.
+            expect([act$('question-copy')!.disabled, act$('question-tell')?.disabled ?? true]).toEqual([true, true]);
             writesAnew(field);
+            expect(act$('question-copy')!.disabled).toBe(false);
             clearField(field);
             draw(<Surface items={[]} />);
             writesAnew(field);

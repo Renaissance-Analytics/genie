@@ -5,7 +5,7 @@ import { CONTAINED_PROSE } from '../prose-contain.js';
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import type { DeckItem } from '../../core/deck.js';
 import { toggleChoice, unansweredCount } from '../../core/deck-resolve.js';
-import { carryDraft, draftMessage, questionChanged, questionRead, writeDraft, type QuestionDraft } from '../../core/question-drafts.js';
+import { carryDraft, draftMessage, draftWritten, questionChanged, questionRead, writeDraft, type QuestionDraft } from '../../core/question-drafts.js';
 import { isRemoteQuestionId } from '../../core/remote-question-id.js';
 import type { CopyState } from './ChatProse.js';
 import { copyText, copyWords } from './CopyText.js';
@@ -341,8 +341,8 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
             ))}
             {leftOver ? (
                 <div data-question-left-actions="" className="flex flex-wrap items-center gap-2">
-                    {onTell ? <Button size="xs" type="button" icon="message-square" data-action="question-tell" loading={sending} disabled={sending} onClick={() => { setTelling(true); onTell(draftMessage(item, written.current)); }} title={`${who} gets what you wrote as a message${images.length > 0 ? '; the images stay here' : ''}`} className="rounded-lg border border-[var(--primary-hover)] bg-[var(--primary)] px-3 py-1 text-[12px] font-medium text-white hover:bg-[var(--primary-hover)] disabled:opacity-60">{`Send to ${who}`}</Button> : null}
-                    <Button size="xs" type="button" icon="copy" data-action="question-copy" onClick={() => { void copyText(draftMessage(item, written.current)).then((ok) => { setCopied(ok ? 'copied' : 'failed'); setTimeout(() => setCopied('idle'), 2_000); }); }} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px]">{copyWords(copied, 'Copy')}</Button>
+                    {onTell ? <Button size="xs" type="button" icon="message-square" data-action="question-tell" loading={sending} disabled={sending || !draftWritten(draft)} onClick={() => { setTelling(true); onTell(draftMessage(item, written.current)); }} title={`${who} gets what you wrote as a message${images.length > 0 ? '; the images stay here' : ''}`} className="rounded-lg border border-[var(--primary-hover)] bg-[var(--primary)] px-3 py-1 text-[12px] font-medium text-white hover:bg-[var(--primary-hover)] disabled:opacity-60">{`Send to ${who}`}</Button> : null}
+                    <Button size="xs" type="button" icon="copy" data-action="question-copy" disabled={!draftWritten(draft)} onClick={() => { void copyText(draftMessage(item, written.current)).then((ok) => { setCopied(ok ? 'copied' : 'failed'); setTimeout(() => setCopied('idle'), 2_000); }); }} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px]">{copyWords(copied, 'Copy')}</Button>
                     {onLetGo ? <Button size="xs" type="button" icon="x" data-action="question-let-go" disabled={sending} onClick={onLetGo} title="Close this question and what you wrote in it" className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">Close</Button> : null}
                 </div>
             ) : <div className="flex flex-wrap items-center gap-2">

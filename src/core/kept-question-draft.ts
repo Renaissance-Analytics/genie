@@ -39,6 +39,7 @@ export function readQuestionDraft(id: string, raw: unknown): QuestionDraft | nul
         notes: strings(raw.notes),
         revision: typeof raw.revision === 'number' && Number.isFinite(raw.revision) ? raw.revision : 0,
         ...(item ? { item } : {}),
+        ...(raw.held === true ? { held: true as const } : {}),
         ...(gone && gone.length > 0 ? { gone } : {}),
         ...(left && left.length > 0 ? { left } : {}),
         ...(Array.isArray(raw.images) ? { images: readImages(raw.images) } : {}),

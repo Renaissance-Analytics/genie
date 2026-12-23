@@ -169,11 +169,17 @@ async function shot(cdp, name) {
     writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, 'base64'));
     say(`shot ${name}`);
 }
+/**
+ * A press where the thing is, once it stands still: a bar that comes in above it (mail not read yet) moved it between the look
+ * and the press, and the press picked an option instead. A note is pressed to type in: it must have the cursor after.
+ */
 async function click(cdp, selector) {
+    const top = (sel) => { const el = document.querySelector(sel); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return `${r.left} ${r.top}`; };
+    for (let was = '', still = 0, tries = 0; still < 3 && tries < 40; tries++) { const now = await cdp.evaluate(top, selector); still = now !== null && now === was ? still + 1 : 0; was = now; await sleep(100); }
     const at = await cdp.evaluate((sel) => { const el = document.querySelector(sel); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const hit = document.elementFromPoint(x, y); return { x, y, reaches: Boolean(hit && (hit === el || el.contains(hit))) }; }, selector);
     if (!at || !at.reaches) return false;
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
-    return true;
+    return cdp.evaluate((sel) => { const el = document.querySelector(sel); return !(el instanceof HTMLTextAreaElement) || document.activeElement === el; }, selector);
 }
 
 const question = (header, text, labels) => [{ header, question: text, options: labels.map((label) => ({ label })) }];
@@ -403,6 +409,17 @@ try {
     const cardLeft = await main.evaluate(() => window.regionCard);
     check('22a. and no card asks it any more: it went with the question', typeof cardLeft === 'number' && cardLeft < 7_000, cardLeft);
     await shot(main, '05-deck-withdrawn-while-typing');
+    // EMPTIED TO WRITE IT ANEW, it is still the person's to close.
+    const REGION_NOTE = `${REGION_ROW} [data-question-note="0"]`;
+    await main.evaluate((sel) => { document.querySelector(sel).select(); return true; }, REGION_NOTE);
+    await press(main, { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+    await sleep(500);
+    const emptied = proof.seen.emptied = await seen(main, REGION_ROW);
+    check('22b. the note emptied: the question is still there, saying so, with the cursor in it', emptied.shown && emptied.text === '' && emptied.left !== null && await main.evaluate((sel) => document.activeElement === document.querySelector(sel), REGION_NOTE), emptied);
+    await shot(main, '05b-deck-withdrawn-emptied');
+    await type(main, 'the east one');
+    const anew = proof.seen.anew = await seen(main, REGION_ROW);
+    check('22c. and what is typed next is kept', anew.text === 'the east one', anew);
     check('23. Close takes a click', await click(main, `${REGION_ROW} [data-action="question-let-go"]`));
     check('24. and only then it leaves', await waitOn(main, 'the row to go', [(sel) => !document.querySelector(sel), REGION_ROW], 10_000));
 
