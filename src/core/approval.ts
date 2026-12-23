@@ -33,6 +33,8 @@ export interface ApprovalOption {
     id: string;
     label: string;
     tone: OptionTone;
+    /** The page it opens: a surface on another machine than the host's opens it itself, and answers nothing (Tynn #1195). */
+    link?: string | undefined;
 }
 
 export interface Approval {

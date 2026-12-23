@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,6 +25,7 @@ import { genieTools, type Caller } from '../src/main/mcp-tools.js';
 import { SECURITY_RECHECK_MS, SECURITY_TICK_MS, SecurityAlertsHost } from '../src/main/security-alerts-host.js';
 import { ActivityTab } from '../src/renderer/components/ActivityTab.js';
 import { MobileShell } from '../src/renderer/components/MobileShell.js';
+import { openedHere } from '../src/renderer/opened-here.js';
 import { cueHandledOf, SoundCuesContext } from '../src/renderer/sound-cues-context.js';
 import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
 
@@ -314,6 +316,46 @@ describe('the notice on the phone', () => {
             expect(other.querySelector('[data-approval-lines]')?.textContent, link).toContain('Unsafe parser 1');
             expect(other.querySelectorAll('[data-approval-lines] a'), link).toHaveLength(0);
         }
+    });
+
+    it('one alert alone: Open on GitHub is a link to its page, tall enough to press, and no button that answers the host', () => {
+        const { book } = clocked();
+        book.add([alertOf(1, 'secret-scanning')]);
+        const items = book.items();
+        const page = phone(items);
+        const open = [...page.querySelectorAll('[data-approval-option="open"]')];
+        expect(open.map((e) => [e.tagName, e.textContent, e.getAttribute('href'), e.getAttribute('target')])).toEqual([['A', 'Open on GitHub', 'https://github.com/acme/app/security/secret-scanning/1', '_blank']]);
+        expect(open[0]!.getAttribute('class')?.split(/\s+/)).toContain('min-h-11');
+        // CONTROL: Dismiss is the host's to do, so it is a button; and so is Open when its address is not GitHub's.
+        expect(page.querySelector('[data-approval-option="dismiss"]')?.tagName).toBe('BUTTON');
+        for (const link of ['javascript:alert(1)', 'http://github.com/acme/app', 'https://github.com.example.test/acme/app', undefined]) {
+            const other = phone(items.map((i): DeckItem => ({ ...i, answer: { kind: 'inline', options: [{ id: 'open', label: 'Open on GitHub', tone: 'ok', link }] } })));
+            expect(other.querySelector('[data-approval-option="open"]')?.tagName, String(link)).toBe('BUTTON');
+        }
+        // In Genie's own window it stays the button it was: the window's host opens the page.
+        const own = new DOMParser().parseFromString(drawNoticeToasts(items, T0), 'text/html');
+        expect(own.querySelector('[data-approval-option="open"]')?.tagName).toBe('BUTTON');
+    });
+
+    it('a window that reads another machine opens the page itself and answers nothing; Genie\'s own window does as before', () => {
+        const { book } = clocked();
+        book.add([alertOf(1, 'secret-scanning')]);
+        const item = book.items()[0]!;
+        const opened: string[] = [];
+        const open = (url: string): void => { opened.push(url); };
+        expect(openedHere(item, 'open', true, open)).toBe(true);
+        expect(opened).toEqual(['https://github.com/acme/app/security/secret-scanning/1']);
+        // CONTROLS: its own window, another option, and an address that is not GitHub's go to the host.
+        expect(openedHere(item, 'open', false, open)).toBe(false);
+        expect(openedHere(item, 'dismiss', true, open)).toBe(false);
+        expect(openedHere({ ...item, answer: { kind: 'inline', options: [{ id: 'open', label: 'Open on GitHub', tone: 'ok', link: 'https://github.com.example.test/a' }] } }, 'open', true, open)).toBe(false);
+        expect(opened).toHaveLength(1);
+        // The window asks it first, before anything goes to the host.
+        const app = readFileSync('src/renderer/App.tsx', 'utf8');
+        const answer = app.slice(app.indexOf('onAnswerDeckItem={(item, optionId, note) => {'), app.indexOf('onCloseChat={'));
+        const asks = answer.indexOf("if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;");
+        expect(asks).toBeGreaterThan(-1);
+        expect(asks).toBeLessThan(answer.indexOf('deckAnswerRoute('));
     });
 
     it('offers no note, on the notice of several nor on one alert: nobody would read it', () => {
