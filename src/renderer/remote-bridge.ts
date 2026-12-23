@@ -8,7 +8,7 @@ import type { RepoListing } from '../core/github.js';
 import type { TynnWatchEvent, TynnWatchKind } from '../core/local-tynn-watch.js';
 import { LOCAL_FRAME_LIMIT_BYTES } from '../core/local-frame.js';
 import type { AgentPushPayload } from '../core/agent-push-wire.js';
-import { ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COMPLIANCE_EVENT, LOCAL_EVENTS, TYPING_EVENT, parseMessage, type BatonEvent, type CompanionEvent, type ComplianceEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
+import { ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, TYPING_EVENT, parseMessage, type BatonEvent, type CompanionEvent, type ComplianceEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
 import { NO_FILES, type AgentDetail, type CloneOffersReply, type GenieBridge, type GenieSnapshot, type SignInResult, type UpdateState } from './bridge.js';
 import type { FeatureAction, FeatureData } from './features.js';
 import { isFeaturesRevision } from '../core/remote-frame.js';
@@ -36,6 +36,7 @@ import type { QuestionMedia } from '../core/question-media.js';
 import type { SavePreview, SaveResult } from '../core/workspace-save.js';
 import { readTypingEvent } from '../core/typing-mirror.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
+import type { CouncilAnswer, CouncilsView, ProposalView } from '../core/council-page.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
 import type { SoundCues } from '../core/sound-cues.js';
 
@@ -512,6 +513,18 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         accounts: async () => { const r = await call('accounts.list'); return r.ok ? (r.value as AccountsSnapshot | null) : null; },
         accountsAct: (action: AccountsAction) => answer<AccountsActResult>('accounts.act', action),
         dismissSwitchOffer: async (id: string) => { const r = await call('accounts.dismissOffer', id); return r.ok && r.value === true; },
+        // THE COUNCILS (Tynn #867): what the host answers this caller; a refusal is thrown in the host's words. The host says they changed.
+        councils: {
+            overview: async (more) => { const r = await call('councils.overview', ...(more ? [more] : [])); if (!r.ok) throw new Error(r.reason); return r.value as CouncilsView | null; },
+            proposal: async (council, ref) => { const r = await call('councils.proposal', council, ref); if (!r.ok) throw new Error(r.reason); return r.value as ProposalView | null; },
+            act: (action) => answer<CouncilAnswer>('councils.act', action),
+            subscribe: (onChange) => {
+                let live = true;
+                const off = on(local ? LOCAL_EVENTS.councils : COUNCILS_EVENT, () => { if (live) onChange(); });
+                queueMicrotask(() => { if (live) onChange(); });
+                return () => { live = false; off(); };
+            },
+        },
         /*
          * THE ACTIVITY HISTORY (Tynn #1139): genie-host's log, read whole as this person has it, and what this person saw,
          * posted. The host says it changed (this machine's windows on their own channel); the window reads it again, and
