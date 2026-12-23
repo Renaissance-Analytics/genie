@@ -13,6 +13,7 @@ import type { AttachmentRef, StreamEvent, ToolKind } from './stream-event.js';
 import type { Attachment } from './prompt-content.js';
 import { promptDeliveries } from './prompt-delivery.js';
 import { messageLines } from './chat-window.js';
+import { ledgerCut, type OlderPages } from './older-chat.js';
 import { UNNAMED_AGENT } from './inbox.js';
 import { continuesReply } from './whole-replies.js';
 
@@ -184,6 +185,12 @@ export interface ChatThreadView {
     loaded: boolean;
     /** Rows of the ledger lie before these messages ({@link chatTailStart}): earlier history, which pages in on request. */
     earlier: boolean;
+    /** A page of older messages is on its way (Tynn #1252). */
+    earlierLoading?: boolean;
+    /** Why the last page of older messages did not come. */
+    earlierProblem?: string;
+    /** Paged back to the first message: nothing is before these. */
+    beginning?: boolean;
     /** The message still arriving ({@link arrivingMessageId}), drawn progressively; `null` = every message is finished. */
     arriving: string | null;
     /** Tynn #1084: the account the agent is really on, and the active one it moves to at its next idle. Absent = not known. */
@@ -443,8 +450,10 @@ export function chatTailStart(ledger: readonly TimedEvent[], lines: number): num
 /**
  * The chat thread for a subject. `lines`: derive only the last `lines` lines' worth of the ledger (from
  * {@link chatTailStart}) — what an update while Following Live needs; absent = the whole history. `coming`: {@link chatContext}.
+ * `older`: the pages from before the ledger (Tynn #1252; renderer/older-chat.ts), read in front of it when the ledger holds
+ * fewer lines than asked. Absent = this surface cannot page: the ledger is all there is.
  */
-export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, rows: readonly AgentRow[], _now: () => number, lines?: number, coming?: ComingAgent | null): ChatThreadView {
+export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, rows: readonly AgentRow[], _now: () => number, lines?: number, coming?: ComingAgent | null, older?: OlderPages): ChatThreadView {
     const row = rows.find((r) => r.id === subjectId || r.name === subjectId) ?? null;
     // Only the SUBJECT's detail is its conversation (a route may name it by id or, for genie, by name). A detail still
     // loaded for another agent is never drawn under this one's name.
@@ -453,8 +462,19 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
     // ROWS STILL COMING (Tynn #659): the mail is there at once and the replies are not, so drawing it would be a chat of
     // mail cards alone — the switch the owner saw. Not loaded: the chat draws loading until the conversation is whole.
     const conversation = detail !== null && detail.rowsPending !== true ? detail : null;
-    const start = conversation && lines !== undefined ? chatTailStart(conversation.rows, lines) : 0;
-    const messages = conversation ? tailMessages(conversation, rows, start) : [];
+    let start = conversation && lines !== undefined ? chatTailStart(conversation.rows, lines) : 0;
+    // The pages are this agent's once they have been asked about; until then a ledger that was cut has more before it.
+    const pages = conversation && older?.agentId === conversation.agent.id ? older : null;
+    const more = pages ? pages.more : older !== undefined && conversation !== null && ledgerCut(conversation.rows) !== null;
+    let read = conversation;
+    if (conversation && start === 0 && pages && pages.rows.length > 0) {
+        // In front of the ledger, whose own first row only says rows were left out.
+        read = { ...conversation, rows: [...pages.rows, ...conversation.rows.slice(ledgerCut(conversation.rows) === null ? 0 : 1)] };
+        start = lines !== undefined ? chatTailStart(read.rows, lines) : 0;
+    }
+    const messages = read ? tailMessages(read, rows, start, more) : [];
+    // NEVER THE MAIL ALONE while the log may hold what was said (Tynn #1252): still loading, until a page has it or none does.
+    const waiting = more && (pages?.problem ?? null) === null && messages.length === 0;
     return {
         agentId: subjectId,
         name: detail?.agent.name ?? row?.name ?? subjectId,
@@ -462,8 +482,11 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         unread: null,
         messages,
         context: detail ? chatContext(detail, coming) : null,
-        loaded: conversation !== null,
-        earlier: start > 0,
+        loaded: conversation !== null && !waiting,
+        earlier: start > 0 || more,
+        ...(pages?.loading ? { earlierLoading: true } : {}),
+        ...(pages?.problem != null ? { earlierProblem: pages.problem } : {}),
+        ...(pages?.paged && !more && start === 0 ? { beginning: true } : {}),
         arriving: conversation ? arrivingMessageId(conversation, messages) : null,
         ...(detail?.session?.activeOut ? { activeOut: detail.session.activeOut } : {}),
         ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
@@ -577,10 +600,11 @@ function mailRows(messages: readonly MailLike[], self: string, selfName: string,
 
 /**
  * The messages from ledger row `start` on, with the mail among them. Mail sent before the first of those messages is
- * earlier history, as it is in the whole chat — placed before it there, it would arrive at the top of this one.
+ * earlier history, as it is in the whole chat — placed before it there, it would arrive at the top of this one. `more`: the
+ * log holds messages before these rows, so that mail is earlier history even when the rows start here (Tynn #1252).
  */
-function tailMessages(detail: ChatDetail, rows: readonly AgentRow[], start: number): ChatMessage[] {
-    if (start === 0) return byTime(chatMessages(detail, rows), commsRows(detail, rows));
+function tailMessages(detail: ChatDetail, rows: readonly AgentRow[], start: number, more: boolean): ChatMessage[] {
+    if (start === 0 && !more) return byTime(chatMessages(detail, rows), commsRows(detail, rows));
     const own = chatMessages({ ...detail, rows: detail.rows.slice(start) }, rows);
     const first = own.find((m) => m.at !== null)?.at ?? null;
     const mail = commsRows(detail, rows).filter((m) => m.at === null || (first !== null && m.at > first));

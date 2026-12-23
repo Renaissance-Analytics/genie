@@ -38,6 +38,7 @@ import { invokeLocalDrafts, type LocalDraftsStore } from './local-drafts-api.js'
 import { isLocalArtboardMethod } from '../core/local-artboard.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { AttachmentReply } from '../core/thread-store.js';
+import { olderAsk, type OlderAsk, type OlderReply } from '../core/older-chat.js';
 import { invokeLocalArtboard, type LocalArtboardPort } from './local-artboard-api.js';
 import { isMarketplaceMethod, type MarketplaceApi } from '../core/marketplace.js';
 import { isGappMethod, type GAppsApi } from '../core/gapps.js';
@@ -329,6 +330,8 @@ export interface HostApiDeps {
         toolOutput?(agentId: string, toolCallId: string): Promise<ToolOutputReply>;
         /** One image a thread kept (Tynn #642), for a sent message's pill. */
         attachment?(agentId: string, attachmentId: string): Promise<AttachmentReply>;
+        /** A page of messages from before the ledger, from the host's store, bounded (Tynn #1252). Absent = the ledger only. */
+        olderMessages?(agentId: string, ask: OlderAsk): Promise<OlderReply>;
     };
     /** Every agent's activity feed (the Dashboard's lanes, beta.33 item 10): one workspace's, and each as it changes. */
     activity?: {
@@ -622,6 +625,11 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'agents.attachment':
                 if (typeof args[0] !== 'string' || typeof args[1] !== 'string' || args[1] === '') return { ok: false, reason: 'attachment names an agent and an image' };
                 return deps.agentOps.attachment ? deps.agentOps.attachment(args[0], args[1]) : { ok: false, reason: 'this host keeps no images' };
+            case 'agents.olderMessages': {
+                const ask = olderAsk(args[1]);
+                if (typeof args[0] !== 'string' || ask === null) return { ok: false, reason: 'olderMessages names an agent and where to read before' };
+                return deps.agentOps.olderMessages ? deps.agentOps.olderMessages(args[0], ask) : { ok: false, reason: 'this host cannot read earlier messages' };
+            }
             /*
              * WHAT A COMPOSER HOLDS NOW (Tynn #730): relayed, never kept, to every window on this machine and every remote one
              * (RemoteHost filters a guest to its workspace). Whoever typed is the CALLER, as RemoteHost admitted it: this

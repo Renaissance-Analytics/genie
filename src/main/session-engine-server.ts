@@ -596,6 +596,8 @@ export class SessionEngineServer {
                 return host.toolOutput(id(), typeof args[1] === 'string' ? args[1] : '');
             case 'engine.attachment':
                 return host.attachment(id(), typeof args[1] === 'string' ? args[1] : '');
+            case 'engine.olderMessages':
+                return host.olderMessages(id(), args[1]);
             case 'engine.settled':
                 await host.settled();
                 return true;
