@@ -1317,17 +1317,14 @@ export class SessionHost {
         // THE CONVERSATION IS ON THE ACCOUNT IT RESUMES ON (Tynn #1131). A start that names no account takes the active one;
         // one that would resume a Claude conversation asks that account's history first (`#threadInAccount`, by its folder).
         // Absent there and present on another account: it runs on THAT one and says it stays (the header's Restart on <new>
-        // now starts it fresh, asked first). Absent everywhere: refused, said, nothing spawned. `--resume` on an account that
+        // now starts it fresh, asked first). Absent everywhere: a new conversation, said in its chat (Tynn #1230; below, once
+        // nothing holds this start, so a start kept for later looks again). `--resume` on an account that
         // lacks the conversation ends the run with Claude Code's "No conversation found" before anything of Genie's is up.
         // A start that names its account is a move whose store was asked just before it, or a move back where it ran.
         const stayed = how.account === undefined && account ? this.#resumeAccount(record, account) : null;
-        if (stayed !== null && 'refused' in stayed) {
-            this.refusals.set(record.id, stayed.refused);
-            this.#emit(record.id);
-            return { ok: false, reason: stayed.refused };
-        }
-        const staysFrom = stayed?.from ?? null;
-        if (stayed !== null) account = stayed.on;
+        const lost = stayed === 'lost';
+        const staysFrom = stayed === null || stayed === 'lost' ? null : stayed.from;
+        if (stayed !== null && stayed !== 'lost') account = stayed.on;
         // Never a launch in a folder a sign-in is running in (prism-acp: one process per folder at a time; Tynn #1011).
         const signingIn = account ? this.#launchBlocked?.(account) ?? null : null;
         // Nor on a CLI that may be being replaced (Tynn #1153): that one is a hold, marked as one (Tynn #1159).
@@ -1342,6 +1339,8 @@ export class SessionHost {
         // Nor on an account whose folder does not share the conversations (Tynn #1190): looked at, and put right, before every start.
         const notReady = account ? this.#accountReady?.(account) ?? null : null;
         if (notReady !== null) { this.refusals.set(record.id, notReady); this.#emit(record.id); return { ok: false, reason: notReady }; }
+        // Its conversation is nowhere: this run has none to resume. The record keeps the old id until the new one is reported.
+        if (lost) record = { ...record, threadId: null };
         // Genie's provided servers after the rest (Tynn #1017), unless off for this agent or its workspace, read per launch.
         const withBuiltIn = (servers: readonly McpServer[]): readonly McpServer[] => {
             const off = new Set(mcpOffFor(record, this.#workspaceMcpOffFor?.(record) ?? []));
@@ -1666,6 +1665,7 @@ export class SessionHost {
         try {
             startPhase(deferred ? 'preparing' : 'handshake');
             session.start();
+            if (lost) session.notice(`The earlier conversation was not found in Claude Code's history, so ${record.name} started a new one. It does not remember what was said before.`);
             // NEVER SILENT (Tynn #558): a start that has not come up says what it is waiting for. It may still come up.
             if (session.starting) {
                 startReport = setTimeout(() => {
@@ -1802,17 +1802,17 @@ export class SessionHost {
     /**
      * WHERE A RESUME CAN RUN (Tynn #1131): `null` when the start goes ahead on `account` as it is (not Claude, no conversation
      * yet, an id the store cannot be asked about, or its history has it or cannot tell); `{ on, from }` when `account`'s
-     * history lacks it and another account's has it (it runs `on` that one, staying `from` the active); `{ refused }` when no
-     * account's history has it. Only a UUID's absence is a fact: the store reports any other id absent without looking.
+     * history lacks it and another account's has it (it runs `on` that one, staying `from` the active); `'lost'` when no
+     * account's history has it: the start goes ahead on `account` with a new conversation (Tynn #1230). Only a UUID's absence is a fact: the store reports any other id absent without looking.
      */
-    #resumeAccount(record: AgentRecord, account: AccountRecord): { on: AccountRecord; from: AccountRecord } | { refused: string } | null {
+    #resumeAccount(record: AgentRecord, account: AccountRecord): { on: AccountRecord; from: AccountRecord } | 'lost' | null {
         const thread = record.threadId;
         if (record.provider !== 'claude' || thread === null || !threadIdIsResumable(thread) || !SESSION_UUID.test(thread)) return null;
         const dir = claudeLaunchConfigDir(account);
         if (this.#threadInAccount(thread, dir, record.provider) !== 'absent') return null;
         const holder = (this.#accountsOf?.(record.provider) ?? []).find((a) => a.provider === record.provider && a.id !== account.id && claudeLaunchConfigDir(a) !== dir && this.#threadInAccount(thread, claudeLaunchConfigDir(a), a.provider) === 'present');
         if (holder) return { on: holder, from: account };
-        return { refused: `Genie will not resume "${record.name}" on ${account.label}: its conversation is not in that account's history, nor in any other Claude account's here, so Claude Code would refuse it. Use Restart fresh to start a new conversation on ${account.label}.` };
+        return 'lost';
     }
 
     /** The account a run is on now: the active one when it runs in the active account's folder, else the one it launched on. */
