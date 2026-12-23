@@ -120,6 +120,9 @@ export const START_REPORT_MS = 20_000;
 /** A start's progress: its connections, the provider's handshake, then up, failed, or still not up when reported. */
 export type AgentStartPhase = 'preparing' | 'handshake' | 'ready' | 'failed' | 'slow';
 
+/** How long the end of a process that failed as it started is waited for: its last lines say why (Tynn #1248). */
+const START_EXIT_MS = 5_000;
+
 /** The most recent recorded rows the Agent view loads; older ones are counted, not shown. */
 export const HISTORY_LIMIT = 3000;
 /** The most one `historyRows` reply carries, in bytes of JSON, whatever the caller asks (Tynn story #380). */
@@ -770,6 +773,8 @@ export class SessionHost {
     readonly #stopped = new Set<AgentSession>();
     /** Each agent's recorded history, read once per run: `before` is the run it was read for (`null` = not running). */
     readonly #histories = new Map<AgentId, { before: number | null; rows: readonly TimedEvent[]; turns: number } | 'loading'>();
+    /** The number of each agent's latest read of its record: an earlier one that ends later is not taken. */
+    readonly #historyReads = new Map<AgentId, number>();
     /**
      * WHAT EACH AGENT'S LEDGER LAST SHOWED (Tynn #647): while a new run's history is being read — the first send after a
      * quiet spell starts a session, a restart starts a run — the rows already shown stand in for it, so no reply a person
@@ -1997,7 +2002,7 @@ export class SessionHost {
             usable: session.running && !session.needsNewDriver,
             approval: session.pendingApproval !== null,
             accountBusy: active != null && (this.#launchBlocked?.(active) != null || this.#launchHeld?.(active.provider) != null),
-            limitIdle: session.limitIdle, editing: session.editing, starting: session.starting,
+            limitIdle: session.limitIdle, editing: session.editing, starting: session.starting || entry.sayRunning === true,
             inTurn: session.inTurn, inCall: session.openCalls.length > 0 || session.stopAskedByYou, begun: session.turnBegun,
             // Codex takes no prompt mid-turn (Genie holds it), so nothing of its can still open a turn.
             cooling: entry.provider !== 'codex' && session.cooling,
@@ -2127,9 +2132,29 @@ export class SessionHost {
         this.#moveGap = gap;
     }
 
+    /**
+     * WHETHER THE PROVIDER CAME UP. Claude's driver is ready as soon as its process is made; that Claude itself runs is known when it has
+     * answered `initialize`, which is when its models are known (no turn runs for it). An account it may not use ends it before that.
+     * A chat it does not have is not the account's doing: that one keeps its own card.
+     */
+    async #answers(session: AgentSession): Promise<boolean> {
+        await session.modelState()?.catch(() => undefined);
+        // Its last lines, which say why, are read a moment after it has quit.
+        if (session.turnState === 'failed') await session.exitedWithin(START_EXIT_MS);
+        return session.startFailure === null || session.startFailure.cause === 'no-conversation';
+    }
+
     /** The new run is up: its chat says so, and it is told what the move ended, so that it carries on by itself. */
     async #moveIsUp(agentId: AgentId, entry: Running): Promise<void> {
+        const { session, startRecord, cwd, movedFrom } = entry;
+        const up = await this.#answers(session);
+        if (this.#running.get(agentId) !== entry) return;
         entry.sayRunning = false;
+        if (!up && startRecord && cwd !== undefined && movedFrom) {
+            const failed = session.startFailure!;
+            this.#moveBack(startRecord, cwd, movedFrom, entry.account, failed.cause === 'unknown' && failed.said.length > 0 ? failed.said.join(' ') : failed.words);
+            return;
+        }
         const cut = this.#cutByMove.get(agentId);
         this.#cutByMove.delete(agentId);
         if (entry.account) entry.session.notice(runningWords(entry.account.label), { level: 'info', chat: true });
@@ -2925,10 +2950,10 @@ export class SessionHost {
              * ITS LAST ROWS REACH THE WINDOW (Tynn #1089). The ledger of a stopped agent is its history, read once (`ledgerFor`),
              * and the window asks for it the moment the stop is announced — before the run's last rows (what it kept
              * "undelivered", a cancelled approval) are written. Read then, it stayed that way: the kept messages read as
-             * queued, never "Not delivered" with Send all now. Read again once they are written, unless a new run began.
+             * queued, never "Not delivered" with Send all now. Read again once they are written, for a new run too.
              */
             void entry.session.settled().then(() => {
-                if (this.#running.has(agentId)) return;
+                if (this.#running.has(agentId)) { this.#readHistoryAgain(agentId); return; }
                 this.#histories.delete(agentId);
                 this.#emit(agentId);
             });
@@ -3073,6 +3098,40 @@ export class SessionHost {
         }
     }
 
+    #loadedFor(agentId: AgentId, before: number | null): boolean {
+        const kept = this.#histories.get(agentId);
+        return kept !== undefined && kept !== 'loading' && kept.before === before;
+    }
+
+    /** Reads what was recorded before this run. Of two reads on their way the later one counts. */
+    #loadHistory(agentId: AgentId, entry: Running | undefined, before: number | null): void {
+        const read = (this.#historyReads.get(agentId) ?? 0) + 1;
+        this.#historyReads.set(agentId, read);
+        void readHistory(this.#store(), agentId, { ...(before !== null ? { before } : {}), ...(entry ? { run: entry.runId } : {}), limit: HISTORY_LIMIT })
+            .then((h) => {
+                if (this.#historyReads.get(agentId) !== read) return;
+                // NUMBERED as a person reads them (core/turn-numbers.ts): 1, 2, 3 … on from the turns the window cut off.
+                const rows = numberTurns([
+                    ...(h.earlier > 0 ? [{ id: `${agentId}:earlier`, event: { kind: 'earlier' as const, count: h.earlier, turns: h.earlierTurns }, at: null }] : []),
+                    ...h.rows.map((r) => ({ id: `${agentId}:h${r.position}`, event: r.event, at: r.at })),
+                ]);
+                this.#histories.set(agentId, { before, rows, turns: lastNumberedTurn(rows) });
+                this.#emit(agentId);
+            })
+            // Announced too (Tynn #659): a window waiting on the read must hear it is over, or it waits for good. And SAID
+            // (Tynn #1252): an empty ledger read as "nothing was recorded", and the chat showed its mail cards alone.
+            .catch(() => { if (this.#historyReads.get(agentId) !== read || this.#loadedFor(agentId, before)) return; this.#histories.set(agentId, { before, rows: [{ id: `${agentId}:earlier`, event: { kind: 'earlier', count: 0, turns: 0 }, at: null }], turns: 0 }); this.#emit(agentId); });
+    }
+
+    /**
+     * THE LAST ROWS OF THE RUN BEFORE ARE WRITTEN NOW (Tynn #1248). A window that asked as the new run began read the record without
+     * them, and that reading stood for the whole run: the chat never said "Restarting on". What is shown stays until the new one is in.
+     */
+    #readHistoryAgain(agentId: AgentId): void {
+        const entry = this.#running.get(agentId);
+        if (entry && (this.#histories.get(agentId) === 'loading' || this.#loadedFor(agentId, entry.startedAt))) this.#loadHistory(agentId, entry, entry.startedAt);
+    }
+
     /**
      * WHAT THE AGENT VIEW AND THE CHAT SHOW: the agent's recorded history, then this run. Claude resumes a conversation
      * without replaying it, so this run alone showed one turn of an agent holding 740k tokens of context (the owner,
@@ -3085,19 +3144,7 @@ export class SessionHost {
         const cached = this.#histories.get(agentId);
         if (cached === undefined || (cached !== 'loading' && cached.before !== before)) {
             this.#histories.set(agentId, 'loading');
-            void readHistory(this.#store(), agentId, { ...(before !== null ? { before } : {}), ...(entry ? { run: entry.runId } : {}), limit: HISTORY_LIMIT })
-                .then((h) => {
-                    // NUMBERED as a person reads them (core/turn-numbers.ts): 1, 2, 3 … on from the turns the window cut off.
-                    const rows = numberTurns([
-                        ...(h.earlier > 0 ? [{ id: `${agentId}:earlier`, event: { kind: 'earlier' as const, count: h.earlier, turns: h.earlierTurns }, at: null }] : []),
-                        ...h.rows.map((r) => ({ id: `${agentId}:h${r.position}`, event: r.event, at: r.at })),
-                    ]);
-                    this.#histories.set(agentId, { before, rows, turns: lastNumberedTurn(rows) });
-                    this.#emit(agentId);
-                })
-                // Announced too (Tynn #659): a window waiting on the read must hear it is over, or it waits for good. And SAID
-                // (Tynn #1252): an empty ledger read as "nothing was recorded", and the chat showed its mail cards alone.
-                .catch(() => { this.#histories.set(agentId, { before, rows: [{ id: `${agentId}:earlier`, event: { kind: 'earlier', count: 0, turns: 0 }, at: null }], turns: 0 }); this.#emit(agentId); });
+            this.#loadHistory(agentId, entry, before);
         }
         const loaded = cached !== undefined && cached !== 'loading' && cached.before === before ? cached : null;
         // Built ONCE per run (`#standInFor`), so serving it costs nothing per event: built per call, it walked the whole
