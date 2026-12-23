@@ -71,8 +71,8 @@ describe('a REAL security alert with DEFAULT settings (sound None): its chip and
         // No agent was handed it (Tynn #1195), and the minute one may take is over: it asks the person.
         let now = NOW;
         const book = new SecurityNoticeBook({ now: () => now });
-        now += SECURITY_NOBODY_MS;
         book.add([{ key: 'acme/app:code-scanning:7', kind: 'code-scanning', number: 7, ref: ABOUT.ref, title: ABOUT.title, repo: ABOUT.repo, severity: 'high', url: ABOUT.url, at: NOW, handled: null, github: null }]);
+        now += SECURITY_NOBODY_MS;
         const toasts = drawNoticeToasts(book.items(), NOW);
         expect(toasts).toContain(`data-notice-toast="${ABOUT.deckId}"`);
         expect(toasts).toMatch(/data-notice-class="action"/);

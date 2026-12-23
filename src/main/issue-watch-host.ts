@@ -68,6 +68,12 @@ export interface IssueWatchSecurity {
     hand(event: HandEvent): void;
     /** The open alerts no agent has. */
     unheld(): ReadonlySet<string>;
+    /** What Tynn lists as open now: one that was closed is read from GitHub again. */
+    listed(keys: readonly string[]): void;
+    /** The agents were offered what is on that list and nobody had. */
+    offered(keys: readonly string[]): void;
+    /** GitHub says one it had closed is open again: news, as a new one is. */
+    onReopened(listener: (key: string) => void): () => void;
 }
 
 export interface IssueWatchServicePorts {
@@ -111,16 +117,7 @@ export class IssueWatchService {
             },
             socket: (url) => ports.socket(url),
             schedule: (fn, ms) => ports.schedule(fn, ms),
-            onEvents: (projectId, events) => {
-                this.#recent.set(projectId, [...[...events].reverse(), ...(this.#recent.get(projectId) ?? [])].slice(0, PANEL_RECENT));
-                this.#sayAlerts(events);
-                this.#delivery.onEvents(projectId, events);
-                this.#changed();
-                // The person's GitHub sound rows (core/alerts.ts): one per kind per batch, for a window open NOW to play.
-                // A security sound carries the alerts it is for (Tynn #1118), so they are a notice to act on, not only a sound.
-                const alerts = issueWatchSecurityAlerts(events).map((item) => securityAlertOf(item, this.#now()));
-                for (const sound of issueWatchSoundKinds(events)) this.#emit(sound === 'ghsecurity' && alerts.length > 0 ? { kind: 'sound', sound, alerts } : { kind: 'sound', sound });
-            },
+            onEvents: (projectId, events) => { this.#news(projectId, events); },
             onEntry: (entry) => {
                 this.#latest.set(entry.projectId, entry);
                 this.#delivered.set(entry.projectId, this.#now());
@@ -128,7 +125,10 @@ export class IssueWatchService {
                 if (!this.#watched.has(entry.projectId)) void this.#loadRepos(entry.projectId);
                 // Alerts still open that no agent has: kept from before a restart, or an agent that hears them only now.
                 const unheld = ports.security?.unheld();
-                if (unheld && unheld.size > 0) this.#delivery.offer(entry.projectId, entry.items.filter((i) => isSecurityItem(i) && unheld.has(i.key)));
+                const alerts = entry.items.filter(isSecurityItem);
+                if (unheld && unheld.size > 0) this.#delivery.offer(entry.projectId, alerts.filter((i) => unheld.has(i.key)));
+                ports.security?.offered(alerts.map((i) => i.key));
+                ports.security?.listed(alerts.map((i) => i.key));
                 this.#changed();
             },
             onState: (state) => {
@@ -138,6 +138,25 @@ export class IssueWatchService {
                 ports.log?.(`issuewatch: ${state.kind}${'reason' in state && state.reason ? ` — ${state.reason}` : ''}`);
             },
         });
+        // Opened again on GitHub, it is news to every project that lists it, as when it was new.
+        ports.security?.onReopened((key) => {
+            for (const [projectId, entry] of this.#latest) {
+                const item = entry.items.find((i) => i.key === key);
+                if (item) this.#news(projectId, [{ kind: 'security.new', item }]);
+            }
+        });
+    }
+
+    /** What changed in a project: kept, given to its agents, and heard. */
+    #news(projectId: string, events: readonly IwEvent[]): void {
+        this.#recent.set(projectId, [...[...events].reverse(), ...(this.#recent.get(projectId) ?? [])].slice(0, PANEL_RECENT));
+        this.#sayAlerts(events);
+        this.#delivery.onEvents(projectId, events);
+        this.#changed();
+        // The person's GitHub sound rows (core/alerts.ts): one per kind per batch, for a window open NOW to play.
+        // A security sound carries the alerts it is for (Tynn #1118), so they are a notice to act on, not only a sound.
+        const alerts = issueWatchSecurityAlerts(events).map((item) => securityAlertOf(item, this.#now()));
+        for (const sound of issueWatchSoundKinds(events)) this.#emit(sound === 'ghsecurity' && alerts.length > 0 ? { kind: 'sound', sound, alerts } : { kind: 'sound', sound });
     }
 
     /** The delivery queue the host's push reads (host-mail-wake.ts). */
