@@ -314,16 +314,21 @@ describe('an agent runs a Flow that Genie brings', () => {
 
     it('not while Genie does not know yet whether the workspace is trusted: nobody armed it, so nobody\'s yes stands behind it', async () => {
         const nothingRead = { view: () => null, durable: () => false };
-        const hosts: Record<string, Parameters<typeof run>[0]> = {
-            'not read yet, and every armed flow is trusted': { trust: 'unread' },
-            'the host, before its first read': { host: { trust: nothingRead, known: () => true } },
-            'the host, without hosting': { host: { trust: null, known: () => true } },
-            'the host, in a workspace the registry does not have': { host: { trust: { ...nothingRead, durable: () => true }, known: () => false } },
+        // Only what a moment changes is to be tried again; without hosting or a workspace that never helps.
+        const soon = 'Genie is still reading whether this workspace is trusted. Try again in a moment. Nothing was run.';
+        const noHosting = "Genie's hosting did not start on this machine, so Genie cannot tell whether this workspace is trusted, and this review does not start. Restart Genie. Nothing was run.";
+        const unknown = 'Genie does not know this workspace, so this review does not start. Nothing was run.';
+        const hosts: Record<string, [string, Parameters<typeof run>[0]]> = {
+            'not read yet, and every armed flow is trusted': [soon, { trust: 'unread' }],
+            'the host, before its first read': [soon, { host: { trust: nothingRead, known: () => true } }],
+            'the host, without hosting': [noHosting, { host: { trust: null, known: () => true } }],
+            'the host, in a workspace the registry does not have': [unknown, { host: { trust: { ...nothingRead, durable: () => true }, known: () => false } }],
+            'the host, with neither': [unknown, { host: { trust: null, known: () => false } }],
         };
-        for (const [trust, over] of Object.entries(hosts)) {
+        for (const [trust, [reason, over]] of Object.entries(hosts)) {
             const g = await run(over);
             const said = await g.ask('a', 'run', { flow: G.id });
-            expect(said, trust).toMatchObject({ ok: false, isError: true, error: expect.stringMatching(/still reading whether this workspace is trusted. Try again in a moment. Nothing was run/) });
+            expect(said, trust).toMatchObject({ ok: false, isError: true, error: reason });
             expect([g.prompts, g.mails, g.flows.inFlightCount()], trust).toEqual([[], [], 0]);
         }
         // The control, on the same function: the person's own yes stands before any read.
@@ -396,8 +401,8 @@ describe('and only one of these', () => {
     it('has the host\'s verdict for what nobody armed, and so has its session; armed flows and kept processes keep theirs', () => {
         const view = (trusted: boolean) => ({ view: () => ({ trusted }) as never, durable: () => false });
         for (const [host, armed, unarmed] of [
-            [{ trust: null, known: () => true }, 'trusted', 'unread'],
-            [{ trust: view(true), known: () => false }, 'trusted', 'unread'],
+            [{ trust: null, known: () => true }, 'trusted', 'no hosting'],
+            [{ trust: view(true), known: () => false }, 'trusted', 'unknown'],
             [{ trust: view(true), known: () => true }, 'trusted', 'trusted'],
             [{ trust: view(false), known: () => true }, 'untrusted', 'untrusted'],
         ] as const) {
