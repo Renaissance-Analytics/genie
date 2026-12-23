@@ -268,7 +268,7 @@ export interface Standing {
 
 /** An approval over the members needs a round that closed: its objections are what is acknowledged. */
 const DECIDED_FROM: Readonly<Record<'approve' | 'reject' | 'revoke', readonly string[]>> = {
-    approve: ['awaiting_revision', 'escalated'], reject: ['awaiting_owner', 'round_open', 'awaiting_revision', 'escalated'], revoke: [],
+    approve: ['awaiting_revision', 'escalated'], reject: ['awaiting_owner', 'round_open', 'awaiting_revision', 'escalated'], revoke: ['approved'],
 };
 const NO_FLAGS = { approved_unopposed: false, approved_with_notes: false, blocking_below_threshold: false };
 const STEP_UP = 'This council’s charter asks for a second check of who you are before an owner decides over it, and Genie cannot do that yet';
@@ -822,7 +822,7 @@ export class CouncilStore {
             const result = round?.result ? (JSON.parse(round.result) as RoundResult) : null;
             const { decision, acknowledged, shown } = input;
             if (!DECIDED_FROM[decision].includes(state)) throw new CouncilError(`${ref} is ${state}, so there is nothing to ${decision}`);
-            void shown;
+            if (shown && (shown.round !== (round?.number ?? null) || shown.digest !== (round?.digest ?? null))) throw new CouncilError(`${ref} has changed since you opened it. Read it again, then decide`);
             if (round && charter.owner_step_up[decision === 'revoke' ? 'revoke' : 'override'] === 'required') throw new CouncilError(STEP_UP);
             if (decision === 'approve' && canonicalize(acknowledged) !== canonicalize(result?.blocking ?? [])) throw new CouncilError(`The objections to ${ref} are not the ones you were shown`);
             const by = `owner:${person}`, now = ({ approve: 'approved', reject: 'rejected', revoke: 'revoked' } as const)[decision];

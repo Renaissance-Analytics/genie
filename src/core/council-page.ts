@@ -132,16 +132,15 @@ export type CouncilAnswer = { readonly ok: true; readonly council?: string } | {
 
 /** The page's address, on a council (by its slug) or one of its proposals. */
 export function councilRoute(council: string | null = null, ref: string | null = null): string {
-    void council; void ref;
-    return 'genie://councils';
+    return `genie://councils${council === null ? '' : `/${encodeURIComponent(council)}${ref === null ? '' : `/${encodeURIComponent(ref)}`}`}`;
 }
 
 /** Whether a link goes to the councils page: such a card's Open leads there, not to an agent's chat. */
-export const isCouncilRoute = (link: string | null | undefined): link is string => link === '';
+export const isCouncilRoute = (link: string | null | undefined): link is string => link != null && (link === councilRoute() || link.startsWith(`${councilRoute()}/`));
 
 const FINAL: readonly ProposalState[] = ['approved', 'rejected', 'withdrawn', 'revoked'];
 export const isOpen = (state: ProposalState): boolean => !FINAL.includes(state);
-export const openCount = (council: Pick<CouncilCard, 'proposals'>): number => council.proposals.length;
+export const openCount = (council: Pick<CouncilCard, 'proposals'>): number => council.proposals.filter((p) => isOpen(p.state)).length;
 
 export const STATE_LOOK: Readonly<Record<ProposalState, { readonly label: string; readonly icon: string; readonly tone: 'neutral' | 'ok' | 'bad' | 'warn' }>> = {
     draft: { label: 'Draft', icon: 'file-text', tone: 'neutral' },
@@ -159,19 +158,38 @@ export const STATE_LOOK: Readonly<Record<ProposalState, { readonly label: string
  * THE VOTE, BY WEIGHT. Of those who must vote, all of it; of those only asked, an objection, since that is all that counts of
  * theirs (tally.ts). A member with weight 0 is in the list and not in the bar.
  */
-export function barOf(votes: readonly Pick<VoteRow, 'tier' | 'weight' | 'verdict'>[]): Bar { void votes; return { approve: 0, object: 0, abstain: 0, waiting: 0 }; }
+export function barOf(votes: readonly Pick<VoteRow, 'tier' | 'weight' | 'verdict'>[]): Bar {
+    const bar = { approve: 0, object: 0, abstain: 0, waiting: 0 };
+    for (const { tier, weight, verdict } of votes) if (tier === 'required' || verdict === 'object') bar[verdict ?? 'waiting'] += weight;
+    return bar;
+}
 
 /** Each part's share in whole percent; together 100, or all 0. */
-export function barParts(bar: Bar): readonly { readonly part: keyof Bar; readonly weight: number; readonly percent: number }[]  { void bar; return []; }
+export function barParts(bar: Bar): readonly { readonly part: keyof Bar; readonly weight: number; readonly percent: number }[] {
+    const parts = (['approve', 'object', 'abstain', 'waiting'] as const).map((part) => ({ part, weight: bar[part] }));
+    const total = parts.reduce((n, p) => n + p.weight, 0);
+    let before = 0, drawn = 0;
+    return parts.filter((p) => p.weight > 0).map((p) => {
+        before += p.weight;
+        const to = Math.round((before * 100) / total), percent = to - drawn;
+        drawn = to;
+        return { ...p, percent };
+    });
+}
 
 /** The objections a person must have seen, one by one, before approving over them. */
 export const toAcknowledge = ({ votes }: Pick<ProposalView, 'votes'>): readonly VoteRow[] => votes.filter((v) => v.blocking);
 
 /** Whether this decision has to say why: one over members who objected, and one that ends what was approved. */
-export const needsReason = (decision: CouncilDecision, blocking: number): boolean => decision === 'start' && blocking < 0;
+export const needsReason = (decision: CouncilDecision, blocking: number): boolean => decision === 'revoke' || (decision === 'approve' && blocking > 0);
 
 /** Why this decision cannot be sent yet, or null. */
-export function notYet(view: Pick<ProposalView, 'votes'>, decision: CouncilDecision, seen: ReadonlySet<number>, reason: string): string | null { void view; void decision; void seen; void reason; return null; }
+export function notYet(view: Pick<ProposalView, 'votes'>, decision: CouncilDecision, seen: ReadonlySet<number>, reason: string): string | null {
+    const all = toAcknowledge(view);
+    const left = decision === 'approve' ? all.filter((v) => !seen.has(v.ballot_id!)) : [];
+    if (left.length) return `Confirm the objection of ${left.map((v) => v.member.name).join(', ')}`;
+    return needsReason(decision, all.length) && !reason.trim() ? 'Say why' : null;
+}
 
 // --- The rules, in words -------------------------------------------------------------------------------------------------
 
@@ -195,15 +213,55 @@ export type CharterRules = Omit<Charter, 'schema' | 'protocol' | 'council' | 've
 export type WorkflowRules = Omit<Workflow, 'schema' | 'version' | 'key_id' | 'signature'>;
 
 /** Every rule a new council gets from what was chosen, for the person it belongs to; null until all of it is chosen. */
-export function rulesFor(input: Pick<NewCouncil, 'preset' | 'start' | 'project' | 'kind'>, person: string): { readonly charter: CharterRules; readonly workflow: WorkflowRules } | null { return null; }
+export function rulesFor(input: Pick<NewCouncil, 'preset' | 'start' | 'project' | 'kind'>, person: string): { readonly charter: CharterRules; readonly workflow: WorkflowRules } | null {
+    const preset = PRESETS.find((p) => p.id === input.preset);
+    if (!preset || input.start === null) return null;
+    return {
+        charter: {
+            owners: [person], admission: { by: 'owner' }, default_weight: 1, default_silence_policy: preset.member_silence_policy, ballot_visibility: 'members', owner_votes: false,
+            owner_step_up: { override: 'not_required', revoke: 'not_required', rules_change: 'not_required', member_change: 'not_required' }, amendment: 'owners',
+        },
+        workflow: { ...preset.workflow, project: input.project, kind: input.kind, initiation: input.start, escalate_to: { persons: [person] } },
+    };
+}
 
 /** The same rules as a person reads them, none left out: nothing is set that was not on screen. */
-export function ruleLines({ charter: c, workflow: w }: { readonly charter: CharterRules; readonly workflow: WorkflowRules }): readonly { readonly label: string; readonly text: string }[] { return []; }
+export function ruleLines({ charter: c, workflow: w }: { readonly charter: CharterRules; readonly workflow: WorkflowRules }): readonly { readonly label: string; readonly text: string }[] {
+    const row = (label: string, text: string) => ({ label, text });
+    const never = Object.values(c.owner_step_up).every((s) => s === 'not_required');
+    return [
+        row('Decided', ruleOf(w)),
+        row('Starts', w.initiation === 'all_members' ? 'When a member proposes it' : w.initiation === 'owner_gate' ? 'After you allow it' : `When ${w.initiation.members.join(', ')} proposes it`),
+        row('Time to vote', `${w.round_hours.map((h) => `${h} h`).join(', then ')}${w.extension_hours ? `; ${w.extension_hours} h more for who is silent` : ''}`),
+        row('Rounds', w.rounds === 1 ? '1' : `${w.rounds}: a stopped proposal can be rewritten`),
+        row('Quorum', quorumWords(w.quorum)),
+        row('Silent', `${c.default_silence_policy === 'escalate' ? 'You decide' : 'It goes on without that member'} (${w.silence_outcomes.join(', ')})`),
+        row('Nobody must vote', unopposedWords(w.unopposed_rule)),
+        row('No decision', w.escalate_to.persons.length ? `You decide${w.escalate_to.agents?.length ? `; ${w.escalate_to.agents.join(', ')} is told` : ''}` : 'Nobody is asked'),
+        row('After', w.after.length ? w.after.map((a) => ({ notify: 'Everyone on it is told', attach_to_tynn: 'It is put in Tynn', record_fact: 'It is recorded as a fact', export: 'It is exported' })[a]).join('; ') : 'Nothing'),
+        row('Weight', `${c.default_weight} each`),
+        row('Votes', c.ballot_visibility === 'members' ? 'Members see each other’s' : 'Only you see them'),
+        row('Your vote', c.owner_votes === false ? 'You do not vote; you can decide over the council' : `You vote with weight ${c.owner_votes.weight}`),
+        row('Members', c.admission.by === 'owner' ? 'Only you add them' : c.admission.by === 'invitation' ? 'Added by invitation' : 'Added when they apply'),
+        row('Rule changes', c.amendment === 'owners' ? 'Only you' : 'You, with a vote of the council'),
+        row('Second check of you', never ? 'Never' : Object.entries(c.owner_step_up).filter(([, s]) => s === 'required').map(([k]) => k.replace('_', ' ')).join(', ')),
+    ];
+}
 
 /** Why this council cannot be made yet, or null. */
-export function missingIn(input: NewCouncil): string | null { return null; }
+export function missingIn(input: NewCouncil): string | null {
+    if (!input.name.trim()) return 'Give it a name';
+    if (!input.domain.trim()) return 'Say what it decides';
+    if (!input.subjects.length) return 'Name what its proposals touch';
+    if (!input.project) return 'Choose a project';
+    if (!input.kind.trim()) return 'Name the kind of proposal it takes';
+    if (!input.members.length) return 'Choose its members';
+    if (input.preset === null) return 'Choose how it decides';
+    if (input.start === null) return 'Choose who starts a vote';
+    return null;
+}
 
-export const subjectsOf = (text: string): string[] => [text];
+export const subjectsOf = (text: string): string[] => [...new Set(text.split(/[,\n]/).map((s) => s.trim()).filter((s) => s !== ''))];
 
 // --- What a client sent --------------------------------------------------------------------------------------------------
 
@@ -212,4 +270,27 @@ const text = (v: unknown, max = 4000): v is string => typeof v === 'string' && v
 const texts = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 200 && v.every((x) => text(x, 200) && x.trim() !== '');
 
 /** What was asked, when it is exactly an action; null otherwise. */
-export function councilActionOf(value: unknown): CouncilAction | null { return null; }
+export function councilActionOf(value: unknown): CouncilAction | null {
+    if (!record(value)) return null;
+    const { kind, council } = value;
+    switch (kind) {
+        case 'check': return { kind };
+        case 'create': {
+            if (!record(council)) return null;
+            const { name, domain, subjects, project, kind: takes, members, preset, start } = council;
+            if (!text(name, 200) || !text(domain) || !texts(subjects) || !text(project, 200) || !text(takes, 200) || !texts(members)) return null;
+            if (!PRESETS.some((p) => p.id === preset) || (start !== 'all_members' && start !== 'owner_gate')) return null;
+            return { kind, council: { name: name.trim(), domain: domain.trim(), subjects, project, kind: takes.trim(), members, preset: preset as Preset['id'], start } };
+        }
+        case 'add-member': case 'remove-member':
+            return text(council, 200) && text(value.member, 200) ? { kind, council, member: value.member } : null;
+        case 'start': case 'approve': case 'reject': case 'revoke': {
+            const { ref, shown, acknowledged, reason } = value;
+            if (!text(council, 200) || !text(ref, 200) || !record(shown) || !text(reason) || !Array.isArray(acknowledged) || !acknowledged.every((n) => Number.isSafeInteger(n))) return null;
+            const { round, digest } = shown;
+            if (!(round === null ? digest === null : Number.isSafeInteger(round) && text(digest, 200))) return null;
+            return { kind, council, ref, shown: { round: round as number | null, digest: digest as string | null }, acknowledged: acknowledged as number[], reason };
+        }
+        default: return null;
+    }
+}
