@@ -720,8 +720,9 @@ async function endsLine(handle: FileHandle, size: number): Promise<boolean> {
 /** The field a recorded row names the run that wrote it in (stripped when the row is read back). */
 export const RUN_FIELD = 'writtenByRun';
 /**
- * When a reply or a thought BEGAN, in epoch ms, on its recorded row (Tynn #1235; stripped when the row is read back). It is written once
- * it is whole or interrupted, which is later, and the chat places mail among the messages by time.
+ * When a message was said, or a reply or a thought BEGAN, in epoch ms, on its recorded row (Tynn #1235; stripped when the row is read
+ * back). The row is written later: a reply once it is whole or interrupted, any other once the disk takes it. The chat places mail
+ * among the messages by time.
  */
 export const BEGAN_FIELD = 'beganAt';
 
