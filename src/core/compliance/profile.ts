@@ -94,7 +94,7 @@ export function readProfile(text: string | null): Profile {
         if (!isRecord(given) || !isYesNo(given.answer)) return notKnown(`The profile's answer to ${id} is neither yes nor no.`);
         if (!isAnsweredBy(given.by)) return notKnown(`The profile does not say who answered ${id}.`);
         if (!realDay(given.on)) return notKnown(`The profile does not say when ${id} was answered.`);
-        const seen_in = placesOf(undefined);
+        const seen_in = given.by === 'agent' ? placesOf(given.seen_in) : [];
         answers.set(id, { answer: given.answer, by: given.by, on: given.on, ...(seen_in.length > 0 ? { seen_in } : {}) });
     }
     return { state: 'known', answers, raw };
@@ -134,7 +134,7 @@ export function withAnswers(profile: Profile, changes: ProfileChanges, by: Answe
         } else {
             if (had?.answer === answer && had.by === by) continue;
             // Where the last answer was seen says nothing about this one.
-            const was = answers[id], { seen_in: _, ...before }: Record<string, unknown> = isRecord(was) ? was : {}, places = placesOf(undefined);
+            const was = answers[id], { seen_in: _, ...before }: Record<string, unknown> = isRecord(was) ? was : {}, places = placesOf(seen_in.get(id));
             answers[id] = { ...before, answer, by, on, ...(places.length > 0 ? { seen_in: places } : {}) };
         }
         changed = true;

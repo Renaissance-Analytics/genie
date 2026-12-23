@@ -129,8 +129,15 @@ export class ComplianceHost {
      * The yeses that a review found in the repo's code, each with where (Tynn #515), as an agent's. Only what is still open when
      * it is written: an answer that anybody gave meanwhile stays.
      */
-    async fill(_workspaceId: string, _found: ReadonlyMap<string, readonly string[]>, _agentId: string): Promise<WriteOutcome> {
-        return { ok: false, reason: 'Not written yet.' };
+    async fill(workspaceId: string, found: ReadonlyMap<string, readonly string[]>, agentId: string): Promise<WriteOutcome> {
+        const folder = this.#folderOf(workspaceId);
+        if (folder === null) return NO_WORKSPACE;
+        const ids = [...found.keys()], questions = questionsOf(this.#shown());
+        if (!ids.every((id) => questions.has(id))) return { ok: false, reason: 'Each answer names a question there is. Nothing was saved.' };
+        return this.#files.change({ workspaceId, folder }, PROFILE_FILE, (text) => {
+            const profile = profileOf(text), open = ids.filter((id) => profile.state !== 'known' || !profile.answers.has(id));
+            return withAnswers(profile, new Map(open.map((id) => [id, 'yes'] as const)), 'agent', this.#today(), found);
+        }, { agentId, what: `what the repo shows about ${ids.join(', ')}` });
     }
 
     /**
