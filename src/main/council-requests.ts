@@ -201,8 +201,12 @@ export class CouncilRequests {
 
     // --- Telling the agent -------------------------------------------------------------------------------------------
 
-    /** Each agent whose request ended, once: the inbox drops a second mail with the same key. */
-    #tell(): Promise<void> { return (this.#telling = this.#telling.then(() => this.#tellAll())); }
+    /** Each agent whose request ended, once: the inbox drops a second mail with the same key. Never rejects: after an answer nobody waits for it, and the next one follows it. */
+    #tell(): Promise<void> {
+        return (this.#telling = this.#telling.then(() => this.#tellAll()).catch((error: unknown) => {
+            try { this.#p.log(`agents were not told how their requests for a council ended: ${words(error)}`); } catch { /* the next look tells them */ }
+        }));
+    }
     async #tellAll(): Promise<void> {
         for (const k of this.#kept.filter((x) => x.state === 'ended')) {
             try {
