@@ -105,6 +105,22 @@ function planScript() {
     } catch { return null; }
 }
 /**
+ * COMMAND MODE (scripts/council-notices-cdp.mjs --cards, Tynn #1255): while `<tmpdir>/genie-stub-codex-command` holds
+ * `{ owner, command }` with a live owner pid, the next turn asks for approval of exactly that command. The file is taken
+ * away by the turn that reads it, so one agent asks, once. Without the file nothing below changes.
+ */
+function commandScript() {
+    const marker = join(tmpdir(), 'genie-stub-codex-command');
+    if (!existsSync(marker)) return null;
+    try {
+        const script = JSON.parse(readFileSync(marker, 'utf8'));
+        process.kill(script.owner, 0);
+        if (typeof script.command !== 'string') return null;
+        rmSync(marker);
+        return script.command;
+    } catch { return null; }
+}
+/**
  * REPLY MODE (scripts/chat-long-lines-cdp.mjs, Tynn #784): while `<tmpdir>/genie-stub-codex-reply` holds `{ owner, text }`
  * with a live owner pid, a turn answers with exactly that text, one whole agent message, and ends. Read at each turn.
  * Without the file nothing below changes.
@@ -299,7 +315,7 @@ function streamReply() {
 /** The approval we park, once, on the first turn. */
 let askedOnce = false;
 
-function askForApproval() {
+function askForApproval(command = 'php artisan migrate --force') {
     const id = nextId++;
     note(`asking for approval (request ${id})`);
     send({
@@ -311,7 +327,7 @@ function askForApproval() {
         params: {
             threadId,
             itemId: 'stub_call_0001',
-            command: 'php artisan migrate --force',
+            command,
             cwd: process.cwd(),
             /**
              * **The decisions the server is willing to accept**, and the stub was silently
@@ -432,6 +448,12 @@ function handle(frame) {
 
         case 'turn/start': {
             respond(id, { turn: { id: TURN_ID } });
+
+            const command = commandScript();
+            if (command !== null) {
+                setTimeout(() => askForApproval(command), 50);
+                return;
+            }
 
             if (existsSync(RECORD_SERVERS)) {
                 send({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: TURN_ID, status: 'completed', items: [], error: null } } });

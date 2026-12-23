@@ -77,6 +77,7 @@ import { AgentWindows, connectRemote, type RemoteClient, type RemoteState } from
 import { redialer } from './remote-redial.js';
 import { hostReconnect, type HostHold } from './host-reconnect.js';
 import { HOST_MIN_BUILD } from '../core/host-version.js';
+import { useSentAnswers } from './use-sent-answers.js';
 import { pushed, useSnapshot } from './use-snapshot.js';
 import type { AuthRequest } from '../core/remote-protocol.js';
 import type { DeckItem } from '../core/deck.js';
@@ -925,7 +926,8 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const lastBridge = useRef<GenieBridge | undefined>(undefined);
     if (connected && remote.client) lastBridge.current = remote.client.bridge;
     const bridge = lastBridge.current;
-    const snapshot = useSnapshot(bridge);
+    // Without what the person has just answered here (Tynn #1255).
+    const { snapshot, refused: refusedAnswer, send: sendAnswer } = useSentAnswers(useSnapshot(bridge));
     // What waits on the person, and a question that left while they were writing in it (Tynn #1250).
     const deckItems = useWithLeftAnswers(snapshot.deckItems);
     const [inFlight, setInFlight] = useState<string | null>(null);
@@ -973,13 +975,16 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 setNote(route.reason);
                 return;
             case 'provider':
-                setInFlight(optionId);
-                void bridge.answerApproval(route.agentId, optionId, route.note).then((r) => { if (!r.ok) setNote(refusalWords(r)); }, (error: unknown) => setNote((error as Error).message)).finally(() => setInFlight(null));
+                sendAnswer(item, answerNote ?? '', bridge.answerApproval(route.agentId, optionId, route.note).then((r) => (r.ok ? null : refusalWords(r)), (error: unknown) => (error as Error).message));
                 return;
-            case 'feature':
+            case 'feature': {
+                const answered = bridge.features.act({ kind: 'deck.answer', item, optionId, ...(answerNote ? { note: answerNote } : {}) }).then(() => null, (error: unknown) => (error as Error).message);
+                // An approval leaves on the press, and says itself why it came back (Tynn #1255); anything else says it is going.
+                if (item.source === 'agent-question') { sendAnswer(item, answerNote ?? '', answered); return; }
                 setInFlight(optionId);
-                void bridge.features.act({ kind: 'deck.answer', item, optionId, ...(answerNote ? { note: answerNote } : {}) }).catch((error: unknown) => setNote((error as Error).message)).finally(() => setInFlight(null));
+                void answered.then((reason) => { if (reason !== null) setNote(reason); setInFlight(null); });
                 return;
+            }
         }
     };
     // A QUESTION FORM answered on the phone (Tynn #652): the desktop Deck's own call, and its refusal said in words.
@@ -1076,6 +1081,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
             keep={keep}
             items={deckItems}
             answering={inFlight}
+            refusedAnswer={refusedAnswer}
             onAnswer={answer}
             onAnswerForm={answerForm}
             onTell={tellAgent}
@@ -1217,7 +1223,9 @@ function DesktopApp({ bridge }: AppProps) {
      */
     const restartOne = (agentId: string): Promise<{ ok: true } | StartRefused> =>
         resolvedBridge ? resolvedBridge.agents.restart(agentId, 'graceful') : Promise.resolve({ ok: false, reason: 'Genie is not connected.' });
-    const snapshot = useSnapshot(resolvedBridge);
+    // As this window draws it: without the approvals the person has just answered (Tynn #1255). The alerts hear the host's own.
+    const hostSnapshot = useSnapshot(resolvedBridge);
+    const { snapshot, refused: refusedAnswer, send: sendAnswer } = useSentAnswers(hostSnapshot);
     // THE CONNECTED MACHINE'S QUESTIONS (Tynn #726): driving another machine, its live questions reach THIS machine's
     // question window; an answer from there is put to the host's own features.act, through this window, while connected.
     const questionFeed = remoteQuestionFeed({ connected: remote.state?.connected === true, host: remote.state?.host ?? null, items: snapshot.deckItems });
@@ -1309,7 +1317,7 @@ function DesktopApp({ bridge }: AppProps) {
     // (On a route change only: what happens while the person stays on the page is new, as it was when it lived here.)
     const seeActivity = activityLog.see;
     useEffect(() => { activityLog.see({ route }); }, [route, seeActivity]);
-    useAlerts(snapshot, features.settings.values, showAlert, resolvedBridge?.activityLog);
+    useAlerts(hostSnapshot, features.settings.values, showAlert, resolvedBridge?.activityLog);
     // A TERMINAL AN AGENT STARTED NEEDS THE PERSON (Tynn #722): main sends it to the window in use. A one-click Show terminal
     // opens that workspace's Terminals tab; nothing moves on its own (core/view-requests.ts).
     useEffect(() => resolvedBridge?.onAction?.((action) => {
@@ -2058,16 +2066,17 @@ function DesktopApp({ bridge }: AppProps) {
      */
     const [answering, setAnswering] = useState<ApprovalAnswering | null>(null);
     const [approvalRefusal, setApprovalRefusal] = useState<ApprovalRefusal | null>(null);
-    const answerApproval = useCallback((agentId: string, optionId: string, note: string, approval: Approval | null) => {
+    const answerApproval = useCallback((agentId: string, optionId: string, note: string, approval: Approval | null): Promise<string | null> => {
         const key = approvalKey(approval);
         const flight: ApprovalAnswering = { agentId, key, optionId };
         setAnswering(flight);
         setApprovalRefusal(null);
         const sent = resolvedBridge ? resolvedBridge.answerApproval(agentId, optionId, note) : Promise.resolve<{ ok: false; reason: string }>({ ok: false, reason: 'Genie is not connected' });
-        void sent.then(
-            (r) => { if (!r.ok) setApprovalRefusal({ agentId, key, reason: refusalWords(r) }); },
+        const refused = (reason: string): string => { setApprovalRefusal({ agentId, key, reason }); return reason; };
+        return sent.then(
+            (r) => (r.ok ? null : refused(refusalWords(r))),
             // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
-            (error: unknown) => setApprovalRefusal({ agentId, key, reason: refusalWords({ ok: false, reason: (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '') }) }),
+            (error: unknown) => refused(refusalWords({ ok: false, reason: (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '') })),
         ).finally(() => setAnswering((current) => (current === flight ? null : current)));
     }, [resolvedBridge]);
 
@@ -2083,7 +2092,7 @@ function DesktopApp({ bridge }: AppProps) {
             const optionId = approvalChoice(chatApprovalHere, action);
             if (!optionId || !chatDetail) return;
             e.preventDefault();
-            answerApproval(chatDetail.agent.id, optionId, '', chatApprovalHere);
+            void answerApproval(chatDetail.agent.id, optionId, '', chatApprovalHere);
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
@@ -2563,7 +2572,7 @@ function DesktopApp({ bridge }: AppProps) {
             onResolveQueued={chatThread && resolvedBridge ? (promptId, action) => resolvedBridge.resolvePrompt(chatThread.agentId, promptId, action) : undefined}
             answeringApproval={answering}
             approvalRefusal={approvalRefusal}
-            onAnswerApproval={(id, optionId, note, approval) => answerApproval(id, optionId, note ?? '', approval ?? null)}
+            onAnswerApproval={(id, optionId, note, approval) => { void answerApproval(id, optionId, note ?? '', approval ?? null); }}
             onAnswerDeckForm={(item, selections, notes, images) => {
                 // The filled form goes to main as one feature action — labels and one note per question; the form shows
                 // no overall note. A refusal (a question with neither an option nor a note, a label that is not an
@@ -2580,6 +2589,7 @@ function DesktopApp({ bridge }: AppProps) {
             }}
             deckFormRefusal={deckFormRefusal}
             deckBusy={deckBusy}
+            refusedAnswer={refusedAnswer}
             onAnswerDeckItem={(item, optionId, note) => {
                 if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;
                 // The Deck answers for an agent the route is NOT on, so the id comes from the
@@ -2595,6 +2605,15 @@ function DesktopApp({ bridge }: AppProps) {
                         return;
                     case 'feature':
                         setDeckFormRefusal(null);
+                        if (item.source === 'agent-question') {
+                            // An approval leaves on the press, and comes back only with the host's refusal (Tynn #1255).
+                            sendAnswer(item, note ?? '', (resolvedBridge?.features ?? NO_FEATURES).act({ kind: 'deck.answer', item, optionId, ...(note ? { note } : {}) }).then((data) => { setFeatures(data); return null; }, (error: unknown) => {
+                                const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
+                                console.error('[genie] deck answer refused:', reason);
+                                return reason;
+                            }));
+                            return;
+                        }
                         if (item.source === 'genie') setDeckBusy({ itemId: item.id, optionId });
                         void (resolvedBridge?.features ?? NO_FEATURES).act({ kind: 'deck.answer', item, optionId, ...(note ? { note } : {}) }).then(setFeatures).catch((error: unknown) => {
                             // Said on its item, never only in the console (Tynn #600).
@@ -2605,7 +2624,7 @@ function DesktopApp({ bridge }: AppProps) {
                         return;
                     case 'provider':
                         // A Deck row holds no approval to compare: the flight is keyed on the agent (one parked at a time).
-                        answerApproval(route.agentId, optionId, route.note, null);
+                        sendAnswer(item, note ?? '', answerApproval(route.agentId, optionId, route.note, null));
                         return;
                 }
             }}

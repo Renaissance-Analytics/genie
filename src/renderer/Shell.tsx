@@ -31,6 +31,7 @@ import { ToastColumn } from './components/ToastColumn.js';
 import { NoticeToastStack, useNoticeToasts } from './components/NoticeToasts.js';
 import type { OutsideExchange } from '../core/outside-comms.js';
 import { earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
+import type { RefusedAnswer } from '../core/sent-answers.js';
 import type { LiveSession } from '../core/roster.js';
 import { turnStopOffered } from '../core/agent-view.js';
 import { railSurfacesFor, railWorkspaces, type Surface } from '../core/rail-view.js';
@@ -241,6 +242,8 @@ export interface ShellProps {
     deckFormRefusal?: { itemId: string; reason: string } | null | undefined;
     /** The action running on one of Genie's own Deck items (Tynn #693). */
     deckBusy?: { itemId: string; optionId: string } | null | undefined;
+    /** The last approval the host would not take, back with why (Tynn #1255). */
+    refusedAnswer?: RefusedAnswer | null | undefined;
     /** NOT USED since 2026-10-19: the chat cannot be closed. Removed with the pin model's cleanup row. */
     onCloseChat?: (() => void) | undefined;
     /** The chat's `Restart` (or `Send now`) on an undelivered draft (§4.4, genie#1238). */
@@ -547,6 +550,7 @@ export function Shell({
     onAnswerDeckForm,
     deckFormRefusal,
     deckBusy,
+    refusedAnswer = null,
     remote,
     remoteConnect,
     onShareWorkstation,
@@ -1087,6 +1091,7 @@ export function Shell({
                                 formRefusal: deckRefusal ?? deckFormRefusal ?? null,
                                 gone: deckGone,
                                 busy: deckBusy,
+                                refusedAnswer,
                                 // Dismiss without an answer - one (with the notes written in its form), every stale one shown, or
                                 // every question older than a day; the agents are told (main).
                                 onDismiss: dismissQuestion,
@@ -1342,11 +1347,12 @@ export function Shell({
                     ) : null}
                 </main>
                 </OnPageContext.Provider>
-                <ToastColumn leaveRoom={parsed.surface === 'councils'}>
+                <ToastColumn leaveRoom={parsed.surface === 'councils' || toasts.view.total > 0}>
                 {scoped ? null : <ErrorBoundary surface="Approvals">
                 <ApprovalToastStack
                     view={toasts.view}
-                    onAnswer={(item, optionId, note) => { toasts.pressed(item); onAnswerDeckItem(item, optionId, note); }}
+                    onAnswer={(item, optionId, note) => onAnswerDeckItem(item, optionId, note)}
+                    refusedAnswer={refusedAnswer}
                     onExpand={toasts.expand}
                     onOpenAgent={openItem}
                     workspaces={snapshot.workspaces}

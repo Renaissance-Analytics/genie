@@ -10,7 +10,8 @@ import { TOAST_GAP } from '../../core/approval-toasts.js';
  * here can reach them at any width.
  *
  * A PAGE CAN BE SCROLLED CLEAR OF IT (Tynn #867): the column says how much of the page's foot it takes, as `--toast-clear` on
- * the page column, and a page that adds it below its content has nothing left under a card. With `leaveRoom` the column stops at
+ * the page column, and a page that adds it below its content has nothing left under a card. With `leaveRoom` (the councils page, and
+ * wherever an approval waits, Tynn #1255: its list is opened over a page the person goes on using) the column stops at
  * half the height and scrolls in itself, so that there is a place to scroll to.
  *
  * The column itself takes no pointer events; each toast does, so the empty space around them still clicks through.

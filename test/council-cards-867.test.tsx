@@ -71,7 +71,11 @@ function Window({ route, snapshot, alerts }: { route: string; snapshot: GenieSna
 }
 const snapshots = new Map<readonly DeckItem[], GenieSnapshot>();
 const snapshotOf = (items: readonly DeckItem[]): GenieSnapshot => { const s = snapshots.get(items) ?? { ...EMPTY_SNAPSHOT, workspaces: [{ id: 'ws_shop', path: '/w/shop.example', name: 'shop.example' }, { id: 'ws_other', path: '/w/other.example', name: 'other.example' }] as never, deckItems: [...items] }; snapshots.set(items, s); return s; };
-const open = (route: string, items: readonly DeckItem[], alerts: readonly DeckItem[] = []) => act(async () => { root.render(<Window route={route} snapshot={snapshotOf(items)} alerts={alerts} />); });
+const open = async (route: string, items: readonly DeckItem[], alerts: readonly DeckItem[] = []) => {
+    await act(async () => { root.render(<Window route={route} snapshot={snapshotOf(items)} alerts={alerts} />); });
+    // One card is drawn, the rest is counted (Tynn #1255): the list opened, to see which have a card.
+    await act(async () => { host.querySelector<HTMLElement>('[data-toast-more]')?.click(); });
+};
 const drawnAs = (attr: string) => [...host.querySelectorAll(`[${attr}]`)].map((e) => e.getAttribute(attr)!.replace(/^alert:/, '')).sort();
 const over = (): Cards => [drawnAs('data-approval-toast'), drawnAs('data-notice-toast'), drawnAs('data-alert-toast')];
 const PAGE = `genie://councils/ui-kit/${REF}`, FILES_PAGE = 'genie://compliance?workspace=ws_shop';
@@ -267,8 +271,10 @@ describe('the page can be scrolled clear of the cards', () => {
         const scroll = host.querySelector('[data-councils-scroll]')!;
         expect(scroll.firstElementChild!.className).toContain('var(--toast-clear');
         expect(scroll.className).toContain('scroll-pb-[var(--toast-clear');
-        const column = (route: string) => window_(route, [START]).match(/<div[^>]*data-toast-column=""[^>]*>/)![0];
+        const column = (route: string, items = [START]) => window_(route, items).match(/<div[^>]*data-toast-column=""[^>]*>/)![0];
         expect(column('genie://councils/ui-kit')).toContain('max-h-[50%]');
-        expect(column('genie://dashboard')).toContain('max-h-[calc(100%-2rem)]');
+        // On any page while an approval waits (Tynn #1255); a notice alone keeps the column's own height.
+        expect(column('genie://dashboard')).toContain('max-h-[50%]');
+        expect(column('genie://dashboard', [FILES])).toContain('max-h-[calc(100%-2rem)]');
     });
 });
