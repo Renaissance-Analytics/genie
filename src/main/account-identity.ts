@@ -17,7 +17,10 @@ import { argvFor, locateProviderProgram, type ProviderHealthPorts } from './prov
 const CLAUDE_STATUS_TIMEOUT_MS = 30_000;
 const CODEX_APP_SERVER_TIMEOUT_MS = 30_000;
 
-export async function readAccountIdentity(account: Pick<AccountRecord, 'provider'>, ports: ProviderHealthPorts): Promise<AccountIdentity | null> {
+/** The plan's display name for that email, asked only when the CLI's own answer cannot tell (Tynn #1236). */
+export type PlanDisplay = (email: string) => Promise<string | null>;
+
+export async function readAccountIdentity(account: Pick<AccountRecord, 'provider'>, ports: ProviderHealthPorts, _display?: PlanDisplay): Promise<AccountIdentity | null> {
     const program = locateProviderProgram(account.provider, ports);
     if (program === null || !program.exists) return null;
     try {
@@ -60,7 +63,7 @@ export class AccountIdentityReader {
 
     readonly #hooks: IdentityReadHooks | undefined;
 
-    constructor(book: IdentityBook, ports: () => ProviderHealthPorts, log: (line: string) => void = () => {}, hooks?: IdentityReadHooks) {
+    constructor(book: IdentityBook, ports: () => ProviderHealthPorts, log: (line: string) => void = () => {}, hooks?: IdentityReadHooks, _display?: PlanDisplay) {
         this.#book = book; this.#ports = ports; this.#log = log; this.#hooks = hooks;
     }
 
