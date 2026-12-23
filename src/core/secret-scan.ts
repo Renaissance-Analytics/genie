@@ -21,11 +21,13 @@ const SHAPES: readonly (readonly [rule: string, shape: RegExp])[] = [
     ['a Google API key', /\bAIza[A-Za-z0-9_-]{30,}/],
     ['a Google sign-in', /\bya29\.[A-Za-z0-9_-]{16,}/],
     ['a Hugging Face token', /\bhf_[A-Za-z0-9]{20,}/],
+    ['a Vault token', /\bhv[sb]\.[A-Za-z0-9_-]{20,}/],
     ['an npm token', /\bnpm_[A-Za-z0-9]{30,}/],
     ['a Genie sign-in', /\bgpk_[0-9A-HJKMNP-TV-Z]{26}\.[0-9a-f]{32,}/i],
     ['an agent’s Tynn key', new RegExp(`\\b${TYNN_AGENT_KEY}`, 'i')],
     ['a signed web token', /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/],
     ['a password in a URL', /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:[^\s/@]{3,}@/i],
+    ['a token in a URL', /:\/\/(?=[^\s:/@?#]*\d)[^\s:/@?#]{16,}@/],
     ['an Authorization header', /\b(?:Bearer|Basic)\s+[A-Za-z0-9+/_.~-]{20,}/],
 ];
 

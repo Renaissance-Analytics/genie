@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { instructionShaped } from '../src/core/instruction-shape.js';
-import { KEY_PREFIXES, mayHoldKey } from '../src/core/account-settings-follow.js';
+import { KEY_STARTS, mayHoldKey } from '../src/core/key-in-text.js';
 import { secretIn } from '../src/core/secret-scan.js';
 import { workspaceEnv } from '../src/main/workspace-env.js';
 
@@ -19,7 +19,7 @@ describe('secretIn', () => {
         ['a GitHub token', s('gh', 'p_', A)], ['a GitHub token', s('github', '_pat_', A)], ['an AWS key', s('AK', 'IA', 'ABCDEFGHIJKLMNOP')], ['a Slack token', s('xo', 'xb-', '123456789012-abcdef')],
         ['an AI provider’s key', s('sk', '-ant-', A)], ['a Google API key', s('AI', 'za', 'SyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q')], ['a Stripe key', s('sk', '_live_', A)], ['an npm token', s('np', 'm_', A)],
         ['a GitLab token', s('gl', 'pat-', 'a1B2c3D4e5F6g7H8i9J0')], ['a signed web token', s('ey', 'JhbGciOi', '.ey', 'JzdWIiOjE', '.abcDEF123_-')], ['a private key', s('-----BEGIN ', 'OPENSSH PRIVATE KEY-----')],
-        ['a Genie sign-in', s('gp', 'k_', '01ARZ3NDEKTSV4RRFFQ69G5FAV', '.', HEX)], ['a password in a URL', s('postgres://app:', 'hunter2x', '@db:5432/app')], ['an Authorization header', s('Bearer ', A)],
+        ['a Genie sign-in', s('gp', 'k_', '01ARZ3NDEKTSV4RRFFQ69G5FAV', '.', HEX)], ['a password in a URL', s('postgres://app:', 'hunter2x', '@db:5432/app')], ['an Authorization header', s('Bearer ', A)], ['a token in a URL', s('https://', 'x9kQ2mVb7LpTa1B2', '@git.example')],
         ['a password or key', s('DB_PASSWORD=', 'x9kQ2mVb7LpT')], ['a password or key', s('"api_key": "', 'x9kQ2mVb7LpT', '"')],
     ])('finds %s', (rule, text) => {
         expect(secretIn({ a: ['fine', { b: `see ${text} here` }] })).toBe(rule);
@@ -27,29 +27,30 @@ describe('secretIn', () => {
 
     /** One made-up key for each prefix, put together here, so no scanner takes this file for a leak. */
     const KEYS: Readonly<Record<string, string>> = {
-        sk: s('sk', '_test_', A), pk: s('pk', '_test_', A), rk: s('rk', '_test_', A), whsec: s('whs', 'ec_', A), ghp: s('gh', 'p_', A), gho: s('gh', 'o_', A), ghu: s('gh', 'u_', A), ghs: s('gh', 's_', A), ghr: s('gh', 'r_', A),
-        github_pat: s('github', '_pat_', A), glpat: s('gl', 'pat-', A), 'xox[abeoprs]': s('xo', 'xb-', '123456789012-abcdef'), npm: s('np', 'm_', A), hf: s('h', 'f_', A), gpk: s('gp', 'k_', '01ARZ3NDEKTSV4RRFFQ69G5FAV', '.', HEX),
-        rpk: s('rp', 'k_', '01ARZ3NDEKTSV4RRFFQ69G5FAV', '.', HEX), AKIA: s('AK', 'IA', 'ABCDEFGHIJKLMNOP'), ASIA: s('AS', 'IA', 'ABCDEFGHIJKLMNOP'), AIza: s('AI', 'za', 'SyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q'),
-        'ya29\\.': s('ya', '29.', 'a0AbCdEfGhIjKlMnOpQ'), eyJ: s('ey', 'JhbGciOi', '.ey', 'JzdWIiOjE', '.abcDEF123_-'),
+        'sk[-_]': s('sk', '_test_', A), 'pk[-_]': s('pk', '_test_', A), 'rk[-_]': s('rk', '_test_', A), whsec_: s('whs', 'ec_', A), ghp: s('gh', 'p_', A), gho: s('gh', 'o_', A), ghu: s('gh', 'u_', A), ghs: s('gh', 's_', A), ghr: s('gh', 'r_', A),
+        github_pat: s('github', '_pat_', A), glpat: s('gl', 'pat-', A), 'xox[abeoprs]': s('xo', 'xb-', '123456789012-abcdef'), npm_: s('np', 'm_', A), hf_: s('h', 'f_', A), gpk_: s('gp', 'k_', '01ARZ3NDEKTSV4RRFFQ69G5FAV', '.', HEX),
+        rpk_: s('rp', 'k_', '01ARZ3NDEKTSV4RRFFQ69G5FAV', '.', HEX), AKIA: s('AK', 'IA', 'ABCDEFGHIJKLMNOP'), ASIA: s('AS', 'IA', 'ABCDEFGHIJKLMNOP'), AIza: s('AI', 'za', 'SyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q'),
+        'ya29\\.?': s('ya', '29.', 'a0AbCdEfGhIjKlMnOpQ'), eyJ: s('ey', 'JhbGciOi', '.ey', 'JzdWIiOjE', '.abcDEF123_-'), 'hv[sb]\\.': s('hv', 's.', A),
     };
 
     it('KNOWS EVERY PREFIX THE ACCOUNT SETTINGS KNOW, and they every one it knows', () => {
-        expect([...KEY_PREFIXES].sort()).toEqual(Object.keys(KEYS).sort());
+        expect(Object.keys(KEY_STARTS).sort()).toEqual(Object.keys(KEYS).sort());
         for (const [prefix, key] of Object.entries(KEYS)) {
             expect(secretIn([`see ${key} here`]), prefix).not.toBeNull();
-            expect(mayHoldKey(`see ${key} here`), prefix).toBe(true);
+            // Cut short, so that it is the start that is seen and not a long run of letters and digits.
+            expect(mayHoldKey(`see ${key.slice(0, 28)}`), prefix).toBe(true);
         }
     });
 
     it('finds the key Tynn gives an agent, bare, in a key of the record and in capitals', () => {
-        for (const text of [KEYS.rpk!, `(${KEYS.rpk!})`, KEYS.rpk!.toUpperCase()]) expect(secretIn({ [text]: 1 }), text.slice(0, 4)).toBe('an agent’s Tynn key');
+        for (const text of [KEYS.rpk_!, `(${KEYS.rpk_!})`, KEYS.rpk_!.toUpperCase()]) expect(secretIn({ [text]: 1 }), text.slice(0, 4)).toBe('an agent’s Tynn key');
         expect(secretIn([s('rp', 'k_', '01ARZ3NDEKTSV4RRFFQ69G5FAV')])).toBeNull();
     });
 
-    it.each([['a Hugging Face token', 'hf'], ['a Google sign-in', 'ya29\\.']])('finds %s', (rule, prefix) => expect(secretIn([KEYS[prefix]])).toBe(rule));
+    it.each([['a Hugging Face token', 'hf_'], ['a Google sign-in', 'ya29\\.?'], ['a Vault token', 'hv[sb]\\.']])('finds %s', (rule, prefix) => expect(secretIn([KEYS[prefix]])).toBe(rule));
 
     it.each([
-        'Use the token from the design kit: colour, space and type.', `sha256:${HEX}`, 'password: string', 'const token = process.env.API_TOKEN2;', 'api_key = getKey("primary1234")', 'See https://example.com/docs?id=12345',
+        'Use the token from the design kit: colour, space and type.', `sha256:${HEX}`, 'password: string', 'const token = process.env.API_TOKEN2;', 'api_key = getKey("primary1234")', 'See https://example.com/docs?id=12345', 'https://shop1.example.com?mail=ada@example.com', 'ssh://deploy@build-7.example',
         'commit 91b47b04a1b2c3d4e5f60718293a4b5c6d7e8f90', 'src/core/council/sign.ts', 'secret: <your-secret-1234>', '{"round": 2}',
     ])('leaves alone: %s', (text) => expect(secretIn([text])).toBeNull());
 
