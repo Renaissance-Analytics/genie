@@ -134,7 +134,7 @@ describe('the eight questions', () => {
         const nothing: ComplianceContent = { obligations: [], requirements: [], controls: [], guides: [], forms: [], sources: [] };
         const got = EIGHT.map((e) => ask(e.asked, nothing));
         expect(got.map((g) => g.state)).toEqual(EIGHT.map(() => 'no_answer'));
-        expect(got.flatMap((g) => (g.state === 'no_answer' ? g.records : ['answered']))).toEqual([]);
+        expect(got.flatMap((g): readonly unknown[] => (g.state === 'no_answer' ? g.records : ['answered']))).toEqual([]);
     });
 
     it('no record has the question in the words it is asked in here', () => {
