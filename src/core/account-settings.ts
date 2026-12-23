@@ -40,7 +40,9 @@ export type AccountsAction =
     /** Tynn #1182: which of the person's settings follow a switch, for every account of the provider; `parts` with `choose`. */
     | { readonly kind: 'follow'; readonly provider: string; readonly mode: FollowMode; readonly parts?: readonly FollowPartId[] }
     /** Tynn #1182: the notice about what stayed behind, put away until something else stays. */
-    | { readonly kind: 'dismiss-left'; readonly provider: string; readonly key: string };
+    | { readonly kind: 'dismiss-left'; readonly provider: string; readonly key: string }
+    /** Tynn #1192: the notice that hooks run in Genie's sessions, put away for that account. */
+    | { readonly kind: 'dismiss-hooks-notice'; readonly id: string };
 
 export type AccountsActResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
