@@ -6,13 +6,14 @@
  *
  * Each row starts one session with Genie's own option builders, sends one prompt, and says: did it start and answer, which
  * servers the CLI reported, which server was really asked and with whose key, and which tools the model was offered. The
- * controls show the workspace's entry IS used without Genie's options, so "was never asked" is worth something.
+ * controls show the workspace's entry IS used without Genie's options, so "was never asked" is worth something. A row whose
+ * folder could not be made, or that ran out of disk, is NOT MEASURED, and one such row fails the whole measurement.
  */
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { dirname, join, resolve as absolute } from 'node:path';
 import { ClaudeDriver, CodexDriver } from '@particle-academy/prism-acp';
 import { claudeOptionsFor, codexOptionsFor, mcpPolicyOptions } from '../../src/main/session-host.js';
@@ -20,7 +21,8 @@ import { claudeOptionsFor, codexOptionsFor, mcpPolicyOptions } from '../../src/m
 const [which, pkgDir, outGiven] = process.argv.slice(2) as ['claude' | 'codex', string, string];
 const outDir = absolute(outGiven);
 mkdirSync(outDir, { recursive: true });
-const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'precedence-')));
+// On the real disk: a VM's /tmp is small, and one Codex home per row filled it (each row's folder is removed after it, too).
+const root = realpathSync.native(mkdtempSync(join(homedir(), 'precedence-')));
 const BOM = String.fromCharCode(0xfeff);
 const say = (line: string) => { console.log(line); appendFileSync(join(outDir, `${which}.txt`), `${line}\n`); };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -163,11 +165,15 @@ function driver(m: Made, supplied: ReturnType<typeof own> | null, personToml: st
 }
 
 let measured = 0;
+const notMeasured: string[] = [];
+const DISK = /ENOSPC|EDQUOT|system error -122|os error (28|122|112)\b|no space left|disk quota|not enough space/i;
 async function row(label: string, text: string | null, supplied: ReturnType<typeof own> | null, where: 'workspace' | 'person' = 'workspace'): Promise<string[]> {
     asked = []; bodies = []; problems = []; turns = 0; writeFileSync(stdioLog, '');
-    let words = '', reports: any[] = [], started = false, d: any = null;
+    let words = '', reports: any[] = [], started = false, d: any = null, m: Made;
+    const clean = () => { try { rmSync(join(root, `s-${n}`), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { say(`    (its folder is still there: ${(e as NodeJS.ErrnoException).code})`); } };
+    const unmeasured = (why: string): string[] => { notMeasured.push(label); say(`ROW ${label}\n    NOT MEASURED: ${why.replaceAll(root, '<root>').replace(/\s+/g, ' ').slice(0, 600)}`); clean(); return []; };
+    try { m = made(text, label.includes('a link'), where); } catch (e) { return unmeasured(e instanceof Error ? e.message : String(e)); }
     try {
-        const m = made(text, label.includes('a link'), where);
         d = driver(m, supplied, which === 'codex' && where === 'person' ? text ?? '' : '');
         d.start();
         if (which === 'codex') await Promise.race([d.ready, sleep(60_000).then(() => { throw new Error('not ready in 60 s'); })]);
@@ -179,6 +185,8 @@ async function row(label: string, text: string | null, supplied: ReturnType<type
         reports = d.mcpServers ?? [];
     } catch (e) { words = e instanceof Error ? e.message : String(e); }
     await Promise.resolve(d?.stop?.()).catch(() => {});
+    const disk = [words, ...problems].find((w) => DISK.test(w));
+    if (disk !== undefined) { await sleep(300); return unmeasured(disk); }
     const contacted = [...new Set(asked.map((a) => `${a.path}[${a.key}]`))].sort();
     const stdio = existsSync(stdioLog) ? [...new Set(readFileSync(stdioLog, 'utf8').split('\n').filter(Boolean))] : [];
     const tools = [...new Set((JSON.stringify(bodies.map((b) => b.tools ?? [])).match(/(?:own|ws|stdio)_(?:tynn|genie)_tool/g) ?? []))].sort();
@@ -188,6 +196,7 @@ async function row(label: string, text: string | null, supplied: ReturnType<type
     if (supplied !== null && (asked.some((a) => a.key.startsWith('shared-key')) || stdio.length > 0)) say("    !! THE WORKSPACE'S OWN SERVER WAS USED");
     if (words || !started) say(`    WORDS ${[words, ...problems].filter(Boolean).slice(0, 8).join(' // ').replaceAll(root, '<root>').replace(/\s+/g, ' ').slice(0, 1200) || 'none'}`);
     await sleep(300);
+    clean();
     return [...contacted, ...stdio.map((s) => `stdio ${s}`)];
 }
 
@@ -209,8 +218,8 @@ for (const name of ['tynn', 'genie'] as const) {
 for (const name of ['tynn', 'genie'] as const) for (const kind of ['another URL', 'stdio'] as const) {
     await row(`${name} in the person's own config: ${kind} | Genie hands over both`, kinds(name)[kind]!, own('genie', 'tynn'), 'person');
 }
-say(`\n${measured} rows. ${controls.length === 0 ? 'CONTROLS HELD' : `CONTROL FAILED: ${controls.join('; ')}`}`);
-say('MEASURED TO THE END');
+say(`\n${measured} rows measured, ${notMeasured.length} NOT MEASURED${notMeasured.length > 0 ? ` (${notMeasured.join('; ')})` : ''}. ${controls.length === 0 ? 'CONTROLS HELD' : `CONTROL FAILED: ${controls.join('; ')}`}`);
+if (notMeasured.length === 0) say('MEASURED TO THE END');
 server.closeAllConnections(); server.close();
 await sleep(300);
-process.exit(0);
+process.exit(notMeasured.length === 0 && controls.length === 0 ? 0 : 1);
