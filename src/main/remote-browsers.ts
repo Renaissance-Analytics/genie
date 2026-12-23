@@ -5,8 +5,9 @@ import type { SiteOpen } from './relay-site.js';
  * loopback door (relay-site.ts `siteDoor`) that opens `site` streams on a relay connection of this machine's to it: the
  * one that browsed last, or another still open once that one is gone (Tynn #1261: two windows on one workstation share
  * its one browser window). The door closes with the last of them, and a reconnect gets a new one (a new port, which the
- * session is re-routed to). The host's CA arrives with the host's answer to an open, over the authenticated session;
- * it is what that connection's browser trusts, and nothing else is.
+ * session is re-routed to), without a site being opened from Genie again. The host's CA arrives with the host's
+ * answer to an open, over the authenticated session; it is what that connection's browser trusts, and nothing else
+ * is.
  */
 
 /** What a door needs from a relay connection. */
@@ -24,18 +25,19 @@ export interface RemoteVia {
 }
 
 interface Entry {
-    /** The connections that browsed and are still open, the last to browse at the end: that one opens the streams. */
-    readonly transports: Set<SiteTransport>;
     readonly door: Promise<{ port: number; close(): void }>;
     /** The door once made; closed at once on a drop, or as soon as it is made. */
     made: { port: number; close(): void } | null;
-    port: number;
     ca: string | null;
 }
 
 export class RemoteBrowsers {
     readonly #makeDoor: MakeDoor;
     readonly #by = new Map<string, Entry>();
+    /** Every open connection to a workstation; the last of the list opens the streams, and it is the one that browsed last. */
+    readonly #open = new Map<string, SiteTransport[]>();
+    /** The workstations whose browser was opened here: a reconnect to one makes its door again. */
+    readonly #browsed = new Set<string>();
     readonly #changed = new Set<(workstationId: string) => void>();
     readonly #refused = new Set<(workstationId: string, host: string, reason: string) => void>();
 
@@ -55,19 +57,50 @@ export class RemoteBrowsers {
         this.#makeDoor = makeDoor;
     }
 
+    /** A connection to `workstationId` opened. When its browser was opened before and its door closed since, it gets a new one. */
+    async joined(workstationId: string, transport: SiteTransport): Promise<void> {
+        this.#keep(workstationId, transport, false);
+        if (!this.#browsed.has(workstationId) || this.#by.has(workstationId)) return;
+        await this.#door(workstationId);
+        for (const l of [...this.#changed]) l(workstationId);
+    }
+
     async connect(workstationId: string, transport: SiteTransport): Promise<RemoteVia> {
+        this.#keep(workstationId, transport, true);
+        this.#browsed.add(workstationId);
+        const { entry, port } = await this.#door(workstationId);
+        return { port: () => entry.made?.port ?? port, ca: () => entry.ca };
+    }
+
+    /** The door as it is now; `null` when there is none. */
+    via(workstationId: string): { readonly port: number; readonly ca: string | null } | null {
+        const entry = this.#by.get(workstationId);
+        return entry?.made ? { port: entry.made.port, ca: entry.ca } : null;
+    }
+
+    #keep(workstationId: string, transport: SiteTransport, browses: boolean): void {
+        const list = this.#open.get(workstationId) ?? [];
+        if (!list.includes(transport)) transport.onClose(() => {
+            const left = (this.#open.get(workstationId) ?? []).filter((t) => t !== transport);
+            if (left.length > 0) { this.#open.set(workstationId, left); return; }
+            this.#open.delete(workstationId);
+            this.#drop(workstationId);
+        });
+        const others = list.filter((t) => t !== transport);
+        this.#open.set(workstationId, browses ? [...others, transport] : [transport, ...others]);
+    }
+
+    async #door(workstationId: string): Promise<{ entry: Entry; port: number }> {
         let entry = this.#by.get(workstationId);
         if (!entry) {
             const fresh: Entry = {
-                transports: new Set(),
                 made: null,
-                port: 0,
                 ca: null,
                 // Any `.gen` name may be asked for: the HOST decides what it serves, and says so when it does not.
                 door: this.#makeDoor({
                     allowed: () => true,
                     open: async (host) => {
-                        const last = [...fresh.transports].at(-1);
+                        const last = this.#open.get(workstationId)?.at(-1);
                         if (!last) return { ok: false, reason: 'the connection to that machine is closed' };
                         const opened = await last.openSite(host);
                         if (opened.ok && opened.ca !== undefined && this.#by.get(workstationId) === fresh && fresh.ca !== opened.ca) {
@@ -83,19 +116,20 @@ export class RemoteBrowsers {
             entry = fresh;
         }
         const live = entry;
-        if (!live.transports.has(transport)) transport.onClose(() => {
-            live.transports.delete(transport);
-            if (live.transports.size === 0 && this.#by.get(workstationId) === live) this.#drop(workstationId, live);
-        });
-        live.transports.delete(transport);
-        live.transports.add(transport); // At the end: it browsed last.
-        const door = await live.door;
-        live.made = door;
-        live.port = door.port;
-        return { port: () => live.port, ca: () => live.ca };
+        try {
+            const door = await live.door;
+            // Dropped while it was being made: it is closed, and never named.
+            if (this.#by.get(workstationId) === live) live.made = door;
+            return { entry: live, port: door.port };
+        } catch (error) {
+            if (this.#by.get(workstationId) === live) this.#by.delete(workstationId);
+            throw error;
+        }
     }
 
-    #drop(workstationId: string, entry: Entry): void {
+    #drop(workstationId: string): void {
+        const entry = this.#by.get(workstationId);
+        if (!entry) return;
         this.#by.delete(workstationId);
         if (entry.made) entry.made.close();
         else void entry.door.then((d) => d.close(), () => {});

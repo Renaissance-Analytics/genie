@@ -1,4 +1,5 @@
 import type { Activation } from '../core/window-activation.js';
+import { siteUnreachedWords } from '../core/shared-sites.js';
 import { browserReduce, browserTarget, devicePreset, DEVICE_PRESETS, EMPTY_BROWSER, handedOffHost, type BrowserAction, type BrowserState, type BrowserTab, type BrowserTarget } from '../core/genie-browser.js';
 
 /**
@@ -96,6 +97,8 @@ function hostOf(url: string): string | null {
 
 /** Electron's ERR_ABORTED: a load replaced by another (a click during a load) — not a failure to show. */
 const ABORTED = -3;
+/** Its ERR_PROXY_CONNECTION_FAILED. For another machine's sites the proxy is this computer's door to it, closed with the last connection. */
+const NO_DOOR = -130;
 
 export class GenieBrowser {
     #notice: string | null = null;
@@ -286,7 +289,9 @@ export class GenieBrowser {
                 this.#failed.set(id, url);
                 // The other machine's reason for THIS load; one from before it began belongs to an earlier load.
                 const refusal = this.#refusals.get(hostOf(url) ?? '');
-                this.#apply({ kind: 'failed', id, url, description, ...(refusal && refusal.at >= (this.#began.get(id) ?? 0) ? { reason: refusal.words } : {}) });
+                const machine = code === NO_DOOR && this.#ports.loopback === false ? this.#ports.machine?.() : undefined;
+                const reason = machine !== undefined ? siteUnreachedWords({ host: hostOf(url) ?? url, machine }) : refusal && refusal.at >= (this.#began.get(id) ?? 0) ? refusal.words : undefined;
+                this.#apply({ kind: 'failed', id, url, description, ...(reason !== undefined ? { reason } : {}) });
             },
             openWindow: (url) => {
                 const nav = this.#target(url);

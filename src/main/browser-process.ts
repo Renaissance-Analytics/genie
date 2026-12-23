@@ -123,7 +123,7 @@ export async function runBrowserProcess(): Promise<void> {
             const answer = windows?.open(url ?? undefined, activation, remote ? { key: remote.key, title: remote.title, machine: remote.machine ?? remote.title, notice: remote.notice ?? null, hosts: remote.hosts, port: () => remoteDoors.get(remote.key)?.port ?? remote.port, ca: () => remoteDoors.get(remote.key)?.ca ?? null } : undefined, anchor);
             if (answer && !answer.ok) log(`open refused: ${answer.error}`);
         },
-        remoteVia: (key, port, ca) => { if (remoteDoors.has(key)) remoteDoors.set(key, { port, ca }); },
+        remoteVia: (key, port, ca) => { if (remoteDoors.has(key)) { remoteDoors.set(key, { port, ca }); windows?.doorMoved(key); } },
         remoteRefused: (key, host, reason) => { windows?.siteRefused(key, host, reason); },
         openSingle: (panelKey, url) => { opened = true; windows?.openSingle(panelKey, url); },
         closeSingle: (panelKey) => { windows?.closeSingle(panelKey); },

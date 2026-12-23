@@ -65,8 +65,6 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
     // Each owner's channels' half-sent frames, kept apart: `<owner>\u0000<channel>`.
     const joiner = new FrameJoiner(DEVICE_FRAME_LIMIT_BYTES);
     const key = (owner: string, channel: string) => `${owner}\u0000${channel}`;
-    // Which workstation each relay channel's browser reaches, once the browser was opened on it (its door may move).
-    const browsing = new Map<string, string>();
     return {
         async call(owner, method, args) {
             switch (method) {
@@ -92,7 +90,6 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
                 case 'close': {
                     const channel = String(args[0] ?? '');
                     joiner.drop(key(owner, channel));
-                    browsing.delete(channel);
                     ports.link.close(owner, channel);
                     return true;
                 }
@@ -100,7 +97,6 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
                     const channel = String(args[0] ?? '');
                     const via = await ports.link.browserVia(owner, channel);
                     if (!via.ok) return { ok: false, error: via.reason };
-                    browsing.set(channel, via.workstationId);
                     const address = typeof args[1] === 'string' ? args[1] : null;
                     const hosts = Array.isArray(args[2]) ? args[2].filter(isGenHost) : [];
                     const view = (args[3] ?? {}) as { title?: unknown; anchor?: unknown; machine?: unknown; notice?: unknown };
@@ -124,16 +120,14 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
         },
         events(event) {
             if (event.type === 'via') {
-                const workstationId = browsing.get(event.channel);
-                if (workstationId) ports.remoteVia(`relay:${workstationId}`, event.port, event.ca);
+                ports.remoteVia(`relay:${event.workstationId}`, event.port, event.ca);
                 return [];
             }
             if (event.type === 'siteRefused') {
-                const workstationId = browsing.get(event.channel);
-                if (workstationId) ports.remoteRefused(`relay:${workstationId}`, event.host, event.reason);
+                ports.remoteRefused(`relay:${event.workstationId}`, event.host, event.reason);
                 return [];
             }
-            if (event.type === 'closed') { browsing.delete(event.channel); return [{ type: 'closed', channel: event.channel, reason: event.reason }]; }
+            if (event.type === 'closed') return [{ type: 'closed', channel: event.channel, reason: event.reason }];
             if (event.type === 'step') return [{ type: 'step', workstationId: event.workstationId, step: event.step }];
             const pieces = framePieces(event.text);
             return pieces.map((text, i) => (i < pieces.length - 1 ? { type: 'frame' as const, channel: event.channel, text, more: true as const } : { type: 'frame' as const, channel: event.channel, text }));

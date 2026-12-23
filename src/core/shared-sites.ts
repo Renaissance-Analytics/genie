@@ -65,6 +65,11 @@ export function sharedSites({ workspaceId, sites, routes, refusal }: { workspace
         }));
 }
 
+/** The same when nothing of this computer's is connected to that machine any more (Tynn #1261). */
+export function siteUnreachedWords({ host, machine }: { host: string; machine: string }): string {
+    return `${host} did not open: ${machine} is not connected. Connect to it again, then open the site again.`;
+}
+
 const REASON_MAX = 300;
 
 /** What the browser shows when the other machine did not open `host`, in that machine's own words. */

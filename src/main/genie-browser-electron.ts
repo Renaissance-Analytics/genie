@@ -179,6 +179,8 @@ export interface GenieBrowserWindows {
     closeSingle(panelKey: string): void;
     /** Another workstation did not open a site, and why (Tynn #1261): its window says so, in place of the engine's error. */
     siteRefused(key: string, host: string, reason: string): void;
+    /** The door to another workstation moved (a reconnect): its window's session is routed to the new one. */
+    doorMoved(key: string): void;
     /** One line for this machine's window, shown now and in any made later. `restart`: with the way out beside it. */
     setNotice(notice: string | null, restart?: boolean): void;
 }
@@ -347,7 +349,8 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
             },
             back: () => history().goBack(),
             forward: () => history().goForward(),
-            reload: () => wc.reload(),
+            // Another machine's door may have moved since (a reconnect): the session follows it first.
+            reload: () => { void routing().catch(() => {}).then(() => { if (!wc.isDestroyed()) wc.reload(); }); },
             setBounds: (bounds) => view.setBounds(bounds),
             setVisible: (visible) => view.setVisible(visible),
             destroy: () => {
@@ -393,6 +396,7 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
             // Off the dev sites (Tynn #741): the person's own browser, http(s) only.
             openExternal: (url) => { if (/^https?:/i.test(url)) void shell.openExternal(url).catch(() => {}); },
             loopback: isLocal(key),
+            ...(isLocal(key) ? {} : { machine: () => remotes.get(key)?.machine ?? title }),
         });
         // The chrome is Genie's page: it never navigates; a link in it opens in the machine's browser.
         window.webContents.setWindowOpenHandler(({ url }) => {
@@ -417,6 +421,9 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
             notice = next;
             noticeRestart = restart;
             for (const [key, entry] of windows) if ((key === LOCAL || key.startsWith(SINGLE)) && !entry.win.isDestroyed()) entry.browser.setNotice(next, restart);
+        },
+        doorMoved(key) {
+            if (remotes.has(key)) void remoteSession(key).routed().catch((error: unknown) => log(`the door to ${key} could not be followed: ${String(error)}`));
         },
         siteRefused(key, host, reason) {
             const machine = remotes.get(key)?.machine;
