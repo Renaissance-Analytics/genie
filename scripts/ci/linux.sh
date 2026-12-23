@@ -762,7 +762,9 @@ row_package-tracks() {
     npx tsx scripts/fetch-caddy.ts || return 1
     local build pub locked=''
     [ -f native/launcher/Cargo.lock ] && locked=--locked
-    build="$(date -u +%Y.%m.%d)-1"
+    # A number no published build of the same day reaches: the launcher asks GitHub, and on the day of a release the published
+    # -4 was newer than this run's -1, so it offered it and refused its signature (gate 1223-192319-242a11).
+    build="$(date -u +%Y.%m.%d)-900"
     pub="$(node scripts/ci/throwaway-manifest-key.mjs "$SETUP")" || return 1
     echo "--- track build $build; the launcher trusts the run's throwaway key $pub"
     ( cd native/launcher && GENIE_TRACK_BUILD="$build" GENIE_MANIFEST_PUBLIC_KEYS="$pub" cargo build $locked --release --bin genie --target-dir target-l3 ) || return 1

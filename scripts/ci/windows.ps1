@@ -618,7 +618,8 @@ function Row-launcher-self-update {
 function Row-package-tracks {
     Need-Build; Need-Rust
     Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }
-    $build = (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd') + '-1'
+    # A number no published build of the same day reaches (see row_package-tracks in linux.sh).
+    $build = (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd') + '-900'
     $pub = (node scripts/ci/throwaway-manifest-key.mjs $Setup | Select-Object -Last 1).Trim()
     if ($LASTEXITCODE -ne 0 -or -not $pub) { throw 'the throwaway key could not be made' }
     Write-Output "--- track build $build; the launcher trusts the run's throwaway key $pub"
