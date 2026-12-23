@@ -965,7 +965,7 @@ export class SessionHost {
              */
             accountOf?: (provider: string) => Promise<string | null>;
         };
-        /** The folders a provider keeps its own copies of conversations under (Tynn #1251); for tests. Default: its main one and every account's. */
+        /** The folders a provider keeps its own copies of conversations under (Tynn #1251, `chatHomesOf`). Absent = nothing is put back. */
         chatHomes?: (provider: string) => readonly string[];
         /** Where the threads are kept. Default: the durable file store under `userData` — a test may hand in its own. */
         store?: () => SessionStore;
@@ -987,11 +987,7 @@ export class SessionHost {
         this.#activeAccount = options.activeAccount;
         this.#threadInAccount = options.threadInAccount ?? realThreadInAccount;
         this.#chatReady = options.chatReady;
-        this.#accountsOf = options.accountsOf;
-        this.#chatHomes = options.chatHomes ?? ((provider) => {
-            const homes = legacyProviderHomes();
-            return [provider === 'codex' ? homes.codex : homes.claude, ...(this.#accountsOf?.(provider) ?? []).flatMap((a) => a.configDir ?? [])];
-        });
+        this.#chatHomes = options.chatHomes ?? (() => []);
         this.#launchBlocked = options.launchBlocked;
         this.#launchHeld = options.launchHeld;
         this.#onAccountUsed = options.onAccountUsed;

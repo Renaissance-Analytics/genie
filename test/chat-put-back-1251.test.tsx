@@ -33,6 +33,7 @@ import { RESUME_AFTER_RESTART } from '../src/core/upgrade-drain.js';
 import { resumeAfterMove } from '../src/core/workspace-move.js';
 import { providerChatFile } from '../src/main/provider-chat-file.js';
 import { classifyDataPath } from '../src/main/data-root.js';
+import { chatHomesOf } from '../src/main/session-accounts.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
 import { OlderChat } from '../src/renderer/older-chat.js';
@@ -431,6 +432,22 @@ describe('the file of a conversation', () => {
     it('the note of how far it was compared is among the files Genie knows', () => {
         expect(classifyDataPath(`runtime/sessions/${'a'.repeat(32)}.compared.json`)).toEqual(classifyDataPath(`runtime/sessions/${'a'.repeat(32)}.segments.json`));
         expect(classifyDataPath(`runtime/sessions/${'a'.repeat(32)}.jsonl.put-back.tmp`)).toEqual(classifyDataPath(`runtime/sessions/${'a'.repeat(32)}.segments.json.tmp`));
+    });
+});
+
+describe('where the provider\'s own file is looked for', () => {
+    const main = { claude: '/home/x/.claude', codex: '/home/x/.codex' };
+
+    it('in the provider\'s main folder, then in each of its accounts\' folders, and in no other provider\'s', () => {
+        const accounts = [{ provider: 'claude' }, { provider: 'claude', configDir: '/g/claude/a' }, { provider: 'codex', configDir: '/g/codex/b' }] as const;
+        expect(chatHomesOf('claude', accounts, main)).toEqual(['/home/x/.claude', '/g/claude/a']);
+        expect(chatHomesOf('codex', accounts, main)).toEqual(['/home/x/.codex', '/g/codex/b']);
+        expect(chatHomesOf('another', accounts, main)).toEqual([]);
+    });
+
+    it('the host gives its agents the folders of the accounts it knows', () => {
+        const host = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
+        expect(host).toMatch(/new SessionHost\(\{[\s\S]{0,2500}chatHomes: \(provider\) => chatHomesOf\(provider, accounts\.list\(\), legacyProviderHomes\(\)\),/);
     });
 });
 
