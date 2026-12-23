@@ -1,5 +1,6 @@
 import type { AlertKind } from './alerts.js';
 import { isTynnAnswerAgain, TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
+import { COUNCIL_DECK_PREFIX, isCouncilAnswerAgain } from './council-deck.js';
 import { noticeClass, type DeckItem } from './deck.js';
 
 /**
@@ -28,9 +29,9 @@ export interface AlertSnapshot {
 }
 
 function kindOf(item: DeckItem): AlertKind | null {
-    if (isTynnAnswerAgain(item.id)) return null;
+    if (isTynnAnswerAgain(item.id) || isCouncilAnswerAgain(item.id)) return null;
     if (item.id.startsWith('q_')) return 'question';
-    if (item.id.startsWith('appr_') || item.id.startsWith('approval:') || item.id.startsWith(TYNN_APPROVAL_DECK_PREFIX)) return 'approval';
+    if (item.id.startsWith('appr_') || item.id.startsWith('approval:') || item.id.startsWith(TYNN_APPROVAL_DECK_PREFIX) || item.id.startsWith(COUNCIL_DECK_PREFIX)) return 'approval';
     if (item.id.startsWith('msg_')) return 'mail';
     // A notice of Genie's own that waits on the person sounds as one (Tynn #1068); one that only tells adds no alert here.
     if (item.source === 'genie' && noticeClass(item) === 'action') return 'genieneeds';

@@ -1,0 +1,38 @@
+import { COMPLIANCE_METHODS, RESTRICTED_CALL_CONTEXT, type CallContext, type ComplianceMethod, type RemoteMethod } from '../core/remote-protocol.js';
+import type { ComplianceHost } from './compliance-host.js';
+
+/**
+ * COMPLIANCE ON THE ONE PROTOCOL (Tynn #510), for every client. All three are workspace-scoped, so a share-link guest
+ * reaches the workspace it was given and no other. Reading is a `read`: that guest can read the same files anyway.
+ * Answering is a `write`, as the workspace's Settings are: a read-only or view-only person does not, and from another
+ * machine it takes the baton.
+ */
+export type CompliancePort = Pick<ComplianceHost, 'scope' | 'record' | 'answer'>;
+
+const NOT_READY = { ok: false, reason: 'Compliance is not ready on this host yet.' } as const;
+
+export function isComplianceMethod(method: string): method is ComplianceMethod {
+    return (COMPLIANCE_METHODS as readonly string[]).includes(method);
+}
+
+/** One call, checked. Remote-host holds a guest to its workspace first; the same check is here for any other way in. */
+export async function answerCompliance(port: CompliancePort | undefined, method: ComplianceMethod, args: readonly unknown[], context: CallContext = RESTRICTED_CALL_CONTEXT): Promise<unknown> {
+    if (!port) return NOT_READY;
+    const [workspaceId, what] = args;
+    if (typeof workspaceId !== 'string' || workspaceId === '') return { ok: false, reason: 'Name a workspace.' };
+    if (context.workspaceId !== null && context.workspaceId !== workspaceId) return { ok: false, reason: 'That is not the workspace this link shares.' };
+    switch (method) {
+        case 'compliance.scope':
+            return port.scope(workspaceId);
+        case 'compliance.record':
+            return port.record(workspaceId, typeof what === 'string' ? what : '');
+        case 'compliance.answer':
+            // Whoever is at a client is a person; an agent comes through its tool.
+            return context.readonly ? { ok: false, reason: 'This link only reads.' } : port.answer(workspaceId, what, 'person');
+    }
+}
+
+/** genie-host's own answers for the family, whether or not a window is connected. */
+export function complianceOwnAnswers(port: CompliancePort): Partial<Record<RemoteMethod, (args: unknown[], context?: CallContext) => Promise<unknown>>> {
+    return Object.fromEntries(COMPLIANCE_METHODS.map((method) => [method, (args: unknown[], context?: CallContext) => answerCompliance(port, method, args, context)]));
+}

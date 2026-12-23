@@ -157,6 +157,17 @@ describe('an item that still waits keeps its hand', () => {
         expect(third.cues().map((c) => [c.deckId, c.seen]).sort()).toEqual([['appr_1_5', true], ['q_1', false]]);
     });
 
+    it.each([['set back an hour', -3_600_000], ['at the same moment', 1000]])('A CLOCK %s before the restart: what left meanwhile still loses its hand', async (_what, by) => {
+        const first = await host();
+        first.deck();
+        first.deck(item('q_1'), item('council_ui/1/start'));
+        await first.store.flushed();
+        const row = first.cues()[0]!;
+        const second = await host({ at: by === 1000 ? row.at : NOW + by });
+        second.deck(item('q_1'));
+        expect(second.cues().map((c) => [c.deckId, c.seen]).sort()).toEqual([['council_ui/1/start', true], ['q_1', false]]);
+    });
+
     it('A REQUEST TO TYNN waits through a restart and a lost sign-in: only a list Tynn really answered takes its hand', async () => {
         const first = await host();
         first.deck();
@@ -193,8 +204,8 @@ describe('whether Tynn\'s list has been read (what the recorder asks)', () => {
     it('is true after an answered list and through an outage; false signed out, refused, or with another sign-in; and it says when it turns', async () => {
         const s = { credential: 'c1' as string | null, status: 200 };
         const approvals = new TynnApprovals({
-            tynn: { signedIn: () => s.credential !== null, credentialId: () => s.credential, request: async () => ({ ok: s.status < 300, status: s.status, json: async () => ({ approvals: [] }) }) },
-            workspaceOf: () => 'shop', agentNamed: () => null, create: async () => ({ ok: false, reason: '' }), start: async () => ({ ok: true }), log: () => {}, now: () => 1,
+            tynn: { signedIn: () => s.credential !== null, credentialId: () => s.credential, person: () => null, request: async () => ({ ok: s.status < 300, status: s.status, json: async () => ({ approvals: [] }) }) },
+            workspaceOf: () => 'shop', agentNamed: () => null, create: async () => ({ ok: false, reason: '' }), start: async () => ({ ok: true }), kept: { load: () => [], save: async () => {} }, held: () => false, log: () => {}, now: () => 1,
         });
         let turned = 0;
         const read = async (over: Partial<typeof s>) => { Object.assign(s, over); await approvals.tick(); return approvals.isRead(); };

@@ -12,16 +12,11 @@ import { FTQ_NUDGE_TEXT, bindingsFrom, hotkeyAction } from '../core/hotkeys.js';
 import { sendKeyFrom } from '../core/send-key.js';
 import { setSendKey } from './send-key-store.js';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
-import type { AlertToast } from './components/AlertToasts.js';
-import { goneKeys, withAlert, withoutAbout } from './alert-list.js';
+import { goneKeys, withoutAbout } from './alert-list.js';
+import { useAlerts, useAlertToasts } from './use-alerts.js';
 import { TERMINAL_NEEDS_YOU, showTerminalRoute } from '../core/terminal-surface.js';
-import { slugsFor } from '../core/address.js';
 import { ChatDraftKeeper } from '../core/chat-draft-keeper.js';
 import { TypingBoard, TypingSender } from '../core/typing-mirror.js';
-/** How long Genie's own alert toast stays (genie#1211). */
-const ALERT_TOAST_MS = 8_000;
-/** A toast with a button (Show terminal) waits longer: a person fetching a 2FA code is not at the screen for 8 seconds. */
-const ALERT_ACTION_TOAST_MS = 60_000;
 const noLocalState = () => null;
 const noLocalSubscription = () => () => {};
 import { ROW_EMOJI, ROW_EMOJI_MS, type RowSignalKind } from '../core/agent-signals.js';
@@ -61,8 +56,7 @@ import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
 import { approvalKey, refusalWords, type ApprovalAnswering, type ApprovalRefusal } from '../core/approval-answering.js';
 import type { Approval } from '../core/approval.js';
-import { alertsBetween, finishAlerts, type Alert, type AlertSnapshot } from '../core/alert-diff.js';
-import { ALERT_KINDS, alertDelivery, alertSound, toastFor, type AlertKind } from '../core/alerts.js';
+import { ALERT_KINDS, alertSound, toastFor, type AlertKind } from '../core/alerts.js';
 import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
 import type { ToolStatus } from '../core/toolchain.js';
 import { playAlertSound, setCustomSoundLoader } from './alert-sound.js';
@@ -118,7 +112,8 @@ import { MOBILE_PATH, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHa
 import { offerKeep, phonePlatform } from '../core/pairing-guide.js';
 import { answerDeckForm } from './deck-answer.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
-import { MobileAgent, MobileConnecting, MobileFileView, MobileFiles, MobilePair, MobileShell, type MobilePreview } from './components/MobileShell.js';
+import { ComplianceBody } from './components/CompliancePage.js';
+import { MobileAgent, MobileCompliance, MobileConnecting, MobileFileView, MobileFiles, MobilePair, MobileShell, type MobilePreview } from './components/MobileShell.js';
 import type { ChatThread } from './components/ChatFlyout.js';
 import type { AgentOpsProps } from './components/AgentView.js';
 import type { WorkspaceOpsProps } from './components/Workspace.js';
@@ -739,52 +734,6 @@ const EMPTY_REMOTE: RemoteState = { connected: false, host: null, isOwner: false
 /** What main's `genie:action` carries to the window. */
 type BridgeAction = Parameters<Parameters<NonNullable<GenieBridge['onAction']>>[0]>[0];
 
-/** A probe handed on to genie-host's activity log (GENIE_PAGE_PROBE only; Tynn #1139): the host keeps what it leaves. */
-type ActivityProbe = Pick<NonNullable<GenieBridge['activityLog']>, 'probe'> | undefined;
-
-/**
- * ALERTS (§6.3) — derived from consecutive snapshots, never a timer: a new question, approval,
- * finish or mail item, or an agent that turned broken, plays its registered sound (if that row and
- * the master switch are on) and raises a toast naming the WORKSPACE and the AGENT. The first
- * snapshot after boot alerts nobody.
- */
-function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<string, boolean | string>> | null, show: (toast: { title: string; body: string; color?: string; osOnly?: boolean }) => void, activityLog: ActivityProbe): void {
-    const prev = useRef<AlertSnapshot | null>(null);
-    // The last handoff time seen per agent (Tynn #658): a finish alerts once, however its row comes and goes.
-    const handoffsSeen = useRef<ReadonlyMap<string, number | null>>(new Map());
-    // ONE ALERT RAISED: its sound and its toast. Its Activity row is genie-host's (Tynn #1139): the host sees the same
-    // snapshots and keeps the row, with its context, the moment it happens, for every window alike.
-    const raise = useRef((_alert: Alert): void => {});
-    raise.current = (alert: Alert): void => {
-        // The chosen sound — a wav or the Default chime — through the one player Preview uses too.
-        playAlertSound(alertSound(alert.kind, settings ?? {}), alertVolume(alert.kind, clientSoundValues()));
-        // The agent's workspace colour beside its address (genie#1300).
-        const color = snapshot.workspaces?.find((w) => w.id === alert.workspace)?.color;
-        // A notice of Genie's own that needs the person is its own toast already (Tynn #1068): in front, only its sound.
-        show({ ...toastFor(alert, slugsFor(snapshot.workspaces ?? [])), ...(color ? { color } : {}), ...(alert.kind === 'genieneeds' ? { osOnly: true } : {}) });
-    };
-    useEffect(() => {
-        const next: AlertSnapshot = { deckItems: snapshot.deckItems, agents: snapshot.agents.map((a) => ({ id: a.id, name: a.name, workspaceId: a.workspaceId, state: a.state, reason: a.reason, handoff: a.handoff ?? null })) };
-        // A finish is read from the rows against the ref, so it does not wait on the Deck having been read.
-        const finishes = finishAlerts(handoffsSeen.current, next.agents);
-        handoffsSeen.current = finishes.seen;
-        const deck = snapshot.deckItems !== null ? alertsBetween(prev.current, next) : [];
-        for (const alert of [...deck, ...finishes.alerts]) raise.current(alert);
-        if (snapshot.deckItems !== null) prev.current = next;
-    }, [snapshot, settings]);
-    // A PROBE'S WAY IN (GENIE_PAGE_PROBE only, as the actions' below): an alert raised by this same path, for the rows that
-    // photograph what one leaves (scripts/sound-cues-cdp.mjs), and handed to the host, which keeps its row. A normal window
-    // has no such door.
-    const probeLog = useRef(activityLog);
-    probeLog.current = activityLog;
-    useEffect(() => {
-        const probe = typeof window !== 'undefined' && window.genieTestMode === true ? (window as unknown as { genieAlertProbe?: (alert: Alert) => void }) : null;
-        if (!probe) return;
-        probe.genieAlertProbe = (alert) => { raise.current(alert); const activityLog = probeLog.current; void activityLog?.probe?.({ alert }); };
-        return () => { delete probe.genieAlertProbe; };
-    }, []);
-}
-
 /**
  * THE DRIFT WATCHER'S ALARM (core/toolchain-alerts.ts): the toolchain probe's statuses arrive with the feature data; a
  * tool newly under its security floor raises the `ghsecurity` alert once — the sound and notification the person set
@@ -1070,6 +1019,15 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
             />
         );
     }
+    if (view.kind === 'compliance') {
+        const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
+        const only = remote.state?.readonly === true ? 'This link only reads.' : remote.state?.viewOnly === true ? 'This phone only watches.' : null;
+        return (
+            <MobileCompliance workspaceName={ws?.name ?? view.workspaceId} reconnecting={reconnecting} onBack={() => { window.history.back(); }}>
+                <ComplianceBody bridge={bridge.compliance} workspaceId={view.workspaceId} readOnly={only} touch onOpenFile={(path) => go({ kind: 'files', workspaceId: view.workspaceId, path, file: true })} />
+            </MobileCompliance>
+        );
+    }
     if (view.kind === 'files') {
         const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
         return <MobileFilesScreen bridge={bridge} workspaceId={view.workspaceId} workspaceName={ws?.name ?? view.workspaceId} path={view.path} file={view.file === true} go={go} />;
@@ -1089,6 +1047,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
             workspaces={snapshot.workspaces}
             selectedWorkspace={view.kind === 'home' ? view.workspaceId : null}
             onSelectWorkspace={(workspaceId) => { window.history.replaceState(null, '', `${window.location.pathname}${mobileHash({ kind: 'home', workspaceId })}`); setHash(window.location.hash); }}
+            onOpenCompliance={(workspaceId) => go({ kind: 'compliance', workspaceId })}
             onOpenFiles={(workspaceId) => go({ kind: 'files', workspaceId, path: '' })}
             agents={{
                 rows: snapshot.workspaces === null ? null : snapshot.agents,
@@ -1296,22 +1255,8 @@ function DesktopApp({ bridge }: AppProps) {
     // An alert's own sound file is read by main, by key (Tynn #766 B2): the one player asks through this bridge.
     useEffect(() => { if (resolvedBridge) setCustomSoundLoader((key) => resolvedBridge.features.soundData(key)); }, [resolvedBridge]);
     const keptDrafts = useChatDrafts(resolvedBridge);
-    // An alert's toast (genie#1211): Genie in front → its own, bottom-left, clear of the chat; behind → the OS notification.
-    const [alertToasts, setAlertToasts] = useState<readonly AlertToast[]>([]);
-    const dismissAlert = useCallback((id: string) => setAlertToasts((prev) => prev.filter((t) => t.id !== id)), []);
-    const showAlert = useCallback((toast: { title: string; body: string; color?: string; action?: AlertToast['action']; about?: string; osOnly?: boolean }) => {
-        // `osOnly` (Tynn #1068): what the alert is about already has its own toast here (a notice), so only the OS notification.
-        const { osOnly, ...shown } = toast;
-        const delivery = alertDelivery(typeof document !== 'undefined' && document.hasFocus(), { osOnly: osOnly === true });
-        if (delivery === 'none') return;
-        if (delivery === 'in-app') {
-            const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            setAlertToasts((prev) => withAlert(prev, { id, ...shown }));
-            setTimeout(() => dismissAlert(id), shown.action ? ALERT_ACTION_TOAST_MS : ALERT_TOAST_MS);
-        } else if (typeof Notification !== 'undefined' && Notification.permission !== 'denied') {
-            try { new Notification(toast.title, { body: toast.body }); } catch { /* no notification surface here */ }
-        }
-    }, [dismissAlert]);
+    // An alert's toast (genie#1211), until what it is about no longer waits (use-alerts.ts).
+    const { alertToasts, setAlertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems);
     /*
      * EVERY SOUND HAS A SIGHT (Tynn #1057), KEPT BY GENIE-HOST (Tynn #1139): what sounded is the host's activity log
      * (main/activity-log-host.ts) — the same rows and the same seen state in every window, across a restart of either.
@@ -2382,6 +2327,7 @@ function DesktopApp({ bridge }: AppProps) {
         // The Deck merged into the Dashboard (Tynn #730): what needs the person is the Dashboard's "Needs you" view.
         { id: 'go-needs-you', label: 'Show what needs me', run: () => { setDashboardFilter('needsYou', true); navigate('genie://dashboard'); } },
         { id: 'go-hosting', label: 'Open Hosting', run: () => navigate('genie://hosting') },
+        { id: 'go-compliance', label: 'Open Compliance', run: () => navigate('genie://compliance') },
         { id: 'go-settings', label: 'Open Settings', run: () => navigate('genie://settings') },
         { id: 'add-workspace', label: 'Add a workspace…', run: () => previewAdd() },
         // genie#1278 C1: paste a share link, or find my workstations — for the role Tynn gave this machine (the same in either Tynn role).
@@ -2663,6 +2609,7 @@ function DesktopApp({ bridge }: AppProps) {
             onOpenSiteInYourBrowser={resolvedBridge?.sitePanels ? (host: string) => resolvedBridge.features.act({ kind: 'hosting.openInYourBrowser', host }).then(
                 () => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error: refusalReason(error) })) : undefined}
             activity={resolvedBridge?.activity}
+            compliance={resolvedBridge?.compliance}
             tynnBoard={tynnBoardHost}
             tynnIssues={tynnIssuesHost}
             readCommits={resolvedBridge ? (workspaceId, since) => resolvedBridge.workspaces.commitsSince(workspaceId, since).then((r) => {

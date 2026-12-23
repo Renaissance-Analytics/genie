@@ -148,7 +148,13 @@ describe('the capability table', () => {
         expect(capabilityOf('activityLog.see')).toBe('read');
         expect(capabilityOf('activityLog.probe')).toBe('local');
         // 204 with `workspaces.moveCancel` (Tynn #1140): a write, workspace-scoped, the host owner's only, like the move it stops.
-        expect(REMOTE_METHODS.length).toBe(204);
+        // 207 with Compliance (Tynn #510): `compliance.scope` and `compliance.record` (reads) and `compliance.answer` (a
+        // write), workspace-scoped: a share-link guest reaches its own workspace's, as its files and settings.
+        expect(REMOTE_METHODS.length).toBe(207);
+        for (const m of ['compliance.scope', 'compliance.record', 'compliance.answer'] as const) {
+            expect(capabilityOf(m)).toBe(m === 'compliance.answer' ? 'write' : 'read');
+            expect(WORKSPACE_SCOPED_METHODS).toContain(m);
+        }
         expect(capabilityOf('workspaces.moveCancel')).toBe('write');
         expect(WORKSPACE_SCOPED_METHODS).toContain('workspaces.moveCancel');
         expect(capabilityOf('workspaces.movePreview')).toBe('read');
