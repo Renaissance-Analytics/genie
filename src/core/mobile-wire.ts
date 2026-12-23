@@ -156,7 +156,7 @@ export function widenWindow<R extends WireRow>(state: WindowState<R>, rows: read
 
 /** The phone's end: what it holds of one agent's window, rebuilt from pushes; `undefined` = a patch it cannot apply. */
 export class WindowReceiver<R extends WireRow> {
-    #held: { seq: number; rows: readonly R[] } | null = null;
+    #held: { seq: number; rows: readonly R[]; earlier: number | undefined } | null = null;
     #lastBase: WindowRows<R>['base'] | undefined;
 
     apply(seq: number, rows: WindowRows<R>): readonly R[] | undefined {
@@ -169,13 +169,19 @@ export class WindowReceiver<R extends WireRow> {
             if (this.#held === null || this.#held.seq !== rows.base || rows.keep > this.#held.rows.length) return undefined;
             next = rows.keep === this.#held.rows.length && rows.append.length === 0 ? this.#held.rows : [...this.#held.rows.slice(0, rows.keep), ...rows.append];
         }
-        this.#held = { seq, rows: next };
+        // A patch that does not move the window says nothing of it: as many as before.
+        this.#held = { seq, rows: next, earlier: rows.earlier ?? (typeof rows.base === 'number' ? this.#held?.earlier : undefined) };
         this.#lastBase = rows.base;
         return next;
     }
 
     rows(): readonly R[] | null {
         return this.#held?.rows ?? null;
+    }
+
+    /** How many of the ledger's rows are before the window; not known from a host that does not say. */
+    earlier(): number | undefined {
+        return this.#held?.earlier;
     }
 
     /** What a new connection resumes from: the first row, and the last one before the newest (which may still be growing). */

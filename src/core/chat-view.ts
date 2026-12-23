@@ -479,7 +479,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
     let start = conversation && lines !== undefined ? chatTailStart(conversation.rows, lines) : 0;
     // The pages are this agent's once they have been asked about; until then a ledger that was cut has more before it.
     const pages = conversation && older?.agentId === conversation.agent.id ? older : null;
-    const more = pages ? pages.more : older !== undefined && conversation !== null && ledgerCut(conversation.rows, older.tail) !== null;
+    const more = pages ? pages.more : older !== undefined && conversation !== null && ledgerCut(conversation.rows, older.tail, conversation.rowsBefore) !== null;
     let read = conversation;
     if (conversation && start === 0 && pages && pages.rows.length > 0) {
         // In front of the ledger, whose own first row only says rows were left out.

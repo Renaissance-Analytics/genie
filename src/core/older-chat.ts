@@ -90,11 +90,12 @@ export function positionIn(id: string): number | null {
  * the pages start from the end of the log. `null` = not cut: everything is in it.
  *
  * `tail`: these are at most a window on the ledger, opened on its newest `tail` rows (a phone's, core/mobile-wire.ts). One
- * that holds fewer has all of it; one that holds that many may not, and only its host can say.
+ * that holds fewer has all of it; one that holds that many may not. `rowsBefore` is the host's own word for it (Tynn #1260),
+ * and decides: rows too large for one frame are fewer than `tail`, with more before them.
  */
-export function ledgerCut(rows: readonly TimedEvent[], tail?: number, _rowsBefore?: number): { readonly before: number | string | null } | null {
+export function ledgerCut(rows: readonly TimedEvent[], tail?: number, rowsBefore?: number): { readonly before: number | string | null } | null {
     if (rows[0]?.event.kind === 'earlier') return { before: positionIn(rows[1]?.id ?? '') };
-    if (tail !== undefined && rows.length >= tail && rows[0]) return { before: positionIn(rows[0].id) ?? rows[0].id };
+    if (tail !== undefined && (rowsBefore === undefined ? rows.length >= tail : rowsBefore > 0) && rows[0]) return { before: positionIn(rows[0].id) ?? rows[0].id };
     return null;
 }
 

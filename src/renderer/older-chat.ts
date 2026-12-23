@@ -67,8 +67,8 @@ export class OlderChat {
     }
 
     /** The chat on screen, and its ledger as it is now. */
-    sync(agentId: string, ledger: readonly TimedEvent[]): void {
-        const cut = ledgerCut(ledger, this.#kind.tail);
+    sync(agentId: string, ledger: readonly TimedEvent[], rowsBefore?: number): void {
+        const cut = ledgerCut(ledger, this.#kind.tail, rowsBefore);
         const same = this.#pages.agentId === agentId;
         if (cut === null) {
             if (!same || this.#pages.more || this.#pages.paged) this.#start(agentId, null, false);
@@ -168,7 +168,7 @@ function usePages(bridge: GenieBridge | null, detail: ChatDetail | null, kind: O
     useEffect(() => {
         if (ask === null || detail === null || detail.rowsPending === true) return;
         store.connect(ask);
-        store.sync(detail.agent.id, detail.rows);
+        store.sync(detail.agent.id, detail.rows, detail.rowsBefore);
         if (lacks(store.pages)) store.load();
     });
     const retry = useMemo(() => () => store.retry(), [store]);

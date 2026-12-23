@@ -454,7 +454,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         const receiver = windows.receiver(agentId);
         if (push.detail === null) { receiver.reset(); return null; }
         const rows = receiver.apply(push.seq, push.rows);
-        return rows === undefined ? undefined : ({ ...push.detail, rows } as AgentDetail);
+        const rowsBefore = receiver.earlier();
+        return rows === undefined ? undefined : ({ ...push.detail, rows, ...(rowsBefore === undefined ? {} : { rowsBefore }) } as AgentDetail);
     };
     /** Open (or re-open) this connection's window on an agent, resuming from what the phone already holds. */
     const watch = async (agentId: string): Promise<AgentDetail | null> => {
