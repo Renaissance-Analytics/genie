@@ -20,9 +20,10 @@ type Row = GenieSnapshot['agents'][number];
 const atlas = (at: number | null) => ({ id: 'agent_a', name: 'atlas', workspaceId: '__genie__', state: 'idle', reason: null, handoff: at === null ? null : { text: 'done', at } }) as unknown as Row;
 const deck = (ids: readonly string[] | null, more: Partial<GenieSnapshot> = {}): GenieSnapshot => ({ ...EMPTY_SNAPSHOT, deckItems: ids === null ? null : ids.map(item), agents: [atlas(null)], ...more });
 
+let settings: Record<string, boolean> = { notification_sounds: false };
 function Window({ snapshot }: { snapshot: GenieSnapshot }) {
     const { alertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems);
-    useAlerts(snapshot, { notification_sounds: false }, showAlert, undefined);
+    useAlerts(snapshot, settings, showAlert, undefined);
     return <AlertToasts toasts={alertToasts} onDismiss={dismissAlert} />;
 }
 
@@ -31,7 +32,7 @@ let host: HTMLDivElement;
 let root: Root;
 let focused = true;
 beforeEach(() => {
-    g.IS_REACT_ACT_ENVIRONMENT = true; focused = true;
+    g.IS_REACT_ACT_ENVIRONMENT = true; focused = true; settings = { notification_sounds: false };
     vi.spyOn(document, 'hasFocus').mockImplementation(() => focused);
     host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host);
 });
@@ -40,7 +41,7 @@ const show = (snapshot: GenieSnapshot) => act(() => root.render(<Window snapshot
 const said = () => [...host.querySelectorAll('[data-alert-toast]')].map((t) => /about ([^\s×]+)/.exec(t.textContent ?? '')?.[1] ?? t.textContent);
 
 describe('the notice of what waited goes when it is settled', () => {
-    it.each(['appr_1', 'approval:agent_a', 'tynnreq_7', 'council_kit/kit-0001/start', 'q_1', 'msg_1'])('%s, by its id, and no other', (id) => {
+    it.each(['appr_1', 'approval:agent_a', 'tynnreq_7', 'q_1', 'msg_1'])('%s, by its id, and no other', (id) => {
         show(deck([]));
         show(deck([id, 'appr_other']));
         expect(said().sort()).toEqual([id, 'appr_other'].sort());
@@ -86,5 +87,39 @@ describe('the notice of what waited goes when it is settled', () => {
         expect([...open].map((b) => b.split(' ').at(-1))).toEqual(['appr_1', 'appr_2']);
         show(deck(['appr_2']));
         expect([...open].map((b) => b.split(' ').at(-1))).toEqual(['appr_2']);
+    });
+});
+
+describe('what a council asks has a card that stays, so no passing notice says it beside that (Tynn #1199)', () => {
+    const ASK = 'council_kit/kit-0001/start';
+
+    it('with Genie in front the card is all; another approval still has its notice (CONTROL)', () => {
+        show(deck([]));
+        show(deck([ASK, 'appr_1']));
+        expect(said()).toEqual(['appr_1']);
+    });
+
+    it('under Do Not Disturb there is no card, so the notice says it, and goes when it is settled', () => {
+        settings = { notification_sounds: false, do_not_disturb: true };
+        show(deck([]));
+        show(deck([ASK]));
+        expect(said()).toEqual([ASK]);
+        show(deck([]));
+        expect(said()).toEqual([]);
+    });
+
+    it('with Genie behind another app the system says it, and takes it back when it is settled', () => {
+        const open: string[] = [];
+        vi.stubGlobal('Notification', class {
+            static permission = 'granted';
+            constructor(_title: string, readonly options: { body: string }) { open.push(options.body); }
+            close(): void { open.splice(open.indexOf(this.options.body), 1); }
+        });
+        focused = false;
+        show(deck([]));
+        show(deck([ASK]));
+        expect(open).toEqual([expect.stringContaining(ASK)]);
+        show(deck([]));
+        expect(open).toEqual([]);
     });
 });

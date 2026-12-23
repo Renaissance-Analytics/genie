@@ -285,3 +285,46 @@ describe('receive wait — the caller goes away (genie#1360)', () => {
         expect((await second).messages.map((m) => m.text)).toEqual(['for the one still here']);
     });
 });
+
+describe('mail its sender named, after its thread was deleted (Tynn #1199)', () => {
+    const app = { source: { kind: 'genie' as const, id: 'councils', name: 'Councils', workspaceId: 'w' }, label: 'l', subject: 's', level: 'info' as const };
+    const from = 'app:genie:councils' as never;
+    const named = (on: InboxStore, key: string, text = 'the words') => on.send({ from, to: b, text, key, app });
+
+    it('is not sent again, also after a restart; nothing of what it said is kept', async () => {
+        const first = await named(store, 'k1');
+        expect(await store.deleteThread(from, b)).toBe(1);
+        const heard: string[] = [];
+        store.onSend((_to, m) => { heard.push(m.key!); });
+        expect((await named(store, 'k1')).id).toBe(first.id);
+        const reopened = await InboxStore.open(dir);
+        reopened.onSend((_to, m) => { heard.push(m.key!); });
+        expect((await named(reopened, 'k1')).id).toBe(first.id);
+        expect(heard).toEqual([]);
+        expect(reopened.all()).toEqual([]);
+        expect(await readFile(store.mailFile, 'utf8')).not.toContain('the words');
+        // CONTROL: another one goes through.
+        await named(reopened, 'k2');
+        expect(heard).toEqual(['k2']);
+    });
+
+    it('Genie 1’s history coming in does not bring it back', async () => {
+        await named(store, 'k1');
+        await store.deleteThread(from, b);
+        await store.importFromV1({ mail: [], notes: [] }, () => null);
+        await named(store, 'k1');
+        expect(store.all()).toEqual([]);
+    });
+
+    it('the names kept are the last 2000', async () => {
+        const gone = Array.from({ length: 2000 }, (_, i) => ({ key: `old-${i}`, id: `msg_${i}`, seq: i + 1, sentAt: 't' }));
+        await store.send({ from: a, to: b, text: 'x' });
+        await writeFile(store.mailFile, JSON.stringify({ messages: [], cursors: {}, lastSeq: 2000, deletedKeys: gone }));
+        const full = await InboxStore.open(dir);
+        await named(full, 'newest');
+        await full.deleteThread(from, b);
+        const kept = (JSON.parse(await readFile(full.mailFile, 'utf8')) as { deletedKeys: { key: string }[] }).deletedKeys;
+        expect(kept).toHaveLength(2000);
+        expect([kept[0]!.key, kept.at(-1)!.key]).toEqual(['old-1', 'newest']);
+    });
+});
