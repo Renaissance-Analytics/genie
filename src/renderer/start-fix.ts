@@ -1,5 +1,5 @@
-import type { StartFix } from '../core/claude-start-failure.js';
-import type { ClaudeConfigRepair } from '../core/claude-config-repair.js';
+import { START_FIXES, type StartCause, type StartFix } from '../core/claude-start-failure.js';
+import { repairAsk, type ClaudeConfigRepair } from '../core/claude-config-repair.js';
 import type { StartFixAnswer } from './components/StartFailureCard.js';
 import { toolchainRefusalOf, type FeatureAction, type FeatureData } from './features.js';
 
@@ -27,6 +27,16 @@ export interface StartFixActions {
 /** Where a phone's person signs Claude Code in again: on the machine Genie runs on, whose browser opens the sign-in page. */
 export const signInThere = (host: string): string => `Sign in again in Genie on ${host}.`;
 
+/**
+ * What a phone says INSTEAD of a button that could only be refused; `undefined` = it has its button. A sign-in is finished on
+ * the machine itself; its programs and Claude Code's settings file are its owner's to change (Tynn #1226).
+ */
+export function insteadOfButton(cause: StartCause, host: string, owner: boolean): string | undefined {
+    const { fix } = START_FIXES[cause];
+    if (!owner && (fix === 'sign-in' || fix === 'update' || fix === 'repair')) return `Only the owner of ${host} can do this, in Genie there.`;
+    return fix === 'sign-in' ? signInThere(host) : undefined;
+}
+
 /** What a PHONE does for the same buttons (Tynn #1220). `bridge` is its connection to the host, `host` that machine's name. */
 export function phoneStartFixes(bridge: PhoneBridge, host: string): StartFixActions {
     return {
@@ -45,6 +55,16 @@ export async function fixStart(agentId: string, fix: StartFix, actions: StartFix
     const told = (r: Answer): StartFixAnswer => (r.ok ? { ok: true } : { ok: false, reason: r.reason });
     if (fix === 'sign-in') return told(await actions.signIn(agentId));
     if (fix === 'new-conversation') return told(await actions.fresh(agentId));
+    if (fix === 'repair') {
+        // The file is the person's: what would be done is said first, and only the yes to that does it.
+        const step = async (agreed: string | null): Promise<StartFixAnswer> => {
+            const answer = await actions.repair(agentId, agreed);
+            if (!answer.ok) return { ok: false, reason: answer.reason };
+            if (!answer.done) return { ok: false, ask: { ...repairAsk(answer.plan), go: () => step(answer.plan.agreed) } };
+            return told(await actions.restart(agentId));
+        };
+        return step(null);
+    }
     if (fix === 'update') {
         const update: FeatureAction = { kind: 'toolchain.update', tool: 'claude-code' };
         const refused = toolchainRefusalOf(update, await actions.act(update));

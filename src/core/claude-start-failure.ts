@@ -32,12 +32,19 @@ export function startProblemWords(problem: string): string {
     return DRIVER_WORDS.test(problem) ? QUIT_AT_START : problem;
 }
 
-/** In this order: a signed-out Claude Code asked for a conversation says both. */
+/** In this order: a damaged settings file is behind whatever else is said, and a signed-out Claude Code asked for a conversation says both. */
 const CAUSES: ReadonlyArray<readonly [Exclude<StartCause, 'unknown'>, RegExp]> = [
+    // Its own .claude.json only (Tynn #1226): a file of any other name is not the one the repair puts right.
+    ['config-damaged', /^Claude configuration file at .+[\\/]\.claude\.json is corrupted: |^Configuration error in .+[\\/]\.claude\.json: /],
     ['signed-out', /^Not logged in\b|\bPlease run \/login\b/],
     ['no-conversation', /^No conversation found (?:with session ID\b|to continue\b)/],
+    ['conversation-id', /^Error: --resume requires a valid session ID\b/],
     ['too-old', /^error: unknown option '|^It looks like your version of Claude Code \(.+\) needs an update/],
     ['settings', /^Error processing (?:--)?settings: |^Error: (?:Settings file (?:not found|exceeds)|Invalid JSON provided to --settings)/],
+    // Measured: 2.0.10 and 2.1.100 quit on a server they do not accept; from 2.1.294 on it starts without it.
+    ['mcp-server', /: Does not adhere to MCP server configuration schema\b/],
+    // Genie's own list (`--mcp-config`), written anew for every start. A project's .mcp.json is not read this way.
+    ['mcp-list', /^Error: Invalid MCP configuration:/],
 ];
 
 const WORDS: Readonly<Record<StartCause, string>> = {
@@ -45,10 +52,10 @@ const WORDS: Readonly<Record<StartCause, string>> = {
     'signed-out': 'Claude Code is signed out, so it did not start.',
     'no-conversation': 'Claude Code does not have this conversation on this account, so it did not start.',
     settings: 'Claude Code refused a settings file, so it did not start.',
-    'conversation-id': QUIT_AT_START,
-    'config-damaged': QUIT_AT_START,
-    'mcp-list': QUIT_AT_START,
-    'mcp-server': QUIT_AT_START,
+    'conversation-id': 'The conversation this agent was in has an id Claude Code does not accept, so it did not start.',
+    'config-damaged': 'Claude Code’s own settings file, .claude.json, is damaged, so it did not start.',
+    'mcp-list': 'Claude Code could not read the list of MCP servers Genie wrote for this start. Genie writes a new one each time.',
+    'mcp-server': 'This Claude Code is too old for an MCP server this agent uses, so it did not start.',
     unknown: QUIT_AT_START,
 };
 
@@ -57,12 +64,15 @@ export const START_FIXES: Readonly<Record<StartCause, { readonly fix: StartFix; 
     'signed-out': { fix: 'sign-in', label: 'Sign in again', busy: 'Opening…' },
     'no-conversation': { fix: 'new-conversation', label: 'Start a new conversation', busy: 'Starting…' },
     settings: { fix: 'retry', label: 'Try again', busy: 'Starting…' },
-    'conversation-id': { fix: 'retry', label: 'Try again', busy: 'Starting…' },
-    'config-damaged': { fix: 'retry', label: 'Try again', busy: 'Starting…' },
+    'conversation-id': { fix: 'new-conversation', label: 'Start a new conversation', busy: 'Starting…' },
+    'config-damaged': { fix: 'repair', label: 'Repair it', busy: 'Looking…' },
     'mcp-list': { fix: 'retry', label: 'Try again', busy: 'Starting…' },
-    'mcp-server': { fix: 'retry', label: 'Try again', busy: 'Starting…' },
+    'mcp-server': { fix: 'update', label: 'Update Claude Code', busy: 'Updating…' },
     unknown: { fix: 'retry', label: 'Try again', busy: 'Starting…' },
 };
+
+/** Its advice to mend the file by hand: the card's button does that. */
+const BY_HAND = /^Fix the JSON in .+, or move the file aside\b/;
 
 const LINES = 8;
 const LINE_CHARS = 300;
@@ -113,6 +123,7 @@ export function claudeStartFailure(failure: string | null, code: number | null, 
     const lines = stderr.map((line) => line.replace(ESCAPES, '').trim()).filter((line) => line !== '');
     const cause = CAUSES.find(([, text]) => lines.some((line) => text.test(line)))?.[0] ?? 'unknown';
     // A crash prints its stack last: the frames push out the line that says what happened.
-    const said = lines.filter((line) => !/^at .+[:(]/.test(line)).slice(-LINES).map(shownLine);
+    const told = cause === 'config-damaged' ? [...new Set(lines)].filter((line) => !BY_HAND.test(line)) : lines;
+    const said = told.filter((line) => !/^at .+[:(]/.test(line)).slice(-LINES).map(shownLine);
     return { cause, words: cause === 'unknown' && said.length === 0 ? 'Claude Code quit as it started and gave no reason.' : WORDS[cause], said, ended: endedWords(code, signal) };
 }

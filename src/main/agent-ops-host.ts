@@ -194,8 +194,18 @@ export async function restartAgent(ports: AgentRestartPorts, agentId: string, ki
     return (await cleared) ? { ok: true, kind: 'fresh', discarded: plan.discards } : UNKNOWN;
 }
 
-export async function repairClaudeConfigFor(_ports: Pick<AgentOpsPorts, 'log' | 'repairClaudeConfig'> & { registry: Pick<AgentOpsPorts['registry'], 'find'> }, _agentId: string, _agreed: string | null): Promise<ClaudeConfigRepair> {
-    return { ok: false, reason: 'not built' };
+/**
+ * CLAUDE CODE'S DAMAGED .claude.json (Tynn #1226), asked for from the card of an agent that could not start. The file is the
+ * account's, not the agent's. The log has the agent and what was put, never the file's place or content.
+ */
+export async function repairClaudeConfigFor(ports: Pick<AgentOpsPorts, 'log' | 'repairClaudeConfig'> & { registry: Pick<AgentOpsPorts['registry'], 'find'> }, agentId: string, agreed: string | null): Promise<ClaudeConfigRepair> {
+    const record = ports.registry.find(agentId);
+    if (!record) return UNKNOWN;
+    if (record.provider !== 'claude') return { ok: false, reason: `${record.name} does not run on Claude Code.` };
+    if (!ports.repairClaudeConfig) return { ok: false, reason: 'This Genie cannot repair it.' };
+    const answer = await ports.repairClaudeConfig(agreed);
+    if (answer.ok && answer.done && answer.put !== null) ports.log?.(`claude config repaired agent=${record.id} put=${answer.put}`);
+    return answer;
 }
 
 function planFor(ports: AgentOpsPorts, record: AgentRecord, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[]): { ok: true; plan: DeletePlan } | Refusal {
