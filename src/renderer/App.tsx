@@ -1025,6 +1025,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 draft={councilAsk.draftFor(agentId)}
                 onDraftTaken={councilAsk.taken}
                 needs={(deckItems ?? []).filter((i) => i.agentId === agentId)}
+                refusedAnswer={refusedAnswer}
                 answering={inFlight}
                 onAnswer={answer}
                 sendRefusal={sendRefusal ?? note}
