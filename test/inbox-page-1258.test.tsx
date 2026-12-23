@@ -103,6 +103,8 @@ describe('in the window', () => {
         const lit = /data-nav="genie:\/\/mail"[^>]*data-active="true"/;
         expect(renderToStaticMarkup(shell('genie://mail'))).toMatch(lit);
         expect(renderToStaticMarkup(shell('genie://mail/m4'))).toMatch(lit);
+        // An address kept from when it was a panel over the Dashboard: not the Dashboard's row.
+        expect(renderToStaticMarkup(shell('genie://dashboard?inbox=you'))).toMatch(lit);
         const elsewhere = renderToStaticMarkup(shell('genie://dashboard'));
         expect(elsewhere).toContain('data-nav="genie://mail"');
         expect(elsewhere).not.toMatch(lit);
