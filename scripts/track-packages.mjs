@@ -228,8 +228,29 @@ export async function layoutHost({ unpackedApp, asarDir, dist, runtimeDir, out, 
     return { files: planned.size - skip.size, leftOut: left };
 }
 
+/** Genie's licence and the notices of the parts others made: in every package and beside every launcher (Tynn #1202). */
+export const LICENCE_FILES = ['LICENSE', 'NOTICE'];
+
+/** Where a package of `track` keeps them: the app's are resources (electron-builder.yml), the others' at the top. */
+export function licencePaths(track) {
+    return LICENCE_FILES.map((f) => (track === 'client' ? `resources/${f}` : f));
+}
+
+/** Stub (Tynn #1202): the tests come first. */
+export async function copyLicences(_from, _to) {}
+
+/** The launcher's package: the launcher. */
+export async function layoutLauncher({ program, out, platform }) {
+    await rm(out, { recursive: true, force: true });
+    await copyInto(program, join(out, programName('launcher', platform)));
+}
+
 /** What a package of `track` must hold on `platform`-`arch`. */
 function requiredOf(track, platform, arch) {
+    return [...programsOf(track, platform, arch), ...licencePaths(track)];
+}
+
+function programsOf(track, platform, arch) {
     const own = `${platform}-${arch}`;
     if (track === 'client') return [programName(track, platform), 'resources/app.asar'];
     if (track === 'browser') return ['browser.json'];
@@ -262,8 +283,8 @@ export function trackTreeProblems({ track, platform, arch = 'x64', files: list, 
         problems.push(...hostLeftovers(list, platform, arch));
     }
     if (track === 'browser') {
-        // No second copy of the app: anything but browser.json is the client's, and the browser runs the client's build.
-        for (const f of list) if (f !== 'browser.json') problems.push({ file: f, why: 'the client\'s: the browser runs the installed client build' });
+        // No second copy of the app: anything but browser.json and the licence files is the client's, and the browser runs the client's build.
+        for (const f of list) if (f !== 'browser.json' && !LICENCE_FILES.includes(f)) problems.push({ file: f, why: 'the client\'s: the browser runs the installed client build' });
     }
     if (track === 'client') {
         // What the client's app.asar may hold: the app (dist, package.json) and its production modules. Anything else at its

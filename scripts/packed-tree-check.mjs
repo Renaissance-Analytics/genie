@@ -69,6 +69,9 @@ export function required({ platform = 'win32', arch = 'x64' } = {}) {
         'Genie.exe',
         'resources/app.asar',
         'resources/bin/genie-launch.exe',
+        // Genie's licence and what others' parts ask to be kept (Tynn #1202).
+        'resources/LICENSE',
+        'resources/NOTICE',
         ...['pty.node', 'conpty.node', 'conpty_console_list.node', 'winpty.dll', 'winpty-agent.exe', 'conpty/conpty.dll', 'conpty/OpenConsole.exe']
             .map((f) => `${NODE_PTY}prebuilds/${own}/${f}`),
         `${NODE_PTY}build/Release/conpty/conpty.dll`,

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { claimsIn } from '../src/core/compliance/claims.js';
 import { CREDIT, noticeFile, NOTICES } from '../src/core/compliance/content/notices.js';
 import { SOURCES } from '../src/core/compliance/content/sources.js';
+import { LICENSOR } from '../src/core/licensor.js';
 
 /**
  * WHERE THE COMPLIANCE CONTENT COMES FROM, AND ON WHAT TERMS (Tynn #509). The content folder has a NOTICE and its own
@@ -16,7 +17,7 @@ const CONTENT = 'src/core/compliance/content';
 const text = (path: string) => readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
 const oneLine = (s: string) => s.replace(/\s+/g, ' ');
 /** The person approved this line. It is used as it is, and nothing is added to it. */
-const APPROVED = "produced with OpenAI Codex for Wishborn, revised by Genie's maintainers";
+const APPROVED = `produced with OpenAI Codex for ${LICENSOR}, revised by Genie's maintainers`;
 const CC_BY = 'https://creativecommons.org/licenses/by/4.0/';
 
 describe('the content folder has its NOTICE', () => {
@@ -80,7 +81,7 @@ describe('Genie\'s LICENSE', () => {
         const licence = text('LICENSE');
         const ours = licence.slice(0, licence.indexOf('# PolyForm Noncommercial License 1.0.0'));
         expect(ours).not.toMatch(/All rights reserved/i);
-        for (const s of ['Both apply', 'Commercial use needs a separate written agreement with Wishborn', 'It is not an "open source" licence', 'Keep the credit', 'Do not rebrand it', 'Say what you changed', 'No rights to the marks']) expect(oneLine(ours), s).toContain(s);
+        for (const s of ['Both apply', `Commercial use needs a separate written agreement with ${LICENSOR}`, 'It is not an "open source" licence', 'Keep the credit', 'Do not rebrand it', 'Say what you changed', 'No rights to the marks']) expect(oneLine(ours), s).toContain(s);
         // These lines travel with every copy: the PolyForm text says so of lines that begin this way.
         expect(ours.split('\n').filter((l) => l.startsWith('Required Notice: ')).length).toBe(2);
     });

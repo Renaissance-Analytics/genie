@@ -110,6 +110,13 @@ cat "$SETUP_LOG"
 for t in launcher client browser host; do
     [ -f "$CODE/$t/$BUILD/.complete" ] && [ -f "$CODE/$t/$BUILD/manifest.json.sig" ] || fail "$t $BUILD is not complete in $CODE/$t"
 done
+# Installed, every part carries Genie's licence and the notices (Tynn #1202): the files of this tree, byte for byte.
+for f in LICENSE NOTICE; do
+    for at in "launcher/$BUILD/$f" "client/$BUILD/resources/$f" "browser/$BUILD/$f" "host/$BUILD/$f"; do
+        cmp "$ROOT/$f" "$CODE/$at" || fail "the installed $at is not this Genie's $f"
+        echo "INSTALLED $at"
+    done
+done
 [ "$(readlink "$H/.local/bin/genie")" = "$CODE/launcher/$BUILD/genie" ] || fail "~/.local/bin/genie does not point at the installed launcher ($(readlink "$H/.local/bin/genie"))"
 ENTRY="$H/.local/share/applications/genie.desktop"
 [ -f "$ENTRY" ] || fail "no desktop entry"

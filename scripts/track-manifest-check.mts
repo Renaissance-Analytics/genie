@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readArchive } from './pack-track.mjs';
+import { licencePaths } from './track-packages.mjs';
 import { clientOf, verifyManifest, type PackageTrack } from '../src/core/track-manifest.js';
 
 const [dir, keyFile] = process.argv.slice(2);
@@ -52,6 +53,11 @@ for (const stem of stems) {
         listed.delete(e.path);
     }
     say(bad === 0 && listed.size === 0, `${stem}: ${entries.length} files, each its manifest's (${bad} wrong, ${listed.size} missing)`);
+    // The licence and the notices, read out of the package itself (Tynn #1202).
+    const packed = (path: string) => entries.find((e) => e.path === path)?.data.toString('utf8') ?? '';
+    const [licence, notice] = licencePaths(track) as [string, string];
+    say(packed(licence).includes('# PolyForm Noncommercial License 1.0.0') && packed(licence).includes('Added conditions: no rebranding'), `${stem}: carries Genie's licence (${licence})`);
+    say(packed(notice).includes('MIT License') && packed(notice).includes('SIL OPEN FONT LICENSE') && packed(notice).includes('Creative Commons Zero'), `${stem}: carries the notices of the parts others made (${notice})`);
     if (track === 'host' || track === 'browser') say(clientOf(v.manifest) !== null, `${stem}: names the client it ${track === 'host' ? 'ships with' : 'runs on'} (${v.manifest.withClient})`);
     else say(clientOf(v.manifest) === null && v.manifest.withClient === undefined, `${stem}: names no client`);
 
@@ -74,7 +80,7 @@ for (const t of ['host', 'browser']) {
     if (!stem) continue;
     const m = JSON.parse(readFileSync(join(dir, `${stem}.manifest.json`), 'utf8')) as { withClient?: string; files?: Array<{ path: string }> };
     say(m.withClient === builds.get('client'), `the ${t} names the client packed beside it (${m.withClient} = ${builds.get('client')})`);
-    if (t === 'browser') say(JSON.stringify(m.files?.map((f) => f.path)) === '["browser.json"]', 'the browser carries no second copy of the app (browser.json alone)');
+    if (t === 'browser') say(JSON.stringify(m.files?.map((f) => f.path)) === '["LICENSE","NOTICE","browser.json"]', 'the browser carries no second copy of the app (browser.json and the licence files alone)');
 }
 console.log(`### track-manifest=${failed === 0 ? 'PASS' : 'FAIL'} (${failed} failed)`);
 process.exit(failed === 0 ? 0 : 1);

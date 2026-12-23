@@ -140,9 +140,16 @@ for ($i = 0; $i -lt 30 -and (Test-Path (Join-Path $Prog 'packages')); $i++) { St
 # --- 2. what it put where ----------------------------------------------------------------------------------------------
 $nsis = @(Get-ChildItem -Recurse -File $Prog | ForEach-Object { $_.FullName.Substring($Prog.Length + 1) })
 Write-Output "the NSIS folder holds: $($nsis -join ', ')"
-$extra = @($nsis | Where-Object { $_ -ne 'Genie.exe' -and $_ -ne 'Uninstall Genie.exe' })
+$extra = @($nsis | Where-Object { $_ -notin @('Genie.exe', 'Uninstall Genie.exe', 'LICENSE', 'NOTICE') })
 if (-not ($nsis -contains 'Genie.exe')) { Fail "the launcher is not at $Prog\Genie.exe" }
-if ($extra.Count -gt 0) { Fail "the NSIS folder holds more than the launcher: $($extra -join ', ')" }
+if ($extra.Count -gt 0) { Fail "the NSIS folder holds more than the launcher and the licence files: $($extra -join ', ')" }
+# Installed, every part carries Genie's licence and the notices (Tynn #1202): the files of this tree, byte for byte.
+foreach ($f in @('LICENSE', 'NOTICE')) {
+    foreach ($at in @((Join-Path $Prog $f), (Join-Path $Code "client\$build\resources\$f"), (Join-Path $Code "browser\$build\$f"), (Join-Path $Code "host\$build\$f"))) {
+        if (-not (Test-Path $at) -or (Get-FileHash $at).Hash -ne (Get-FileHash (Join-Path $Repo $f)).Hash) { Fail "the installed $at is not this Genie's $f" }
+        Write-Output "INSTALLED $at"
+    }
+}
 $launcherVersion = (& (Join-Path $Prog 'Genie.exe') version | Out-String).Trim()
 if ($launcherVersion -ne $build) { Fail "Genie.exe is not the launcher of this build (it says '$launcherVersion')" }
 foreach ($t in @('client', 'browser', 'host')) {
