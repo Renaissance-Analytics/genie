@@ -51,7 +51,7 @@ describe('a pressed approval', () => {
     it('comes back when the host refuses, with the reason, the note that was written and buttons that work', async () => {
         await show([item('appr_1')]);
         const field = () => host.querySelector<HTMLInputElement>('input[data-approval-note], [data-approval-note] input');
-        const open = host.querySelector<HTMLElement>('[data-approval-add-note]');
+        const open = host.querySelector<HTMLElement>('[data-approval-note-open]');
         if (open) await act(async () => { open.click(); });
         await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), 'after lunch'); field()!.dispatchEvent(new Event('input', { bubbles: true })); });
         await press('reject');

@@ -228,6 +228,20 @@ const shown = (part) => until(`the toast of ${part}`, () => toast(part), 45_000)
 const gone = (part) => until(`the toast of ${part} to leave`, async () => (await toast(part)) === null, 45_000);
 /** A real press on the toast's own button. */
 const press = (part, option) => ev((want, opt) => { const t = [...document.querySelectorAll('[data-approval-toast^="council_"]')].find((x) => x.getAttribute('data-approval-toast').includes(want)); const b = t?.querySelector(`[data-approval-option="${opt}"]`); if (!b) return false; b.click(); return true; }, part, option);
+/** Its "Add a note" pressed, when its field is not there yet (Tynn #1255). */
+const openNote = async (part) => {
+    await ev((want) => { [...document.querySelectorAll('[data-approval-toast^="council_"]')].find((x) => x.getAttribute('data-approval-toast').includes(want))?.querySelector('[data-approval-note-open]')?.click(); return true; }, part);
+    await sleep(200);
+};
+/** On the page of a proposal: its Reject or Approve over what was objected, or the answer only that page has. */
+const onPage = async (ref, selectors) => {
+    await ev((slug, r) => { window.location.hash = `#genie://councils/${slug}/${r}`; return true; }, 'ui-kit', ref);
+    for (const selector of selectors) {
+        if (!(await until(selector, () => ev((s) => { const b = document.querySelector(s); if (!b || b.disabled) return false; b.click(); return true; }, selector), 20_000))) return false;
+        await sleep(300);
+    }
+    return true;
+};
 /** Typed into that toast's note field, as the person does. */
 const typeNote = (part, text) => ev((want, words) => {
     const t = [...document.querySelectorAll('[data-approval-toast^="council_"]')].find((x) => x.getAttribute('data-approval-toast').includes(want));
@@ -373,7 +387,7 @@ async function cards() {
     // 2. THREE PROPOSALS.
     await until('the first proposal', async () => (await first())?.id.startsWith('council_'), 10_000);
     await smallEnough('2', 'three-proposals', 3);
-    check(await click('[data-approval-add-note]') && await there('[data-approval-toast] [data-approval-note]'), '2c-the-note-opens-on-a-click');
+    check(await click('[data-approval-note-open]') && await there('[data-approval-toast] [data-approval-note]'), '2c-the-note-opens-on-a-click');
     await shot('2-the-note-is-open');
     check(await click('[data-toast-more]') && Boolean(await until('the list', async () => (await cardsNow())?.drawn === 3, 5_000)), '2d-the-rest-opens-as-a-list');
     const list = await cardsNow();
@@ -464,10 +478,11 @@ try {
     // 1. THE OWNER'S GATE.
     const gated = await propose('gated');
     const words = await shown(`${gated}/start`) ?? '';
-    check([`planner asks to put ${gated} to the council UI kit`, 'Approve opens the vote now', 'planner wrote, title: Use tabs for indentation', 'planner wrote, for it: Each reader'].every((w) => words.includes(w)), '1a-the-gate-says-what-is-asked-and-what-to-do', words.slice(0, 240));
+    check([`planner asks to put ${gated} to the council UI kit`, 'Approve opens the vote now', 'planner wrote, title: Use tabs for indentation', 'Read it'].every((w) => words.includes(w)), '1a-the-gate-says-what-is-asked-and-what-to-do', words.slice(0, 240));
     // SAID ONCE (Tynn #1199): the card that stays, and no passing notice beside it.
     const passing = (await passingNow()).filter((t) => t.includes('Waits for approval'));
     check(passing.length === 0, '1g-no-passing-notice-says-it-beside-its-card', JSON.stringify(passing));
+    await openNote(`${gated}/start`);
     check(await noteSays(`${gated}/start`) === 'Note for planner (optional)', '1h-the-note-at-the-gate-is-for-its-agent', String(await noteSays(`${gated}/start`)));
     await shot('1-gate-in-the-window');
     // CONTROL: a passing notice of something with no card is drawn in this window, now.
@@ -497,10 +512,10 @@ try {
     await vote('checker', convention, 'approve');
     await vote('builder', convention, 'object', { impacts: [{ target: 'the diff viewer', severity: 'blocker', note: 'It draws a tab as one column, so every review becomes unreadable.' }], reason: 'The viewer has no tab setting yet.', alternative: 'Do it after the viewer has one.' });
     const conflict = await shown(`${convention}/1/escalated`) ?? '';
-    check(['you decide', 'builder objects: blocker for the diff viewer', 'Instead: Do it after', 'Approve accepts it over every objection below'].every((w) => conflict.includes(w)), '2a-each-objection-is-listed', conflict.slice(0, 300));
+    check(['you decide', 'no round is left', 'Approve it on its page, over the objections you read there', 'Read it'].every((w) => conflict.includes(w)) && await ev(() => !document.querySelector('[data-approval-toast] [data-approval-option="approve"]')), '2a-it-is-short-and-approved-only-where-the-objections-are', conflict.slice(0, 300));
     check(!conflict.includes('..'), '2d-each-sentence-ends-once');
     await shotOf('2-escalation', `${convention}/1/escalated`);
-    await shotOf('2-escalation-the-objection', `${convention}/1/escalated`, true);
+    await openNote(`${convention}/1/escalated`);
     // THE NOTE (Tynn #1199): everyone on it reads it, so it may hold no value of the workspace's env.
     check(await noteSays(`${convention}/1/escalated`) === 'Note for everyone on this proposal (optional)', '2e-the-note-field-says-who-reads-it', String(await noteSays(`${convention}/1/escalated`)));
     await typeNote(`${convention}/1/escalated`, `Set it to ${ENV_VALUE} first`);
@@ -509,8 +524,13 @@ try {
     check(refused.includes('Nothing was recorded') && !refused.includes(ENV_VALUE), '2f-a-note-with-an-env-value-is-refused-by-its-name', refused.slice(-260));
     check((await council('planner', { action: 'get', ref: convention })).proposal?.state === 'escalated', '2g-and-nothing-was-decided');
     await shotOf('2-note-refused', `${convention}/1/escalated`);
-    await typeNote(`${convention}/1/escalated`, 'Go ahead, the viewer is next');
-    check(await press(`${convention}/1/escalated`, 'approve') && Boolean(await gone(`${convention}/1/escalated`)), '2b-approve-takes-it-away');
+    // APPROVED WHERE THE OBJECTIONS ARE READ (Tynn #1255): each confirmed, then why, then Approve.
+    check(await onPage(convention, ['[data-council-seen]']), '2b-the-objection-is-confirmed-on-its-page');
+    check(await ev(() => ['the diff viewer', 'Do it after the viewer has one'].every((w) => document.querySelector('[data-surface="councils"]').textContent.includes(w))), '2a-each-objection-is-listed-there');
+    await ev((words) => { const t = document.querySelector('[data-council-decide] textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, words); t.dispatchEvent(new Event('input', { bubbles: true })); return true; }, 'Go ahead, the viewer is next');
+    await shot('2-escalation-on-its-page');
+    check(await onPage(convention, ['[data-council-decision="approve"]']) && Boolean(await until('it to be settled', async () => !(await waitingHere()).some((id) => id.includes(`${convention}/1/escalated`)))), '2b-approve-takes-it-away');
+    await ev(() => { window.location.hash = '#genie://dashboard'; return true; });
     const over = await council('builder', { action: 'ruling', ref: convention });
     check(over.verified === true && over.ruling.override?.acknowledged?.length === 1 && over.ruling.decided_by === `owner:${USER.id}`, '2c-the-ruling-says-the-owner-decided-over-that-objection', JSON.stringify(over.ruling.override));
 
@@ -523,18 +543,22 @@ try {
     await vote('checker', soft, 'approve');
     await vote('builder', soft, 'object', { impacts: [{ target: 'the diff viewer', severity: 'major', note: 'Reviews are harder to read until it has a tab setting.' }] });
     const below = await shown(`${soft}/1/below`) ?? '';
-    check(below.includes('It is approved already') && below.includes('builder objects'), '3a-it-is-approved-and-says-who-objected', below.slice(0, 200));
+    check(below.includes('It is approved already') && below.includes('Read it'), '3a-it-is-approved-and-the-objections-are-to-be-read', below.slice(0, 200));
     await shotOf('3-below-the-threshold', `${soft}/1/below`);
-    check(await press(`${soft}/1/below`, 'acknowledge') && Boolean(await gone(`${soft}/1/below`)), '3b-acknowledge-takes-it-away');
+    check(await onPage(soft, ['[data-council-answer="acknowledge"]']) && Boolean(await until('it to be settled', async () => !(await waitingHere()).some((id) => id.includes(`${soft}/1/below`)))), '3b-acknowledge-on-its-page-takes-it-away');
+    await ev(() => { window.location.hash = '#genie://dashboard'; return true; });
 
     // 4 and 5. A MEMBER WHO MUST VOTE IS TAKEN OUT OF GENIE DURING A VOTE.
     const full = await propose('full');
     await vote('planner', full, 'approve');
     await ev((id) => window.genieTest.agents.delete(id, 'unmount', [], false).then((r) => JSON.stringify(r)), AGENTS.builder);
+    await until('both to wait', async () => (await waitingHere()).length === 2, 45_000);
+    await sleep(500);
+    await ev(() => { document.querySelector('[data-toast-more]')?.click(); return true; });
     const quorum = await shown(`${full}/1/quorum`) ?? '', member = await shown('member/') ?? '';
     check(quorum.includes('builder can no longer vote') && quorum.includes('Let it run'), '4a-the-quorum-cannot-be-met', quorum.slice(0, 200));
     check(member.includes('builder is suspended') && member.includes('No vote can start on style in ui'), '5a-the-missing-member-and-what-it-blocks', member.slice(0, 240));
-    const notes = await ev(`[...document.querySelectorAll('[data-approval-toast^="council_"]')].map((t) => [t.getAttribute('data-approval-toast').includes('/member/'), t.querySelector('[data-approval-note]') !== null])`);
+    const notes = await ev(`[...document.querySelectorAll('[data-approval-toast^="council_"]')].map((t) => [t.getAttribute('data-approval-toast').includes('/member/'), t.querySelector('[data-approval-note], [data-approval-note-open]') !== null])`);
     check(notes.length === 2 && notes.every(([gone, note]) => gone !== note), '5c-no-note-is-offered-for-the-one-that-is-gone', JSON.stringify(notes));
     await shotOf('4-quorum', `${full}/1/quorum`);
     await shotOf('5-member-gone', 'member/');

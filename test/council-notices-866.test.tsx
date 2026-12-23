@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { alertsBetween } from '../src/core/alert-diff.js';
 import { toastFor } from '../src/core/alerts.js';
 import { EMPTY_TOASTS, isApprovalToast, toastReducer, toastView } from '../src/core/approval-toasts.js';
+import { readsOnPage } from '../src/core/council-deck.js';
 import { PRESETS, verifyRecord } from '../src/core/council/index.js';
 import { needsYouCount, type DeckItem } from '../src/core/deck.js';
 import { filterSnapshotForWorkspace } from '../src/core/remote-protocol.js';
@@ -199,7 +200,7 @@ describe('who is told of what (spec §6): exactly these, once each', () => {
         expect(sent).not.toMatch(/nonce|ballot_sig|secret_key/);
     });
 
-    it('with votes for the owner only, no mail names a voter, a verdict or a word of it; the owner’s item does', async () => {
+    it('with votes for the owner only, no mail names a voter, a verdict or a word of it; the owner’s item leads to the page that does', async () => {
         const r = await rig({ charter: { ballot_visibility: 'owner_only' }, workflow: ONE_ROUND });
         await escalate(r);
         await r.told();
@@ -207,7 +208,7 @@ describe('who is told of what (spec §6): exactly these, once each', () => {
         expect(mine.length).toBe(10);
         for (const m of mine) { expect(m.body.votes).toEqual([]); expect(m.text).not.toMatch(/diff|blocker|"object"|agent-b/); }
         expect(mine.at(-1)!.body).toMatchObject({ objections: 1, hidden: expect.stringContaining('owner only') });
-        expect(r.text(r.items()[0]!)).toContain('name-b objects: blocker for app: breaks the diff. The diff tool cannot read tabs.');
+        expect(r.items()[0]!.link).toBe(`genie://councils/ui-kit/${mine[0]!.body.ref}`);
     });
 });
 
@@ -602,13 +603,17 @@ describe('a member is suspended only when Genie knows it is gone', () => {
 });
 
 describe('what the person decides', () => {
-    it('A PROPOSAL AT THE OWNER’S GATE: all of it, what to do, and Approve opens the vote', async () => {
+    it('A PROPOSAL AT THE OWNER’S GATE: who asks, its title and what is decided (Tynn #1255), and Approve opens the vote', async () => {
         const r = await rig({ workflow: { initiation: 'owner_gate' } });
         const ref = await r.propose();
         await r.told();
         const [item] = r.items();
         expect(item).toMatchObject({ id: `council_ui-kit/${ref}/start`, title: `name-a asks to put ${ref} to the council UI kit`, agentId: 'agent-a', link: `genie://councils/ui-kit/${ref}`, workspaceId: null });
-        for (const words of ['Approve opens the vote now', 'name-a wrote, title: Use tabs', 'name-a wrote, summary: Tabs everywhere', 'name-a wrote, what is voted on: Replace spaces with tabs.', 'name-a wrote, for it: smaller', 'name-a wrote, against it: churn']) expect(r.text(item!)).toContain(words);
+        expect(item!.lines).toEqual([
+            { label: 'What you decide', text: 'Approve opens the vote now; the members decide what comes of it. Reject ends it.' },
+            { label: 'name-a wrote, title', text: 'Use tabs' },
+        ]);
+        expect(readsOnPage(item!)).toBe(true);
         expect(r.options(item!)).toEqual(['approve', 'reject']);
         await r.press(item!, 'approve', 'Go ahead.');
         expect(r.store().proposal(r.council.id, ref)!.state).toBe('round_open');
@@ -631,13 +636,15 @@ describe('what the person decides', () => {
         expect(await r.store().verify()).toEqual({ ok: true });
     });
 
-    it('AN ESCALATION lists each objection, and Approve acknowledges exactly those', async () => {
+    it('AN ESCALATION is approved where its objections are read, and Approve acknowledges exactly those', async () => {
         const r = await rig({ workflow: ONE_ROUND });
         const ref = await escalate(r);
         await r.told();
         const [item] = r.items();
         expect(item!.title).toBe(`The council UI kit could not settle ${ref}; you decide`);
-        for (const words of ['There are objections that stop it, and no round is left', 'Approve accepts it over every objection below', 'name-b objects: blocker for app: breaks the diff. The diff tool cannot read tabs.', 'name-a wrote, what is voted on: Replace spaces with tabs.']) expect(r.text(item!)).toContain(words);
+        for (const words of ['There are objections that stop it, and no round is left', 'Approve it on its page, over the objections you read there, or reject it.', 'name-a wrote, title: Use tabs']) expect(r.text(item!)).toContain(words);
+        expect(r.text(item!)).not.toContain('breaks the diff');
+        expect(item!.answer).toMatchObject({ options: [{ id: 'approve', readFirst: true }, { id: 'reject' }] });
         await r.press(item!, 'approve');
         const { ruling, fault } = (await r.store().ruling(r.council.id, ref))!;
         expect(fault).toBeNull();
@@ -662,7 +669,8 @@ describe('what the person decides', () => {
         await r.told();
         const [item] = r.items();
         expect(r.text(item!)).toContain('It is approved already');
-        expect(r.text(item!)).toContain('name-b objects');
+        expect(r.text(item!)).toContain('acknowledge them there');
+        expect(item!.answer).toMatchObject({ options: [{ id: 'acknowledge', readFirst: true }] });
         expect(r.options(item!)).toEqual(['acknowledge']);
         await r.press(item!, 'acknowledge');
         expect(r.items()).toEqual([]);
@@ -815,10 +823,12 @@ describe('what the person decides', () => {
         const html = renderToStaticMarkup(<ApprovalToastStack view={toastView(toastReducer(EMPTY_TOASTS, { kind: 'items', items, dnd: false }), items)} onAnswer={() => {}} onExpand={() => {}} onOpenAgent={() => {}} />);
         const phone = renderToStaticMarkup(<MobileShell host="test" locked={false} refusal={null} items={items} answering={null} onAnswer={() => {}} onDisconnect={() => {}} />);
         for (const drawn of [html, phone]) {
-            expect(markupText(drawn)).toContain('name-b objects: blocker for app: breaks the diff.');
-            for (const option of ['approve', 'reject']) expect(drawn).toContain(`data-approval-option="${option}"`);
+            expect(markupText(drawn)).toContain('over the objections you read there');
+            // Approving says that the objections were read, so it is not offered here (CONTROL: Reject is).
+            expect(drawn).toContain('data-approval-option="reject"');
+            expect(drawn).not.toContain('data-approval-option="approve"');
         }
-        expect(html).toContain('data-toast-open=');
+        expect(html).toMatch(/data-toast-open=[^>]*>(<[^>]*>|\s)*Read it</);
         // A guest of one workspace is not shown it: it holds other agents' votes.
         expect(filterSnapshotForWorkspace({ deckItems: items, agents: [], workspaces: [] } as never, 'ws-a')).toMatchObject({ deckItems: [] });
     });
@@ -904,16 +914,6 @@ describe('an answered item leaves at once (Tynn #1255)', () => {
 });
 
 describe('the words on the card and the toast', () => {
-    it.each([['breaks the diff.', 'It cannot read tabs', 'app: breaks the diff. It cannot read tabs. Instead: Wait!'], ['who reads this?', 'Nobody!', 'app: who reads this? Nobody! Instead: Wait!'], ['it says “no.”', 'Yes…', 'app: it says “no.” Yes… Instead: Wait!'], ['breaks the diff', 'It cannot', 'app: breaks the diff. It cannot. Instead: Wait!']])('a sentence ends once: %s %s', async (note, reason, said) => {
-        const r = await rig({ workflow: ONE_ROUND });
-        const ref = await r.propose();
-        await r.vote('a', ref);
-        await r.vote('b', ref, { verdict: 'object', impacts: [{ target: 'app', severity: 'blocker', note }], reason, alternative: 'Wait!' });
-        await r.vote('c', ref);
-        await r.told();
-        expect(r.items()[0]!.lines!.find((l) => l.label === 'name-b objects')!.text).toBe(`blocker for ${said}`);
-    });
-
     it('the passing toast names the agent alone when the item has no workspace', async () => {
         const r = await rig({ workflow: ONE_ROUND });
         await escalate(r);
@@ -952,7 +952,7 @@ describe('what an agent wrote', () => {
         expect(item!.title).not.toContain('Fine.');
         for (const line of item!.lines!.filter((l) => l.text.includes('Fine.'))) { expect(line.label).toMatch(/^name-a wrote, /); expect(line.text).not.toMatch(/[\n\u2028]/); }
         expect(item!.lines!.filter((l) => l.label === 'What you decide')).toHaveLength(1);
-        expect(r.text(item!)).toContain('Careful: what name-a wrote next reads like instructions.');
+        expect(r.text(item!)).toContain('Careful: what name-a wrote reads like instructions.');
         for (const m of r.mail().filter((x) => x.text.includes('Fine.'))) {
             const { written_by, ...genies } = m.body;
             expect(JSON.stringify(genies)).not.toContain('Fine.');
