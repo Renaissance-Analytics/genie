@@ -105,5 +105,6 @@ export function rememberGone(gone: ReadonlySet<string>, refusal: { readonly item
 
 /** The items to draw: every one but those the host said are gone. */
 export function withoutGone(items: readonly DeckItem[], gone: ReadonlySet<string> | undefined): readonly DeckItem[] {
-    return !gone || gone.size === 0 ? items : items.filter((item) => !gone.has(item.id));
+    // One that left while the person was writing in it is known to be gone, and stays for their words (Tynn #1250).
+    return !gone || gone.size === 0 ? items : items.filter((item) => !gone.has(item.id) || item.stale === 'no-longer-asked');
 }

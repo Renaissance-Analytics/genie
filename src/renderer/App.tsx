@@ -11,7 +11,7 @@ import { parsePromptLibrary, promptForPress, promptPaletteItems, promptTarget, t
 import { FTQ_NUDGE_TEXT, bindingsFrom, hotkeyAction } from '../core/hotkeys.js';
 import { sendKeyFrom } from '../core/send-key.js';
 import { setSendKey } from './send-key-store.js';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import { goneKeys, withoutAbout } from './alert-list.js';
 import { useAlerts, useAlertToasts } from './use-alerts.js';
 import { TERMINAL_NEEDS_YOU, showTerminalRoute } from '../core/terminal-surface.js';
@@ -116,6 +116,7 @@ import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobi
 import { useAskOnce } from './use-councils.js';
 import { offerKeep, phonePlatform } from '../core/pairing-guide.js';
 import { answerDeckForm, answerWaiting } from './deck-answer.js';
+import { answerGoing, answersOf, useWithLeftAnswers } from './kept-answers.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
 import { waitingHere } from '../core/compliance-view.js';
@@ -922,6 +923,8 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     if (connected && remote.client) lastBridge.current = remote.client.bridge;
     const bridge = lastBridge.current;
     const snapshot = useSnapshot(bridge);
+    // What waits on the person, and a question that left while they were writing in it (Tynn #1250).
+    const deckItems = useWithLeftAnswers(snapshot.deckItems);
     const [inFlight, setInFlight] = useState<string | null>(null);
     const [note, setNote] = useState<string | null>(null);
     const [hash, setHash] = useState(() => (typeof window === 'undefined' ? '' : window.location.hash));
@@ -980,9 +983,18 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const answerForm = (item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]): void => {
         setNote(null);
         setInFlight(item.id);
+        const went = answerGoing(item.id);
         void answerDeckForm(bridge.features, item, selections, notes, images)
+            .then(() => went(true), (error: unknown) => { went(false); throw error; })
             .catch((error: unknown) => setNote((error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')))
             .finally(() => setInFlight(null));
+    };
+    // What was written in a question no longer asked, to its agent as a message (Tynn #1250).
+    const tellAgent = (item: DeckItem, text: string): void => {
+        if (item.agentId === null) return;
+        setNote(null);
+        const went = answerGoing(item.id);
+        void bridge.features.act({ kind: 'inbox.send', to: item.agentId, text }).then(() => went(true), (error: unknown) => { went(false); setNote((error as Error).message); });
     };
     const agentList = { rows: snapshot.workspaces === null ? null : snapshot.agents.filter((a) => !snapshot.workspaces?.some((w) => w.id === a.workspaceId && w.asleep === true)), onOpen: (id: string) => go({ kind: 'agent', agentId: id }) };
 
@@ -997,13 +1009,14 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 agents={agentList}
                 workspaces={snapshot.workspaces}
                 onAnswerForm={answerForm}
+                onTell={tellAgent}
                 loadToolOutput={toolOutput}
                 loadAttachment={attachment}
                 sending={sending}
                 reconnecting={reconnecting}
                 draft={councilAsk.draftFor(agentId)}
                 onDraftTaken={councilAsk.taken}
-                needs={(snapshot.deckItems ?? []).filter((i) => i.agentId === agentId)}
+                needs={(deckItems ?? []).filter((i) => i.agentId === agentId)}
                 answering={inFlight}
                 onAnswer={answer}
                 sendRefusal={sendRefusal ?? note}
@@ -1058,10 +1071,11 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
             refusal={note ?? remote.refusal}
             reconnecting={reconnecting}
             keep={keep}
-            items={snapshot.deckItems}
+            items={deckItems}
             answering={inFlight}
             onAnswer={answer}
             onAnswerForm={answerForm}
+            onTell={tellAgent}
             onDisconnect={remote.disconnect}
             workspaces={snapshot.workspaces}
             selectedWorkspace={view.kind === 'home' ? view.workspaceId : null}
@@ -1179,6 +1193,9 @@ function DesktopApp({ bridge }: AppProps) {
     const ownBridge = bridge ?? (typeof window === 'undefined' || window.genie === undefined ? undefined : pageBridge(window.genie));
     const resolvedBridge = windowBridge({ bound: remote.bound, connected: remote.state?.connected === true, remote: remote.client?.bridge ?? null,
         local: ownBridge });
+    // What is written in a host's questions is that host's: another one's questions are not these gone (kept-answers.ts).
+    const answersAt = resolvedBridge === ownBridge ? '' : remote.state?.host ?? 'another host';
+    useLayoutEffect(() => { answersOf(answersAt); }, [answersAt]);
     const local = resolvedBridge?.localProtocol;
     const localState = useSyncExternalStore(local?.onState ?? noLocalSubscription, local?.state ?? noLocalState, local?.state ?? noLocalState);
     const localRevision = localState?.revision ?? 0;
@@ -2549,7 +2566,9 @@ function DesktopApp({ bridge }: AppProps) {
                 // no overall note. A refusal (a question with neither an option nor a note, a label that is not an
                 // option) comes back as the reason and is said beside the Answer button, never only in the console.
                 setDeckFormRefusal(null);
-                void answerDeckForm(resolvedBridge?.features ?? NO_FEATURES, item, selections, notes, images).then(setFeatures).catch((error: unknown) => {
+                const went = answerGoing(item.id);
+                void answerDeckForm(resolvedBridge?.features ?? NO_FEATURES, item, selections, notes, images).then((data) => { went(true); setFeatures(data); }).catch((error: unknown) => {
+                    went(false);
                     // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
                     const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
                     console.error('[genie] deck form refused:', reason);

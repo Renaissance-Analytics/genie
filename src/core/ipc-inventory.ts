@@ -114,6 +114,7 @@ export const IPC_INVENTORY: readonly IpcInventoryEntry[] = [
     ['question:later', 'window:pop-out'],
     ['question:select', 'window:pop-out'],
     ['question:draft', 'window:pop-out'],
+    ['question:done', 'window:pop-out'],
     // ANOTHER MACHINE'S question in this window (Tynn #726): answered, dismissed or its visuals read through the window that
     // drives that machine, which holds THAT host's protocol connection (main/remote-questions.ts), never this host.
     ['question:remote', 'window:pop-out'],

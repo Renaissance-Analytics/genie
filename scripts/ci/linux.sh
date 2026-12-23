@@ -42,7 +42,7 @@ ROWS=(
     deps electron-binary
     typecheck unit build bundles sounds
     seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart
-    trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
+    trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
     flows zip64 host-plain-node mailpit genie-mail launcher-unit
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
@@ -588,6 +588,8 @@ row_question-visuals() { need_build && need_display && on_display timeout 420 no
 row_question-window-fills() { need_build && need_display && on_display timeout 420 node scripts/question-window-fills-cdp.mjs; }
 # Tynn #1105: an image pasted or dropped into a question's note reaches the asking agent's mail as an attachment.
 row_question-note-images() { need_build && need_display && on_display timeout 420 node scripts/question-note-images-cdp.mjs; }
+# Tynn #1250: an agent updates or withdraws its question while the person types in it, in its window and on the Dashboard.
+row_question-draft-kept() { need_build && need_display && on_display timeout 420 node scripts/question-draft-kept-cdp.mjs; }
 # Esc unsends a message still in the send buffer, files and all, in the real chat with a real key press (Tynn #1029).
 row_esc-unsend() { need_build && need_display && on_display timeout 240 node scripts/esc-unsend-cdp.mjs; }
 # Tynn #1084: after a switch the new account's usage is read at once; agents say which account they are really on.
@@ -914,7 +916,7 @@ ceiling() {
         codex-accounts) echo 540 ;;
         sound-picker|question-maximize) echo 300 ;;
         sound-cues) echo 480 ;;
-        question-visuals|question-window-fills|question-note-images) echo 480 ;;
+        question-visuals|question-window-fills|question-note-images|question-draft-kept) echo 480 ;;
         esc-unsend) echo 300 ;;
         usage-on-switch) echo 540 ;;
         limit-hold) echo 540 ;;
@@ -1131,7 +1133,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page genie-mail host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page genie-mail host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

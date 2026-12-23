@@ -74,7 +74,7 @@ describe('main and the renderers pass notes, never drop them', () => {
         expect(main).not.toContain('engine.featureQuestion');
         expect(strip('../src/main/session-engine-server.ts')).not.toContain('engine.featureQuestion');
         // The page's answer: the Deck's own action, with the notes and no overall note (question-bridge.ts).
-        expect(strip('../src/renderer/question-bridge.ts')).toMatch(/kind: 'deck\.answerForm', item: deckItemRef\(item\), selections, notes, note: ''/);
+        expect(strip('../src/renderer/question-bridge.ts')).toMatch(/kind: 'deck\.answerForm', item: deckItemRef\(\{ \.\.\.item, \.\.\.older \}\), selections, notes, note: ''/);
     });
     it('App.tsx: the Deck’s form, and the phone’s (Tynn #652), become deck.answerForm WITH the notes — one call, in renderer/deck-answer.ts', () => {
         const app = strip('../src/renderer/App.tsx');
@@ -86,8 +86,8 @@ describe('main and the renderers pass notes, never drop them', () => {
     it('question-main.tsx: the window’s page sends the notes over the bridge — for the question they were written in', () => {
         const page = strip('../src/renderer/question-main.tsx');
         // The window holds a queue (ftq-queue.test.tsx): an answer names its question, so any of them can be answered.
-        // ...with the images pasted into its notes (Tynn #1105).
-        expect(page.match(/bridge\.answer\(selections,\s*notes,\s*id,\s*images\)/g) ?? []).toHaveLength(1);
+        // ...with the images pasted into its notes (Tynn #1105), and the version answered when it is an older one (Tynn #1250).
+        expect(page.match(/bridge\.answer\(selections,\s*notes,\s*id,\s*images,\s*revision\)/g) ?? []).toHaveLength(1);
     });
 });
 

@@ -33,6 +33,8 @@ import { QuestionForm } from './QuestionForm.js';
 import { signInThere } from '../start-fix.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
 import type { StartFix } from '../../core/claude-start-failure.js';
+import { questionRead } from '../../core/question-drafts.js';
+import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
 import { Stream } from './Stream.js';
 import { personLine } from '../../core/person-text.js';
 import { councilRoute, isCouncilRoute } from '../../core/council-page.js';
@@ -77,6 +79,8 @@ export interface MobileShellProps {
     onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
     /** A question with options, multi-select or free text, answered on the phone: the desktop's own form and call. */
     onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
+    /** What was written in a question no longer asked, to its agent as a message (Tynn #1250). */
+    onTell?: ((item: DeckItem, text: string) => void) | undefined;
     onDisconnect: () => void;
     /** The agents (dashboard); absent when the app does not offer it. */
     agents?: MobileAgentsSection | undefined;
@@ -139,7 +143,7 @@ function Reconnecting() {
     );
 }
 
-export function MobileShell({ host, locked, refusal, items: reportedItems, answering, onAnswer, onAnswerForm, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
+export function MobileShell({ host, locked, refusal, items: reportedItems, answering, onAnswer, onAnswerForm, onTell, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
     const hibernated = new Set((registeredWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
     const workspaces = registeredWorkspaces?.filter((workspace) => !hibernated.has(workspace.id)) ?? registeredWorkspaces;
     const selectedWorkspace = requestedWorkspace !== null && hibernated.has(requestedWorkspace) ? null : requestedWorkspace;
@@ -202,7 +206,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
                     <ul data-mobile-items={shownItems.length} className="flex flex-col gap-3">
                         {shownItems.map((item) => (
                             <li key={item.id} data-mobile-item={item.id} className="rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)] p-3">
-                                <NeedsYou item={item} onOpenCouncils={onOpenCouncils} host={host} answering={answering} onAnswer={onAnswer} onAnswerForm={onAnswerForm} label={item.agentName ?? wsLabel(item.workspaceId)} workspace={wsLabel(item.workspaceId)} />
+                                <NeedsYou item={item} onOpenCouncils={onOpenCouncils} host={host} answering={answering} onAnswer={onAnswer} onAnswerForm={onAnswerForm} onTell={onTell} label={item.agentName ?? wsLabel(item.workspaceId)} workspace={wsLabel(item.workspaceId)} />
                             </li>
                         ))}
                     </ul>
@@ -214,9 +218,11 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
 }
 
 /** One thing waiting on you: an inline question as the Deck's own card; a form or a forwarded one names where to answer. */
-function NeedsYou({ item, onOpenCouncils, host, answering, onAnswer, onAnswerForm, label, workspace }: { item: DeckItem; onOpenCouncils?: ((route: string) => void) | undefined; host: string; answering: string | null; onAnswer: (item: DeckItem, optionId: string, note?: string) => void; onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined; label: string | null; workspace: string | null }) {
+function NeedsYou({ item, onOpenCouncils, host, answering, onAnswer, onAnswerForm, onTell, label, workspace }: { item: DeckItem; onTell?: ((item: DeckItem, text: string) => void) | undefined; onOpenCouncils?: ((route: string) => void) | undefined; host: string; answering: string | null; onAnswer: (item: DeckItem, optionId: string, note?: string) => void; onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined; label: string | null; workspace: string | null }) {
     // A form the phone can draw (it carries its questions) is answered here, with the desktop's own form (Tynn #652).
-    const questions = item.answer.kind === 'form' && onAnswerForm ? item.answer.questions ?? null : null;
+    const draft = useKeptAnswer(item.id);
+    const read = questionRead(item, draft);
+    const questions = read.answer.kind === 'form' && onAnswerForm ? read.answer.questions ?? null : null;
     return (
         <>
             <div className="flex items-center gap-2 text-xs text-[var(--fg-3)]">
@@ -228,12 +234,14 @@ function NeedsYou({ item, onOpenCouncils, host, answering, onAnswer, onAnswerFor
             {item.answer.kind === 'inline' ? (
                 <ApprovalCard noNote={item.noNote} noteHint={item.noteHint} approval={{ question: item.title, options: item.answer.options, why: item.why ?? null }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
             ) : (
-                <p className="mt-1 text-[13px]">{personLine(item.title)}</p>
+                <p className="mt-1 text-[13px]">{personLine(read.title)}</p>
             )}
             {isCouncilRoute(item.link) && onOpenCouncils ? <Button type="button" size="sm" icon="vote" data-mobile-council={item.id} onClick={() => onOpenCouncils(item.link!)} className={`mt-2 ${TOUCH}`}>Open</Button> : null}
             {questions ? (
                 <div data-mobile-question={item.id} className={`mt-2 ${QUESTION_TOUCH}`}>
-                    <QuestionForm key={`${item.id}:${item.revision ?? 0}`} item={item} answering={answering} onSubmit={(selections, notes, images) => (images ? onAnswerForm?.(item, selections, notes, images) : onAnswerForm?.(item, selections, notes))} showHeaders={questions.length > 1} />
+                    {/* The Deck's rules (Tynn #1250): an update never takes the form, a question that left keeps what was written. */}
+                    <QuestionForm key={item.id} item={item} answering={answering} onSubmit={(selections, notes, images, older) => (images ? onAnswerForm?.(older ?? item, selections, notes, images) : onAnswerForm?.(older ?? item, selections, notes))} showHeaders={questions.length > 1}
+                        {...(draft ? { initial: draft } : {})} onDraft={(d) => keepAnswer(item.id, d)} onLetGo={() => letAnswerGo(item.id)} onTell={onTell && item.agentId !== null ? (text) => onTell(item, text) : undefined} />
                 </div>
             ) : item.answer.kind === 'form' ? (
                 <p data-mobile-elsewhere={host} className="mt-2 flex items-center gap-1.5 text-xs text-[var(--fg-3)]">
@@ -370,6 +378,8 @@ export interface MobileAgentProps {
     reconnecting?: boolean | undefined;
     /** A question form answered here (the desktop's QuestionForm and call). */
     onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
+    /** What was written in a question no longer asked, to its agent as a message (Tynn #1250). */
+    onTell?: ((item: DeckItem, text: string) => void) | undefined;
     /** The agent list, the first panel. */
     agents?: MobileAgentsSection | undefined;
     workspaces?: readonly Workspace[] | null | undefined;
@@ -441,7 +451,7 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, hostName, readOnly = false, onResumeLimit, needs = [], answering = null, onAnswer, onAnswerForm, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, draft = '', onDraftTaken }: MobileAgentProps) {
+export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, hostName, readOnly = false, onResumeLimit, needs = [], answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
     // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
     // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
@@ -629,7 +639,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     <h2 className="text-xs font-semibold text-[var(--warning)]">Waiting on you</h2>
                     {needs.map((item) => (
                         <div key={item.id} data-mobile-item={item.id}>
-                            <NeedsYou item={item} host={detail.agent.name} answering={answering} onAnswer={(i, o, n) => onAnswer?.(i, o, n)} onAnswerForm={onAnswerForm} label={null} workspace={null} />
+                            <NeedsYou item={item} host={detail.agent.name} answering={answering} onAnswer={(i, o, n) => onAnswer?.(i, o, n)} onAnswerForm={onAnswerForm} onTell={onTell} label={null} workspace={null} />
                         </div>
                     ))}
                 </section>
