@@ -56,7 +56,7 @@ async function until(what: string, is: () => boolean): Promise<void> {
 }
 
 /** One run of the host: agents a and a2 in `shop`, b in `other`. */
-async function run(over: { files?: Partial<ComplianceFilePorts>; trust?: 'trusted' | 'untrusted' } = {}) {
+async function run(over: { files?: Partial<ComplianceFilePorts>; trust?: 'trusted' | 'untrusted' | 'unread' | 'nobody says' } = {}) {
     const mails: { to: string; text: string }[] = [];
     const prompts: { to: string; text: string; by: string }[] = [];
     const commands: unknown[] = [];
@@ -83,7 +83,7 @@ async function run(over: { files?: Partial<ComplianceFilePorts>; trust?: 'truste
         agent: (id) => (sessions.has(id) ? { name: id, workspaceId: id === 'agent-b' ? 'other' : 'shop' } : null),
         supervisor: { start: (spec: unknown) => { commands.push(spec); }, status: () => null, onChange: () => () => {}, readLog: () => null, stop: () => null } as never,
         envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention: {} as never,
-        ...(over.trust ? { trust: () => over.trust! } : {}),
+        ...(over.trust === 'nobody says' ? {} : { trust: () => (over.trust ?? 'trusted') as 'trusted' | 'untrusted' | 'unread' }),
         builtins: { report: (ws, given, agentId) => host.writeReport(ws, given, agentId), mail },
     });
     engines.push(engine);
@@ -188,6 +188,18 @@ describe('an agent runs a Flow that Genie brings', () => {
         const g = await run();
         expect(await g.ask('a', 'run', { flow: G.id })).toMatchObject({ ok: false, error: expect.stringMatching(/hear how it ends.*Nothing was run/) });
         expect([g.prompts, g.flows.inFlightCount()]).toEqual([[], 0]);
+    });
+
+    it('not while Genie does not know yet whether the workspace is trusted: nobody armed it, so nobody\'s yes stands behind it', async () => {
+        for (const trust of ['unread', 'nobody says'] as const) {
+            const g = await run({ trust });
+            const said = await g.ask('a', 'run', { flow: G.id });
+            expect(said, trust).toMatchObject({ ok: false, isError: true, error: expect.stringMatching(/still reading whether this workspace is trusted. Try again in a moment. Nothing was run/) });
+            expect([g.prompts, g.mails, g.flows.inFlightCount()], trust).toEqual([[], [], 0]);
+        }
+        const known = await run({ trust: 'trusted' });
+        expect((await known.ask('a', 'run', { flow: G.id })).ok).toBe(true);
+        await until('the prompt', () => known.prompts.length === 1);
     });
 
     it('not in a workspace that is not trusted, and not one that Genie does not bring', async () => {
