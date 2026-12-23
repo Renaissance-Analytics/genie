@@ -3,7 +3,7 @@ import { existsSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { renameOver } from '../core/atomic-rename.js';
 import { COMPLIANCE_DROP_OPTION, COMPLIANCE_IGNORE_OPTION, COMPLIANCE_WRITE_OPTION, WARNING, type RepoSeen } from '../core/compliance/consent.js';
-import { COMPLIANCE_DIR, PROFILE_FILE } from '../core/compliance/profile.js';
+import { COMPLIANCE_DIR, FOLDER_AWAY, PROFILE_FILE } from '../core/compliance/profile.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import { resolveProgram } from '../core/program-lookup.js';
 import { ComplianceHeld, type HeldWrite, type Hold } from './compliance-held.js';
@@ -111,7 +111,7 @@ export class ComplianceFiles {
     /** One of its files. Only no file is `missing`; everything else that is not text is `unreadable`, with why. */
     async read(folder: string, name: string): Promise<FoundText> {
         // A folder that is not there now (a drive that is away) says nothing about what is in it.
-        if (!isFolder(folder)) return unreadable('the workspace\'s folder is not there');
+        if (!isFolder(folder)) return unreadable(FOLDER_AWAY);
         let path: string;
         try {
             path = this.#path(folder, name);
