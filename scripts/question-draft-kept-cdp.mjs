@@ -391,6 +391,18 @@ try {
     const old = proof.seen.oldAnswer = await mailWith(/Answer to version 1 of your question/);
     check('20. the agent is told which version was answered, with its wording and the pick', old !== null && /at version 2 now/.test(old) && /Which cache should the preview use\?/.test(old) && /Memory/.test(old) && old.includes(moved.want.text), old);
 
+    // A CARD THAT LEAVES DOES NOT MOVE THE PAGE: at the end of it, everything slid down by the card's height, under the next press.
+    await cardsUp([['Region', regionId], ['Region', regionId]]);
+    const page = (go) => main.evaluate((sel, act) => {
+        const scroller = document.querySelector('[data-surface="dashboard"]').closest('main');
+        if (act === 'end') scroller.scrollTop = scroller.scrollHeight;
+        if (act === 'cards') for (const x of document.querySelectorAll('[data-alert-toast-dismiss]')) x.click();
+        return new Promise((done) => setTimeout(() => done({ note: Math.round(document.querySelector(sel).getBoundingClientRect().top), scrolled: Math.round(scroller.scrollTop), cards: document.querySelectorAll('[data-alert-toast]').length }), 400));
+    }, `${REGION_ROW} [data-question-note="0"]`, go);
+    await sleep(1_500);
+    const slide = proof.seen.slide = { with: await page('end'), without: await page('cards') };
+    check('20b. the cards leave, and the page stays where it is', slide.with.cards > 0 && slide.without.cards === 0 && slide.with.scrolled > 0 && slide.with.note === slide.without.note, slide);
+
     await watchRow(REGION_ROW);
     check('21. the cursor is in the other question\'s note', await click(main, `${REGION_ROW} [data-question-note="0"]`));
     // ITS CARD GOES WITH IT (Tynn #1255), and not only when its 8 seconds are over.
