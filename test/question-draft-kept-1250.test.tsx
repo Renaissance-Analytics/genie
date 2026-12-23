@@ -208,6 +208,14 @@ describe('the question window, when the question goes while the person is writin
         expect(w.done).toEqual(['q_1']);
     });
 
+    it('another machine’s may only be disconnected: it says so', async () => {
+        const w = await page(view([q('remote:7:q_1', V0), next]));
+        beginTyping();
+        w.show(view([next]));
+        expect(document.querySelector('[data-question-left]')?.textContent).toMatch(/or its machine is not connected/);
+        expect(act$('question-tell')).toBeNull();
+    });
+
     it('CONTROL: with nothing written it leaves, and the next is shown', async () => {
         const w = await page(view([q('q_1', V0), next]));
         w.show(view([next]));
