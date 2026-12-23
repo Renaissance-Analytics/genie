@@ -61,9 +61,19 @@ describe('whether an account can open a conversation', () => {
     });
 });
 
+/** Ends every host. While the clock is faked it goes on: a write waiting for the thread's lock waits on it, and would wait for ever on a clock put away. */
+const endHosts = async (hosts: SessionHost[]): Promise<void> => {
+    const ended = (async () => { for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); } })();
+    let on = true;
+    void ended.catch(() => undefined).then(() => { on = false; });
+    while (on && vi.isFakeTimers()) { await vi.advanceTimersByTimeAsync(50); await new Promise((r) => { setImmediate(r); }); }
+    vi.useRealTimers();
+    await ended;
+};
+
 describe('the active Codex account changes under a running agent', { timeout: 30_000 }, () => {
     const hosts: SessionHost[] = [];
-    afterEach(async () => { vi.useRealTimers(); for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); } });
+    afterEach(() => endHosts(hosts));
     interface Run { account: string | undefined; resume: string | null; killed: boolean; prompts: unknown[]; events: DriverEvents; refuses?: boolean }
     function world(opts: { store?: () => 'present' | 'absent' | 'indeterminate'; ready?: (a: AccountRecord) => string | null; thread?: string | null; blocked?: () => string | null; failOn?: string; provider?: 'claude'; slowStop?: boolean } = {}) {
         const provider = opts.provider ?? 'codex', hooks: { onStop?: () => void } = {};

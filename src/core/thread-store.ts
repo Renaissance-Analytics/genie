@@ -719,6 +719,11 @@ async function endsLine(handle: FileHandle, size: number): Promise<boolean> {
  */
 /** The field a recorded row names the run that wrote it in (stripped when the row is read back). */
 export const RUN_FIELD = 'writtenByRun';
+/**
+ * When a reply or a thought BEGAN, in epoch ms, on its recorded row (Tynn #1235; stripped when the row is read back). It is written once
+ * it is whole or interrupted, which is later, and the chat places mail among the messages by time.
+ */
+export const BEGAN_FIELD = 'beganAt';
 
 export function openAgentThread(store: SessionStore, agentId: AgentId): Thread {
     return new Thread(store, threadKeyFor(agentId));
@@ -765,14 +770,14 @@ function rowBytes(row: HistoryRow): number {
 /** One stored message as a history row, or `null` when the read leaves it out (see {@link readHistory}). */
 export function historyRow(m: { position: number; message: unknown; recordedAt: string }, options: HistoryOptions): HistoryRow | null {
     const at = Date.parse(m.recordedAt);
-    const { [RUN_FIELD]: writtenBy, ...message } = m.message as Record<string, unknown>;
+    const { [RUN_FIELD]: writtenBy, [BEGAN_FIELD]: began, ...message } = m.message as Record<string, unknown>;
     if (typeof writtenBy === 'string') {
         if (options.run !== undefined && writtenBy === options.run) return null;
     } else if (options.before !== undefined && Number.isFinite(at) && at >= options.before) return null;
     if (typeof message.kind !== 'string' || message.unserialisable === true) return null;
     // An OLD ledger is read bounded, never rewritten: an oversized tool row is cut to its preview here (Tynn story #386).
     const { event } = boundToolEvent(message as unknown as StreamEvent, { sidecar: false });
-    return { event, at: Number.isFinite(at) ? at : null, position: m.position };
+    return { event, at: !Number.isFinite(at) ? null : typeof began === 'number' && began <= at ? began : at, position: m.position };
 }
 
 /**
