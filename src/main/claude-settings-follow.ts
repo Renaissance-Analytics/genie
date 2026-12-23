@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { renameOverSync } from '../core/atomic-rename.js';
 import { readText } from './claude-account-dirs.js';
+import { unwrapped } from './claude-wrappers.js';
 import { mayHoldKey, type FollowFound, type FollowPartId } from '../core/account-settings-follow.js';
 
 /**
@@ -111,10 +112,13 @@ export function mayAllow(allow: string, stopped: string): boolean {
     if (a.tool !== s.tool) return a.tool.includes('*') || s.tool.includes('*') || s.tool.startsWith(`${a.tool}__`);
     // Only Bash rules are the command's own text: a path or a PowerShell name can be written in more than one way.
     if (a.tool !== 'Bash' || a.says === null || s.says === null) return true;
-    const from = startOf(a.says), to = startOf(s.says), program = to.text.split(/\s/)[0]!;
-    return from.text === to.text || (from.open && to.text.startsWith(from.text)) || (to.open && from.text.startsWith(to.text))
-        // Behind another program: `timeout 5 curl *`, `sudo curl *`.
-        || a.says.split(/\s+/).slice(1).some((w) => w.replace(/:?\*$/, '') === program);
+    const to = startOf(s.says), program = to.text.split(/\s/)[0]!;
+    const meets = (says: string): boolean => { const from = startOf(says); return from.text === to.text || (from.open && to.text.startsWith(from.text)) || (to.open && from.text.startsWith(to.text)); };
+    // Behind the programs Claude Code sees through (`timeout 5 cur*`), which may leave the command open (`timeout *`).
+    const behind = unwrapped(a.says.replace(/:\*$/, ' *'));
+    return meets(a.says) || behind === null || behind.some(meets)
+        // Behind any other (`doas curl *`): named in what is left, not in what was taken off, where `timeout` may be in every rule.
+        || (behind.at(-1) ?? a.says).split(/\s+/).slice(1).some((w) => w.replace(/:?\*$/, '') === program);
 }
 
 interface Rules { readonly lists: ReadonlyMap<string, readonly string[]>; readonly mode: unknown; readonly found: Pick<FollowFound, 'keyedRules' | 'keyedDeny' | 'keyedAsk' | 'longStops' | 'heldAllow' | 'heldMode'> }
