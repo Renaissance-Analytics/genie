@@ -514,6 +514,27 @@ describe('a member is suspended only when Genie knows it is gone', () => {
         expect(r.items()).toEqual([]);
     });
 
+    it('WHILE GENIE DOES NOT KNOW WHO IS SIGNED IN what is shown stays, and nothing is told, closed, suspended or logged', async () => {
+        const r = await rig({ workflow: { initiation: 'owner_gate' } });
+        const open = await r.propose();
+        await r.store().letStart(r.council.id, open);
+        await r.propose({ title: 'Use spaces' });
+        await r.told();
+        const shown = r.items(), logs = r.world.logs.length, events = r.store().events().length;
+        expect(shown).toHaveLength(1);
+        r.world.owner = { kind: 'unknown' };
+        r.world.now += 73 * HOUR;
+        r.world.agents.delete('agent-z');
+        expect(await r.told()).toEqual([]);
+        expect(r.items()).toEqual(shown);
+        expect(r.store().events()).toHaveLength(events);
+        expect(r.world.logs).toHaveLength(logs);
+        // CONTROL: all of it was due, and comes once Genie knows.
+        r.world.owner = { kind: 'person', id: PERSON };
+        expect(await r.told()).toEqual(expect.arrayContaining(['vote_missing a', 'vote_missing b', 'member_lapsed s']));
+        expect(state(r, 'z')).toBe('suspended');
+    });
+
     it('signed out and in again between two passes: nobody is told, and nothing is asked', async () => {
         const r = await rig();
         await r.told();
@@ -735,6 +756,17 @@ describe('what the person decides', () => {
         expect(r.store().owed('person-3')).toEqual([]);
         r.world.owner = { kind: 'person', id: 'person-3' };
         await expect(r.store().decide(r.council.id, ref, { decision: 'reject', acknowledged: [], reason: 'x' })).rejects.toThrow('Only an owner');
+    });
+
+    it('LETTING A VOTE START is asked of an owner the charter names, not of one an escalation only goes to', async () => {
+        const r = await rig({ workflow: { ...ONE_ROUND, initiation: 'owner_gate', escalate_to: { persons: [PERSON, 'person-2'] } } });
+        const ref = await r.propose();
+        expect(r.store().owed(PERSON)).toMatchObject([{ kind: 'start', cannot: null }]);
+        expect(r.store().owed('person-2')).toEqual([]);
+        // CONTROL: the escalation does go to them.
+        await r.store().letStart(r.council.id, ref);
+        await r.vote('a', ref); await r.vote('b', ref, { verdict: 'object', impacts: BLOCKER }); await r.vote('c', ref);
+        expect(r.store().owed('person-2')).toMatchObject([{ kind: 'escalated', cannot: expect.stringContaining('Only an owner') }]);
     });
 
     it('a note that holds a secret is refused, and nothing is recorded', async () => {
