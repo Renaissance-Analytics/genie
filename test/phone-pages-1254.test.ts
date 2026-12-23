@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { chatMessages, type ChatMessage } from '../src/core/chat-view.js';
 import { mintAgentId, type AgentId } from '../src/core/identity.js';
 import { MOBILE_TAIL } from '../src/core/mobile-wire.js';
 import { ledgerCut, OLDER_PAGE_BYTES, olderAsk, PHONE_PAGE, type OlderReply } from '../src/core/older-chat.js';
@@ -38,6 +39,19 @@ async function log(sessions: string, id: AgentId, rows: readonly Row[]): Promise
 const texts = (rows: readonly { event: TimedEvent['event'] }[]): string[] => rows.flatMap((r) => (r.event.kind === 'message' ? [r.event.text] : []));
 const bytesOf = (rows: readonly TimedEvent[]): number => Buffer.byteLength(JSON.stringify(rows));
 
+/** The chat a phone draws once it has read every page, back to the first message. */
+async function everyPage(id: AgentId): Promise<readonly ChatMessage[]> {
+    const store = new ThreadStore(dir);
+    let rows: TimedEvent[] = [];
+    for (let before: number | null = null, asked = 0; asked === 0 || before !== null; asked += 1) {
+        const page = await readMessagesBefore(store, id, { before, ...PHONE_PAGE });
+        rows = [...pageRows(id, page), ...rows];
+        before = page.before;
+        if (asked > 100) throw new Error('the pages never ended');
+    }
+    return chatMessages({ agent: { id, name: 'atlas', provider: 'claude', fidelity: 'declared' }, session: null, rows });
+}
+
 describe('what one request brings a phone', { timeout: 60_000 }, () => {
     it('every page is within the bytes asked for, as they cross, and together they are every message', async () => {
         const id = mintAgentId();
@@ -73,6 +87,28 @@ describe('what one request brings a phone', { timeout: 60_000 }, () => {
         expect(bytesOf(pageRows(id, page))).toBeLessThanOrEqual(PHONE_PAGE.bytes);
         expect(bytesOf(pageRows(id, page))).toBeGreaterThan(PHONE_PAGE.bytes * 0.8);
         expect(texts(page.rows)[0]).toMatch(/The rest of this message is too long to show here\.$/);
+    });
+
+    it.each([
+        ['both of its rows are too large for a page', 40],
+        ['only its whole is, and is cut shorter than its beginning', 30],
+        ['CONTROL: its beginning is short', 4],
+    ])('a reply the person wrote in the middle of is there once: %s (Tynn #1235)', async (_what, kb) => {
+        const id = mintAgentId();
+        const reply = Array.from({ length: 12_000 }, (_, i) => `word${i}`).join(' ');
+        const half = reply.slice(0, kb * 1024);
+        await log(dir, id, [said('you', 'Anything new?'), said('agent', half), said('you', 'Check the log too.'), { ...said('agent', reply), continues: true }]);
+        const drawn = await everyPage(id);
+        expect(drawn.map((m) => m.who)).toEqual(['you', 'agent', 'you']);
+        expect(drawn[1]!.text.startsWith('word0 word1 ')).toBe(true);
+        expect(drawn[1]!.text).toMatch(/The rest of this message is too long to show here\.$/);
+    });
+
+    it('CONTROL: a cut reply before a row that goes on with ANOTHER one stays', async () => {
+        const id = mintAgentId();
+        const long = (word: string): string => `${word} `.repeat(12_000);
+        await log(dir, id, [said('agent', long('first')), said('you', 'Check the log too.'), { ...said('agent', long('second')), continues: true }]);
+        expect((await everyPage(id)).map((m) => m.text.split(' ')[0])).toEqual(['first', 'Check', 'second']);
     });
 
     it('nobody can ask for a page larger than the desktop’s', async () => {
