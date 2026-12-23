@@ -21,6 +21,8 @@ interface Shared {
     readonly bridge: ComplianceBridge | undefined;
     readonly workspaceId: string;
     readonly touch: boolean;
+    /** What became of the person's last answer to what waited (CompliancePage.tsx). */
+    readonly after?: unknown;
 }
 
 const clock = (at: number | string): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -37,8 +39,8 @@ const endWords = (end: RunEnd): string | null => {
     }
 };
 
-export function ComplianceRunsTab({ bridge, workspaceId, touch, readOnly, onReport }: Shared & { readonly readOnly: boolean; readonly onReport: (id: string) => void }) {
-    const reviews = useReviews(bridge, workspaceId);
+export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly, onReport }: Shared & { readonly readOnly: boolean; readonly onReport: (id: string) => void }) {
+    const reviews = useReviews(bridge, workspaceId, after);
     if (reviews.read.state !== 'ready') return <Panel id="runs"><NotRead reviews={reviews} touch={touch} /></Panel>;
     const { value } = reviews.read;
     return (
@@ -73,6 +75,10 @@ function Review({ review, reviews, agent, canStop, touch, onReport }: { review: 
     const { busy, refused } = reviews;
     const size = touch ? 'md' : 'sm';
     const pressed = busy?.flow === id ? busy.what : null;
+    // Said of the run it was pressed in; another one that runs by now has nothing to do with it.
+    const no = refused?.flow === id && (running === null || running.started === refused.during) ? refused : null;
+    // Too late to stop is no failure: how the run ended is right above.
+    const tooLate = no?.what === 'stop' && running === null;
     const ended = running === null && last !== null && last.end.kind !== 'report' ? last.end : null;
     return (
         <Card data-review={id} aria-busy={pressed !== null}>
@@ -95,7 +101,7 @@ function Review({ review, reviews, agent, canStop, touch, onReport }: { review: 
                         <Icon name={END_ICON[ended.kind]} size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{endWords(ended)}</span>
                     </p>
                 ) : null}
-                {refused?.flow === id ? <p data-review-refused="" role="alert" className="flex items-start gap-2 text-[13px] text-[var(--danger)]"><Icon name="circle-alert" size="sm" className="mt-0.5 shrink-0" /><span>{refused.reason}</span></p> : null}
+                {no !== null ? <p data-review-refused="" role={tooLate ? 'status' : 'alert'} className={`flex items-start gap-2 text-[13px] ${tooLate ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}><Icon name={tooLate ? 'info' : 'circle-alert'} size="sm" className="mt-0.5 shrink-0" /><span>{no.reason}</span></p> : null}
                 {report !== null ? <div><ReportButton id={report.id} on={report.on} touch={touch} onReport={onReport} /></div> : null}
             </div>
         </Card>
@@ -132,8 +138,8 @@ function Run({ row, touch, onReport }: { row: HistoryRow; touch: boolean; onRepo
 }
 
 /** `asked`: the report somebody opened; none, the last one. */
-export function ComplianceFindingsTab({ bridge, workspaceId, touch, asked, onReport, onRuns, onOpenFile }: Shared & { readonly asked: string | null; readonly onReport: (id: string) => void; readonly onRuns: () => void; readonly onOpenFile: ((path: string) => void) | undefined }) {
-    const reviews = useReviews(bridge, workspaceId);
+export function ComplianceFindingsTab({ bridge, workspaceId, touch, after, asked, onReport, onRuns, onOpenFile }: Shared & { readonly asked: string | null; readonly onReport: (id: string) => void; readonly onRuns: () => void; readonly onOpenFile: ((path: string) => void) | undefined }) {
+    const reviews = useReviews(bridge, workspaceId, after);
     if (reviews.read.state !== 'ready') return <Panel id="findings"><NotRead reviews={reviews} touch={touch} /></Panel>;
     const reports = reviews.read.value.history.flatMap((h) => (h.end.kind === 'report' ? [{ id: h.end.report, label: `${h.title}, ${h.on}${nth(h.end.report)}` }] : []));
     const id = asked ?? reports[0]?.id ?? null;

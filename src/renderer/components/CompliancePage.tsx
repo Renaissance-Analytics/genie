@@ -117,8 +117,8 @@ function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpen
                         {reading.scope.profile.state === 'not_known' ? <NotKnown reason={reading.scope.profile.reason} host={host} touch={touch} onOpenFile={onOpenFile} ask={readOnly === null ? ask : undefined} /> : <Scoped host={host} scope={reading.scope} readOnly={readOnly} touch={touch} />}
                     </div>
                 )
-            ) : tab === 'runs' ? <ComplianceRunsTab {...shared} readOnly={readOnly !== null} onReport={open} />
-            : tab === 'findings' ? <ComplianceFindingsTab {...shared} asked={report} onReport={setReport} onRuns={() => onTab('runs')} onOpenFile={onOpenFile} />
+            ) : tab === 'runs' ? <ComplianceRunsTab {...shared} after={asked.after} readOnly={readOnly !== null} onReport={open} />
+            : tab === 'findings' ? <ComplianceFindingsTab {...shared} after={asked.after} asked={report} onReport={setReport} onRuns={() => onTab('runs')} onOpenFile={onOpenFile} />
             : <ComplianceGuidesTab {...shared} />}
         </div>
     );
@@ -364,6 +364,8 @@ interface Asked {
     readonly failed: { readonly itemId: string; readonly optionId: string; readonly why: string } | null;
     /** What became of the last choice. */
     readonly done: Settled | null;
+    /** The same, also while something else waits: what holds is read again for it. */
+    readonly after: Settled | null;
     readonly putAway: () => void;
 }
 
@@ -414,7 +416,7 @@ function useWaiting(item: DeckItem | null, onAnswer: ComplianceBodyProps['onAnsw
     };
     // Answered, and the host's word that it is gone is on its way.
     const shown = done !== null && done.itemId === id ? null : item;
-    return { item: shown, give, busy, failed, done: shown === null && failed === null ? done : null, putAway: () => { setFailed(null); setDone(null); } };
+    return { item: shown, give, busy, failed, done: shown === null && failed === null ? done : null, after: done, putAway: () => { setFailed(null); setDone(null); } };
 }
 
 const OPTION_ICON: Readonly<Record<string, string>> = { [COMPLIANCE_IGNORE_OPTION]: 'eye-off', [COMPLIANCE_UNTRACK_OPTION]: 'git-branch', [COMPLIANCE_WRITE_OPTION]: 'git-commit-horizontal', [COMPLIANCE_DROP_OPTION]: 'x' };

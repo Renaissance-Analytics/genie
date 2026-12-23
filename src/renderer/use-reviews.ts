@@ -35,18 +35,22 @@ export interface Reviews {
     readonly again: () => void;
     /** What was pressed, until the host answered and it shows. */
     readonly busy: { readonly flow: string; readonly what: 'run' | 'stop' } | null;
-    readonly refused: { readonly flow: string; readonly what: 'run' | 'stop'; readonly reason: string } | null;
+    /** `during`: the start of the run that was going once the host had answered; null, none was. */
+    readonly refused: { readonly flow: string; readonly what: 'run' | 'stop'; readonly reason: string; readonly during: string | null } | null;
     readonly run: (flow: string) => void;
     readonly stop: (flow: string) => void;
 }
 
-export function useReviews(bridge: ComplianceBridge | undefined, workspaceId: string): Reviews {
-    const ask = useCallback(() => bridge!.reviews(workspaceId), [bridge, workspaceId]);
+/** `after`: what the person last answered elsewhere on the page, which may have ended a run here; it is read again then. */
+export function useReviews(bridge: ComplianceBridge | undefined, workspaceId: string, after: unknown = null): Reviews {
+    const latest = useRef<ReviewsReply | null>(null);
+    const ask = useCallback(async () => (latest.current = await bridge!.reviews(workspaceId)), [bridge, workspaceId]);
     const { read, again } = useHostRead<ReviewsReply>(bridge ? ask : undefined);
     const [busy, setBusy] = useState<Reviews['busy']>(null);
     const [refused, setRefused] = useState<Reviews['refused']>(null);
     const pressed = useRef(false);
     useEffect(() => bridge?.onRuns((id) => { if (id === workspaceId) void again(); }), [bridge, workspaceId, again]);
+    useEffect(() => { if (after !== null) void again(); }, [after, again]);
 
     const press = useCallback((what: 'run' | 'stop', flow: string): void => {
         if (!bridge || pressed.current) return;
@@ -58,7 +62,8 @@ export function useReviews(bridge: ComplianceBridge | undefined, workspaceId: st
             await again();
             pressed.current = false;
             setBusy(null);
-            setRefused(got.ok ? null : { flow, what, reason: saidOf(got.reason) });
+            const now = latest.current?.ok ? latest.current.reviews.find((r) => r.id === flow)?.running ?? null : null;
+            setRefused(got.ok ? null : { flow, what, reason: saidOf(got.reason), during: now?.started ?? null });
         });
     }, [bridge, workspaceId, again]);
     return { read, again: useCallback(() => { void again(); }, [again]), busy, refused, run: useCallback((flow) => press('run', flow), [press]), stop: useCallback((flow) => press('stop', flow), [press]) };
