@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { followChoiceOf, leftBehind } from '../src/core/account-settings-follow.js';
+import { syncCleanupPeriod } from '../src/main/claude-account-dirs.js';
 import { applyClaudeFollow, findClaudeSettings } from '../src/main/claude-settings-follow.js';
 
 /**
@@ -135,5 +136,68 @@ describe('a deny or ask rule too long to pass on is one that stayed behind (Tynn
     it('a long allow rule is only left out', () => {
         follow({ allow: [LONG, ...ALLOW] });
         expect(mine()).toEqual({ allow: ALLOW }); expect(said()).toBeUndefined();
+    });
+});
+
+describe('nothing the account wrote itself is lost because Genie cannot read it', () => {
+    const LONG = `Bash(rm ${'a/'.repeat(2_500)}*)`;
+    const put = (name: string, value: unknown) => { mkdirSync(dirname(join(dir, name)), { recursive: true }); writeFileSync(join(dir, name), typeof value === 'string' ? value : JSON.stringify(value)); };
+    const settings = () => JSON.parse(text('settings.json')) as Record<string, unknown>;
+    it.each(['allow', 'deny', 'ask', 'additionalDirectories'])('%s: a long entry and one that is no text stay, in their order', (list) => {
+        const own = [LONG, { odd: 1 }, 'Bash(own)', 7, null, '', 'Bash(own)'];
+        set(dir, { [list]: own });
+        follow({ [list]: ['Bash(a)'] }); expect(mine()).toEqual({ [list]: [...own, 'Bash(a)'] });
+        follow({ [list]: ['Bash(b)'] }); expect(mine()).toEqual({ [list]: [...own, 'Bash(b)'] });
+        follow({}); expect(mine()).toEqual({ [list]: own });
+        expect(note()).not.toContain(LONG); expect(note()).not.toContain('odd');
+    });
+    it('a list with nothing to add or take away is left as the person ordered it', () => {
+        follow({ allow: ['Bash(a)', 'Bash(b)'] });
+        set(dir, { allow: ['Bash(b)', 'Bash(own)', 'Bash(a)'] });
+        follow({ allow: ['Bash(a)', 'Bash(b)'] });
+        expect(mine()).toEqual({ allow: ['Bash(b)', 'Bash(own)', 'Bash(a)'] });
+    });
+    it.each<[string, unknown]>([['a list that is one text', { deny: 'Bash(rm *)' }], ['a list that is an object', { deny: { a: 1 } }], ['permissions that are a list', ['Bash(rm *)']], ['permissions that are a text', 'none']])('%s is left as it is', (_, permissions) => {
+        put('settings.json', { permissions, enabledPlugins: ['p@m'] });
+        writeFileSync(join(main, 'settings.json'), JSON.stringify({ permissions: { deny: ['Bash(a)'], defaultMode: 'plan' }, enabledPlugins: { 'p@m': true }, language: 'French' }));
+        for (let i = 0; i < 2; i += 1) applyClaudeFollow({ main, dir, parts: SAME });
+        expect(settings()['enabledPlugins']).toEqual(['p@m']); expect(settings()['language']).toBe('French');
+        expect(settings()['permissions']).toEqual(typeof permissions === 'object' && !Array.isArray(permissions) ? { ...permissions, defaultMode: 'plan' } : permissions);
+        applyClaudeFollow({ main, dir, parts: [] });
+        expect(settings()).toEqual({ permissions, enabledPlugins: ['p@m'] });
+    });
+    it('a file that is not UTF-8 is not written back with its letters broken', () => {
+        const odd = Buffer.concat([Buffer.from('{"language":"Fran'), Buffer.from([0xe7]), Buffer.from('ais"}')]);
+        writeFileSync(join(dir, 'settings.json'), odd);
+        writeFileSync(join(main, 'settings.json'), JSON.stringify({ theme: 'dark' }));
+        expect(applyClaudeFollow({ main, dir, parts: SAME }).problems.join()).toMatch(/settings\.json: the account's/);
+        syncCleanupPeriod(dir, main);
+        expect(readFileSync(join(dir, 'settings.json')).equals(odd)).toBe(true);
+        // Its CLAUDE.md, with Genie's import line in it and a memory of its own.
+        writeFileSync(join(main, 'CLAUDE.md'), 'Mine.'); applyClaudeFollow({ main, dir, parts: SAME });
+        const memory = Buffer.concat([readFileSync(join(dir, 'CLAUDE.md')), Buffer.from([0xe7, 0x0a])]); writeFileSync(join(dir, 'CLAUDE.md'), memory);
+        applyClaudeFollow({ main, dir, parts: [] });
+        expect(readFileSync(join(dir, 'CLAUDE.md')).equals(memory)).toBe(true);
+    });
+    it('a settings file that cannot be opened is not taken for a missing one', () => {
+        mkdirSync(join(dir, 'settings.json'));
+        expect(() => syncCleanupPeriod(dir, main)).not.toThrow();
+        expect(applyClaudeFollow({ main, dir, parts: SAME }).problems.join()).toMatch(/settings\.json: the account's/);
+    });
+    it('plugin records: what Genie does not know in the file, in a record, or as a record stays', () => {
+        const at = join(main, 'plugins', 'cache', 'm', 'p', '1.0.0'), market = join(main, 'plugins', 'marketplaces', 'm'); mkdirSync(at, { recursive: true }); mkdirSync(market, { recursive: true });
+        const mains = (name: string, value: unknown) => writeFileSync(join(main, 'plugins', name), JSON.stringify(value));
+        const user = { scope: 'user', installPath: at, version: '1.0.0' };
+        mains('installed_plugins.json', { version: 2, plugins: { 'p@m': [user], 'q@m': [user] } }); mains('known_marketplaces.json', { m: { source: { source: 'github', repo: 'a/b' }, installLocation: market } });
+        const odd = { installPath: '/mine' };
+        put('plugins/installed_plugins.json', { version: 2, extra: 'keep', plugins: { 'q@m': odd } });
+        applyClaudeFollow({ main, dir, parts: SAME });
+        const installed = () => JSON.parse(text('plugins/installed_plugins.json')) as { extra?: unknown; plugins: Record<string, unknown> }, markets = () => JSON.parse(text('plugins/known_marketplaces.json')) as Record<string, Record<string, unknown>>;
+        expect(installed()).toEqual({ version: 2, extra: 'keep', plugins: { 'q@m': odd, 'p@m': [user] } });
+        put('plugins/installed_plugins.json', { ...installed(), plugins: { 'q@m': odd, 'p@m': [{ ...user, mine: 1 }, 'odd'] } }); put('plugins/known_marketplaces.json', { m: { ...markets()['m'], mine: 2 } });
+        applyClaudeFollow({ main, dir, parts: SAME });
+        expect(installed().plugins['p@m']).toEqual([{ ...user, mine: 1 }, 'odd']); expect(markets()['m']).toMatchObject({ mine: 2, installLocation: market });
+        applyClaudeFollow({ main, dir, parts: [] });
+        expect(installed()).toEqual({ version: 2, extra: 'keep', plugins: { 'q@m': odd, 'p@m': ['odd'] } });
     });
 });
