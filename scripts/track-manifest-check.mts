@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { readArchive } from './pack-track.mjs';
 import { APP_NOTICES, BROWSER_NOTICES, LAUNCHER_NOTICES } from './third-party-notices.mjs';
 import { licencePaths } from './track-packages.mjs';
+import { LICENSOR } from '../src/core/licensor.js';
 import { clientOf, verifyManifest, type PackageTrack } from '../src/core/track-manifest.js';
 
 const [dir, keyFile] = process.argv.slice(2);
@@ -62,7 +63,7 @@ for (const stem of stems) {
     say(packed(licence).includes('# PolyForm Noncommercial License 1.0.0') && packed(licence).includes('Added conditions: no rebranding'), `${stem}: carries Genie's licence (${licence})`);
     say(packed(licence).replace(/\s+/g, ' ').includes(FREE_USE), `${stem}: its licence lets everyone use Genie for free`);
     say(packed(licence) === readFileSync('LICENSE', 'utf8') && packed(notice) === readFileSync('NOTICE', 'utf8'), `${stem}: its licence and notices are the repository's`);
-    say(packed(licence).includes('\nCopyright (c) 2026 Renaissance Analytics\n') && !/wish ?born/i.test(packed(licence) + packed(notice)), `${stem}: its licence names Renaissance Analytics`);
+    say(packed(licence).includes(`\nCopyright (c) 2026 ${LICENSOR}\n`) && !/wish ?born/i.test(packed(licence) + packed(notice)), `${stem}: its licence names ${LICENSOR}`);
     say(packed(notice).includes('MIT License') && packed(notice).includes('SIL OPEN FONT LICENSE') && packed(notice).includes('Creative Commons Zero'), `${stem}: carries the notices of the parts others made (${notice})`);
     // What others made (Tynn #1202): the list this build made, whole, and in it what this package is known to hold.
     const list = packed(others);
