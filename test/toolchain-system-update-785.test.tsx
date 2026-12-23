@@ -198,7 +198,7 @@ const t = (tool: string, installed: string | null, tone: 'up-to-date' | 'not-ins
 const defaults = { php: null, node: null, go: null, python: null, dotnet: null, rust: null, ruby: null, java: null };
 const refusedPhp = (kernel: string[]) => ({
     tools: [t('php', null, 'not-installed')],
-    checkedAt: 1,
+    checkedAt: Date.now(),
     php: { managed: [], system: null, available: [{ version: '8.5.13', installed: false }] },
     installs: { php: { label: 'pacman -S --needed --noconfirm php php-cgi (as administrator)', elevated: true } },
     defaults,
@@ -283,7 +283,7 @@ describe('the card: the button, the confirm, the go-ahead', () => {
     it('an Update refused the same way offers "Update system, then update Git"; confirming sends the update with the go-ahead', () => {
         const git = {
             tools: [{ tool: 'git', installed: '2.55.0', latest: '2.56.1', tone: 'update-available', source: 'pacman (extra)' }],
-            checkedAt: 1,
+            checkedAt: Date.now(),
             defaults,
             refusals: [{ tool: 'git', reason: 'Your system is 1 package behind Arch; updating git on its own could leave it unable to start', systemUpdate: { packages: ['openssl 3.6.5-1 → 4.1.1-1'], kernel: [], verb: 'update' } }],
         } as unknown as FeatureData['toolchain'];

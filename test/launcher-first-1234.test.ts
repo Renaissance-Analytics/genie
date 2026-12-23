@@ -151,7 +151,7 @@ describe('the row that proves it, scripts/launcher-updates-row.mjs', () => {
         expect(agents).toBe(14);
         const setting = SETTINGS.find((s) => s.key === 'agent_cap');
         expect(Number(setting?.default)).toBeLessThan(agents);
-        expect(setting?.options).toContain(cap);
+        expect(setting && 'options' in setting ? setting.options : []).toContain(cap);
         expect(Number(cap)).toBeGreaterThanOrEqual(agents);
         expect(row.indexOf("setSetting(id, 'agent_cap', cap)")).toBeGreaterThan(0);
         expect(row.indexOf("setSetting(id, 'agent_cap', cap)")).toBeLessThan(row.indexOf("agents.restart(id, 'graceful')"));
