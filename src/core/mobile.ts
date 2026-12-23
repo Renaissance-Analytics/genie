@@ -1,4 +1,5 @@
 import { ATTACHMENT_LIMITS, isExecutableName } from './inbox.js';
+import { parseRoute } from './route.js';
 import { REMOTE_PATH } from './tailscale.js';
 
 /**
@@ -106,6 +107,8 @@ export function staticFile(urlPath: string): StaticFile | null {
 export type MobileViewState =
     | { kind: 'home'; workspaceId: string | null }
     | { kind: 'agent'; agentId: string }
+    /** The councils (Tynn #867), one of them by its slug, or one of its proposals. */
+    | { kind: 'councils'; council: string | null; ref: string | null }
     /** What applies in a workspace (Tynn #518). */
     | { kind: 'compliance'; workspaceId: string }
     /** `file`: the path is a file open in the viewer; absent = a folder. */
@@ -113,7 +116,7 @@ export type MobileViewState =
 
 /**
  * WHAT THE PHONE SHOWS rides the hash, so the phone's back button leaves a screen the way it leaves a page:
- * `#ws=<id>` the dashboard narrowed to one workspace, `#agent=<id>` one agent's chat, `#files=<ws>&path=<p>` a workspace's
+ * `#ws=<id>` the dashboard narrowed to one workspace, `#agent=<id>` one agent's chat, `#councils=<slug>&ref=<ref>` the councils (Tynn #867), `#files=<ws>&path=<p>` a workspace's
  * files (a folder, or a file open in the viewer), `#compliance=<ws>` what applies in a workspace; anything else is the whole dashboard. (The owner, 2026-10-11 and
  * 2026-10-30: the phone is for steering agents — workspaces, dashboard, chat, files — never terminals or panels.)
  */
@@ -125,15 +128,27 @@ export function mobileView(hash: string): MobileViewState {
         const path = files[2] ? decodeURIComponent(files[2]) : '';
         return files[3] && path ? { kind: 'files', workspaceId: decodeURIComponent(files[1]), path, file: true } : { kind: 'files', workspaceId: decodeURIComponent(files[1]), path };
     }
+    const councils = /^#councils(?:=([^&]+)(?:&ref=([^&]+))?)?$/.exec(hash);
+    if (councils) return { kind: 'councils', council: councils[1] ? unescaped(councils[1]) : null, ref: councils[2] ? unescaped(councils[2]) : null };
     const compliance = /^#compliance=(.+)$/.exec(hash);
     if (compliance && compliance[1]) return { kind: 'compliance', workspaceId: decodeURIComponent(compliance[1]) };
     const ws = /^#ws=(.+)$/.exec(hash);
     return { kind: 'home', workspaceId: ws && ws[1] ? decodeURIComponent(ws[1]) : null };
 }
 
+/** A part of the hash as it was; as it stands when it is not well-formed. */
+function unescaped(part: string): string { try { return decodeURIComponent(part); } catch { return part; } }
+
+/** The phone's view of a councils address (core/council-page.ts `councilRoute`): the one page's links work in both. */
+export function councilsOnPhone(address: string): Extract<MobileViewState, { kind: 'councils' }> {
+    const route = parseRoute(address);
+    return route.surface === 'councils' ? { kind: 'councils', council: route.council, ref: route.ref } : { kind: 'councils', council: null, ref: null };
+}
+
 /** The hash for a view — the one way the phone writes it. */
 export function mobileHash(view: MobileViewState): string {
     if (view.kind === 'agent') return `#agent=${encodeURIComponent(view.agentId)}`;
+    if (view.kind === 'councils') return `#councils${view.council === null ? '' : `=${encodeURIComponent(view.council)}${view.ref === null ? '' : `&ref=${encodeURIComponent(view.ref)}`}`}`;
     if (view.kind === 'files') return `#files=${encodeURIComponent(view.workspaceId)}${view.path ? `&path=${encodeURIComponent(view.path)}` : ''}${view.file && view.path ? '&file=1' : ''}`;
     if (view.kind === 'compliance') return `#compliance=${encodeURIComponent(view.workspaceId)}`;
     return view.workspaceId ? `#ws=${encodeURIComponent(view.workspaceId)}` : '';

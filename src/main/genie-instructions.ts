@@ -1,5 +1,5 @@
 import { renameOver } from '../core/atomic-rename.js';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { providerProtocol, sharedProtocol, type WorkTracking } from '../core/genie-protocol.js';
 import { GENIE_SKILLS, skillFile } from './agent-skills.js';
@@ -19,6 +19,8 @@ export async function writeGenieInstructions(home: string, tools: readonly { nam
     const promptFile = join(home, 'prompt.md');
     const pluginDir = join(home, 'plugin');
     const put = async (path: string, text: string) => {
+        // The same words are left as they are: a session already running sees no change (skill-steps.ts).
+        if (await readFile(path, 'utf8').catch(() => null) === text) return;
         await mkdir(dirname(path), { recursive: true });
         const temporary = `${path}.${process.pid}.${++written}.tmp`;
         await writeFile(temporary, text, 'utf8');

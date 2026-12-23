@@ -23,20 +23,20 @@ const record = (permissions?: AgentPermissions): AgentRecord =>
 const promptKeys = (o: object) => Object.keys(o).filter((k) => k === 'permissionPrompts').length;
 
 describe('the options Claude starts with', () => {
-    it('ask → bypassPermissions AND prompts for Bash only', () => {
+    it('ask → bypassPermissions AND prompts for every tool that can run a command', () => {
         const o = claudeOptionsFor(record('ask'), '/w/tynn', null);
         expect(o.permissionMode).toBe('bypassPermissions');
         expect(promptKeys(o)).toBe(1);
-        // Both shell tools: Claude Code also has PowerShell on Windows, and gating Bash alone would let it through unasked.
-        expect(o.permissionPrompts).toEqual({ tools: ['Bash', 'PowerShell'] });
+        // Every tool that can run a command (core/claude-tools.ts).
+        expect(o.permissionPrompts).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ScheduleWakeup', 'CronCreate'] });
     });
 
-    it('edits, all and absent start the SAME way as ask (genie#1188): bypass + the shell hook, answered per call by the setting', () => {
+    it('edits, all and absent start the SAME way as ask (genie#1188): bypass + the hook, answered per call by the setting', () => {
         for (const p of ['edits', 'all', undefined] as const) {
             const o = claudeOptionsFor(record(p), '/w/tynn', null);
             expect(o.permissionMode).toBe('bypassPermissions');
             expect(promptKeys(o)).toBe(1);
-            expect(o.permissionPrompts).toEqual({ tools: ['Bash', 'PowerShell'] });
+            expect(o.permissionPrompts).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ScheduleWakeup', 'CronCreate'] });
         }
     });
 

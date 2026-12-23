@@ -161,8 +161,8 @@ describe('every notice on the Deck reaches the window when it changes', () => {
         const code = readFileSync('src/main/genie-host.ts', 'utf8');
         const list = /notices: \[([^\]]+)\]/.exec(code)?.[1] ?? '';
         const sources = [...list.matchAll(/\.\.\.(\w+)\.items\(/g)].map((m) => m[1]!);
-        // CONTROL: the list is read — the six sources the Deck carries today (security alerts since Tynn #1118).
-        expect(sources).toEqual(['attachHost', 'limitNotices', 'playwrightInstaller', 'phpPatchNotices', 'stalledTurns', 'securityNotices']);
+        // CONTROL: the list is read — the seven sources the Deck carries today (security alerts since Tynn #1118, held compliance files since #511).
+        expect(sources).toEqual(['attachHost', 'limitNotices', 'playwrightInstaller', 'phpPatchNotices', 'stalledTurns', 'securityNotices', 'complianceHeld']);
         const pushes = (s: string) => [`${s}.onChange(() => { phoneTouch(); })`, `${s}.onChange(() => phoneRegistry.touch())`].some((wiring) => code.includes(wiring));
         const unpushed = sources.filter((s) => !pushes(s));
         expect(unpushed).toEqual([]);

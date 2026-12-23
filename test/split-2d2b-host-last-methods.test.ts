@@ -89,8 +89,8 @@ describe('genie-host owns the last methods a window answered', () => {
     });
 
     it('every remote method a connection can reach is genie-host\'s: none is left for a window', () => {
-        // genie-host's own answers, ahead of the built ones: the accounts (Tynn #895) and the activity history (Tynn #1139).
-        const own = new Set<string>(['updates.state', 'takeOver', 'accounts.list', 'accounts.act', 'accounts.dismissOffer', 'activityLog.list', 'activityLog.see', 'compliance.scope', 'compliance.record', 'compliance.answer', 'features.snapshot', 'features.act']);
+        // genie-host's own answers, ahead of the built ones: the accounts (Tynn #895), the activity history (Tynn #1139), the councils (Tynn #867) and Compliance (Tynn #510).
+        const own = new Set<string>(['updates.state', 'takeOver', 'accounts.list', 'accounts.act', 'accounts.dismissOffer', 'activityLog.list', 'activityLog.see', 'councils.overview', 'councils.proposal', 'councils.act', 'compliance.scope', 'compliance.record', 'compliance.answer', 'features.snapshot', 'features.act']);
         const reachable = REMOTE_METHODS.filter((m) => capabilityOf(m) !== 'local' && capabilityOf(m) !== 'host-only');
         expect(reachable.filter((m) => !HOST_ALONE_METHODS.has(m) && !own.has(m))).toEqual([]);
     });

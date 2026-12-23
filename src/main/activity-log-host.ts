@@ -21,6 +21,7 @@ import { readMailSignal } from '../core/mail-actions.js';
 import { ACTIVITY_LOG_METHODS, RESTRICTED_CALL_CONTEXT, type ActivityLogMethod, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
 import { cueOfAction, cueOfAlert, cueWanted, type CueAction, type CueAgent, type CueKind, type NewCue, type SoundCue } from '../core/sound-cues.js';
 import { readThingSignal } from '../core/thing-sounds.js';
+import { COMPLIANCE_DECK_PREFIX } from '../core/compliance/consent.js';
 import { firstTynnDeckId, TYNN_APPROVAL_DECK_PREFIX } from '../core/tynn-approvals.js';
 import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
 import type { ToolStatus } from '../core/toolchain.js';
@@ -242,10 +243,10 @@ export function actionOfToolSignal(raw: unknown): CueAction | null {
 
 /**
  * Deck items whose source is on disk or ends with its host, so once this host's Deck is whole, one of an EARLIER run that
- * is not on it has left: questions, mail, and the approvals and permission requests whose waiting call is gone. A request
+ * is not on it has left: questions, mail, the approvals and permission requests whose waiting call is gone, and the compliance files that waited. A request
  * to Tynn is one too, once Tynn's list is read, and what a council asks, once the councils are. Any other (a notice of Genie's own) is judged only after this run had it.
  */
-const KNOWN_AFTER_RESTART = ['q_', 'msg_', 'appr_', 'approval:', TYNN_APPROVAL_DECK_PREFIX, COUNCIL_DECK_PREFIX];
+const KNOWN_AFTER_RESTART = ['q_', 'msg_', 'appr_', 'approval:', TYNN_APPROVAL_DECK_PREFIX, COUNCIL_DECK_PREFIX, COMPLIANCE_DECK_PREFIX];
 
 /**
  * GENIE-HOST'S RECORDER: every event of the history, heard where it happens, with its context then. The rules for which

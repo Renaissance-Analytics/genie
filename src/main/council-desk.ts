@@ -68,6 +68,16 @@ export function flagsIn(value: unknown, at = ''): string[] {
 export const wordsOf = ({ title, summary, approach, subjects, pros, cons, evidence, links, kind_data }: Proposal) => ({ title, summary, approach, subjects, pros, cons, evidence, links, kind_data });
 export const wordsIn = ({ impacts, alternative, reason }: { impacts?: readonly Impact[]; alternative?: string | null; reason?: string | null }) => ({ impacts: impacts ?? [], alternative: alternative ?? null, reason: reason ?? null });
 
+/** Why what an agent of `workspace` wrote is shown to nobody, or null: its workspace may hold a secret now that it did not when this was stored. */
+export async function heldBack(workspace: string | null, said: unknown, env: DeskPorts['env']): Promise<string | null> {
+    let values: EnvValues = [];
+    try {
+        if (workspace !== null) values = await env(workspace);
+    } catch { return 'its workspace’s env could not be read, so Genie cannot tell whether this holds a secret'; }
+    const rule = secretIn(said, values);
+    return rule === null ? null : `it holds what looks like ${rule.replace('in your workspace’s', 'in its workspace’s')}`;
+}
+
 export class CouncilDesk implements CouncilsForAgents {
     readonly #p: DeskPorts;
     constructor(ports: DeskPorts) { this.#p = ports; }

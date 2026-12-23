@@ -34,7 +34,7 @@ import type { Keychain } from './keychain.js';
  * WHAT IS TOLD (Tynn #866) is read from the log, event by event (`newsAfter`), and what an owner has to decide from how
  * things stand (`owed`). Sending either is council-notices.ts.
  *
- * Not here: an owner's own ballot, revoking, step-up (#867).
+ * Not here: an owner's own ballot, and step-up: a charter that asks for it is refused, never passed over.
  */
 
 export type CouncilOwner = { readonly kind: 'person'; readonly id: string } | { readonly kind: 'none' } | { readonly kind: 'unknown' };
@@ -258,7 +258,18 @@ export type Vote = Omit<Ballot, 'schema' | 'proposal' | 'nonce'>;
 /** Who a proposal is put to: those who must vote, and those who are only asked. */
 export interface PutTo { readonly must_vote: readonly string[]; readonly asked: readonly string[] }
 export interface RoundView { readonly number: number; readonly digest: string; readonly deadline: string }
+/** A proposal's last round for who may see all of it: each member asked, with the vote that counts. No nonce. */
+export interface Standing {
+    readonly seats: readonly { readonly member: string; readonly tier: 'required' | 'informed'; readonly weight: number; readonly vote: SaidVote | null }[];
+    /** The rules it was opened under; of now when it had no round. */
+    readonly workflow: Workflow; readonly visibility: Charter['ballot_visibility'];
+    readonly blocking: readonly number[]; readonly reason: TallyReason | null; readonly silent: readonly string[];
+}
 
+/** An approval over the members needs a round that closed: its objections are what is acknowledged. */
+const DECIDED_FROM: Readonly<Record<'approve' | 'reject' | 'revoke', readonly string[]>> = {
+    approve: ['awaiting_revision', 'escalated'], reject: ['awaiting_owner', 'round_open', 'awaiting_revision', 'escalated'], revoke: ['approved'],
+};
 const NO_FLAGS = { approved_unopposed: false, approved_with_notes: false, blocking_below_threshold: false };
 const STEP_UP = 'This council’s charter asks for a second check of who you are before an owner decides over it, and Genie cannot do that yet';
 
@@ -363,6 +374,28 @@ export class CouncilStore {
     round(council: string, ref: string): RoundView | null {
         const round = this.#round(council, ref);
         return round && { number: round.number, digest: round.digest, deadline: round.extended_until ?? round.closes_at };
+    }
+
+    /** Everyone's votes: the caller answers for who is shown them. */
+    standing(council: string, ref: string): Standing {
+        const { project, kind } = this.#proposal(council, ref);
+        const round = this.#round(council, ref);
+        const result = round?.result ? (JSON.parse(round.result) as RoundResult) : null;
+        const cast = round ? this.#ballots(council, ref, round.number).filter((b) => b.verified) : [];
+        return {
+            seats: (round ? this.#seats(council, ref, round.number) : []).map(({ member, tier, weight, nonce }) => {
+                const last = cast.filter((b) => b.member === member && b.signed.ballot.nonce === nonce).at(-1);
+                return { member, tier, weight, vote: last ? voteOf(last) : null };
+            }),
+            workflow: this.workflow(council, project, kind, round?.workflow_version)!, visibility: this.charter(council, round?.charter_version)!.ballot_visibility,
+            blocking: result?.blocking ?? [], reason: result?.reason ?? null, silent: result?.escalate ?? [],
+        };
+    }
+
+    /** What an owner last decided on it, and why. */
+    ownerDecision(council: string, ref: string): { readonly at: string; readonly reason: string } | null {
+        const event = this.#log.lastAt('proposal.decided', council, { ref });
+        return event && { at: event.at, reason: String(event.body.reason) };
     }
 
     /** Who the open round asks; before a round opens, whom it would ask as the members stand now. */
@@ -778,20 +811,23 @@ export class CouncilStore {
 
     /**
      * An owner decides over the members (spec §2.6), and the ruling says so. Approving takes the ids of exactly the
-     * objections that stopped it, so nobody approves over one they were not shown.
+     * objections that stopped it, so nobody approves over one they were not shown. `shown`: the round it was decided on;
+     * another one by now is refused. Revoking ends what was approved, by the members or an owner, and nothing else.
      */
-    decide(council: string, ref: string, input: { readonly decision: 'approve' | 'reject'; readonly acknowledged: readonly number[]; readonly reason: string }): Promise<Ruling> {
+    decide(council: string, ref: string, input: { readonly decision: 'approve' | 'reject' | 'revoke'; readonly acknowledged: readonly number[]; readonly reason: string; readonly shown?: { readonly round: number | null; readonly digest: string | null } }): Promise<Ruling> {
         return this.#log.write((w) => {
             const { person, charter } = this.#asOwner(council);
             const { state } = this.#proposal(council, ref);
             const round = this.#round(council, ref);
             const result = round?.result ? (JSON.parse(round.result) as RoundResult) : null;
-            const { decision, acknowledged } = input;
-            if (!(decision === 'approve' ? ['escalated'] : ['awaiting_owner', 'round_open', 'awaiting_revision', 'escalated']).includes(state)) throw new CouncilError(`${ref} is ${state}, so there is nothing to ${decision}`);
-            if (round && charter.owner_step_up.override === 'required') throw new CouncilError(STEP_UP);
+            const { decision, acknowledged, shown } = input;
+            if (!DECIDED_FROM[decision].includes(state)) throw new CouncilError(`${ref} is ${state}, so there is nothing to ${decision}`);
+            if (shown && (shown.round !== (round?.number ?? null) || shown.digest !== (round?.digest ?? null))) throw new CouncilError(`${ref} has changed since you opened it. Read it again, then decide`);
+            if (round && charter.owner_step_up[decision === 'revoke' ? 'revoke' : 'override'] === 'required') throw new CouncilError(STEP_UP);
             if (decision === 'approve' && canonicalize(acknowledged) !== canonicalize(result?.blocking ?? [])) throw new CouncilError(`The objections to ${ref} are not the ones you were shown`);
-            const by = `owner:${person}`, now = decision === 'approve' ? 'approved' : 'rejected';
-            const override = round ? { by, decision, reason_digest: digest(input.reason), acknowledged: [...acknowledged], step_up_evidence_hash: null } : null;
+            const by = `owner:${person}`, now = ({ approve: 'approved', reject: 'rejected', revoke: 'revoked' } as const)[decision];
+            // Revoking takes back a ruling, it does not decide over a round: the first ruling keeps its own override.
+            const override = round && decision !== 'revoke' ? { by, decision, reason_digest: digest(input.reason), acknowledged: [...acknowledged], step_up_evidence_hash: null } : null;
             w.emit('proposal.decided', council, { ref, state: now, by: person, reason: input.reason });
             const record = this.#ruling(w, council, ref, { state: now, flags: result?.flags ?? NO_FLAGS, decided_by: by, decided_at: w.at, override });
             w.emit('ruling.recorded', council, { record, reason: input.reason });

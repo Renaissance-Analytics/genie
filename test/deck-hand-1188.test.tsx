@@ -185,11 +185,22 @@ describe('an item that still waits keeps its hand', () => {
         expect(second.hand()).toEqual(both(null));
     });
 
-    it('a notice of Genie\'s own from before the restart is left alone until this host has had it on its Deck', async () => {
-        const notice = item('genie:security:x', { source: 'genie', agentId: null, workspaceId: 'shop' });
+    it('compliance files that waited end with their host: the next one\'s Deck takes their hand', async () => {
         const first = await host();
         first.deck();
-        first.store.add({ id: 'deck:genie:security:x', kind: 'genieneeds', workspaceId: 'shop', agentId: 'a1', who: null, detail: 'x', at: NOW, deckId: 'genie:security:x' });
+        first.store.add({ id: 'deck:genie:compliance:shop:1', kind: 'genieneeds', workspaceId: 'shop', agentId: 'a1', who: null, detail: 'x', at: NOW, deckId: 'genie:compliance:shop:1' });
+        expect(first.hand()).toEqual(both('genieneeds'));
+        await first.store.flushed();
+        const second = await host({ at: NOW + 60_000 });
+        second.deck();
+        expect(second.hand()).toEqual(both(null));
+    });
+
+    it('a notice of Genie\'s own from before the restart is left alone until this host has had it on its Deck', async () => {
+        const notice = item('genie:cli-update:x', { source: 'genie', agentId: null, workspaceId: 'shop' });
+        const first = await host();
+        first.deck();
+        first.store.add({ id: 'deck:genie:cli-update:x', kind: 'genieneeds', workspaceId: 'shop', agentId: 'a1', who: null, detail: 'x', at: NOW, deckId: 'genie:cli-update:x' });
         await first.store.flushed();
         const second = await host({ at: NOW + 60_000 });
         second.deck();
@@ -204,8 +215,8 @@ describe('whether Tynn\'s list has been read (what the recorder asks)', () => {
     it('is true after an answered list and through an outage; false signed out, refused, or with another sign-in; and it says when it turns', async () => {
         const s = { credential: 'c1' as string | null, status: 200 };
         const approvals = new TynnApprovals({
-            tynn: { signedIn: () => s.credential !== null, credentialId: () => s.credential, request: async () => ({ ok: s.status < 300, status: s.status, json: async () => ({ approvals: [] }) }) },
-            workspaceOf: () => 'shop', agentNamed: () => null, create: async () => ({ ok: false, reason: '' }), start: async () => ({ ok: true }), log: () => {}, now: () => 1,
+            tynn: { signedIn: () => s.credential !== null, credentialId: () => s.credential, person: () => null, request: async () => ({ ok: s.status < 300, status: s.status, json: async () => ({ approvals: [] }) }) },
+            workspaceOf: () => 'shop', agentNamed: () => null, create: async () => ({ ok: false, reason: '' }), start: async () => ({ ok: true }), kept: { load: () => [], save: async () => {} }, held: () => false, log: () => {}, now: () => 1,
         });
         let turned = 0;
         const read = async (over: Partial<typeof s>) => { Object.assign(s, over); await approvals.tick(); return approvals.isRead(); };

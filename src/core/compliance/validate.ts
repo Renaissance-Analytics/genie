@@ -36,7 +36,7 @@ const ID_IN_TEXT = new RegExp(`(?<![A-Za-z0-9])(?:OBL|REQ|CTRL|GUIDE|FORM|SRC)-$
  * (dates, sources, a source's address) is not repeated here.
  */
 const EVERY = ['title', 'not_claims?[].sentence', 'not_claims?[].because'];
-const ANSWERS = ['answers?[].ask', 'answers?[].answer', 'answers?[].see?[]'];
+const ANSWERS = ['answers?[].ask', 'answers?[].answer', 'answers?[].also_with?[]', 'answers?[].see?[]'];
 const REQUIRED: Readonly<Record<ComplianceKind, readonly string[]>> = {
     obligations: [...EVERY, ...ANSWERS, 'nature', 'summary', 'applies_to', 'also_called?[]', 'questions[].id', 'questions[].ask', 'questions[].no_means', 'deadlines[].who', 'deadlines[].trigger', 'deadlines[].notify', 'deadlines[].within'],
     requirements: [...EVERY, ...ANSWERS, 'locator', 'summary'],
