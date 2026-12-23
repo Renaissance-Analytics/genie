@@ -1,10 +1,10 @@
 import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { configSync, type SyncResult } from '../core/integrations.js';
 import { writeAgentGitignore } from './agent-gitignore.js';
 import { configSyncTargets, type SyncFlags } from './config-sync-targets.js';
-import { McpPreparationError } from './mcp-preparation-error.js';
-import { nodeTynnConfigFs, reconcileLegacyTynnConfig } from './tynn-config-cleanup.js';
+import { ConfigFileError } from './agent-config-files.js';
+import { AGENT_MCP_FILES, nodeTynnConfigFs, reconcileLegacyTynnConfig } from './tynn-config-cleanup.js';
 
 /**
  * ONE WRITER OF A WORKSPACE'S AGENT CONFIG (P3.4). The legacy cleanup and the normal sync read and rewrite the same three files, and each must hold the same lock, or a sync
@@ -28,18 +28,32 @@ export function configWriter(): <T>(path: string, run: () => Promise<T>) => Prom
     };
 }
 
+/**
+ * EACH FILE STANDS ALONE (Tynn #1230): one Genie cannot read or save is left as it is and named, and the others, the Stop hook
+ * and .gitignore are written all the same. The three MCP files are never read or written through a link.
+ */
 export async function writeWorkspaceConfig({ workspacePath, flags, endpoint }: WorkspaceConfigRequest): Promise<SyncResult[]> {
+    const own = nodeTynnConfigFs(workspacePath);
+    const mcpFiles = new Set(AGENT_MCP_FILES.map((file) => join(workspacePath, file).replace(/\\/g, '/')));
     const fs = {
-        read: async (p: string) => { try { return await readFile(p, 'utf8'); } catch { return null; } },
-        write: async (p: string, text: string) => { await mkdir(dirname(p), { recursive: true }); await writeFile(p, text, 'utf8'); },
+        // Only a missing file is empty: one that cannot be opened is not written over.
+        read: async (p: string) => {
+            if (mcpFiles.has(p)) return own.read(p);
+            try { return await readFile(p, 'utf8'); }
+            catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw new ConfigFileError('unavailable'); }
+        },
+        write: async (p: string, text: string) => {
+            try { await mkdir(dirname(p), { recursive: true }); } catch { throw new ConfigFileError('unavailable'); }
+            if (mcpFiles.has(p)) return own.write(p, text);
+            try { await writeFile(p, text, 'utf8'); } catch { throw new ConfigFileError('unavailable'); }
+        },
         remove: async (p: string) => { try { await unlink(p); } catch { /* not there: nothing to remove */ } },
         list: async (d: string) => { try { return await readdir(d); } catch { return []; } },
     };
-    try {
-        await reconcileLegacyTynnConfig({ workspacePath, fs: nodeTynnConfigFs(workspacePath) });
-        await writeAgentGitignore({ workspacePath, fs });
-    } catch {
-        return [{ id: 'tynn', label: 'Tynn (legacy config cleanup)', ok: false, error: new McpPreparationError('config').message }];
-    }
-    return configSync(configSyncTargets({ workspacePath, fs, flags }), { GENIE_MCP_URL: endpoint.url, GENIE_MCP_TOKEN: endpoint.token });
+    await reconcileLegacyTynnConfig({ workspacePath, fs: own });
+    const ignored: SyncResult[] = [];
+    try { await writeAgentGitignore({ workspacePath, fs }); }
+    catch (error) { ignored.push({ id: 'gitignore', label: '.gitignore', ok: false, error: (error as Error).message }); }
+    const written = await configSync(configSyncTargets({ workspacePath, fs, flags }), { GENIE_MCP_URL: endpoint.url, GENIE_MCP_TOKEN: endpoint.token });
+    return [...ignored, ...written];
 }
