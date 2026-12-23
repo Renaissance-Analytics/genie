@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { Window } from 'happy-dom';
 import { describe, expect, it } from 'vitest';
+import { SETTINGS } from '../src/core/settings.js';
 import { launcherHostUpdate, launcherUpdaterPort, type LauncherCall } from '../src/main/launcher-updates.js';
 import { UpdatesService, type UpdatesCaller } from '../src/main/updates-host.js';
 
@@ -137,5 +138,27 @@ describe('the Updates window says where each item is', () => {
         const why = 'The new launcher did not take over within 30 s, so it was ended and this one kept.';
         p.render(view([{ ...ready('launcher'), applyFailed: { why, at: 1, build: NEW } }, { ...ready('host'), step: 'updating' }], true));
         expect([p.said('launcher'), p.why('launcher'), p.said('host')]).toEqual(['Retry', why, 'Updating… (off)']);
+    });
+});
+
+describe('the row that proves it, scripts/launcher-updates-row.mjs', () => {
+    /* Item 1223-204244-21bcbb: a workspace runs 8 agents at most until the person raises its cap, so agents 9 to 14 never started and the
+     * update was never tried. */
+    it('raises the workspace\'s cap to a choice of the setting that holds its agents, before any is started', () => {
+        const row = readFileSync('scripts/launcher-updates-row.mjs', 'utf8');
+        const agents = Number(/const AGENTS = ROW === 'launcher-first' \? (\d+) : 3;/.exec(row)?.[1]);
+        const cap = /const AGENT_CAP = '(\d+)';/.exec(row)?.[1];
+        expect(agents).toBe(14);
+        const setting = SETTINGS.find((s) => s.key === 'agent_cap');
+        expect(Number(setting?.default)).toBeLessThan(agents);
+        expect(setting && 'options' in setting ? setting.options : []).toContain(cap);
+        expect(Number(cap)).toBeGreaterThanOrEqual(agents);
+        expect(row.indexOf("setSetting(id, 'agent_cap', cap)")).toBeGreaterThan(0);
+        expect(row.indexOf("setSetting(id, 'agent_cap', cap)")).toBeLessThan(row.indexOf("agents.restart(id, 'graceful')"));
+    });
+
+    it('stops at the first agent that does not start, with its reason', () => {
+        const row = readFileSync('scripts/launcher-updates-row.mjs', 'utf8');
+        expect(row).toMatch(/if \(!check\(running === true,[\s\S]{0,500}throw new Error\(`the set-up stops: agent \$\{agents\.indexOf\(ag\) \+ 1\} of \$\{AGENTS\}, \$\{ag\.name\}, did not start: \$\{JSON\.stringify\(why\)\}`\);/);
     });
 });

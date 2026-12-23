@@ -163,7 +163,7 @@ function usePages(bridge: GenieBridge | null, detail: ChatDetail | null, kind: O
     const machine = kind.tail === undefined ? bridge : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const store = useMemo(() => new OlderChat(NOT_ASKED, kind), [machine, kind]);
-    const ask = useMemo<AskOlder | null>(() => (bridge?.agents.olderMessages ? (id, a) => bridge.agents.olderMessages!(id, a) : null), [bridge]);
+    const ask = useMemo<AskOlder | null>(() => (bridge?.agents?.olderMessages ? (id, a) => bridge.agents.olderMessages!(id, a) : null), [bridge]);
     const pages = useSyncExternalStore(store.subscribe, store.now, store.now);
     useEffect(() => {
         if (ask === null || detail === null || detail.rowsPending === true) return;
