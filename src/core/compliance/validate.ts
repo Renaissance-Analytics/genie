@@ -1,5 +1,6 @@
 import { claimsIn, wrongReason } from './claims.js';
 import { linksOf } from './graph.js';
+import { needsAGo, orderIn } from './plans.js';
 import { COMPLIANCE_KINDS, CONTROL_DOMAINS, type ComplianceContent, type ComplianceKind, type ComplianceRecord, type Form, type SourceId } from './types.js';
 
 /**
@@ -7,7 +8,7 @@ import { COMPLIANCE_KINDS, CONTROL_DOMAINS, type ComplianceContent, type Complia
  * Checksums say the text did not change; this says it is fit to be shown. Every problem is reported, not the first one.
  */
 
-export type ProblemCode = 'empty' | 'id' | 'duplicate' | 'missing' | 'blank' | 'date' | 'recheck' | 'source' | 'link' | 'claim' | 'not-a-claim' | 'question' | 'field';
+export type ProblemCode = 'empty' | 'id' | 'duplicate' | 'missing' | 'blank' | 'date' | 'recheck' | 'source' | 'link' | 'claim' | 'not-a-claim' | 'question' | 'field' | 'order';
 
 export interface Problem {
     readonly code: ProblemCode;
@@ -156,6 +157,13 @@ export function validateCompliance(content: ComplianceContent, expects: readonly
                 record.deadlines.forEach((d, i) => checkSources(id, `deadlines[${i}].source_ids`, d.source_ids, true));
             }
             if ('not_in_a_repo' in record) some('not_in_a_repo', record.not_in_a_repo);
+            if ('verification' in record) {
+                const { method, needs_your_go } = record.verification;
+                const order = orderIn(method);
+                if (order !== null) report('order', id, 'verification.method', `"${order}" reads as an order to whoever reads it: tell what a person does`);
+                if (typeof needs_your_go !== 'boolean') report('order', id, 'verification.needs_your_go', 'does not say whether a person must authorize it');
+                else if (!needs_your_go && needsAGo(method)) report('order', id, 'verification.needs_your_go', 'it does more than read, so a person must authorize it');
+            }
             if ('steps' in record) some('steps', record.steps);
             if ('fields' in record) {
                 some('fields', record.fields);
