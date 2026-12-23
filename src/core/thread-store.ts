@@ -714,6 +714,9 @@ async function endsLine(handle: FileHandle, size: number): Promise<boolean> {
  * throws nothing, its Conversation tab was empty for four releases while every surface
  * downstream got blamed first.
  */
+/** Stub (Tynn #1251, part 2). */
+export const RECOVERED_FIELD = 'recoveredFrom';
+
 /** The field a recorded row names the run that wrote it in (stripped when the row is read back). */
 export const RUN_FIELD = 'writtenByRun';
 

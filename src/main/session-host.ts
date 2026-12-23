@@ -928,6 +928,8 @@ export class SessionHost {
              */
             accountOf?: (provider: string) => Promise<string | null>;
         };
+        /** Stub (Tynn #1251, part 2): not asked yet. */
+        chatHomes?: (provider: string) => readonly string[];
         /** Where the threads are kept. Default: the durable file store under `userData` — a test may hand in its own. */
         store?: () => SessionStore;
         /** A graceful stop's grace for a provider that has one (`gracefulEndFor`). Default `STOP_GRACE_MS`. */
@@ -2577,6 +2579,9 @@ export class SessionHost {
         this.#emit(agentId);
         return answer;
     }
+
+    /** Stub (Tynn #1251, part 2). */
+    async putBack(_agentId: AgentId, _again = false): Promise<void> {}
 
     /** At this host's start: the chats' locks a killed Genie or a restart left are moved aside, before anything is written (Tynn #1251). */
     async clearGoneLocks(): Promise<number> {

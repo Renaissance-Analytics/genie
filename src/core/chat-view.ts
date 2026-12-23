@@ -97,6 +97,8 @@ export interface ChatMessage {
     carried?: string;
     /** The names of the files sent with it (your message only); absent when there were none. */
     attachments?: readonly string[];
+    /** Stub (Tynn #1251, part 2). */
+    putBackFrom?: string;
     /** The images among them the host kept (Tynn #642): what a pill asks for to show its image. Absent when none was kept. */
     attachmentRefs?: readonly AttachmentRef[];
     /** Why an undelivered draft was not sent, when the host said; absent = the agent is not running. */
