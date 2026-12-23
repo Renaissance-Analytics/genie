@@ -106,7 +106,7 @@ export interface MoveCut {
     readonly calls?: readonly { readonly label: string; readonly command: string | null }[];
     /** Messages given to it mid-turn that it may not have read (`AgentSession.takenMidTurn`). */
     readonly unread?: readonly { readonly by: string | null; readonly text: string }[];
-    /** On a new conversation, by the person's choice. */
+    /** On a new conversation: the person's choice, or its chat is gone from the machine (Tynn #1244). */
     readonly fresh?: boolean;
     /** The new account did not take it: it runs on `from` again. */
     readonly back?: boolean;

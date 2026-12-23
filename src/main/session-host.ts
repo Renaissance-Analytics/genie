@@ -2192,12 +2192,14 @@ export class SessionHost {
         // The SAME thread, always: the one the provider reported, if the record has not caught up with it yet. FRESH: none.
         // GONE from the machine (Tynn #1244): none either, and the new chat opens with what Genie recorded.
         const gone = store === 'absent' && !unspoken;
+        // Either way the agent and the person are told that it is a new chat.
+        const newChat = fresh || gone;
         const runRecord: AgentRecord = { ...record, threadId: fresh ? null : decision.threadId };
         // WHAT THIS MOVE ENDS (Tynn #1119), read before the old process is stopped: its background agents and shells, its
         // session-only scheduled jobs, and the turn a forced move cuts. The new run is told, as its first word from Genie.
         const cut = cutWork(entry.rows, this.#clock());
         const limited = session.limitIdle;
-        const of: MoveCut = { from: from.label, to: active.label, provider: entry.provider, fresh, turnCut: (session.inTurn && !limited) || (session.limitCutTurn && !session.workWaiting), calls: limited ? [] : session.openCalls, unread: session.takenMidTurn };
+        const of: MoveCut = { from: from.label, to: active.label, provider: entry.provider, fresh: newChat, turnCut: (session.inTurn && !limited) || (session.limitCutTurn && !session.workWaiting), calls: limited ? [] : session.openCalls, unread: session.takenMidTurn };
         this.#takeMoveGap(agentId);
         clearTimeout(entry.moveWait?.timer);
         this.#moving.add(agentId);
@@ -2206,7 +2208,7 @@ export class SessionHost {
         const before = this.probe(agentId);
         if (before) this.#betweenRuns.set(agentId, { ...before, account: { id: active.id, label: active.label, restarting: true }, running: false, starting: true, turnState: 'idle', inTurn: false, cooling: false, pendingApproval: null, failure: null, background: 0 });
         try {
-            session.notice(restartingWords(active.label, fresh), { level: 'info', chat: true });
+            session.notice(restartingWords(active.label, newChat), { level: 'info', chat: true });
             // What waits goes to the new run (`deliverOwed` below): carried, never "undelivered" meanwhile (Tynn #1089).
             session.carryToNextRun();
             this.stop(agentId, { graceful: false });
@@ -2273,7 +2275,7 @@ export class SessionHost {
                 }
                 // And what the move cut: it carries on here, with no message from the person (Tynn #1248).
                 const running = this.#running.get(id);
-                if (again.ok && running) await this.#carryOn(id, running, cut ? cutWorkWords(cut.cut, { ...cut.of, back: true }) : null, cut?.paused === true);
+                if (again.ok && running) await this.#carryOn(id, running, cut ? cutWorkWords(cut.cut, { ...cut.of, back: true, fresh: gone }) : null, cut?.paused === true);
             })().catch(() => { /* the refusal is on the agent's row (start says why) */ }).finally(back);
         }, 0);
     }
