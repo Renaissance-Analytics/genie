@@ -256,6 +256,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         const connection: ServerConnection = {
             remoteAddress: `relay:${grant.name ?? grant.sub}`,
             preAuth: who.principal,
+            maxFrameBytes: E2E_REST_TEXT_MAX_BYTES,
             // The relay's size cap (Tynn #579): a frame over it is a refusal or not sent, never a disconnect.
             send: (text) => {
                 if (sessions.get(sid) !== session) return;

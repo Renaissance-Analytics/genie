@@ -85,6 +85,7 @@ import type { DeckItem } from '../core/deck.js';
 import { copyText } from './components/CopyText.js';
 import type { TreeNode } from '../core/files-panel.js';
 import { fromBase64 } from '../core/mobile-wire.js';
+import type { AgentReadProblem } from './components/AgentReadState.js';
 import { deviceAuth, knownHosts, moveRememberedTokens, openRemoteHost, relayWorkstationOf, remoteFromSearch, remoteNameFromSearch, remoteUrl, rememberedTokens, type KnownHost } from './remote-session.js';
 import { RelayConnecting } from './components/RelayConnecting.js';
 import { withAsking, type RelayConnect } from '../core/relay-connect.js';
@@ -282,6 +283,9 @@ function useTypingMirror(bridge: GenieBridge | undefined, agentId: string | null
 /** Every agent's last detail, for the first frame of a switch (agent-detail.ts). One per window. */
 const detailCache = new AgentDetailCache<AgentDetail>();
 
+/** The places of this window whose read of an agent was refused: once one of them reads it, the others do too (Tynn #1260). */
+const unread = new WeakMap<GenieBridge, Set<{ readonly agentId: string; readonly again: () => void }>>();
+
 /**
  * One agent's detail, with `resolved` reported separately.
  *
@@ -294,8 +298,9 @@ export function useAgentDetail(
     agentId: string | null,
     /** Settle an agent ROUTE reached by name on its id. Off for the chat subject: its id must not rewrite the agent route. */
     settle = true,
-): { detail: AgentDetail | null; resolved: boolean } {
-    const [state, setState] = useState<{ detail: AgentDetail | null; resolved: boolean }>({
+): { detail: AgentDetail | null; resolved: boolean; problem?: AgentReadProblem } {
+    /** `problem` (Tynn #1260): why it could not be read, or is not kept up any more; Retry asks again. */
+    const [state, setState] = useState<{ detail: AgentDetail | null; resolved: boolean; problem?: AgentReadProblem }>({
         detail: null,
         resolved: false,
     });
@@ -314,6 +319,11 @@ export function useAgentDetail(
         let off: (() => void) | null = null;
         let retryOff: (() => void) | null = null;
         let reading = false;
+        /** In words where the agent is shown (Tynn #1260); `null` = it is read again. */
+        const said = (reason: string | null): void => setState(({ problem: _was, ...s }) => (reason === null ? s : { ...s, problem: { reason, retry: () => refusedHere.again() } }));
+        const refusedHere = { agentId, again: () => { said(null); read(); } };
+        const refused = unread.get(bridge) ?? new Set<{ readonly agentId: string; readonly again: () => void }>();
+        unread.set(bridge, refused);
         const failed = (error: unknown): void => {
             reading = false;
             if (!live) return;
@@ -323,7 +333,12 @@ export function useAgentDetail(
                 const reason = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
                 const closed = reason.includes('the connection closed') || reason.includes("Genie's agent host is not connected; it is being restarted.");
                 // Retry a closed link on an actual host update, never permission failures or on a timer.
-                if (!closed) { retryOff?.(); retryOff = null; return; }
+                if (!closed) {
+                    retryOff?.(); retryOff = null;
+                    refused.add(refusedHere);
+                    said(reason || 'Genie did not say why.');
+                    return;
+                }
                 if (!retryOff) retryOff = bridge.subscribe(() => read());
             } catch { /* A refused retry subscription or diagnostic reporter must not escape the failure handler. */ }
         };
@@ -341,17 +356,19 @@ export function useAgentDetail(
                     const id = chatSubscriptionId(agentId, detail);
                     // A push is a transition (use-snapshot.ts `pushed`): typing is committed before it.
                     // Every detail LANDS through the cache (Tynn #659): one whose rows are still pending shows this agent's kept rows.
-                    if (id !== null) off = bridge.subscribeAgent(id, (next) => { if (!live) return; const shown = detailCache.land(agentId, next); pushed(() => setState({ detail: shown, resolved: true })); });
+                    if (id !== null) off = bridge.subscribeAgent(id, (next) => { if (!live) return; const shown = detailCache.land(agentId, next); pushed(() => setState((s) => ({ detail: shown, resolved: true, ...(s.problem ? { problem: s.problem } : {}) }))); }, (reason) => { if (live) said(reason); });
                     // Reached by name (the rail's `genie` row): settle on the id, so the live channel and every
                     // link key correctly. `replace`, so Back still leaves the agent rather than bouncing here.
                     const canonical = detail && settle ? canonicalAgentRoute(window.location.hash.slice(1) || '', detail.agent.id) : null;
                     if (canonical) { window.location.replace(`#${canonical}`); return; }
                     setState({ detail: detailCache.land(agentId, detail), resolved: true });
+                    refused.delete(refusedHere);
+                    for (const other of [...refused]) if (other.agentId === agentId || other.agentId === detail?.agent.id) { refused.delete(other); other.again(); }
                 }).catch(failed);
             } catch (error) { failed(error); }
         };
         read();
-        return () => { live = false; off?.(); retryOff?.(); };
+        return () => { live = false; refused.delete(refusedHere); off?.(); retryOff?.(); };
     }, [bridge, agentId]);
 
     return agentId === null ? { detail: null, resolved: false } : state;
@@ -945,7 +962,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const councilAsk = useAskOnce();
     const go = (next: Parameters<typeof mobileHash>[0]) => { window.location.hash = mobileHash(next); };
     const agentId = visibleAgentSubject(snapshot, view.kind === 'agent' ? view.agentId : null);
-    const { detail } = useAgentDetail(bridge, agentId);
+    const { detail, problem: detailProblem } = useAgentDetail(bridge, agentId);
     // A tool row's whole output, from the host, as the desktop Stream asks for it — one function per agent, so rows keep theirs.
     const toolOutput = useMemo(() => (bridge && agentId !== null ? (toolCallId: string) => bridge.agents.toolOutput(agentId, toolCallId) : undefined), [bridge, agentId]);
     // A sent image's thumbnail, from the host (Tynn #642), as the desktop reads it: one function per agent.
@@ -1022,11 +1039,13 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 onTell={tellAgent}
                 loadToolOutput={toolOutput}
                 loadAttachment={attachment}
+                readProblem={detailProblem}
                 sending={sending}
                 reconnecting={reconnecting}
                 draft={councilAsk.draftFor(agentId)}
                 onDraftTaken={councilAsk.taken}
                 needs={(deckItems ?? []).filter((i) => i.agentId === agentId)}
+                refusedAnswer={refusedAnswer}
                 answering={inFlight}
                 onAnswer={answer}
                 sendRefusal={sendRefusal ?? note}
@@ -1227,7 +1246,8 @@ function DesktopApp({ bridge }: AppProps) {
     const restartOne = (agentId: string): Promise<{ ok: true } | StartRefused> =>
         resolvedBridge ? resolvedBridge.agents.restart(agentId, 'graceful') : Promise.resolve({ ok: false, reason: 'Genie is not connected.' });
     // As this window draws it: without the approvals the person has just answered (Tynn #1255). The alerts hear the host's own.
-    const hostSnapshot = useSnapshot(resolvedBridge);
+    const [listProblem, setListProblem] = useState<AgentReadProblem | null>(null);
+    const hostSnapshot = useSnapshot(resolvedBridge, setListProblem);
     const { snapshot, refused: refusedAnswer, send: sendAnswer } = useSentAnswers(hostSnapshot);
     // THE CONNECTED MACHINE'S QUESTIONS (Tynn #726): driving another machine, its live questions reach THIS machine's
     // question window; an answer from there is put to the host's own features.act, through this window, while connected.
@@ -1478,7 +1498,7 @@ function DesktopApp({ bridge }: AppProps) {
 
     const parsed = parseRoute(route);
     const agentId = visibleAgentSubject(snapshot, parsed.surface === 'agent' ? parsed.agentId : null);
-    const { detail, resolved } = useAgentDetail(resolvedBridge, agentId);
+    const { detail, resolved, problem: detailProblem } = useAgentDetail(resolvedBridge, agentId);
     // Every conversation you open is remembered, newest first (eight), across restarts: a workspace's chat opens on the latest.
     const [openedThreads, setOpenedThreads] = useState<readonly string[]>(() => {
         try { const v: unknown = JSON.parse(window.localStorage.getItem(THREADS_KEY) ?? '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; }
@@ -1495,7 +1515,7 @@ function DesktopApp({ bridge }: AppProps) {
     // EVER CLOSE"). The subject is permanent (the route's, else the agent the view says); loading only for `chat=` left
     // every page reached without it showing an empty chat, which reads as a closed one. The flyout's transcript is derived
     // from the same stream the Agent view reads (`core/chat-view.ts`).
-    const { detail: chatDetail } = useAgentDetail(resolvedBridge, chatSubject, false);
+    const { detail: chatDetail, problem: chatProblem } = useAgentDetail(resolvedBridge, chatSubject, false);
 
     // The selected stream row — the Inspector's subject. Deliberately NOT in the URL: the
     // design says the Inspector is closed on arrival and does not remember being open across
@@ -2534,6 +2554,9 @@ function DesktopApp({ bridge }: AppProps) {
             onCancelAdd={() => { setAddPreview(null); setTynnRetry(null); }}
             agentDetail={detail}
             agentResolved={resolved}
+            agentProblem={detailProblem}
+            listProblem={listProblem ?? undefined}
+            chatProblem={chatProblem}
             selectedRowId={selectedRowId}
             chatThread={chatThread}
             onChatWindowLines={setChatLines}

@@ -26,6 +26,7 @@ import { CHAT_LIVE_LINES, chatWindowStart } from '../../core/chat-window.js';
 import { personLine } from '../../core/person-text.js';
 import { chatFollowKey, mailSubject, overloadRetryWords, waitingStepLabel, type ChatContext, type ChatMessage, type ChatWaitingOn } from '../../core/chat-view.js';
 import { toolIcon } from '../../core/stream-view.js';
+import { AgentReadLine, AgentReadState, type AgentReadProblem } from './AgentReadState.js';
 import { ago } from '../../core/inbox-threads.js';
 import { useNow } from '../use-now.js';
 import type { Attachment } from '../../core/prompt-content.js';
@@ -271,6 +272,8 @@ export interface ChatFlyoutProps {
     onWindowLines?: ((lines: number) => void) | undefined;
     /** Ask again for the older messages that could not be read (Tynn #1252). */
     onRetryEarlier?: (() => void) | undefined;
+    /** Why the conversation could not be read, or is not kept up any more, with its Retry (Tynn #1260). */
+    readProblem?: AgentReadProblem | undefined;
     /**
      * The chat agent's REAL context usage and window (`core/composer.ts` `composerMeter`), for the composer's meter.
      * `null` or absent = not reported, and then there is no meter — never a made-up window.
@@ -460,7 +463,7 @@ export const ChatFlyout = stableView(ChatFlyoutBody, 'ChatFlyout');
 
 function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
-    thread, onWindowLines, onRetryEarlier, contextUsage = null, approval, approvalInToast = false, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
+    thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
     onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, onAccountRetry, onDesignLogin, notSaved, onSaveChat, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
 }: ChatFlyoutProps) {
     countRender('ChatFlyout');
@@ -985,6 +988,7 @@ function ChatFlyoutBody({
                     queuedBusy={queuedBusy}
                     queuedProblems={queuedProblems}
                     loadAttachment={threadAttachment}
+                    readProblem={readProblem}
                 />
                 {/* Held for the undo window (Tynn #745): where the message will be, so nothing moves when it goes. */}
                 <ChatHeldSendsLive held={grace.held(activeChat ?? '')} onUndo={undoSend} onSendNow={(id) => grace.sendNow(id)} />
@@ -1225,6 +1229,8 @@ function PutBack({ from }: { from: string | undefined }) {
 }
 
 export interface ChatMessagesProps {
+    /** Tynn #1260: in place of the loading bars, why there is no conversation to show; under one that is, why it stands still. */
+    readonly readProblem?: AgentReadProblem | undefined;
     readonly messages: readonly ChatThreadMessage[];
     readonly thread: ChatThread | null;
     readonly refs: ChatRefs;
@@ -1272,14 +1278,15 @@ function movedBy(el: HTMLElement, place: readonly { readonly id: string; readonl
  * same rows as here, never a phone summary). The scroller, the history window, the queue bar and the composer are the
  * surface's own.
  */
-export function ChatMessages({ messages, thread, refs: replyRefs, mailOnly, onOpenMail, onDiscardDraft, onQueuedAction, queuedBusy, queuedProblems, loadAttachment }: ChatMessagesProps) {
+export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, mailOnly, onOpenMail, onDiscardDraft, onQueuedAction, queuedBusy, queuedProblems, loadAttachment }: ChatMessagesProps) {
     return (
         <>
             {/*
              * THE CONVERSATION IS STILL COMING (Tynn #659): an agent never viewed, while its host reads or sends the ledger.
              * A loading state, never its mail cards alone. An observed (mail-only) chat has no ledger to wait for.
              */}
-            {thread?.loaded === false && !mailOnly ? (
+            {thread && thread.loaded === false && !mailOnly && readProblem ? <AgentReadState name={thread.name} problem={readProblem} what="chat" />
+            : thread?.loaded === false && !mailOnly ? (
                 <div data-chat-loading="" role="status" aria-busy="true" aria-label={`Loading ${thread.name}’s conversation`} className="flex flex-col gap-2 py-1">
                     <div className="h-4 w-3/5 animate-pulse rounded-md bg-[var(--bg-2)]" />
                     <div className="ml-auto h-4 w-2/5 animate-pulse rounded-md bg-[var(--bg-2)]" />
@@ -1377,6 +1384,7 @@ export function ChatMessages({ messages, thread, refs: replyRefs, mailOnly, onOp
                     </div>
                 );
             })}
+            {thread && thread.loaded !== false && readProblem ? <AgentReadLine name={thread.name} problem={readProblem} /> : null}
         </>
     );
 }

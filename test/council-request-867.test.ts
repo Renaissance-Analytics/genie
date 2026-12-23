@@ -19,14 +19,14 @@ type Answer = Record<string, any>;
 async function rig(empty = true) {
     const r = await councilPageRig(empty ? { empty: true } : {});
     const sent: Parameters<CouncilRequestPorts['send']>[0][] = [], logs: string[] = [];
-    const now = { log: null as Error | null, send: null as Error | null, make: null as Error | null, before: async () => {} };
+    const now = { log: null as Error | null, send: null as Error | null, make: null as Error | null, before: async () => {}, post: null as Promise<void> | null };
     const slugs = new Map([['ws-a', 'ui'], ['ws-b', 'api'], ['ws-c', 'docs']]);
     const start = () => {
         const requests = new CouncilRequests({
             home: r.home, owner: () => r.world.owner, agent: (id) => r.world.agents.get(id) ?? null, slugs: () => slugs, env: (workspace) => r.world.env(workspace), stopped: () => r.world.stopped, log: (line) => { if (now.log) throw now.log; logs.push(line); }, now: () => r.world.now,
             find: (named) => { const a = [...r.world.agents.values()].find((x) => x.name === named || x.id === named); if (!a) throw new CouncilError(`There is no agent ${named} here. Nothing was asked`); return { id: a.id, name: a.name }; },
             make: async (plan) => { await now.before(); if (now.make) throw now.make; return makeCouncil(r.councils.store(), r.councils.desk, plan, (id) => r.world.agents.get(id)?.name ?? id); },
-            send: async (mail) => { if (now.send) throw now.send; sent.push(mail); },
+            send: async (mail) => { await now.post; if (now.send) throw now.send; sent.push(mail); },
         });
         r.councils.asks = (me, input) => requests.ask(me, input);
         const notices = new CouncilNotices({ store: () => null, owner: () => r.world.owner, agent: (id) => r.world.agents.get(id) ?? null, env: (w) => r.world.env(w), send: async () => {}, remove: async () => {}, log: () => {}, requests });
@@ -286,6 +286,20 @@ describe('the person’s answer', () => {
         await r.genie().notices.tick();
         await r.genie().notices.tick();
         expect(r.sent).toHaveLength(1);
+    });
+
+    it('THE ANSWER DOES NOT WAIT FOR THE MAIL: it is through while the mail still hangs, and the mail goes once it can (Tynn #1255)', async () => {
+        const r = await rig();
+        await r.ask();
+        let free = () => {};
+        r.now.post = new Promise<void>((done) => { free = done; });
+        let answered = false;
+        const pressed = r.press(r.items()[0]!, 'decline').then(() => { answered = true; });
+        try {
+            await expect.poll(() => answered, { timeout: 2_000 }).toBe(true);
+            expect([r.items(), r.sent]).toEqual([[], []]);
+        } finally { free(); await pressed; }
+        await expect.poll(() => r.sent.map((m) => m.to)).toEqual(['agent-a']);
     });
 
     it('A TELLING THAT BREAKS, its log included, is no unhandled rejection, and the next one still goes out (Tynn #1255)', async () => {
