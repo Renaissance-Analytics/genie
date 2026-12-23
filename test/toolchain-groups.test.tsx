@@ -42,7 +42,7 @@ describe('the words', () => {
 
 describe('the surface', () => {
     const scan = [
-        status('php', '8.4.24', '8.5.11', 'update-available'),
+        status('php', '8.4.24', '8.4.27', 'update-available'),
         status('composer', '2.10.2', null, 'unknown'),
         status('node', '24.22.0', '24.22.0', 'up-to-date'),
         status('git', '2.56.0', null, 'unknown'),
@@ -70,7 +70,7 @@ describe('the surface', () => {
     it('never the word "unknown"; Update only where there is a newer version (Tynn #1241; COUNTED: six rows, one Update, four Check now)', () => {
         const html = render(scan);
         expect(html).not.toMatch(/>unknown</);
-        expect(html).toMatch(/Update to 8\.5\.11/);
+        expect(html).toMatch(/Update to 8\.4\.27/);
         expect(html).toMatch(/Up to date/);
         // php: "Update to"; node: current; the four whose newest is not known say so.
         expect(html.match(/data-action="toolchain-update"/g)).toHaveLength(1);
