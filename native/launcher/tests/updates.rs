@@ -928,3 +928,63 @@ fn a_window_that_takes_a_moment_to_leave_is_waited_for_and_then_opened_again() {
     kill(window);
     wait_for("Genie was opened again", 30, || std::fs::read_to_string(r.data.join("client-env.txt")).map(|t| t.lines().count() >= 2).unwrap_or(false));
 }
+
+// --- Tynn #1232: a newer update is offered, not the last failed one's screen -----------------------------------------------
+
+const NEWER: &str = "2026.11.27-1";
+
+#[test]
+fn after_a_rollback_a_newer_host_build_is_offered_and_the_old_failure_is_a_line_on_the_hosts_row() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, _l, mut w, _old) = host_update_ready("u-back-newer", &[("GENIE_LAUNCHER_HOST_READY_MS", "4000")], Some("hang"));
+    assert_eq!(swapped(&mut w)["phase"], "rolled-back");
+    let v = ok(&w.call("launcher.updates", json!([]))).clone();
+    assert_eq!(v["hostUpdate"]["newer"], false, "nothing newer than the one that failed: {v}");
+    assert_eq!(row(&v, "host")["applyFailed"]["build"], NEW, "the row says it, with Retry: {v}");
+    for p in [fake_host_package(NEWER), fake_client_package(NEWER)] {
+        write_package(&feed.dir, &key, &p);
+    }
+    feed.publish("host", NEWER, false);
+    feed.publish("client", NEWER, false);
+    ok(&w.call("launcher.check", json!([])));
+    let v = ok(&w.call("launcher.updates", json!([]))).clone();
+    let host = row(&v, "host");
+    assert_eq!((host["state"].as_str(), host["offer"]["build"].as_str()), (Some("ready"), Some(NEWER)), "{v}");
+    assert_eq!(v["hostUpdate"]["newer"], true, "{v}");
+    assert_eq!(host["earlier"]["build"], NEW, "the old failure is about the old update: {v}");
+    assert!(host["applyFailed"].is_null(), "and no reason to say Retry of the new one: {v}");
+    assert_eq!(host_build(&r).as_deref(), Some(OLD));
+}
+
+#[test]
+fn the_went_back_screen_is_dismissed_once_for_every_launcher_after() {
+    let (_base, r, _key) = setup("u-back-dismissed");
+    std::fs::create_dir_all(r.runtime_dir()).unwrap();
+    std::fs::create_dir_all(r.state_file().parent().unwrap()).unwrap();
+    let mut st = genie_launcher::state::State::default();
+    st.point("host", OLD, "stable");
+    genie_launcher::state::write_atomic(&r.state_file(), &st).unwrap();
+    let file = r.runtime_dir().join("host-update.json");
+    let back = |failed: Value| std::fs::write(&file, json!({"hostUpdate": {"phase": "rolled-back", "from": OLD, "to": NEW, "said": "went back", "at": 7}, "failed": failed}).to_string()).unwrap();
+    let start = || {
+        let shared = genie_launcher::updates::Shared::default();
+        shared.keep_in(&r);
+        genie_launcher::updates::restore(&shared, &r);
+        shared
+    };
+    // Not seen yet: the next launcher shows it, and the one after, until a person has dismissed it.
+    back(json!("went back"));
+    for _ in 0..2 {
+        let v = genie_launcher::updates::view_tracks(&start(), &r);
+        assert_eq!((v["hostUpdate"]["phase"].as_str(), v["hostUpdate"]["dismissed"].as_bool()), (Some("rolled-back"), None), "{v}");
+    }
+    start().dismiss_back();
+    for _ in 0..2 {
+        let v = genie_launcher::updates::view_tracks(&start(), &r);
+        assert_eq!((v["hostUpdate"]["phase"].as_str(), v["hostUpdate"]["dismissed"].as_bool()), (Some("rolled-back"), Some(true)), "{v}");
+    }
+    // Written by a launcher from before, which kept no `failed` of it and showed it at every opening: it was seen.
+    back(Value::Null);
+    let v = genie_launcher::updates::view_tracks(&start(), &r);
+    assert_eq!(v["hostUpdate"]["dismissed"], true, "{v}");
+}

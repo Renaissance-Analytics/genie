@@ -182,6 +182,7 @@ impl Shared {
         self.taken_up.store(false, Ordering::SeqCst);
         self.keep();
     }
+    pub fn dismiss_back(&self) {}
     pub fn set_launcher_why(&self, why: Option<String>) {
         *self.launcher_why.lock().unwrap_or_else(|p| p.into_inner()) = why;
     }
