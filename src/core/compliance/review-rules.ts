@@ -35,15 +35,34 @@ export function reviewRefusal(provider: string, platform: string, others: readon
     return `A review runs in a session that can only read, and ${name} cannot be held to that${provider === 'codex' ? ` on ${SYSTEMS[platform] ?? platform}` : ''}. ${out}`;
 }
 
+/** The names in an inline table, from after its `{` to its `}`; not those of the tables in it. */
+function inlineKeys(text: string, name: string): string[] {
+    const keys: string[] = [], key = new RegExp(`^\\s*${name}\\s*[.=]`);
+    // A string or a comment is passed over whole, so a mark in one opens and ends nothing.
+    const bare = [...text.matchAll(/"(?:\\.|[^"\\\n])*"|'[^'\n]*'|#[^\n]*|[\s\S]/g)].map((m) => m[0]);
+    let depth = 1, part = '';
+    for (const token of bare) {
+        if (token.startsWith('#')) continue;
+        if (depth === 1 && (token === ',' || token === '}')) { const m = key.exec(part), found = m?.[1] ?? m?.[2] ?? m?.[3]; if (found !== undefined) keys.push(found); part = ''; } else if (depth === 1) part += token;
+        if (token === '{' || token === '[') depth++;
+        else if ((token === '}' || token === ']') && --depth === 0) break;
+    }
+    return keys;
+}
+
 /** The MCP servers a Codex `config.toml` names, for a session that starts none of them. */
 export function codexServerNames(text: string): string[] {
     const NAME = String.raw`(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))`, ROOT = String.raw`["']?mcp_servers["']?`;
     const [header, dotted, key] = [new RegExp(`^\\s*\\[\\s*${ROOT}\\s*\\.\\s*${NAME}`), new RegExp(`^\\s*${ROOT}\\s*\\.\\s*${NAME}`), new RegExp(`^\\s*${NAME}\\s*[.=]`)];
     const names = new Set<string>();
     let table: 'top' | 'servers' | 'other' = 'top';
-    for (const line of text.split(/\r?\n/)) {
+    const inline = new RegExp(`^\\s*${ROOT}\\s*=\\s*\\{`);
+    const lines = text.split(/\r?\n/);
+    for (const [at, line] of lines.entries()) {
         const starts = /^\s*\[/.test(line);
         if (starts) table = new RegExp(`^\\s*\\[\\s*${ROOT}\\s*\\]`).test(line) ? 'servers' : 'other';
+        const opened = table === 'top' && !starts ? inline.exec(line) : null;
+        if (opened) for (const name of inlineKeys(line.slice(opened[0].length) + '\n' + lines.slice(at + 1).join('\n'), NAME)) names.add(name);
         const m = starts ? header.exec(line) : table === 'top' ? dotted.exec(line) : table === 'servers' ? key.exec(line) : null;
         const name = m?.[1] ?? m?.[2] ?? m?.[3];
         if (name !== undefined) names.add(name);
