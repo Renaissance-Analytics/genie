@@ -10,6 +10,7 @@ import { secretIn } from '../core/secret-scan.js';
 import { flagsIn, heldBack, wordsIn, wordsOf, type CouncilDesk, type DeskPorts } from './council-desk.js';
 import { makeCouncil } from './council-maker.js';
 import { REASONS } from './council-notices.js';
+import type { OwnerProofs } from './owner-proof.js';
 import type { Council, CouncilOwner, CouncilStore, Member, SaidVote } from './council-store.js';
 
 /**
@@ -21,6 +22,9 @@ import type { Council, CouncilOwner, CouncilStore, Member, SaidVote } from './co
  *
  * WHAT IS DECIDED IS WHAT WAS SHOWN: the round and digest go into the store's own write, which refuses another; what was held
  * back cannot be approved.
+ *
+ * AN OWNER WHO APPROVES ALONE, with no vote (Tynn #869), is asked to show who they are, after everything else that could refuse
+ * it. No screen offers it while Genie has no such check (Tynn #1193): `can` does not list it.
  */
 interface PageAgent { readonly id: string; readonly name: string; readonly provider: string; readonly workspaceId: string }
 export interface CouncilPagePorts {
@@ -29,6 +33,7 @@ export interface CouncilPagePorts {
     /** The same, made when there is none: only a new council asks. */
     create(): CouncilStore;
     readonly desk: Pick<CouncilDesk, 'admit' | 'remove'>;
+    readonly proofs: Pick<OwnerProofs, 'prove'>;
     owner(): CouncilOwner;
     /** Why they stand still, and to look again. */
     stopped(): string | null;

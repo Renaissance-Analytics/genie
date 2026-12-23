@@ -45,6 +45,9 @@ export interface SeenProposal {
 }
 export interface SeenCouncil { readonly council: Council; readonly charter: Charter; readonly members: readonly Member[]; readonly workflows: readonly Workflow[] }
 
+/** `ruling` is null when what was given is not one Genie signed: it is then nobody's word. */
+export interface CheckedRuling { readonly ruling: Ruling | null; readonly fault: string | null; readonly stands: boolean | null }
+
 /** What the `council` tool is given, and all of it: nothing an owner does is here. */
 export interface CouncilsForAgents {
     list(me: Me): Promise<{ readonly councils: readonly Council[]; readonly waiting: readonly Waiting[] }>;
@@ -53,7 +56,8 @@ export interface CouncilsForAgents {
     vote(me: Me, ref: string, vote: Vote): Promise<{ readonly ballot_id: number; readonly proposal: Proposal } & PutTo>;
     revise(me: Me, ref: string, approach: string): Promise<Proposal & PutTo>;
     withdraw(me: Me, ref: string): Promise<Proposal>;
-    ruling(me: Me, ref: string): Promise<{ readonly ruling: Ruling; readonly fault: string | null }>;
+    /** The last ruling on a proposal, or one the agent was given: `stands` says whether it is still the last. */
+    ruling(me: Me, what: string | { readonly record: unknown }): Promise<CheckedRuling>;
     /** Asks the person for a new council. It makes nothing: a person approves it, or not. */
     request(me: Me, input: CouncilAskInput): Promise<{ readonly name: string }>;
 }
@@ -185,12 +189,13 @@ export class CouncilDesk implements Omit<CouncilsForAgents, 'request'> {
         return store.withdraw(council, ref, me.agent);
     }
 
-    async ruling(me: Me, ref: string) {
-        const { store, council } = this.#find(me, ref);
+    async ruling(me: Me, what: string | { readonly record: unknown }): Promise<CheckedRuling> {
+        if (typeof what !== 'string') return this.#store().check(what.record);
+        const ref = what, { store, council } = this.#find(me, ref);
         const { state } = await this.#settled(store, council, ref);
         const found = await store.ruling(council, ref);
         if (!found) throw new CouncilError(`${ref} is ${state}, so there is no ruling on it`);
-        return found;
+        return { ...found, stands: true };
     }
 
     // -----------------------------------------------------------------------------------------------------------------
