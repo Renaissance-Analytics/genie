@@ -208,6 +208,11 @@ export async function applyMachineFeatureAction(services: MachineFeatureServices
         case 'integrations.githubRefresh':
             await githubAccountOf(ports).refresh();
             break;
+        // GENIE'S OWN MCP, TRIED NOW (Tynn #1230). Not waited for: each try is pushed as it goes.
+        case 'integrations.mcpRetry':
+            if (!ports.genieMcp) throw new Error('this Genie does not run its own MCP server here');
+            ports.genieMcp.retry();
+            break;
         case 'integrations.githubSignOut':
             await githubAccountOf(ports).signOut();
             break;

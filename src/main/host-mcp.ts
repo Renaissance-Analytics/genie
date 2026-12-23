@@ -10,6 +10,7 @@ import { genieToolDeps } from './genie-tool-deps.js';
 import { CallerBook, genieMcpServers, sessionCallerOf } from './mcp-callers.js';
 import { allGenieTools } from './mcp-registrations.js';
 import type { GenieMcpWait } from '../core/genie-mcp-wait.js';
+import { McpListening } from './mcp-listening.js';
 import { genieMcpServer, type GenieMcpServer, type Verification } from './mcp-server.js';
 import { hostRegistrations, type ForwardedToolCall } from './mcp-host-tools.js';
 import { withActionSignal } from './mcp-signal.js';
@@ -116,7 +117,9 @@ export interface HostMcpPorts {
     /** The OSA's home, `<root>/osa` (P7: from the host's root, never homedir()'s `.genie`). */
     readonly osaDir: string;
     readonly log: (line: string) => void;
+    /** It serves now, or what is said of it changed (Tynn #1230). */
     readonly changed?: () => void;
+    /** Another server than the real one (a test). */
     readonly makeServer?: typeof genieMcpServer;
     /** The plugins' tools, the host's own (ADF A3: main/plugins-host.ts `hostPluginTools`). Absent = this host offers none. */
     readonly plugins?: PluginToolsDeps['plugins'] & { readonly run: PluginToolsDeps['run'] };
@@ -130,12 +133,14 @@ export interface HostMcp {
     refreshTools(): void;
     /** What the window said. The server is already starting (it does not wait for a window). */
     setView(view: WindowView): Promise<void>;
-    /** A session's Genie MCP entry: the endpoint, its token and this agent's caller key. */
+    /** A session's Genie MCP entry: the endpoint, its token and this agent's caller key. Throws while it does not serve: never a session without it (Tynn #1230). */
     sessionServers(record: AgentRecord): McpServer[];
     endpoint(): { url: string; token: string } | null;
-    /** Settled once the server has started, or failed to (said in `status`): what writing a workspace's config waits for. */
+    /** Settled once the first tries are over, whether it serves or not (`wait`). */
     ready(): Promise<void>;
+    /** What an agent's start waits for, or `null`: it serves (Tynn #1230). */
     wait(): GenieMcpWait | null;
+    /** Try to serve now instead of after the pause: the person's Try again. */
     retry(): void;
     status(): { endpoint: { url: string; token: string } | null; verified: Verification | null; tools: McpToolRow[] };
     /** Every tool as this server serves it (the host's own, and the window's forwarded): what a flow's tool steps call. */
@@ -150,9 +155,7 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
     const book = new CallerBook();
     let view: WindowView | null = null;
     let server: GenieMcpServer | null = null;
-    let verified: Verification | null = null;
     let tools: McpToolRow[] = [];
-    let starting: Promise<void> | null = null;
     /** The endpoint file's private write, while it is landing. It never rejects: a failure is logged. */
     let endpointWrite: Promise<void> = Promise.resolve();
     let servedNow: readonly import('./mcp-tools.js').Registration[] = [];
@@ -229,8 +232,8 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
         return served;
     };
 
-    const start = async (): Promise<void> => {
-        server = genieMcpServer({
+    const open = async (otherPort: boolean): Promise<{ url: string }> => {
+        server ??= (ports.makeServer ?? genieMcpServer)({
             registrations: build(),
             remember: {
                 read: () => {
@@ -240,34 +243,47 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
                     } catch { return null; }
                 },
                 // Not waited for here (the server is already serving); stop() waits for it (Tynn #583).
-                write: (value) => { endpointWrite = writeTextPrivate(ports.endpointFile, JSON.stringify(value)).catch((error: unknown) => ports.log(`mcp: could not remember its endpoint: ${error instanceof Error ? error.message : String(error)}`)); },
+                write: (value) => { endpointWrite = endpointWrite.then(() => writeTextPrivate(ports.endpointFile, JSON.stringify(value))).catch((error: unknown) => ports.log(`mcp: could not remember its endpoint: ${error instanceof Error ? error.message : String(error)}`)); },
             },
         });
-        try {
-            const at = await server.start();
-            verified = await server.verify();
-            ports.log(`mcp: serving ${at.url} (${tools.length} tools)`);
-        } catch (error) {
-            verified = { ok: false, reason: error instanceof Error ? error.message : String(error) };
-            ports.log(`mcp: the loopback server did not start: ${verified.reason}`);
-        }
+        return server.start({ otherPort });
     };
+    const listening: McpListening = new McpListening({
+        open,
+        check: () => server!.verify(),
+        changed: () => {
+            if (listening.serving) ports.log(`mcp: serving ${server!.endpoint()?.url ?? ''} (${tools.length} tools)`);
+            ports.changed?.();
+        },
+        log: ports.log,
+    });
+    /** What anyone is given: nothing before the server has answered its own question. */
+    const endpoint = () => (listening.serving ? server?.endpoint() ?? null : null);
 
     // No window needed (ADF A3): the server starts with the host.
-    starting = start();
+    const starting = listening.try();
     return {
         setView: async (next) => {
             view = next;
             ports.registry.setNames(new Map(Object.entries(next.workspaceNames ?? {})));
             await starting;
         },
-        sessionServers: (record) => genieMcpServers(server?.endpoint() ?? null, book.keyFor(record.id)),
-        endpoint: () => server?.endpoint() ?? null,
+        sessionServers: (record) => {
+            const at = endpoint();
+            if (at === null) throw new Error('Genie’s own MCP server is not serving yet');
+            return genieMcpServers(at, book.keyFor(record.id));
+        },
+        endpoint,
         ready: async () => { await starting; },
-        wait: () => null,
-        retry: () => {},
-        status: () => ({ endpoint: server?.endpoint() ?? null, verified, tools }),
-        stop: async () => { await server?.stop().catch(() => undefined); await endpointWrite; },
+        wait: () => listening.wait(),
+        retry: () => { void listening.try(); },
+        status: () => ({ endpoint: endpoint(), verified: listening.verified, tools }),
+        stop: async () => {
+            const ended = listening.stop();
+            await server?.stop().catch(() => undefined);
+            await ended;
+            await endpointWrite;
+        },
         refreshTools: () => {
             if (!server) return;
             try {

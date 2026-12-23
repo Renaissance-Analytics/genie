@@ -2,7 +2,7 @@ import { Badge, Button, Icon, Input } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { filterMcpTools, groupMcpTools, type McpToolRow } from '../../core/mcp-tool-summaries.js';
 import { copyToClipboard } from '../clipboard.js';
-import type { HeldRetry } from './StartHeld.js';
+import { McpRetryButton, type HeldRetry } from './StartHeld.js';
 
 export type McpVerification = { ok: true; versions: readonly string[] } | { ok: false; reason: string } | null;
 
@@ -10,6 +10,7 @@ export interface McpServerPanelProps {
     readonly url: string | null;
     readonly verified: McpVerification;
     readonly tools: readonly McpToolRow[];
+    /** Why it does not serve, and its Try again (Tynn #1230). */
     readonly problem?: string | null;
     readonly retry?: HeldRetry | undefined;
     /** Tools whose rows start open (a test; the person opens them). */
@@ -38,7 +39,7 @@ export function McpServerPanel(p: McpServerPanelProps) {
             <div data-mcp-header="" className="flex flex-wrap items-center gap-2">
                 {status === 'verified' ? <Badge size="sm" variant="soft" color="emerald" data-mcp-status-badge="verified" data-mcp-status="verified">Verified at boot</Badge> : null}
                 {status === 'unverified' ? <Badge size="sm" variant="soft" color="amber" data-mcp-status-badge="unverified">Not answering</Badge> : null}
-                {status === 'off' ? <Badge size="sm" variant="soft" color="zinc" data-mcp-status-badge="off">Off</Badge> : null}
+                {status === 'off' ? <Badge size="sm" variant="soft" color="zinc" data-mcp-status-badge="off">{p.problem ? 'Not running' : 'Starting'}</Badge> : null}
                 {p.url !== null ? (
                     <>
                         <span data-mcp-address="" className="font-mono text-[11px] text-[var(--fg-2)]">{p.url}</span>
@@ -49,8 +50,13 @@ export function McpServerPanel(p: McpServerPanelProps) {
                 ) : null}
                 {version ? <span data-mcp-version="" className="rounded bg-[var(--bg-2)] px-1.5 py-0.5 text-[10px] text-[var(--fg-3)]">MCP {version}</span> : null}
             </div>
-            {status === 'off' ? <p data-mcp-status="off" className="text-xs text-[var(--fg-3)]">Not listening: agents in terminals have no Genie tools until it does.</p> : null}
-            {p.verified && !p.verified.ok ? <p data-mcp-status="unverified" className="text-xs text-[var(--danger)]">Listening, but the boot probe did not answer: {p.verified.reason}</p> : null}
+            {status === 'off' ? (
+                <div data-mcp-status="off" className="flex items-center gap-3 text-xs text-[var(--fg-3)]">
+                    <p className="min-w-0">{p.problem ? `${p.problem} Genie keeps trying; agents start by themselves once it works.` : 'Not listening yet: agents start by themselves once it is.'}</p>
+                    {p.problem && p.retry ? <McpRetryButton {...p.retry} /> : null}
+                </div>
+            ) : null}
+            {status !== 'off' && p.verified && !p.verified.ok ? <p data-mcp-status="unverified" className="text-xs text-[var(--danger)]">Listening, but the boot probe did not answer: {p.verified.reason}</p> : null}
             {p.url !== null ? (
                 <div data-mcp-tool-list="" className="flex flex-col gap-2">
                     {p.tools.length === 0 ? <p data-mcp-tools="0" className="text-sm text-[var(--fg-3)]">No tools are registered.</p> : (

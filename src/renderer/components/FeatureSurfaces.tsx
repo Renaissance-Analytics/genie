@@ -8,6 +8,7 @@ import { SOUND_FILE_EXTENSIONS } from '../../core/custom-sound.js';
 import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 import { McpServerPanel } from './McpServerPanel.js';
+import { mcpRetryOf } from './StartHeld.js';
 import { Avatar, Badge, Button, Icon, Input, Kbd, Modal, Progress, Select, Sidebar, Skeleton, Switch, Table, Tabs, Textarea, Tooltip, browserPlatformHints, detectPlatform } from '@particle-academy/react-fancy';
 import { LicenceRow } from './LicenceRow.js';
 import { BINDING_SETTING, DEFAULT_HOTKEYS, bindingProblem, bindingsFrom, type BindingName, type HotkeyBindings } from '../../core/hotkeys.js';
@@ -2272,7 +2273,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                             {active === 'prompts' ? <SavedPrompts raw={values === null ? undefined : values['saved_prompts']} bindings={bindingsFrom(values)} onAction={onAction} /> : null}
                             {active === 'agent-mcp' ? (
                                 <>
-                                    <SetSection title="Genie’s MCP server" desc="What every agent session is given." data-settings-mcp=""><McpServerBlock integrations={data.integrations} /></SetSection>
+                                    <SetSection title="Genie’s MCP server" desc="What every agent session is given." data-settings-mcp=""><McpServerBlock integrations={data.integrations} onAction={onAction} /></SetSection>
                                     <SetSection title="Agent files in workspaces" desc="Which harness configs Genie writes into every workspace when it starts and when one is added. Each workspace’s status, and a Sync now for it, are in each workspace’s own Settings." data-workspace-files-note="">{rows('agent-mcp')}</SetSection>
                                 </>
                             ) : null}
@@ -2891,9 +2892,9 @@ function SetSection({ title, desc, children, ...rest }: { title: string; desc?: 
 }
 
 /** AGENT MCP (§6.4, §6.9): where Genie's own MCP server listens, whether the boot probe answered, the tools every agent gets. */
-function McpServerBlock({ integrations }: { integrations: FeatureData['integrations'] }) {
+function McpServerBlock({ integrations, onAction }: { integrations: FeatureData['integrations']; onAction: (action: FeatureAction) => void }) {
     if (integrations === null) return <div data-integrations=""><Skeletons rows={3} /></div>;
-    return <McpServerPanel url={integrations.mcp.url} verified={integrations.mcp.verified} tools={integrations.mcp.tools ?? []} />;
+    return <McpServerPanel url={integrations.mcp.url} verified={integrations.mcp.verified} tools={integrations.mcp.tools ?? []} problem={integrations.mcp.problem?.words ?? null} retry={mcpRetryOf(integrations.mcp.problem, onAction)} />;
 }
 
 /**

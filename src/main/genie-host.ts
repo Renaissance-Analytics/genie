@@ -19,6 +19,7 @@ import { PROVIDER_TOOL } from '../core/cli-repair.js';
 import { featureWorkspaceFiles } from './feature-workspace-files.js';
 import { syncWorkspaceFiles } from './host-workspace-files.js';
 import { AgentFilesHealth } from '../core/agent-files-health.js';
+import { GENIE_MCP, heldForMcp, holdForMcp } from './mcp-listening.js';
 import { IssueWatchReplica } from './issue-watch-replica.js';
 import { hostIssueWatchTools, sayIssueWatchSounds } from './issue-watch-tools.js';
 import { whatsNewFor } from '../core/whats-new.js';
@@ -605,6 +606,16 @@ async function main(): Promise<void> {
         if (!shuttingDown) sessionsForInbox?.launchUnblocked();
         // The words beside the agents about to start (Tynn #1164).
     }, () => { phoneRegistryNow?.touch(); });
+    /*
+     * NOR WITHOUT GENIE'S OWN MCP (Tynn #1230): every agent is held until that server has answered (host-mcp.ts), and starts by
+     * itself then. A server that cannot listen keeps trying, and what the agents wait for says why.
+     */
+    const mcpHold = heldForMcp(new ProviderHold(() => {
+        lifecycleLog('genie mcp: serving; agents may start');
+        if (!shuttingDown) sessionsForInbox?.launchUnblocked();
+    }, () => { phoneRegistryNow?.touch(); }));
+    /** Told once Genie's MCP serves: the workspace sync writes what it could not. */
+    const onMcpServing = new Set<() => void>();
     // GENIE'S OWN RUNS OF THOSE CLIs (Tynn #1163): usage, who is signed in, identity, models, health. Each waits while its CLI may
     // be being replaced, and an update waits for, then ends, those running: one left running failed the update as in use.
     const cliReadings = new CliReadings(providerHold, (line) => { say(line); lifecycleLog(line); });
@@ -946,7 +957,7 @@ async function main(): Promise<void> {
         // The verdict its agents read, at each click (Tynn #364).
         untrustedNow: (record) => hostUntrustedNow(record),
         // ...and not in an account's folder that is being signed in, as no launch is (Tynn #1183).
-        heldNow: (record) => providerHold.words(record.provider) ?? takeOverSignInWords(accounts.activeFor(record.provider), (dir) => claudeSignIns.busy(dir) || codexSignIns.busy(dir)),
+        heldNow: (record) => providerHold.words(record.provider) ?? takeOverSignInWords(accounts.activeFor(record.provider), (dir) => claudeSignIns.busy(dir) || codexSignIns.busy(dir)) ?? mcpHold.words(GENIE_MCP),
         onChange: (view) => engineRef?.takeOverEvent(view),
     });
     /** This host's own spawn-host children (no window reaches them): their frames, and their "ready". */
@@ -2247,7 +2258,8 @@ async function main(): Promise<void> {
         // Nothing launches in a folder a sign-in is running in (prism-acp: one process per folder; Tynn #1011).
         launchBlocked: (account) => (account.configDir !== undefined && (claudeSignIns.busy(account.configDir) || codexSignIns.busy(account.configDir)) ? 'That account is signing in; it starts once the sign-in is over.' : null),
         // Nor on a CLI this start may be replacing (Tynn #1153): held, and shown as progress (Tynn #1159).
-        launchHeld: (provider) => providerHold.words(provider),
+        // Nor without Genie's own MCP (Tynn #1230).
+        launchHeld: (provider) => providerHold.words(provider) ?? mcpHold.words(GENIE_MCP),
         prepareAccount: (account) => { settingsFollow.prepare(account); },
         accountReady: (account) => accountStartRefusal(account, (dir) => accounts.prepareCodexDir(dir)),
         trustedLaunch: (account, cwd) => { trustForLaunch(account, cwd); },
@@ -2434,7 +2446,7 @@ async function main(): Promise<void> {
     phoneRegistry.setHandoffProbe((id) => own.attention.lastHandoff(id));
     phoneRegistry.setSafeMode(() => safeMode.view());
     // AN AGENT THIS HOST IS ABOUT TO START IS NOT STOPPED (Tynn #1164): said beside its row to every window, station and phone.
-    phoneRegistry.setComing((id) => restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? ''), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
+    phoneRegistry.setComing((id) => restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
     // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
     // line, a plan's step), and each snapshot against the last for the Deck's and the board's events, as a window's diff did.
     activityAgentNow = (agentId) => {
@@ -2608,7 +2620,7 @@ async function main(): Promise<void> {
         if (!await hostMayWriteInto(workspacePath)) return [];
         const endpoint = mcp?.endpoint();
         if (!endpoint) {
-            const reason = 'Genie has no MCP endpoint yet (the server is not listening); nothing to write into the workspace';
+            const reason = 'Genie’s own MCP server is still starting; Genie writes this by itself once it serves';
             featureFilesHealth.config(workspacePath, [{ label: 'Genie MCP', ok: false, error: reason }], Date.now(), source);
             throw new Error(reason);
         }
@@ -2772,6 +2784,7 @@ async function main(): Promise<void> {
         tailscale: { status: () => tailscaleNow.status(), up: () => tailscaleNow.up(), install: () => tailscaleNow.install(), refresh: () => tailscaleNow.look() },
         ...(process.platform === 'win32' ? { firewall: { rule: () => featureFirewallReader.rule(), refresh: () => featureFirewallReader.refresh(),
             reread: () => featureFirewallReader.reread(), allow: () => ensureFirewallRule(REMOTE_PORT), remove: () => removeFirewallRule() } } : {}),
+        genieMcp: { retry: () => { mcp?.retry(); } },
         remoteAccess: { apply: () => remoteSwitch.apply(), restart: () => remoteSwitch.restart() },
         tynnWorkstation: () => { const view = relayHostService.status(); return view.workstation?.registered ? { ...view.workstation, relay: view.relay } : view.workstation; },
         appVersion: () => hostAppVersion,
@@ -2799,7 +2812,7 @@ async function main(): Promise<void> {
                     setNetworkAllowed: async (id, enabled) => await pluginsService.call('setNetworkAllowed', [id, enabled]) as boolean },
                 workspaceTrust: { trust: async id => { if (!hostingStack) throw new Error('workspace trust is not ready'); return hostingStack.trust.trust(id); },
                     untrust: async id => { if (!hostingStack) throw new Error('workspace trust is not ready'); return hostingStack.trust.untrust(id); } },
-                integrations: () => { const status = mcp?.status(); return { mcp: { url: status?.endpoint?.url ?? null, verified: status?.verified ?? null, tools: status?.tools ?? [] }, agentFiles: featureFilesHealth.list() }; },
+                integrations: () => { const status = mcp?.status(); return { mcp: { url: status?.endpoint?.url ?? null, verified: status?.verified ?? null, tools: status?.tools ?? [], problem: mcp?.wait()?.problem ?? null }, agentFiles: featureFilesHealth.list() }; },
                 syncAgentDocs: featureFiles.syncAgentDocs, syncConfig: featureConfig,
             }, effects: featureEffects, onChange: machineEvents,
             effectsFor: context => { const ui = featureCallers.presentation(context); return { ...featureEffects,
@@ -3558,6 +3571,14 @@ async function main(): Promise<void> {
         endpointFile: join(home, 'mcp-endpoint.json'),
         osaDir: osaHome,
         log: (line) => { say(line); lifecycleLog(line); },
+        // The agents that wait for it are let go, or told why not yet (Tynn #1230); Settings and their pages show the same.
+        changed: () => {
+            if (!mcp) return;
+            const wait = mcp.wait();
+            holdForMcp(mcpHold, wait, () => { if (!shuttingDown) sessionsForInbox?.launchUnblocked(); });
+            if (wait === null) for (const serving of [...onMcpServing]) serving();
+            featureChanged();
+        },
     });
     hostView.refresh();
     // OLD LOCAL STAGING, swept once after boot (Tynn #955): the window's composition swept it before, so with no window it never was.
@@ -3581,7 +3602,7 @@ async function main(): Promise<void> {
                     void tynnOpening.then((account) => { if (!done) off = account.onChange(listener); }, () => {});
                     return () => { done = true; off?.(); };
                 },
-                onMcpServing: () => () => {},
+                onMcpServing: (listener) => { onMcpServing.add(listener); return () => { onMcpServing.delete(listener); }; },
                 // The same registry the loop lists and follows (phoneRegistry), so a workspace it was told of is found here.
                 tynnProject: (workspaceId) => { const w = phoneRegistry.workspace(workspaceId); return w ? tynnProjectOf(w.path) : null; },
                 syncAgentDocs: (path) => featureFiles.syncAgentDocs(path),
@@ -3665,6 +3686,8 @@ async function main(): Promise<void> {
     if (restoresAtBoot('host', process.env)) {
         // An agent whose provider is held (its CLI is being replaced) waits for it, then takes its turn.
         const turn = spacedAfterHold(providerHold, RESTORE_GAP_MS);
+        // So does every agent while Genie's own MCP does not serve (Tynn #1230).
+        const mcpTurn = spacedAfterHold(mcpHold, RESTORE_GAP_MS);
         void restoreAfterRelaunch({
             safeMode: safeNow,
             pending: () => registryStore.beginRestore(),
@@ -3674,6 +3697,7 @@ async function main(): Promise<void> {
             start: async (agentId, resume) => {
                 const record = hostRegistry.find(agentId);
                 if (!record) return;
+                await mcpTurn(GENIE_MCP);
                 await turn(record.provider);
                 // Still on the list the shutdown wrote or kept: the next host starts it.
                 if (shuttingDown) throw new Error('Genie is shutting down');
