@@ -58,6 +58,9 @@ ROWS=(
     version-skew
 )
 
+# ROWS ASKED FOR BY NAME ONLY (--only; as windows.ps1's $OptInRows): in the gate they would be as green as php.net is reachable.
+OPT_IN_ROWS=(toolchain-patch)
+
 # TRACKED RED ROWS (Tynn #967). An acceptance row that lands RED ahead of the stories that fix it, with the reasons it
 # may be red for, each with its story. The row prints `TRACK <check> PASS|RED|BLOCKED|FAIL <reason> <what a person
 # sees>` per check, and the loop's tracked_verdict reads those lines. The row reports `ROW <name> TRACKED` (not failed)
@@ -88,13 +91,13 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-known() { local r; for r in "${ROWS[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
+known() { local r; for r in "${ROWS[@]}" "${OPT_IN_ROWS[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
 selected=()
 if [ -n "$only" ]; then
     IFS=',' read -r -a asked <<<"$only"
     for r in "${asked[@]}"; do known "$r" || { echo "no such row: $r (see --list)" >&2; exit 64; }; done
     # In ci.yml's order, whatever order they were asked in.
-    for r in "${ROWS[@]}"; do for a in "${asked[@]}"; do [ "$r" = "$a" ] && selected+=("$r"); done; done
+    for r in "${ROWS[@]}" "${OPT_IN_ROWS[@]}"; do for a in "${asked[@]}"; do [ "$r" = "$a" ] && selected+=("$r"); done; done
 elif [ -n "$from" ]; then
     known "$from" || { echo "no such row: $from (see --list)" >&2; exit 64; }
     seen=0
@@ -546,6 +549,8 @@ row_plan-popover() { need_build && need_display && on_display timeout 420 node s
 row_dashboard-table() { need_build && need_display && on_display timeout 600 node scripts/dashboard-table-cdp.mjs; }
 # Tynn #1240, #1238: a version removed with the mouse; the host answers while 40,000 files go.
 row_toolchain-remove() { need_build && need_display && on_display timeout 1080 node scripts/toolchain-remove-cdp.mjs; }
+# Tynn #1237: a new PHP patch takes the older one's place while its sites are asked ten times a second; one that does not serve goes again.
+row_toolchain-patch() { need_build && need_display && npx tsx scripts/fetch-caddy.ts && on_display timeout 2400 node scripts/toolchain-patch-cdp.mjs; }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 # Its Reach ACTION toast needs Genie's front door, so the pinned Caddy is fetched first (build/runtime/); the script puts it
 # beside Electron and makes :443 bindable, and takes it out again (Tynn #1068).
@@ -887,6 +892,7 @@ ceiling() {
         plan-popover|ftq-survives-restart) echo 480 ;;
         dashboard-table) echo 720 ;;
         toolchain-remove) echo 1200 ;;
+        toolchain-patch) echo 2700 ;;
         dashboard-notices) echo 600 ;;
         connect-roles|compliance-write|council-notices) echo 540 ;;
         tynn-approvals) echo 720 ;;
@@ -1115,7 +1121,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-patch dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

@@ -77,7 +77,8 @@ $Rows = @(
 # gate would be as green as php.net is reachable. php-live-shots (Tynn #1066): PHP 8.4.27 on disk, Genie's own pass
 # installs php.net's newest 8.4 security patch by itself, the Toolchain's PHP panel photographed before and after.
 # php-card-shots: a fresh machine installs PHP from the card, then every other supported line from the panel.
-$OptInRows = @('php-live-shots', 'php-card-shots')
+# toolchain-patch (Tynn #1237): a new PHP patch takes the older one's place while its sites are asked ten times a second.
+$OptInRows = @('php-live-shots', 'php-card-shots', 'toolchain-patch')
 
 if ($List) { $Rows | ForEach-Object { Write-Output $_ }; exit 0 }
 
@@ -429,6 +430,7 @@ function Row-dashboard-notices { Need-Build; Need-TestMachine; Run 'fetch-caddy'
 # Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
 function Row-chat-long-lines { Need-Build; Need-TestMachine; Run 'chat-long-lines-cdp' { node scripts/chat-long-lines-cdp.mjs } }
 function Row-php-live-shots { Need-Build; Need-TestMachine; Run 'php-live-shots-cdp' { node scripts/php-live-shots-cdp.mjs } }
+function Row-toolchain-patch { Need-Build; Need-TestMachine; Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; Run 'toolchain-patch-cdp' { node scripts/toolchain-patch-cdp.mjs } }
 function Row-php-card-shots { Need-Build; Need-TestMachine; Run 'php-card-shots-cdp' { node scripts/php-live-shots-cdp.mjs --card } }
 function Row-ftq-survives-restart { Need-Build; Need-TestMachine; Run 'ftq-survives-restart-cdp' { node scripts/ftq-survives-restart-cdp.mjs } }
 function Row-trust-step { Need-Build; Need-TestMachine; Run 'trust-step-cdp' { node scripts/trust-step-cdp.mjs } }
@@ -759,6 +761,7 @@ function Ceiling([string]$name) {
         'dashboard-notices' { return 600 }
         'chat-long-lines' { return 480 }
         'php-live-shots' { return 1200 }
+        'toolchain-patch' { return 1800 }
         'php-card-shots' { return 3000 }
         'claude-accounts' { return 300 }
         'codex-accounts' { return 540 }
