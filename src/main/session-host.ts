@@ -1310,7 +1310,9 @@ export class SessionHost {
         if (this.#shutdownPending && !this.#shutdownAgents.has(record.id)) return { ok: false, reason: 'Genie is shutting down; new agent sessions wait for restart.' };
 
         // Changing accounts (Tynn #1190): the move itself starts the new run, and what is sent meanwhile is kept for it.
-        if (this.#moving.has(record.id) && how.why !== 'account-move') return { ok: true };
+        // So does the way back, which may come while the move is still handing over what waited (Tynn #1248): taken for a start of
+        // somebody else's, it started nothing and the agent stayed down.
+        if (this.#moving.has(record.id) && how.why !== 'account-move' && how.why !== 'account-move-back') return { ok: true };
 
         /*
          * ONE PROVIDER PER AGENT, IN-PROCESS, AT ALL TIMES (hosting plan 1.3; Tynn #796). A run that is still stopping,
@@ -1858,7 +1860,7 @@ export class SessionHost {
         if (carried !== null) entry.session.carry(carried);
         const words = newChatWords({ agentName: record.name, gone, carried, spoken: (record.lastTurn ?? 0) > 0 });
         entry.readingRecord = false;
-        if (words !== null) entry.session.notice(words);
+        if (words !== null) entry.session.notice(words, { chat: true });
         entry.session.releaseWork();
         this.#emit(record.id);
     }
