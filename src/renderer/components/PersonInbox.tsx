@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Drawer, Icon } from '@particle-academy/react-fancy';
 import { ago } from '../../core/inbox-threads.js';
-import type { GenieMailItem, GenieMailList, GenieMailMessage } from '../../core/genie-mail-inbox.js';
+import type { GenieMailItem, GenieMailList, GenieMailMessage, GenieMailSetup } from '../../core/genie-mail-inbox.js';
 
 /**
  * THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135; the owner, 2026-12-18: "The fucking Inbox is for the genie hosted
@@ -27,6 +27,8 @@ export interface GenieMailInboxViewProps {
     now: number;
     onOpen: (id: string | null) => void;
     onClose: () => void;
+    setup?: GenieMailSetup | null | undefined;
+    onSetup?: (() => void) | undefined;
 }
 
 function sizeWords(bytes: number): string {
@@ -138,6 +140,8 @@ export interface GenieMailInboxProps {
     list: () => Promise<GenieMailList>;
     read: (id: string) => Promise<GenieMailMessage>;
     onClose: () => void;
+    setup?: GenieMailSetup | null | undefined;
+    onSetup?: ((setup: GenieMailSetup) => Promise<string | null>) | undefined;
     /** The clock the list reads `ago` from; absent = now. */
     now?: number | undefined;
 }

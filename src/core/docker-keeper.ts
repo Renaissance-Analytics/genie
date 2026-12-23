@@ -90,6 +90,9 @@ export class DockerKeeper {
         return this.#start(by !== 'boot', by);
     }
 
+    /** Asked now, starting nothing (Tynn #1242). Not built yet. */
+    look(): Promise<DockerAvailability> { return this.#p.available(); }
+
     /** Something Genie ran was ended: an agent, a terminal, a kept process that was stopped. */
     ended(): void { this.#endedAt = this.#p.now(); }
 

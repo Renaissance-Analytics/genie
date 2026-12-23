@@ -1,7 +1,8 @@
-import { GENIE_MAIL_LIST_MAX, type GenieMailItem, type GenieMailList, type GenieMailMessage, type GenieMailSection } from '../core/genie-mail-inbox.js';
+import { GENIE_MAIL_LIST_MAX, type GenieMailItem, type GenieMailList, type GenieMailMessage, type GenieMailSection, type GenieMailSetup } from '../core/genie-mail-inbox.js';
 import type { Inbox } from '../core/mail.js';
 import { routeMessage, type MailSource, type MailSummary } from '../core/mail-routing.js';
 import type { MailEventsSource, MailEventsSubscription } from './mailpit-events.js';
+import type { MailSetup } from './mail-setup.js';
 import type { MailPort } from './mcp-tools-mail.js';
 import type { MailpitMessage, MailpitReader, MailpitSummary } from './mailpit-reader.js';
 
@@ -26,6 +27,8 @@ export interface PersonMailPort {
     workspaceName(workspaceId: string): string | null;
     /** Mailpit's websocket (G7): new mail. Absent/null = only what is asked is read. */
     events?(): MailEventsSource | null;
+    /** Makes and starts Genie's own Mailpit (Tynn #1242). Not used yet. */
+    readonly setup?: Pick<MailSetup, 'view' | 'open' | 'onChange'> | undefined;
 }
 
 /** The port as the host composes it: the `mail` tool's own port (its reader, its book, its websocket), for every workspace. */
@@ -136,7 +139,7 @@ export class PersonMail {
     }
 
     /** What the snapshot carries. The first call with a Mailpit configured reads the count, and the window is told once it is known. */
-    section(): Pick<GenieMailSection, 'unread' | 'available' | 'changed'> {
+    section(): Pick<GenieMailSection, 'unread' | 'available' | 'changed' | 'setup'> {
         // Once a read has failed its retries carry on by themselves; a snapshot never adds one.
         if (!this.#succeeded && !this.#closed && this.#refreshing === null && this.#retries === 0 && this.#port?.reader()) this.#refreshAndTell();
         return { unread: this.#unread, available: this.#available, changed: this.#changed };
@@ -163,7 +166,9 @@ export class PersonMail {
     }
 
     /** What Mailpit caught, newest first (its own order), every workspace's. */
-    async list(limit: number = GENIE_MAIL_LIST_MAX): Promise<GenieMailList> {
+    async setUp(): Promise<GenieMailSetup | null> { return null; }
+
+    async list(limit: number = GENIE_MAIL_LIST_MAX, _options: { readonly setUp?: boolean } = {}): Promise<GenieMailList> {
         const reader = this.#port?.reader() ?? null;
         if (!reader) {
             this.#available = false;

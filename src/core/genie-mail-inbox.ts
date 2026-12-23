@@ -41,12 +41,37 @@ export interface GenieMailMessage extends GenieMailItem {
     readonly attachmentFiles: ReadonlyArray<{ readonly name: string; readonly size: number }>;
 }
 
+/**
+ * GENIE MAIL BEING SET UP (Tynn #1242): Genie makes and starts its own shared Mailpit when the person opens the Inbox.
+ * What stands between them and it now, for the drawer to draw; the host works it out (main/mail-setup.ts).
+ *  - `working`: Genie is on it; `step` is what it does now, `since` when that began;
+ *  - `docker`: Docker is not running (or not here), and `how` is what the one button does about it;
+ *  - `stopped`: the person stopped Genie's Mailpit in Services, so only they start it;
+ *  - `failed`: it did not work, and why.
+ */
+export type GenieMailSetup =
+    | { readonly state: 'working'; readonly step: GenieMailStep; readonly since: number }
+    | { readonly state: 'docker'; readonly how: DockerHow; readonly reason: string }
+    | { readonly state: 'stopped' }
+    | { readonly state: 'failed'; readonly reason: string };
+export type GenieMailStep = 'docker' | 'download' | 'start';
+/** `start`: Genie starts it. `password`: a system service, whose start asks for the password. `install`: it is not here. */
+export type DockerHow = 'start' | 'password' | 'install';
+
+/** What the button does about a Docker that does not answer (core/docker-keeper.ts `canStart`; Linux's own engine is a system service). */
+export function dockerHow(_input: { readonly canStart: boolean; readonly installed: boolean; readonly platform: string }): DockerHow { return 'start'; }
+
+/** The same in one line, for a window too old to draw it. */
+export function setupWords(_s: GenieMailSetup): string { return ''; }
+
 export interface GenieMailList {
     readonly items: readonly GenieMailItem[];
     /** How many Mailpit holds in all. */
     readonly total: number;
-    /** Why there is nothing to list (no shared Mailpit), in words. Absent = it was read. */
+    /** Why there is nothing to list, in words. Absent = it was read. */
     readonly problem?: string | undefined;
+    /** Genie Mail is not ready yet, and this is what stands in the way (Tynn #1242). */
+    readonly setup?: GenieMailSetup | undefined;
 }
 
 /** The snapshot's mail section. `list` and `message` are answers to the action that asked, never pushed. */
@@ -55,8 +80,10 @@ export interface GenieMailSection {
     readonly unread: number | null;
     /** A shared Mailpit is there to read. */
     readonly available: boolean;
-    /** Bumped each time mail arrives: an open drawer lists again. */
+    /** Bumped each time mail arrives, and when Genie Mail becomes ready: an open drawer lists again. */
     readonly changed: number;
+    /** Genie Mail being set up, as it stands now (Tynn #1242); absent/null = nothing is under way or in the way. */
+    readonly setup?: GenieMailSetup | null;
     readonly list?: GenieMailList | null;
     readonly message?: GenieMailMessage | null;
 }

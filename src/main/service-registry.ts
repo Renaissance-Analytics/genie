@@ -249,6 +249,9 @@ export class ServiceRegistry {
         }
     }
 
+    /** Genie's own shared Mailpit, there and running (Tynn #1242). Not built yet. */
+    async ensureMail(_onStep: (step: 'download' | 'start') => void = () => {}): Promise<void> {}
+
     readonly #adding = new Map<string, Promise<AddResult>>();
 
     async #add(input: { engine: string; major: string; scope: ServiceScope; consent: boolean; workspaceId?: string; custom?: CustomEngineSpec; variant?: string }): Promise<AddResult> {

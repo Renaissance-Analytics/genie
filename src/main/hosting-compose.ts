@@ -1,5 +1,6 @@
 import { bcryptHash } from './mail-bcrypt.js';
 import { MailService, type MailServicePorts } from './mail-service.js';
+import { MailSetup } from './mail-setup.js';
 import { mailToolPort, type MailPort } from './mcp-tools-mail.js';
 import { phpWorkerEnvWithTrust } from './php-trust-host.js';
 import { randomBytes } from 'node:crypto';
@@ -205,6 +206,7 @@ export interface HostingStack extends HostingApi {
     readonly trust: TrustApi;
     /** Genie Mail's inboxes and the shared Mailpit, for the agents' `mail` tool (G6); null where there is no inbox book. */
     readonly mail: MailPort | null;
+    readonly mailSetup: MailSetup | null;
     /** Something Genie runs outside this hosting's supervisor ended (an agent, a terminal): Docker going with it is brought back (Tynn #1156). */
     processEnded(): void;
     /** Nothing more is started or synced: the hosts sync and the port probe, the docker watch, the workspace watch. */
@@ -862,6 +864,11 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
         envelopeSites,
         engines,
         mail: mailPort,
+        mailSetup: mailPort ? new MailSetup({
+            personStopped: () => false, forgetStopped: async () => {}, ensureMail: (onStep) => engines.ensureMail(onStep), answers: async () => false,
+            docker: { look: () => keeper.look(), view: () => keeper.view(), onChange: (l) => keeper.onChange(l), how: () => 'start' },
+            now: Date.now, sleep: wait, log: () => {},
+        }) : null,
         engineReconcile,
         envFiles,
         engineStatuses: () => engineStatusesOf(enginePorts),
