@@ -9,7 +9,7 @@ import type { CharterRules, RuleLine, WorkflowRules } from './council-page.js';
  * preset is a starting point the person presses. What Genie cannot do yet (an owner's vote, a second check, a vote on a
  * change of the rules) is said and cannot be switched on: it would lock the council's rules for good.
  */
-export type CharterEdit = Pick<CharterRules, 'default_weight' | 'default_silence_policy' | 'ballot_visibility'>;
+export type CharterEdit = Pick<CharterRules, 'default_weight' | 'default_silence_policy' | 'ballot_visibility'> & Partial<Pick<CharterRules, 'owner_step_up'>>;
 /** Who it goes to, and what follows a ruling, stay as they are: main/council-page.ts puts them in. */
 export type WorkflowEdit = Omit<WorkflowRules, 'escalate_to' | 'after'>;
 
@@ -19,6 +19,8 @@ export interface CouncilSettings {
     readonly cannot: string | null;
     readonly version: number;
     readonly charter: CharterEdit;
+    /** Why a second check of the owner cannot be switched on or off here; null: it can. Absent: this Genie has none. */
+    readonly check?: string | null;
     readonly lines: readonly RuleLine[];
     readonly workflows: readonly WorkflowCard[];
 }

@@ -37,6 +37,8 @@ export interface PasswordQuestion {
     readonly commands: readonly string[];
     readonly attempt: number;
     readonly retry: string | null;
+    /** A check of who the person is: it runs nothing. */
+    readonly purpose?: 'identity';
 }
 
 export type AskPassword = (question: PasswordQuestion) => Promise<PasswordAnswer>;

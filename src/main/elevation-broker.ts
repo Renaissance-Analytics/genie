@@ -16,7 +16,7 @@ export interface ElevationBrokerPorts {
     /** Send one connection its prompt event; `false` = it is not connected (any more). */
     send(connectionId: string, event: ElevationPromptEvent): boolean;
     /** Whether that connection said it can show Genie's password prompt (CAP_ELEVATION_PROMPT). */
-    capable(connectionId: string): boolean;
+    capable(connectionId: string, purpose?: 'identity'): boolean;
     readonly now?: () => number;
     readonly schedule?: (ms: number, fn: () => void) => () => void;
     readonly newId?: () => string;

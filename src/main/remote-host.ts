@@ -472,7 +472,7 @@ export class RemoteHost {
     }
 
     /** Whether that connection can show Genie's password prompt: it said so in its hello, and it is not a phone (Tynn #973). */
-    canPrompt(connectionId: string): boolean {
+    canPrompt(connectionId: string, _purpose?: 'identity'): boolean {
         const c = this.#connections.get(connectionId);
         return !!c && c.auth !== null && !c.stationLink && c.profile !== 'mobile' && c.outside === null && supports(c.negotiated, CAP_ELEVATION_PROMPT);
     }

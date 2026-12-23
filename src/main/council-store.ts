@@ -108,8 +108,19 @@ export interface Member {
     readonly admission: Admission;
 }
 
-interface MemberSettings { readonly weight?: number; readonly silence_policy?: SilencePolicy; readonly subjects?: Subjects; readonly watches?: Subjects }
+export interface MemberSettings { readonly weight?: number; readonly silence_policy?: SilencePolicy; readonly subjects?: Subjects; readonly watches?: Subjects }
 export interface NewMember extends MemberSettings { readonly agent: string; readonly ballot_key?: string }
+
+/** What an owner wants to do, as far as a check of who they are has to cover it. */
+export type OwnerAsk =
+    | { readonly action: 'approve' | 'reject' | 'revoke'; readonly ref: string; readonly reason: string; readonly acknowledged: readonly number[] }
+    | { readonly action: 'set_charter'; readonly rules: NewCharter; readonly was?: number }
+    /** `join`: the members that get the council's subjects in this project with it. */
+    | { readonly action: 'set_workflow'; readonly rules: NewWorkflow; readonly was?: number; readonly join?: readonly string[] }
+    | { readonly action: 'add_member'; readonly member: Omit<NewMember, 'ballot_key'> }
+    | { readonly action: 'update_member'; readonly member: string; readonly change: MemberSettings; readonly was?: number }
+    | { readonly action: 'remove_member'; readonly member: string }
+    | { readonly action: 'set_steward'; readonly member: string | null };
 
 export interface PetitionSeat {
     readonly council: string;
@@ -478,7 +489,7 @@ export class CouncilStore {
     }
 
     /** `was`: the version this changes. */
-    amendCharter(council: string, rules: NewCharter, was?: number): Promise<Charter> {
+    amendCharter(council: string, rules: NewCharter, was?: number, _proof?: OwnerProof): Promise<Charter> {
         return this.#log.write((w) => {
             const { person, charter } = this.#asOwner(council);
             refuseWithoutVote(charter);
@@ -491,7 +502,7 @@ export class CouncilStore {
     }
 
     /** How one project runs one kind of proposal. A new version each time; a round keeps the one it opened under. */
-    setWorkflow(council: string, rules: NewWorkflow, was?: number): Promise<Workflow> {
+    setWorkflow(council: string, rules: NewWorkflow, was?: number, _more: { readonly proof?: OwnerProof | undefined; readonly join?: readonly string[] } = {}): Promise<Workflow> {
         return this.#log.write((w) => {
             const { charter } = this.#asOwner(council);
             const now = this.workflow(council, rules.project, rules.kind);
@@ -504,7 +515,7 @@ export class CouncilStore {
         });
     }
 
-    setSteward(council: string, member: string | null): Promise<void> {
+    setSteward(council: string, member: string | null, _proof?: OwnerProof): Promise<void> {
         return this.#log.write((w) => {
             refuseWithoutCheck(this.#asOwner(council).charter, 'member_change');
             if (member !== null) this.#standing(w, council, member);
@@ -512,7 +523,7 @@ export class CouncilStore {
         });
     }
 
-    admit(council: string, input: NewMember): Promise<Member> {
+    admit(council: string, input: NewMember, _proof?: OwnerProof): Promise<Member> {
         return this.#log.write((w) => {
             const { person } = this.#asOwner(council);
             const { agent } = input;
@@ -529,7 +540,7 @@ export class CouncilStore {
     }
 
     /** `was`: the weight this changes. */
-    updateMember(council: string, member: string, change: MemberSettings, was?: number): Promise<Member> {
+    updateMember(council: string, member: string, change: MemberSettings, was?: number, _proof?: OwnerProof): Promise<Member> {
         return this.#log.write((w) => {
             const { charter } = this.#asOwner(council);
             refuseWithoutCheck(charter, 'member_change');
@@ -541,7 +552,7 @@ export class CouncilStore {
         });
     }
 
-    removeMember(council: string, member: string): Promise<void> {
+    removeMember(council: string, member: string, _proof?: OwnerProof): Promise<void> {
         return this.#log.write((w) => {
             this.#asOwner(council);
             if (!this.#member(council, member)) throw new CouncilError(`${member} is not a member of this council`);
@@ -858,7 +869,7 @@ export class CouncilStore {
      * objections that stopped it, so nobody approves over one they were not shown. `shown`: the round it was decided on;
      * another one by now is refused. Revoking ends what was approved, by the members or an owner, and nothing else.
      */
-    decide(council: string, ref: string, input: { readonly decision: 'approve' | 'reject' | 'revoke'; readonly acknowledged: readonly number[]; readonly reason: string; readonly shown?: { readonly round: number | null; readonly digest: string | null } }): Promise<Ruling> {
+    decide(council: string, ref: string, input: { readonly decision: 'approve' | 'reject' | 'revoke'; readonly acknowledged: readonly number[]; readonly reason: string; readonly shown?: { readonly round: number | null; readonly digest: string | null }; readonly proof?: OwnerProof | undefined }): Promise<Ruling> {
         return this.#log.write((w) => {
             const { person, charter } = this.#asOwner(council);
             const { state } = this.#proposal(council, ref);
@@ -882,6 +893,9 @@ export class CouncilStore {
         w.emit('ruling.recorded', council, { record, reason, ...more });
         return record;
     }
+
+    /** What the person has to be checked for before this, as things stand now; null when no check is asked for. */
+    toCheck(_council: string, _ask: OwnerAsk): OwnerAct | null { return null; }
 
     /** What an owner proves to approve this alone, as it stands now: the whole proposal, and the reason. */
     aloneAct(council: string, ref: string, reason: string): OwnerAct {

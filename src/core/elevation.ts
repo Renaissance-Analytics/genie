@@ -48,6 +48,8 @@ export type Elevate = (batch: ElevatedBatch) => Promise<ElevatedResult>;
 export const ELEVATION_EVENT = 'elevation-prompt';
 /** A client that can show Genie's password prompt says this in its hello; the host asks no other. */
 export const CAP_ELEVATION_PROMPT = 'elevation-prompt';
+/** A client that can show it as a check of who the person is (Tynn #1193). One that does not say so would call it an administrator's step. */
+export const CAP_IDENTITY_PROMPT = 'identity-prompt';
 /** The client's answer: `[id, password]`, or `[id, null]` for Cancel. The password goes nowhere but sudo's stdin. */
 export const ELEVATION_ANSWER_METHOD = 'elevation.answer';
 
@@ -65,6 +67,8 @@ export type ElevationPromptEvent =
           /** Why it is asked again ("that password was not accepted"), or `null` on the first try. */
           readonly retry: string | null;
           readonly expiresAt: number;
+          /** It checks who the person is, and runs nothing (Tynn #1193). Absent: the administrator password of a step. */
+          readonly purpose?: 'identity';
       }
     /** The prompt is over (answered, timed out, the step refused): the client closes it. */
     | { readonly kind: 'close'; readonly id: string };

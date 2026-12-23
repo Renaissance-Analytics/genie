@@ -33,7 +33,7 @@ export interface CouncilPagePorts {
     /** The same, made when there is none: only a new council asks. */
     create(): CouncilStore;
     readonly desk: Pick<CouncilDesk, 'admit' | 'remove'>;
-    readonly proofs: Pick<OwnerProofs, 'prove'>;
+    readonly proofs: Pick<OwnerProofs, 'prove' | 'cannot'>;
     owner(): CouncilOwner;
     /** Why they stand still, and to look again. */
     stopped(): string | null;
@@ -301,7 +301,7 @@ export class CouncilPage {
         if (action.kind === 'start') await store.letStart(council.id, p.ref, reason);
         else if (alone) {
             const why = reason || 'Approved by the owner in Genie, without a vote and with no reason given.';
-            await store.approveAlone(council.id, p.ref, { reason: why, proof: await this.#p.proofs.prove(store.aloneAct(council.id, p.ref, why)) });
+            await store.approveAlone(council.id, p.ref, { reason: why, proof: await this.#p.proofs.prove(store.aloneAct(council.id, p.ref, why), context, '') });
         } else {
             await store.decide(council.id, p.ref, {
                 decision: action.kind, acknowledged: action.kind === 'approve' ? [...action.acknowledged].sort((a, b) => a - b) : [], shown,
