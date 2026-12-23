@@ -32,7 +32,7 @@ const JOINS = new Set(['think', 'divider']);
 const shownInChat = (event: StreamEvent): boolean => SHOWN.has(event.kind) || (event.kind === 'notice' && event.carried !== undefined);
 
 /** `{"position":<n>,"message":{"kind":"<kind>"`: how the store writes an entry. */
-const HEAD = /^\{"position":(\d+),"message":\{"kind":"([a-z_]+)"/;
+const HEAD = /^\{"position":(\d+(?:\.\d+)?),"message":\{"kind":"([a-z_]+)"/;
 const HEAD_BYTES = 96;
 const SEEK_BYTES = 16 * 1024;
 
@@ -160,7 +160,7 @@ async function endOfRowsBefore(path: string, before: number): Promise<number> {
             let position: number | null = null;
             while (start !== null) {
                 const { bytesRead } = await handle.read(head, 0, HEAD_BYTES, start);
-                const says = /^\{"position":(\d+),/.exec(head.toString('latin1', 0, bytesRead));
+                const says = /^\{"position":(\d+(?:\.\d+)?),/.exec(head.toString('latin1', 0, bytesRead));
                 if (says !== null) { position = Number(says[1]); break; }
                 start = await lineStart(handle, start + 1, found);
             }

@@ -29,6 +29,8 @@ export class OlderChat {
     #pages: OlderPages;
     /** Where the ledger begins: the pages end here. `null` = it holds no recorded row. */
     #boundary: number | string | null = null;
+    /** How many rows the ledger says are before it. More of them before the same row: some were put back (Tynn #1251). */
+    #earlier = 0;
     /** Where the next page ends. */
     #next: number | string | null = null;
     /** Counts the times the pages were dropped or moved: an answer to an ask from before is not used. */
@@ -72,7 +74,9 @@ export class OlderChat {
             if (!same || this.#pages.more || this.#pages.paged) this.#start(agentId, null, false);
             return;
         }
-        if (same && (this.#pages.more || this.#pages.paged) && cut.before === this.#boundary) return;
+        const first = ledger[0]!.event, earlier = first.kind === 'earlier' ? first.count : 0, asBefore = earlier === this.#earlier;
+        this.#earlier = earlier;
+        if (same && (this.#pages.more || this.#pages.paged) && cut.before === this.#boundary && asBefore) return;
         const was = this.#boundary;
         if (same && this.#pages.rows.length > 0 && typeof was === 'number' && typeof cut.before === 'number' && cut.before > was) void this.#gap(was, cut.before);
         else this.#start(agentId, cut.before, true);

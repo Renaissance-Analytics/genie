@@ -78,6 +78,12 @@ export function holdsLines(rows: readonly TimedEvent[], lines: number): boolean 
     return lines <= 0;
 }
 
+/** The position a recorded row's id names (`<agent>:h<position>`), or `null`. A row that was put back has one between two whole ones (Tynn #1251). */
+export function positionIn(id: string): number | null {
+    const at = /:h(\d+(?:\.\d+)?)$/.exec(id);
+    return at === null ? null : Number(at[1]);
+}
+
 /**
  * WHERE A LEDGER WAS CUT: its first row says older ones were left out (`session-host.ts` `ledgerFor`), and the first
  * recorded row after it says from which position. `before: null` = it holds no recorded row at all (the read failed), so
@@ -87,9 +93,8 @@ export function holdsLines(rows: readonly TimedEvent[], lines: number): boolean 
  * that holds fewer has all of it; one that holds that many may not, and only its host can say.
  */
 export function ledgerCut(rows: readonly TimedEvent[], tail?: number): { readonly before: number | string | null } | null {
-    const place = (row: TimedEvent | undefined): number | null => { const at = /:h(\d+)$/.exec(row?.id ?? ''); return at === null ? null : Number(at[1]); };
-    if (rows[0]?.event.kind === 'earlier') return { before: place(rows[1]) };
-    if (tail !== undefined && rows.length >= tail && rows[0]) return { before: place(rows[0]) ?? rows[0].id };
+    if (rows[0]?.event.kind === 'earlier') return { before: positionIn(rows[1]?.id ?? '') };
+    if (tail !== undefined && rows.length >= tail && rows[0]) return { before: positionIn(rows[0].id) ?? rows[0].id };
     return null;
 }
 
