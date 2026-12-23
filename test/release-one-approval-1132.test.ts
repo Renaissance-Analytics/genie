@@ -93,6 +93,15 @@ describe('one release-environment approval per release (Tynn #1132)', () => {
         expect(run.indexOf('cargo build')).toBeGreaterThan(run.indexOf('is not the key built into the launcher'));
     });
 
+    // `gh api` prints GitHub's error text on stdout, `--jq` or not. `|| true` inside the $( ) kept that text, and a tag that
+    // does not exist read as one at another commit: the round 2026.12.23-1 stopped there.
+    it('a tag that does not exist reads as none: a failed gh api leaves nothing behind, in both places that look', () => {
+        const looks = raw().split('\n').filter((l) => l.includes('at="$(gh api "repos/$GITHUB_REPOSITORY/commits/v$'));
+        expect(looks).toHaveLength(2);
+        for (const line of looks) expect(line).toMatch(/--jq \.sha 2>\/dev\/null\)" \|\| at=""$/);
+        expect(raw()).not.toMatch(/\$\(gh api [^\n]*\|\| true\)/);
+    });
+
     it('the round decides its bridge: package.json\'s version, its .bridge naming THIS build, all four tracks, not public', () => {
         const g = jobs()['tracks-guard']!;
         expect(g.environment).toBeUndefined();
