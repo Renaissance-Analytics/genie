@@ -485,6 +485,8 @@ export class GithubAccount implements GithubAccountPort {
         return this.#call('GET', path);
     }
 
+    async repoIsPrivate(_owner: string, _repo: string): Promise<boolean | null> { return null; }
+
     /** `#request`, with anything but a 2xx thrown as GitHub said it. */
     async #call(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<unknown> {
         const answer = await this.#request(method, path, body);

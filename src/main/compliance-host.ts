@@ -60,6 +60,10 @@ export class ComplianceHost {
         return this.#files.change(folder, PROFILE_FILE, (found) => withAnswers(profileOf(found), changes, by, this.#today()));
     }
 
+    async writeReport(_workspaceId: string, _given: unknown): Promise<WriteOutcome> {
+        return { ok: false, reason: 'not built' };
+    }
+
     async #scope(folder: string): Promise<ComplianceScope> {
         return scopeCompliance(this.#shown(), profileOf(await this.#files.read(folder, PROFILE_FILE)), this.#today());
     }

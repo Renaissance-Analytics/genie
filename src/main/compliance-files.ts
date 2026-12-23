@@ -48,9 +48,11 @@ export class ComplianceFiles {
     /** One change at a time: two answers given together are both kept. */
     #turn: Promise<unknown> = Promise.resolve();
 
-    constructor(ports: ComplianceFilePorts = realPorts) {
-        this.#ports = ports;
+    constructor(ports: Partial<ComplianceFilePorts> & Record<string, unknown> = {}) {
+        this.#ports = { ...realPorts, ...ports };
     }
+
+    async answer(_itemId: string, _optionId: string): Promise<void> {}
 
     /** One of its files. Only no file is `missing`; everything else that is not text is `unreadable`, with why. */
     async read(folder: string, name: string): Promise<FoundText> {
