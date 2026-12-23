@@ -167,6 +167,79 @@ describe('the build stops', () => {
         expect(text).toContain('\nalpha 1.0.0: MIT. Its text is the one of its repository.\n');
     });
 
+    describe('a licence that is declared, with no text published', () => {
+        const SPDX = MIT('<year> <copyright holders>');
+        const FROM = 'https://example.test/spdx/MIT.txt';
+        const declared = { packageJson: 'a'.repeat(64), standard: { file: 'spdx-MIT.txt', from: FROM, sha256: 'x', text: SPDX } };
+        const accept = (over: object = {}): LicenceRules => ({ ...RULES, accepted: { 'npm:alpha@1.0.0': { licence: 'MIT', declared, ...over } } });
+        const bare = (over: Partial<ThirdParty> = {}) => part({ texts: [], manifest: { sha256: declared.packageJson, author: 'A. Author', repository: 'someone/alpha' }, ...over });
+        const why = (over: Partial<ThirdParty> = {}, rules = accept()) => problemsOf([bare(over)], rules).join();
+
+        it('is accepted for one exact version', () => {
+            expect(why()).toBe('');
+            expect(why({ version: '1.0.1' })).toMatch(/npm:alpha@1[.]0[.]1.*no licence text/);
+        });
+
+        it('and stops again when another licence is declared', () => {
+            expect(why({ licence: 'ISC' })).toMatch(/declares ISC.*accepted as declaring MIT/);
+            expect(why({ licence: 'MIT OR GPL-3.0' })).toMatch(/declares MIT OR GPL-3[.]0/);
+            expect(why({ licence: null })).toMatch(/declares no licence/);
+        });
+
+        it('and stops again when its package.json is another file', () => {
+            expect(why({ manifest: { sha256: 'b'.repeat(64), author: 'A. Author' } })).toMatch(/package[.]json is not the one it was accepted from/);
+            expect(why({ manifest: undefined })).toMatch(/package[.]json is not the one it was accepted from/);
+        });
+
+        it('and is out of date once there is a text, in the package or from its publisher', () => {
+            expect(why({ texts: [{ file: 'LICENSE', text: MIT('Alpha') }] })).toMatch(/out of date/);
+            expect(why({ texts: [{ file: 'NOTICE', text: MIT('Alpha') }] })).toMatch(/out of date/);
+            expect(why({}, accept({ upstream: { file: 'alpha.txt', from: FROM, sha256: 'x', text: MIT('Alpha') } }))).toMatch(/out of date/);
+        });
+
+        it('and is only for a licence of the general list', () => {
+            expect(why({ licence: 'MPL-2.0' }, accept({ licence: 'MPL-2.0' }))).toMatch(/MPL-2[.]0 is not on the allowed list/);
+        });
+
+        it('a package with no text that nobody named still stops the build', () => {
+            expect(problemsOf([bare(), bare({ name: 'beta' })], accept())).toEqual(['npm:beta@1.0.0: brings no licence text']);
+        });
+
+        it('the list says what is so, and marks the standard text as not the package\'s own', () => {
+            const text = noticesText({ parts: [bare(), part({ name: 'beta', texts: [{ file: 'LICENSE', text: SPDX }] })], rules: accept(), whose: 'x', source: 'y' });
+            expect(text).toContain('\nalpha 1.0.0: MIT. Its publisher declares the MIT licence and publishes no licence text.\n');
+            const at = text.indexOf('\nalpha 1.0.0\n');
+            expect(at).toBeGreaterThan(0);
+            const section = text.slice(at);
+            for (const s of ['\nAuthor: A. Author\n', '\nRepository: someone/alpha\n', 'Its publisher declares the MIT licence and publishes no licence text.', 'This is the standard MIT text from SPDX, not the package\'s own:', FROM, SPDX]) expect(section, s).toContain(s);
+            // Beside a package whose own file has the same words, it stays apart.
+            expect(text.split('Copyright (c) <year> <copyright holders>')).toHaveLength(3);
+            expect(text.slice(0, at)).toContain('\nbeta 1.0.0\n');
+            // What package.json does not say is not said; what it says as an object stays as it is written there.
+            const less = noticesText({ parts: [bare({ manifest: { sha256: declared.packageJson, repository: { type: 'git', url: 'u' } } })], rules: accept(), whose: 'x', source: 'y' });
+            expect(less).not.toContain('Author:');
+            expect(less).toContain('\nRepository: {"type":"git","url":"u"}\n');
+        });
+
+        it('its package.json is read as it is, and the standard text is held to its hash and its licence', () => {
+            const body = '{ "name": "bare", "version": "1.0.0", "license": "MIT", "author": "A. Author", "repository": "someone/bare" }\n';
+            const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+            put('node_modules/bare/package.json', body);
+            put('package-lock.json', { packages: { '': {}, 'node_modules/bare': { version: '1.0.0' } } });
+            expect(npmParts({ root: dir, bundles: [] })).toEqual([{ from: 'npm', name: 'bare', version: '1.0.0', licence: 'MIT', texts: [], manifest: { sha256: sha(body), author: 'A. Author', repository: 'someone/bare' } }]);
+            const write = (text: string, sha256: string) => {
+                put('scripts/third-party-licences/spdx-MIT.txt', text);
+                put('scripts/third-party-licences.json', { allowed: ['MIT'], accepted: { 'npm:bare@1.0.0': { licence: 'MIT', declared: { packageJson: sha(body), standard: { file: 'spdx-MIT.txt', from: FROM, sha256 } } } } });
+                return readRules(dir);
+            };
+            const good = write(SPDX, sha(SPDX));
+            expect(good.problems).toEqual([]);
+            expect(problemsOf(npmParts({ root: dir, bundles: [] }), good.rules)).toEqual([]);
+            expect(write(SPDX, '0'.repeat(64)).problems.join()).toMatch(/npm:bare@1[.]0[.]0.*spdx-MIT[.]txt is not the file/);
+            expect(write('Another text', sha('Another text')).problems.join()).toMatch(/spdx-MIT[.]txt is not the MIT text/);
+        });
+    });
+
     it('a text from a repository is the very file it was taken from, by its hash', () => {
         const kept = `${MIT('Upstream')}\n`;
         const write = (sha256: string) => {
@@ -232,13 +305,35 @@ describe('the list is made by the build', () => {
         for (const [key, a] of Object.entries(rules.accepted)) {
             expect(key).toMatch(/^(?:npm|crate):(?:@[a-z0-9-]+[/])?[a-z0-9_-]+@[0-9]+[.][0-9]+[.][0-9]+$/);
             expect(a.licence, key).toMatch(/^[A-Za-z0-9.-]+$/);
+            if (a.declared) continue;
             expect(a.reason, key).toMatch(/[.]$/);
-// Its repository's file at that version's commit. One is from a later package of the same publisher, and says so.
+            // Its repository's file at that version's commit. One is from a later package of the same publisher, and says so.
             if (key === 'npm:@particle-academy/fancy-diff@0.5.1') {
                 expect(a.upstream?.from).toBe('https://registry.npmjs.org/@particle-academy/fancy-diff/-/fancy-diff-0.7.0.tgz');
                 expect(a.reason).toContain('version 0.7.0');
             } else if (a.upstream) expect(a.upstream.from, key).toMatch(/^https:[/][/]github[.]com[/][^/]+[/][^/]+[/]blob[/][0-9a-f]{40}[/]LICENSE$/);
         }
+    });
+
+    it('one package is accepted as declared without a text, and fancy-auto-common says its text came later', () => {
+        const { accepted } = readRules('.').rules;
+        expect(Object.keys(accepted).filter((k) => accepted[k]?.declared)).toEqual(['npm:lazy-val@1.0.5']);
+        expect(accepted['npm:lazy-val@1.0.5']).toEqual({ licence: 'MIT', declared: {
+            packageJson: 'a5096f95098452cf6fe5c8ac9be8f13f59ab7c9f605ba5ef92c91b2c505744f0',
+            standard: {
+                file: 'spdx-MIT.txt', from: 'https://raw.githubusercontent.com/spdx/license-list-data/31ba1a50e5397e00a304dbadc76531740e89ee48/text/MIT.txt',
+                sha256: 'b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5', text: expect.stringContaining('Copyright (c) <year> <copyright holders>'),
+            },
+        } });
+        const common = accepted['npm:@particle-academy/fancy-auto-common@0.2.0'];
+        expect(common?.reason).toContain('added after version 0.2.0');
+        expect(common?.upstream?.from).toContain('/blob/9896def487011fa3f2563dd9ac78fa134a207adf/');
+    });
+
+    it('nothing among the packages packed whole is left undecided', () => {
+        const parts = npmParts({ root: '.', bundles: [] });
+        expect(parts.map((p) => p.name)).toContain('lazy-val');
+        expect(problemsOf(parts, readRules('.').rules)).toEqual([]);
     });
 
     it('option-ext (MPL-2.0) says where its source is, and is shipped as it was published', () => {

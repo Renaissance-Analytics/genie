@@ -9,15 +9,22 @@ export interface ThirdParty {
     texts: Array<{ file: string; text: string }>;
     /** A package for one system: the package whose licence it is under. */
     of?: string;
+    /** Of an npm package's own package.json: its hash, and who it says made it and where, as they stand there. */
+    manifest?: { sha256: string; author?: unknown; repository?: unknown } | undefined;
 }
 /** A person's decision on one part, by its exact version. */
 export interface Accepted {
     /** The licence it is taken under, for this part alone. */
     licence: string;
-    /** Why, as the file says it. */
-    reason: string;
+    /** Why, as the file says it. Only `declared` below has none: the file then says what is so, in fixed words. */
+    reason?: string;
     /** Its licence file from its own repository at that version's commit, kept in scripts/third-party-licences, when the package brings none or not all of it. */
     upstream?: { file: string; from: string; sha256: string; text?: string };
+    /**
+     * The second kind: its publisher declares a licence of the general list and publishes no licence text anywhere. It is held to
+     * the package.json the licence was read from, by hash, and shown with the standard text of that licence, marked as such.
+     */
+    declared?: { packageJson: string; standard: { file: string; from: string; sha256: string; text?: string } };
 }
 export interface LicenceRules { allowed: string[]; accepted: Record<string, Accepted> }
 export interface Bundle { packages: string[]; helpers: string[]; unknown: string[] }
