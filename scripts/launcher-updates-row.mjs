@@ -96,8 +96,8 @@
  * Exit: 0 every check passed; 1 a check failed (or a deadline was missed); 2 cannot run here.
  */
 import {
-    OS, OwnPids, SYNC_MS, WIN, alive, check, commandLine, contiguous, descends, executableOf, freePort, identityOf, openClient, openLinuxTrayMenu, ownHome,
-    parents, pressKey, processesNamed, providerStarts, spawnHostPids, providerUnderHost, readJson, readOr, readProcesses, refuse, restoredStream, run, since, shot, sleep, step,
+    OS, OwnPids, SYNC_MS, WIN, alive, check, commandLine, contiguous, descends, executableOf, freePort, hostsSince, identityOf, openClient, openLinuxTrayMenu, ownHome,
+    parents, pressKey, processesNamed, providerStarts, spawnHostPids, providerUnderHost, readJson, readOr, readProcesses, refuse, restTrayTip, trayTipOnBus, restoredStream, run, since, shot, sleep, step,
     testMachineOrRefuse, ticksOf, until, wireAttach, wireCall, wireHello,
 } from './launcher-row-lib.mjs';
 import { callFunction } from './cdp-call.mjs';
@@ -789,6 +789,7 @@ async function hostUpdate(broken) {
     const slow = ROW === 'host-update-slow-tools';
     const extras = hung ? await addProcessAndSite(a) : null;
     const lifecycleAt = readOr(LIFECYCLE_LOG).length;
+    const hostLogAt = readOr(HOST_LOG).length;
     const expectBuild = broken ? OLD : NEW;
     step('10', 'launcher.check: the host and its client made READY, nothing applied (≤ 600 s)');
     const checked = await wireCall(RUNTIME, 'launcher.check', [{ tools: false }], 600_000);
@@ -871,7 +872,7 @@ async function hostUpdate(broken) {
     const newHost = rec?.pid ?? -1;
     const withSpawnHosts = () => new Set([...hostPids, ...spawnHostPids(readOr(HOST_LOG))]);
     // Agents' providers only: every host start runs the stub once more to read who is signed in to Codex (providerStarts).
-    const underNew = async () => { const m = parents(); return providerStarts(((await processesNamed('stub-codex')) ?? []).filter((p) => !beforeKeys.has(p.key) && descends(p.pid, newHost, m)), withSpawnHosts()).providers; };
+    const underNew = async () => { const m = parents(); return providerStarts(((await processesNamed('stub-codex')) ?? []).filter((p) => !beforeKeys.has(p.key) && descends(p.pid, newHost, m)), hostsSince(newHost, readOr(HOST_LOG), hostLogAt)).providers; };
     await until(async () => ((await underNew()).length >= AGENTS ? true : null), slow ? 240_000 : 120_000, 2_000);
     await sleep(10_000);
     const live = (await processesNamed('stub-codex')) ?? [];
@@ -879,7 +880,7 @@ async function hostUpdate(broken) {
     const saw = await watch.stop();
     // What started while it ran, told apart by parent and command line (1217-093159-cf9bd4: the new host's own read of who is
     // signed in to Codex, its direct child for a moment, was the "4th provider"); the reads are shown, never silently dropped.
-    const started = providerStarts([...saw.seen.values()].filter((p) => !beforeKeys.has(p.key)), withSpawnHosts());
+    const started = providerStarts([...saw.seen.values()].filter((p) => !beforeKeys.has(p.key)), withSpawnHosts(), new Set(now.map((p) => p.key)));
     const fresh = started.providers.map((p) => p.key);
     console.log(`  the hosts' own Codex identity reads seen while it ran (not agents' providers): ${started.identityReads.length} ${JSON.stringify(started.identityReads)}`);
     for (const p of now) restoredPids.add(p.pid);
@@ -1129,6 +1130,17 @@ async function launcherFirst() {
     check(checked.ok && all.every((t) => trackRow(checked.value, t)?.state === 'ready' && trackRow(checked.value, t)?.offer?.build === NEW), `10. launcher, host, client and browser ${NEW} are READY`, checked.reason ?? JSON.stringify(checked.value?.tracks));
     check(checked.value?.tracks?.[0]?.track === 'launcher', '10a. the launcher is at the top of the list', JSON.stringify((checked.value?.tracks ?? []).map((t) => t.track)));
 
+    if (!WIN) {
+        // The bar's own word for the icon, as it reads it: the picture of run 1223-211101-23c770 said "stopped" over 14 agents.
+        step('10b', 'the tray icon says the host runs, with its agents (≤ 15 s)');
+        shot(`launcher-first-tray-as-left-${OS}.png`);
+        const pid = launcherPid();
+        const says = await until(() => { const t = trayTipOnBus(pid); return t.includes(`running · ${AGENTS} agents`) ? t : null; }, 15_000, 1_000);
+        check(says !== null, `10b. the icon's own words, read from the session bus as the bar reads them: running, ${AGENTS} agents`, says ?? trayTipOnBus(pid));
+        restTrayTip();
+        shot(`launcher-first-tray-pointed-again-${OS}.png`);
+    }
+
     step('11', "the tray's Updates: the launcher's Updates window (photographed)");
     const opened = shownIn(readOr(LAUNCHER_LOG));
     await wireCall(RUNTIME, 'launcher.trayAct', [{ action: 'updates' }], 15_000);
@@ -1140,6 +1152,7 @@ async function launcherFirst() {
     const oldLauncher = launcherPid();
     const everyBefore = new Set(((await processesNamed('stub-codex')) ?? []).map((p) => p.key));
     const ownLogAt = readOr(LAUNCHER_OWN_LOG).length;
+    const hostLogAt = readOr(HOST_LOG).length;
     const watch = watchUpdate();
     const click = await wireCall(RUNTIME, 'launcher.uiProbe', [{ surface: 'updates', click: 'all' }], 15_000);
     check(click.ok && click.value?.clicked === true, '12. Update all was clicked', click.reason ?? JSON.stringify(click.value));
@@ -1171,7 +1184,7 @@ async function launcherFirst() {
     check(!existsSync(join(RUNTIME, 'update-asked.json')), '14e. nothing is left asked');
 
     step('15', `every agent back ONCE: ${AGENTS} providers under the new host (≤ 180 s), then 10 s for a second start to show`);
-    const underNew = async () => { const m = parents(); return providerStarts(((await processesNamed('stub-codex')) ?? []).filter((p) => !everyBefore.has(p.key) && descends(p.pid, rec?.pid ?? -1, m)), new Set([...hostPids, ...spawnHostPids(readOr(HOST_LOG))])).providers; };
+    const underNew = async () => { const m = parents(); return providerStarts(((await processesNamed('stub-codex')) ?? []).filter((p) => !everyBefore.has(p.key) && descends(p.pid, rec?.pid ?? -1, m)), hostsSince(rec?.pid ?? -1, readOr(HOST_LOG), hostLogAt)).providers; };
     await until(async () => ((await underNew()).length >= AGENTS ? true : null), 180_000, 2_000);
     await sleep(10_000);
     const now = await underNew();

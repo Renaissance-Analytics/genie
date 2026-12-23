@@ -29,6 +29,7 @@ import { CLAUDE_COMMAND_TOOLS } from '../core/claude-tools.js';
 import { withToolSetting } from './tool-setting.js';
 import { CLAUDE_DRIVER_CAPABILITIES, CODEX_DRIVER_CAPABILITIES, ClaudeDriver, CodexDriver, claudeAccounts, probeSessionStore } from '@particle-academy/prism-acp';
 import { respawnDecision, stayedWords } from '../core/claude-accounts.js';
+import type { FailedMove } from '../core/account-stays.js';
 import { buildCarryOver, GENIE_RECORD, newChatWords, RECORD_CHARS, RECORD_TURNS } from '../core/carry-over.js';
 import { staysWhy, switchNoteFor } from '../core/account-switch.js';
 
@@ -119,6 +120,15 @@ export const START_REPORT_MS = 20_000;
 
 /** A start's progress: its connections, the provider's handshake, then up, failed, or still not up when reported. */
 export type AgentStartPhase = 'preparing' | 'handshake' | 'ready' | 'failed' | 'slow';
+
+/** How long the end of a process that failed as it started is waited for: its last lines say why (Tynn #1248). */
+const START_EXIT_MS = 5_000;
+
+/** How long the provider's first answer is waited for on the account an agent moved to; then a process that runs counts as up. */
+const MOVE_ANSWER_MS = 30_000;
+
+/** An agent between the two processes of a move: it comes up by itself. */
+const BETWEEN_RUNS = { running: false, starting: true, turnState: 'idle', inTurn: false, cooling: false, pendingApproval: null, failure: null, signedOut: false, background: 0 } as const;
 
 /** The most recent recorded rows the Agent view loads; older ones are counted, not shown. */
 export const HISTORY_LIMIT = 3000;
@@ -746,7 +756,14 @@ export class SessionHost {
     /** The account each agent was last told it could not move to: told once per account, not on every turn. */
     readonly #toldStayed = new Map<AgentId, string>();
     /** Tynn #1084: an agent that cannot move to the active account (`to`), and why, in plain words, for its row and the panel. */
-    readonly #stayedWhy = new Map<AgentId, { readonly to: string; readonly why: string }>();
+    readonly #stayedWhy = new Map<AgentId, { readonly to: string; readonly why: string; /** It went back: what the provider said. */ readonly said?: string }>();
+    /** Per provider, the account that did not start an agent since the last switch, and when the first one went back. */
+    readonly #failedMove = new Map<string, { readonly to: { readonly id: string; readonly label: string }; readonly at: number }>();
+    /**
+     * WHAT AN AGENT SHOWS ON ITS WAY BACK from an account that did not start it (Tynn #1248): it restarts, it is not broken. It stays,
+     * as a failure, only when the agent could not start where it came from either. Its next start clears it.
+     */
+    readonly #wayBack = new Map<AgentId, LiveSession>();
     readonly #mcpServersFor: ((record: AgentRecord) => readonly McpServer[]) | undefined;
     readonly #untrustedFilesFor: ((record: AgentRecord) => Promise<GenieInstructionFiles | null>) | undefined;
     readonly #endToolCalls: ((agentId: AgentId, intent: CancelIntent) => number) | undefined;
@@ -775,6 +792,8 @@ export class SessionHost {
     readonly #stopped = new Set<AgentSession>();
     /** Each agent's recorded history, read once per run: `before` is the run it was read for (`null` = not running). */
     readonly #histories = new Map<AgentId, { before: number | null; rows: readonly TimedEvent[]; turns: number } | 'loading'>();
+    /** The number of each agent's latest read of its record: an earlier one that ends later is not taken. */
+    readonly #historyReads = new Map<AgentId, number>();
     /**
      * WHAT EACH AGENT'S LEDGER LAST SHOWED (Tynn #647): while a new run's history is being read — the first send after a
      * quiet spell starts a session, a restart starts a run — the rows already shown stand in for it, so no reply a person
@@ -965,7 +984,7 @@ export class SessionHost {
              */
             accountOf?: (provider: string) => Promise<string | null>;
         };
-        /** The folders a provider keeps its own copies of conversations under (Tynn #1251); for tests. Default: its main one and every account's. */
+        /** The folders a provider keeps its own copies of conversations under (Tynn #1251, `chatHomesOf`). Absent = nothing is put back. */
         chatHomes?: (provider: string) => readonly string[];
         /** Where the threads are kept. Default: the durable file store under `userData` — a test may hand in its own. */
         store?: () => SessionStore;
@@ -987,11 +1006,7 @@ export class SessionHost {
         this.#activeAccount = options.activeAccount;
         this.#threadInAccount = options.threadInAccount ?? realThreadInAccount;
         this.#chatReady = options.chatReady;
-        this.#accountsOf = options.accountsOf;
-        this.#chatHomes = options.chatHomes ?? ((provider) => {
-            const homes = legacyProviderHomes();
-            return [provider === 'codex' ? homes.codex : homes.claude, ...(this.#accountsOf?.(provider) ?? []).flatMap((a) => a.configDir ?? [])];
-        });
+        this.#chatHomes = options.chatHomes ?? (() => []);
         this.#launchBlocked = options.launchBlocked;
         this.#launchHeld = options.launchHeld;
         this.#onAccountUsed = options.onAccountUsed;
@@ -1322,7 +1337,9 @@ export class SessionHost {
         if (this.#shutdownPending && !this.#shutdownAgents.has(record.id)) return { ok: false, reason: 'Genie is shutting down; new agent sessions wait for restart.' };
 
         // Changing accounts (Tynn #1190): the move itself starts the new run, and what is sent meanwhile is kept for it.
-        if (this.#moving.has(record.id) && how.why !== 'account-move') return { ok: true };
+        // So does the way back, which may come while the move is still handing over what waited (Tynn #1248): taken for a start of
+        // somebody else's, it started nothing and the agent stayed down.
+        if (this.#moving.has(record.id) && how.why !== 'account-move' && how.why !== 'account-move-back') return { ok: true };
 
         /*
          * ONE PROVIDER PER AGENT, IN-PROCESS, AT ALL TIMES (hosting plan 1.3; Tynn #796). A run that is still stopping,
@@ -1493,6 +1510,7 @@ export class SessionHost {
         }
 
         this.refusals.delete(record.id);
+        this.#wayBack.delete(record.id);
         void this.putBack(record.id);
 
         const rows: TimedEvent[] = [];
@@ -1555,9 +1573,10 @@ export class SessionHost {
                 },
                 askWhy: () => askedWhy(this.#approvalWhere(record)),
             } : {}),
+            // Nor does a run that moved and has not answered yet (Tynn #1248): it may still quit, and what it was given would go with it.
             // THE ONE PLACE THAT DECIDES IT: a run launched in a trusted workspace takes no work once it no longer is. It goes to the next run.
             // And READ NOW (Tynn #364): work for a run launched trusted waits for a fresh read unless the person's own yes stands.
-            mayTakeWork: () => !this.#shutdownPending && !(this.#running.get(record.id)?.launchedUntrusted === false && this.#untrustedNow?.(record) === true) && this.#readNow(record) && this.#running.get(record.id)?.readingRecord !== true && !this.#waitsForMove(record.id),
+            mayTakeWork: () => !this.#shutdownPending && !(this.#running.get(record.id)?.launchedUntrusted === false && this.#untrustedNow?.(record) === true) && this.#readNow(record) && this.#running.get(record.id)?.readingRecord !== true && this.#running.get(record.id)?.sayRunning !== true && !this.#waitsForMove(record.id),
             onLimitBreach: (reason) => this.#limitBreach(record.id, this.#runLogin(entry), reason),
             /*
              * A change the UI renders — a parked approval, an answered one, a turn ending.
@@ -1736,8 +1755,8 @@ export class SessionHost {
                 .filter(Boolean)
                 .join(' ');
 
-            this.refusals.set(record.id, reason);
-            this.#emit(record.id);
+            // A move that did not start goes back (`#moveBack`): nothing is refused to the person yet.
+            if (how.movedFrom === undefined) { this.refusals.set(record.id, reason); this.#emit(record.id); }
             return { ok: false, reason };
         }
 
@@ -1812,6 +1831,25 @@ export class SessionHost {
         return [...out.values()];
     }
 
+    /** THE AGENTS THAT WENT BACK because the active account did not start them (Tynn #1248), one entry a provider: core/account-stays.ts. */
+    failedMoves(): FailedMove[] {
+        const out: FailedMove[] = [];
+        for (const [provider, failed] of this.#failedMove) {
+            const from = new Set<string>(), said = new Set<string>();
+            let count = 0;
+            for (const [id, entry] of this.#running) {
+                const stayed = this.#stayedWhy.get(id);
+                // One that broke where it came back is Broken, and says so itself.
+                if (entry.provider !== provider || stayed?.said === undefined || stayed.to !== failed.to.id || this.#staysWhy(entry) === null || !entry.session.running || entry.session.turnState === 'failed') continue;
+                count += 1;
+                from.add(entry.account!.label);
+                if (stayed.said !== '') said.add(stayed.said);
+            }
+            if (count > 0) out.push({ provider, to: failed.to, from: [...from], said: [...said], count, at: failed.at });
+        }
+        return out;
+    }
+
     /** Why a run stays on its account rather than moving to the active one, or `null` when it moves (Tynn #1084). */
     #staysWhy(entry: Running): string | null {
         const to = this.#movesTo(entry);
@@ -1872,7 +1910,7 @@ export class SessionHost {
         if (carried !== null) entry.session.carry(carried);
         const words = newChatWords({ agentName: record.name, gone, carried, spoken: (record.lastTurn ?? 0) > 0 });
         entry.readingRecord = false;
-        if (words !== null) entry.session.notice(words);
+        if (words !== null) entry.session.notice(words, { chat: true });
         entry.session.releaseWork();
         this.#emit(record.id);
     }
@@ -1948,6 +1986,8 @@ export class SessionHost {
     }
 
     accountChanged(provider: string): void {
+        // Another account now: who went back from the one before is no news of this switch.
+        if (this.#failedMove.get(provider)?.to.id !== this.#activeAccount?.(provider)?.id && this.#failedMove.delete(provider)) this.#movesChanged();
         for (const [id, entry] of this.#running) if (entry.provider === provider) this.#scheduleMove(id);
     }
 
@@ -2009,7 +2049,7 @@ export class SessionHost {
             usable: session.running && !session.needsNewDriver,
             approval: session.pendingApproval !== null,
             accountBusy: active != null && (this.#launchBlocked?.(active) != null || this.#launchHeld?.(active.provider) != null),
-            limitIdle: session.limitIdle, editing: session.editing, starting: session.starting,
+            limitIdle: session.limitIdle, editing: session.editing, starting: session.starting || entry.sayRunning === true,
             inTurn: session.inTurn, inCall: session.openCalls.length > 0 || session.stopAskedByYou, begun: session.turnBegun,
             // Codex takes no prompt mid-turn (Genie holds it), so nothing of its can still open a turn.
             cooling: entry.provider !== 'codex' && session.cooling,
@@ -2139,19 +2179,51 @@ export class SessionHost {
         this.#moveGap = gap;
     }
 
+    /**
+     * WHETHER THE PROVIDER CAME UP. Claude's driver is ready as soon as its process is made; that Claude itself runs is known when it has
+     * answered `initialize`, which is when its models are known (no turn runs for it). An account it may not use ends it before that.
+     * A chat it does not have is not the account's doing: that one keeps its own card.
+     */
+    async #answers(session: AgentSession): Promise<boolean> {
+        const models = session.modelState();
+        if (models !== null) {
+            // Not every provider's answer has an end of its own, and nothing the agent is owed may wait for ever.
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, MOVE_ANSWER_MS); timer.unref?.(); });
+            await Promise.race([models.then(() => undefined, () => undefined), late]);
+            clearTimeout(timer);
+        }
+        if (session.turnState !== 'failed') return true;
+        // Its last lines, which say why, are read a moment after it has quit.
+        await session.exitedWithin(START_EXIT_MS);
+        return session.startFailure?.cause === 'no-conversation';
+    }
+
     /** The new run is up: its chat says so, and it is told what the move ended, so that it carries on by itself. */
     async #moveIsUp(agentId: AgentId, entry: Running): Promise<void> {
+        const { session, startRecord, cwd, movedFrom } = entry;
+        const up = await this.#answers(session);
+        if (this.#running.get(agentId) !== entry) return;
         entry.sayRunning = false;
+        if (!up && startRecord && cwd !== undefined && movedFrom) {
+            const failed = session.startFailure;
+            this.#moveBack(startRecord, cwd, movedFrom, entry.account, failed === null ? session.failure : failed.cause === 'unknown' && failed.said.length > 0 ? failed.said.join(' ') : failed.words);
+            return;
+        }
         const cut = this.#cutByMove.get(agentId);
         this.#cutByMove.delete(agentId);
-        if (entry.account) entry.session.notice(runningWords(entry.account.label), { level: 'info', chat: true });
+        if (entry.account && session.running) entry.session.notice(runningWords(entry.account.label), { level: 'info', chat: true });
         this.#emit(agentId);
         await this.#carryOn(agentId, entry, cut ? cutWorkWords(cut.cut, cut.of) : null, cut?.paused === true);
+        // Switched again while it came up: it is looked at now.
+        if (this.#running.get(agentId) === entry && this.#elsewhere(entry) !== null) this.#scheduleMove(agentId);
     }
 
     /** What the agent is owed goes to this run, and then what its move ended: with its next message when the person had stopped it. */
     async #carryOn(agentId: AgentId, entry: Running, words: string | null, paused: boolean): Promise<void> {
         if (paused && words !== null) entry.session.holdForNextWork(words, null, 'Genie told it what the move ended.');
+        // What was sent while it came up waits in this run already.
+        entry.session.releaseWork();
         await this.deliverOwed(agentId, words !== null && !paused ? { text: words, by: 'genie' } : undefined, paused ? (by) => by === 'you' : undefined);
     }
 
@@ -2220,7 +2292,7 @@ export class SessionHost {
         // `paused`: stopped by the person and not asked to go on since. It moves, and is not set to work.
         this.#cutByMove.set(agentId, { cut, of, paused: session.stoppedByYou || session.stopAskedByYou });
         const before = this.probe(agentId);
-        if (before) this.#betweenRuns.set(agentId, { ...before, account: { id: active.id, label: active.label, restarting: true }, running: false, starting: true, turnState: 'idle', inTurn: false, cooling: false, pendingApproval: null, failure: null, background: 0 });
+        if (before) this.#betweenRuns.set(agentId, { ...before, ...BETWEEN_RUNS, account: { id: active.id, label: active.label, restarting: true } });
         try {
             session.notice(restartingWords(active.label, newChat), { level: 'info', chat: true });
             // What waits goes to the new run (`deliverOwed` below): carried, never "undelivered" meanwhile (Tynn #1089).
@@ -2230,7 +2302,7 @@ export class SessionHost {
             const started = this.start(runRecord, cwd, { account: active, quiet: true, movedFrom: from, why: 'account-move', ...(gone ? { fromRecord: 'gone' as const } : fresh ? { fromRecord: 'asked' as const } : {}) });
             // Its old process could not be ended: the start refuses to put a second one beside it, and says so on the agent.
             if (verdict && !verdict.verified && verdict.survivors.length > 0 && !started.ok) { this.#cutByMove.delete(agentId); return; }
-            if (!started.ok) { this.#moveBack(runRecord, cwd, from, active, started.reason); return; }
+            if (!started.ok) { this.refusals.delete(agentId); this.#moveBack(runRecord, cwd, from, active, started.reason); return; }
             this.#toldStayed.delete(agentId);
             if (this.#stayedWhy.delete(agentId)) this.#movesChanged();
             // Which background agents come back is reported after the turn these words open (`#reportResumed`).
@@ -2269,7 +2341,10 @@ export class SessionHost {
         const cut = this.#cutByMove.get(id);
         this.#cutByMove.delete(id);
         // Why, in the provider's own words, on one line (Tynn #1248).
-        const why = `it could not start on ${to?.label ?? 'the new account'}${reason === null ? '' : `: ${reason.replace(/\s+/g, ' ').trim().replace(/[.]+$/, '').slice(0, 300)}`}`;
+        const said = (reason ?? '').replace(/\s+/g, ' ').trim().replace(/[.]+$/, '').slice(0, 300);
+        const why = `it could not start on ${to?.label ?? 'the new account'}${reason === null ? '' : `: ${said}`}`;
+        const was = this.probe(id);
+        if (was) this.#wayBack.set(id, { ...was, ...BETWEEN_RUNS, account: { id: from.id, label: from.label, restarting: true } });
         let back!: () => void;
         this.#trackMove(new Promise<void>((resolve) => { back = resolve; }));
         setTimeout(() => {
@@ -2280,9 +2355,16 @@ export class SessionHost {
                 const now = this.#currentRecord?.(id) ?? record;
                 const gone = this.#chatGone(now, from) || (now.threadId === null && (now.lastTurn ?? 0) > 0);
                 const again = this.start(gone ? { ...now, threadId: null } : now, cwd, { account: from, quiet: true, why: 'account-move-back', ...(gone ? { fromRecord: 'gone' as const } : {}) });
+                // It cannot run where it came from either: that one IS broken, and says why.
+                const last = this.#wayBack.get(id) ?? was;
+                if (!again.ok && last) {
+                    this.#wayBack.set(id, { ...last, ...BETWEEN_RUNS, starting: false, turnState: 'failed', account: { id: from.id, label: from.label }, failure: { reason: again.reason, fixes: ['Restart'], exit: null, at: this.#clock() } });
+                    this.#emit(id);
+                }
                 // What the move carried goes to this run instead (Tynn #1089): carried is never left waiting for nobody.
                 if (again.ok && to) {
-                    this.#stayedWhy.set(id, { to: to.id, why });
+                    this.#stayedWhy.set(id, { to: to.id, why, said });
+                    if (this.#failedMove.get(from.provider)?.to.id !== to.id) this.#failedMove.set(from.provider, { to: { id: to.id, label: to.label }, at: this.#clock() });
                     this.#tellStayed(id, from, to, why, true);
                     this.#emit(id);
                     this.#movesChanged();
@@ -2290,7 +2372,11 @@ export class SessionHost {
                 // And what the move cut: it carries on here, with no message from the person (Tynn #1248).
                 const running = this.#running.get(id);
                 if (again.ok && running) await this.#carryOn(id, running, cut ? cutWorkWords(cut.cut, { ...cut.of, back: true, fresh: gone }) : null, cut?.paused === true);
-            })().catch(() => { /* the refusal is on the agent's row (start says why) */ }).finally(back);
+            })().catch(() => { /* the refusal is on the agent's row (start says why) */ }).finally(() => {
+                // Nothing brought it back and nothing said why: it is shown as what it is, not as restarting for ever.
+                if (this.#wayBack.get(id)?.starting === true) { this.#wayBack.delete(id); this.#emit(id); }
+                back();
+            });
         }, 0);
     }
 
@@ -2972,10 +3058,10 @@ export class SessionHost {
              * ITS LAST ROWS REACH THE WINDOW (Tynn #1089). The ledger of a stopped agent is its history, read once (`ledgerFor`),
              * and the window asks for it the moment the stop is announced — before the run's last rows (what it kept
              * "undelivered", a cancelled approval) are written. Read then, it stayed that way: the kept messages read as
-             * queued, never "Not delivered" with Send all now. Read again once they are written, unless a new run began.
+             * queued, never "Not delivered" with Send all now. Read again once they are written, for a new run too.
              */
             void entry.session.settled().then(() => {
-                if (this.#running.has(agentId)) return;
+                if (this.#running.has(agentId)) { this.#readHistoryAgain(agentId); return; }
                 this.#histories.delete(agentId);
                 this.#emit(agentId);
             });
@@ -3129,6 +3215,40 @@ export class SessionHost {
         }
     }
 
+    #loadedFor(agentId: AgentId, before: number | null): boolean {
+        const kept = this.#histories.get(agentId);
+        return kept !== undefined && kept !== 'loading' && kept.before === before;
+    }
+
+    /** Reads what was recorded before this run. Of two reads on their way the later one counts. */
+    #loadHistory(agentId: AgentId, entry: Running | undefined, before: number | null): void {
+        const read = (this.#historyReads.get(agentId) ?? 0) + 1;
+        this.#historyReads.set(agentId, read);
+        void readHistory(this.#store(), agentId, { ...(before !== null ? { before } : {}), ...(entry ? { run: entry.runId } : {}), limit: HISTORY_LIMIT })
+            .then((h) => {
+                if (this.#historyReads.get(agentId) !== read) return;
+                // NUMBERED as a person reads them (core/turn-numbers.ts): 1, 2, 3 … on from the turns the window cut off.
+                const rows = numberTurns([
+                    ...(h.earlier > 0 ? [{ id: `${agentId}:earlier`, event: { kind: 'earlier' as const, count: h.earlier, turns: h.earlierTurns }, at: null }] : []),
+                    ...h.rows.map((r) => ({ id: `${agentId}:h${r.position}`, event: r.event, at: r.at })),
+                ]);
+                this.#histories.set(agentId, { before, rows, turns: lastNumberedTurn(rows) });
+                this.#emit(agentId);
+            })
+            // Announced too (Tynn #659): a window waiting on the read must hear it is over, or it waits for good. And SAID
+            // (Tynn #1252): an empty ledger read as "nothing was recorded", and the chat showed its mail cards alone.
+            .catch(() => { if (this.#historyReads.get(agentId) !== read || this.#loadedFor(agentId, before)) return; this.#histories.set(agentId, { before, rows: [{ id: `${agentId}:earlier`, event: { kind: 'earlier', count: 0, turns: 0 }, at: null }], turns: 0 }); this.#emit(agentId); });
+    }
+
+    /**
+     * THE LAST ROWS OF THE RUN BEFORE ARE WRITTEN NOW (Tynn #1248). A window that asked as the new run began read the record without
+     * them, and that reading stood for the whole run: the chat never said "Restarting on". What is shown stays until the new one is in.
+     */
+    #readHistoryAgain(agentId: AgentId): void {
+        const entry = this.#running.get(agentId);
+        if (entry && (this.#histories.get(agentId) === 'loading' || this.#loadedFor(agentId, entry.startedAt))) this.#loadHistory(agentId, entry, entry.startedAt);
+    }
+
     /**
      * WHAT THE AGENT VIEW AND THE CHAT SHOW: the agent's recorded history, then this run. Claude resumes a conversation
      * without replaying it, so this run alone showed one turn of an agent holding 740k tokens of context (the owner,
@@ -3144,19 +3264,7 @@ export class SessionHost {
         const cached = this.#histories.get(agentId);
         if (cached === undefined || (cached !== 'loading' && cached.before !== before)) {
             this.#histories.set(agentId, 'loading');
-            void readHistory(this.#store(), agentId, { ...(before !== null ? { before } : {}), ...(entry ? { run: entry.runId } : {}), limit: HISTORY_LIMIT })
-                .then((h) => {
-                    // NUMBERED as a person reads them (core/turn-numbers.ts): 1, 2, 3 … on from the turns the window cut off.
-                    const rows = numberTurns([
-                        ...(h.earlier > 0 ? [{ id: `${agentId}:earlier`, event: { kind: 'earlier' as const, count: h.earlier, turns: h.earlierTurns }, at: null }] : []),
-                        ...h.rows.map((r) => ({ id: `${agentId}:h${r.position}`, event: r.event, at: r.at })),
-                    ]);
-                    this.#histories.set(agentId, { before, rows, turns: lastNumberedTurn(rows) });
-                    this.#emit(agentId);
-                })
-                // Announced too (Tynn #659): a window waiting on the read must hear it is over, or it waits for good. And SAID
-                // (Tynn #1252): an empty ledger read as "nothing was recorded", and the chat showed its mail cards alone.
-                .catch(() => { this.#histories.set(agentId, { before, rows: [{ id: `${agentId}:earlier`, event: { kind: 'earlier', count: 0, turns: 0 }, at: null }], turns: 0 }); this.#emit(agentId); });
+            this.#loadHistory(agentId, entry, before);
         }
         const loaded = cached !== undefined && cached !== 'loading' && cached.before === before ? cached : null;
         // Built ONCE per run (`#standInFor`), so serving it costs nothing per event: built per call, it walked the whole
@@ -3287,6 +3395,8 @@ export class SessionHost {
 
     probe(agentId: AgentId): LiveSession | null {
         const entry = this.#running.get(agentId);
+        const wayBack = this.#wayBack.get(agentId);
+        if (wayBack) return wayBack;
         if (!entry) return this.#betweenRuns.get(agentId) ?? null;
 
         const { session, rows, startedAt, mcp } = entry;
@@ -3305,9 +3415,11 @@ export class SessionHost {
          * an expired login — and a reason of "the turn did not finish" with that text sitting
          * unread in memory is the difference between an actionable row and a shrug.
          */
+        // The new account did not start it, and it is about to go back (Tynn #1248): it restarts, it is not broken.
+        const goesBack = entry.sayRunning === true && entry.movedFrom !== undefined && (session.turnState === 'failed' || !session.running);
         const lastWords = session.recentStderr.at(-1);
         const failure =
-            session.turnState === 'failed'
+            session.turnState === 'failed' && !goesBack
                 ? {
                       reason:
                           session.failure ??
@@ -3376,6 +3488,7 @@ export class SessionHost {
             extensions: session.extensions,
             // Both, because each alone is a claim: the driver's declaration, and the driver this session actually holds.
             cancelTurn: entry.cancelDeclared && session.canCancelTurn,
+            ...(goesBack ? BETWEEN_RUNS : {}),
         };
     }
 

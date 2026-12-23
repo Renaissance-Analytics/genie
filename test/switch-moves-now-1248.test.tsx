@@ -4,11 +4,12 @@ import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountRecord } from '../src/core/accounts.js';
+import { alertsBetween, type Alert, type AlertSnapshot } from '../src/core/alert-diff.js';
 import { accountWords } from '../src/core/dashboard-view.js';
 import { chatThreadFrom } from '../src/core/chat-view.js';
 import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
-import type { LiveSession } from '../src/core/roster.js';
+import { agentRowFor, type LiveSession } from '../src/core/roster.js';
 import type { DriverEvents, SessionDriver, TurnOutcomeLike } from '../src/core/session.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import type { AgentDetail } from '../src/renderer/bridge.js';
@@ -48,19 +49,32 @@ const shell = [
 const spent = { sessionUpdate: 'notice', notice: { level: 'warning', message: 'Rate limit' }, _meta: { 'particle.academy/rate_limit': { status: 'rejected', rateLimitType: 'seven_day', resetsAtMs: Date.now() + 9e8, windows: { seven_day: { utilization: 1, resetsAtMs: Date.now() + 9e8 } }, raw: {} } } };
 const byLimit = { stopReason: null, isError: true, raw: 'error_during_execution', failure: { kind: 'rate_limit', reason: 'rate_limit' } } as TurnOutcomeLike;
 
-interface Run { agent: string; account: string | undefined; resume: string | null; prompts: unknown[]; events: DriverEvents; killed: boolean; at: number; seen: LiveSession | null; ready: (ok: boolean) => void }
+interface Run { agent: string; account: string | undefined; resume: string | null; prompts: unknown[]; events: DriverEvents; killed: boolean; at: number; ready: (ok: boolean) => void; up: (ok: boolean) => void }
+
+/** Ends every host. While the clock is faked it goes on: a write waiting for the thread's lock waits on it, and would wait for ever on a clock put away. */
+const endHosts = async (hosts: SessionHost[]): Promise<void> => {
+    const ended = (async () => { for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); } })();
+    let on = true;
+    void ended.catch(() => undefined).then(() => { on = false; });
+    while (on && vi.isFakeTimers()) { await vi.advanceTimersByTimeAsync(50); await new Promise((r) => { setImmediate(r); }); }
+    vi.useRealTimers();
+    await ended;
+};
+
+/** The machine's own time, whatever the clock says: what goes through the agent's record on disk takes as long as the disk does. */
+const realTimeout = setTimeout;
+const disk = (ms = 5) => new Promise((r) => { realTimeout(r, ms); });
 
 describe('a switch of accounts', { timeout: 60_000 }, () => {
     let dir: string, clock = 0;
     const hosts: SessionHost[] = [];
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1248-')); clock = 0; });
     afterEach(async () => {
-        vi.useRealTimers();
-        for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); }
+        await endHosts(hosts);
         await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
-    function world(options: { provider?: Provider; failOn?: string; deferred?: boolean; keepsRunning?: boolean; blocked?: () => string | null } = {}) {
+    function world(options: { provider?: Provider; failOn?: string | ((account: string | undefined, run: number) => boolean); deferred?: boolean; initializes?: boolean; keepsRunning?: boolean; blocked?: () => string | null } = {}) {
         const provider = options.provider ?? 'claude';
         const acct = (n: string): AccountRecord => ({
             id: `account_${n.repeat(32)}`, provider, label: `Account ${n}`, labelEdited: true, home: `/home/.${provider}`, legacy: false,
@@ -82,18 +96,22 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             let running = false, settle!: (ok: boolean) => void;
             const ready = new Promise<void>((ok, no) => { settle = (up) => { if (up) ok(); else no(new Error('it did not come up')); }; });
             ready.catch(() => undefined);
-            // What the windows read of the agent while its next process is being made.
-            const run: Run = { agent: agent.id, account: extras?.account?.label, resume, prompts: [], events, killed: false, at: clock, seen: host.probe(agent.id), ready: settle };
+            // Claude's driver is ready before Claude is up: its answer to `initialize` is what its models come from.
+            let answer!: (ok: boolean) => void;
+            const models = new Promise<never>((ok, no) => { answer = (up) => { if (up) ok({ models: [], current: null } as never); else no(new Error('it exited before answering')); }; });
+            models.catch(() => undefined);
+            const run: Run = { agent: agent.id, account: extras?.account?.label, resume, prompts: [], events, killed: false, at: clock, ready: settle, up: answer };
             runs.push(run);
             const driver: SessionDriver = {
                 start: () => {
-                    if (options.failOn === run.account) throw new Error('its command was not found');
+                    if (typeof options.failOn === 'function' ? options.failOn(run.account, runs.length) : options.failOn === run.account) throw new Error('its command was not found');
                     running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'cli-fixture' });
                 },
                 prompt: (content) => { run.prompts.push(content); }, cancel: () => Promise.resolve(),
                 kill: () => { run.killed = true; if (!options.keepsRunning) { running = false; processes = processes.filter((p) => p.pid !== pid); } },
                 get running() { return running; }, get cliSessionId() { return THREAD; },
                 ...(options.deferred && run.account === B.label ? { ready } : {}),
+                ...(options.initializes && run.account === B.label ? { modelState: () => models } : {}),
             };
             return driver;
         };
@@ -114,7 +132,23 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         const account = (id: AgentId) => host.probe(id)?.account as Record<string, unknown> | undefined;
         const thread = (id: AgentId) => chatThreadFrom({ agent: { id, name: 'atlas', provider, fidelity: 'declared', cwd: dir }, session: host.probe(id), turns: 1, cost: null, refusal: null, rows: host.ledgerFor(id) } as unknown as AgentDetail, id, [], () => Date.now());
         const chat = (id: AgentId) => thread(id).messages.map((m) => m.text);
-        return { A, B, host, runs, start, switchTo, of, said, account, thread, chat };
+        /** What every window is shown of these agents at each change, as the alerts and the red marks read it. */
+        const watch = (...ids: AgentId[]) => {
+            const seen = { states: [] as string[], reasons: [] as (string | null)[], alerts: [] as Alert[], refused: 0 };
+            let before: AlertSnapshot | null = null;
+            const look = () => {
+                const agents = ids.map((id) => agentRowFor({ ...agentRecord({ id, workspaceId: 'workspace', provider, name: 'atlas' }), permissions: 'ask' }, host.probe(id), () => Date.now()));
+                const now = { deckItems: [], agents } as unknown as AlertSnapshot;
+                seen.alerts.push(...alertsBetween(before, now));
+                before = now;
+                for (const a of agents) { seen.states.push(a.state); seen.reasons.push(a.reason); }
+                seen.refused += ids.filter((id) => host.refusals.has(id)).length;
+            };
+            host.subscribe(look);
+            look();
+            return { seen, look };
+        };
+        return { A, B, host, runs, start, switchTo, of, said, account, thread, chat, watch };
     }
 
     const fake = () => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); };
@@ -125,7 +159,9 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             await new Promise((r) => { setImmediate(r); });
         }
     };
-    const arrives = async (read: () => string, words: string) => { for (let i = 0; i < 400 && !read().includes(words); i += 1) await step(50); expect(read()).toContain(words); };
+    /** Something with no time of its own to keep: the clock goes on beside the disk, 20 s at the most, and then only the disk. */
+    const comes = async (done: () => boolean) => { for (let i = 0, end = Date.now() + 10_000; !done() && Date.now() < end; i += 1) { if (i < 400) await step(50); await disk(); } };
+    const arrives = async (read: () => string, words: string) => { await comes(() => read().includes(words)); expect(read()).toContain(words); };
 
     describe.each(PROVIDERS)('%s', (provider) => {
         it('in a call: nothing is cut while it runs, the agent moves as it ends, and carries on with no message from the person', async () => {
@@ -359,7 +395,9 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
     describe('each step is said, in the header and in the chat', () => {
         it('switching, restarting, running', async () => {
             fake();
-            const w = world({ deferred: true }), id = w.start();
+            const w = world({ deferred: true }), id = w.start(), read: (LiveSession | null)[] = [];
+            // What a window reads each time it is told that something changed.
+            w.host.subscribe((changed) => { if (changed === id) read.push(w.host.probe(id)); });
             w.host.prompt(id, 'work', 'you');
             w.runs[0]!.events.onUpdate?.(build);
             w.switchTo(w.B);
@@ -368,7 +406,8 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             w.runs[0]!.events.onUpdate?.(called('build'));
             await step(1_000, () => w.runs.length === 2);
             // Between the two processes there is no session to read; the windows still see where it is going.
-            expect(w.runs[1]!.seen).toMatchObject({ running: false, starting: true, account: { label: 'Account 2', restarting: true } });
+            expect(read).toContainEqual(expect.objectContaining({ running: false, starting: true, account: { id: w.B.id, label: 'Account 2', restarting: true } }));
+            expect(read).not.toContain(null);
             await step(200);
             expect(w.account(id)).toEqual({ id: w.B.id, label: 'Account 2', restarting: true });
             await arrives(() => w.chat(id).join('\n'), 'Restarting on Account 2.');
@@ -390,12 +429,208 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
                 w.runs[1]!.events.onProtocolError?.('its command was not found', { recoverable: false });
                 w.runs[1]!.ready(false);
             }
-            await step(5_000, () => w.runs.length === 3);
+            await comes(() => w.runs.length === 3);
             expect(w.runs[2]?.account).toBe('Account 1');
             await arrives(() => w.chat(id).join('\n'), 'its command was not found');
             expect(w.chat(id).join('\n')).toMatch(/could not start on Account 2/);
             expect(JSON.stringify(w.account(id)?.['stays'])).toContain('its command was not found');
             expect(w.chat(id).join('\n')).not.toContain('Running on Account 2');
+        });
+
+        it('Claude quits before it has answered on the new account: never called running there, back on the old one, and why', async () => {
+            fake();
+            const w = world({ deferred: true, initializes: true }), id = w.start();
+            w.host.prompt(id, 'work', 'you');
+            w.runs[0]!.events.onUpdate?.(says('Looking'));
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 2);
+            w.runs[1]!.ready(true);
+            await step(3_000);
+            // Its driver is ready; Claude itself has not answered yet.
+            expect(w.account(id)).toEqual({ id: w.B.id, label: 'Account 2', restarting: true });
+            expect(w.chat(id).join('\n')).not.toContain('Running on Account 2');
+            w.runs[1]!.events.onStderr?.('This account may not be used here');
+            w.runs[1]!.events.onProtocolError?.('Claude exited before permission-hook initialization completed', { recoverable: false });
+            w.runs[1]!.up(false);
+            await step(100);
+            w.runs[1]!.events.onExit?.(1, null);
+            await comes(() => w.runs.length === 3);
+            expect(w.runs.map((r) => [r.account, r.resume]).slice(2)).toEqual([['Account 1', THREAD]]);
+            await arrives(() => w.chat(id).join('\n'), 'could not start on Account 2: This account may not be used here');
+            expect(JSON.stringify(w.account(id)?.['stays'])).toContain('This account may not be used here');
+            expect(w.chat(id).join('\n')).not.toContain('Running on Account 2');
+            // What the move cut goes on there.
+            await arrives(() => w.said(w.runs[2]), 'carry on from where you left off');
+        });
+
+        it('CONTROL: Claude answers on the new account: then it is running there, and is told what the move cut', async () => {
+            fake();
+            const w = world({ deferred: true, initializes: true }), id = w.start();
+            w.host.prompt(id, 'work', 'you');
+            w.runs[0]!.events.onUpdate?.(says('Looking'));
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 2);
+            w.runs[1]!.ready(true);
+            await step(3_000);
+            w.runs[1]!.up(true);
+            await arrives(() => w.chat(id).join('\n'), 'Running on Account 2 now.');
+            await arrives(() => w.said(w.runs[1]), 'carry on from where you left off');
+            expect([w.runs.length, w.account(id)]).toEqual([2, { id: w.B.id, label: 'Account 2' }]);
+        });
+
+        it('a message typed before Claude has answered is held, and goes to the account it came back to when Claude quits', async () => {
+            fake();
+            const w = world({ deferred: true, initializes: true }), id = w.start();
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 2);
+            w.runs[1]!.ready(true);
+            await step(1_000);
+            w.host.prompt(id, 'typed while it waits', 'you');
+            await step(2_000);
+            // It waits in the chat: the process that may quit is not given it.
+            expect(w.chat(id).join('\n')).toContain('typed while it waits');
+            expect(w.said(w.runs[1])).not.toContain('typed while it waits');
+            w.runs[1]!.events.onProtocolError?.('Claude exited before permission-hook initialization completed', { recoverable: false });
+            w.runs[1]!.up(false);
+            w.runs[1]!.events.onExit?.(1, null);
+            await comes(() => w.runs.length === 3);
+            await arrives(() => w.said(w.runs[2]), 'typed while it waits');
+            await step(2_000);
+            expect(w.said(w.runs[2]).split('typed while it waits')).toHaveLength(2);
+        });
+
+        it('a message typed before Claude has answered reaches it once, as soon as it has', async () => {
+            fake();
+            const w = world({ deferred: true, initializes: true }), id = w.start();
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 2);
+            w.runs[1]!.ready(true);
+            await step(1_000);
+            w.host.prompt(id, 'typed while it waits', 'you');
+            await step(2_000);
+            expect(w.said(w.runs[1])).not.toContain('typed while it waits');
+            w.runs[1]!.up(true);
+            await arrives(() => w.said(w.runs[1]), 'typed while it waits');
+            await step(2_000);
+            expect([w.runs.length, w.said(w.runs[1]).split('typed while it waits').length]).toEqual([2, 2]);
+        });
+
+        it('it runs and never answers: waited for 30 seconds, and then it is given what waits', async () => {
+            fake();
+            const w = world({ deferred: true, initializes: true }), id = w.start();
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 2);
+            w.runs[1]!.ready(true);
+            await step(1_000);
+            w.host.prompt(id, 'typed while it waits', 'you');
+            await step(25_000);
+            expect(w.account(id)).toEqual({ id: w.B.id, label: 'Account 2', restarting: true });
+            await step(6_000);
+            await arrives(() => w.said(w.runs[1]), 'typed while it waits');
+            expect(w.account(id)).toEqual({ id: w.B.id, label: 'Account 2' });
+        });
+
+        it('it failed and its process does not end: it goes back all the same', async () => {
+            fake();
+            const w = world({ deferred: true, initializes: true }), id = w.start();
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 2);
+            w.runs[1]!.ready(true);
+            await step(1_000);
+            w.runs[1]!.events.onProtocolError?.('This account may not be used here', { recoverable: false });
+            w.runs[1]!.up(false);
+            await step(6_000);
+            await comes(() => w.runs.length === 3);
+            expect(w.runs.map((r) => r.account)).toEqual(['Account 1', 'Account 2', 'Account 1']);
+            expect(w.chat(id).join('\n')).not.toContain('Running on Account 2');
+        });
+
+        it('switched back while it waits: it moves back once Claude has answered, and the message goes there', async () => {
+            fake();
+            const w = world({ deferred: true, initializes: true }), id = w.start();
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 2);
+            w.runs[1]!.ready(true);
+            await step(1_000);
+            w.host.prompt(id, 'typed while it waits', 'you');
+            w.switchTo(w.A);
+            await step(1_000);
+            w.runs[1]!.up(true);
+            await comes(() => w.runs.length === 3);
+            expect(w.runs.map((r) => r.account)).toEqual(['Account 1', 'Account 2', 'Account 1']);
+            await arrives(() => w.said(w.runs[2]), 'typed while it waits');
+            expect(w.said(w.runs[1])).not.toContain('typed while it waits');
+        });
+
+        it.each([['refused at once', 'spawn'], ['ended while starting', 'start'], ['quit before it answered', 'answer']] as const)('%s, and it went back: at no moment is it Broken, nothing is alerted, and the host says one agent stayed', async (_how, at) => {
+            fake();
+            const w = world(at === 'spawn' ? { failOn: 'Account 2' } : { deferred: true, initializes: at === 'answer' }), id = w.start();
+            const { seen, look } = w.watch(id);
+            w.switchTo(w.B);
+            await comes(() => w.runs.length >= 2);
+            if (at !== 'spawn') {
+                const run = w.runs[1]!;
+                if (at === 'answer') { run.ready(true); await step(1_000); }
+                run.events.onStderr?.('This account may not be used here');
+                run.events.onProtocolError?.('Claude exited before it answered', { recoverable: false });
+                look();
+                run.events.onExit?.(1, null);
+                look();
+                if (at === 'answer') run.up(false); else run.ready(false);
+            }
+            await comes(() => w.runs.length === 3);
+            await arrives(() => w.chat(id).join('\n'), 'could not start on Account 2');
+            look();
+            expect(w.runs.map((r) => r.account)).toEqual(['Account 1', 'Account 2', 'Account 1']);
+            expect(seen.states).not.toContain('broken');
+            expect(seen.states).not.toContain('stopped');
+            expect([seen.alerts, seen.refused]).toEqual([[], 0]);
+            expect(w.host.failedMoves()).toMatchObject([{ provider: 'claude', to: { id: w.B.id, label: 'Account 2' }, from: ['Account 1'], count: 1 }]);
+        });
+
+        it('three agents went back: one entry for the switch, with how many and why; the next switch clears it', async () => {
+            fake();
+            const w = world({ failOn: 'Account 2' }), ids = [w.start('atlas'), w.start('vega'), w.start('lyra')];
+            const { seen } = w.watch(...ids);
+            w.switchTo(w.B);
+            await comes(() => w.host.failedMoves()[0]?.count === 3);
+            const [one, ...more] = w.host.failedMoves();
+            expect([one!.count, one!.from, one!.said.length, more]).toEqual([3, ['Account 1'], 1, []]);
+            expect(one!.said[0]).toContain('its command was not found');
+            expect(seen.alerts).toEqual([]);
+            w.switchTo(w.A);
+            await step(500);
+            expect(w.host.failedMoves()).toEqual([]);
+            await step(500);
+            w.switchTo(w.B);
+            await comes(() => w.host.failedMoves()[0]?.count === 3);
+            expect(w.host.failedMoves()[0]!.at).toBeGreaterThan(one!.at);
+        });
+
+        it('CONTROL: it cannot start where it came from either: that one is Broken, once, with why, and is no agent that stays', async () => {
+            fake();
+            const w = world({ failOn: (_account, run) => run > 1 }), id = w.start();
+            const { seen, look } = w.watch(id);
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 3);
+            await comes(() => { look(); return seen.states.at(-1) === 'broken'; });
+            expect(seen.states.at(-1)).toBe('broken');
+            expect(seen.reasons.at(-1)).toContain('its command was not found');
+            expect(seen.alerts.map((a) => [a.kind, a.agentId])).toEqual([['broken', id]]);
+            expect(w.host.failedMoves()).toEqual([]);
+            // Started again by the person, nothing is left of it.
+            expect(w.host.probe(id)?.running).toBe(false);
+        });
+
+        it('CONTROL: an agent that breaks with no move under way is Broken as before', async () => {
+            fake();
+            const w = world(), id = w.start();
+            const { seen, look } = w.watch(id);
+            w.runs[0]!.events.onProtocolError?.('it broke', { recoverable: false });
+            w.runs[0]!.events.onExit?.(1, null);
+            look();
+            expect(seen.states.at(-1)).toBe('broken');
+            expect(seen.alerts.map((a) => a.kind)).toEqual(['broken']);
         });
 
         it('a turn cut for a move that failed carries on where it came back', async () => {
@@ -404,7 +639,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             w.host.prompt(id, 'work', 'you');
             w.runs[0]!.events.onUpdate?.(says('Looking'));
             w.switchTo(w.B);
-            await step(5_000, () => w.runs.length === 3);
+            await comes(() => w.runs.length === 3);
             await arrives(() => w.said(w.runs[2]), 'carry on from where you left off');
             expect(w.said(w.runs[2])).toMatch(/could not .*Account 2/);
         });

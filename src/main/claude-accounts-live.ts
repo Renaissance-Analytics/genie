@@ -142,11 +142,11 @@ export class ClaudeAccountsLive extends AccountsLive {
             };
             next[account.id] = claudeLiveOf(status, claudeAccounts.compare(selection, status));
             // An older name is corrected here, with no new sign-in (Tynn #1236). A check that cannot tell Max from Ultra leaves what an
-            // earlier one could: the person is the same, and the plan is still one of the two.
-            const plan = claudePlanName(status), had = account.identity.plan;
+            // earlier one could, by its present name: the person is the same, and the plan is still one of the two.
+            const had = account.identity.plan, told = claudePlanName(status), earlier = planName(had);
             const same = sameEmail(status.email, account.identity.email);
-            const known = same && (plan === had || (plan === MAX_UNSURE && (planName(had) === 'Ultra' || planName(had) === 'Max')));
-            if (status.email && !known) await this.#p.recordIdentity(account.id, { name: same ? account.identity.name : null, email: status.email, plan }).catch(() => undefined);
+            const plan = same && told === MAX_UNSURE && (earlier === 'Ultra' || earlier === 'Max') ? earlier : told;
+            if (status.email && !(same && plan === had)) await this.#p.recordIdentity(account.id, { name: same ? account.identity.name : null, email: status.email, plan }).catch(() => undefined);
         };
         await Promise.all(claude.filter((a) => a.configDir !== undefined).map(async (account) => {
             try { await tell(account, await this.#p.describe(account.configDir!), account.configDir!); } catch { /* says nothing */ }

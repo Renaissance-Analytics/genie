@@ -12,6 +12,7 @@ import { comingStatus, statusOf, summaryChips } from '../../core/dashboard-view.
 import type { TreeNode } from '../../core/files-panel.js';
 import { limitTitle, limitWords } from '../../core/limit-words.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
+import { refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import type { DeckItem } from '../../core/deck.js';
 import { chatAgentsKey, chatFollowKey, chatThreadFrom } from '../../core/chat-view.js';
 import type { ChatRefs } from '../../core/chat-markup.js';
@@ -39,6 +40,7 @@ import { questionRead } from '../../core/question-drafts.js';
 import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
 import { Stream } from './Stream.js';
 import { personLine } from '../../core/person-text.js';
+import { readsOnPage } from '../../core/council-deck.js';
 import { councilRoute, isCouncilRoute } from '../../core/council-page.js';
 import { CouncilsSurface } from './CouncilsPage.js';
 import { headroomOf } from '../../core/headroom.js';
@@ -78,6 +80,8 @@ export interface MobileShellProps {
     /** `null` until the first snapshot arrived. */
     items: readonly DeckItem[] | null;
     answering: string | null;
+    /** The last approval the host would not take (Tynn #1255): its card says why, and holds the note again. */
+    refusedAnswer?: RefusedAnswer | null | undefined;
     onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
     /** A question with options, multi-select or free text, answered on the phone: the desktop's own form and call. */
     onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
@@ -145,7 +149,7 @@ function Reconnecting() {
     );
 }
 
-export function MobileShell({ host, locked, refusal, items: reportedItems, answering, onAnswer, onAnswerForm, onTell, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
+export function MobileShell({ host, locked, refusal, items: reportedItems, answering, refusedAnswer, onAnswer, onAnswerForm, onTell, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
     const hibernated = new Set((registeredWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
     const workspaces = registeredWorkspaces?.filter((workspace) => !hibernated.has(workspace.id)) ?? registeredWorkspaces;
     const selectedWorkspace = requestedWorkspace !== null && hibernated.has(requestedWorkspace) ? null : requestedWorkspace;
@@ -208,7 +212,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
                     <ul data-mobile-items={shownItems.length} className="flex flex-col gap-3">
                         {shownItems.map((item) => (
                             <li key={item.id} data-mobile-item={item.id} className="rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)] p-3">
-                                <NeedsYou item={item} onOpenCouncils={onOpenCouncils} host={host} answering={answering} onAnswer={onAnswer} onAnswerForm={onAnswerForm} onTell={onTell} label={item.agentName ?? wsLabel(item.workspaceId)} workspace={wsLabel(item.workspaceId)} />
+                                <NeedsYou item={item} onOpenCouncils={onOpenCouncils} host={host} answering={answering} refused={refusedAnswer} onAnswer={onAnswer} onAnswerForm={onAnswerForm} onTell={onTell} label={item.agentName ?? wsLabel(item.workspaceId)} workspace={wsLabel(item.workspaceId)} />
                             </li>
                         ))}
                     </ul>
@@ -220,7 +224,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
 }
 
 /** One thing waiting on you: an inline question as the Deck's own card; a form or a forwarded one names where to answer. */
-function NeedsYou({ item, onOpenCouncils, host, answering, onAnswer, onAnswerForm, onTell, label, workspace }: { item: DeckItem; onTell?: ((item: DeckItem, text: string) => void) | undefined; onOpenCouncils?: ((route: string) => void) | undefined; host: string; answering: string | null; onAnswer: (item: DeckItem, optionId: string, note?: string) => void; onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined; label: string | null; workspace: string | null }) {
+function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, onAnswerForm, onTell, label, workspace }: { item: DeckItem; refused?: RefusedAnswer | null | undefined; onTell?: ((item: DeckItem, text: string) => void) | undefined; onOpenCouncils?: ((route: string) => void) | undefined; host: string; answering: string | null; onAnswer: (item: DeckItem, optionId: string, note?: string) => void; onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined; label: string | null; workspace: string | null }) {
     // A form the phone can draw (it carries its questions) is answered here, with the desktop's own form (Tynn #652).
     const draft = useKeptAnswer(item.id);
     const read = questionRead(item, draft);
@@ -234,11 +238,11 @@ function NeedsYou({ item, onOpenCouncils, host, answering, onAnswer, onAnswerFor
                 <span className="font-mono">{personLine(workspace)}</span>
             </div>
             {item.answer.kind === 'inline' ? (
-                <ApprovalCard noNote={item.noNote} noteHint={item.noteHint} approval={{ question: item.title, options: item.answer.options, why: item.why ?? null }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
+                <ApprovalCard compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
             ) : (
                 <p className="mt-1 text-[13px]">{personLine(read.title)}</p>
             )}
-            {isCouncilRoute(item.link) && onOpenCouncils ? <Button type="button" size="sm" icon="vote" data-mobile-council={item.id} onClick={() => onOpenCouncils(item.link!)} className={`mt-2 ${TOUCH}`}>Open</Button> : null}
+            {isCouncilRoute(item.link) && onOpenCouncils ? <Button type="button" size="sm" icon="vote" data-mobile-council={item.id} onClick={() => onOpenCouncils(item.link!)} className={`mt-2 ${TOUCH}`}>{readsOnPage(item) ? 'Read it' : 'Open'}</Button> : null}
             {questions ? (
                 <div data-mobile-question={item.id} className={`mt-2 ${QUESTION_TOUCH}`}>
                     {/* The Deck's rules (Tynn #1250): an update never takes the form, a question that left keeps what was written. */}

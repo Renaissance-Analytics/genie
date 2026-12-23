@@ -1,5 +1,5 @@
 import type { EngineChoice, ServiceInstance } from '../../core/services.js';
-import { INBOX_DRAWER, mailpitInboxUrl, opensInDrawer } from '../../core/mailpit-name.js';
+import { INBOX_PAGE, mailpitInboxUrl, opensInInbox } from '../../core/mailpit-name.js';
 import type { SiteReach } from '../../core/site-reach.js';
 import type { FeatureAction, FeatureData, HostedSite } from '../features.js';
 
@@ -94,7 +94,7 @@ export function engineName(i: ServiceInstance): string {
 export function serviceActions(i: ServiceInstance, status: string, o: { warning: boolean; logsOpen: boolean }): RowActions {
     const inbox = mailpitInboxUrl(i);
     const primary: RowAction[] = [];
-    if (opensInDrawer(i)) primary.push({ id: 'open-inbox', label: 'Open inbox', icon: 'inbox', navigate: INBOX_DRAWER, acts: [] });
+    if (opensInInbox(i)) primary.push({ id: 'open-inbox', label: 'Open inbox', icon: 'inbox', navigate: INBOX_PAGE, acts: [] });
     else if (inbox) primary.push({ id: 'open-inbox', label: 'Open inbox', icon: 'inbox', navigate: 'genie://browser', acts: [{ kind: 'browser.navigate', url: inbox }] });
     primary.push(status === 'running'
         ? { id: 'stop', label: 'Stop', icon: 'square', acts: [{ kind: 'services.stop', serviceId: i.id }] }

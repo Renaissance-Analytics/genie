@@ -270,7 +270,7 @@ try {
     await page.evaluate(`(() => { const b = document.querySelector(${q(`${BOX} [data-react-fancy-prompt-input-send]`)}); if (!b || b.disabled) return false; b.click(); return true; })()`);
     const fresh = await maybe('the fresh launch', async () => calls().filter((c) => !c.probe && c.args.includes('--print')).slice(before).find((c) => c.dir === auxDir) ?? null, 60_000);
     check('U8e', Boolean(fresh) && !fresh.args.includes('--resume'), 'a NEW chat in Aux\'s own folder (no --resume)', fresh ? `${fresh.dir} ${fresh.args.join(' ')}` : JSON.stringify(calls().slice(-4)));
-    const chatSays = (words) => maybe(words, () => page.evaluate(`(document.querySelector(${q(CHAT)})?.textContent ?? '').includes(${q(words)})`), 30_000);
+    const chatSays = (words) => maybe(words, () => call((sel, w) => (document.querySelector(sel)?.textContent ?? '').includes(w), CHAT, words), 30_000);
     check('U8f', await chatSays('atlas started a new chat. It starts with the last'), 'its chat says it is a new one, and what it starts with');
     check('U8g', await chatSays('Context carried from Genie\'s record'), 'its first message carried what Genie recorded');
     await shot('09-fresh-on-aux');
@@ -283,10 +283,11 @@ try {
         await page.send('Input.insertText', { text: words });
         return call(pressSend, `${BOX} [data-react-fancy-prompt-input-send]`);
     };
+    const has = (selector) => Boolean(document.querySelector(selector));
     const switchTo = async (id) => {
-        if (!(await page.evaluate(`Boolean(document.querySelector(${q(POP)}))`))) await click(CHIP);
+        if (!(await call(has, POP))) await click(CHIP);
         await until('Switch', () => press(`${POP} [data-account="${id}"] [data-action="account-switch"]`), 30_000);
-        const there = await maybe('atlas there', () => page.evaluate(`Boolean(document.querySelector('[data-agent-runs-on="${id}"]:not([data-stays]):not([data-moves-to])'))`), 90_000);
+        const there = await maybe('atlas there', () => call(has, `[data-agent-runs-on="${id}"]:not([data-stays]):not([data-moves-to]):not([data-restarting])`), 90_000);
         await click(CHIP); await sleep(300);
         return there;
     };

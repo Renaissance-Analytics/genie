@@ -217,6 +217,13 @@ export function logDeck(state: ActivityLogState, present: ReadonlySet<string>, g
     return { ...state, left };
 }
 
+/** Rows of what is over have left: seen by everyone, still in the history (as a Deck item's that left). */
+export function logOver(state: ActivityLogState, over: (row: NewCue) => boolean): ActivityLogState {
+    const had = new Set(state.left);
+    const fresh = state.rows.filter((r) => !had.has(r.id) && over(r)).map((r) => r.id);
+    return fresh.length === 0 ? state : { ...state, left: [...state.left, ...fresh] };
+}
+
 /**
  * THE ROWS AS ONE CALLER HAS THEM: those it reaches, newest first, each seen or not by its person — at most `maxBytes` of
  * them, the oldest left out first, so the answer always fits the frame it travels in.

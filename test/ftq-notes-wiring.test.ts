@@ -58,8 +58,10 @@ describe('another machine’s question: its IPC carries one note per question', 
         // Main's handler, given what the preload sent: the notes reach the controller, in order; a non-string is no note.
         await ipc.handlers.get('question:remote')!({}, { kind: 'answer', id: 'remote:1:q', selections: [['A'], []], notes: ['', 'neither — use C'] });
         await ipc.handlers.get('question:remote')!({}, { kind: 'answer', id: 'remote:1:q', selections: [['A']], notes: [42] });
-        // ...and the images pasted into the notes (Tynn #1105), none here.
-        expect(answered).toEqual([[[['A'], []], ['', 'neither — use C'], 'remote:1:q', []], [[['A']], [''], 'remote:1:q', []]]);
+        // An answer to an older version of the question says which (Tynn #1250).
+        await ipc.handlers.get('question:remote')!({}, { kind: 'answer', id: 'remote:1:q', selections: [['A']], notes: ['as it was'], revision: 2 });
+        // ...and the images pasted into the notes (Tynn #1105), none here; then the version, when it was named.
+        expect(answered).toEqual([[[['A'], []], ['', 'neither — use C'], 'remote:1:q', [], undefined], [[['A']], [''], 'remote:1:q', [], undefined], [[['A']], ['as it was'], 'remote:1:q', [], 2]]);
     });
 });
 
