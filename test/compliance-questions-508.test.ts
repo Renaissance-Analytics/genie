@@ -16,6 +16,9 @@ const TODAY = '2026-12-23';
 const ask = (question: string, content: ComplianceContent = SHIPPED, today = TODAY) => askCompliance(content, question, today);
 const records = new Map(COMPLIANCE_KINDS.flatMap((kind) => SHIPPED[kind].map((r) => [r.id as RecordId, r] as const)));
 
+/** Two questions get this answer, "Is SOC 2 a certification?" and "Is a SOC 2 certification a report?": a no at its start is wrong for one of them. */
+const SOC2_STARTS = /^SOC 2 is a report by an auditor, and not a certification\./;
+
 interface Expected {
     readonly asked: string;
     readonly reworded: string;
@@ -33,7 +36,7 @@ const EIGHT: readonly Expected[] = [
         asked: 'Is SOC 2 a certification?',
         reworded: 'Can we tell customers that we are SOC 2 certified?',
         on: 'OBL-SOC2',
-        answer: [/^No\b/, /attestation report/i, /CPA firm/, /nobody issues a certificate/i],
+        answer: [SOC2_STARTS, /attestation report/i, /CPA firm/, /nobody issues a certificate/i],
         distinctions: [['REQ-SOC2-DESCRIPTION', /report is about that description/i], ['REQ-SOC2-PERIOD', /period/i], ['OBL-ISO27001', /certif/i]],
         sources: ['SRC-SOC2-GUIDE'],
         limits: /drafts for 2027.*not read/i,
@@ -220,11 +223,12 @@ describe('a ninth question', () => {
         // All an answer is about is in these, and they still ask something else.
         ['How do we record consent under the GDPR?', 'OBL-GDPR'],
         ['Must we record consent under the GDPR for each newsletter?', 'OBL-GDPR'],
+        ['Does HIPAA require HITRUST in a contract, with a risk analysis and an evaluation?', 'OBL-HITRUST'],
         // Each of these is kept from an answer by one rule and no other.
         ['Must everybody under DORA have a penetration test every year?', 'OBL-DORA'],
         ['Why do we always need consent under the GDPR?', 'OBL-GDPR'],
-        ['Does HIPAA require HITRUST in a contract, with a risk analysis and an evaluation?', 'OBL-HITRUST'],
         ['Is SOC 2 certification free?', 'OBL-SOC2'],
+        ['Is our customer\'s startup team SOC 2 certified?', 'OBL-SOC2'],
     ])('nobody wrote an answer to is not given another one\'s: %s', (question, id) => {
         const got = shows(question);
         expect(got.says).toMatch(/nobody has written an answer/i);
@@ -253,6 +257,7 @@ const NEAR: readonly (readonly [string, RecordId])[] = [
     ['Should we get SOC 2 certified?', 'OBL-SOC2'],
     ['Is SOC 2 certification a requirement?', 'OBL-SOC2'],
     ['Isn\'t SOC 2 a certification?', 'OBL-SOC2'],
+    ['Is a SOC 2 certification an opinion?', 'OBL-SOC2'],
     ['Must we publish our SOC 2 report?', 'OBL-SOC2'],
 
     ['Can we use HITRUST for HIPAA?', 'OBL-HITRUST'],
@@ -294,6 +299,62 @@ const NEAR: readonly (readonly [string, RecordId])[] = [
     ['Must we have a control in Annex A?', 'OBL-ISO27001'],
 ];
 
+/** Every answer in the content, with the record it is written on. */
+const ANSWERS = COMPLIANCE_KINDS.flatMap((kind) => SHIPPED[kind].flatMap((r) => ('answers' in r ? r.answers ?? [] : []).map((a) => ({ id: r.id as RecordId, ...a }))));
+const NO = /^(?:no|not|none|nobody|nothing|never|neither)\b/i;
+
+/**
+ * WHAT IS IN THE ANSWER'S TEXT ONLY. An answer that opens with a no goes on to say what IS so. A question about that has the
+ * words of the answer's own question and one or two of its text, and the no is wrong for it. One at least for EVERY answer
+ * that opens with a no: the question, the one whose answer it must not get, and the words that are in the text only.
+ */
+const IN_THE_TEXT: readonly (readonly [string, string, readonly string[]])[] = [
+    ['Was a certificate for the 2013 edition still good in 2025?', 'Is a certificate for the 2013 edition still good?', ['2025']],
+    ['Must we give a reason for every control in Annex A?', 'Must we have every control in Annex A?', ['reason']],
+    ['Must we compare every control with Annex A?', 'Must we have every control in Annex A?', ['compare']],
+    ['Does HIPAA require an evaluation, as HITRUST does?', 'Does HIPAA require HITRUST?', ['evaluation']],
+    ['Can they ask us for a certificate when we use the NIST framework?', 'Can we get a NIST certificate for it?', ['framework']],
+    ['With a hosted payment page, are we free to show less for PCI DSS?', 'We use a hosted payment page. Are we free of PCI DSS?', ['show', 'less']],
+    ['Is a breach deadline of 96 hours still a proposal?', 'Is the breach deadline 96 hours?', ['proposal']],
+    ['Is a change to the HIPAA Security Rule proposed?', 'Has the HIPAA Security Rule been changed?', ['proposal']],
+    ['Do we always have to show consent under the GDPR?', 'Do we always need consent under the GDPR?', ['show']],
+    ['Does the law in force now still count when there is a draft?', 'Is a draft or a proposal already the law?', ['counts']],
+    ['Can a contract require a penetration test every year?', 'Does everybody have to have a penetration test every year?', ['contract']],
+    ['Does our cloud provider\'s certificate cover the service it describes?', 'Does our cloud provider\'s certificate cover our product?', ['describes']],
+];
+
+describe('a word that is in the answer\'s text only', () => {
+    it('every answer that opens with a no has a near miss here, one written later too', () => {
+        const opens = ANSWERS.filter((a) => NO.test(a.answer)).map((a) => a.ask);
+        expect(opens.length).toBe(11);
+        expect([...new Set(IN_THE_TEXT.map(([, of]) => of))].sort()).toEqual([...opens].sort());
+    });
+
+    it.each(IN_THE_TEXT)('%s: not the no of "%s"', (question) => {
+        const got = ask(question);
+        expect(got.state === 'answered' ? got.answers.map((a) => `${a.asks}: ${a.answer.slice(0, 60)}`) : []).toEqual([]);
+        expect(got.state === 'no_answer' ? got.records.length : 0).toBeGreaterThan(0);
+    });
+
+    it.each(IN_THE_TEXT)('nothing else keeps them apart: %s', (question, of, words) => {
+        const written = ANSWERS.find((a) => a.ask === of)!;
+        for (const word of words) expect(written.answer).toMatch(new RegExp(`\\b${word}\\b`, 'i'));
+        const naming = Object.fromEntries(COMPLIANCE_KINDS.map((kind) => [kind, SHIPPED[kind].map((r) => ('answers' in r && r.answers ? { ...r, answers: r.answers.map((a) => (a.ask === of ? { ...a, also_with: words } : a)) } : r))])) as unknown as ComplianceContent;
+        expect(answered(question, naming).asks).toBe(of);
+    });
+
+    it('the words that may be added are named on the answer, and there are four', () => {
+        expect(ANSWERS.flatMap((a) => (a.also_with ? [[a.id, ...a.also_with]] : [])).sort()).toEqual([['CTRL-GOV-04', 'change'], ['OBL-HIPAA', 'remove'], ['OBL-HITRUST', 'certificate'], ['OBL-SOC2', 'report']]);
+    });
+
+    it('a named word is a word: anything else is found when the content is checked', () => {
+        const at = (also_with: unknown) => validateCompliance({ ...SHIPPED, obligations: SHIPPED.obligations.map((o) => (o.id === 'OBL-HITRUST' ? { ...o, answers: [{ ask: 'A?', answer: 'B.', source_ids: ['SRC-HITRUST-LEVELS'], also_with: also_with as string[] }] } : o)) }).map((p) => `${p.code} ${p.id} ${p.path}`);
+        expect(at([7])).toEqual(['missing OBL-HITRUST answers[0].also_with[0]']);
+        expect(at([' '])).toEqual(['blank OBL-HITRUST answers[0].also_with[0]']);
+        expect(at(['certificate'])).toEqual([]);
+    });
+});
+
 describe('a question that is nearly one of them', () => {
     it.each(NEAR)('%s: not the answer of %s, but the records it touches', (question, not) => {
         const got = ask(question);
@@ -313,6 +374,15 @@ describe('a question that is nearly one of them', () => {
         ['Is the breach deadline 96 hours?', 'OBL-GDPR'],
         ['Has the HIPAA Security Rule already changed?', 'OBL-HIPAA'],
     ] as const)('one that asks the same gets the answer: %s', (question, id) => { expect(answered(question).record.id).toBe(id); });
+});
+
+describe('asked either way round', () => {
+    it.each(['Is a SOC 2 certification a report?', 'Is a SOC 2 report a certification?', 'Is SOC 2 a certification?'])('the answer starts right: %s', (question) => {
+        const { asks, answer } = answered(question);
+        expect(asks).toBe('Is SOC 2 a certification?');
+        expect(answer).toMatch(SOC2_STARTS);
+        expect(answer).not.toMatch(NO);
+    });
 });
 
 describe('the records behind it', () => {
