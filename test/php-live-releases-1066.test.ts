@@ -20,7 +20,7 @@ import { installableVersions, patchWithinLine } from '../src/core/toolchain-upda
 import { applyDuePhpUpdates, PhpPatchNotices, type PhpPatchPorts, type PhpPatchSite } from '../src/main/php-patch-keeper.js';
 import { plainRefusal, unpinnedSitesLine } from '../src/renderer/toolchain-view.js';
 import { withSharedToolchain } from '../src/main/features-host.js';
-import { PatchReplacer } from '../src/main/patch-replace.js';
+import { PatchReplacer, type PatchMarks } from '../src/main/patch-replace.js';
 import { PhpReleaseFeed } from '../src/main/php-release-feed.js';
 import { VC_REDIST_URL, ensureVcRuntimeAtLeast } from '../src/main/vc-runtime.js';
 import { installPhpVersion, listPhpVersions, resolvePhpCgi, type Fetched, type PhpVersionsFs, type PhpVersionsPorts } from '../src/main/php-versions.js';
@@ -343,6 +343,8 @@ function keeper(opts: { managed: string[]; default?: string | null; sites?: PhpP
     const installed: string[] = [];
     const moved: string[] = [];
     const failures: Record<string, string> = {};
+    // The person's own first install: a security release replaces it all the same.
+    let marks: PatchMarks = { own: opts.managed.map((v) => `php:${v}`), replaced: [] };
     const notices = new PhpPatchNotices(() => 5_000);
     const mail: Array<{ workspaceId: string; subject: string; text: string }> = [];
     const list = () => [...managed].sort((a, b) => b.localeCompare(a, undefined, { numeric: true })).map((version) => ({ version, dir: join(ROOT, version) }));
@@ -362,6 +364,7 @@ function keeper(opts: { managed: string[]; default?: string | null; sites?: PhpP
         inUse: async () => [],
         added: () => [],
         failures: { read: () => ({ ...failures }), write: (all) => { for (const key of Object.keys(failures)) delete failures[key]; Object.assign(failures, all); } },
+        marks: { read: () => marks, write: (all) => { marks = all; } },
     });
     const ports: PhpPatchPorts = {
         refresh: async () => currentPhpCatalog(),
@@ -373,7 +376,7 @@ function keeper(opts: { managed: string[]; default?: string | null; sites?: PhpP
             return { kind: 'installed', version, dir: join(ROOT, version) };
         },
         defaultVersion: () => def,
-        replaceOlder: (version) => older.replace('php', { installed: version }),
+        replaceOlder: (version, from) => older.replace('php', { installed: version, replaces: from }),
         failedBefore: (version) => older.failure('php', version),
         sites: () => opts.sites ?? [],
         notices,

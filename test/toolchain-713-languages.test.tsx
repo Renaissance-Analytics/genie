@@ -95,7 +95,7 @@ describe('#713 — the section: chips, the default, a patch per installed versio
         const button = elements(view).find((e) => e.props['data-card-primary'] === 'patch');
         expect(button).toBeDefined();
         (button!.props['onClick'] as () => void)();
-        expect(sent).toEqual([{ kind: 'toolchain.installPhp', version: '8.4.27', consent: true }]);
+        expect(sent).toEqual([{ kind: 'toolchain.installPhp', version: '8.4.27', consent: true, replaces: '8.4.24' }]);
     });
 
     // Install another version (Tynn #962): every version not here is a choice in one select, beside one Install.

@@ -12,7 +12,7 @@ import { pickPinned } from '../src/core/php-versions.js';
 import { langManagedOn, type DefaultLang } from '../src/core/toolchain-defaults.js';
 import { nativeFeatureToolchain } from '../src/main/feature-native-toolchain.js';
 import { withSharedToolchain } from '../src/main/features-host.js';
-import { PatchReplacer, addedPackages, keptProcessesUnder, patchFailuresFile, programsUnder, type MoveOutcome, type PatchReplacePorts, type PatchSite } from '../src/main/patch-replace.js';
+import { PatchReplacer, addedPackages, keptProcessesUnder, patchFailuresFile, patchMarksFile, programsUnder, type MoveOutcome, type PatchMarks, type PatchReplacePorts, type PatchSite } from '../src/main/patch-replace.js';
 import { phpWorkerAnswers } from '../src/main/port-probe.js';
 import { ProcessSupervisor } from '../src/main/process-supervisor.js';
 import { probeToolNamed } from '../src/main/toolchain-prober.js';
@@ -60,9 +60,9 @@ describe('a line of each language', () => {
 // ---------------------------------------------------------------------------------------------------------------------
 // The replacing, over ports that write down what was done, in order.
 
-interface World { managed: string[]; def: string | null; did: string[]; failures: Record<string, string>; removeRefuses?: string }
-function world(over: { managed: string[]; def?: string | null; sites?: PatchSite[] | null; move?: (id: string, to: string) => MoveOutcome; inUse?: (dir: string) => string[] | null; added?: string[]; restart?: string[]; removeRefuses?: string }) {
-    const w: World = { managed: [...over.managed], def: over.def ?? null, did: [], failures: {}, ...(over.removeRefuses ? { removeRefuses: over.removeRefuses } : {}) };
+interface World { managed: string[]; def: string | null; did: string[]; failures: Record<string, string>; marks: PatchMarks; removeRefuses?: string }
+function world(over: { managed: string[]; def?: string | null; sites?: PatchSite[] | null; move?: (id: string, to: string) => MoveOutcome; inUse?: (dir: string) => string[] | null; added?: string[]; restart?: string[]; removeRefuses?: string; own?: string[]; replaced?: string[] }) {
+    const w: World = { managed: [...over.managed], def: over.def ?? null, did: [], failures: {}, marks: { own: over.own ?? [], replaced: over.replaced ?? [] }, ...(over.removeRefuses ? { removeRefuses: over.removeRefuses } : {}) };
     const ports: PatchReplacePorts = {
         managed: () => w.managed.map((version) => ({ version, dir: `/t/${version}` })),
         remove: (_lang, version) => {
@@ -79,6 +79,7 @@ function world(over: { managed: string[]; def?: string | null; sites?: PatchSite
         inUse: async (dir) => (over.inUse ? over.inUse(dir) : []),
         added: () => over.added ?? [],
         failures: { read: () => ({ ...w.failures }), write: (all) => { w.failures = all; } },
+        marks: { read: () => w.marks, write: (all) => { w.marks = all; } },
         pause: async () => { w.did.push('pause'); },
     };
     return { w, replacer: new PatchReplacer(ports) };
@@ -88,7 +89,7 @@ const site = (id: string, pin: string | null, running = true): PatchSite => ({ i
 describe('after an update of a line, only the new patch is left', () => {
     it('sites first, then the default, then what else runs, then the removal: the older one goes last', async () => {
         const { w, replacer } = world({ managed: ['8.4.29', '8.4.28', '8.5.13'], def: '8.4.28', sites: [site('shop', '8.4'), site('blog', null), site('api', '8.5'), site('idle', '8.4', false)], restart: ['queue'] });
-        const [o] = await replacer.replace('php', { installed: '8.4.29' });
+        const [o] = await replacer.replace('php', { installed: '8.4.29', replaces: '8.4.28' });
         expect(w.did).toEqual(['move shop 8.4.29', 'move blog 8.4.29', 'default 8.4.29', 'restart /t/8.4.28', 'remove 8.4.28']);
         expect(o).toEqual({ lang: 'php', line: '8.4', version: '8.4.29', removed: ['8.4.28'], kept: [], moved: ['shop.gen', 'blog.gen', 'queue'] });
         expect(w.managed).toEqual(['8.4.29', '8.5.13']);
@@ -96,13 +97,13 @@ describe('after an update of a line, only the new patch is left', () => {
     });
 
     it('several older patches left by earlier updates all go; a default on another line is not touched', async () => {
-        const { w, replacer } = world({ managed: ['8.4.29', '8.4.28', '8.4.27', '8.5.13'], def: '8.5.13' });
+        const { w, replacer } = world({ managed: ['8.4.29', '8.4.28', '8.4.27', '8.5.13'], def: '8.5.13', replaced: ['php:8.4.28', 'php:8.4.27'] });
         expect((await replacer.replace('php'))[0]!.removed).toEqual(['8.4.28', '8.4.27']);
         expect(w.def).toBe('8.5.13');
     });
 
     it('a check in the background restarts nothing the person runs: what is in use stays, and says so', async () => {
-        const { w, replacer } = world({ managed: ['24.23.0', '24.22.1'], def: '24.22.1', inUse: () => ['node'] });
+        const { w, replacer } = world({ managed: ['24.23.0', '24.22.1'], def: '24.22.1', inUse: () => ['node'], replaced: ['node:24.22.1'] });
         const [o] = await replacer.replace('node');
         expect(o!.kept).toEqual([{ version: '24.22.1', why: 'node still runs from it' }]);
         expect(w.did).toEqual(['default 24.23.0']);
@@ -113,21 +114,21 @@ describe('after an update of a line, only the new patch is left', () => {
     it('a program that is ending gets the time to end; then the folder goes', async () => {
         let looks = 0;
         const { w, replacer } = world({ managed: ['8.4.29', '8.4.28'], inUse: () => (++looks < 3 ? ['php-cgi'] : []) });
-        expect((await replacer.replace('php', { installed: '8.4.29' }))[0]!.removed).toEqual(['8.4.28']);
+        expect((await replacer.replace('php', { installed: '8.4.29', replaces: '8.4.28' }))[0]!.removed).toEqual(['8.4.28']);
         expect(w.did.filter((d) => d === 'pause')).toHaveLength(2);
     });
 
     it('a site held to exactly the older patch keeps it, by name, and is not moved', async () => {
         const { w, replacer } = world({ managed: ['8.4.29', '8.4.28'], def: '8.4.28', sites: [site('shop', '=8.4.28'), site('blog', '8.4.28')] });
-        const [o] = await replacer.replace('php', { installed: '8.4.29' });
+        const [o] = await replacer.replace('php', { installed: '8.4.29', replaces: '8.4.28' });
         expect(o!.kept).toEqual([{ version: '8.4.28', why: 'shop.gen is set to exactly this version' }]);
         expect(w.did).toEqual(['move blog 8.4.29', 'default 8.4.29', 'restart ']);
     });
 
     it('packages the person put in it keep it, and keep it the default', async () => {
         const { w, replacer } = world({ managed: ['3.14.10', '3.14.9'], def: '3.14.9', added: ['black', 'httpx', 'ruff', 'uv', 'yt-dlp'] });
-        const [o] = await replacer.replace('python', { installed: '3.14.10' });
-        expect(o!.kept[0]!.why).toBe('black, httpx, ruff and 2 more are installed in it');
+        const [o] = await replacer.replace('python', { installed: '3.14.10', replaces: '3.14.9' });
+        expect(o!.kept[0]).toEqual({ version: '3.14.9', why: 'black, httpx, ruff and 2 more are installed in it, and not in 3.14.10 beside it', use: '3.14.10' });
         expect(w.def).toBe('3.14.9');
         expect(w.managed).toContain('3.14.9');
     });
@@ -139,22 +140,100 @@ describe('after an update of a line, only the new patch is left', () => {
     ];
     it.each(keeps)('%s: nothing is removed', async (_what, over, kept) => {
         const { w, replacer } = world({ managed: ['8.4.29', '8.4.28'], ...over });
-        const [o] = await replacer.replace('php', { installed: '8.4.29' });
+        const [o] = await replacer.replace('php', { installed: '8.4.29', replaces: '8.4.28' });
         expect(o!.kept).toEqual(kept);
         expect(w.managed).toEqual(['8.4.29', '8.4.28']);
         expect(o!.failed).toBeUndefined();
     });
 
     it('a removal the system refuses is said, not hidden', async () => {
-        const { replacer } = world({ managed: ['8.4.29', '8.4.28'], removeRefuses: 'something still uses its files' });
+        const { replacer } = world({ managed: ['8.4.29', '8.4.28'], removeRefuses: 'something still uses its files', replaced: ['php:8.4.28'] });
         expect((await replacer.replace('php'))[0]!.kept).toEqual([{ version: '8.4.28', why: 'something still uses its files' }]);
+    });
+});
+
+const OWN = 'you installed it yourself, so Genie leaves it to you';
+const UNKNOWN = 'Genie cannot tell whether you installed it yourself, so it leaves it to you';
+const VENV = 'projects may have their own environment made from it, so Genie leaves it to you';
+
+describe('Genie removes only what an update replaced', () => {
+    it('an idle older Python with no added packages stays: a project\'s environment points at its folder; the default moves', async () => {
+        const { w, replacer } = world({ managed: ['3.14.10', '3.14.9'], def: '3.14.9' });
+        const [o] = await replacer.replace('python', { installed: '3.14.10', replaces: '3.14.9' });
+        expect(o!.kept).toEqual([{ version: '3.14.9', why: VENV }]);
+        expect(patchWords('Python', [o!])).toBe(`Python 3.14.9 is still here: ${VENV}.`);
+        expect(w.did).toEqual(['default 3.14.10']);
+        // Nor does a check, whatever an older Genie wrote down.
+        w.marks = { own: [], replaced: ['python:3.14.9'] };
+        expect((await replacer.replace('python'))[0]!.removed).toEqual([]);
+        expect(w.managed).toEqual(['3.14.10', '3.14.9']);
+        expect(replacer.why('python', '3.14.9')?.why).toBe(VENV);
+    });
+
+    const leaves: Array<[string, string[], string]> = [['the person installed', ['php:8.4.28'], OWN], ['whose origin is not known', [], UNKNOWN]];
+    it.each(leaves)('a check does nothing to a version %s, its sites or the default; its row says why, the page does not', async (_what, own, why) => {
+        const { w, replacer } = world({ managed: ['8.4.29', '8.4.28'], def: '8.4.28', own, sites: [site('shop', '8.4'), site('blog', null)], inUse: () => ['php-cgi'] });
+        const outcomes = await replacer.replace('php');
+        expect(w.did).toEqual([]);
+        expect(w.managed).toEqual(['8.4.29', '8.4.28']);
+        expect(replacer.why('php', '8.4.28')?.why).toBe(why);
+        expect(patchWords('PHP', outcomes)).toBe('');
+    });
+
+    it('an update takes the version it was clicked on, and no other of the line', async () => {
+        const { w, replacer } = world({ managed: ['8.4.29', '8.4.28', '8.4.27'], def: '8.4.27', own: ['php:8.4.28', 'php:8.4.27'], sites: [site('blog', null)] });
+        const [o] = await replacer.replace('php', { installed: '8.4.29', replaces: '8.4.28' });
+        expect(o!.removed).toEqual(['8.4.28']);
+        expect(w.def).toBe('8.4.27');
+        expect(w.did).not.toContain('move blog 8.4.29');
+        expect(replacer.why('php', '8.4.27')?.why).toBe(OWN);
+    });
+
+    it('one that was in use at the update goes at a later check', async () => {
+        let users = ['node'];
+        const { w, replacer } = world({ managed: ['24.23.0', '24.22.1'], own: ['node:24.22.1'], inUse: () => users });
+        await replacer.replace('node', { installed: '24.23.0', replaces: '24.22.1' });
+        expect(w.marks).toEqual({ own: [], replaced: ['node:24.22.1'] });
+        users = [];
+        expect((await replacer.replace('node'))[0]!.removed).toEqual(['24.22.1']);
+        expect(w.marks).toEqual({ own: [], replaced: [] });
+    });
+
+    it('one the person chooses again is theirs again; one an update left with "Update only" is not', async () => {
+        const { w, replacer } = world({ managed: ['24.23.0', '24.22.1'], replaced: ['node:24.22.1'] });
+        await replacer.chose('node', '24.22.1');
+        expect((await replacer.replace('node'))[0]!.removed).toEqual([]);
+        await replacer.left('node', '24.22.1');
+        expect((await replacer.replace('node'))[0]!.removed).toEqual(['24.22.1']);
+        expect(w.managed).toEqual(['24.23.0']);
+    });
+
+    it('a mark does not outlive what it was about: the one put back after a failed patch is nobody\'s leftover', async () => {
+        const { w, replacer } = world({ managed: ['8.4.30', '8.4.29'], replaced: ['php:8.4.29'], inUse: () => ['php-cgi'], sites: [site('shop', '8.4')], move: (_id, to) => (to === '8.4.30' ? { ok: false, fault: 'version', reason: 'no' } : { ok: true }) });
+        expect((await replacer.replace('php'))[0]!.failed?.version).toBe('8.4.30');
+        expect(w.managed).toEqual(['8.4.29']);
+        w.managed = ['8.4.31', '8.4.29'];
+        await replacer.chose('php', '8.4.31');
+        expect((await replacer.replace('php'))[0]!.removed).toEqual([]);
+    });
+
+    it('is written down, and a file that cannot be read says nothing', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'genie-1237-'));
+        try {
+            const path = join(dir, 'deep', 'patch-marks.json');
+            expect(patchMarksFile(path).read()).toEqual({ own: [], replaced: [] });
+            patchMarksFile(path).write({ own: ['go:1.27.3'], replaced: ['php:8.4.28'] });
+            expect(patchMarksFile(path).read()).toEqual({ own: ['go:1.27.3'], replaced: ['php:8.4.28'] });
+            writeFileSync(path, '{"replaced":"php:8.4.28","own":[3]}');
+            expect(patchMarksFile(path).read()).toEqual({ own: [], replaced: [] });
+        } finally { rmSync(dir, { recursive: true, force: true }); }
     });
 });
 
 describe('a new patch that does not serve', () => {
     it('the sites already moved go back, the default too, the NEW one goes, and Genie says why', async () => {
         const { w, replacer } = world({ managed: ['8.4.29', '8.4.28'], def: '8.4.29', sites: [site('blog', '8.4'), site('shop', '8.4')], move: (id, to) => (id === 'shop' && to === '8.4.29' ? { ok: false, fault: 'version', reason: 'its PHP 8.4.29 did not answer' } : { ok: true }) });
-        const [o] = await replacer.replace('php', { installed: '8.4.29' });
+        const [o] = await replacer.replace('php', { installed: '8.4.29', replaces: '8.4.28' });
         expect(w.did).toEqual(['move blog 8.4.29', 'move shop 8.4.29', 'move blog 8.4.28', 'default 8.4.28', 'remove 8.4.29']);
         expect(o).toMatchObject({ version: '8.4.28', removed: [], failed: { version: '8.4.29', reason: 'shop.gen did not work on it (its PHP 8.4.29 did not answer)' } });
         expect(patchWords('PHP', [o!])).toBe('PHP 8.4.29 was taken away again: shop.gen did not work on it (its PHP 8.4.29 did not answer). PHP 8.4.28 stays in use.');
@@ -173,7 +252,7 @@ describe('a new patch that does not serve', () => {
         } finally { rmSync(dir, { recursive: true, force: true }); }
         const { w, replacer } = world({ managed: ['8.4.29', '8.4.28'] });
         w.failures = { 'php:8.4.29': 'no' };
-        await replacer.replace('php', { installed: '8.4.29' });
+        await replacer.replace('php', { installed: '8.4.29', replaces: '8.4.28' });
         expect(w.failures).toEqual({});
     });
 });
@@ -226,21 +305,27 @@ describe('on the disk, for every language', () => {
     const native = (sites: readonly PatchSite[] | null) => nativeFeatureToolchain({ home, providerHealth: new ProviderHealthBook(async () => { throw new Error('nothing is probed here'); }), busy: () => {}, activity: async () => ({ sessions: [], processes: [], engines: [] }), download: async () => { throw new Error('nothing is fetched here'); },
         ...(sites === null ? {} : { patches: { sites: () => sites, moveSite: async () => ({ ok: true as const }), inUse: async () => [] } }) });
 
-    it.each(LAYOUTS)('$name: the older patch is off the disk, the default is on the new one, the other line stays', async (layout) => {
+    it.each(LAYOUTS)('$name: an update takes the older patch off the disk, the default is on the new one, the other line stays', async (layout) => {
         const dir = join(home, 'genie2-toolchain'); const { newer, other } = NEXT[layout.lang];
         const old = putVersion(layout, dir); const fresh = putVersion({ ...layout, version: newer }, dir); const beside = putVersion({ ...layout, version: other }, dir);
         const tc = native([]);
         const hasDefault = langManagedOn(layout.lang, process.platform === 'win32' ? 'win32' : 'linux');
         if (hasDefault) expect(tc.defaults!.set(layout.lang, layout.version).kind).toBe('set');
-        const outcomes = (await tc.older!.tidy()).filter((o) => o.lang === layout.lang);
-        expect(outcomes.map((o) => ({ removed: o.removed, kept: o.kept }))).toEqual([{ removed: [layout.version], kept: [] }]);
-        expect([existsSync(old), existsSync(fresh), existsSync(beside)]).toEqual([false, true, true]);
+        // Python stays: a project's own environment is made from its folder.
+        const stays = layout.lang === 'python';
+        // A check alone takes nothing: nobody said an update left it.
+        await tc.older!.tidy();
+        expect([existsSync(old), existsSync(fresh), existsSync(beside)]).toEqual([true, true, true]);
+        const outcomes = await tc.older!.replace(layout.lang, newer, layout.version);
+        expect(outcomes.map((o) => ({ removed: o.removed, kept: o.kept.map((k) => k.version) }))).toEqual([stays ? { removed: [], kept: [layout.version] } : { removed: [layout.version], kept: [] }]);
+        expect([existsSync(old), existsSync(fresh), existsSync(beside)]).toEqual([stays, true, true]);
         if (hasDefault) expect(tc.defaults!.list()[layout.lang]).toBe(newer);
     });
 
     it('at host start, before the sites are known, no PHP is removed', async () => {
         const php = LAYOUTS.find((l) => l.lang === 'php')!; const dir = join(home, 'genie2-toolchain');
         const old = putVersion(php, dir); putVersion({ ...php, version: '8.4.29' }, dir);
+        writeFileSync(join(dir, 'patch-marks.json'), JSON.stringify({ own: [], replaced: ['php:8.4.27'] }));
         await native(null).older!.tidy();
         expect(existsSync(old)).toBe(true);
     });
@@ -250,7 +335,7 @@ describe('on the disk, for every language', () => {
         putVersion(php, dir); putVersion({ ...php, version: '8.4.29' }, dir);
         const tc = native([site('shop', '=8.4.27')]);
         await tc.older!.tidy();
-        expect(tc.older!.kept()).toEqual({ 'php:8.4.27': 'shop.gen is set to exactly this version' });
+        expect(tc.older!.kept()).toEqual({ 'php:8.4.27': { why: 'shop.gen is set to exactly this version' } });
     });
 });
 
@@ -343,7 +428,8 @@ describe('the action takes the older one away and says so', () => {
         Object.assign(f.toolchain, {
             probeTool: async (name: string) => (await probeToolNamed(name, f.run, async () => null, 'linux'))!,
             node: { list: async () => view(), install: async (version: string) => { have = [version, ...have]; return { kind: 'installed', version, dir: `/t/${version}` }; }, remove: () => ({ kind: 'refused', reason: 'not here' }) },
-            older: { replace: async (lang: DefaultLang, version: string) => { asked.push(`${lang} ${version}`); return settle(); }, tidy: async () => { asked.push('tidy'); return settle(); }, kept: () => Object.fromEntries(outcome.kept.filter((k) => have.includes(k.version)).map((k) => [`node:${k.version}`, k.why])) },
+            older: { replace: async (lang: DefaultLang, version: string, replaces: string) => { asked.push(`${lang} ${version} for ${replaces}`); return settle(); }, chose: async (lang: DefaultLang, version: string) => { asked.push(`own ${lang} ${version}`); }, left: async (lang: DefaultLang, version: string) => { asked.push(`left ${lang} ${version}`); }, tidy: async () => { asked.push('tidy'); return settle(); }, kept: () => Object.fromEntries(outcome.kept.filter((k) => have.includes(k.version)).map((k) => [`node:${k.version}`, { why: k.why }])) },
+            defaults: { list: () => ({ node: null, go: null, php: null, python: null, dotnet: null, rust: null, ruby: null, java: null }), set: (lang: DefaultLang, version: string | null) => (version === null ? { kind: 'cleared', lang } : { kind: 'set', lang, version }) },
         });
         // A scan first, as the Toolchain does on its first look.
         await run({ kind: 'toolchain.check', force: true });
@@ -354,11 +440,20 @@ describe('the action takes the older one away and says so', () => {
         if (!result.ok) throw new Error(result.reason);
         return (result.value as FeatureData).toolchain!;
     };
-    const install: FeatureAction = { kind: 'toolchain.installNode', version: '24.23.0', consent: true };
+    const install: FeatureAction = { kind: 'toolchain.installNode', version: '24.23.0', consent: true, replaces: '24.22.1' };
 
-    it('an install of a newer patch: the list has the new one alone, in this window and the next', async () => {
+    it('a version the person installs beside the others, or makes the default, is theirs: nothing is replaced', async () => {
+        const tc = await run({ kind: 'toolchain.installNode', version: '24.23.0', consent: true });
+        expect(asked).toEqual(['own node 24.23.0']);
+        expect(tc.node!.managed.map((m) => m.version)).toEqual(['24.23.0', '24.22.1']);
+        await run({ kind: 'toolchain.setDefault', lang: 'node', version: '24.22.1' });
+        await run({ kind: 'toolchain.setDefault', lang: 'node', version: null });
+        expect(asked).toEqual(['own node 24.23.0', 'own node 24.22.1']);
+    });
+
+    it('an update to a newer patch: the list has the new one alone, in this window and the next', async () => {
         const tc = await run(install);
-        expect(asked).toEqual(['node 24.23.0']);
+        expect(asked).toEqual(['node 24.23.0 for 24.22.1']);
         expect(tc.node!.managed.map((m) => m.version)).toEqual(['24.23.0']);
         expect(tc.result).toContain('queue runs on 24.23.0. Node 24.22.1 was removed.');
         expect((await run()).node!.managed.map((m) => m.version)).toEqual(['24.23.0']);
@@ -367,7 +462,7 @@ describe('the action takes the older one away and says so', () => {
     it('it did not serve: said on the row of that version, and nothing says it is installed', async () => {
         outcome = { ...outcome, version: '24.22.1', removed: [], moved: [], failed: { version: '24.23.0', reason: 'it did not start' } };
         const tc = await run(install);
-        expect(tc.refusals).toEqual([{ tool: 'node', version: '24.23.0', reason: 'Node 24.23.0 was taken away again: it did not start. Node 24.22.1 stays in use.' }]);
+        expect(tc.refusals).toEqual([{ tool: 'node', version: '24.23.0', reason: 'Node 24.23.0 was taken away again: it did not start. Node 24.22.1 stays in use.', replaces: '24.22.1' }]);
         expect(tc.result ?? null).toBeNull();
         expect(tc.node!.managed.map((m) => m.version)).toEqual(['24.22.1']);
     });
@@ -383,7 +478,7 @@ describe('the action takes the older one away and says so', () => {
     it('a background pass reaches a window that did nothing', async () => {
         outcome = { ...outcome, removed: [], kept: [{ version: '24.22.1', why: 'node still runs from it' }] };
         await f.service.refreshToolchain(['node']);
-        expect((await run()).kept).toEqual({ 'node:24.22.1': 'node still runs from it' });
+        expect((await run()).kept).toEqual({ 'node:24.22.1': { why: 'node still runs from it' } });
         have = ['24.23.0'];
         await f.service.refreshToolchain(['node']);
         const tc = await run();
@@ -415,14 +510,44 @@ describe('the row and the form', () => {
         expect(button.textContent).toBe('Update to 8.4.29');
         expect(button.title).toBe('PHP 8.4.29 takes the place of 8.4.28');
         await act(async () => { button.click(); });
-        expect(sent).toEqual([{ kind: 'toolchain.installPhp', version: '8.4.29', consent: true }]);
+        expect(sent).toEqual([{ kind: 'toolchain.installPhp', version: '8.4.29', consent: true, replaces: '8.4.28' }]);
     });
 
     it('an older patch that stays says why, on its own row only', async () => {
         const php = { managed: ['8.4.29', '8.4.28'].map((version) => ({ version, dir: `/t/${version}`, usedBy: [] })), system: null, available: [] };
-        await act(async () => { root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: { tools: [], checkedAt: 1, php, kept: { 'php:8.4.28': 'shop.gen is set to exactly this version' } } }} onAction={() => {}} onNavigate={() => {}} selected="php" />); });
+        await act(async () => { root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: { tools: [], checkedAt: 1, php, kept: { 'php:8.4.28': { why: 'shop.gen is set to exactly this version' } } } }} onAction={() => {}} onNavigate={() => {}} selected="php" />); });
         expect(box.querySelector('[data-patch-kept="php:8.4.28"]')!.textContent).toBe('Still here: shop.gen is set to exactly this version.');
         expect(box.querySelectorAll('[data-patch-kept]')).toHaveLength(1);
+    });
+
+    it('a retry after a refusal still replaces the version the update was clicked on; a plain install replaces none', async () => {
+        const sent: FeatureAction[] = [];
+        const php = { managed: [{ version: '8.4.28', dir: '/t/8.4.28', usedBy: [] }], system: null, available: [{ version: '8.4.29', installed: false }] };
+        const refusal = { tool: 'php', version: '8.4.29', reason: "PHP 8.4.29 needs a newer Microsoft Visual C++ runtime (14.44 or newer; this machine has 14.29); nothing was installed" };
+        const show = (replaces?: string) => act(async () => { root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: { tools: [], checkedAt: 1, php, refusals: [{ ...refusal, ...(replaces ? { replaces } : {}) }] } }} onAction={(a) => { sent.push(a); }} onNavigate={() => {}} selected="php" />); });
+        const press = (selector: string) => act(async () => { box.querySelector<HTMLButtonElement>(selector)!.click(); });
+        await show('8.4.28'); await press('[data-refusal-vcruntime]');
+        await show(); await press('[data-refusal-vcruntime]'); await press('[data-php-install="8.4.29"]');
+        expect(sent).toEqual([
+            { kind: 'toolchain.installVcRuntime', version: '8.4.29', replaces: '8.4.28' },
+            { kind: 'toolchain.installVcRuntime', version: '8.4.29' },
+            { kind: 'toolchain.installPhp', version: '8.4.29', consent: true },
+        ]);
+    });
+
+    it('packages keep the older one the default: one button moves to the new patch, and is gone once it did', async () => {
+        const sent: FeatureAction[] = [];
+        const python = { managed: ['3.14.10', '3.14.9'].map((version) => ({ version, dir: `/t/${version}` })), system: null, available: [] };
+        const kept = { 'python:3.14.9': { why: 'black is installed in it, and not in 3.14.10 beside it', use: '3.14.10' } };
+        const show = (now: string) => act(async () => { root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: { tools: [], checkedAt: 1, python, kept, defaults: { node: null, go: null, php: null, python: now, dotnet: null, rust: null, ruby: null, java: null } } }} onAction={(a) => { sent.push(a); }} onNavigate={() => {}} selected="python" />); });
+        await show('3.14.9');
+        const button = box.querySelector<HTMLButtonElement>('[data-patch-use="python:3.14.10"]')!;
+        expect(button.textContent).toBe('Use 3.14.10');
+        await act(async () => { button.click(); });
+        expect(sent).toEqual([{ kind: 'toolchain.setDefault', lang: 'python', version: '3.14.10' }]);
+        await show('3.14.10');
+        expect(box.querySelector('[data-patch-kept="python:3.14.9"]')).not.toBeNull();
+        expect(box.querySelector('[data-patch-use]')).toBeNull();
     });
 
     it('the site form offers one patch for good, opens on it, and says what an older pin runs', async () => {
@@ -434,6 +559,7 @@ describe('the row and the form', () => {
         expect(chosen()).toEqual(['8.4.26', 'PHP 8.4.26 — runs 8.4.29']);
         await form('=8.4.20');
         expect(chosen()).toEqual(['=8.4.20', 'PHP exactly 8.4.20 — not installed']);
+        expect(box.querySelector('[data-php-version-help]')!.textContent).toBe('A version moves to the newer patches of its line when Genie updates it. “Exactly this patch” stays on that one, gets no security fixes, and Genie keeps it for this site.');
     });
 });
 
