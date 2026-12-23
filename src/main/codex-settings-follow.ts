@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { renameOverSync } from '../core/atomic-rename.js';
 import { mayHoldKey, pluginServerId, type FollowFound, type FollowPartId } from '../core/account-settings-follow.js';
 import { tomlNames, tomlReader, tomlStatements, withTomlValue, type TomlValue } from '../core/codex-config.js';
 import { codexRulesOf, type CodexRules } from '../core/codex-rules.js';
@@ -269,7 +270,7 @@ function followPlugins(main: string, dir: string, wanted: ReadonlyMap<string, st
                 copyTree(cacheOf(main, id), temp);
                 mkdirSync(dirname(to), { recursive: true });
                 if (there) renameSync(to, old);
-                try { renameSync(temp, to); } catch (error) { if (there) renameSync(old, to); throw error; }
+                try { renameOverSync(temp, to); } catch (error) { if (there) renameSync(old, to); throw error; }
             } finally { for (const left of [temp, old]) if (isFolder(left)) removeTree(left); }
             noted[id] = { from, here: pluginAt(to)?.mark ?? '' };
         } catch (error) {
