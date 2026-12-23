@@ -36,6 +36,22 @@ const think = (text: string): Row => ({ event: { kind: 'think', text, tokens: nu
 const base = { from: 'claude', to: 'codex', agentName: 'atlas', plan: [], since: null };
 
 describe('the carry-over builder', () => {
+    // A message for an agent that is still coming up is written before the turn it opens (Tynn #1244).
+    it('a message Genie held is in the turn it opened, and one the agent never got is not in the conversation', () => {
+        const held = (id: string, text: string): Row => ({ event: { kind: 'message', speaker: 'you', peerName: null, text, pending: { id, content: null } } as unknown as StreamEvent, at: ++t });
+        const went = (id: string, status: string): Row => ({ event: { kind: 'prompt_delivery', id, status } as unknown as StreamEvent, at: ++t });
+        const rows = [held('p1', 'Fix the header'), turn(1), went('p1', 'sent'), agent('Fixed.'), turn(2), you('And the menu'), held('p2', 'Then the footer'), agent('The menu too.'),
+            turn(3), went('p2', 'sent'), agent('Half done.'), held('p3', 'Taken back'), went('p3', 'withdrawn'), held('p4', 'Finish it, please')];
+        const c = build({ ...base, rows })!;
+        expect([c.turns, c.of]).toEqual([3, 3]);
+        expect(c.text).toContain('Person: Fix the header\natlas: Fixed.\n\nPerson: And the menu\natlas: The menu too.\n\nPerson: Then the footer\natlas: Half done.');
+        expect(c.text).not.toMatch(/Taken back|Finish it/);
+        // Nothing but a message still waiting: there is nothing to carry.
+        expect(build({ ...base, rows: [held('p5', 'Hello')] })).toBeNull();
+        // It may have been read before the process ended: kept, where it was handed over.
+        expect(build({ ...base, rows: [held('p6', 'Look here'), turn(1), went('p6', 'unconfirmed')] })!.text).toContain('Person: Look here');
+    });
+
     it('is headed, keeps messages in order newest last, and says each tool call in one line without its output or input', () => {
         const rows = [turn(1), you('Fix the login bug'), think('hmm, private thought'), tool('t1', 'Read src/login.ts', 'pending'), tool('t1', 'Read src/login.ts', 'completed'), agent('Found it: the token is never refreshed.'), peer('kai', 'FYI the API moved'), turn(2), you('Ship it'), agent('Done.')];
         const c = build({ ...base, rows })!;

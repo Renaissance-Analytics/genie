@@ -101,7 +101,8 @@ function handle(frame) {
         const n = ++turn;
         const content = frame.message?.content;
         const said = typeof content === 'string' ? content : Array.isArray(content) ? content.map((b) => (b && b.type === 'text' ? b.text : '')).join(' ') : '';
-        const long = said.includes('long piece of work');
+        // What is asked now, not what Genie carried above it: a new chat opens with the record, the long piece of work in it (Tynn #1244).
+        const long = said.split('\n---\n').at(-1).includes('long piece of work');
         if (!probe) appendFileSync(join(HERE, 'said.jsonl'), `${JSON.stringify({ at: Date.now(), dir, text: said })}\n`);
         chain = chain.then(() => answer(n, long)).catch((e) => process.stderr.write(`[1084-stub] turn failed: ${e?.message ?? e}\n`));
     }

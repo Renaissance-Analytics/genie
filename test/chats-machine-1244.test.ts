@@ -255,9 +255,19 @@ describe('with the real account folders', () => {
     });
 });
 
+/** Ends every host. While the clock is faked it goes on: a write waiting for the thread's lock waits on it, and would wait for ever on a clock put away. */
+const endHosts = async (hosts: SessionHost[]): Promise<void> => {
+    const ended = (async () => { for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); } })();
+    let on = true;
+    void ended.catch(() => undefined).then(() => { on = false; });
+    while (on && vi.isFakeTimers()) { await vi.advanceTimersByTimeAsync(50); await new Promise((r) => { setImmediate(r); }); }
+    vi.useRealTimers();
+    await ended;
+};
+
 describe('a chat that is gone: the new one opens with what Genie recorded', { timeout: 30_000 }, () => {
     const hosts: SessionHost[] = [];
-    afterEach(async () => { vi.useRealTimers(); for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); } });
+    afterEach(() => endHosts(hosts));
     interface Run { account: string | undefined; resume: string | null; prompts: unknown[]; events: DriverEvents; die: () => void }
     type Found = 'present' | 'absent' | 'indeterminate';
     const acct = (n: string, provider: string): AccountRecord => ({ id: `account_${n.repeat(32)}`, provider: provider as 'claude', label: `Account ${n}`, labelEdited: false, home: '/home/.claude', legacy: false,
@@ -327,6 +337,8 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
         carriesTheRecord(w.text(1)[0]);
         expect(w.text(1)[0]!.endsWith('Ship it')).toBe(true);
         expect(w.notices()).toContain(SAID);
+        // In the chat, where the person reads, not only in the work stream.
+        expect(w.host.rowsFor(w.id).flatMap((r) => (r.event.kind === 'notice' && r.event.message === SAID ? [r.event.chat] : []))).toEqual([true]);
         expect(w.notices()).toContain('Context carried from Genie\'s record (1 turn)');
         // The person's own words are theirs alone, and the next message carries nothing.
         const yours = w.host.rowsFor(w.id).flatMap((r) => (r.event.kind === 'message' && r.event.speaker === 'you' ? [r.event.text] : []));
@@ -475,7 +487,7 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
         const w = world(provider);
         await w.talk();
         w.host.promptWith(w.id, 'Build it', [], 'you');
-        await vi.waitFor(() => expect(w.runs[0]!.prompts).toHaveLength(2));
+        await vi.waitFor(() => expect(w.runs[0]!.prompts).toHaveLength(2), { timeout: 10_000 });
         w.runs[0]!.events.onUpdate?.(build);
         return w;
     };
@@ -494,7 +506,7 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
         expect(w.runs).toHaveLength(1);
         await pass(3_000);
         expect(w.runs.map((r) => [r.account, r.resume]).slice(1)).toEqual([[w.B.id, resume]]);
-        await vi.waitFor(() => expect(w.text(1).join('\n')).toContain('npm run build'));
+        await vi.waitFor(() => expect(w.text(1).join('\n')).toContain('npm run build'), { timeout: 10_000 });
         const told = w.text(1).join('\n');
         expect(told).toContain(on);
         expect(told).not.toContain(on === NEW ? SAME : NEW);
@@ -508,10 +520,10 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
         if (chat === 'gone') w.gone();
         w.active = w.B; w.failOn = w.B.id;
         w.host.moveNow('claude');
-        await vi.waitFor(() => expect(w.runs[2]?.prompts.length).toBeGreaterThan(0));
+        await vi.waitFor(() => expect(w.runs[2]?.prompts.length).toBeGreaterThan(0), { timeout: 10_000 });
         await w.host.moved();
         expect([w.runs[2]!.account, w.runs[2]!.resume]).toEqual([w.A.id, resume]);
-        await vi.waitFor(() => expect(w.text(2).join('\n')).toContain(on));
+        await vi.waitFor(() => expect(w.text(2).join('\n')).toContain(on), { timeout: 10_000 });
         expect(w.text(2).join('\n')).not.toContain(on === NEW ? SAME : NEW);
     });
 
@@ -521,12 +533,12 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
         w.active = w.B; w.failOn = w.B.id;
         w.runs[0]!.events.onUpdate?.({ sessionUpdate: 'tool_call_update', toolCallId: 'build', status: 'completed', rawOutput: 'done' });
         w.host.accountChanged('claude');
-        await vi.waitFor(() => expect(w.host.stillOn('claude')).toMatchObject([{ stays: 'Genie could not look for its chat on this computer' }]));
+        await vi.waitFor(() => expect(w.host.stillOn('claude')).toMatchObject([{ stays: 'Genie could not look for its chat on this computer' }]), { timeout: 10_000 });
         expect(w.host.moveNow('claude', w.id, { fresh: true })).toBe(1);
-        await vi.waitFor(() => expect(w.runs[2]?.prompts.length).toBeGreaterThan(0));
+        await vi.waitFor(() => expect(w.runs[2]?.prompts.length).toBeGreaterThan(0), { timeout: 10_000 });
         await w.host.moved();
         expect([w.runs[2]!.account, w.runs[2]!.resume]).toEqual([w.A.id, THREAD]);
-        await vi.waitFor(() => expect(w.text(2).join('\n')).toContain(SAME));
+        await vi.waitFor(() => expect(w.text(2).join('\n')).toContain(SAME), { timeout: 10_000 });
         expect(w.text(2).join('\n')).not.toContain(NEW);
     });
 
