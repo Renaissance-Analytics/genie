@@ -99,12 +99,12 @@ describe('the reason goes to the browser beside the connection', () => {
     });
 });
 
-function browser(hosts: string[] = ['tracker.gen', 'docs.gen']) {
+function browser(hosts: string[] = ['tracker.gen', 'docs.gen'], o: { loopback?: boolean } = {}) {
     const views: Array<{ events: TabViewEvents; loads: string[] }> = [];
     const snapshots: BrowserSnapshot[] = [];
     let n = 0;
     const b = new GenieBrowser({
-        enabledHosts: () => hosts, newTabId: () => `t${++n}`, push: (s) => { snapshots.push(s); },
+        ...o, enabledHosts: () => hosts, newTabId: () => `t${++n}`, push: (s) => { snapshots.push(s); },
         createView: (_id, events) => { const v = { events, loads: [] as string[] }; views.push(v); return { load: (u: string) => { v.loads.push(u); events.loading(); }, back() {}, forward() {}, reload() {}, setBounds() {}, setVisible() {}, destroy() {} } as TabViewPort; },
     });
     const fail = (i: number, url = 'https://tracker.gen/') => views[i]!.events.failed(...TUNNEL, url, true);
@@ -120,6 +120,20 @@ describe('the tab shows the reason, not the engine’s code', () => {
         t.fail(0);
         t.views[0]!.events.loaded();
         expect(t.error()).toBe(WORDS);
+    });
+
+    it('in a window onto another machine, a site its list lacks is asked for there, and that machine’s reason is shown', () => {
+        const there = browser([], { loopback: false });
+        expect(there.b.open('https://tracker.gen/')).toEqual({ ok: true });
+        expect(there.views[0]!.loads).toEqual(['https://tracker.gen/']);
+        expect(there.b.navigate('payroll.gen')).toEqual({ ok: true });
+        expect(there.views[0]!.loads).toEqual(['https://tracker.gen/', 'https://payroll.gen/']);
+        there.b.refused('payroll.gen', 'payroll.gen did not open: no.');
+        there.fail(0, 'https://payroll.gen/');
+        expect(there.error()).toBe('payroll.gen did not open: no.');
+        // CONTROL: this machine's own window still opens only what it serves; the other's never opens this machine's loopback.
+        expect(browser([]).b.open('tracker.gen')).toMatchObject({ ok: false });
+        expect(there.b.navigate('localhost:5173')).toMatchObject({ ok: false });
     });
 
     it('the failure first, then the reason', () => {
