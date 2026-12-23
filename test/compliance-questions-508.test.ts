@@ -1,0 +1,256 @@
+import { describe, expect, it } from 'vitest';
+import { askCompliance, type FoundAnswer } from '../src/core/compliance/ask.js';
+import { SHIPPED } from '../src/core/compliance/content/index.js';
+import { linksOf } from '../src/core/compliance/graph.js';
+import { COMPLIANCE_KINDS, type ComplianceContent, type RecordId } from '../src/core/compliance/types.js';
+import { validateCompliance } from '../src/core/compliance/validate.js';
+
+/**
+ * THE EIGHT QUESTIONS (Tynn #508). The raw material came with eight questions whose short answer is mostly given wrong,
+ * and asked for more than a keyword match: the distinctions, and how far the evidence goes. What is expected here was
+ * written from the checked facts and not from the records' own words: `asked` is the question as it came, `reworded` is
+ * how a founder would put it, and neither is the wording a record has.
+ */
+
+const TODAY = '2026-12-23';
+const ask = (question: string, content: ComplianceContent = SHIPPED, today = TODAY) => askCompliance(content, question, today);
+const records = new Map(COMPLIANCE_KINDS.flatMap((kind) => SHIPPED[kind].map((r) => [r.id as RecordId, r] as const)));
+
+interface Expected {
+    readonly asked: string;
+    readonly reworded: string;
+    /** The record that holds the answer. */
+    readonly on: RecordId;
+    readonly answer: readonly RegExp[];
+    /** Where the distinctions are, and what each must say there. */
+    readonly distinctions: readonly (readonly [RecordId, RegExp])[];
+    readonly sources: readonly RecordId[];
+    readonly limits: RegExp;
+}
+
+const EIGHT: readonly Expected[] = [
+    {
+        asked: 'Is SOC 2 a certification?',
+        reworded: 'Can we tell customers that we are SOC 2 certified?',
+        on: 'OBL-SOC2',
+        answer: [/^No\b/, /attestation report/i, /CPA firm/, /nobody issues a certificate/i],
+        distinctions: [['REQ-SOC2-DESCRIPTION', /report is about that description/i], ['REQ-SOC2-PERIOD', /period/i], ['OBL-ISO27001', /certif/i]],
+        sources: ['SRC-SOC2-GUIDE'],
+        limits: /drafts for 2027.*not read/i,
+    },
+    {
+        asked: 'Is HITRUST legally required by HIPAA?',
+        reworded: 'Do we need HITRUST to satisfy HIPAA?',
+        on: 'OBL-HITRUST',
+        answer: [/^No\b/, /private scheme/i, /do not name HITRUST/, /risk analysis/i, /evaluation/i, /customer can still ask/i],
+        distinctions: [['OBL-HIPAA', /covered entities/i], ['REQ-HIPAA-SAFEGUARDS', /risk/i], ['REQ-HITRUST-LEVEL', /customer/i]],
+        sources: ['SRC-HIPAA-RULES', 'SRC-HIPAA-WHO', 'SRC-HITRUST-LEVELS'],
+        limits: /Parts 160 and 164.*not every other/i,
+    },
+    {
+        asked: 'Does encrypted cloud PHI remove BA status?',
+        reworded: 'If we cannot read the health data because it is encrypted in the cloud, are we still a business associate?',
+        on: 'OBL-HIPAA',
+        answer: [/^Encryption does not take the status/i, /maintains/i, /no exception/i, /contract/i, /only transmits/i],
+        distinctions: [['REQ-HIPAA-CONTRACTS', /subcontractor/i], ['REQ-HIPAA-BREACH', /breach/i]],
+        sources: ['SRC-HIPAA-WHO', 'SRC-HIPAA-RULES'],
+        limits: /how we read.*could not be opened/i,
+    },
+    {
+        asked: 'Does using a payment processor remove all PCI obligations?',
+        reworded: 'Our checkout is hosted by a payment provider. Are we exempt from PCI?',
+        on: 'OBL-PCI-DSS',
+        answer: [/^No\b/, /much less to show/i, /can still affect it/i, /other merchants/i],
+        distinctions: [['REQ-PCI-SAQ-A', /scripts/i], ['REQ-PCI-SAQ-A-EP', /much more than SAQ A/i], ['REQ-PCI-SAQ-D-SP', /not for you/i], ['REQ-PCI-ASV', /Approved Scanning Vendor/]],
+        sources: ['SRC-PCI-SAQ-A', 'SRC-PCI-SAQ-A-OR-EP', 'SRC-PCI-1578'],
+        limits: /were not read.*bank/i,
+    },
+    {
+        asked: 'Is annual penetration testing universal?',
+        reworded: 'Must every company do a pen test each year?',
+        on: 'CTRL-APP-04',
+        answer: [/^Not everybody\b/, /Safeguards Rule.*continuous monitoring/i, /5,000/, /SAQ A-EP/, /contract/i],
+        distinctions: [['OBL-FTC-SAFEGUARDS', /\w/], ['REQ-PCI-SAQ-A-EP', /payment page/i]],
+        sources: ['SRC-FTC-SAFEGUARDS', 'SRC-PCI-SAQ-A-EP'],
+        limits: /only the laws and schemes in these records/i,
+    },
+    {
+        asked: 'Is GDPR always consent-based?',
+        reworded: 'Under the GDPR, may we only use data with consent?',
+        on: 'REQ-GDPR-BASIS',
+        answer: [/^No\b/, /one of six/i, /contract/i, /legal duty/i, /vital interests/i, /public task/i, /legitimate interests/i, /take it back/i],
+        distinctions: [['OBL-GDPR', /\w/], ['REQ-GDPR-RIGHTS', /object/i]],
+        sources: ['SRC-GDPR'],
+        limits: /Articles 6 and 7.*not read/i,
+    },
+    {
+        asked: 'Are draft changes current law?',
+        reworded: 'A new rule was proposed. Is it the law already?',
+        on: 'CTRL-GOV-04',
+        answer: [/^No\b/, /in force/i, /still change, or never come/i, /adopted.*later day/i],
+        distinctions: [['OBL-HIPAA', /\w/], ['OBL-GDPR', /\w/], ['OBL-NIS2', /\w/], ['OBL-DORA', /\w/], ['OBL-EU-DATA-ACT', /\w/], ['OBL-CIRCIA', /\w/], ['OBL-SOC2', /\w/]],
+        sources: ['SRC-HIPAA-PROPOSAL', 'SRC-HIPAA-ACCESS', 'SRC-EU-OMNIBUS-STATUS'],
+        limits: /only the changes we found/i,
+    },
+    {
+        asked: 'Does a cloud certificate cover the SaaS?',
+        reworded: 'Our hosting provider has a certificate. Does that cover our own app?',
+        on: 'CTRL-VENDOR-02',
+        answer: [/^No\b/, /provider's own service/i, /counts on its customers/i, /how you set it up/i, /leave the provider out/i],
+        distinctions: [['REQ-SOC2-DESCRIPTION', /customer duties/i], ['REQ-ISO27017-SHARED', /provider's.*customer's/i], ['REQ-HITRUST-SUPPLIERS', /supplier/i]],
+        sources: ['SRC-SOC2-GUIDE'],
+        limits: /SOC 2 reports.*ISO.*not read/i,
+    },
+];
+
+/** The one answer to a question, or why there is none. */
+function answered(question: string, content: ComplianceContent = SHIPPED, today = TODAY): FoundAnswer {
+    const got = ask(question, content, today);
+    expect(got.state, `${question} ${JSON.stringify(got).slice(0, 400)}`).toBe('answered');
+    return (got as Extract<typeof got, { state: 'answered' }>).answers[0]!;
+}
+
+function holds(got: FoundAnswer, e: Expected): void {
+    expect(got.record.id).toBe(e.on);
+    for (const fact of e.answer) expect(got.answer).toMatch(fact);
+    for (const [id, says] of e.distinctions) expect(got.distinctions.find((d) => d.id === id)?.says, id).toMatch(says);
+    expect(got.sources.map((s) => s.id)).toEqual(expect.arrayContaining([...e.sources]));
+    expect(got.limits).toMatch(e.limits);
+}
+
+describe('the eight questions', () => {
+    it('are eight', () => { expect(EIGHT.length).toBe(8); });
+
+    it.each(EIGHT.map((e) => [e.asked, e] as const))('%s', (question, e) => { holds(answered(question), e); });
+
+    it.each(EIGHT.map((e) => [e.reworded, e] as const))('in a founder\'s words: %s', (question, e) => { holds(answered(question), e); });
+
+    it.each(EIGHT.map((e) => [e.asked, e] as const))('with its record taken out there is no answer: %s', (question, e) => {
+        const without = Object.fromEntries(COMPLIANCE_KINDS.map((kind) => [kind, SHIPPED[kind].filter((r) => r.id !== e.on)])) as unknown as ComplianceContent;
+        expect(ask(question, without).state).toBe('no_answer');
+    });
+
+    it('with no content none of them is answered, and nothing is made up', () => {
+        const nothing: ComplianceContent = { obligations: [], requirements: [], controls: [], guides: [], forms: [], sources: [] };
+        const got = EIGHT.map((e) => ask(e.asked, nothing));
+        expect(got.map((g) => g.state)).toEqual(EIGHT.map(() => 'no_answer'));
+        expect(got.flatMap((g) => (g.state === 'no_answer' ? g.records : ['answered']))).toEqual([]);
+    });
+
+    it('no record has the question in the words it is asked in here', () => {
+        const asks = new Set(COMPLIANCE_KINDS.flatMap((kind) => SHIPPED[kind].flatMap((r) => ('answers' in r ? r.answers ?? [] : []).map((a) => a.ask))));
+        expect(asks.size).toBeGreaterThan(8);
+        // SOC 2 is the one: the short question is what everybody asks.
+        expect(EIGHT.flatMap((e) => [e.asked, e.reworded]).filter((q) => asks.has(q))).toEqual(['Is SOC 2 a certification?']);
+    });
+});
+
+describe('an answer says what it rests on', () => {
+    it.each(EIGHT.map((e) => [e.asked]))('each id, date and limit is the record\'s own: %s', (question) => {
+        const got = answered(question);
+        const cited = [got.record, ...got.distinctions, ...got.sources, ...got.pending];
+        expect(got.distinctions.length).toBeGreaterThan(0);
+        for (const c of cited) {
+            const record = records.get(c.id)!;
+            expect(record, c.id).toBeDefined();
+            expect([c.title, c.as_of, c.recheck_by]).toEqual([record.title, record.as_of, record.recheck_by ?? null]);
+        }
+        for (const s of [...got.sources, ...got.pending]) {
+            const source = SHIPPED.sources.find((x) => x.id === s.id)!;
+            expect([s.own_judgement, s.url, s.read, s.limits]).toEqual(source.origin === 'published' ? [false, source.url, source.read, source.limits ?? null] : [true, null, null, null]);
+        }
+    });
+
+    it.each(EIGHT.map((e) => [e.asked]))('rests on something published, not on our judgement alone: %s', (question) => {
+        const { sources } = answered(question);
+        expect(sources.filter((s) => !s.own_judgement && s.url !== null && s.read !== null)).not.toEqual([]);
+    });
+
+    it('shows the changes on the way to what it rests on, which do not count yet', () => {
+        expect(answered('Is HITRUST legally required by HIPAA?').pending.map((p) => p.id).sort()).toEqual(['SRC-HIPAA-ACCESS', 'SRC-HIPAA-PROPOSAL']);
+        expect(answered('Is SOC 2 a certification?').pending).toEqual([]);
+    });
+
+    it('about drafts it leads to EVERY change in the content: one added later must be named too', () => {
+        const all = SHIPPED.sources.filter((s) => s.origin === 'published' && (s.amends ?? []).length > 0).map((s) => s.id);
+        expect(all.length).toBeGreaterThan(3);
+        expect(answered('Are draft changes current law?').pending.map((p) => p.id).sort()).toEqual([...all].sort());
+    });
+
+    it('says so when a day to look again has passed', () => {
+        const at = (today: string) => answered('Is HITRUST legally required by HIPAA?', SHIPPED, today).record;
+        expect(at('2027-04-15')).toMatchObject({ recheck_by: '2027-04-15', may_be_out_of_date: false });
+        expect(at('2027-04-16').may_be_out_of_date).toBe(true);
+    });
+});
+
+describe('a ninth question', () => {
+    const shows = (question: string) => {
+        const got = ask(question);
+        expect(got.state, `${question} ${JSON.stringify(got).slice(0, 300)}`).toBe('no_answer');
+        return got as Extract<typeof got, { state: 'no_answer' }>;
+    };
+
+    it('is answered as soon as a record has an answer to it, with no code for it', () => {
+        const question = 'Can a startup do without a DORA register?';
+        expect(ask(question).state).toBe('no_answer');
+        const more: ComplianceContent = { ...SHIPPED, obligations: SHIPPED.obligations.map((o) => (o.id === 'OBL-DORA' ? { ...o, answers: [...(o.answers ?? []), { ask: 'Do startups need a register under DORA?', answer: 'An invented answer.', source_ids: ['SRC-DORA'] }] } : o)) };
+        expect(answered(question, more)).toMatchObject({ answer: 'An invented answer.', record: { id: 'OBL-DORA' }, sources: [{ id: 'SRC-DORA' }] });
+    });
+
+    it('every answer in the content is found by the question it has', () => {
+        const all = COMPLIANCE_KINDS.flatMap((kind) => SHIPPED[kind].flatMap((r) => ('answers' in r ? r.answers ?? [] : []).map((a) => ({ id: r.id, ask: a.ask }))));
+        expect(all.length).toBeGreaterThan(20);
+        const lost = all.filter(({ id, ask: q }) => { const got = ask(q); return got.state !== 'answered' || got.answers[0]!.asks !== q || got.answers[0]!.record.id !== id; });
+        expect(lost).toEqual([]);
+    });
+
+    it.each([
+        // About something else, though most of the words are those of an answer.
+        ['Is ISO 27001 a certification?', 'OBL-ISO27001'],
+        ['Is SOC 2 required by law?', 'OBL-SOC2'],
+        ['Is SOC 2 expensive?', 'OBL-SOC2'],
+        ['What is in a SOC 2 report?', 'OBL-SOC2'],
+        ['Does the HIPAA Security Rule require encryption?', 'OBL-HIPAA'],
+        ['How long is a HITRUST certificate valid?', 'OBL-HITRUST'],
+        ['Is our payment provider PCI DSS compliant?', 'OBL-PCI-DSS'],
+        ['Does DORA want a penetration test every year?', 'OBL-DORA'],
+        // All an answer is about is in these, and they still ask something else.
+        ['How do we record consent under the GDPR?', 'OBL-GDPR'],
+        ['Must we record consent under the GDPR for each newsletter?', 'OBL-GDPR'],
+    ])('nobody wrote an answer to is not given another one\'s: %s', (question, id) => {
+        const got = shows(question);
+        expect(got.says).toMatch(/nobody has written an answer/i);
+        expect(got.records.map((r) => r.id)).toContain(id);
+        expect(got.records.length).toBeLessThanOrEqual(5);
+    });
+
+    it('names the words that stand in no record', () => {
+        expect(shows('Is the PDPA always consent-based?').unknown_words).toEqual(['pdpa']);
+    });
+
+    it.each(['What does the Brazilian LGPD want?', 'Which pizza?', 'Is it?', ''])('about nothing in here is told so, and that is not a no: "%s"', (question) => {
+        const got = shows(question);
+        expect(got.records).toEqual([]);
+        expect(got.says).toMatch(/nothing about this.*not a no/i);
+    });
+});
+
+describe('the records behind it', () => {
+    it('what an answer leads to is a link, checked like the others', () => {
+        const hitrust = SHIPPED.obligations.find((o) => o.id === 'OBL-HITRUST')!;
+        expect(linksOf(hitrust).filter((l) => l.type === 'see').map((l) => l.to)).toContain('OBL-HIPAA');
+        const broken = (see: string[]) => validateCompliance({ ...SHIPPED, obligations: SHIPPED.obligations.map((o) => (o.id === 'OBL-HITRUST' ? { ...o, answers: [{ ask: 'A?', answer: 'B.', source_ids: ['SRC-HITRUST-LEVELS'], see: see as `OBL-${string}`[] }] } : o)) }).map((p) => `${p.code} ${p.id} ${p.path}`);
+        expect(broken(['OBL-GONE'])).toEqual(['link OBL-HITRUST answers[0].see[0]']);
+        expect(broken(['SRC-HIPAA-RULES'])).toEqual(['link OBL-HITRUST answers[0].see[0]']);
+        expect(broken('OBL-HIPAA' as never)).toEqual(['missing OBL-HITRUST answers[0].see']);
+        expect(broken(['OBL-HIPAA'])).toEqual([]);
+    });
+
+    it('a control whose answer rests on something that changes is looked at again as soon as that is', () => {
+        const again = new Map(SHIPPED.sources.filter((s) => s.volatile).map((s) => [s.id, s.recheck_by!]));
+        const late = SHIPPED.controls.flatMap((c) => (c.answers ?? []).flatMap((a) => a.source_ids).filter((s) => again.has(s) && !(c.volatile && c.recheck_by! <= again.get(s)!)).map((s) => `${c.id} ${s}`));
+        expect(late).toEqual([]);
+        expect(SHIPPED.controls.find((c) => c.id === 'CTRL-GOV-04')!.volatile).toBe(true);
+    });
+});
