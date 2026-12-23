@@ -1,6 +1,7 @@
 import type { AnswerReply, RecordReply, ScopeReply } from '../core/compliance-view.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
-import { controlsWhole, SHARED_SITES_EVENT, type SharedSitesAnswer } from '../core/shared-sites.js';
+import { SHARED_SITES_EVENT, type SharedSitesAnswer } from '../core/shared-sites.js';
+import { hasFullControl } from '../core/full-control.js';
 import { fillDeferredVisuals, type VisualPartAnswer, type VisualPostOnWire } from '../core/question-visual-parts.js';
 import { localTerminalClient } from './local-terminal-client.js';
 import type { Headroom } from '../core/headroom.js';
@@ -790,7 +791,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                     const browse = options.browse!;
                     let hosts: string[] = [];
                     const about = state.host ? { machine: state.host } : {};
-                    if (!controlsWhole(state)) {
+                    if (!hasFullControl(state)) {
                         // A share link's guest (Tynn #1261): the sites it opens, and why it opens none.
                         const shared = await readSharedSites().catch(() => null);
                         const notice = shared?.refusal ? { notice: shared.refusal } : {};

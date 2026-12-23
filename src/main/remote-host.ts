@@ -1,4 +1,4 @@
-import { controlsWhole, guestSiteRefusal, SHARED_SITES_EVENT, sharedSites, type RouteFact, type SharedSitesAnswer, type SiteFact } from '../core/shared-sites.js';
+import { guestSiteRefusal, SHARED_SITES_EVENT, sharedSites, type RouteFact, type SharedSitesAnswer, type SiteFact } from '../core/shared-sites.js';
 import { LatestPush } from '../core/latest-push.js';
 import { isGenieOwnScratch } from './scratch-terminal.js';
 import { readRegistryRead } from './registry-protocol.js';
@@ -673,7 +673,7 @@ export class RemoteHost {
         if (!connection || connection.auth === null) return `${this.#hostName} has not let this connection in`;
         const none = this.#noSites(connection);
         if (none !== null) return none;
-        if (controlsWhole(connection.auth)) return null;
+        if (this.#fullControl(connection)) return null;
         const port = this.#sharedSites!;
         return guestSiteRefusal({ host, workspaceId: connection.auth.workspaceId, hostName: this.#hostName, sites: port.sites(), routes: port.routes() });
     }
@@ -688,7 +688,7 @@ export class RemoteHost {
         if (view !== null) return view;
         // The lock stops everybody else at once, whatever their link gives; only the owner passes.
         if (this.#locked && !auth.isOwner) return `${this.#hostName} is locked`;
-        if (controlsWhole(auth)) return null;
+        if (this.#fullControl(connection)) return null;
         return this.#sharedSites === null ? `${this.#hostName} serves no sites` : null;
     }
 

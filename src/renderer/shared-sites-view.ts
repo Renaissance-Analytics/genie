@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { controlsWhole, type SharedSite, type SharedSitesAnswer } from '../core/shared-sites.js';
+import { hasFullControl } from '../core/full-control.js';
+import type { SharedSite, SharedSitesAnswer } from '../core/shared-sites.js';
 import type { SiteGuest } from './components/hosting-rows.js';
 import type { ActOutcome, FeatureAction, HostedSite } from './features.js';
 
@@ -8,10 +9,10 @@ import type { ActOutcome, FeatureAction, HostedSite } from './features.js';
  * the site in THIS machine's Genie browser, through the connection.
  */
 
-/** What this window's person may do with the sites it shows; undefined = it is no guest's window. */
+/** What this window's person may do with the sites it shows; undefined = everything: this machine's own window, or full control of the other (core/full-control.ts). */
 export function siteGuestOf(state: { connected: boolean; isOwner: boolean; workspaceId: string | null; readonly?: boolean; viewOnly?: boolean; locked?: boolean } | null | undefined): SiteGuest | undefined {
-    if (!state || !state.connected || state.isOwner) return undefined;
-    return state.readonly === true || state.viewOnly === true || state.locked === true ? 'look' : controlsWhole(state) ? undefined : 'open';
+    if (!state || !state.connected) return undefined;
+    return state.readonly === true || state.viewOnly === true || (state.locked === true && !state.isOwner) ? 'look' : hasFullControl(state) ? undefined : 'open';
 }
 
 /** A shared site as the Sites window draws one. */
