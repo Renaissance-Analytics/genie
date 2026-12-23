@@ -9,6 +9,7 @@ import { complianceView, mendWords, nextQuestion, type AskedQuestion, type Compl
 import { workspaceLabel } from '../../core/workspace-label.js';
 import { ComplianceFindingsTab, ComplianceGuidesTab, ComplianceRunsTab } from './ComplianceReviews.js';
 import { Actions, Failed, MUTED, ReadAgainButton, Reading, ROW, STALE, thumb, WHO, WHO_ICON } from './compliance-parts.js';
+import type { WaitingAnswered } from '../deck-answer.js';
 import { useCompliance, type Answering, type Compliance, type Unsaved } from '../use-compliance.js';
 
 /**
@@ -35,8 +36,8 @@ export interface ComplianceBodyProps {
     readonly ask?: { readonly name: string; readonly run: (text: string) => void } | undefined;
     /** What waits for a person before it is saved here (compliance-view.ts `waitingHere`). */
     readonly waiting?: DeckItem | null | undefined;
-    /** Answers it on the host: null once it is done, else why not. Absent: this person may not (the host's owner decides). */
-    readonly onAnswerWaiting?: ((item: DeckItem, optionId: string) => Promise<string | null>) | undefined;
+    /** Answers it on the host, and says what became of that. Absent: this person may not (the host's owner decides). */
+    readonly onAnswerWaiting?: ((item: DeckItem, optionId: string) => Promise<WaitingAnswered>) | undefined;
 }
 
 export interface ComplianceSurfaceProps extends Omit<ComplianceBodyProps, 'workspaceId'> {
@@ -361,16 +362,24 @@ interface Asked {
     readonly give: ((optionId: string) => void) | undefined;
     readonly busy: string | null;
     readonly failed: { readonly itemId: string; readonly optionId: string; readonly why: string } | null;
-    /** What was chosen and done. */
-    readonly done: string | null;
+    /** What became of the last choice. */
+    readonly done: Settled | null;
     readonly putAway: () => void;
+}
+
+/** `carriedOut`: the host did it for this press. If not, the item was answered already; `retried`: maybe by this page's own first try. */
+interface Settled {
+    readonly itemId: string;
+    readonly optionId: string;
+    readonly carriedOut: boolean;
+    readonly retried: boolean;
 }
 
 /** The person's choice, from the press until the host did it or said why not. */
 function useWaiting(item: DeckItem | null, onAnswer: ComplianceBodyProps['onAnswerWaiting'], host: Compliance): Asked {
     const [busy, setBusy] = useState<string | null>(null);
     const [failed, setFailed] = useState<Asked['failed']>(null);
-    const [done, setDone] = useState<{ readonly itemId: string; readonly optionId: string } | null>(null);
+    const [done, setDone] = useState<Settled | null>(null);
     const live = useRef(true);
     useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
     const { settled, saving } = host;
@@ -385,24 +394,27 @@ function useWaiting(item: DeckItem | null, onAnswer: ComplianceBodyProps['onAnsw
         setFailed((now) => (now !== null && now.itemId !== last ? null : now));
         settled();
     }, [id, settled]);
+    // Another item took its place: what became of the old one is not said of it.
+    useEffect(() => { if (id !== null) setDone((now) => (now !== null && now.itemId !== id ? null : now)); }, [id, done]);
     // The next answer is the next thing to say something about.
     useEffect(() => { if (saving !== null) { setDone(null); setFailed(null); } }, [saving]);
     const give = item === null || !onAnswer ? undefined : (optionId: string): void => {
         if (busy !== null) return;
+        const retried = failed?.itemId === item.id;
         setBusy(optionId);
         setFailed(null);
         setDone(null);
-        void onAnswer(item, optionId).then((why) => {
+        void onAnswer(item, optionId).then((got) => {
             if (!live.current) return;
             setBusy(null);
-            if (why !== null) { setFailed({ itemId: item.id, optionId, why }); return; }
-            setDone({ itemId: item.id, optionId });
+            if (got.state === 'failed') { setFailed({ itemId: item.id, optionId, why: got.why }); return; }
+            setDone({ itemId: item.id, optionId, carriedOut: got.state === 'done', retried });
             settled();
         });
     };
     // Answered, and the host's word that it is gone is on its way.
     const shown = done !== null && done.itemId === id ? null : item;
-    return { item: shown, give, busy, failed, done: shown === null && failed === null ? done?.optionId ?? null : null, putAway: () => { setFailed(null); setDone(null); } };
+    return { item: shown, give, busy, failed, done: shown === null && failed === null ? done : null, putAway: () => { setFailed(null); setDone(null); } };
 }
 
 const OPTION_ICON: Readonly<Record<string, string>> = { [COMPLIANCE_IGNORE_OPTION]: 'eye-off', [COMPLIANCE_UNTRACK_OPTION]: 'git-branch', [COMPLIANCE_WRITE_OPTION]: 'git-commit-horizontal', [COMPLIANCE_DROP_OPTION]: 'x' };
@@ -412,6 +424,9 @@ const DONE: Readonly<Record<string, string>> = {
     [COMPLIANCE_WRITE_OPTION]: 'Saved. Git will commit these files.',
     [COMPLIANCE_DROP_OPTION]: 'Nothing was saved.',
 };
+/** For an item that waited no longer. Which way it was answered is not known here, so it is not said. */
+const ELSEWHERE = 'This was already answered somewhere else, so your choice changed nothing. The page shows what holds now.';
+const ALREADY = 'This was already answered. The page shows what holds now.';
 
 /** The host's warning, in its words and with its options. */
 function Waits({ asked, unsaved, touch }: { asked: Asked; unsaved: Unsaved | null; touch: boolean }) {
@@ -427,7 +442,12 @@ function Waits({ asked, unsaved, touch }: { asked: Asked; unsaved: Unsaved | nul
                 </Callout>
             );
         }
-        return done === null ? null : <p role="status" data-compliance-settled={done} className="flex items-center gap-2 text-[13px] text-[var(--fg-2)]"><Icon name="info" size="sm" /><span>{DONE[done] ?? 'Done.'}</span></p>;
+        if (done === null) return null;
+        return (
+            <p role="status" {...(done.carriedOut ? { 'data-compliance-settled': done.optionId } : { 'data-compliance-elsewhere': '' })} className="flex items-center gap-2 text-[13px] text-[var(--fg-2)]">
+                <Icon name="info" size="sm" /><span>{done.carriedOut ? DONE[done.optionId] ?? 'Done.' : done.retried ? ALREADY : ELSEWHERE}</span>
+            </p>
+        );
     }
     // The host's item starts with why the last answer did not do it. That is said once, in its own line.
     const why = failed !== null && item.why?.startsWith(failed.why) ? item.why.slice(failed.why.length).trim() : item.why;

@@ -59,7 +59,7 @@ import { AddFromGitForm, AddWorkspacePreview, type AddPreviewView, type GithubBr
 import type { RepoListing } from '../core/github.js';
 import { TynnProjectPicker, type TynnProjectsView } from './components/TynnProjectPicker.js';
 import { WorkspaceRuntimeModal } from './components/WorkspaceRuntimeModal.js';
-import { ComplianceSurface } from './components/CompliancePage.js';
+import { ComplianceSurface, type ComplianceBodyProps } from './components/CompliancePage.js';
 import { complianceWorkspace, waitingHere } from '../core/compliance-view.js';
 import { BrowserSurface, FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface, type RemoteConnectProps } from './components/FeatureSurfaces.js';
 import { InboxFlyout } from './components/InboxFlyout.js';
@@ -272,7 +272,7 @@ export interface ShellProps {
     /** What applies in a workspace (Tynn #518): the host's, in this window or another machine's. */
     compliance?: GenieBridge['compliance'] | undefined;
     /** What waits before it is saved there, answered on the page (Tynn #519); absent = not this person's to decide. */
-    onAnswerCompliance?: ((item: DeckItem, optionId: string) => Promise<string | null>) | undefined;
+    onAnswerCompliance?: ComplianceBodyProps['onAnswerWaiting'];
     /** The Tynn tab's door to Tynn (genie#1295); absent = no Tynn tab in this window. */
     tynnBoard?: TynnTabHost | undefined;
     /** The Tynn tab's Issues (genie#1295 I1); absent = the tab has no Issues page in this window. */
