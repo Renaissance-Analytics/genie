@@ -15,8 +15,9 @@ export interface SecurityAlertsPorts {
 
 /**
  * GENIE-HOST'S SECURITY ALERTS (Tynn #1118, #1195): the book (core/security-notices.ts) fed by IssueWatch and its delivery, and
- * re-read from GitHub, whose word alone closes one: when it arrives, when it leaves Tynn's list, when an agent says it dealt
- * with it, and every ten minutes. The first three read just that alert, at once, whether or not a pass is under way.
+ * re-read from GitHub, whose word alone closes one or opens it again: when it arrives, when it leaves Tynn's list or comes
+ * back to it, when an agent says it dealt with it, and every ten minutes. All but the last read just that alert, at once,
+ * whether or not a pass is under way.
  */
 export class SecurityAlertsHost implements IssueWatchSecurity {
     readonly #ports: SecurityAlertsPorts;
@@ -30,7 +31,21 @@ export class SecurityAlertsHost implements IssueWatchSecurity {
         if (this.#ports.book.add(alerts)) this.#reread(alerts.map((a) => a.key));
     }
 
+    listed(keys: readonly string[]): void {
+        const again = this.#ports.book.listed(keys);
+        if (again.length > 0) this.#reread(again);
+    }
+
+    offered(keys: readonly string[]): void {
+        this.#ports.book.offered(keys);
+    }
+
+    onReopened(listener: (key: string) => void): () => void {
+        return this.#ports.book.onReopened(listener);
+    }
+
     gone(keys: readonly string[]): void {
+        this.#ports.book.unlisted(keys);
         this.#reread(keys);
     }
 
