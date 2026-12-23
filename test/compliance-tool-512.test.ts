@@ -188,7 +188,7 @@ describe('whose workspace', () => {
             for (const [action, args] of [['runs', {}], ['result', { id: REPORT }], ['applies', {}], ['answer', { answers: { 'Q-CARD-DATA': 'yes' } }]] as const) expect(await g.b(action, { ...args, [name]: 'shop' }), `${action} ${name}`).toMatchObject({ ok: false, isError: true });
         }
         expect(existsSync(at('.ai', 'other'))).toBe(false);
-        expect(Object.keys((COMPLIANCE_TOOL.inputSchema as Answer).properties).sort()).toEqual(['action', 'answers', 'control', 'flow', 'id', 'question', 'search', 'terminalId']);
+        expect(Object.keys((COMPLIANCE_TOOL.inputSchema as Answer).properties).sort()).toEqual(['action', 'answers', 'control', 'controls', 'flow', 'id', 'question', 'questions', 'search', 'terminalId']);
     });
 
     it('nobody\'s session, a workspace that is gone, a flow and an app get nothing', async () => {
