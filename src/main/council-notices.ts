@@ -1,0 +1,383 @@
+import { CouncilError, type Proposal, type TallyReason } from '../core/council/index.js';
+import {
+    COUNCIL_ACKNOWLEDGE, COUNCIL_APPROVE, COUNCIL_DECK_PREFIX, COUNCIL_LET_RUN, COUNCIL_REJECT, COUNCIL_REMOVE, COUNCILS_STOPPED_DISMISS, COUNCILS_STOPPED_ID, councilDeckItem, councilsStoppedItem, sentence, type CouncilAsk, type CouncilItemInput, type Words,
+} from '../core/council-deck.js';
+import { appSenderId, appSenderLabel, type AppSource } from '../core/app-inbox.js';
+import { COUNCIL_SOURCE, type CouncilMail, type Frame, type MailRole } from '../core/council-mail.js';
+import type { DeckItem } from '../core/deck.js';
+import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
+import type { AgentId } from '../core/identity.js';
+import { secretIn, type EnvValues } from '../core/secret-scan.js';
+import { flagsIn, wordsIn, wordsOf } from './council-desk.js';
+import type { InboxStore } from './inbox-store.js';
+import type { CouncilOwner, CouncilStore, News, Owed, SaidVote } from './council-store.js';
+
+/**
+ * WHO IS TOLD, AND WHAT THE PERSON DECIDES (Tynn #866, spec #499 §6). One pass (`tick`) ends the rounds whose time is up,
+ * mails what happened since the last pass, and reads again what waits for the person.
+ *
+ * THE LOG IS WHAT IS TOLD FROM, never a timer or a call: an event is mailed when it is after the bookmark, and the
+ * bookmark moves once all of its mail is in the inbox. A stop between the two sends it again, and the inbox drops what it
+ * already has by its key. So a restart, a sleep or an error repeats nothing and skips nothing.
+ *
+ * TIME IS COMPARED, NEVER COUNTED: a round is over when the clock is past the time stored with it. The extension runs from
+ * when Genie saw the deadline pass, so one that slept through it still leaves the silent member all of it. A round that was
+ * extended keeps that, so a clock set back reminds nobody twice.
+ *
+ * NOTHING IS TOLD WHILE GENIE CANNOT SAY WHOSE COUNCILS THESE ARE (nobody signed in, or not confirmed yet), nor from a log
+ * that does not check out. It waits, and is told after; of such a log the person is told, by a notice of Genie's own.
+ *
+ * ONE FAILURE STOPS NOTHING ELSE: a vote that cannot be closed or mail that cannot be sent is tried again each pass, and the
+ * rest goes on. What the person owes a decision on is read in any case.
+ *
+ * WHAT AN AGENT WROTE is under `written_by` in mail and on a line with its name on the Deck, and is scanned for secrets
+ * again here: its workspace may hold one now that it did not when it was stored.
+ *
+ * NO AGENT DECIDES. `answer` has one caller, the Deck's own answer (deck-answer.ts), given to the owner's windows alone.
+ */
+export interface CouncilNoticePorts {
+    /** This host's councils; null while there are none. */
+    store(): CouncilStore | null;
+    owner(): CouncilOwner;
+    /** An agent as the person knows it, or null when Genie has none by that id. */
+    agent(id: string): { readonly name: string; readonly workspaceId: string } | null;
+    /** Whether Genie has an entry for this agent that it cannot read: its mail waits, it is not gone. */
+    unread?(id: string): boolean;
+    env(workspaceId: string): Promise<EnvValues>;
+    /** Puts one mail in the inbox. The same `key` twice is one mail. */
+    send(mail: CouncilMail & { readonly to: string; readonly key: string }): Promise<void>;
+    remove(council: string, member: string): Promise<void>;
+    log(line: string): void;
+    now?(): number;
+}
+
+const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const REASONS: Readonly<Record<TallyReason, string>> = {
+    approved: 'It was approved.', unopposed: 'Nobody has to vote on it, and this council asks you then.', stale_declarations: 'Nobody has to vote on it, and what its members said they depend on is too old to rely on.',
+    blocking_objections: 'There are objections that stop it, and no round is left to answer them.', not_enough_approval: 'Too few approved it, and no round is left.',
+    silence: 'A member who must vote did not, also not in the extra time.', no_quorum: 'Too few of those who must vote did.',
+};
+const instantWords = (at: string): string => at.replace('T', ' ').replace(/:\d\dZ$/, ' UTC');
+
+interface Asked { readonly owed: Owed; readonly input: CouncilItemInput }
+/** Why the councils stand still, since when, and whether the person has put its notice away. */
+interface Stop { readonly why: string; readonly at: number; readonly away: boolean }
+
+export class CouncilNotices {
+    readonly #p: CouncilNoticePorts;
+    #asked: readonly Asked[] = [];
+    readonly #failed = new Map<string, { readonly n: number; readonly why: string }>();
+    readonly #answering = new Set<string>();
+    readonly #listeners = new Set<() => void>();
+    #said = '[[],[],null]';
+    /** Whose decisions `#asked` is all of; null while it is nobody's or not all. */
+    #readFor: string | null = null;
+    #stop: Stop | null = null;
+    /** What failed in this pass, and in the one before. */
+    #faults = new Set<string>();
+    #before: ReadonlySet<string> = new Set();
+    #checked = false;
+    #running: Promise<void> | null = null;
+    #again = false;
+    #stopped = false;
+
+    constructor(ports: CouncilNoticePorts) { this.#p = ports; }
+
+    onChange(listener: () => void): () => void { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; }
+    items(): DeckItem[] { return this.#asked.map(({ owed, input }) => councilDeckItem({ ...input, failed: this.#failed.get(this.#keyOf(owed)) })); }
+    /** Whether what is not in `items` is known not to wait (activity-log-host.ts): all of it was read, for who is signed in now. */
+    isRead(): boolean {
+        const owner = this.#p.owner();
+        return owner.kind === 'person' && owner.id === this.#readFor;
+    }
+    stop(): void { this.#stopped = true; }
+
+    /** One pass, and one more when something changed during it. */
+    tick(): Promise<void> {
+        if (this.#running) { this.#again = true; return this.#running; }
+        return (this.#running = (async () => {
+            try {
+                do {
+                    this.#again = false;
+                    this.#before = this.#faults;
+                    this.#faults = new Set();
+                    await this.#try('the councils could not be looked at', () => this.#pass());
+                } while (this.#again && !this.#stopped);
+            } finally { this.#running = null; }
+        })());
+    }
+
+    /** ONE FAILURE STOPS NOTHING ELSE: what fails is said, and the pass goes on. Whether it went through. */
+    async #try(what: string, run: () => unknown): Promise<boolean> {
+        try { await run(); return true; } catch (error) { this.#fault(`${what}: ${words(error)}`); return false; }
+    }
+
+    /** Said once, and again only after a pass without it: a pass is every half minute. */
+    #fault(line: string): void {
+        if (this.#stopped) return;
+        if (!this.#faults.has(line) && !this.#before.has(line)) this.#p.log(`councils: ${line}`);
+        this.#faults.add(line);
+    }
+
+    async #pass(): Promise<void> {
+        if (this.#stopped) return;
+        const owner = this.#p.owner();
+        // Not known yet: what is shown stays until it is.
+        if (owner.kind === 'unknown') return;
+        if (owner.kind === 'none') return this.#show([], null);
+        let store: CouncilStore | null;
+        try { store = this.#p.store(); } catch (error) { return this.#halt(words(error)); }
+        // No council here, so nothing is owed.
+        if (!store) return this.#show([], null, owner.id);
+        if (!this.#checked || store.moved()) {
+            const check = await store.verify();
+            this.#checked = check.ok;
+            if (!check.ok) return this.#halt(check.reason);
+        }
+        await this.#try('the members could not be checked', () => store.recheck());
+        await this.#try('the members’ names could not be kept', () => { for (const { id } of store.councils()) for (const { member } of store.members(id)) { const now = this.#p.agent(member); if (now) store.call(member, now.name); } });
+        await this.#try('the open votes could not be read', async () => {
+            for (const { council, ref } of store.open()) await this.#try(`the vote on ${ref} could not be closed`, async () => { if (store.proposal(council, ref)!.state === 'round_open') await store.settle(council, ref); });
+        });
+        await this.#try('what happened could not be read', () => this.#tellAll(store));
+        if (this.#stopped) return;
+        await this.#try('what waits for the owner could not be read', async () => {
+            const asked: Asked[] = [];
+            const all = store.owed(owner.id);
+            for (const owed of all) await this.#try(`${owed.about} could not be shown`, async () => { asked.push({ owed, input: await this.#input(owed) }); });
+            this.#show(asked, null, asked.length === all.length ? owner.id : null);
+        }) || (this.#readFor = null);
+    }
+
+    /**
+     * Everything after the bookmark. It stays before the first event whose mail could not all be sent, so that is tried again
+     * each pass; what comes after goes out meanwhile, and the inbox drops it when it is sent again.
+     */
+    async #tellAll(store: CouncilStore): Promise<void> {
+        let held = false;
+        for (let next = store.newsAfter(store.told()); next && !this.#stopped; next = store.newsAfter(next.seq)) {
+            const { seq, news } = next;
+            const sent = await this.#try('not everyone was told', async () => { const now = news(); if (now) await this.#tell(seq, now); });
+            held ||= !sent || !(await this.#try('how far everyone was told could not be kept', () => store.tell(seq)));
+        }
+    }
+
+    /** The councils stand still, and their owner is told so. */
+    #halt(why: string): void {
+        this.#fault(`they have stopped: ${why}`);
+        this.#show([], this.#stop?.why === why ? this.#stop : { why, at: this.#stop?.at ?? (this.#p.now ?? Date.now)(), away: this.#stop?.away ?? false });
+    }
+
+    /** Genie's own notice that the councils stopped, until they run again or the person puts it away. */
+    notices(): DeckItem[] { return this.#stop && !this.#stop.away ? [councilsStoppedItem(this.#stop)] : []; }
+
+    /** `readFor`: whose decisions these are, when they are all of them. */
+    #show(asked: readonly Asked[], stop: Stop | null, readFor: string | null = null): void {
+        this.#readFor = readFor;
+        this.#asked = asked;
+        this.#stop = stop;
+        const keys = new Set(asked.map((a) => this.#keyOf(a.owed)));
+        for (const key of this.#failed.keys()) if (!keys.has(key)) this.#failed.delete(key);
+        const now = JSON.stringify([this.items(), this.notices(), readFor]);
+        if (now === this.#said) return;
+        this.#said = now;
+        for (const listener of [...this.#listeners]) { try { listener(); } catch { /* the next change says it again */ } }
+    }
+
+    // --- The mail ----------------------------------------------------------------------------------------------------
+
+    async #tell(seq: number, news: News): Promise<void> {
+        const mails = new Map<MailRole, CouncilMail>();
+        const failed: unknown[] = [];
+        for (const { agent, role } of news.to) {
+            try {
+                if (this.#p.unread?.(agent)) throw new Error(`Genie cannot read the entry of ${agent}`);
+                if (this.#p.agent(agent) === null) { this.#fault(`${agent} is not an agent here, so it was not told`); continue; }
+                // Only the round's own mail is for one member; the rest is the same for everyone.
+                const mail = news.kind === 'opened' ? await this.#mail(news, role, agent) : mails.get(role) ?? await this.#mail(news, role, agent);
+                mails.set(role, mail);
+                await this.#p.send({ ...mail, to: agent, key: `council:${news.council.id}:${seq}:${agent}` });
+            } catch (error) { failed.push(error); }
+        }
+        // The others have theirs. The bookmark waits for this one.
+        if (failed.length) throw failed[0];
+    }
+
+    /** `who` wrote `said`: framed, and held back when it holds a secret or that cannot be told. */
+    async #frame(who: string, said: Readonly<Record<string, unknown>>): Promise<Frame> {
+        const held = await this.#held(who, said);
+        if (held !== null) return { who, held_back: held };
+        const flags = flagsIn(said);
+        return { who, ...said, ...(flags.length ? { looks_like_instructions: flags } : {}) };
+    }
+
+    /** Why what `who` wrote is shown to nobody, or null. */
+    async #held(who: string, said: unknown): Promise<string | null> {
+        const workspace = this.#p.agent(who)?.workspaceId ?? null;
+        let env: EnvValues = [];
+        try {
+            if (workspace !== null) env = await this.#p.env(workspace);
+        } catch { return 'its workspace’s env could not be read, so Genie cannot tell whether this holds a secret'; }
+        const rule = secretIn(said, env);
+        return rule === null ? null : `it holds what looks like ${rule.replace('in your workspace’s', 'in its workspace’s')}`;
+    }
+
+    async #mail(news: News, role: MailRole, agent: string): Promise<CouncilMail> {
+        const { council } = news;
+        const about = { council: { id: council.id, name: council.name }, you_are: role };
+        if (news.kind === 'lapsed') {
+            return { subject: `${this.#name(news.member)} is suspended from ${council.name}`, level: 'failure', body: { event: 'member_lapsed', ...about, member: news.member, because: news.because, what_now: 'It cannot vote until this is put right, and no vote starts on what depends on it. The council’s owner has been asked. You need do nothing.' } };
+        }
+        const { proposal: p } = news;
+        const on = { ...about, ref: p.ref, project: p.project, kind: p.kind };
+        const read = role === 'escalate_to' ? {} : { read_it: { tool: 'council', action: 'get', ref: p.ref } };
+        const start = (event: string, more: object): Readonly<Record<string, unknown>> => ({ event, ...on, ...more });
+        const byInitiator = (more: object = {}) => this.#frame(p.initiator, { title: p.title, summary: p.summary, ...more });
+        const byVoters = (votes: readonly SaidVote[]) => Promise.all(votes.map(async (v) => ({ ballot_id: v.ballot_id, verdict: v.verdict, written_by: await this.#frame(v.member, wordsIn(v)) })));
+        switch (news.kind) {
+            case 'waits': return { subject: `${p.ref} waits for an owner of ${council.name}`, level: 'info', body: start('waits_for_owner', { what_now: 'An owner has been asked whether the members vote on it. You are told when one has decided.', ...read }) };
+            case 'noted': return { subject: `A note from the owner on ${p.ref}`, level: 'info', body: start('owner_note', { owner_says: news.note, ...read }) };
+            case 'opened': {
+                const { number: round, digest, approach, deadline } = news.round;
+                const names = (news.because[agent] ?? []).join(', ');
+                const why = role === 'required' ? `You depend on ${names || 'what it touches'}, so your vote is needed.` : role === 'informed' ? `You watch ${names || 'what it touches'}. You may vote; nothing waits for you.` : 'You are the council’s steward. You were not asked to vote.';
+                return {
+                    subject: role === 'required' ? `Your vote is needed on ${p.ref}` : `The vote on ${p.ref} is open`, level: 'info',
+                    body: start('round_opened', { round, digest, deadline, tier: role === 'required' || role === 'informed' ? role : null, why_you: why, ...read,
+                        ...(role === 'steward' ? {} : { what_now: 'Read it with `get`, then vote with its round and digest before the deadline.' }), written_by: await byInitiator({ approach }) }),
+                };
+            }
+            case 'silent': return { subject: `You have not voted on ${p.ref}`, level: 'info', body: start('vote_missing', { round: news.round.number, digest: news.round.digest, deadline: news.round.deadline, tier: 'required', what_now: 'The time to vote was over and your vote is needed, so it was extended once. Read it with `get` and vote before this deadline; there is no other reminder.', ...read, written_by: await byInitiator() }) };
+            case 'voted': return { subject: `A vote on ${p.ref}: ${news.voted} of ${news.asked}`, level: 'info', body: start('vote_recorded', { round: news.round.number, voted: news.voted, asked: news.asked, votes: news.vote ? await byVoters([news.vote]) : [], ...(news.vote ? {} : { hidden: HIDDEN }), ...read }) };
+            case 'revise': return {
+                subject: `${p.ref} needs a new approach`, level: 'info',
+                body: start('awaiting_revision', { round: news.round.number, because: REASONS_FOR_AGENTS[news.reason], what_now: role === 'initiator' ? 'Read the objections and send the next round’s approach with `revise`, or take it back with `withdraw`.' : 'Whoever started it writes the next approach.', objections: news.against, votes: await byVoters(news.votes), ...(news.open ? {} : { hidden: HIDDEN }), ...read }),
+            };
+            case 'escalated': case 'below': return {
+                subject: news.kind === 'escalated' ? `${p.ref} goes to a person` : `${p.ref} was approved over objections`, level: 'info',
+                body: start(news.kind === 'escalated' ? 'escalated' : 'approved_below_threshold', {
+                    round: news.round.number, because: REASONS_FOR_AGENTS[news.reason], what_now: news.kind === 'escalated' ? 'A person decides now. You are told what they decide.' : 'It is approved: the objections were too few to stop it, and a person is asked to read them.',
+                    silent: news.silent, objections: news.against, votes: await byVoters(news.votes), ...(news.open ? {} : { hidden: HIDDEN }), ...read, written_by: await byInitiator({ approach: news.round.approach }),
+                }),
+            };
+            case 'ruled': return {
+                subject: `${p.ref} is ${news.state}`, level: news.state === 'approved' ? 'success' : 'failure',
+                body: start('ruling', { state: news.state, decided_by: news.by, ...(news.reason === null ? {} : { owner_says: news.reason }), ruling: { tool: 'council', action: 'ruling', ref: p.ref } }),
+            };
+        }
+    }
+
+    // --- The Deck ----------------------------------------------------------------------------------------------------
+
+    #name(agent: string): string { return this.#p.agent(agent)?.name ?? this.#p.store()?.called(agent) ?? agent; }
+    /** The refs are one council's alone, and a member's name is not: so the council is in it. */
+    #keyOf(owed: Owed): string { return `${owed.council.slug}/${owed.about}`; }
+
+    async #input(owed: Owed): Promise<CouncilItemInput> {
+        const about = owed.kind === 'member' ? owed.member : owed.proposal.initiator;
+        const base = { key: this.#keyOf(owed), council: owed.council.name, agent: { id: about, name: this.#name(about) }, cannot: owed.cannot, at: Date.parse(owed.at) };
+        if (owed.kind === 'member') {
+            const subjects = owed.subjects.map(([project, names]) => `${names.join(', ')} in ${project}`).join('; ');
+            return { ...base, ref: null, words: [], ask: { kind: 'member', member: owed.member, because: `${owed.because[0]!.toUpperCase()}${owed.because.slice(1)}.`, subjects, waiting: owed.waiting } };
+        }
+        const { proposal: p } = owed;
+        const ask: CouncilAsk = owed.kind === 'start' || owed.kind === 'below' ? { kind: owed.kind }
+            : owed.kind === 'quorum' ? { kind: 'quorum', lapsed: owed.lapsed.map((m) => this.#name(m)), deadline: instantWords(owed.deadline) }
+                : { kind: 'escalated', because: `${REASONS[owed.reason]}${owed.silent.length ? ` Silent: ${owed.silent.map((m) => this.#name(m)).join(', ')}.` : ''}` };
+        const votes = 'votes' in owed ? owed.votes : [];
+        return { ...base, ref: p.ref, ask, words: [await this.#proposalWords(p), ...await Promise.all(votes.map((v) => this.#voteWords(v)))] };
+    }
+
+    async #proposalWords(p: Proposal): Promise<Words> {
+        const name = this.#name(p.initiator), wrote = (what: string, text: string) => ({ label: `${name} wrote, ${what}`, text });
+        const list = (what: string, items: readonly string[]) => items.map((text, i) => wrote(items.length > 1 ? `${what} ${i + 1}` : what, text));
+        return {
+            who: name, held: await this.#held(p.initiator, wordsOf(p)), flagged: flagsIn(wordsOf(p)).length > 0,
+            lines: [wrote('title', p.title), wrote('summary', p.summary), wrote('what is voted on', p.approach), wrote('it touches', p.subjects.join(', ')), ...list('for it', p.pros), ...list('against it', p.cons), ...list('link', p.links)],
+        };
+    }
+
+    async #voteWords(v: SaidVote): Promise<Words> {
+        const name = this.#name(v.member), said = wordsIn(v);
+        const text = [
+            ...v.impacts.map((i) => `${i.severity} for ${i.target}${i.paths?.length ? ` (${i.paths.join(', ')})` : ''}${i.note ? `: ${i.note}` : ''}`), ...(v.reason ? [v.reason] : []), ...(v.alternative ? [`Instead: ${v.alternative}`] : []),
+        ].map(sentence).join(' ');
+        return { who: name, held: await this.#held(v.member, said), flagged: flagsIn(said).length > 0, lines: [{ label: `${name} objects`, text }] };
+    }
+
+    /** THE PERSON'S ANSWER, from their Deck (deck-answer.ts, the only caller). A refusal is thrown in words, and the item stays. */
+    async answer(itemId: string, optionId: string, note: string): Promise<void> {
+        if (itemId === COUNCILS_STOPPED_ID) {
+            if (!this.notices().length) throw new Error(DECK_ITEM_GONE);
+            if (optionId !== COUNCILS_STOPPED_DISMISS) throw new Error(`${optionId} is not an answer to this`);
+            return this.#show(this.#asked, { ...this.#stop!, away: true }, this.#readFor);
+        }
+        const item = this.items().find((i) => i.id === itemId);
+        const asked = this.#asked.find(({ owed }) => itemId === `${COUNCIL_DECK_PREFIX}${this.#keyOf(owed)}` || itemId.startsWith(`${COUNCIL_DECK_PREFIX}${this.#keyOf(owed)}~`));
+        if (!item || !asked) throw new Error(DECK_ITEM_GONE);
+        if (item.answer.kind !== 'inline' || !item.answer.options.some((o) => o.id === optionId)) throw new Error(`${optionId} is not an answer to this`);
+        const key = this.#keyOf(asked.owed);
+        if (this.#answering.has(key)) throw new Error('Your answer to this is already being recorded.');
+        this.#answering.add(key);
+        try {
+            const rule = secretIn(note);
+            if (rule !== null) throw new Error(`Your note holds what looks like ${rule}, and agents would read it. Nothing was recorded: take it out and answer again.`);
+            await this.#do(asked.owed, optionId, note);
+            this.#failed.delete(key);
+        } catch (error) {
+            this.#failed.set(key, { n: (this.#failed.get(key)?.n ?? 0) + 1, why: words(error) });
+            this.#show(this.#asked, this.#stop, this.#readFor);
+            throw error;
+        } finally { this.#answering.delete(key); }
+        await this.tick();
+    }
+
+    async #do(owed: Owed, optionId: string, note: string): Promise<void> {
+        const store = this.#p.store();
+        if (!store) throw new Error(DECK_ITEM_GONE);
+        const council = owed.council.id;
+        if (owed.kind === 'member') {
+            if (note) throw new Error('Nobody would read a note here. Nothing was done: answer without one.');
+            return optionId === COUNCIL_REMOVE ? this.#p.remove(council, owed.member) : store.note(council, owed.about, null);
+        }
+        const { ref } = owed.proposal;
+        switch (optionId) {
+            case COUNCIL_APPROVE:
+                if (owed.kind === 'start') await store.letStart(council, ref, note);
+                else await store.decide(council, ref, { decision: 'approve', acknowledged: owed.kind === 'escalated' ? owed.blocking : [], reason: note || 'Approved by the owner in Genie, with no reason given.' });
+                return;
+            case COUNCIL_REJECT:
+                await store.decide(council, ref, { decision: 'reject', acknowledged: [], reason: note || 'Rejected by the owner in Genie, with no reason given.' });
+                return;
+            case COUNCIL_ACKNOWLEDGE: case COUNCIL_LET_RUN: return store.note(council, owed.about, ref, note);
+            default: throw new Error(`${optionId} is not an answer to this`);
+        }
+    }
+}
+
+/** Puts a council's mail in the inbox as Genie's own, once for each key. */
+export function councilMailer(inbox: Pick<InboxStore, 'send'>, workspaceOf: (agent: string) => string, slug: (workspaceId: string) => string): CouncilNoticePorts['send'] {
+    return async ({ to, key, subject, level, body }) => {
+        const source: AppSource = { ...COUNCIL_SOURCE, workspaceId: workspaceOf(to) };
+        await inbox.send({ from: appSenderId(source), to: to as AgentId, text: JSON.stringify(body, null, 2), key, app: { source, label: appSenderLabel(source, slug(source.workspaceId)), subject, level } });
+    };
+}
+
+const HIDDEN = 'This council shows its members’ votes to its owner only.';
+const REASONS_FOR_AGENTS: Readonly<Record<TallyReason, string>> = {
+    approved: 'approved', unopposed: 'nobody has to vote on it', stale_declarations: 'nobody has to vote on it, and what the members named is too old', blocking_objections: 'there are objections that stop it',
+    not_enough_approval: 'too few approved it', silence: 'a member who must vote stayed silent', no_quorum: 'too few of those who must vote did',
+};
+
+/** How often the councils are looked at when nothing happens: a deadline is noticed within this, and at once after a start. */
+const EVERY_MS = 30_000;
+
+/** Looks now, every half minute, and after each change (`onChange`): a pass that finds nothing sends nothing. */
+export function startCouncilNotices(notices: CouncilNotices, onChange: (listener: () => void) => () => void): { stop(): void } {
+    const look = (): void => { void notices.tick(); };
+    const timer = setInterval(look, EVERY_MS);
+    timer.unref?.();
+    const off = onChange(look);
+    look();
+    return { stop: () => { notices.stop(); clearInterval(timer); off(); } };
+}

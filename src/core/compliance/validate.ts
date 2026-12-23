@@ -36,9 +36,9 @@ const ID_IN_TEXT = new RegExp(`(?<![A-Za-z0-9])(?:OBL|REQ|CTRL|GUIDE|FORM|SRC)-$
  * (dates, sources, a source's address) is not repeated here.
  */
 const EVERY = ['title', 'not_claims?[].sentence', 'not_claims?[].because'];
-const ANSWERS = ['answers?[].ask', 'answers?[].answer'];
+const ANSWERS = ['answers?[].ask', 'answers?[].answer', 'answers?[].see?[]'];
 const REQUIRED: Readonly<Record<ComplianceKind, readonly string[]>> = {
-    obligations: [...EVERY, ...ANSWERS, 'nature', 'summary', 'applies_to', 'questions[].id', 'questions[].ask', 'questions[].no_means', 'deadlines[].who', 'deadlines[].trigger', 'deadlines[].notify', 'deadlines[].within'],
+    obligations: [...EVERY, ...ANSWERS, 'nature', 'summary', 'applies_to', 'also_called?[]', 'questions[].id', 'questions[].ask', 'questions[].no_means', 'deadlines[].who', 'deadlines[].trigger', 'deadlines[].notify', 'deadlines[].within'],
     requirements: [...EVERY, ...ANSWERS, 'locator', 'summary'],
     controls: [...EVERY, ...ANSWERS, 'implementation', 'evidence', 'cadence', 'repo_signals[]', 'not_in_a_repo[]', 'requirement_ids[]', 'verification.method', 'verification.synthetic_target', 'verification.positive_control'],
     guides: [...EVERY, ...ANSWERS, 'when', 'steps[].title', 'steps[].text', 'steps[].refs[]', 'steps[].fills?[].form_id', 'steps[].fills?[].keys[]'],

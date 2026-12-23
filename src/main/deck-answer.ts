@@ -9,6 +9,7 @@ import type { AttentionStore } from './attention-store.js';
 import type { HostsSyncResult } from './hosts-file.js';
 import type { InboxStore } from './inbox-store.js';
 import type { TynnApprovals } from './tynn-approvals.js';
+import type { CouncilNotices } from './council-notices.js';
 import { TYNN_APPROVE } from '../core/tynn-approvals.js';
 import { runReachSetup } from './site-reach-open.js';
 
@@ -31,6 +32,8 @@ export interface DeckAnswerPorts {
     readonly approvals: { resolve(id: string, choice: 'allow' | 'deny'): boolean | Promise<boolean>; dismissExpired?(id: string): boolean | Promise<boolean> };
     /** What agents asked Tynn for (Tynn #1184). Absent or undefined = this caller may not decide one. */
     readonly tynnApprovals?: Pick<TynnApprovals, 'answer' | 'isWaiting'> | undefined;
+    /** What a council asks its owner (Tynn #866). Absent or undefined = this caller may not decide one. */
+    readonly councilNotices?: Pick<CouncilNotices, 'answer'> | undefined;
     readonly inbox: Pick<InboxStore, 'unread' | 'receive'>;
     readonly deliverToAgent?: ((agentId: string, text: string) => boolean | Promise<boolean>) | undefined;
     readonly trustCertificate?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -135,6 +138,11 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (text !== null && !(await ports.deliverToAgent?.(item.agentId!, text)) && approve) throw new Error(`approved — but ${item.agentName ?? 'the agent'} is not running, so your note was not delivered`);
             break;
         }
+        // THE PERSON DECIDES WHAT A COUNCIL COULD NOT, from here (Tynn #866), and this is the only way Genie does.
+        case 'answer-council':
+            if (!ports.councilNotices) throw new Error('only the owner of this Genie can answer this');
+            await ports.councilNotices.answer(command.id, command.optionId, command.note);
+            break;
         // An approval nobody answered in time (Tynn #1006): its notice goes; there is no verdict to give any more.
         case 'dismiss-expired-approval': {
             if (!ports.approvals.dismissExpired || !(await ports.approvals.dismissExpired(command.approvalId))) throw new Error(DECK_ITEM_GONE);
