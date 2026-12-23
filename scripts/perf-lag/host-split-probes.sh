@@ -542,7 +542,7 @@ probe "the-lock-is-a-lock" src/main/workspace-config-sync.ts \
     test/workspace-config-writer.test.ts "work on a workspace runs one at a time"
 
 probe "the-cleanup-comes-before-the-write" src/main/workspace-config-sync.ts \
-    "        await reconcileLegacyTynnConfig({ workspacePath, fs: nodeTynnConfigFs(workspacePath) });" "" \
+    "    await reconcileLegacyTynnConfig({ workspacePath, fs: own });" "" \
     test/workspace-config-writer.test.ts "removes the legacy credential"
 
 # genie#1453: a link that has not come up yet is not a link that is down
