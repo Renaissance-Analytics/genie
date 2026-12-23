@@ -13,6 +13,7 @@ import { importFlowDocument } from './flow-kinds.js';
 import type { createFlowRunner } from './flow-runner.js';
 import type { FlowRecord } from './flow-store.js';
 import type { ReviewSessions } from './review-session.js';
+import type { WorkspaceVerdict } from './workspace-verdict.js';
 
 /**
  * RUNNING THE FLOWS GENIE BRINGS (Tynn #513; core/builtin-flows.ts says why they need no arming).
@@ -52,8 +53,8 @@ export interface BuiltinFlowsDeps {
     readonly runs: Pick<ComplianceRuns, 'begin' | 'progress' | 'end'>;
     /** The session a run is done in. The ports of `run` ask it. */
     readonly review: Pick<ReviewSessions, 'refusal' | 'open' | 'end' | 'endAll'>;
-    /** The workspace's verdict. An armed flow has a person's yes behind it; these have not, so only `trusted` starts one. */
-    readonly trust: (workspaceId: string) => 'trusted' | 'untrusted' | 'unread';
+    /** The workspace's verdict (`unarmed`, workspace-verdict.ts). An armed flow has a person's yes behind it; these have not, so only `trusted` starts one. */
+    readonly trust: (workspaceId: string) => WorkspaceVerdict;
 }
 
 const refuse = (reason: string): { readonly ok: false; readonly reason: string } => ({ ok: false, reason: `${reason} Nothing was run.` });
