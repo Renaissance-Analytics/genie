@@ -457,6 +457,8 @@ export type FeatureAction =
     /** THE SIDEBAR INBOX (Tynn #1135): what Genie's hosted Mailpit caught, newest first; one message, as text (Mailpit marks it read). */
     | { kind: 'mail.list'; limit?: number }
     | { kind: 'mail.read'; id: string }
+    /** The Inbox's own button (Tynn #1242): start a Genie Mail the person stopped, or try its set-up again. */
+    | { kind: 'mail.setUp' }
     /** The GitHub panel's Refresh: Tynn reads this workspace's repos now. */
     | { kind: 'issueWatch.refresh'; workspaceId: string }
     /** STORAGE (Tynn #697): measure a workspace; move one item to its .trash; put one back; empty .trash with the person's approval. Ids only, never paths. */

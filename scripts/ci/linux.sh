@@ -43,7 +43,7 @@ ROWS=(
     typecheck unit build bundles sounds
     seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart
     trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
-    flows zip64 host-plain-node mailpit launcher-unit
+    flows zip64 host-plain-node mailpit genie-mail launcher-unit
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
     logon
@@ -685,6 +685,14 @@ row_mailpit() {
     case "$docker_state" in DOCKER\ server*) ;; *) blocked="$docker_state"; return 1 ;; esac
     npm run verify:mailpit
 }
+# Tynn #1242: on a machine with only Genie 1's Mailpit, opening the Inbox ends in a working one; Docker stopped has one button.
+# It stops and starts this machine's Docker, and leaves it up; screenshots of each state.
+row_genie-mail() {
+    need_build && need_display && need_keyring || return 1
+    say_docker
+    case "$docker_state" in "DOCKER server"*) ;; *) blocked="$docker_state"; return 1 ;; esac
+    on_display timeout 840 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/genie-mail-cdp.mjs
+}
 
 # IT PACKAGES: ci.yml's Linux leg of `it packages` (on a push there): the pinned Caddy fetched, the AppImage built with
 # electron-builder, and the cookie fuse read from what was packaged. The Windows leg's checks run in windows.ps1.
@@ -898,6 +906,7 @@ ceiling() {
         connect-roles|compliance-write|council-notices) echo 540 ;;
         tynn-approvals) echo 720 ;;
         councils-page) echo 900 ;;
+        genie-mail) echo 900 ;;
         host-update-offer) echo 540 ;;
         chat-long-lines) echo 480 ;;
         compliance-page) echo 480 ;;
@@ -1122,7 +1131,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page genie-mail host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"
