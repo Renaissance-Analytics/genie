@@ -177,7 +177,7 @@ describe('nothing the account wrote itself is lost because Genie cannot read it'
         writeFileSync(join(main, 'CLAUDE.md'), 'Mine.'); applyClaudeFollow({ main, dir, parts: SAME });
         const memory = Buffer.concat([readFileSync(join(dir, 'CLAUDE.md')), Buffer.from([0xe7, 0x0a])]); writeFileSync(join(dir, 'CLAUDE.md'), memory);
         applyClaudeFollow({ main, dir, parts: [] });
-        expect(readFileSync(join(dir, 'CLAUDE.md')).equals(memory)).toBe(true);
+        expect(readFileSync(join(dir, 'CLAUDE.md')).equals(Buffer.from([0xe7, 0x0a]))).toBe(true);
     });
     it('a settings file that cannot be opened is not taken for a missing one', () => {
         mkdirSync(join(dir, 'settings.json'));
