@@ -252,6 +252,15 @@ async function launch(tag) {
 const toast = (id) => ev((want) => document.querySelector(`[data-approval-toast^="tynnreq_${want}"]`)?.textContent ?? null, id);
 /** Whether that toast has a box for a note; null when it is not there. */
 const noteBox = (id) => ev((want) => { const t = document.querySelector(`[data-approval-toast^="tynnreq_${want}"]`); return t ? t.querySelector('[data-approval-note]') !== null : null; }, id);
+/** The passing toasts, the ones behind "+N more" too. */
+const passing = () => ev(() => { document.querySelector('[data-alert-more]')?.click(); return new Promise((r) => setTimeout(() => r([...document.querySelectorAll('[data-alert-toast]')].map((t) => t.textContent)), 300)); });
+/** A notice asks for no approval (Tynn #1210): for a while after it came, no passing toast says it again; it is on the Deck once. */
+const saidOnce = async (title) => {
+    const second = new Set();
+    for (let i = 0; i < 4; i++) { for (const t of await passing()) if (t.includes(title) || t.includes('Waits for approval')) second.add(t); await sleep(300); }
+    const onDeck = await ev((want) => window.genieTest.snapshot().then((s) => (s.deckItems ?? []).filter((i) => i.title.includes(want)).length), title);
+    return { ok: second.size === 0 && onDeck === 1, second: [...second], onDeck };
+};
 const agentRuns = (id) => ev((want) => window.genieTest.agentDetail(want).then((d) => d?.session?.running === true), id);
 const shown = (id) => until(`the toast of ${id}`, () => toast(id));
 const gone = (id) => until(`the toast of ${id} to leave`, async () => (await toast(id)) === null);
@@ -379,6 +388,8 @@ try {
     const sentBefore = tynn.posts.length;
     const lost = await until('the notice', async () => { const t = await toast('left_'); return t?.includes('cannot confirm yet that auditor was approved') ? t : null; });
     check(Boolean(lost) && lost.includes('Try again') && lost.includes('Dismiss') && (await toast('ask-4')) === null && (await noteBox('left_')) === false, '8a-what-cannot-be-confirmed-is-said-with-try-again', String(lost).slice(0, 260));
+    const once9 = await saidOnce('cannot confirm yet that auditor was approved');
+    check(once9.ok, '8e-it-is-said-and-counted-once', JSON.stringify(once9));
     await shot('9-cannot-confirm-yet');
     const autoSent = tynn.posts.length;
     check(await press('left_', 'retry') && Boolean(await until('Try again to ask Tynn', () => tynn.posts.length > autoSent, 10_000)), '8b-try-again-asks-tynn-at-once', `${sentBefore} -> ${autoSent} -> ${tynn.posts.length}`);
@@ -416,10 +427,15 @@ try {
     tynn.waiting = [request('ask-8', 'writer', 'Reviewer', 'The guide needs a second reader.')];
     await shown('ask-8');
     check((await noteBox('ask-8')) === true, '11b-CONTROL-the-request-itself-takes-a-note');
+    const asked8 = await until('the passing toast of the request', async () => { const t = await passing(); return t.some((x) => x.includes('Waits for approval') && x.includes('writer')) ? t : null; }, 6_000);
+    check(asked8 !== null, '11f-CONTROL-a-request-that-waits-has-its-passing-toast', JSON.stringify(asked8));
     await press('ask-8', 'approve');
     const stuck = await until('the notice', async () => { const t = await toast('left_'); return t?.includes('writer is approved in Tynn, but it is not running here') ? t : null; });
     const writer = (await agents()).find((a) => a.name === 'writer');
     check(Boolean(stuck) && stuck.includes('Try again') && Boolean(writer) && !(await agentRuns(writer.id)), '11c-approved-and-not-running-is-said', String(stuck).slice(0, 260));
+    const once12 = await saidOnce('writer is approved in Tynn');
+    check(once12.ok && (await until('its hand', async () => (await cueHere()) === 'genieneeds', 10_000)) === true, '11g-it-is-said-and-counted-once-and-the-workspace-shows-it', JSON.stringify({ ...once12, hand: await cueHere() }));
+    check(stuck?.includes('“Running agents cap”') === true && !stuck.includes('agent_cap'), '11h-the-cap-is-named-as-in-settings', String(stuck).slice(0, 260));
     check((await noteBox('left_')) === false, '11d-the-notice-has-no-box-for-a-note', String(await noteBox('left_')));
     const keptNow = () => JSON.parse(readFileSync(keptFile, 'utf8'));
     check(Boolean(await until('its Approve to be kept as approved', () => keptNow().length === 1 && keptNow()[0].name === 'writer' && keptNow()[0].approved === true, 10_000)), '11e-its-approve-is-kept', readFileSync(keptFile, 'utf8').slice(0, 300));

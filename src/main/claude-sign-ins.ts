@@ -128,13 +128,13 @@ export function inUseWords(count: number): string {
 }
 
 /**
- * THE CLAUDE ACCOUNT SOME WORDS NAME (its email, else its label), for a caller that has no id. One match is that account;
+ * THE ACCOUNT SOME WORDS NAME (its email, else its label), for a caller that has no id. One match is that account;
  * `'several'` when more than one answers to them (two accounts may share an email: the default-home one and one with a
  * folder of its own), which is said, never resolved to whichever comes first; `null` for none.
  */
-export function claudeAccountNamed(accounts: readonly AccountRecord[], named: string): AccountRecord | 'several' | null {
+export function claudeAccountNamed(accounts: readonly AccountRecord[], named: string, provider: 'claude' | 'codex' = 'claude'): AccountRecord | 'several' | null {
     const wanted = named.toLowerCase();
-    const matches = accounts.filter((a) => a.provider === 'claude' && (a.identity.email?.toLowerCase() === wanted || a.label === named));
+    const matches = accounts.filter((a) => a.provider === provider && (a.identity.email?.toLowerCase() === wanted || a.label === named));
     return matches.length === 0 ? null : matches.length === 1 ? matches[0]! : 'several';
 }
 
@@ -175,8 +175,11 @@ export class ClaudeSignIns {
 
     /** What windows show: each sign-in in the browser, and whether the CLI asked for a code. Never the code. */
     view(): ClaudeSignInView[] {
-        return [...this.#running.values()].map((r) => ({ accountId: r.accountId, label: r.label, state: r.code ? 'code' : 'browser', ...(r.code ? { requestId: r.code.requestId } : {}) }));
+        return [...this.#running.values()].map((r) => ({ accountId: r.accountId, label: r.label, ...this.#whose(), state: r.code ? 'code' : 'browser', ...(r.code ? { requestId: r.code.requestId } : {}) }));
     }
+
+    /** Windows show both providers' sign-ins from one list, by this: absent is Claude's. */
+    #whose(): { readonly provider?: 'codex' } { return this.#cli.provider === 'codex' ? { provider: 'codex' } : {}; }
 
     /** The sign-ins that did not finish, each with its reason and its Retry (Tynn #1160). */
     failures(): ClaudeSignInFailure[] {
@@ -210,6 +213,10 @@ export class ClaudeSignIns {
         const retry: AccountsAction = { kind: how.activate === true ? 'switch' : 'sign-in', id };
         return this.#once(`account:${id}`, account.label, async (intent) => {
             if (account.configDir !== undefined) return this.#start(account, context, { activate: how.activate === true, intent, retry });
+            // Codex's main home may still hold its sign-in (Tynn #1190): one that is signed in there is not replaced by a new folder.
+            const there = this.#cli.provider === 'codex' ? await this.#signedInNow(account) : false;
+            if (there === null) return { ok: false, reason: this.#cannotAsk(account) };
+            if (there) return { ok: false, reason: `${account.label} is signed in already.` };
             const fresh = await this.#p.addClaude({ method: 'subscription', label: account.label });
             return this.#start(fresh, context, { activate: true, intent, email: account.identity.email ?? undefined, replaces: account.id, created: true, retry });
         });
@@ -223,8 +230,7 @@ export class ClaudeSignIns {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         const named = how.label !== undefined ? { label: how.label } : {};
         const activate = how.activate !== false;
-        // Windows show both providers' failures in one list, by this name.
-        const codex = this.#cli.provider === 'codex' ? { provider: 'codex' as const } : {};
+        const codex = this.#whose();
         return this.#once(`another:${'provider' in codex ? 'codex' : method}${how.label !== undefined ? `:${how.label}` : ''}`, how.label ?? 'Another account', async (intent) => {
             const fresh = await this.#p.addClaude({ method, ...named });
             return this.#start(fresh, context, { activate, intent, created: true, retry: { kind: 'use-another', method, ...codex, ...named, ...(activate ? {} : { activate: false as const }) } });
@@ -248,15 +254,17 @@ export class ClaudeSignIns {
         const signingIn = this.#running.has(id) || this.#intents.has(`account:${id}`);
         if (signingIn && how.signIn === false) return { ok: false, reason: `${account.label} is still being signed in.` };
         if (signingIn) return this.signIn(id, context, { activate: true });
-        let signedIn: boolean | null;
-        try { signedIn = await this.#p.signedInNow(account); } catch { signedIn = null; }
-        if (signedIn === null) return { ok: false, reason: `Genie could not ask ${this.#cli.name} whether ${account.label} is signed in. Try again in a moment.` };
+        const signedIn = await this.#signedInNow(account);
+        if (signedIn === null) return { ok: false, reason: this.#cannotAsk(account) };
         if (!signedIn && how.signIn === false) return { ok: false, reason: `${account.label} is not signed in.` };
         if (!signedIn) return this.signIn(id, context, { activate: true });
         try { await this.#p.setActive(id); } catch (error) { return { ok: false, reason: words(error) }; }
         this.#p.activated(this.#cli.provider, id);
         return { ok: true };
     }
+
+    async #signedInNow(account: AccountRecord): Promise<boolean | null> { try { return await this.#p.signedInNow(account); } catch { return null; } }
+    #cannotAsk(account: AccountRecord): string { return `Genie could not ask ${this.#cli.name} whether ${account.label} is signed in. Try again in a moment.`; }
 
     cancel(id: string): boolean {
         const r = this.#running.get(id);
@@ -405,7 +413,7 @@ export class ClaudeSignIns {
     #sayFailed(running: Running, how: How, reason: string): void {
         // A click that joined it asked for more than the one that started it: Retry is what was asked for in the end.
         const retry: AccountsAction = running.activate && how.retry.kind === 'sign-in' ? { kind: 'switch', id: how.retry.id } : how.retry;
-        this.#failures.set(how.intent, { key: how.intent, accountId: running.accountId, label: running.label, reason, retry });
+        this.#failures.set(how.intent, { key: how.intent, ...this.#whose(), accountId: running.accountId, label: running.label, reason, retry });
         this.#quietly(() => this.#p.tell(reason, retry, how.intent));
     }
 

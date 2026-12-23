@@ -39,8 +39,8 @@ export function nearLimit(r: WindowReading): boolean {
 }
 
 /**
- * `signedIn` (Tynn #1160): whether the provider's CLI says somebody is signed in to it, `null` when that is not known. Absent for
- * a provider whose switch IS its own login (Codex's one home), where no other account can be signed in at the same time.
+ * `signedIn` (Tynn #1160, Codex too since issue #860): whether the provider's CLI says somebody is signed in to it, `null` when that is
+ * not known. Absent: nobody was asked, and it is offered.
  */
 export interface KnownAccount { readonly id: string; readonly provider: string; readonly label: string; readonly signedIn?: boolean | null }
 
