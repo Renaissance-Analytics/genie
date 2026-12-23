@@ -1,5 +1,5 @@
 import { answerFor, type DriverEvents, type PermissionRequestLike } from '../core/session.js';
-import { COMMAND_FILE_WORDS, CommandFiles, type CommandFilePlaces } from './command-files.js';
+import { CommandFiles, type CommandFilePlaces } from './command-files.js';
 import { skillSteps } from './skill-steps.js';
 
 /**
@@ -8,7 +8,7 @@ import { skillSteps } from './skill-steps.js';
  *
  * - a skill that is only words (skill-steps.ts);
  * - a prompt for later, unless it starts with a skill that is more than words;
- * - a write to a file, unless Claude Code runs something from it by itself (command-files.ts).
+ * - a write to a file, unless Claude Code runs something from it by itself or Genie keeps it for itself (command-files.ts).
  *
  * Every other call goes on to the setting, with a question that says what it is about.
  */
@@ -37,7 +37,10 @@ export function withToolSetting(events: DriverEvents, places: CommandFilePlaces)
                 return asks(`${said}: ${[unsure, ...steps].filter(Boolean).join(' ')}`, steps.join('\n'));
             };
             const field = WRITES[tool], path = field === undefined ? undefined : input[field];
-            if (typeof path === 'string') return await files.has(path) ? asks(`${tool} ${path}: ${COMMAND_FILE_WORDS}`) : answerFor(request, 'allow');
+            if (typeof path === 'string') {
+                const why = await files.why(path);
+                return why === null ? answerFor(request, 'allow') : asks(`${tool} ${path}: ${why}`);
+            }
             if (tool === 'Skill' && typeof input['skill'] === 'string') {
                 const { args } = input;
                 return skill(`Skill ${input['skill']}`, input['skill'], typeof args === 'string' ? args : args === undefined ? '' : JSON.stringify(args));

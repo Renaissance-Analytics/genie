@@ -1,12 +1,15 @@
 import type { Stats } from 'node:fs';
 import { readdir, readFile, readlink, realpath, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { DATA_ROOT_RULES, isGeniesOwn } from './data-root.js';
 import { absent, frontmatter, installedPlugins, managedFolder, projectsAbove, type SkillPlaces } from './skill-steps.js';
 
 /**
  * THE FILES CLAUDE CODE RUNS SOMETHING FROM BY ITSELF (Tynn #1192): its settings, its agents, its plugins, the lists of MCP
- * servers, a script one of those names, and what Genie passed at the launch. A write to one follows the agent's tool
- * setting; any other write goes through at once. What such a script loads in turn is project code, and is none of them.
+ * servers, a script one of those names, and what Genie passed at the launch. And THE FILES GENIE KEEPS FOR ITSELF
+ * (data-root.ts lists them). A write to one follows the agent's tool setting; any other write goes through at once. What such
+ * a script loads in turn is project code, and is none of them.
  *
  * A skill's file is asked about when the skill is used (skill-steps.ts), so not here, unless something uses the skill
  * without a question: a plan for later, or an agent that starts with it.
@@ -14,16 +17,22 @@ import { absent, frontmatter, installedPlugins, managedFolder, projectsAbove, ty
  * A path is looked at as it is written and as it really is (links, `..`, short names), without its letters' case.
  */
 export const COMMAND_FILE_WORDS = 'Claude Code runs what this file says by itself, without asking.';
+export const OWN_FILE_WORDS = 'Genie keeps this file for itself: its settings, its records or its sign-ins.';
+export const UNPLACED_WORDS = 'Genie cannot tell which file this is.';
 
 export interface CommandFilePlaces extends SkillPlaces {
     /** The person's home folder. */
     readonly home: string;
+    /** The data root this Genie uses. */
+    readonly root: string;
 }
 
 const FOLDERS = ['agents', 'plugins'];
 const SETTINGS = ['settings.json', 'settings.local.json'];
 const SCHEDULE = 'scheduled_tasks.json';
 const SKILL_FOLDERS = ['skills', 'commands'];
+/** A folder prism-acp makes in the temp folder: the program that asks, and the settings of the launch. */
+const LAUNCH_FOLDER = /^prism-acp-[a-z]+-[a-z0-9]{6}$/;
 
 /** The path's parts, to compare: Windows also reads `name.`, `name ` and `name::$DATA` as `name`. */
 export function partsOf(path: string, platform: string = process.platform): string[] {
@@ -53,8 +62,7 @@ const isBelow = ([first = '', ...more]: readonly string[], skills: boolean): boo
 /** By its names alone, wherever it is. */
 function isNamed(parts: readonly string[], skills: boolean): boolean {
     return ['.mcp.json', '.claude.json', '.lsp.json'].includes(parts.at(-1) ?? '')
-        // `prism-acp-…` is the folder with the program that asks, and the settings of the launch.
-        || parts.some((p, i) => p === '.claude-plugin' || p.startsWith('prism-acp-') || (p === '.claude' && isBelow(parts.slice(i + 1), skills)));
+        || parts.some((p, i) => p === '.claude-plugin' || (p === '.claude' && isBelow(parts.slice(i + 1), skills)));
 }
 
 const under = (parts: readonly string[], folder: readonly string[]): readonly string[] | null => (folder.length > 0 && folder.every((p, i) => parts[i] === p) ? parts.slice(folder.length) : null);
@@ -94,6 +102,8 @@ export class CommandFiles {
     #seen = '';
     #scripts: readonly (readonly string[])[] = [];
     #skills = false;
+    /** Where Genie's own files are: the root, and a part of it that is a link, each with its path in the root. */
+    #own: Promise<readonly { readonly at: string; readonly place: readonly string[] }[]> | undefined;
     /** A skill was to be run later, by its name, in this session. */
     later = false;
 
@@ -103,17 +113,38 @@ export class CommandFiles {
         this.#folders = [...new Set([...this.#projects.map((p) => join(p, '.claude')), join(places.home, '.claude'), places.configDir])];
     }
 
-    /** Whether a write to that file follows the agent's setting. One Genie cannot place does. */
-    async has(path: string): Promise<boolean> { try { return await this.#has(path); } catch { return true; } }
+    /** Whether a write to that file follows the agent's setting. */
+    async has(path: string): Promise<boolean> { return await this.why(path) !== null; }
 
-    async #has(path: string): Promise<boolean> {
-        const { cwd, home, configDir, pluginDirs = [] } = this.#places;
-        const own = path.replace(/^~(?=[\\/])/, () => home), written = isAbsolute(own) ? resolve(own) : resolve(cwd, own), real = await realPlace(written);
+    /** Why a write to that file follows the agent's setting, for the question; null when it does not. One Genie cannot place does. */
+    async why(path: string): Promise<string | null> {
+        try {
+            const { cwd, home } = this.#places;
+            const full = path.replace(/^~(?=[\\/])/, () => home), written = isAbsolute(full) ? resolve(full) : resolve(cwd, full), real = await realPlace(written);
+            if (await this.#runs(written, real)) return COMMAND_FILE_WORDS;
+            return await this.#isOwn(written, real) ? OWN_FILE_WORDS : null;
+        } catch { return UNPLACED_WORDS; }
+    }
+
+    async #isOwn(written: string, real: string): Promise<boolean> {
+        const places = await (this.#own ??= this.#ownPlaces());
+        return [written, real].map((p) => partsOf(p)).some((p) => places.some(({ at, place }) => { const below = under(p, place); return below !== null && isGeniesOwn(`${at}${below.join('/')}`); }));
+    }
+
+    async #ownPlaces(): Promise<{ at: string; place: readonly string[] }[]> {
+        const { root } = this.#places, real = partsOf(await realPlace(root));
+        const parts = await Promise.all(DATA_ROOT_RULES.map(async ({ path }) => ({ at: path, place: partsOf(await realPlace(join(root, ...path.split('/'))).catch(() => root)) })));
+        return [{ at: '', place: partsOf(resolve(root)) }, { at: '', place: real }, ...parts.filter(({ place }) => under(place, real) === null)];
+    }
+
+    async #runs(written: string, real: string): Promise<boolean> {
+        const { home, configDir, pluginDirs = [] } = this.#places;
         await this.#read();
         const skills = this.later || this.#skills, seen = [written, real].map((p) => partsOf(p));
         if (seen.some((p) => isNamed(p, skills) || this.#scripts.some((s) => s.length === p.length && under(p, s) !== null))) return true;
         if (await inSkillPlugin(written) || await inSkillPlugin(real)) return true;
         const inside = (place: string, what: (below: readonly string[]) => boolean = () => true): boolean => { const folder = partsOf(place); return seen.some((p) => { const below = under(p, folder); return below !== null && what(below); }); };
+        for (const temp of [resolve(tmpdir()), await realPlace(tmpdir())]) if (inside(temp, ([first = '']) => LAUNCH_FOLDER.test(first))) return true;
         for (const folder of this.#folders) if (inside(folder, (b) => isBelow(b, skills)) || inside(await realPlace(folder), (b) => isBelow(b, skills))) return true;
         // One of them that is itself a link: where it leads.
         const names = [...SETTINGS, SCHEDULE, ...FOLDERS, ...(skills ? SKILL_FOLDERS : [])], managed = managedFolder(this.#places);

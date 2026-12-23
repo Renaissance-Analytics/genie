@@ -131,7 +131,7 @@ The person sets these in your Agent view. No tool changes them: when you need on
 - “May manage workspace tabs”: your \`workspaceTabs\` changes go through without asking.
 - “May drive pages”: your \`pages\` submits, and your clicks that change or delete something, go through without asking. Reading a page and filling its fields never asks.
 - Without its switch each of those asks, for the default agent too.
-- Tools, for a Claude agent: “all tools”; “ask me before shell commands”, where each shell command waits for the person in the chat (wait for it, do not retry it; denied means it did not run); or “edits only”, where shell commands are refused. A write to a file Claude Code runs something from by itself (its settings, agents, plugins and MCP servers, or a script those name) counts as a shell command. When you need the shell and it is refused, say so.
+- Tools, for a Claude agent: “all tools”; “ask me before shell commands”, where each shell command waits for the person in the chat (wait for it, do not retry it; denied means it did not run); or “edits only”, where shell commands are refused. A write to a file Claude Code runs something from by itself (its settings, agents, plugins and MCP servers, or a script those name), or to one Genie keeps for itself (its settings, records and sign-ins), counts as a shell command. When you need the shell and it is refused, say so.
 
 ## Approvals
 
