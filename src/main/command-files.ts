@@ -1,6 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { DATA_ROOT_RULES, isGeniesOwn } from './data-root.js';
+import { GitFiles } from './git-files.js';
 import { osTempFolder } from './paths.js';
 import { absent, foldersAbove, partsOf, realPlace, statOf, under } from './real-place.js';
 import { frontmatter, installedPlugins, managedFolder, type SkillPlaces } from './skill-steps.js';
@@ -8,7 +9,7 @@ import { frontmatter, installedPlugins, managedFolder, type SkillPlaces } from '
 /**
  * THE FILES CLAUDE CODE RUNS SOMETHING FROM BY ITSELF (Tynn #1192): its settings, its agents, its plugins, the lists of MCP
  * servers, a script one of those names, and what Genie passed at the launch. And THE FILES GENIE KEEPS FOR ITSELF
- * (data-root.ts lists them). A write to one follows the agent's tool setting; any other write goes through at once. What such
+ * (data-root.ts lists them), and those git runs something from (git-files.ts). A write to one follows the agent's tool setting; any other write goes through at once. What such
  * a script loads in turn is project code, and is none of them.
  *
  * A skill's file is asked about when the skill is used (skill-steps.ts), so not here, unless something uses the skill
@@ -41,7 +42,7 @@ const isBelow = ([first = '', ...more]: readonly string[], skills: boolean): boo
 
 /** By its names alone, wherever it is. */
 function isNamed(parts: readonly string[], skills: boolean): boolean {
-    return ['.mcp.json', '.claude.json', '.lsp.json'].includes(parts.at(-1) ?? '')
+    return ['.mcp.json', '.claude.json'].includes(parts.at(-1) ?? '')
         || parts.some((p, i) => p === '.claude-plugin' || (p === '.claude' && isBelow(parts.slice(i + 1), skills)));
 }
 
@@ -59,13 +60,17 @@ const fieldsOf = (v: unknown): Fields => (typeof v === 'object' && v !== null ? 
 /** A command line's words, without their quotes: `"$DIR"/a.sh` is one, and `--x=a.sh` is also `a.sh`. */
 const wordsOf = (line: string): string[] => [...line.matchAll(/(?:"[^"]*"|'[^']*'|[^\s"';&|()<>])+/g)].map(([w]) => w.replace(/["']/g, '')).flatMap((w) => [w, w.slice(w.indexOf('=') + 1)]);
 
-/** The words of each command in a settings file's hooks, or in a list of MCP servers. */
+/** What a settings file can name beside its hooks: a command line, or an entry with one. */
+const PROGRAMS = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh', 'otelHeadersHelper', 'statusLine', 'subagentStatusLine', 'fileSuggestion'];
+
+/** The words of each command in a settings file, or in a list of MCP servers. */
 export function commandWords(text: string): string[] {
     let file: Fields;
     try { file = fieldsOf(JSON.parse(text.replace(/^\uFEFF/, ''))); } catch { return []; }
     const servers = [file, ...Object.values(fieldsOf(file['projects']))].flatMap((of) => Object.values(fieldsOf(fieldsOf(of)['mcpServers'])));
     const hooks = Object.values(fieldsOf(file['hooks'])).flatMap((of) => (Array.isArray(of) ? of : [])).flatMap((m: unknown) => { const list = fieldsOf(m)['hooks']; return Array.isArray(list) ? list as unknown[] : []; });
-    return [...servers, ...hooks].map(fieldsOf).flatMap(({ command, args }) => [
+    const programs = PROGRAMS.map((key) => file[key]).map((of) => (typeof of === 'string' ? { command: of } : of));
+    return [...servers, ...hooks, ...programs].map(fieldsOf).flatMap(({ command, args }) => [
         ...(typeof command === 'string' ? [command, ...wordsOf(command)] : []),
         ...(Array.isArray(args) ? args.filter((a): a is string => typeof a === 'string') : []),
     ]);
@@ -76,6 +81,7 @@ export class CommandFiles {
     readonly #places: CommandFilePlaces;
     readonly #projects: readonly string[];
     readonly #folders: readonly string[];
+    readonly #git: GitFiles;
     #seen = '';
     #scripts: readonly (readonly string[])[] = [];
     #skills = false;
@@ -86,6 +92,7 @@ export class CommandFiles {
 
     constructor(places: CommandFilePlaces) {
         this.#places = places;
+        this.#git = new GitFiles(places.cwd, places.home);
         this.#projects = foldersAbove(places.cwd);
         this.#folders = [...new Set([...this.#projects.map((p) => join(p, '.claude')), join(places.home, '.claude'), places.configDir])];
     }
@@ -99,7 +106,8 @@ export class CommandFiles {
             const { cwd, home } = this.#places;
             const full = path.replace(/^~(?=[\\/])/, () => home), written = isAbsolute(full) ? resolve(full) : resolve(cwd, full), real = await realPlace(written);
             if (await this.#runs(written, real)) return COMMAND_FILE_WORDS;
-            return await this.#isOwn(written, real) ? OWN_FILE_WORDS : null;
+            if (await this.#isOwn(written, real)) return OWN_FILE_WORDS;
+            return await this.#git.has(written, real) ? GIT_FILE_WORDS : null;
         } catch { return UNPLACED_WORDS; }
     }
 
