@@ -94,6 +94,8 @@ describe('what is shown', () => {
     it('A SUSPENDED MEMBER who blocks a vote says why, what waits, and one action ends it', async () => {
         const r = await councilPageRig({ workflow: { initiation: 'owner_gate' } });
         const ref = await r.propose();
+        // Its name was kept while it was here, as each pass of council-notices.ts does.
+        r.store().call('agent-b', 'name-b');
         r.world.agents.delete('agent-b');
         await r.councils.recheck();
         const of = async () => (await r.page.overview(caller())).councils[0]!.members;
