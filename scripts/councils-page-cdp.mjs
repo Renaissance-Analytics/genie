@@ -429,7 +429,7 @@ try {
         await ev(async (council, ref) => { const { id } = (await window.genieTest.councils.overview()).councils.find((c) => c.slug === council); return window.genieTest.councils.act({ kind: 'reject', council: id, ref, shown: { round: null, digest: null }, acknowledged: [], reason: '' }); }, slug, one);
     }
     const waits = await propose({ title: 'Still open' });
-    check(Boolean(await seen('[data-council-older]')) && await has(`[data-council-proposal="${waits}"]`) && !(await has(`[data-council-proposal="${ref}"]`)), '9b-the-oldest-finished-ones-wait-for-a-press', await textOf('[data-council-older]'));
+    check(Boolean(await seen(`[data-council-proposal="${waits}"]`)) && Boolean(await seen('[data-council-older]')) && !(await has(`[data-council-proposal="${ref}"]`)), '9b-the-oldest-finished-ones-wait-for-a-press', await textOf('[data-council-older]'));
     await top(true);
     await shot('15-older-proposals');
     check(await press('[data-council-older]') && Boolean(await seen(`[data-council-proposal="${ref}"]`)) && !(await has('[data-council-older]')), '9c-and-then-they-are-there');
