@@ -96,8 +96,16 @@ function turnsOf(input: CarryOverInput): string[][] {
     /** Messages Genie held, by their id, until the agent got them: their row comes before the turn they opened. */
     const held = new Map<string, string>();
     const since = input.since;
+    const inScope = ({ at }: { readonly at: number | null }): boolean => since === null || (at !== null && at > since);
+    // One that waited while the agent left is said after `since`, and written before it.
+    for (const row of input.rows) {
+        const e = row.event;
+        if (inScope(row)) continue;
+        if (e.kind === 'message' && e.pending && e.text.trim() !== '') held.set(e.pending.id, `${e.speaker === 'you' ? 'Person' : e.speaker === 'peer' ? (e.peerName ?? 'A peer') : input.agentName}: ${e.text.trim()}`);
+        else if (e.kind === 'prompt_delivery' && (e.status === 'sent' || e.status === 'unconfirmed')) held.delete(e.id);
+    }
     // A reply mail arrived in the middle of is said once, whole (Tynn #1235).
-    for (const { event: e } of wholeReplies(since === null ? input.rows : input.rows.filter(({ at }) => at !== null && at > since))) {
+    for (const { event: e } of wholeReplies(input.rows.filter(inScope))) {
         if (e.kind === 'turn') { current = []; turns.push(current); tools = new Map(); continue; }
         if (e.kind === 'message') {
             const text = e.text.trim();
