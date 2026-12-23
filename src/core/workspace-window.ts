@@ -36,8 +36,8 @@ export function workspaceHome(workspaceId: string): string {
 }
 
 /**
- * The route a window may show. A workstation window shows what it is asked. A workspace window shows its workspace's page
- * or one of its agents' — never the Dashboard, the Deck, Settings, Hosting, Flows, Knowledge, the browser, another
+ * The route a window may show. A workstation window shows what it is asked. A workspace window shows its workspace's page,
+ * its Compliance or one of its agents' — never the Dashboard, the Deck, Settings, Hosting, Flows, Knowledge, the browser, another
  * workspace, another workspace's agent or Genie's own agent; a deep link to any of them lands on the workspace's page.
  * What rides the route is kept to the workspace too: no AgentInbox flyout (the workstation's mail), no chat naming an agent
  * outside it.
@@ -45,13 +45,15 @@ export function workspaceHome(workspaceId: string): string {
 export function routeInScope(route: string, scope: WindowScope, agents: readonly { id: string; workspaceId: string }[]): string {
     if (scope.kind === 'workstation') return route;
     const home = workspaceHome(scope.workspaceId);
-    const parsed = parseRoute(route);
+    const asked = parseRoute(route);
+    // Compliance is the workspace's own (Tynn #518): with none named, this one's.
+    const parsed = asked.surface === 'compliance' && asked.workspaceId === null ? { ...asked, workspaceId: scope.workspaceId } : asked;
     const ownAgent = (id: string | null | undefined): boolean => typeof id === 'string' && agents.some((a) => a.id === id && a.workspaceId === scope.workspaceId);
-    const inside = (parsed.surface === 'workspace' && parsed.workspaceId === scope.workspaceId) || (parsed.surface === 'agent' && ownAgent(parsed.agentId));
+    const inside = ((parsed.surface === 'workspace' || parsed.surface === 'compliance') && parsed.workspaceId === scope.workspaceId) || (parsed.surface === 'agent' && ownAgent(parsed.agentId));
     if (!inside) return home;
     const dropInbox = parsed.inbox !== undefined && parsed.inbox !== null;
     const dropChat = parsed.chat !== null && !ownAgent(parsed.chat);
-    if (!dropInbox && !dropChat) return route;
+    if (!dropInbox && !dropChat) return parsed === asked ? route : formatRoute(parsed);
     return formatRoute({ ...parsed, ...(dropInbox ? { inbox: null } : {}), ...(dropChat ? { chat: null } : {}) });
 }
 

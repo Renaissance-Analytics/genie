@@ -134,7 +134,9 @@ export const NEW_COUNCIL: NewCouncil = { name: '', domain: '', subjects: [], pro
 
 export type CouncilAction =
     | { readonly kind: 'create'; readonly council: NewCouncil }
-    | { readonly kind: 'add-member' | 'remove-member'; readonly council: string; readonly member: string }
+    // One kind each: TypeScript tells them from a decision only when each has its own.
+    | { readonly kind: 'add-member'; readonly council: string; readonly member: string }
+    | { readonly kind: 'remove-member'; readonly council: string; readonly member: string }
     | { readonly kind: CouncilDecision; readonly council: string; readonly ref: string; readonly shown: Shown; readonly acknowledged: readonly number[]; readonly reason: string }
     /** `version`: the one on screen, so a change made meanwhile is not written over; 0 for a workflow that is new. */
     | { readonly kind: 'set-charter'; readonly council: string; readonly version: number; readonly charter: CharterEdit }

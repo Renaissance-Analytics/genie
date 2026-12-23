@@ -1,6 +1,6 @@
 import { readOnlyTerminals } from './read-only-terminals.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
-import { routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
+import { chatSubjectInScope, routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { useActivityFeeds } from './use-activity-feeds.js';
 import type { TynnTabHost } from '../core/tynn-pages.js';
@@ -61,6 +61,8 @@ import { TynnProjectPicker, type TynnProjectsView } from './components/TynnProje
 import { WorkspaceRuntimeModal } from './components/WorkspaceRuntimeModal.js';
 import { CouncilsSurface } from './components/CouncilsPage.js';
 import { ASK_FOR_COUNCIL, isCouncilRoute } from '../core/council-page.js';
+import { ComplianceSurface } from './components/CompliancePage.js';
+import { complianceWorkspace } from '../core/compliance-view.js';
 import { BrowserSurface, FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface, type RemoteConnectProps } from './components/FeatureSurfaces.js';
 import { InboxFlyout } from './components/InboxFlyout.js';
 import { GenieMailInbox } from './components/PersonInbox.js';
@@ -271,6 +273,8 @@ export interface ShellProps {
     loadToolOutput?: ((agentId: string, toolCallId: string) => Promise<ToolOutputReply>) | undefined;
     /** Read one image a sent message kept, from the host (Tynn #642): the chat's pills (messages are drawn only in the chat). */
     loadAttachment?: ((agentId: string, attachmentId: string) => Promise<AttachmentReply>) | undefined;
+    /** What applies in a workspace (Tynn #518): the host's, in this window or another machine's. */
+    compliance?: GenieBridge['compliance'] | undefined;
     /** The Tynn tab's door to Tynn (genie#1295); absent = no Tynn tab in this window. */
     tynnBoard?: TynnTabHost | undefined;
     /** The Tynn tab's Issues (genie#1295 I1); absent = the tab has no Issues page in this window. */
@@ -478,6 +482,7 @@ export function Shell({
     readCommits,
     loadToolOutput,
     loadAttachment,
+    compliance,
     tynnBoard,
     tynnIssues,
     onPopOutFiles,
@@ -584,6 +589,15 @@ export function Shell({
     // A read-only share's terminals send nothing that acts (Tynn #691), wherever one is drawn. One object per bridge.
     const shownTerminals = useMemo(() => (readOnly ? readOnlyTerminals(terminals) : terminals), [readOnly, terminals]);
     const parsed = parseRoute(route);
+    // COMPLIANCE OPENS ON THE WORKSPACE LAST VISITED (Tynn #518): its row names none, so the window remembers.
+    const awake = snapshot.workspaces?.filter((w) => !hiddenWorkspaces.has(w.id)) ?? null;
+    const visited = parsed.surface === 'compliance' ? parsed.workspaceId : routeWorkspace(route, snapshot.agents);
+    const lastVisited = useRef<string | null>(null);
+    useEffect(() => { if (visited !== null) lastVisited.current = visited; }, [visited]);
+    const complianceId = parsed.surface === 'compliance' ? complianceWorkspace(parsed.workspaceId, lastVisited.current, awake ?? []) : null;
+    // Whom it can ask: the agent the chat is with when it is of that workspace, else the workspace's default, else its first.
+    const complianceAgent = complianceId === null ? undefined
+        : snapshot.agents.find((a) => a.id === chatSubjectInScope(chatThread?.agentId ?? null, { kind: 'workspace', workspaceId: complianceId, readonly: false }, snapshot.agents, snapshot.workspaces));
     // The open workspace's agents' activity feeds, kept live by the host's pushes — its Dashboard's lanes.
     const activityFeeds = useActivityFeeds(activity, parsed.surface === 'workspace' ? parsed.workspaceId : null);
     const updateState = useUpdateState(updates);
@@ -700,6 +714,12 @@ export function Shell({
     const discussStep = (agentId: string, step: string): void => insertInto(agentId, (seq) => planStepInsert(agentId, step, seq));
     /** The Councils page's "Ask an agent" (Tynn #867): its chat opens with the ask in its box, and nothing is sent. */
     const askForCouncil = (agentId: string): void => insertInto(agentId, (seq) => ({ agentId, seq, pill: { id: `ask-council-${seq}`, ...ASK_FOR_COUNCIL }, focus: true }));
+    /** Compliance asks the workspace's own agent (Tynn #518): the words go into its draft, as a plan step does, and the person sends them. */
+    const askAgent = (agentId: string, text: string, label: string): void => {
+        insertSeq.current += 1;
+        setChatInsert({ agentId, seq: insertSeq.current, pill: { id: `ask-${insertSeq.current}`, text, label }, focus: true });
+        onChatAgent(agentId);
+    };
     const onInserted = useCallback((seq: number) => setChatInsert((now) => (now?.seq === seq ? null : now)), []);
     // The SAVED width (the person's), and the width it is DRAWN at: derived from it and the window on every paint and resize,
     // never written back (Tynn #787: the dock opened at 520 in a 1024 px window and squeezed the view under its 560 px).
@@ -1051,6 +1071,19 @@ export function Shell({
                     {canServe && parsed.surface === 'flows' ? <ErrorBoundary surface="Flows"><FlowsSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'hosting' ? <ErrorBoundary surface="Hosting" resetKeys={[parsed.tab]}><HostingSurface tab={parsed.tab} commandRun={parsed.commandRun} data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} adding={features.hosting?.adding ? { kind: 'site', ...features.hosting.adding } : features.services?.adding ? { kind: 'service', ...features.services.adding } : undefined} onCloseForm={() => onFeature({ kind: features.hosting?.adding ? 'hosting.cancelForm' : 'services.cancelForm' })} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={askForCouncil} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'compliance' ? (
+                        <ErrorBoundary surface="Compliance" resetKeys={[parsed.workspaceId]}>
+                            <ComplianceSurface
+                                bridge={compliance}
+                                workspaces={awake}
+                                workspaceId={complianceId}
+                                ask={complianceAgent ? { name: complianceAgent.name, run: (text) => askAgent(complianceAgent.id, text, 'Mend the compliance profile') } : undefined}
+                                onOpenFile={complianceId === null ? undefined : (path) => onNavigate(openFileRoute(complianceId, path))}
+                                readOnly={readOnly ? 'This link only reads.' : remote?.viewOnly === true ? 'This window only watches.' : null}
+                                onPickWorkspace={(workspaceId) => onNavigate(formatRoute({ ...parsed, workspaceId }))}
+                            />
+                        </ErrorBoundary>
+                    ) : null}
                     {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updateState, onCheck: () => { void updates.check(); } }} marketplace={marketplace} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onDesignSignIn }} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'browser' ? <ErrorBoundary surface="Browser"><BrowserSurface data={features} onAction={onFeature} onNavigate={onNavigate} onBrowserBounds={onBrowserBounds} /></ErrorBoundary> : null}
 
@@ -1173,6 +1206,8 @@ export function Shell({
                             workspace={workspaceFor(parsed.workspaceId)!}
                             terminals={shownTerminals}
                             readOnly={readOnly}
+                            // A window of one workspace has no sidebar, so its Compliance is reached from the workspace's bar (Tynn #518).
+                            {...(scoped && servable.includes('compliance') ? { onOpenCompliance: () => onNavigate(formatRoute({ surface: 'compliance', workspaceId: parsed.workspaceId, chat: parsed.chat, pin: parsed.pin })) } : {})}
                             files={files}
                             {...(onOpenScratchTerminal && !readOnly ? { onOpenScratchTerminal: () => onOpenScratchTerminal(parsed.workspaceId) } : {})}
                             sitePanels={sitePanels}

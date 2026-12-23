@@ -229,6 +229,12 @@ const FAMILIES: Record<string, readonly Row[]> = {
         row('councils.proposal', 'refuse', ['ui-kit', 'UI-0001']),
         row('councils.act', 'refuse', [{ kind: 'check' }]),
     ],
+    // Compliance (Tynn #510): the shared workspace's own, read and answered; never another's.
+    compliance: [
+        row('compliance.scope', 'allow', ['tynn'], [['fancy']]),
+        row('compliance.record', 'allow', ['tynn', 'OBL-SOC2'], [['fancy', 'OBL-SOC2']]),
+        row('compliance.answer', 'allow', ['tynn', { 'Q-SOC2-ASKED': 'yes' }], [['fancy', { 'Q-SOC2-ASKED': 'yes' }]]),
+    ],
     inbox: [
         // A file to one of ITS agents, by id; another workspace's agent, or a name the host would resolve anywhere, is not.
         row('inbox.sendFile', 'allow', [A, 'hi', 'a.txt', 'aGk='], [[B, 'hi', 'a.txt', 'aGk='], ['bolt@fancy', 'hi', 'a.txt', 'aGk='], ['bolt', 'hi', 'a.txt', 'aGk=']]),

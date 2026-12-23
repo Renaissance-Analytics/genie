@@ -214,6 +214,8 @@ import { staticServer } from './static-page.js';
 import { hostRemoteApi, RemoteAccessHost, RemoteAccessService } from './remote-access-host.js';
 import { accountsOwnAnswers, type AccountsPort } from './accounts-protocol.js';
 import { ActivityLogStore, ActivityRecorder, activityLogOwnAnswers, activityLogPortOf } from './activity-log-host.js';
+import { ComplianceHost } from './compliance-host.js';
+import { complianceOwnAnswers } from './compliance-protocol.js';
 import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
 import { uploadSender } from './uploads.js';
 import { sacredNameOf } from '../core/agent-adoption.js';
@@ -1525,6 +1527,8 @@ async function main(): Promise<void> {
     // Said from this host's start, as the registry and the front door are (P6-3, Tynn #1501): it rode on the host's own
     // answers, which hostRemoteApi never carried, so settings.watch answered null and the window's boot read the defaults.
     const settingsWatch = settingsWatchFeed({ data: () => settings.data(), onChange: (listener) => settings.onChange(listener) });
+    // Compliance (Tynn #510): each workspace's profile and the content scoped to it. The agents' tool (#512) takes this too.
+    const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null });
     const remoteAccessHost = await RemoteAccessHost.open({
         home,
         hostName: hostname(),
@@ -1550,7 +1554,9 @@ async function main(): Promise<void> {
                 // The activity history (Tynn #1139): this host's log, for every client, each person's own seen state.
                 ...activityLogOwnAnswers(activityPort),
                 // The councils (Tynn #867), for every client that may see them.
-                ...councilsOwnAnswers(() => councilPageNow) },
+                ...councilsOwnAnswers(() => councilPageNow),
+                // What concerns each workspace (Tynn #510): this host reads its profile, for every client.
+                ...complianceOwnAnswers(compliance) },
             // ...and the word to every client that it changed (activity-log, signal only), so each reads it again.
             activityLog,
             councils: { onChange: (listener) => { councilChanges.add(listener); return () => { councilChanges.delete(listener); }; } },

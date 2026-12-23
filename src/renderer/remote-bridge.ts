@@ -1,3 +1,4 @@
+import type { AnswerReply, RecordReply, ScopeReply } from '../core/compliance-view.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
 import { fillDeferredVisuals, type VisualPartAnswer, type VisualPostOnWire } from '../core/question-visual-parts.js';
 import { localTerminalClient } from './local-terminal-client.js';
@@ -540,6 +541,12 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 return () => { live = false; off(); };
             },
             ...(local ? { probe: async (input: { readonly action: unknown } | { readonly alert: unknown }) => { const r = await call('activityLog.probe', input); return r.ok && r.value === true; } } : {}),
+        },
+        // Compliance (Tynn #518): the host's, for every client. A refusal is shown in the host's words.
+        compliance: {
+            scope: (id) => answer<ScopeReply>('compliance.scope', id),
+            record: (id, what) => answer<RecordReply>('compliance.record', id, what),
+            answer: (id, given) => answer<AnswerReply>('compliance.answer', id, given),
         },
         ...(local ? {
             accountRetry: (agentId: string) => answer<{ ok: true } | { ok: false; reason: string }>('accountRetry', agentId),

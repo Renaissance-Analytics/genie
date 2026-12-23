@@ -1,6 +1,6 @@
 import { Button, Icon, Input, Tabs } from '@particle-academy/react-fancy';
 import type { QuestionImageDraft } from '../../core/question-images.js';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { composerKey } from '../../core/send-key.js';
 import { sendKeyNow } from '../send-key-store.js';
 
@@ -86,6 +86,7 @@ export interface MobileShellProps {
     onOpenFiles?: ((workspaceId: string) => void) | undefined;
     /** The councils (Tynn #867), at an address of theirs. */
     onOpenCouncils?: ((route: string) => void) | undefined;
+    onOpenCompliance?: ((workspaceId: string) => void) | undefined;
     /** The socket dropped and the phone is dialing again: said over this screen. */
     reconnecting?: boolean | undefined;
     /** Just paired with a PIN: how to keep Genie on this phone, once (Tynn #752); absent/`null` = not now. */
@@ -135,7 +136,7 @@ function Reconnecting() {
     );
 }
 
-export function MobileShell({ host, locked, refusal, items: reportedItems, answering, onAnswer, onAnswerForm, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, reconnecting = false, keep = null }: MobileShellProps) {
+export function MobileShell({ host, locked, refusal, items: reportedItems, answering, onAnswer, onAnswerForm, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
     const hibernated = new Set((registeredWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
     const workspaces = registeredWorkspaces?.filter((workspace) => !hibernated.has(workspace.id)) ?? registeredWorkspaces;
     const selectedWorkspace = requestedWorkspace !== null && hibernated.has(requestedWorkspace) ? null : requestedWorkspace;
@@ -167,15 +168,25 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
 
             <main data-mobile-scroll className={`${SCROLL} flex flex-col gap-3 px-4 pt-3 ${SAFE_BOTTOM}`}>
                 {keep ? <MobileKeep {...keep} /> : null}
-                {selectedWorkspace !== null && onOpenFiles ? (
-                    <Button size="xs" labelClassName="contents" type="button" data-action="open-files" onClick={() => onOpenFiles(selectedWorkspace)} className={`${BUTTON} flex items-center gap-2 self-start`}>
-                        <Icon name="folder-open" size="sm" />
-                        Files in {wsLabel(selectedWorkspace)}
-                    </Button>
+                {selectedWorkspace !== null && (onOpenFiles || onOpenCompliance) ? (
+                    <div className="flex flex-wrap gap-2">
+                        {onOpenFiles ? (
+                            <Button size="xs" labelClassName="contents" type="button" data-action="open-files" onClick={() => onOpenFiles(selectedWorkspace)} className={`${BUTTON} flex items-center gap-2`}>
+                                <Icon name="folder-open" size="sm" />
+                                Files in {wsLabel(selectedWorkspace)}
+                            </Button>
+                        ) : null}
+                        {onOpenCompliance ? (
+                            <Button size="xs" labelClassName="contents" type="button" data-action="open-compliance" onClick={() => onOpenCompliance(selectedWorkspace)} className={`${BUTTON} flex items-center gap-2`}>
+                                <Icon name="scale" size="sm" />
+                                Compliance
+                            </Button>
+                        ) : null}
+                    </div>
                 ) : null}
                 <div className="flex items-center justify-between">
                     <h1 className="text-sm font-semibold">Needs you</h1>
-                    {onOpenCouncils ? <Button type="button" size="sm" icon="scale" data-action="open-councils" onClick={() => onOpenCouncils(councilRoute())} className={TOUCH}>Councils</Button> : null}
+                    {onOpenCouncils ? <Button type="button" size="sm" icon="vote" data-action="open-councils" onClick={() => onOpenCouncils(councilRoute())} className={TOUCH}>Councils</Button> : null}
                 </div>
                 {shownItems === null ? (
                     <div data-mobile-items="loading" className="flex flex-col gap-2" aria-busy>
@@ -216,7 +227,7 @@ function NeedsYou({ item, onOpenCouncils, host, answering, onAnswer, onAnswerFor
             ) : (
                 <p className="mt-1 text-[13px]">{personLine(item.title)}</p>
             )}
-            {isCouncilRoute(item.link) && onOpenCouncils ? <Button type="button" size="sm" icon="scale" data-mobile-council={item.id} onClick={() => onOpenCouncils(item.link!)} className={`mt-2 ${TOUCH}`}>Open</Button> : null}
+            {isCouncilRoute(item.link) && onOpenCouncils ? <Button type="button" size="sm" icon="vote" data-mobile-council={item.id} onClick={() => onOpenCouncils(item.link!)} className={`mt-2 ${TOUCH}`}>Open</Button> : null}
             {questions ? (
                 <div data-mobile-question={item.id} className={`mt-2 ${QUESTION_TOUCH}`}>
                     <QuestionForm key={`${item.id}:${item.revision ?? 0}`} item={item} answering={answering} onSubmit={(selections, notes, images) => (images ? onAnswerForm?.(item, selections, notes, images) : onAnswerForm?.(item, selections, notes))} showHeaders={questions.length > 1} />
@@ -637,6 +648,22 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     {running ? null : <Button size="xs" type="button" data-action="start-agent" onClick={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</Button>}
                 </footer>
             ) : null}
+        </div>
+    );
+}
+
+/** What applies in a workspace, on the phone (Tynn #518): the desktop page's own body on a screen of its own. */
+export function MobileCompliance({ workspaceName, onBack, reconnecting = false, children }: { workspaceName: string; onBack: () => void; reconnecting?: boolean; children: ReactNode }) {
+    return (
+        <div data-mobile-compliance="" className={SCREEN}>
+            <header className={`flex shrink-0 flex-wrap items-center gap-x-2 border-b border-[var(--border-1)] bg-[var(--bg-0)] px-4 pb-3 ${SAFE_TOP}`}>
+                <Button size="xs" type="button" data-action="back" onClick={onBack} className="py-1 pr-2 text-sm text-[var(--fg-3)]">← back</Button>
+                <h1 className="text-sm font-semibold">Compliance</h1>
+                <span className="min-w-0 truncate text-sm text-[var(--fg-3)]">{workspaceName}</span>
+                <p className="w-full pt-1 text-xs text-[var(--fg-3)]">What applies, what's open. Genie never certifies anything.</p>
+            </header>
+            {reconnecting ? <Reconnecting /> : null}
+            <main data-mobile-scroll className={`${SCROLL} px-4 pt-3 ${SAFE_BOTTOM}`}>{children}</main>
         </div>
     );
 }
