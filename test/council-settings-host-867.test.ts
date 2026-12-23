@@ -231,7 +231,7 @@ describe('councils that have stopped', () => {
     });
 
     it('what is kept is state of this machine, and no proposal has the settings’ address', () => {
-        for (const p of ['runtime/councils-kept/2026-12-01T10-00-00-000Z/councils.db', 'runtime/council-requests.json']) expect(classifyDataPath(p), p).toMatchObject({ kind: 'state', travels: false });
+        for (const p of [...['', '-wal', '-shm'].map((end) => `runtime/councils-kept/2026-12-01T10-00-00-000Z/councils.db${end}`), 'runtime/council-requests.json']) expect(classifyDataPath(p), p).toMatchObject({ kind: 'state', travels: false });
         expect(SETTINGS).not.toMatch(/-\d+$/);
     });
 });

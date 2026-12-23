@@ -43,7 +43,7 @@ describe('the host keeps its own tools; the rest are the window\'s', () => {
         // processes joined in P3.3c (the book, its scheduler and the supervisor are the host's), flows in P3.3d, manageTerminals in P3.3e,
         // sites and services with Tynn #444 (P5a moved the sites, the supervisor and the engines into the host), createAgent
         // with Tynn #1015 (the host's approval queue and registry), checkIssues with Tynn #934 task #1474 (IssueWatch is the host's).
-        expect([...HOST_NATIVE_TOOLS].sort()).toEqual(['ForceTheQuestion', 'agentinbox', 'checkIssues', 'council', 'createAgent', 'flows', 'imDone', 'knowledge', 'lists', 'manageTerminals', 'mail', 'plan', 'playwright', 'processes', 'services', 'sites', 'thumbsUp'].sort());
+        expect([...HOST_NATIVE_TOOLS].sort()).toEqual(['ForceTheQuestion', 'agentinbox', 'checkIssues', 'compliance', 'council', 'createAgent', 'flows', 'imDone', 'knowledge', 'lists', 'manageTerminals', 'mail', 'plan', 'playwright', 'processes', 'services', 'sites', 'thumbsUp'].sort());
     });
 
     it('checkIssues runs in the host, window or not, and is never forwarded (Tynn #934 task #1474)', async () => {
