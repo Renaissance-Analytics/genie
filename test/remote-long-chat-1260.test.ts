@@ -29,6 +29,8 @@ afterEach(() => { (g as Genies | undefined)?.end(); vi.useRealTimers(); vi.resto
 const textOf = (r: TimedEvent | undefined): string => (r?.event as { text?: string } | undefined)?.text ?? '';
 const newest = (d: AgentDetail | null | undefined): string => /^message \d+/.exec(textOf(d?.rows.at(-1)))?.[0] ?? '';
 const events = () => g.received.map((t) => JSON.parse(t) as { kind: string; channel?: string; payload?: { rows?: { append?: unknown[]; base?: unknown } } }).filter((m) => m.kind === 'event' && m.channel === `agent:${ID}`);
+/** Answers that did not fit one frame and were sent in parts: a window is bounded, so opening one is never among them. */
+const inParts = () => g.received.filter((t) => t.includes('"answerParts"')).length;
 /** The chat as a window opens it: read, then followed. */
 async function open(client: RemoteClient, id = ID): Promise<{ shown: AgentDetail | null | undefined; heard: number; off: () => void }> {
     const view = { shown: undefined as AgentDetail | null | undefined, heard: 0, off: () => {} };
@@ -97,12 +99,19 @@ describe('a host of this release', () => {
         const view = await open(await g.connect(GUEST_OF_TYNN));
         expect(newest(view.shown)).toBe(`message ${LONG - 1}`);
         expect(view.shown?.comms?.at(-1)?.id).toBe('m199');
+        expect(inParts()).toBe(0);
+        // And what comes after: a push is not sent in parts, so one the mail made too large would be dropped.
+        g.agents.get(ID)!.rows = [...g.agents.get(ID)!.rows, row(LONG)];
+        g.changed(ID);
+        await settle();
+        expect(newest(view.shown)).toBe(`message ${LONG}`);
     });
 
     it('a phone is sent no more than fits either', async () => {
         g = await genies({ agents: [agent()] });
         const view = await open(await g.connect(OWNER, { profile: 'mobile' }));
         expect(newest(view.shown)).toBe(`message ${LONG - 1}`);
+        expect(inParts()).toBe(0);
     });
 
     it('nobody watches: nothing of the agent is sent', async () => {
