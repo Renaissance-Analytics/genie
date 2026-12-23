@@ -379,7 +379,7 @@ function useWaiting(item: DeckItem | null, onAnswer: ComplianceBodyProps['onAnsw
 const OPTION_ICON: Readonly<Record<string, string>> = { [COMPLIANCE_IGNORE_OPTION]: 'eye-off', [COMPLIANCE_UNTRACK_OPTION]: 'git-branch', [COMPLIANCE_WRITE_OPTION]: 'git-commit-horizontal', [COMPLIANCE_DROP_OPTION]: 'x' };
 const DONE: Readonly<Record<string, string>> = {
     [COMPLIANCE_IGNORE_OPTION]: 'Saved. Git leaves these files out.',
-    [COMPLIANCE_UNTRACK_OPTION]: 'Saved. The files stay on this machine; the next commit is yours to make, pulling it deletes them from other people\'s copies, and earlier commits still have them.',
+    [COMPLIANCE_UNTRACK_OPTION]: 'Saved. Git leaves out all of .ai/compliance/. The files stay on this machine; the next commit is yours to make, pulling it deletes them from other people\'s copies, and earlier commits still have them.',
     [COMPLIANCE_WRITE_OPTION]: 'Saved. Git will commit these files.',
     [COMPLIANCE_DROP_OPTION]: 'Nothing was saved.',
 };

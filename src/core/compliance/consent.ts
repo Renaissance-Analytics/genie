@@ -44,6 +44,13 @@ export const WARNING = {
     not_known: 'Genie cannot tell whether this repo is public. A gap review committed to a public repo publishes its weak spots.',
 } as const;
 
+/** What "Take out of git" takes out: the whole folder, as its path from the repo's own top (`.ai/compliance/`). */
+export interface TakenOut {
+    readonly folder: string;
+    /** Git has reports in it, and they go too. */
+    readonly reports: boolean;
+}
+
 export interface Asked {
     readonly id: string;
     readonly workspaceId: string;
@@ -53,8 +60,8 @@ export interface Asked {
     readonly waiting: readonly string[];
     /** The line Genie would add to `.gitignore`, or null when a line there would not help. */
     readonly line: string | null;
-    /** Git already has the files, and Genie can have it leave them out. */
-    readonly tracked: boolean;
+    /** Git already has the files, and Genie can have it leave them out: what goes then. */
+    readonly tracked: TakenOut | false;
     readonly at: number;
     /** Why an answer did not do it. */
     readonly failed: string | null;
@@ -69,7 +76,7 @@ export function consentItem(a: Asked): DeckItem {
             `${a.workspaceName}: not saved yet: ${a.waiting.join(', ')}.`,
             ...(a.told === 'not_known' ? ['Genie knows a repo is private when GitHub says so on your GitHub sign-in.'] : []),
             ...(a.line === null ? [] : [`Add to .gitignore: Genie adds ${a.line} and saves; git leaves it out.`]),
-            ...(a.tracked ? ['Take out of git: git has these files already. They stay on this machine. After the next commit, pulling it deletes them from other people\'s copies. Earlier commits still have them.'] : []),
+            ...(a.tracked ? [`Take out of git: Genie takes the whole ${a.tracked.folder} folder out of git${a.tracked.reports ? ', with the reports already in git' : ''}. Its files stay on this machine. After the next commit, pulling it deletes them from other people's copies. Earlier commits still have them.`] : []),
             ...(a.line === null && !a.tracked ? ['Git already has these files, or does not answer here, so a line in .gitignore would not keep them out.'] : []),
             'Write anyway: Genie saves it where git will commit it, and remembers that for this workspace.',
         ].join(' '),

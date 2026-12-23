@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { renameOver } from '../core/atomic-rename.js';
 import { COMPLIANCE_DROP_OPTION, COMPLIANCE_IGNORE_OPTION, COMPLIANCE_UNTRACK_OPTION, COMPLIANCE_WRITE_OPTION, WARNING, type RepoSeen } from '../core/compliance/consent.js';
 import { COMPLIANCE_DIR, FOLDER_AWAY, PROFILE_FILE } from '../core/compliance/profile.js';
+import { REPORTS_FOLDER } from '../core/compliance/report.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import { resolveProgram } from '../core/program-lookup.js';
 import { ComplianceHeld, type HeldWrite, type Hold } from './compliance-held.js';
@@ -255,10 +256,12 @@ export class ComplianceFiles {
         if (answer === 'no-repo' && !inRepository(from)) return null;
         const seen = await this.#ports.seen(from);
         if ((await this.#ports.held.agreed(workspaceId, seen)) || seen.visibility === 'private') return null;
-        const line = answer === 'not-ignored' ? ignoreLine(folder, from)?.line ?? null : null;
+        const add = answer === 'not-ignored' ? ignoreLine(folder, from) : null;
         // Null: git cannot say, and then neither would do it.
-        const tracked = line === null ? null : await this.#ports.tracked(from, file).catch(() => null);
-        return { told: seen.visibility, repo: seen.repo, line: tracked === false ? line : null, tracked: tracked === true };
+        const tracked = add === null ? null : await this.#ports.tracked(from, file).catch(() => null);
+        // The whole folder goes, not only what waits. Where git cannot say what is in it, that is not offered either.
+        const reports = add !== null && tracked === true ? await this.#ports.tracked(add.root, `${takenOut(add)}/${REPORTS_FOLDER}`).catch(() => null) : null;
+        return { told: seen.visibility, repo: seen.repo, line: add !== null && tracked === false ? add.line : null, tracked: add !== null && reports !== null && { folder: `${takenOut(add)}/`, reports } };
     }
 
     /** Adds the line, and asks git whether it did it. */
@@ -285,7 +288,7 @@ export class ComplianceFiles {
             if (add === null || !(await this.#ports.tracked(from, file).catch(() => false))) continue;
             const not = await this.#addLine(write.folder, add, true);
             if (not !== null) return not;
-            const why = await this.#ports.untrack(add.root, add.line.slice(1, -1));
+            const why = await this.#ports.untrack(add.root, takenOut(add));
             return why === null ? this.#ignore([write]) : { why: `Git did not take these files out: ${why.replace(/\.?$/, '.')} Nothing was saved.`, again: true };
         }
         // Somebody took them out meanwhile.
@@ -331,6 +334,9 @@ function ignoreLine(folder: string, from: string): { readonly root: string; read
     // The folder, or something in it, is itself the repository: a line that ignores all of it is not offered.
     return kept === '' || kept.startsWith('..') ? null : { root, line: `/${kept}/` };
 }
+
+/** The folder "Take out of git" gives to git, from the repo's top. The warning names the same one. */
+const takenOut = (add: { readonly line: string }): string => add.line.slice(1, -1);
 
 /** The last line wins in git, so it goes at the end, in the file's own line endings; nothing else in it is touched. */
 async function appendLine(path: string, line: string, once: boolean): Promise<void> {
