@@ -33,7 +33,12 @@ export function linksOf(record: ComplianceRecord): readonly WrittenLink[] {
     if ('deadlines' in record) record.deadlines.forEach((d, i) => add('cites', ['sources'], `deadlines[${i}].source_ids`, d.source_ids));
     if ('obligation_id' in record) links.push({ from: record.id, to: record.obligation_id, type: 'part_of', kinds: ['obligations'], path: 'obligation_id' });
     if ('requirement_ids' in record) add('supports', ['requirements'], 'requirement_ids', record.requirement_ids);
-    if ('steps' in record) record.steps.forEach((s, i) => add('uses', ['obligations', 'requirements', 'controls', 'guides', 'forms'], `steps[${i}].refs`, s.refs));
+    if ('steps' in record) {
+        record.steps.forEach((s, i) => {
+            add('uses', ['obligations', 'requirements', 'controls', 'guides', 'forms'], `steps[${i}].refs`, s.refs);
+            s.fills?.forEach((f, j) => links.push({ from: record.id, to: f.form_id, type: 'uses', kinds: ['forms'], path: `steps[${i}].fills[${j}].form_id` }));
+        });
+    }
     if ('about' in record) add('about', ['obligations', 'requirements', 'controls'], 'about', record.about);
     return links;
 }

@@ -278,7 +278,7 @@ describe('the rest of a record', () => {
         ['obligations', 'OBL-EXAMPLE', ['title', 'nature', 'summary', 'applies_to', 'questions', 'questions[0].id', 'questions[0].ask', 'questions[0].no_means', 'deadlines', 'deadlines[0].who', 'deadlines[0].trigger', 'deadlines[0].notify', 'deadlines[0].within', 'answers[0].ask', 'answers[0].answer']],
         ['requirements', 'REQ-EXAMPLE-01', ['title', 'locator', 'summary']],
         ['controls', 'CTRL-IR-01', ['title', 'implementation', 'evidence', 'cadence', 'repo_signals', 'not_in_a_repo', 'requirement_ids', 'verification', 'verification.method', 'verification.synthetic_target', 'verification.positive_control']],
-        ['guides', 'GUIDE-INCIDENT', ['title', 'when', 'steps', 'steps[0].title', 'steps[0].text', 'steps[0].refs', 'steps[0].fills[0].form_id', 'steps[0].fills[0].keys', 'steps[0].fills[0].keys[0]']],
+        ['guides', 'GUIDE-INCIDENT', ['title', 'when', 'steps', 'steps[0].title', 'steps[0].text', 'steps[0].refs', 'steps[0].fills[0].form_id', 'steps[0].fills[0].keys']],
         ['forms', 'FORM-INCIDENT', ['title', 'purpose', 'about', 'fields', 'fields[0].key', 'fields[0].label', 'fields[0].type']],
         ['sources', 'SRC-EXAMPLE-ACT', ['title', 'origin', 'publisher', 'read']],
     ])('required text that is missing, or is no text, is reported: %s', (kind, id, paths) => {

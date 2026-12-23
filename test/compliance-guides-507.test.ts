@@ -142,7 +142,7 @@ describe('the questionnaire guide', () => {
     });
 
     it('says which report may be passed on by naming the record', () => {
-        const step = guide('GUIDE-QUESTIONNAIRE').steps.find((s) => /show/i.test(s.title));
+        const step = guide('GUIDE-QUESTIONNAIRE').steps.find((s) => /may show/i.test(s.title));
         expect(step?.refs).toContain('OBL-SOC2');
     });
 });
