@@ -27,7 +27,7 @@ export async function claudePlanDisplay(configDir: string | null, email: string 
 }
 
 /** What the CLI said of an account in that folder, with the display name when its plan cannot be named without it. */
-export async function withPlanDisplay<T extends { readonly email?: string | null | undefined } & ClaudePlanFacts>(status: T, configDir: string | null, ports: PlanDisplayPorts): Promise<T & { readonly planDisplayName?: string }> {
+export async function withPlanDisplay<T extends { readonly email?: string | null | undefined } & ClaudePlanFacts>(status: T, configDir: string | null, ports: PlanDisplayPorts): Promise<T & ClaudePlanFacts> {
     if (claudePlanName(status) !== MAX_UNSURE) return status;
     const planDisplayName = await claudePlanDisplay(configDir, status.email, ports);
     return planDisplayName === null ? status : { ...status, planDisplayName };

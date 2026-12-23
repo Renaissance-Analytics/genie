@@ -403,7 +403,7 @@ describe('whether a php-cgi answers', () => {
     let server: Server;
     afterEach(() => new Promise<void>((r) => { server.close(() => r()); }));
     const listen = (reply: (asked: Buffer) => Uint8Array | null) => new Promise<number>((r) => {
-        server = createServer((socket) => { socket.on('error', () => {}); socket.once('data', (asked) => { const back = reply(asked); if (back) socket.write(back); else socket.end(); }); });
+        server = createServer((socket) => { socket.on('error', () => {}); socket.once('data', (asked) => { const back = reply(typeof asked === 'string' ? Buffer.from(asked) : asked); if (back) socket.write(back); else socket.end(); }); });
         server.listen(0, '127.0.0.1', () => { const at = server.address(); r(typeof at === 'object' && at ? at.port : 0); });
     });
     it('asks the server itself, in whole FastCGI records, and takes its answer', async () => {
