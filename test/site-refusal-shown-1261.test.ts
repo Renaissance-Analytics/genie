@@ -17,6 +17,8 @@ import type { SiteOpen } from '../src/main/relay-site.js';
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 const TUNNEL = [-111, 'ERR_TUNNEL_CONNECTION_FAILED'] as const;
+/** What the engine says when the browser's door to the other machine is closed: it closes with the last connection. */
+const NO_DOOR = [-130, 'ERR_PROXY_CONNECTION_FAILED'] as const;
 
 /** genie-host's part, whole: the door's answer in, what the browser's process hears out. */
 function chain(answer: () => SiteOpen) {
@@ -100,7 +102,7 @@ describe('the reason goes to the browser beside the connection', () => {
     });
 });
 
-function browser(hosts: string[] = ['tracker.gen', 'docs.gen'], o: { loopback?: boolean } = {}) {
+function browser(hosts: string[] = ['tracker.gen', 'docs.gen'], o: { loopback?: boolean; machine?: () => string } = {}) {
     const views: Array<{ events: TabViewEvents; loads: string[] }> = [];
     const snapshots: BrowserSnapshot[] = [];
     let n = 0;
@@ -160,6 +162,37 @@ describe('the tab shows the reason, not the engine’s code', () => {
         t.fail(0);
         expect(t.error(0)).toBe(WORDS);
         expect(t.error(1)).toContain('ERR_TUNNEL_CONNECTION_FAILED');
+    });
+
+    it('the connection to the other machine is gone: said in words, with what to do; a reload that opens clears it', () => {
+        const t = browser([], { loopback: false, machine: () => 'studio' });
+        t.b.open('tracker.gen');
+        t.views[0]!.events.failed(...NO_DOOR, 'https://tracker.gen/', true);
+        t.views[0]!.events.loaded();
+        expect(t.error()).toBe('tracker.gen did not open: studio is not connected. Connect to it again, then open the site again.');
+        t.views[0]!.events.loading();
+        t.views[0]!.events.navigated('https://tracker.gen/', false, false);
+        t.views[0]!.events.loaded();
+        expect(t.error()).toBeNull();
+    });
+
+    it('CONTROL: while it is connected the machine’s own reason is shown, or the failure as it is', () => {
+        const t = browser([], { loopback: false, machine: () => 'studio' });
+        t.b.open('tracker.gen');
+        t.b.refused('tracker.gen', WORDS);
+        t.fail(0);
+        expect(t.error()).toBe(WORDS);
+        t.b.open('docs.gen');
+        t.views[1]!.events.failed(-324, 'ERR_EMPTY_RESPONSE', 'https://docs.gen/', true);
+        expect(t.error(1)).toContain('ERR_EMPTY_RESPONSE');
+    });
+
+    it('CONTROL: a site of this machine keeps its own failure', () => {
+        const t = browser();
+        t.b.open('tracker.gen');
+        t.views[0]!.events.failed(...NO_DOOR, 'https://tracker.gen/', true);
+        expect(t.error()).toContain('ERR_PROXY_CONNECTION_FAILED');
+        expect(t.error()).not.toContain('not connected');
     });
 
     it('an old reason is not given for a later load that failed for another cause', async () => {

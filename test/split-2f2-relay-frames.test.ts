@@ -180,7 +180,7 @@ describe('genie-host’s side: the caller’s connection owns what it opens', ()
         ]);
         expect(t.p.events({ type: 'closed', channel: 'relay_1', reason: 'gone' })).toEqual([{ type: 'closed', channel: 'relay_1', reason: 'gone' }]);
         expect(t.p.events({ type: 'step', workstationId: 'ws_alpha', step: 'relay' })).toEqual([{ type: 'step', workstationId: 'ws_alpha', step: 'relay' }]);
-        expect(t.p.events({ type: 'via', channel: 'relay_1', port: 7000, ca: 'NEW' })).toEqual([]);
+        expect(t.p.events({ type: 'via', channel: 'relay_1', workstationId: 'ws_alpha', port: 7000, ca: 'NEW' })).toEqual([]);
     });
 });
 
@@ -198,10 +198,9 @@ describe('the relay browser: this machine’s Genie browser on the caller’s ow
         expect(t.browser).toEqual([]);
     });
 
-    it('the door moving is the browser’s to hear (remoteVia), keyed by the channel’s workstation', async () => {
+    it('the door moving is the browser’s to hear (remoteVia), keyed by its workstation, on whatever connection it is', () => {
         const t = protocol();
-        await t.p.call('conn_7', 'openBrowser', ['relay_1', null, [], {}]);
-        t.p.events({ type: 'via', channel: 'relay_1', port: 7000, ca: 'NEW' });
+        t.p.events({ type: 'via', channel: 'relay_2', workstationId: 'ws_alpha', port: 7000, ca: 'NEW' });
         expect(t.vias).toEqual([['relay:ws_alpha', 7000, 'NEW']]);
     });
 });

@@ -164,6 +164,43 @@ describe('the relay member, in genie-host', () => {
         expect(doors.filter((d) => !d.closed).map((d) => d.port)).toEqual([via.port]);
     });
 
+    // A page left open when the connection went is loaded again by a reload, with nothing opened from Genie (Tynn #1261).
+    it('after a reconnect the browser is told the new door at once; a workstation nobody browsed gets none', async () => {
+        const doors: Array<{ port: number; closed: boolean; open: (host: string) => Promise<unknown> }> = [];
+        const browsers = new RemoteBrowsers(async (input) => { const d = { port: 47001 + doors.length, closed: false, open: input.open }; doors.push(d); return { port: d.port, close: () => { d.closed = true; } }; });
+        const dialled: Array<ReturnType<typeof fakeTransport>> = [];
+        const r = rig({ open: async () => { const t = fakeTransport(); dialled.push(t); return { ok: true, transport: t.transport }; } }, browsers);
+        const vias = () => r.events.map((e) => e.event).filter((e) => e.type === 'via');
+        const first = await r.service.call('window-1', 'openRelay', ['ws_alpha']) as { channel: string };
+        await r.service.call('window-1', 'browserVia', [first.channel]);
+        dialled[0]!.drop('the link is revoked');
+        expect(doors.map((d) => d.closed)).toEqual([true]);
+        const again = await r.service.call('window-2', 'openRelay', ['ws_alpha']) as { channel: string };
+        await new Promise((done) => setTimeout(done, 0));
+        expect(vias()).toEqual([{ type: 'via', channel: again.channel, workstationId: 'ws_alpha', port: 47002, ca: null }]);
+        await doors[1]!.open('app.gen');
+        expect(vias().at(-1)).toMatchObject({ port: 47002, ca: 'CA-for-app.gen' });
+        // CONTROL: no browser was ever opened on this one, so no door is made for it.
+        await r.service.call('window-1', 'openRelay', ['ws_beta']);
+        await new Promise((done) => setTimeout(done, 0));
+        expect(doors).toHaveLength(2);
+    });
+
+    it('a connection that never browsed keeps the site open when the one that did goes', async () => {
+        const doors: Array<{ closed: boolean; open: (host: string) => Promise<unknown> }> = [];
+        const browsers = new RemoteBrowsers(async (input) => { const d = { closed: false, open: input.open }; doors.push(d); return { port: 47001, close: () => { d.closed = true; } }; });
+        const dialled: Array<ReturnType<typeof fakeTransport>> = [];
+        const r = rig({ open: async () => { const t = fakeTransport(); dialled.push(t); return { ok: true, transport: t.transport }; } }, browsers);
+        await r.service.call('window-1', 'openRelay', ['ws_alpha']);
+        const two = await r.service.call('window-2', 'openRelay', ['ws_alpha']) as { channel: string };
+        await r.service.call('window-2', 'browserVia', [two.channel]);
+        dialled[1]!.drop('that window closed');
+        expect(doors.map((d) => d.closed)).toEqual([false]);
+        expect(await doors[0]!.open('app.gen')).toMatchObject({ ok: true });
+        dialled[0]!.drop('and that one');
+        expect(doors.map((d) => d.closed)).toEqual([true]);
+    });
+
     it('the window that opened it leaving ends its relay connections, and only its own', async () => {
         const r = rig();
         const { channel } = await r.service.call('window-1', 'openRelay', ['ws_alpha']) as { channel: string };

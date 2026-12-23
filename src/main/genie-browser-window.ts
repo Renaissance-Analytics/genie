@@ -79,6 +79,8 @@ export interface GenieBrowserPorts {
     readonly openExternal?: (url: string) => void;
     /** `localhost` and `127.0.0.1` are dev sites here. False for a window onto another workstation: its loopback is not ours. */
     readonly loopback?: boolean;
+    /** For a window onto another machine: that machine's name, for the words of a site it did not open (Tynn #1261). */
+    readonly machine?: () => string;
 }
 
 export type BrowserAnswer = { readonly ok: true } | { readonly ok: false; readonly error: string };
