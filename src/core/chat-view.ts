@@ -396,7 +396,7 @@ export function waitingMessages(ledger: readonly TimedEvent[]): Map<string, Chat
  * message, AND the last message growing as the agent writes it. Keyed on the count alone, a reply streamed below the
  * fold of a chat that did not move, and was seen only when the next message arrived ("when the message closes").
  */
-export function chatFollowKey(agentId: string | null, messages: readonly { readonly id: string; readonly text: string }[]): string {
+export function chatFollowKey(agentId: string | null, messages: readonly { readonly id: string; readonly text: string; readonly who?: ChatWho }[]): string {
     const last = messages[messages.length - 1];
     return `${agentId ?? ''}:${messages.length}:${last ? `${last.id}:${last.text.length}` : ''}`;
 }

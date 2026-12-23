@@ -3238,6 +3238,18 @@ export class AgentSession {
     }
 }
 
+/** Stub (Tynn #1235): every row Genie writes ends the reply being written, as today. */
+export const GENIE_ROWS: Readonly<Record<string, 'ends' | 'beside'>> = {
+    turn: 'ends',
+    stopped: 'ends',
+    finished: 'ends',
+    message: 'ends',
+    prompt_delivery: 'ends',
+    notice: 'ends',
+    plan: 'ends',
+    approval: 'ends',
+};
+
 /** An image a message sent, to be kept under the id its row names (Tynn #642). */
 interface KeptImage { readonly id: string; readonly mimeType: string; readonly data: string }
 
