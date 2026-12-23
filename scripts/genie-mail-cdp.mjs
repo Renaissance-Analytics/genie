@@ -130,9 +130,9 @@ try {
     const ws = json(join(runtime, 'workspaces.json'))?.[0]?.id; demand(ws, 'the seeded workspace');
 
     // GENIE 1's: running, one workspace on it, one mail in it.
-    const made = docker('run', '-d', '--name', GENIE1, '--restart', 'unless-stopped', '-p', `127.0.0.1:${GENIE1_SMTP}:1025`, '-p', `127.0.0.1:${GENIE1_UI}:8025`, '-e', 'MP_DATABASE=/data/mailpit.db', SAME_IMAGE);
+    const made = docker('run', '-d', '--name', GENIE1, '--restart', 'unless-stopped', '-p', `127.0.0.1:${GENIE1_SMTP}:1025`, '-p', `127.0.0.1:${GENIE1_UI}:8025`, '-v', '/data', '-e', 'MP_DATABASE=/data/mailpit.db', SAME_IMAGE);
     demand(made.ok, `Genie 1's Mailpit: ${made.out.slice(-300)}`);
-    demand(await wait(async () => (await held(GENIE1_UI)) === 0, 30_000), "Genie 1's Mailpit did not answer");
+    if (!(await wait(async () => (await held(GENIE1_UI)) === 0, 30_000))) throw new Error(`Genie 1's Mailpit did not answer: ${docker('logs', '--tail', '5', GENIE1).out.slice(-400)}`);
     await sendMail(GENIE1_SMTP, 'Caught by Genie 1');
     const genie1 = {
         id: 'svc_v1_mailpit-1.30', engine: 'mailpit', version: '1.30', scope: { kind: 'shared' }, publishedPort: GENIE1_SMTP, credentials: {}, active: true, adopted: 'v1', containerName: GENIE1,
