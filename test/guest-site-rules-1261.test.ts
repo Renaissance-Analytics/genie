@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { controlsWhole, guestSiteRefusal, OLD_HOST_REFUSAL, sharedSites, siteRefusalWords, type RouteFact, type SiteFact } from '../src/core/shared-sites.js';
+import { guestSiteRefusal, OLD_HOST_REFUSAL, sharedSites, siteRefusalWords, type RouteFact, type SiteFact } from '../src/core/shared-sites.js';
 
 /*
  * WHICH NAME A SHARE LINK'S GUEST MAY OPEN (Tynn #1261). Deny by default: only a site the host's own registry places in a
@@ -53,15 +53,6 @@ describe('a link to one workspace', () => {
     it('two workspaces with one name: the other workspace’s answer is not given', () => {
         const twice = [...SITES, site('s5', 'tracker.gen', 'other', 4105)];
         expect(ask('tracker.gen', 'shared', { sites: twice, routes: up(twice) })).toBe('tracker.gen is not a site of the workspace this link shares');
-    });
-});
-
-describe('who has the whole workstation’s sites', () => {
-    it('the owner, and a link with control of all of it; not one to a workspace, not one that only reads', () => {
-        expect(controlsWhole({ isOwner: true, workspaceId: null, readonly: false })).toBe(true);
-        expect(controlsWhole({ isOwner: false, workspaceId: null, readonly: false })).toBe(true);
-        expect(controlsWhole({ isOwner: false, workspaceId: 'shared', readonly: false })).toBe(false);
-        expect(controlsWhole({ isOwner: false, workspaceId: null, readonly: true })).toBe(false);
     });
 });
 

@@ -93,7 +93,10 @@ describe('who is a guest', () => {
     it('read from what the host said, never this machine’s own window', () => {
         expect(siteGuestOf(null)).toBeUndefined();
         expect(siteGuestOf({ connected: false, isOwner: false, workspaceId: 'shared' })).toBeUndefined();
-        expect(siteGuestOf({ connected: true, isOwner: true, workspaceId: null, readonly: true })).toBeUndefined();
+        const owner = { connected: true, isOwner: true, workspaceId: null };
+        expect(siteGuestOf(owner)).toBeUndefined();
+        // The owner's own device on a read-only link, or put on View at that machine, is refused there as anybody is (core/full-control.ts).
+        expect([siteGuestOf({ ...owner, readonly: true }), siteGuestOf({ ...owner, viewOnly: true })]).toEqual(['look', 'look']);
         const one = { connected: true, isOwner: false, workspaceId: 'shared' };
         expect(siteGuestOf(one)).toBe('open');
         expect([siteGuestOf({ ...one, readonly: true }), siteGuestOf({ ...one, viewOnly: true }), siteGuestOf({ ...one, locked: true })]).toEqual(['look', 'look', 'look']);
