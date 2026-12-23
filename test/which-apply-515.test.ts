@@ -83,7 +83,7 @@ async function host(over: { files?: Partial<ComplianceFilePorts> } = {}) {
     let events: DriverEvents | null = null;
     const review = new ReviewSessions({
         file: null, platform: 'win32', trusted: () => true, folder: () => shop(), agent: (id) => (id === AGENT ? agent : null), agentsIn: () => [agent],
-        driver: () => (o) => { events = o.events; return { start: () => undefined, prompt: (text) => { prompts.push(text as string); }, kill: () => undefined, stop: async () => undefined }; },
+        driver: () => (o) => { events = o.events; return { cliSessionId: null, start: () => undefined, prompt: (text) => { prompts.push(text as string); }, kill: () => undefined, stop: async () => undefined }; },
     });
     const store = await FlowStore.open(home);
     const engine: FlowsEngine = startFlowsEngine({
