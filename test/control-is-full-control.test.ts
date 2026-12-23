@@ -439,6 +439,21 @@ describe('a link to one workspace, with Control', () => {
         expect(asked('features.act')).toBe(0);
     });
 
+    // TWO GUARDS keep it from a setting. One sent as `features.act` is stopped where its answers are let through (above: "is
+    // refused a setting"), whatever the rule says. One with a method of its own has only THE RULE before it: hasFullControl.
+    it.each([
+        ['the program a provider runs', 'providers.chooseProgram', () => ROWS.find((r) => r.method === 'providers.chooseProgram')!.in],
+        ['how often an app may wake its own agent', 'agents.setAppWakeCap', () => ROWS.find((r) => r.method === 'agents.setAppWakeCap')!.in],
+    ])('a setting only the rule guards is refused: %s', async (_what, method, args) => {
+        const w = await admitted('W');
+        expect(await w.call(method, ...args())).toMatchObject({ ok: false, reason: 'Only the owner of alphar, or someone with full control of the whole workstation, can do that' });
+        expect(asked(method)).toBe(0);
+        // The same call from somebody with Control of the whole workstation is taken: it is the link that is refused, not the call.
+        await w.call('baton.release');
+        expect(await (await admitted('C')).call(method, ...args())).toMatchObject({ ok: true });
+        expect(asked(method)).toBe(1);
+    });
+
     it('sees that workspace’s questions, and no other’s', async () => {
         const r = (await (await admitted('W')).call('snapshot')) as unknown as { value: { deckItems: Array<{ id: string }> } };
         expect(r.value.deckItems.map((d) => d.id)).toContain('q_ours');
