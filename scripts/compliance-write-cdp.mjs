@@ -11,6 +11,10 @@
  *   1 a public repo: the warning waits      2 Add to .gitignore: saved, git leaves it out, nothing waits
  *   3 not known to be public or private     4 Write anyway: saved, and the next write asks nobody
  *   5 git already has the file: no line is offered                6 the warning in a narrow window
+ * and on the Compliance page (Tynn #519), pressed as a person presses it:
+ *   7 the warning where the answer was given     8 added to .gitignore: saved, and what applies is up to date
+ *   9 it did not work: why, and Retry            10 git has the files already     11 taken out of git
+ *   12 "Write anyway" while Genie works on it    13 written anyway
  *
  * Prints a PASS/FAIL line per check, then `### compliance-write=PASS|FAIL`; exits non-zero on FAIL.
  */
@@ -56,7 +60,7 @@ const temp = join(root, 'tmp');
 for (const d of [runtime, data, temp]) mkdirSync(d, { recursive: true });
 const git = (cwd, ...args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8' }); if (r.status !== 0) throw new Error(`git ${args[0]}: ${r.stderr}`); return r.stdout; };
 const PROFILE = join('.ai', 'compliance', 'profile.json');
-const folders = Object.fromEntries(['storefront', 'notes', 'ledger'].map((name) => {
+const folders = Object.fromEntries(['storefront', 'notes', 'ledger', 'catalog', 'blocked', 'archive', 'gallery'].map((name) => {
     const at = join(root, name);
     mkdirSync(at);
     writeFileSync(join(at, 'project.json'), `${JSON.stringify({ name, repos: [{ name, slug: 'host', path: '.' }] }, null, 2)}\n`);
@@ -64,9 +68,11 @@ const folders = Object.fromEntries(['storefront', 'notes', 'ledger'].map((name) 
     git(at, 'remote', 'add', 'origin', `https://github.com/example/${name}.git`);
     return [name, at];
 }));
-mkdirSync(join(folders.ledger, '.ai', 'compliance'), { recursive: true });
-writeFileSync(join(folders.ledger, PROFILE), '{"version":1,"answers":{}}\n');
-git(folders.ledger, 'add', '.ai');
+for (const name of ['ledger', 'archive']) {
+    mkdirSync(join(folders[name], '.ai', 'compliance'), { recursive: true });
+    writeFileSync(join(folders[name], PROFILE), '{"version":1,"answers":{}}\n');
+    git(folders[name], 'add', '.ai');
+}
 writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify(Object.entries(folders).map(([id, path]) => ({ id, path })), null, 2));
 writeFileSync(join(runtime, 'agents.json'), '[]');
 writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }, null, 2));
@@ -75,6 +81,9 @@ writeFileSync(join(genieHome, 'github.json'), JSON.stringify({ version: 1, state
 
 // ── THE FAKE GITHUB: two public repos; of `notes` it says what GitHub says of a repo this sign-in does not see ──
 const asked = [];
+/** How long GitHub takes to answer: what Genie shows meanwhile can be looked at. */
+let slow = 0;
+const PUBLIC = ['storefront', 'ledger', 'catalog', 'blocked', 'archive', 'gallery'].map((name) => `/repos/example/${name}`);
 function githubAnswers(req, res) {
     const path = (req.url ?? '/').split('?')[0];
     const reply = (status, answer) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
@@ -82,7 +91,7 @@ function githubAnswers(req, res) {
     if (path === '/user') return reply(200, { login: 'example', name: null });
     if (path === '/user/installations') return reply(200, { total_count: 0, installations: [] });
     if (path.startsWith('/repos/')) asked.push(path);
-    if (path === '/repos/example/storefront' || path === '/repos/example/ledger') return reply(200, { private: false });
+    if (PUBLIC.includes(path)) { setTimeout(() => reply(200, { private: false }), slow); return; }
     return reply(404, { message: 'Not Found' });
 }
 
@@ -225,6 +234,8 @@ const call = (method, ...args) => ev(async (name, given) => {
     });
 }, method, args);
 const answer = async (workspace, given) => (await call('compliance.answer', workspace, given)).value;
+/** Genie's line is there, once. Beside it are the lines for its agent files (src/main/agent-gitignore.ts), which it writes into every workspace. */
+const ignored = (workspace) => { try { return readFileSync(join(folders[workspace], '.gitignore'), 'utf8').split('\n').filter((l) => l === '/.ai/compliance/').length === 1; } catch { return false; } };
 const saved = (workspace) => { try { return JSON.parse(readFileSync(join(folders[workspace], PROFILE), 'utf8')).answers; } catch { return null; } };
 
 try {
@@ -245,6 +256,7 @@ try {
     const proxy = createHttpServer();
     servers.push(proxy);
     proxy.on('connect', (req, client, head) => {
+        client.on('error', () => client.destroy());
         if (req.url !== 'api.github.com:443') { client.end('HTTP/1.1 502 Only GitHub Here\r\n\r\n'); return; }
         const up = netConnect(fakePort, '127.0.0.1', () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up); });
         up.on('error', () => client.destroy());
@@ -304,6 +316,66 @@ try {
     const tracked = await shown('ledger');
     check(Boolean(tracked) && !tracked.buttons.includes('Add to .gitignore') && tracked.buttons.includes('Write anyway'), '5-a-file-git-has-gets-no-ignore-button', JSON.stringify(tracked));
     await shot('5-git-already-has-the-file');
+
+    // ── ON THE COMPLIANCE PAGE (Tynn #519) ──
+    /** A real press, where the thing is: what is covered is found here, not by a person. */
+    const pressAt = async (sel) => {
+        const p = await until(`${sel} to be pressable`, () => ev((s) => { const e = document.querySelector(s); if (!e || e.disabled) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2; return e.contains(document.elementFromPoint(x, y)) ? { x, y } : null; }, sel), 15_000);
+        if (!p) return false;
+        for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
+        return true;
+    };
+    const waits = () => ev(() => { const w = document.querySelector('[data-compliance-waiting]'); return w ? { text: w.textContent, failed: w.querySelector('[data-waiting-failed]')?.textContent ?? null, buttons: [...w.querySelectorAll('button')].map((b) => b.textContent.trim()), whole: w.getBoundingClientRect().top >= 0 && w.getBoundingClientRect().bottom <= innerHeight, cut: [...w.querySelectorAll('*')].some((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible') } : null; });
+    const settled = (option) => until(`"${option}" to be done`, () => ev((o) => document.querySelector(`[data-compliance-settled="${o}"]`)?.textContent ?? null, option), 20_000);
+    const nextAsked = () => ev(() => document.querySelector('[data-compliance-next]')?.getAttribute('data-compliance-next') ?? null);
+    /** Opens the page of one workspace and answers its first question; the warning, once it is there. */
+    const answerOnPage = async (workspace) => {
+        await ev((ws) => { window.location.hash = `#genie://compliance?workspace=${ws}`; return true; }, workspace);
+        await until(`the page of ${workspace}`, () => ev((ws) => Boolean(document.querySelector(`[data-compliance-ready="${ws}"] [data-compliance-next]`)), workspace), 20_000);
+        await pressAt('[data-compliance-next] [data-answer="yes"]');
+        return until('the warning on the page', waits, 20_000);
+    };
+
+    // Nothing older is on screen: what these pictures show is the page's own.
+    check((await press('Don’t save')) && (await gone()) === true && Object.keys(saved('ledger')).length === 0, '7a-dont-save-drops-it');
+    const onPage = await answerOnPage('catalog');
+    const before = await nextAsked();
+    check(onPage?.text.includes('This repo is public.') && ['Add to .gitignore', 'Write anyway', 'Don’t save'].every((b) => onPage.buttons.includes(b)) && !onPage.cut && (await card()) === null, '7-the-page-shows-the-warning-and-no-toast-says-it-again', JSON.stringify(onPage));
+    await shot('7-page-the-warning');
+    await pressAt('[data-waiting-option="ignore"]');
+    const added = await settled('ignore');
+    check(added?.startsWith('Saved.') === true && (await until('the next question', async () => (await nextAsked()) !== before, 10_000)) === true && Object.keys(saved('catalog') ?? {}).length === 1 && ignored('catalog'), '8-genie-adds-the-line-saves-the-answer-and-asks-the-next', JSON.stringify({ added, before, now: await nextAsked(), saved: saved('catalog'), ignored: ignored('catalog') }));
+    await shot('8-page-added-to-gitignore');
+
+    // Genie wrote its own lines there as it opened the workspace; from now on it cannot write to it.
+    rmSync(join(folders.blocked, '.gitignore'), { force: true });
+    mkdirSync(join(folders.blocked, '.gitignore'));
+    await answerOnPage('blocked');
+    await pressAt('[data-waiting-option="ignore"]');
+    const refused = await until('why it did not work', async () => { const w = await waits(); return w?.failed ? w : null; }, 20_000);
+    check(refused?.failed.includes('could not add the line') === true && refused.buttons.includes('Retry') && !refused.cut && saved('blocked') === null, '9-what-did-not-work-says-why-and-offers-retry', JSON.stringify(refused));
+    await shot('9-page-it-did-not-work');
+    rmSync(join(folders.blocked, '.gitignore'), { recursive: true });
+    await pressAt('[data-waiting-option="ignore"]');
+    check((await settled('ignore')) !== null && Object.keys(saved('blocked') ?? {}).length === 1, '9b-retried-it-is-saved');
+
+    const inGit = await answerOnPage('archive');
+    check(inGit?.buttons.includes('Take out of git') === true && !inGit.buttons.includes('Add to .gitignore') && inGit.text.includes('deletes them from other people') && inGit.whole && !inGit.cut, '10-files-git-has-can-be-taken-out-and-it-says-in-full-what-a-pull-does', JSON.stringify(inGit));
+    await shot('10-page-git-has-the-files');
+    await pressAt('[data-waiting-option="untrack"]');
+    const out11 = await settled('untrack');
+    check(out11 !== null && !git(folders.archive, 'ls-files').includes('.ai') && Object.keys(saved('archive') ?? {}).length === 1, '11-git-has-them-no-more-and-they-are-still-here', JSON.stringify({ out11, files: git(folders.archive, 'ls-files') }));
+    await shot('11-page-taken-out-of-git');
+
+    await answerOnPage('gallery');
+    slow = 4_000;
+    await pressAt('[data-waiting-option="write"]');
+    const busy = await until('its progress', () => ev(() => { const b = [...document.querySelectorAll('[data-compliance-waiting] button')]; return b.length > 0 && b.every((x) => x.disabled) && document.querySelector('[data-waiting-option="write"]')?.getAttribute('aria-busy') === 'true'; }), 3_000);
+    check(busy === true, '12-the-button-shows-its-progress-and-no-other-can-be-pressed');
+    await shot('12-page-working');
+    check((await settled('write')) !== null && Object.keys(saved('gallery') ?? {}).length === 1, '13-written-anyway');
+    slow = 0;
+    await shot('13-page-written-anyway');
 } catch (error) {
     check(false, 'the-check-threw', error instanceof Error ? error.stack ?? error.message : String(error));
 }

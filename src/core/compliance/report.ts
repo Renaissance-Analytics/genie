@@ -59,12 +59,15 @@ const oneLine = (text: string): string => text.replace(/\p{Cf}/gu, '').replace(/
 /** Words that give a result. "passed as an argument" gives none. */
 const RESULT = /(?<![a-z])(?:scor(?:e|es|ed|ing)|grade[sd]?|pass(?:ed)?(?!\s+(?:to|as|in|on|through|into|via|from|over|by|along|around|the|a|an|it)(?![a-z])))(?![a-z])/i;
 
+/** The word in a finding that gives a result, however it is written, or null. */
+const resultWord = (text: string): string | null => { const read = oneLine(text.normalize('NFKC')); return claimsIn(read)[0]?.word ?? RESULT.exec(read)?.[0] ?? null; };
+
 function findingOf(given: unknown, id: string): { readonly ok: true; readonly finding: Finding } | Refused {
     if (!isRecord(given) || typeof given.text !== 'string') return refuse(`${id} has a finding without a text.`);
     const text = oneLine(given.text);
     if (text === '' || text.length > MAX.text) return refuse(`A finding of ${id} is empty or longer than ${MAX.text} characters.`);
-    const word = claimsIn(text)[0]?.word ?? RESULT.exec(text)?.[0];
-    if (word !== undefined) return refuse(`A finding of ${id} uses "${word}", which reads as a result. Say what is there and what is not.`);
+    const word = resultWord(text);
+    if (word !== null) return refuse(`A finding of ${id} uses "${word}", which reads as a result. Say what is there and what is not.`);
     if (given.where === undefined) return { ok: true, finding: { text } };
     if (typeof given.where !== 'string' || given.where.length > MAX.where || oneLine(given.where) !== given.where || !/[./\\]/.test(given.where)) return refuse(`A finding of ${id} does not say where as a file.`);
     return { ok: true, finding: { text, where: given.where } };
@@ -138,6 +141,40 @@ export function readReport(name: string, text: string | null): EarlierReport {
     return { state: 'known', name, bodies };
 }
 
+/** One control in a report read back, for whoever asks what a review found. */
+export interface ReadControl {
+    readonly state: FindingState;
+    readonly seen: readonly string[];
+    readonly missing: readonly string[];
+    readonly ask: readonly string[];
+    /** Lines that are not as Genie writes them, or give a result. They are counted and not repeated. */
+    readonly left_out: number;
+}
+
+/**
+ * A control's part of a report, taken apart. The file is in a repo, so anybody can have changed it since: only a line in
+ * the shape Genie writes is passed on, and what a finding may not say when it is written, it may not say here.
+ */
+export function controlOf(body: string): ReadControl | null {
+    const [first, ...lines] = body.split('\n');
+    const state = (Object.keys(FINDING_STATES) as FindingState[]).find((s) => FINDING_STATES[s] === first);
+    if (state === undefined) return null;
+    const lists: Record<(typeof LISTS)[number][0], string[]> = { seen: [], missing: [], ask: [] };
+    let into: string[] | null = null, left_out = 0;
+    for (const line of lines) {
+        if (line.trim() === '') continue;
+        const label = LISTS.find(([, said]) => said === line);
+        if (label) { into = lists[label[0]]; continue; }
+        const written = line.startsWith('- ') ? line.slice(2) : null;
+        const text = written === null ? '' : written.replace(/\\([^A-Za-z0-9\s])/g, '$1');
+        // Genie escapes every mark: one that stands bare is somebody else's.
+        const marked = written === null || /[\\`*_[\]<>#|~&!@$]/.test(written.replace(/\\[^A-Za-z0-9\s]/g, ''));
+        if (into === null || marked || oneLine(text) !== text || text.length > MAX.text + MAX.where + 3 || resultWord(text) !== null) left_out += 1;
+        else into.push(text);
+    }
+    return { state, ...lists, left_out };
+}
+
 function sinceThen(input: ReportInput, earlier: EarlierReport, content: ComplianceContent): string[] {
     if (earlier.state === 'none') return ['This is the first report of this review.'];
     if (earlier.state === 'not_known') return [`What changed is not known: ${earlier.name} cannot be read.`];
@@ -179,6 +216,23 @@ export function reportText(input: ReportInput, on: IsoDate, earlier: EarlierRepo
         END,
         '',
     ].join('\n');
+}
+
+/** A report by its file: `id` is the file's name without its ending. */
+export interface ReportId {
+    readonly id: string;
+    readonly review: string;
+    readonly on: IsoDate;
+    readonly n: number;
+}
+
+/** The reports in the folder, the newest first, and how many files are none by their name (or by a name that gives a result). */
+export function reportsIn(names: readonly string[]): { readonly reports: readonly ReportId[]; readonly others: number } {
+    const reports = names.flatMap((name): ReportId[] => {
+        const m = /^((\d{4}-\d{2}-\d{2})-([a-z0-9-]+)(?:\.([1-9]\d{0,5}))?)\.md$/.exec(name);
+        return m && FLOW.test(m[3]!) && realDay(m[2]) && resultWord(m[3]!.replaceAll('-', ' ')) === null ? [{ id: m[1]!, review: m[3]!, on: m[2]!, n: Number(m[4] ?? 1) }] : [];
+    }).sort((a, b) => (a.on !== b.on ? (a.on < b.on ? 1 : -1) : a.review !== b.review ? (a.review < b.review ? -1 : 1) : b.n - a.n));
+    return { reports, others: names.length - reports.length };
 }
 
 /** `2026-12-23-gap-review.md`, then `2026-12-23-gap-review.2.md`: a review's name has no dot, so neither is read as another's. */

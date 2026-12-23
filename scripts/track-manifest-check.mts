@@ -11,9 +11,11 @@
  *   npx tsx scripts/track-manifest-check.mts <packages dir> <public key file>
  */
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readArchive } from './pack-track.mjs';
+import { APP_NOTICES, BROWSER_NOTICES, LAUNCHER_NOTICES } from './third-party-notices.mjs';
+import { licencePaths } from './track-packages.mjs';
 import { clientOf, verifyManifest, type PackageTrack } from '../src/core/track-manifest.js';
 
 const [dir, keyFile] = process.argv.slice(2);
@@ -52,6 +54,28 @@ for (const stem of stems) {
         listed.delete(e.path);
     }
     say(bad === 0 && listed.size === 0, `${stem}: ${entries.length} files, each its manifest's (${bad} wrong, ${listed.size} missing)`);
+    // The licence and the notices, read out of the package itself (Tynn #1202).
+    const packed = (path: string) => entries.find((e) => e.path === path)?.data.toString('utf8') ?? '';
+    const [licence, notice, others] = licencePaths(track) as [string, string, string];
+    say(packed(licence).includes('# PolyForm Noncommercial License 1.0.0') && packed(licence).includes('Added conditions: no rebranding'), `${stem}: carries Genie's licence (${licence})`);
+    say(packed(notice).includes('MIT License') && packed(notice).includes('SIL OPEN FONT LICENSE') && packed(notice).includes('Creative Commons Zero'), `${stem}: carries the notices of the parts others made (${notice})`);
+    // What others made (Tynn #1202): the list this build made, whole, and in it what this package is known to hold.
+    const list = packed(others);
+    const made = track === 'browser' ? BROWSER_NOTICES : readFileSync(track === 'launcher' ? LAUNCHER_NOTICES : APP_NOTICES, 'utf8');
+    const known = track === 'launcher' ? ['ed25519-dalek', 'wry', 'ureq'] : track === 'browser' ? [] : ['react-dom', 'tailwindcss', 'node-pty', 'electron-updater', '@napi-rs/keyring-win32-x64-msvc', '@napi-rs/keyring-linux-x64-gnu'];
+    say(list.length > 0 && list === made && known.every((k) => list.includes(`\n${k} `)), `${stem}: carries the third-party notices this build made (${others}, ${Math.round(Buffer.byteLength(list) / 1024)} KB, sha256 ${sha(Buffer.from(list)).slice(0, 16)})`);
+    if (track === 'client' || track === 'host') {
+        // Electron's own two, as the installed electron package has them.
+        for (const [here, there] of [['LICENSE.electron.txt', 'LICENSE'], ['LICENSES.chromium.html', 'LICENSES.chromium.html']] as const) {
+            const from = join('node_modules', 'electron', 'dist', there);
+            const have = entries.find((e) => e.path === here)?.data;
+            say(have !== undefined && existsSync(from) && sha(have) === sha(readFileSync(from)), `${stem}: carries Electron's ${here}, the installed Electron's (${Math.round((have?.length ?? 0) / 1024)} KB)`);
+        }
+    }
+    if (track === 'host') {
+        const caddy = packed('resources/runtime/LICENSE.caddy.txt');
+        say(caddy.includes('Apache License') && caddy.includes('END OF TERMS AND CONDITIONS'), `${stem}: carries Caddy's licence, whole (${Math.round(caddy.length / 1024)} KB)`);
+    }
     if (track === 'host' || track === 'browser') say(clientOf(v.manifest) !== null, `${stem}: names the client it ${track === 'host' ? 'ships with' : 'runs on'} (${v.manifest.withClient})`);
     else say(clientOf(v.manifest) === null && v.manifest.withClient === undefined, `${stem}: names no client`);
 
@@ -74,7 +98,7 @@ for (const t of ['host', 'browser']) {
     if (!stem) continue;
     const m = JSON.parse(readFileSync(join(dir, `${stem}.manifest.json`), 'utf8')) as { withClient?: string; files?: Array<{ path: string }> };
     say(m.withClient === builds.get('client'), `the ${t} names the client packed beside it (${m.withClient} = ${builds.get('client')})`);
-    if (t === 'browser') say(JSON.stringify(m.files?.map((f) => f.path)) === '["browser.json"]', 'the browser carries no second copy of the app (browser.json alone)');
+    if (t === 'browser') say(JSON.stringify(m.files?.map((f) => f.path)) === '["LICENSE","NOTICE","THIRD-PARTY-NOTICES","browser.json"]', 'the browser carries no second copy of the app (browser.json and the licence files alone)');
 }
 console.log(`### track-manifest=${failed === 0 ? 'PASS' : 'FAIL'} (${failed} failed)`);
 process.exit(failed === 0 ? 0 : 1);

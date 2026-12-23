@@ -5,8 +5,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-    COMPONENT_TRACKS, bridgeConfig, clientBuilderConfig, launcherInstallerConfig, layoutBrowser, layoutHost, layoutWindowApp, programName, trackTreeProblems,
+    COMPONENT_TRACKS, bridgeConfig, clientBuilderConfig, launcherInstallerConfig, launcherNotices, layoutBrowser, layoutHost, layoutLauncher, layoutWindowApp, licencePaths, programName, trackTreeProblems,
 } from '../scripts/track-packages.mjs';
+import { packTrack } from '../scripts/pack-track.mjs';
+import { APP_NOTICES, BROWSER_NOTICES, LAUNCHER_NOTICES } from '../scripts/third-party-notices.mjs';
 import { packagePlan } from '../scripts/win-sign-plan.mjs';
 import { runtimeFiles } from '../src/main/host-runtime.js';
 
@@ -23,7 +25,9 @@ const require = createRequire(import.meta.url);
 const yaml = (file: string) => require('js-yaml').load(readFileSync(file, 'utf8').replace(/\r\n/g, '\n')) as Record<string, unknown>;
 
 let dir: string;
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-l3-')); });
+/** Where the packages take Genie's licence and the notices from (Tynn #1202): the repository's root. */
+let root: string;
+beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-l3-')); root = join(dir, 'root'); await put(root, { LICENSE: 'the licence', NOTICE: 'the notices', [APP_NOTICES]: 'the parts of the app', [LAUNCHER_NOTICES]: 'the parts of the launcher' }); });
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
 async function put(root: string, files: Record<string, string>): Promise<void> {
@@ -119,6 +123,12 @@ describe('the client and the browser packages', () => {
         'resources/runtime/caddy.exe': 'caddy',
         'resources/runtime/caddy': 'caddy',
         'resources/icon.png': 'icon',
+        'resources/LICENSE': 'the licence',
+        'resources/NOTICE': 'the notices',
+        'resources/THIRD-PARTY-NOTICES': 'the parts of the app',
+        'resources/runtime/LICENSE.caddy.txt': 'Apache',
+        'resources/runtime/NOTICE.caddy.txt': 'Caddy',
+        'LICENSES.chromium.html': 'credits',
         'icudtl.dat': 'icu',
         'LICENSE.electron.txt': 'license',
     });
@@ -132,6 +142,7 @@ describe('the client and the browser packages', () => {
         expect(files).toContain(programName('client', platform));
         expect(files).toContain('resources/app.asar');
         expect(files).toContain('resources/icon.png');
+        for (const f of licencePaths('client')) expect(files).toContain(f);
         expect(files.filter((f) => /genie-launch|caddy/.test(f))).toEqual([]);
     });
 
@@ -139,11 +150,14 @@ describe('the client and the browser packages', () => {
         // The coordinator, 2026-11-26: while the browser is the client app run with --genie-browser, its package carries
         // only what is browser-only, and the launcher runs the installed client build its manifest names.
         const out = join(dir, 'browser');
-        await layoutBrowser({ out });
-        expect(await tree(out)).toEqual(['browser.json']);
+        await layoutBrowser({ out, root });
+        expect(await tree(out)).toEqual(['LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES', 'browser.json']);
+        expect(await readFile(join(out, 'THIRD-PARTY-NOTICES'), 'utf8')).toBe(BROWSER_NOTICES);
+        expect(BROWSER_NOTICES).not.toBe('');
+        expect(await readFile(join(out, 'NOTICE'), 'utf8')).toBe('the notices');
         expect(JSON.parse(await readFile(join(out, 'browser.json'), 'utf8'))).toEqual({ runs: 'client', args: ['--genie-browser'] });
-        expect(trackTreeProblems({ track: 'browser', platform: 'win32', arch: 'x64', files: ['browser.json'] })).toEqual([]);
-        expect(trackTreeProblems({ track: 'browser', platform: 'win32', arch: 'x64', files: ['browser.json', 'genie-client.exe', 'resources/app.asar'] }).map((p: { file: string }) => p.file).sort())
+        expect(trackTreeProblems({ track: 'browser', platform: 'win32', arch: 'x64', files: ['LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES', 'browser.json'] })).toEqual([]);
+        expect(trackTreeProblems({ track: 'browser', platform: 'win32', arch: 'x64', files: ['LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES', 'browser.json', 'genie-client.exe', 'resources/app.asar'] }).map((p: { file: string }) => p.file).sort())
             .toEqual(['genie-client.exe', 'resources/app.asar']);
     });
 });
@@ -155,6 +169,7 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
         await put(unpackedApp, {
             [exe]: 'electron binary',
             'icudtl.dat': 'icu', 'v8_context_snapshot.bin': 'v8', 'libffmpeg.so': 'ffmpeg', 'ffmpeg.dll': 'ffmpeg', 'resources.pak': 'pak',
+            'LICENSE.electron.txt': 'the licence of Electron', 'LICENSES.chromium.html': 'the credits of Chromium',
             'resources/app.asar': 'asar',
             'resources/app.asar.unpacked/node_modules/node-pty/build/Release/pty.node': 'native pty',
         });
@@ -170,16 +185,17 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
         const dist = join(dir, 'dist');
         await put(dist, { 'main/host.js': 'host', 'main/main.js': 'main', 'renderer/index.html': '<html>' });
         const caddy = join(dir, 'runtime');
-        await put(caddy, { [platform === 'win32' ? 'caddy.exe' : 'caddy']: 'caddy' });
+        await put(caddy, { [platform === 'win32' ? 'caddy.exe' : 'caddy']: 'caddy', 'LICENSE.caddy.txt': 'Apache' });
         return { unpackedApp, asar, dist, caddy, exe };
     }
 
     it.each(['win32', 'linux'] as const)('%s: genie-host, its runtime files, the bundle under app/, the natives, Caddy, and no app.asar', async (platform) => {
         const i = await inputs(platform);
         const out = join(dir, 'host');
-        await layoutHost({ unpackedApp: i.unpackedApp, asarDir: i.asar, dist: i.dist, runtimeDir: i.caddy, out, platform });
+        await layoutHost({ unpackedApp: i.unpackedApp, asarDir: i.asar, dist: i.dist, runtimeDir: i.caddy, root, out, platform });
         const files = await tree(out);
         const expected = [
+            'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'resources/runtime/LICENSE.caddy.txt',
             programName('host', platform),
             ...runtimeFiles(platform),
             'app/dist/main/host.js', 'app/dist/main/main.js', 'app/dist/renderer/index.html',
@@ -191,6 +207,10 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
         ].sort();
         expect(files).toEqual(expected);
         expect(await readFile(join(out, programName('host', platform)), 'utf8')).toBe('electron binary');
+        // The host is Electron's program and Caddy's: their licences are the ones that came with them.
+        expect(await readFile(join(out, 'LICENSES.chromium.html'), 'utf8')).toBe('the credits of Chromium');
+        expect(await readFile(join(out, 'resources/runtime/LICENSE.caddy.txt'), 'utf8')).toBe('Apache');
+        expect(await readFile(join(out, 'THIRD-PARTY-NOTICES'), 'utf8')).toBe('the parts of the app');
         // A native file is the unpacked one: the asar holds only a stub of it.
         expect(await readFile(join(out, 'app/node_modules/node-pty/build/Release/pty.node'), 'utf8')).toBe('native pty');
         // The bundle is the build's dist, host.js and all (the client's asar has none).
@@ -206,7 +226,7 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
     it('refuses a build with no host.js in it, rather than packing a host that cannot start', async () => {
         const i = await inputs('linux');
         await rm(join(i.dist, 'main', 'host.js'));
-        await expect(layoutHost({ unpackedApp: i.unpackedApp, asarDir: i.asar, dist: i.dist, runtimeDir: i.caddy, out: join(dir, 'h'), platform: 'linux' })).rejects.toThrow(/host\.js/);
+        await expect(layoutHost({ unpackedApp: i.unpackedApp, asarDir: i.asar, dist: i.dist, runtimeDir: i.caddy, root, out: join(dir, 'h'), platform: 'linux' })).rejects.toThrow(/host\.js/);
     });
 });
 
@@ -214,6 +234,7 @@ describe('what each package must hold, and must not', () => {
     const own = 'win32-x64';
     const nodePty = (p: string) => `${p}node_modules/node-pty/prebuilds/${own}/`;
     const winHostRequired = [
+        'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'resources/runtime/LICENSE.caddy.txt',
         'genie-host.exe', 'icudtl.dat', 'v8_context_snapshot.bin', 'app/dist/main/host.js', 'app/package.json', 'resources/runtime/caddy.exe',
         ...['pty.node', 'conpty.node', 'conpty_console_list.node', 'winpty.dll', 'winpty-agent.exe', 'conpty/conpty.dll', 'conpty/OpenConsole.exe'].map((f) => `${nodePty('app/')}${f}`),
         'app/node_modules/@particle-academy/fancy-pty/bin/win32-x64/fancy-pty-helper.exe',
@@ -237,19 +258,55 @@ describe('what each package must hold, and must not', () => {
     });
 
     it('a client package holds no host bundle: host.js in its app.asar fails it', () => {
-        const files = ['genie-client.exe', 'resources/app.asar'];
+        const files = ['genie-client.exe', 'resources/app.asar', ...licencePaths('client'), 'LICENSE.electron.txt', 'LICENSES.chromium.html'];
         expect(trackTreeProblems({ track: 'client', platform: 'win32', arch: 'x64', files, asarFiles: ['/dist/main/main.js'] })).toEqual([]);
         expect(trackTreeProblems({ track: 'client', platform: 'win32', arch: 'x64', files, asarFiles: ['/dist/main/main.js', '/dist/main/host.js'] }))
             .toEqual([expect.objectContaining({ file: 'resources/app.asar:/dist/main/host.js' })]);
-        expect(trackTreeProblems({ track: 'client', platform: 'win32', arch: 'x64', files: ['genie-client.exe', 'resources/app.asar', 'resources/bin/genie-launch.exe'], asarFiles: [] }))
+        expect(trackTreeProblems({ track: 'client', platform: 'win32', arch: 'x64', files: [...files, 'resources/bin/genie-launch.exe'], asarFiles: [] }))
             .toEqual([expect.objectContaining({ file: 'resources/bin/genie-launch.exe' })]);
         // The client's app.asar holds the app and its production modules, nothing of the repository (the Windows build packed
         // scripts/, test/ and CI screenshots into a 956 MiB asar: item 1126-183942-7000a7).
         expect(trackTreeProblems({ track: 'client', platform: 'win32', arch: 'x64', files, asarFiles: ['/package.json', '/dist/main/main.js', '/node_modules/react/index.js'] })).toEqual([]);
         expect(trackTreeProblems({ track: 'client', platform: 'win32', arch: 'x64', files, asarFiles: ['/dist/main/main.js', '/scripts/smoke-cdp.mjs', '/test/a.test.ts', '/session-shot-20s.png', '\\contracts\\workspace-ux.json'] }).map((p: { file: string }) => p.file))
             .toEqual(['resources/app.asar:/scripts', 'resources/app.asar:/test', 'resources/app.asar:/session-shot-20s.png', 'resources/app.asar:/contracts']);
-        expect(trackTreeProblems({ track: 'client', platform: 'win32', arch: 'x64', files: ['resources/app.asar'], asarFiles: [] }))
+        expect(trackTreeProblems({ track: 'client', platform: 'win32', arch: 'x64', files: files.filter((f) => f !== 'genie-client.exe'), asarFiles: [] }))
             .toEqual([expect.objectContaining({ file: 'genie-client.exe', why: 'missing' })]);
+    });
+});
+
+describe('every package carries Genie\'s licence and the notices (Tynn #1202)', () => {
+    it.each(['win32', 'linux'] as const)('%s: the launcher\'s package is the launcher and the three files', async (platform) => {
+        const program = join(dir, 'built-launcher');
+        await writeFile(program, 'launcher');
+        const out = join(dir, 'launcher');
+        await layoutLauncher({ program, out, platform, root });
+        expect(await tree(out)).toEqual([programName('launcher', platform), 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES'].sort());
+        expect(await readFile(join(out, 'LICENSE'), 'utf8')).toBe('the licence');
+        expect(await readFile(join(out, 'THIRD-PARTY-NOTICES'), 'utf8')).toBe('the parts of the launcher');
+        expect(trackTreeProblems({ track: 'launcher', platform, files: await tree(out) })).toEqual([]);
+    });
+
+    it.each(['client', 'browser', 'host', 'launcher'] as const)('a %s package without them is not packed', (track) => {
+        const missing = trackTreeProblems({ track, platform: 'win32', arch: 'x64', files: [] }).filter((p) => p.why === 'missing').map((p) => p.file);
+        const own = ['LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES'];
+        const electron = ['LICENSE.electron.txt', 'LICENSES.chromium.html'];
+        const need = { client: [...own.map((f) => `resources/${f}`), ...electron], browser: own, launcher: own, host: [...own, ...electron, 'resources/runtime/LICENSE.caddy.txt'] }[track];
+        expect(missing.filter((f) => /LICENSE|NOTICE/.test(f)).sort()).toEqual([...need].sort());
+    });
+
+    it.each(['win32', 'linux'] as const)('%s: an installer takes the third-party notices of the launcher from its package', async (platform) => {
+        const program = join(dir, 'built-launcher');
+        await writeFile(program, 'launcher');
+        await layoutLauncher({ program, out: join(dir, 'launcher'), platform, root });
+        await packTrack({ from: join(dir, 'launcher'), out: join(dir, 'packages'), track: 'launcher', build: '2026.12.23-1', channel: 'stable', platform, arch: 'x64' });
+        await launcherNotices({ from: join(dir, 'packages'), to: join(dir, 'beside'), platform });
+        expect(await readFile(join(dir, 'beside', 'THIRD-PARTY-NOTICES'), 'utf8')).toBe('the parts of the launcher');
+        await expect(launcherNotices({ from: join(dir, 'launcher'), to: join(dir, 'beside'), platform })).rejects.toThrow(/launcher package/);
+    });
+
+    it('a tree with no LICENSE to copy fails the build, rather than making a package without one', async () => {
+        await rm(join(root, 'LICENSE'));
+        await expect(layoutBrowser({ out: join(dir, 'b'), root })).rejects.toThrow(/LICENSE/);
     });
 });
 

@@ -2,13 +2,14 @@ import { lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/pr
 import { existsSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { renameOver } from '../core/atomic-rename.js';
-import { COMPLIANCE_DROP_OPTION, COMPLIANCE_IGNORE_OPTION, COMPLIANCE_WRITE_OPTION, WARNING, type RepoSeen } from '../core/compliance/consent.js';
+import { COMPLIANCE_DROP_OPTION, COMPLIANCE_IGNORE_OPTION, COMPLIANCE_UNTRACK_OPTION, COMPLIANCE_WRITE_OPTION, WARNING, type RepoSeen } from '../core/compliance/consent.js';
 import { COMPLIANCE_DIR, FOLDER_AWAY, PROFILE_FILE } from '../core/compliance/profile.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import { resolveProgram } from '../core/program-lookup.js';
 import { ComplianceHeld, type HeldWrite, type Hold } from './compliance-held.js';
+import { HeldMail } from './compliance-mail.js';
 import { gitIgnoredOver, type GitIgnoreAnswer } from './dotenv-sync.js';
-import { fileIsTracked } from './git-read-policy.js';
+import { fileIsTracked, GIT_NEEDS_TRUST, gitMayRun } from './git-read-policy.js';
 import { gitRemotes, repoVisibility } from './repo-visibility.js';
 import { writeJsonAtomic } from './store.js';
 import { execFileRunner } from './toolchain-runner.js';
@@ -20,10 +21,11 @@ import { confinePathSync } from './workspace-confine.js';
  *
  * WHAT A WRITE NEEDS (Tynn #511): that nobody outside can come to read it. So it goes through where git ignores the file,
  * where there is no git, and where GitHub says the repo is private. Anywhere else it is HELD, and a person is asked on
- * Genie's Deck: add the folder to .gitignore (Genie does it), write anyway, or don't save.
+ * Genie's Deck: add the folder to .gitignore, take it out of git where git has it (Genie does both), write anyway, or don't save.
  *
  * NO AGENT GIVES THAT ANSWER. `answer` has one caller, the Deck's (deck-answer.ts), and only the owner's callers are given
- * it (features-host.ts). The agents' tool gets ComplianceHost, which has nothing that answers.
+ * it (features-host.ts). The agents' tool gets ComplianceHost, which has nothing that answers. An agent whose write waits is
+ * told by mail how it ended (Tynn #512, compliance-mail.ts), so it never has to ask.
  */
 
 export type FoundText = { readonly state: 'missing' } | { readonly state: 'text'; readonly text: string } | { readonly state: 'unreadable'; readonly reason: string };
@@ -38,6 +40,12 @@ export type WriteOutcome =
 export interface CompliancePlace {
     readonly workspaceId: string;
     readonly folder: string;
+}
+
+/** The agent whose write it is, and what it is in words for the mail to it. */
+export interface Asker {
+    readonly agentId: string;
+    readonly what: string;
 }
 
 /** What to write in place of what was found, or why not. */
@@ -66,25 +74,45 @@ type Planned = { readonly ok: false; readonly reason: string } | {
     readonly still: () => Promise<boolean>;
     readonly save: (path: string) => Promise<void>;
 };
-interface Writing { readonly key: string; readonly what: string; readonly plan: () => Promise<Planned> }
+/** Why an answer did not do it, and whether the same answer may do it yet. */
+interface NotDone { readonly why: string; readonly again: boolean }
+interface Writing { readonly key: string; readonly what: string; readonly asker: Asker | null; /** Its agent was promised a mail: what for (compliance-mail.ts). */ readonly note: string | null; readonly plan: () => Promise<Planned> }
 
 export interface ComplianceFilePorts {
     readonly gitIgnored: (dir: string, file: string) => Promise<GitIgnoreAnswer>;
     /** Whether git already has the file. Thrown when git cannot say. */
     readonly tracked: (dir: string, file: string) => Promise<boolean>;
+    /** Takes a folder out of git's index and leaves it on disk. Why not, or null. */
+    readonly untrack: (root: string, path: string) => Promise<string | null>;
     readonly seen: (dir: string) => Promise<RepoSeen>;
     readonly held: ComplianceHeld;
+    readonly mail: Pick<HeldMail, 'waits' | 'ended'>;
 }
 
 /** GitHub's answer about one repo, on the sign-in there is; null when it gives none. */
 export type IsPrivate = (owner: string, repo: string) => Promise<boolean | null>;
 
 /** git by its real path: a bare name could be a program the repo brought. */
-const realPorts = (isPrivate: IsPrivate): Omit<ComplianceFilePorts, 'held'> => ({
+const realPorts = (isPrivate: IsPrivate): Omit<ComplianceFilePorts, 'held' | 'mail'> => ({
     gitIgnored: gitIgnoredOver((program, args, options) => execFileRunner(resolveProgram(program), args, options)),
     tracked: fileIsTracked,
+    untrack: untrackFolder,
     seen: (dir) => repoVisibility(dir, { remotes: gitRemotes, isPrivate }),
 });
+
+/**
+ * The index only: no commit, no file on disk, nothing else that is staged. Without `-f`, git itself refuses where what is
+ * staged is in neither the file nor the last commit, so nothing is lost that exists only there.
+ */
+async function untrackFolder(root: string, path: string): Promise<string | null> {
+    if (!(await gitMayRun(root))) return GIT_NEEDS_TRUST;
+    try {
+        const r = await execFileRunner(resolveProgram('git'), ['--literal-pathspecs', 'rm', '-r', '--cached', '--quiet', '--', path], { cwd: root, timeoutMs: 10_000 });
+        return r.exitCode === 0 ? null : r.streams.stderr.trim().split(/\r?\n/)[0]!.slice(0, 300) || `git answered ${r.exitCode}`;
+    } catch (error) {
+        return error instanceof Error ? error.message : 'git did not answer';
+    }
+}
 
 let tmpCounter = 0;
 async function writeTextAtomic(path: string, text: string): Promise<void> {
@@ -105,7 +133,7 @@ export class ComplianceFiles {
     #turn: Promise<unknown> = Promise.resolve();
 
     constructor(ports: Partial<ComplianceFilePorts> & { readonly isPrivate?: IsPrivate } = {}) {
-        this.#ports = { ...realPorts(ports.isPrivate ?? (async () => null)), ...ports, held: ports.held ?? new ComplianceHeld() };
+        this.#ports = { ...realPorts(ports.isPrivate ?? (async () => null)), ...ports, held: ports.held ?? new ComplianceHeld(), mail: ports.mail ?? new HeldMail() };
     }
 
     /** One of its files. Only no file is `missing`; everything else that is not text is `unreadable`, with why. */
@@ -129,14 +157,24 @@ export class ComplianceFiles {
         }
     }
 
+    /** The names in one of its folders; no folder is no names. Thrown when it cannot be read. */
+    async names(folder: string, sub: string): Promise<string[]> {
+        if (!isFolder(folder)) throw new Error('The workspace\'s folder is not there.');
+        try {
+            return await readdir(this.#path(folder, sub)).catch((error: unknown) => { if (codeOf(error) === 'ENOENT') return []; throw error; });
+        } catch {
+            throw new Error(`${COMPLIANCE_DIR}/${sub} cannot be read.`);
+        }
+    }
+
     /** Changes one file from what it holds: read, decided and written as one turn, whole or not at all. */
-    change(place: CompliancePlace, name: string, next: NextValue): Promise<WriteOutcome> {
-        return this.#inTurn(() => this.#write(place, { key: name, what: name === PROFILE_FILE ? 'the answers about this workspace' : name, plan: () => this.#planChange(place.folder, name, next) }));
+    change(place: CompliancePlace, name: string, next: NextValue, asker: Asker | null = null): Promise<WriteOutcome> {
+        return this.#inTurn(() => this.#write(place, { key: name, what: name === PROFILE_FILE ? 'the answers about this workspace' : name, asker, note: null, plan: () => this.#planChange(place.folder, name, next) }));
     }
 
     /** Writes a new file and never over another. */
-    add(place: CompliancePlace, folder: string, file: NewFile): Promise<WriteOutcome> {
-        return this.#inTurn(() => this.#write(place, { key: folder, what: file.what, plan: () => this.#planNew(place.folder, folder, file) }));
+    add(place: CompliancePlace, folder: string, file: NewFile, asker: Asker | null = null): Promise<WriteOutcome> {
+        return this.#inTurn(() => this.#write(place, { key: folder, what: file.what, asker, note: null, plan: () => this.#planNew(place.folder, folder, file) }));
     }
 
     /** THE PERSON'S ANSWER, from their Deck (deck-answer.ts, the only caller). What did not work is thrown in words. */
@@ -146,19 +184,24 @@ export class ComplianceFiles {
             const asked = held.asked(itemId);
             if (asked === null) throw new Error(DECK_ITEM_GONE);
             const { workspaceId, hold, waiting } = asked;
-            if (optionId === COMPLIANCE_DROP_OPTION) { held.takeAll(workspaceId); return; }
-            if (optionId === COMPLIANCE_IGNORE_OPTION && hold.line !== null) {
-                const why = await this.#ignore(waiting);
-                if (why !== null) { held.failed(workspaceId, why); throw new Error(why); }
+            if (optionId === COMPLIANCE_DROP_OPTION) {
+                for (const write of held.takeAll(workspaceId)) await this.#ports.mail.ended(write.note, 'dropped');
+                return;
+            }
+            if ((optionId === COMPLIANCE_IGNORE_OPTION && hold.line !== null) || (optionId === COMPLIANCE_UNTRACK_OPTION && hold.tracked)) {
+                const not = optionId === COMPLIANCE_UNTRACK_OPTION ? await this.#untrack(waiting) : await this.#ignore(waiting);
+                if (not !== null) { held.failed(workspaceId, not.why, not.again); throw new Error(not.why); }
             } else if (optionId === COMPLIANCE_WRITE_OPTION) {
                 await held.choose(workspaceId, hold).catch((error: unknown) => { throw new Error(`Genie could not remember your choice: ${codeOf(error)}. Nothing was saved, and it still waits.`); });
             } else throw new Error(`${optionId} is not an answer to this.`);
             // Each is decided again on what is there now. One that is held again asks again: its item says why.
             const refused: string[] = [];
-            for (const write of held.takeAll(workspaceId)) {
-                const done = await write.run();
-                if (!done.ok && done.held === undefined) refused.push(done.reason);
-            }
+            await held.quietly(async () => {
+                for (const write of held.takeAll(workspaceId)) {
+                    const done = await this.#again(write);
+                    if (!done.ok && done.held === undefined) refused.push(done.reason);
+                }
+            });
             if (refused.length > 0) throw new Error([...new Set(refused)].join(' '));
         });
     }
@@ -180,12 +223,11 @@ export class ComplianceFiles {
     }
 
     async #planNew(folder: string, sub: string, file: NewFile): Promise<Planned> {
-        if (!isFolder(folder)) return { ok: false, reason: 'The workspace\'s folder is not there. Nothing was saved.' };
         let names: string[];
         try {
-            names = await readdir(this.#path(folder, sub)).catch((error: unknown) => { if (codeOf(error) === 'ENOENT') return []; throw error; });
-        } catch {
-            return { ok: false, reason: `${COMPLIANCE_DIR}/${sub} cannot be read. Nothing was saved.` };
+            names = await this.names(folder, sub);
+        } catch (error) {
+            return { ok: false, reason: `${(error as Error).message} Nothing was saved.` };
         }
         const { name, reads } = file.place(names);
         const text = file.text(reads === null ? { state: 'missing' } : await this.read(folder, `${sub}/${reads}`), reads);
@@ -193,6 +235,14 @@ export class ComplianceFiles {
         if (Buffer.byteLength(text) > MAX_BYTES) return { ok: false, reason: 'It is too large. Nothing was saved.' };
         const still = async (): Promise<boolean> => (await this.read(folder, `${sub}/${name}`)).state === 'missing';
         return { ok: true, name: `${sub}/${name}`, changed: true, still, save: (path) => writeTextAtomic(path, text) };
+    }
+
+    /** One that waited, tried now. Its agent hears how it ended, unless it waits again. */
+    async #again(write: HeldWrite): Promise<WriteOutcome> {
+        const done = await write.run();
+        if (done.ok) await this.#ports.mail.ended(write.note, 'saved');
+        else if (done.held === undefined) await this.#ports.mail.ended(write.note, { refused: done.reason });
+        return done;
     }
 
     /** `after`: what waited before it was tried already. */
@@ -205,13 +255,19 @@ export class ComplianceFiles {
         if (!planned.changed && !held.waits(workspaceId, writing.key)) return { ok: true, path, changed: false };
         const hold = await this.#mayWrite(place, planned.name);
         if (hold !== null) {
-            const kept = held.hold(workspaceId, { key: writing.key, what: writing.what, folder, name: planned.name, run: () => this.#write(place, writing) }, hold);
-            return { ok: false, held: hold.told, reason: `Not saved yet. ${WARNING[hold.told]} ${kept ? 'It waits on Genie\'s Deck, where only a person can answer; it is lost if Genie stops before that.' : 'Too much waits on Genie\'s Deck already, so this was not kept.'}` };
+            const full = 'Too much waits on Genie\'s Deck already, so this was not kept.';
+            if (!held.room(workspaceId)) {
+                await this.#ports.mail.ended(writing.note, { refused: full });
+                return { ok: false, held: hold.told, reason: `Not saved. ${WARNING[hold.told]} ${full}` };
+            }
+            const note = writing.note ?? (writing.asker === null ? null : await this.#ports.mail.waits(writing.asker.agentId, writing.asker.what));
+            held.hold(workspaceId, { key: writing.key, what: writing.what, folder, name: planned.name, note, run: () => this.#write(place, { ...writing, note }) }, hold);
+            return { ok: false, held: hold.told, reason: `Not saved yet. ${WARNING[hold.told]} It waits on Genie's Deck, where only a person can answer; it is lost if Genie stops before that.${note === null ? '' : ' You get a mail when it is saved, when it is not, or when it is lost: do not ask again.'}` };
         }
         // What was held for the same file goes first, so that the later word stays the last one.
         const earlier = after ? [] : held.take(workspaceId, writing.key);
         if (earlier.length > 0) {
-            for (const write of earlier) await write.run();
+            for (const write of earlier) await this.#again(write);
             return this.#write(place, writing, true);
         }
         if (!planned.changed) return { ok: true, path, changed: false };
@@ -234,12 +290,14 @@ export class ComplianceFiles {
         if (answer === 'no-repo' && !inRepository(from)) return null;
         const seen = await this.#ports.seen(from);
         if ((await this.#ports.held.agreed(workspaceId, seen)) || seen.visibility === 'private') return null;
-        const helps = answer === 'not-ignored' && !(await this.#ports.tracked(from, file).catch(() => true));
-        return { told: seen.visibility, repo: seen.repo, line: helps ? ignoreLine(folder, from)?.line ?? null : null };
+        const line = answer === 'not-ignored' ? ignoreLine(folder, from)?.line ?? null : null;
+        // Null: git cannot say, and then neither would do it.
+        const tracked = line === null ? null : await this.#ports.tracked(from, file).catch(() => null);
+        return { told: seen.visibility, repo: seen.repo, line: tracked === false ? line : null, tracked: tracked === true };
     }
 
-    /** Adds the line, and asks git whether it did it. Why not, or null. */
-    async #ignore(waiting: readonly HeldWrite[]): Promise<string | null> {
+    /** Adds the line, and asks git whether it did it. */
+    async #ignore(waiting: readonly HeldWrite[]): Promise<NotDone | null> {
         for (const { folder, name } of waiting) {
             const { from, file } = this.#askedOf(folder, name);
             if (await this.#ports.tracked(from, file).catch(() => true)) continue;
@@ -247,14 +305,36 @@ export class ComplianceFiles {
             if ((await this.#ports.gitIgnored(from, file)) === 'ignored') return null;
             const add = ignoreLine(folder, from);
             if (add === null) continue;
-            try {
-                await appendLine(confinePathSync(folder, relative(folder, join(add.root, '.gitignore')), 'it was not touched'), add.line);
-            } catch (error) {
-                return `Genie could not add the line to .gitignore: ${error instanceof TypeError ? 'it is not UTF-8 text' : codeOf(error)}. Nothing was saved.`;
-            }
-            return (await this.#ports.gitIgnored(from, file)) === 'ignored' ? null : `Genie added ${add.line} to .gitignore, and git would still commit it. Nothing was saved.`;
+            const not = await this.#addLine(folder, add);
+            if (not !== null) return not;
+            return (await this.#ports.gitIgnored(from, file)) === 'ignored' ? null : { why: `Genie added ${add.line} to .gitignore, and git would still commit it. Nothing was saved.`, again: false };
         }
-        return 'A line in .gitignore does not help here any more. Nothing was saved.';
+        return { why: 'A line in .gitignore does not help here any more. Nothing was saved.', again: false };
+    }
+
+    /** Takes the folder out of git, and keeps it out. The line first: git is never left without the files and without it. */
+    async #untrack(waiting: readonly HeldWrite[]): Promise<NotDone | null> {
+        for (const write of waiting) {
+            const { from, file } = this.#askedOf(write.folder, write.name);
+            const add = ignoreLine(write.folder, from);
+            if (add === null || !(await this.#ports.tracked(from, file).catch(() => false))) continue;
+            const not = await this.#addLine(write.folder, add, true);
+            if (not !== null) return not;
+            const why = await this.#ports.untrack(add.root, add.line.slice(1, -1));
+            return why === null ? this.#ignore([write]) : { why: `Git did not take these files out: ${why.replace(/\.?$/, '.')} Nothing was saved.`, again: true };
+        }
+        // Somebody took them out meanwhile.
+        return this.#ignore(waiting);
+    }
+
+    /** `once`: not where the file has the line already. */
+    async #addLine(folder: string, add: { readonly root: string; readonly line: string }, once = false): Promise<NotDone | null> {
+        try {
+            await appendLine(confinePathSync(folder, relative(folder, join(add.root, '.gitignore')), 'it was not touched'), add.line, once);
+            return null;
+        } catch (error) {
+            return { why: `Genie could not add the line to .gitignore: ${error instanceof TypeError ? 'it is not UTF-8 text' : codeOf(error)}. Nothing was saved.`, again: true };
+        }
     }
 
     /** The nearest folder there is, and the file from there: `.ai` can be a repository of its own. */
@@ -288,10 +368,11 @@ function ignoreLine(folder: string, from: string): { readonly root: string; read
 }
 
 /** The last line wins in git, so it goes at the end, in the file's own line endings; nothing else in it is touched. */
-async function appendLine(path: string, line: string): Promise<void> {
+async function appendLine(path: string, line: string, once: boolean): Promise<void> {
     const is = await lstat(path).catch((error: unknown) => { if (codeOf(error) === 'ENOENT') return null; throw error; });
     if (is !== null && !is.isFile()) throw Object.assign(new Error('not a file'), { code: 'it is not a file' });
     const before = is === null ? '' : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await readFile(path));
+    if (once && before.split(/\r?\n/).includes(line)) return;
     const eol = before.includes('\r\n') ? '\r\n' : '\n';
     await writeTextAtomic(path, `${before}${before === '' || before.endsWith('\n') ? '' : eol}${line}${eol}`);
 }
