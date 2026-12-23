@@ -707,6 +707,7 @@ export class SessionHost {
     /** The workspace's managed-service variables now, for a session starting (serviceEnvDriverOptions). Absent = none. */
     readonly #serviceEnvFor: ((workspaceId: string) => Readonly<Record<string, string>>) | undefined;
     readonly #prepareAccount: ((account: AccountRecord) => void) | undefined;
+    readonly #accountReady: ((account: AccountRecord) => string | null) | undefined;
     readonly #trustedLaunch: ((account: AccountRecord, cwd: string) => void) | undefined;
     readonly #clock: () => number;
     readonly #running = new Map<AgentId, Running>();
@@ -948,6 +949,7 @@ export class SessionHost {
         this.#onMcpServers = options.onMcpServers;
         this.#serviceEnvFor = options.serviceEnvFor;
         this.#prepareAccount = options.prepareAccount;
+        this.#accountReady = options.accountReady;
         this.#trustedLaunch = options.trustedLaunch;
         this.#clock = options.clock ?? (() => Date.now());
         this.#processTree = options.processTree;
@@ -1313,6 +1315,9 @@ export class SessionHost {
             this.refusals.set(record.id, blocked); this.#emit(record.id);
             return { ok: false, reason: blocked, ...(held ? { held: true as const } : {}) };
         }
+        // Nor on an account whose folder does not share the conversations (Tynn #1190): looked at, and put right, before every start.
+        const notReady = account ? this.#accountReady?.(account) ?? null : null;
+        if (notReady !== null) { this.refusals.set(record.id, notReady); this.#emit(record.id); return { ok: false, reason: notReady }; }
         // Genie's provided servers after the rest (Tynn #1017), unless off for this agent or its workspace, read per launch.
         const withBuiltIn = (servers: readonly McpServer[]): readonly McpServer[] => {
             const off = new Set(mcpOffFor(record, this.#workspaceMcpOffFor?.(record) ?? []));
@@ -1342,6 +1347,7 @@ export class SessionHost {
             // the person's Untrust can land meanwhile. A start read as trusted that is not trusted now starts nothing. The
             // other way (read as not trusted, trusted now) starts restricted, which runs nothing of the folder's.
             if (untrusted === null && this.#untrustedNow?.(record) === true) throw new McpPreparationError('trustMoved');
+            if (account && (this.#accountReady?.(account) ?? null) !== null) throw new McpPreparationError('accountFolder');
             if (account && untrusted === null && this.#untrustedFilesFor !== undefined) this.#trustedLaunch?.(account, cwd);
             const factory = this.#driverFor(record, cwd, record.threadId, { ...(account ? { account } : {}), mcpServers: prepared, serviceEnv, workspaceMcpOff: this.#workspaceMcpOffFor?.(record) ?? [], ...(untrusted ? { untrusted } : {}) });
             if (!factory) throw new Error('The provider is unsupported.');

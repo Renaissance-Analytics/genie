@@ -63,8 +63,16 @@ export function prepareCodexAccountDir(configDir: string, mainHome: string): Pre
     }
 }
 
-/** Stub (red): a start does not look at the account's folder. */
-export function accountStartRefusal(_account: Pick<AccountRecord, 'provider' | 'label' | 'configDir'>, _prepare: (configDir: string) => PreparedAccountDir): string | null { return null; }
+/**
+ * WHY NOTHING MAY START ON AN ACCOUNT NOW, or `null`. Asked before EVERY start: a link lost since the last one is made again, and an
+ * account that cannot share both stores starts nothing (its conversation would not be found, or what it archives would be taken from the
+ * main account).
+ */
+export function accountStartRefusal(account: Pick<AccountRecord, 'provider' | 'label' | 'configDir'>, prepare: (configDir: string) => PreparedAccountDir): string | null {
+    if (account.provider !== 'codex' || account.configDir === undefined) return null;
+    const prepared = prepare(account.configDir);
+    return prepared.ok ? null : `${account.label}: ${prepared.reason} Nothing was started. Switch to another Codex account, then start this agent again.`;
+}
 
 /** Change its config.toml whole or not at all; `null` from `change` (or a file that is not UTF-8 text) leaves it as it is. */
 function edit(dir: string, change: (text: string) => string | null): boolean {

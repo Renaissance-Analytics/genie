@@ -66,7 +66,7 @@ import { runningAgentNote } from '../core/crash-record.js';
 import { claudeLaunchConfigDir, providerBinary, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
 import { ClaudeAccountsLive, claudeSignedInByView, claudeSignedInNow } from './claude-accounts-live.js';
 import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
-import { trustFolderInCodexAccount } from './codex-account-dirs.js';
+import { accountStartRefusal, trustFolderInCodexAccount } from './codex-account-dirs.js';
 import { describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexAccount } from './codex-accounts.js';
 import { removeAccountDir, signInFolderRefusal } from './claude-account-dirs.js';
 import { HostRegistryStore } from './agent-stores-replica.js';
@@ -1728,8 +1728,8 @@ async function main(): Promise<void> {
         // Its history is the shared one again before the CLI runs in it (a removal that stopped half-way).
         prepare: (configDir) => { const refusal = signInFolderRefusal(accounts.prepareClaudeDir(configDir)); if (refusal !== null) throw new Error(refusal); },
     });
-    // A CODEX ACCOUNT WITH A FOLDER OF ITS OWN (Tynn #1190): the same steps, Codex's own sign-in in that folder. One in the main
-    // home still signs in as before.
+    // A CODEX ACCOUNT WITH A FOLDER OF ITS OWN (Tynn #1190): the same steps, Codex's own sign-in in that folder. The main
+    // account is asked in the main home, so switching back to it needs no sign-in.
     const describeCodex = (configDir: string) => cliReadings.run('codex', (reading) => describeCodexAccount(configDir, realCodexCliOptions(), reading.signal));
     const codexSignIns = new ClaudeSignIns({
         ...signInPorts('codex'),
@@ -1739,12 +1739,12 @@ async function main(): Promise<void> {
         login: (configDir, options) => signInCodexAccount(configDir, options, realCodexCliOptions()),
         logout: (configDir) => signOutCodexAccount(configDir, realCodexCliOptions()),
         describe: describeCodex,
-        signedInNow: async (account) => { try { return account.configDir === undefined ? null : (await describeCodex(account.configDir)).signedIn; } catch { return null; } },
+        signedInNow: (account) => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => describeCodex(dir ?? legacyProviderHomes().codex), defaultDir: () => legacyProviderHomes().codex }),
         // Stricter than Claude's: with only one of its two links, archiving would take the main account's conversations away.
         prepare: (configDir) => { const prepared = accounts.prepareCodexDir(configDir); if (!prepared.ok) throw new Error(prepared.reason); },
     });
     /** The sign-ins an account's own actions go to. */
-    const signInsOf = (id: string): ClaudeSignIns => { const account = accounts.get(id); return account?.provider === 'codex' && account.configDir !== undefined ? codexSignIns : claudeSignIns; };
+    const signInsOf = (id: string): ClaudeSignIns => (accounts.get(id)?.provider === 'codex' ? codexSignIns : claudeSignIns);
     // The sign-ins that used to open a terminal (Tynn #1011): `choose` undefined from an agent's Log in signs the ACTIVE account
     // in; from a switch it is Use another account. A named one (its email, else its label: a caller with no id; the windows
     // send the id, `accounts.act` switch) is switched to as by id, and words that name more than one account are said so,
@@ -2184,6 +2184,7 @@ async function main(): Promise<void> {
         // Nor on a CLI this start may be replacing (Tynn #1153): held, and shown as progress (Tynn #1159).
         launchHeld: (provider) => providerHold.words(provider),
         prepareAccount: (account) => { settingsFollow.prepare(account); },
+        accountReady: (account) => accountStartRefusal(account, (dir) => accounts.prepareCodexDir(dir)),
         // Trust is given once (Tynn #1190): a workspace trusted in Genie is trusted in the Codex account it starts on.
         trustedLaunch: (account, cwd) => {
             if (account.provider !== 'codex' || account.configDir === undefined) return;
