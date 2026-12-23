@@ -297,17 +297,40 @@ describe('what runs on the account runs in its folder', () => {
     });
 
     it('the real driver starts Codex in it', async () => {
-        mkdirSync(own, { recursive: true });
+        standin('silent', true);
         vi.stubEnv('GENIE2_CODEX_BINARY', CLI.binaryArgs[0]!);
         const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'codex', name: 'atlas' });
         const events = new Proxy({}, { get: () => () => {} });
-        const driver = realDriverFor(record, dir, null, { account: account() })!({ events } as never) as unknown as { start(): unknown; kill(): void };
+        const driver = realDriverFor(record, dir, null, { account: account() })!({ events } as never) as unknown as { start(): unknown; stop(options: { graceMs: number }): Promise<unknown> };
         try {
             void Promise.resolve(driver.start()).catch(() => {});
             await vi.waitFor(() => expect(asked()[0]).toMatch(/^app-server/), { timeout: 20_000 });
-        } finally { driver.kill(); }
+        } finally {
+            // `kill` only asks. `stop` settles once Codex and its supervisor, whose folder this is, have ended.
+            expect(await driver.stop({ graceMs: 0 })).toMatchObject({ verified: true, empty: true });
+        }
         expect(existsSync(join(main, 'standin-asked.log'))).toBe(false);
-    }, 30_000);
+    }, 60_000);
+
+    it('an agent Genie stopped leaves no process in the workspace: the folder can go at once', async () => {
+        const work = join(dir, 'work');
+        mkdirSync(work); standin('silent', true);
+        vi.stubEnv('GENIE2_CODEX_BINARY', CLI.binaryArgs[0]!);
+        const verdicts: unknown[] = [];
+        const host = new SessionHost({ userData: dir, driverFor: realDriverFor, stopGraceMs: 0, mcpServersFor: () => [], prepareMcpServers: async () => [], activeAccount: () => account(),
+            lifecycle: { spawned: () => {}, ended: (_id, _run, verdict) => { verdicts.push(verdict); }, straggler: () => {} } });
+        const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'codex', name: 'atlas' });
+        try {
+            expect(host.start(record, work)).toEqual({ ok: true });
+            await vi.waitFor(() => expect(asked()[0]).toMatch(/^app-server in .*work$/), { timeout: 30_000 });
+            expect(host.runningIn(own)).toBe(1);
+        } finally { host.stopAll(); await host.drained(10_000); }
+        expect(verdicts).toEqual([expect.objectContaining({ verified: true })]);
+        expect(host.runningIn(own)).toBe(0);
+        // Once, with no second try.
+        rmSync(work, { recursive: true });
+        expect(existsSync(work)).toBe(false);
+    }, 120_000);
 
     it('its health is asked there', async () => {
         const seen: Array<Record<string, string> | undefined> = [];
