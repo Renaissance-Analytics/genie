@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
@@ -9,14 +8,16 @@ import type { PasswordAnswer, PasswordQuestion } from './linux-elevation.js';
 import type { AskedFrom, OwnerCheck } from './owner-proof.js';
 import { runtimeDir } from './paths.js';
 import { writeJsonAtomic } from './store.js';
+import { execFileRunner } from './toolchain-runner.js';
 
 /**
  * HOW A PERSON SHOWS WHO THEY ARE, on this machine (Tynn #1193). Only owner-proof.ts asks, and only for this machine's own
  * window. Anything but a clear yes is a refusal, in words.
  *
  * LINUX: the account's own password, by `unix_chkpwd`, the helper every PAM login uses: it runs as root, answers only about
- * the account that calls it, and starts nothing. THE PASSWORD GOES ONE PLACE, that helper's stdin. It is in no argument,
- * environment, file, log line or error, and nothing here holds it once the helper has answered.
+ * the account that calls it, and starts nothing. THE PASSWORD GOES ONE PLACE, that helper's stdin, by Genie's own runner
+ * (toolchain-runner.ts), which writes down nothing it is given. It is in no argument, environment, file, log line or error,
+ * and nothing here keeps it once the helper has answered.
  *
  * WRONG TRIES ARE COUNTED HERE, for the account and across restarts, since the helper itself counts none. A program that
  * runs as this person can call the helper without Genie; no count of Genie's reaches that.
@@ -147,17 +148,9 @@ export function passwordHelper(stat: (path: string) => { uid: number; mode: numb
     return ['/usr/bin/unix_chkpwd', '/usr/sbin/unix_chkpwd', '/sbin/unix_chkpwd'].find((p) => { const s = stat(p); return s !== null && s.isFile() && s.uid === 0 && (s.mode & 0o6000) !== 0 && (s.mode & 0o022) === 0; }) ?? null;
 }
 
-/** The password and one NUL, on stdin; what the helper prints is read by nobody. */
-export const runHelper: PasswordPorts['run'] = (helper, args, password) => new Promise((resolve) => {
-    const input = Buffer.from(`${password}\0`, 'utf8');
-    const done = (code: number | null): void => { clearTimeout(timer); input.fill(0); resolve(code); };
-    const child = spawn(helper, [...args], { stdio: ['pipe', 'ignore', 'ignore'], env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' }, cwd: '/', shell: false });
-    const timer = setTimeout(() => { child.kill('SIGKILL'); done(null); }, HELPER_MS);
-    child.on('error', () => done(null));
-    child.on('close', (code) => done(code));
-    child.stdin.on('error', () => {});
-    child.stdin.end(input);
-});
+/** The password and one NUL, on stdin; what the helper prints is not looked at. */
+export const runHelper: PasswordPorts['run'] = (helper, args, password) =>
+    execFileRunner(helper, args, { input: `${password}\0`, timeoutMs: HELPER_MS, cwd: '/', env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' }, onlyEnv: true }).then((r) => r.exitCode, () => null);
 
 // --- Windows Hello ---------------------------------------------------------------------------------------------------------
 
@@ -218,18 +211,10 @@ export function helloCheck(ports: HelloPorts): OwnerCheck {
     };
 }
 
-export const runHello: HelloPorts['run'] = (script, message, timeoutMs) => new Promise((resolve) => {
-    // Windows PowerShell: the newer one cannot call these.
-    const child = spawn(systemProgram('powershell'), ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, shell: false });
-    let out = '';
-    const done = (code: number | null): void => { clearTimeout(timer); resolve({ code, out: code === null ? '' : out }); };
-    const timer = setTimeout(() => { child.kill(); done(null); }, timeoutMs);
-    child.stdout.setEncoding('utf8').on('data', (text: string) => { if (out.length < 1_000) out += text; });
-    child.on('error', () => done(null));
-    child.on('close', (code) => done(code));
-    child.stdin.on('error', () => {});
-    child.stdin.end(message, 'utf8');
-});
+// Windows PowerShell: the newer one cannot call these.
+export const runHello: HelloPorts['run'] = (script, message, timeoutMs) =>
+    execFileRunner(systemProgram('powershell'), ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { input: message, timeoutMs })
+        .then((r) => ({ code: r.exitCode, out: r.streams.stdout }), () => ({ code: null, out: '' }));
 
 // ---------------------------------------------------------------------------------------------------------------------------
 

@@ -100,14 +100,14 @@ describe('what the charter asks a second check for', () => {
         const { r } = await rig(EVERY);
         const ref = await r.blocked(), id = r.council.id, s = r.store(), { escalate_to, after } = s.workflow(id, 'ui', 'convention')!;
         const rules = { ...(await card(r)).settings.workflows[0]!.rules, escalate_to, after };
-        const before = s.events().length;
+        const before = s.events().length, keys = [...r.kept.keys()].sort();
         for (const run of [
             () => s.decide(id, ref, { decision: 'approve', acknowledged: [2], reason: 'x' }), () => s.decide(id, ref, { decision: 'reject', acknowledged: [], reason: 'x' }), () => s.amendCharter(id, { ...rulesOf(r), default_weight: 4 }), () => s.setWorkflow(id, rules),
             () => r.councils.desk.admit(id, { agent: 'agent-d' }), () => r.councils.desk.remove(id, 'agent-a'), () => s.updateMember(id, 'agent-a', { weight: 9 }), () => s.setSteward(id, 'agent-a'),
         ]) await expect(run()).rejects.toThrow('second check');
         expect(s.events()).toHaveLength(before);
-        // The key of a member that was not admitted is not left behind.
-        expect(r.kept.size).toBe(4);
+        // The key of a member that was not admitted is not left behind, and one that was not removed is still there.
+        expect([...r.kept.keys()].sort()).toEqual(keys);
     });
 });
 
@@ -371,7 +371,8 @@ describe('over the wire, with a password', () => {
         const { r, ref, window } = await served();
         for (const over of [{ window: 'remote' }, { kind: 'relay' }, { kind: 'relay', isOwner: false }] as Partial<PreAuth>[]) {
             const far = await window({ ...over, label: 'this Genie window' });
-            expect(await far.councils.act({ ...(await r.decision('approve', ref)), origin: 'local-window', by: HERE }), JSON.stringify(over)).toMatchObject({ ok: false });
+            const claims = { ...(await r.decision('approve', ref)), origin: 'local-window', by: HERE };
+            expect(await far.councils.act(claims), JSON.stringify(over)).toMatchObject({ ok: false });
             expect(far.heard).toEqual([]);
         }
         expect(r.store().proposal(r.council.id, ref)!.state).toBe('escalated');

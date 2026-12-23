@@ -1,12 +1,14 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { elevationPromptEvent, type ElevationPromptEvent } from '../src/core/elevation.js';
 import { classifyDataPath } from '../src/main/data-root.js';
 import { ElevationBroker } from '../src/main/elevation-broker.js';
 import type { PasswordAnswer, PasswordQuestion } from '../src/main/linux-elevation.js';
 import { HELLO_AVAILABLE, HELLO_VERIFY, OwnerTries, TRIES, WAIT_MS, helloCheck, ownerCheckHere, passwordCheck, passwordHelper, runHelper, runHello, type HelloPorts } from '../src/main/owner-check.js';
+import { setExecRoute } from '../src/main/toolchain-runner.js';
+import type { RunOptions } from '../src/main/spawn-exec.js';
 import { NO_OWNER_CHECK, OwnerProofs, type AskedFrom, type OwnerAct, type OwnerCheck } from '../src/main/owner-proof.js';
 import { HERE, PASSES } from './helpers/council-page-rig.js';
 
@@ -186,6 +188,36 @@ describe('Linux: this account’s password, by the system’s own helper', () =>
         expect([args, stdin]).toEqual(['sample|nonull|', 'made-up\\0']);
         expect(env.join('\n')).not.toMatch(/made-up|GENIE_1193/);
         expect(await runHelper(join(home, 'none'), [], 'made-up')).toBeNull();
+    });
+});
+
+describe('the process is Genie’s own runner’s to start', () => {
+    const seen: { binary: string; args: readonly string[]; options: RunOptions | undefined }[] = [];
+    let answer: () => { stdout: string; exitCode: number } = () => ({ stdout: '', exitCode: 7 });
+    beforeEach(() => {
+        seen.length = 0;
+        setExecRoute({ exec: async (binary, args, options) => { seen.push({ binary, args, options }); const { stdout, exitCode } = answer(); return { stdout, exitCode, streams: { stdout, stderr: '' } }; }, stream: () => ({ stop: () => {} }) });
+    });
+    afterEach(() => { setExecRoute(null); });
+
+    it('THE PASSWORD IS THE INPUT, and in nothing else it is given; no answer is no exit code', async () => {
+        expect(await runHelper('/usr/bin/unix_chkpwd', ['sample', 'nonull'], RIGHT)).toBe(7);
+        const [{ options, ...rest }] = seen as [typeof seen[number]];
+        const { input, ...others } = options!;
+        expect(input).toBe(`${RIGHT}\0`);
+        expect(JSON.stringify([rest, others])).not.toContain(RIGHT);
+        expect(others).toMatchObject({ onlyEnv: true, env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' } });
+        answer = () => { throw Object.assign(new Error('gone'), { code: 'ESPAWNHOST' }); };
+        expect(await runHelper('/usr/bin/unix_chkpwd', ['sample', 'nonull'], RIGHT)).toBeNull();
+    });
+
+    it('Hello: what the person reads is the input; an answer without an exit code is none', async () => {
+        answer = () => ({ stdout: 'Verified', exitCode: 0 });
+        expect(await runHello(HELLO_VERIFY, 'Approve ui-kit-0001', 1_000)).toEqual({ code: 0, out: 'Verified' });
+        expect(seen[0]!.options).toEqual({ input: 'Approve ui-kit-0001', timeoutMs: 1_000 });
+        expect(seen[0]!.args.join(' ')).not.toContain('ui-kit-0001');
+        answer = () => { throw Object.assign(new Error('late'), { code: 'ETIMEDOUT' }); };
+        expect(await runHello(HELLO_VERIFY, 'x', 1_000)).toEqual({ code: null, out: '' });
     });
 });
 
