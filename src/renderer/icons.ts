@@ -195,6 +195,9 @@ export const ICON_NAMES: readonly string[] = [
     'check-check',
     // The Dashboard's Activity tab (Tynn #1134): its tab, a row's Open, and its kind chips (named in data, `ACTIVITY_KINDS`).
     'activity', 'arrow-up-right',
+    // The councils (Tynn #867): the page, the ways one decides and a proposal's states (named in data, council-page.ts), a
+    // member taken out, and a vote's side.
+    'handshake', 'vote', 'undo-2', 'user-minus', 'minus',
     ...ACTIVITY_KINDS.flatMap((k) => (k.icon ? [k.icon] : [])),
 ];
 
