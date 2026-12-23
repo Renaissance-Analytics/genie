@@ -261,6 +261,7 @@ describe('who is acting', () => {
         const { proposal } = await r.b({ action: 'get', ref });
         const good: Record<string, object> = {
             list: {}, get: { ref }, propose: PROPOSAL, vote: { ref, round: 1, digest: proposal.digest, verdict: 'approve' }, revise: { ref, approach: 'x' }, withdraw: { ref }, ruling: { ref },
+            request: { name: 'API design', decides: 'How the API changes', subjects: ['endpoints'], kind: 'api-change', members: ['name-a', 'name-b'], preset: 'majority', start: 'all_members' },
         };
         expect(Object.keys(good)).toEqual(ACTIONS);
         for (const [action, args] of Object.entries(good)) {
