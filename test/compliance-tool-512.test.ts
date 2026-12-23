@@ -39,7 +39,7 @@ function run(ports: Partial<ComplianceFilePorts> = {}) {
     const mail = new HeldMail({ file: join(dir, 'home', 'waiting.json'), send: async (to, text) => { if (!world.inbox) throw new Error('no inbox'); mails.push({ to, text }); } });
     const held = new ComplianceHeld({ file: join(dir, 'home', 'choices.json'), workspaceName: (id) => id });
     const door = new ComplianceFiles({ held, mail, isPrivate: async () => false, ...ports });
-    const host = new ComplianceHost({ folderOf: (id) => (['shop', 'other'].includes(id) ? join(dir, id) : null), files: door, today: () => TODAY, flows: () => ({ list: () => [], start: async (_ws, id) => ({ ok: true, title: id }) }) });
+    const host = new ComplianceHost({ folderOf: (id) => (['shop', 'other'].includes(id) ? join(dir, id) : null), files: door, today: () => TODAY, flows: () => ({ list: () => [], start: async (_ws, id) => ({ ok: true, title: id }), stop: () => ({ ok: false, reason: 'no' }) }) });
     const caller = (name: string, workspaceId: string): Caller => ({ agentId: `agent-${name}` as AgentId, agentName: name, workspaceId, workspacePath: join(dir, workspaceId) });
     const callers: Record<string, Caller> = { a: caller('a', 'shop'), a2: caller('a2', 'shop'), b: caller('b', 'other'), gone: caller('gone', 'nowhere') };
     callers.flow = { ...callers.a!, kind: 'flow' };
