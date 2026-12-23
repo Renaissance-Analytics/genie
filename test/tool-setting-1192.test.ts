@@ -334,6 +334,22 @@ describe('the agent’s tool setting and its skills', () => {
         expect(a.asked[1]!.toolCall).toMatchObject({ title: 'Write' });
     });
 
+    it('the folder of the launch, for each tool that writes: by its path, a way round, other letters, and a link', async () => {
+        const folder = mkdtempSync(join(tmpdir(), 'prism-acp-mcp-'));
+        roots.push(folder);
+        put(join(folder, 'approve.cjs'), '');
+        link(folder, join(ws, 'docs'));
+        const ways = [folder, join(ws, 'src') + '/../docs', join(folder, '..', folder.slice(tmpdir().length + 1).toUpperCase()), join(ws, 'docs')];
+        const calls = ways.flatMap((way) => ['approve.cjs', 'settings.json', 'mcp.json', 'new.ipynb'].flatMap((name) => [['Write', 'file_path'], ['Edit', 'file_path'], ['NotebookEdit', 'notebook_path']].map(([tool, field]) => ({ tool: tool!, input: { [field!]: `${way}/${name}` } }))));
+        for (const [setting, answer] of [['edits', no], ['all', yes], ['ask', { outcome: 'cancelled' }]] as const) {
+            const a = agent(() => setting);
+            for (const { tool, input } of calls) expect(await a.call(tool, input), `${setting}, ${tool} ${JSON.stringify(input)}`).toEqual(answer);
+            expect(a.asked).toHaveLength(setting === 'ask' ? calls.length : 0);
+            expect(a.asked.every((r) => String(r.toolCall['title']).endsWith(COMMAND_FILE_WORDS))).toBe(true);
+            expect(await a.call('Write', { file_path: join(ws, 'src', 'a.ts') })).toEqual(yes);
+        }
+    });
+
     it('a prompt for later that starts with a skill is that skill; any other prompt is planned at once', async () => {
         skill(project(), 'notes', 'Words');
         skill(project(), 'status', 'Now: !`git status`');
