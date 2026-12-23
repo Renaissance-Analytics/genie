@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canonicalize, digest, validateRecord } from '../src/core/council/index.js';
 import { councilActionOf, type CouncilAnswer, type CouncilCard } from '../src/core/council-page.js';
 import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, ELEVATION_EVENT, type ElevationPromptEvent } from '../src/core/elevation.js';
@@ -89,7 +89,8 @@ describe('what the charter asks a second check for', () => {
         expect(p.asked).toEqual([]);
     });
 
-    it.each(CHANGES.filter(([name]) => ['Approve', 'Reject', 'Revoke'].includes(name)))('%s: a reason with a value of a member’s env is refused before anybody is asked, so no check is used up (#1199)', async (_name, on, press) => {
+    const DECISIONS = CHANGES.filter(([name]) => ['Approve', 'Reject', 'Revoke'].includes(name));
+    it.each(DECISIONS)('%s: a reason with a value of a member’s env is refused before anybody is asked (#1199)', async (_name, on, press) => {
         const { p, r } = await rig(step(on));
         const what = (await press(r)) as object, value = ['plain', 'words', 'of', 'an', 'env'].join('-');
         const before = r.store().events().length;
@@ -101,6 +102,17 @@ describe('what the charter asks a second check for', () => {
         expect(r.store().events()).toHaveLength(before);
         expect(await r.act(what)).toEqual({ ok: true });
         expect(p.asked).toHaveLength(1);
+    });
+
+    it.each(DECISIONS)('%s: a refused reason uses up no proof; the same press without it uses one (#1199)', async (_name, on, press) => {
+        const { r } = await rig(step(on));
+        const what = (await press(r)) as object, value = ['plain', 'words', 'of', 'an', 'env'].join('-');
+        const spent = vi.spyOn(r.councils.proofs, 'spend');
+        r.world.env = async (workspace) => (workspace === 'ws-b' ? [['API_KEY', value]] : []);
+        expect(await r.act({ ...what, reason: `Use ${value} for it.` })).toMatchObject({ ok: false });
+        expect(spent).not.toHaveBeenCalled();
+        expect(await r.act(what)).toEqual({ ok: true });
+        expect(spent).toHaveBeenCalledTimes(1);
     });
 
     it('starting a vote, and rejecting what was never voted on, ask for none', async () => {
