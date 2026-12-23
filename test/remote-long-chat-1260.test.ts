@@ -169,6 +169,7 @@ describe('a host that still runs beta.69', () => {
         g.emit('activity', { agentId: ID, running: true });
         await settle();
         expect(view.shown?.rows.map((r) => r.id)).toEqual([1, 2, 3].map((n) => `${ID}:h${n}`));
+        expect(g.reads.length).toBe(before);
         // It came: a look at whether more did, and no more than that.
         await pass(10_000);
         expect(g.reads.length).toBeLessThanOrEqual(before + 1);
