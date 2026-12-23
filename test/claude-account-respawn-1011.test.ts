@@ -167,7 +167,10 @@ describe('SessionHost: the active Claude account changes under a running agent',
         await vi.waitFor(() => expect(w.drivers).toHaveLength(3));
         expect(w.drivers[2]!.account?.id).toBe(A.id);
         expect(w.drivers.map((d) => d.resume)).toEqual([THREAD, THREAD, THREAD]);
-        expect(w.host.probe(w.record.id)?.running).toBe(true);
-        expect(w.notices().some((m) => m.includes(B.label) && /keeps running on Account 1/.test(m))).toBe(true);
+        // The third one is made before it is up and before it is said.
+        await vi.waitFor(() => {
+            expect(w.host.probe(w.record.id)?.running).toBe(true);
+            expect(w.notices().some((m) => m.includes(B.label) && /keeps running on Account 1/.test(m))).toBe(true);
+        });
     });
 });
