@@ -34,7 +34,10 @@ let held: ComplianceHeld, door: ComplianceFiles, bridge: ComplianceBridge;
 const inShop = (path: string) => join(folder, ...path.split('/'));
 const git = (...args: string[]) => execFileSync('git', args, { cwd: folder, stdio: 'pipe' }).toString();
 const saved = () => (existsSync(inShop(PROFILE)) ? Object.keys((JSON.parse(readFileSync(inShop(PROFILE), 'utf8')) as { answers: object }).answers).length : 0);
-const press = (item: DeckItem, optionId: string) => answerWaiting({ act: async (action) => { await answerDeck(action as never, { deckItems: () => held.items(), complianceDoor: door } as unknown as DeckAnswerPorts); return EMPTY_FEATURES; } }, item, optionId);
+/** What the page asked of the host. A test may end before the host does; its folder goes only after. */
+const asked: Promise<unknown>[] = [];
+const kept = <A extends unknown[], R>(ask: (...args: A) => Promise<R>) => (...args: A): Promise<R> => { const mine = ask(...args); asked.push(mine.catch(() => undefined)); return mine; };
+const press = kept((item: DeckItem, optionId: string) => answerWaiting({ act: async (action) => { await answerDeck(action as never, { deckItems: () => held.items(), complianceDoor: door } as unknown as DeckAnswerPorts); return EMPTY_FEATURES; } }, item, optionId));
 
 beforeEach(async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -44,10 +47,10 @@ beforeEach(async () => {
     held = new ComplianceHeld({ file: join(dir, 'choices.json'), workspaceName: () => 'Shop' });
     door = new ComplianceFiles({ held, isPrivate: async () => isPrivate });
     const host = new ComplianceHost({ folderOf: (id) => (id === 'shop' ? folder : null), files: door, today: () => '2026-12-23' });
-    bridge = { scope: (id) => host.scope(id), record: (id, what) => host.record(id, what), answer: (id, given) => host.answer(id, given, 'person') };
+    bridge = { scope: kept((id) => host.scope(id)), record: kept((id, what) => host.record(id, what)), answer: kept((id, given) => host.answer(id, given, 'person')) };
     box = document.createElement('div'); document.body.append(box); root = null;
 });
-afterEach(async () => { await act(async () => { root?.unmount(); }); box.remove(); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { await act(async () => { root?.unmount(); }); root = null; box.remove(); for (const one of asked.splice(0)) await one; await rm(dir, { recursive: true, force: true }); });
 
 const draw = async (node: ReactElement) => { root ??= createRoot(box); await act(async () => { root!.render(node); }); };
 const until = async (what: string, so: () => boolean) => {
@@ -68,7 +71,8 @@ type Body = Parameters<typeof ComplianceBody>[0];
 /** The page as the window keeps it: drawn again whenever the host's Deck changes. */
 const page = async (over: Partial<Body> = {}) => {
     const show = () => <ComplianceBody bridge={bridge} workspaceId="shop" waiting={waitingHere(held.items(), 'shop')} onAnswerWaiting={press} {...over} />;
-    held.onChange(() => { void act(async () => { root?.render(show()); }); });
+    // Never an `act` that nobody awaits: it stays open for ever, and nothing is drawn any more in the tests after it.
+    held.onChange(() => { act(() => { root?.render(show()); }); });
     await draw(show());
     await until('the page is read', () => at('[data-compliance-ready]') !== null);
 };
