@@ -153,7 +153,8 @@ import type { AttachmentReply } from '../core/thread-store.js';
 import { promptDeliveries, type PromptAction, type PromptDelivery } from '../core/prompt-delivery.js';
 import { isProviderCommand, slashCommandOf, unsupportedSlashCommand } from '../core/provider-commands.js';
 import { lastNumberedTurn, numberRow, numberTurns } from '../core/turn-numbers.js';
-import { sessionsDir, userHome } from './paths.js';
+import { codexThreadIn } from './codex-threads.js';
+import { legacyProviderHomes, sessionsDir, userHome } from './paths.js';
 import type { StartWhy } from '../core/start-why.js';
 
 /**
@@ -560,11 +561,17 @@ export function claudeLaunchConfigDir(account: { readonly configDir?: string }, 
     return account.configDir ?? (env.CLAUDE_CONFIG_DIR || null);
 }
 
+/** The folder a launch on that account runs in: `null` is the provider's main one (Codex's own, or Claude Code's default). */
+export function accountLaunchDir(account: Pick<AccountRecord, 'provider' | 'configDir'>): string | null {
+    return account.provider === 'claude' ? claudeLaunchConfigDir(account) : account.configDir ?? null;
+}
+
 /** A Claude Code session id: the only kind of id whose absence from a store is a fact (prism-acp's probe reports others absent unread). */
 const SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** prism-acp's own answer to "is this thread in that account's store" (it looks for the file; it reads none). */
-export function realThreadInAccount(threadId: string, configDir: string | null, _provider = 'claude'): 'present' | 'absent' | 'indeterminate' {
+/** "Is this thread in that account's store": prism-acp's own answer for Claude; it, and Codex's (`codexThreadIn`), look for the file and read none. */
+export function realThreadInAccount(threadId: string, configDir: string | null, provider = 'claude'): 'present' | 'absent' | 'indeterminate' {
+    if (provider === 'codex') return codexThreadIn(threadId, configDir ?? legacyProviderHomes().codex);
     return probeSessionStore(threadId, { configDir: configDir ?? join(userHome(), '.claude') }).existence;
 }
 
@@ -1431,7 +1438,7 @@ export class SessionHost {
         const startedAt = this.#clock();
         const runId = randomUUID();
         const entry: Running = { session: null as unknown as AgentSession, provider: record.provider, rows, startedAt, runId, nextRowId: 0, sounded: new Set<string>(), mcp: mcpServers.map((s) => s.name), accepts: promptAcceptsFor(record.provider), resumed: Boolean(record.threadId), cancelDeclared: turnCancelFor(record.provider) === true, run: ++this.#runs, readings: new LiveReadings(), background: new BackgroundCount(), marker: { id: `${record.id}:run`, event: { kind: 'run', resumed: Boolean(record.threadId), ...(how.quiet === true ? { quiet: true } : {}) }, at: startedAt }, numbered: null, ledger: null,
-            ...(account ? { account, launchedConfigDir: claudeLaunchConfigDir(account) } : {}), ...(how.movedFrom ? { movedFrom: how.movedFrom } : {}),
+            ...(account ? { account, launchedConfigDir: accountLaunchDir(account) } : {}), ...(how.movedFrom ? { movedFrom: how.movedFrom } : {}),
             startRecord: record, cwd };
 
         // The plan kept from before this run: shown at once, until the run reports its own (identity.ts `plan`).
@@ -1709,11 +1716,11 @@ export class SessionHost {
             if (record) this.start(record, asked.cwd, asked.how);
             this.#emit(id);
         }
-        for (const [id, entry] of this.#running) if (entry.provider === 'claude') this.#scheduleMove(id);
+        for (const id of this.#running.keys()) this.#scheduleMove(id);
     }
 
     /**
-     * HOW MANY RUNS ARE IN A CLAUDE ACCOUNT'S FOLDER NOW (Tynn #1011): every run launched there, whichever account is active
+     * HOW MANY RUNS ARE IN AN ACCOUNT'S FOLDER NOW (Tynn #1011): every run launched there, whichever account is active
      * (after a switch an agent stays in the old account's folder until its turn is over), and one that is still stopping or
      * that a stop could not end. "Sign out and remove" never takes the folder while this is not zero.
      */
@@ -1794,15 +1801,15 @@ export class SessionHost {
     /** The account a run is on now: the active one when it runs in the active account's folder, else the one it launched on. */
     #accountOn(entry: Running): AccountRecord | undefined {
         const active = this.#activeAccount?.(entry.provider);
-        if (active && entry.launchedConfigDir !== undefined && claudeLaunchConfigDir(active) === entry.launchedConfigDir) return active;
+        if (active && entry.launchedConfigDir !== undefined && accountLaunchDir(active) === entry.launchedConfigDir) return active;
         return entry.account;
     }
 
-    /** The active account a Claude run moves to at its next idle, or `null` when it is on it already. */
+    /** The active account a run moves to at its next idle, or `null` when it is on it already. */
     #movesTo(entry: Running): AccountRecord | null {
-        if (entry.provider !== 'claude' || entry.account === undefined || entry.launchedConfigDir === undefined) return null;
+        if (entry.account === undefined || entry.launchedConfigDir === undefined) return null;
         const active = this.#activeAccount?.(entry.provider);
-        if (!active || active.provider !== entry.provider || claudeLaunchConfigDir(active) === entry.launchedConfigDir) return null;
+        if (!active || active.provider !== entry.provider || accountLaunchDir(active) === entry.launchedConfigDir) return null;
         return active;
     }
 
@@ -1880,7 +1887,7 @@ export class SessionHost {
             if (entry.provider !== provider) continue;
             // A run in another directory than the new account's moves (`#considerMove`); until it does it is on the OLD account,
             // so its hold stays and what waited goes to the new process, never to the account that refuses it.
-            const moves = entry.account !== undefined && entry.launchedConfigDir !== undefined && entry.launchedConfigDir !== claudeLaunchConfigDir(input.account);
+            const moves = entry.account !== undefined && entry.launchedConfigDir !== undefined && entry.launchedConfigDir !== accountLaunchDir(input.account);
             // Honest about where it is (Tynn #1084): one that moves later is still on the old account until it is idle.
             entry.session.accountSwitched(switchNoteFor({ to: input.account.label, from: entry.account?.label ?? input.account.label, movesLater: moves, headroom: input.headroom, nowMs: now }), input.headroom, !moves);
             if (moves) this.#scheduleMove(id);
@@ -1899,17 +1906,17 @@ export class SessionHost {
      */
     #readingAccount(entry: Running): { readonly accountId: string; readonly pinned?: true } {
         const active = this.#activeAccount?.(entry.provider);
-        if (entry.account && active && entry.launchedConfigDir !== undefined && claudeLaunchConfigDir(active) !== entry.launchedConfigDir) return { accountId: entry.account.id, pinned: true };
+        if (entry.account && active && entry.launchedConfigDir !== undefined && accountLaunchDir(active) !== entry.launchedConfigDir) return { accountId: entry.account.id, pinned: true };
         return { accountId: this.#activeId(entry.provider) };
     }
 
-    /** Cheap, for every state change: a Claude run on another account than the active one, not already moving. */
+    /** Cheap, for every state change: a run on another account than the active one, not already moving. */
     #awaitsMove(entry: Running): boolean {
         // Quiet, or HELD ON THE LIMIT with nothing working (`limitIdle`, Tynn #1070): a run the old account refused after the
         // switch has nothing to cut, so it moves to the new account instead of waiting out the old one's reset.
-        if (entry.provider !== 'claude' || entry.account === undefined || (entry.session.quiet !== true && !entry.session.limitIdle)) return false;
+        if (entry.account === undefined || (entry.session.quiet !== true && !entry.session.limitIdle)) return false;
         const active = this.#activeAccount?.(entry.provider);
-        if (active === null || active === undefined || claudeLaunchConfigDir(active) === (entry.launchedConfigDir ?? null)) return false;
+        if (active === null || active === undefined || accountLaunchDir(active) === (entry.launchedConfigDir ?? null)) return false;
         // Told it cannot move to this account: not asked again on every change (a switch, `accountChanged`, asks again).
         return this.#toldStayed.get(entry.session.agentId as AgentId) !== active.id;
     }
@@ -1938,10 +1945,10 @@ export class SessionHost {
 
     async #considerMove(agentId: AgentId, force = false, fresh = false): Promise<void> {
         const entry = this.#running.get(agentId);
-        if (!entry || entry.provider !== 'claude' || entry.account === undefined || this.#moving.has(agentId)) return;
+        if (!entry || entry.account === undefined || this.#moving.has(agentId)) return;
         const active = this.#activeAccount?.(entry.provider);
         if (!active || active.provider !== entry.provider) return;
-        const activeConfigDir = claudeLaunchConfigDir(active);
+        const activeConfigDir = accountLaunchDir(active);
         const record = this.#currentRecord?.(agentId) ?? entry.startRecord ?? null;
         const threadId = record?.threadId ?? entry.session.cliSessionId ?? null;
         const session = entry.session;
@@ -1965,10 +1972,23 @@ export class SessionHost {
         if (first.kind === 'stay' || first.kind === 'wait') return;
         // The new account's folder is signing in: the move waits for its end (the next change asks again).
         if (this.#launchBlocked?.(active) != null || this.#launchHeld?.(active.provider) != null) return;
+        // Its folder is made ready before the store is asked through it (Tynn #1190: Codex's conversations are behind its links). One
+        // that cannot be ready starts nothing, so nothing is stopped for it, whoever asked.
+        if ((this.#accountReady?.(active) ?? null) !== null) {
+            const why = staysWhy('folder', active.label);
+            this.#stayedWhy.set(agentId, { to: active.id, why });
+            this.#tellStayed(agentId, entry.account, active, why);
+            this.#emit(agentId);
+            this.#movesChanged();
+            return;
+        }
         // Only now is the store asked: it is the one look before anything is stopped.
         // FRESH (Tynn #1084): the person chose a new conversation on the active account; its thread is not asked for.
         const store = threadId === null || fresh ? null : this.#threadInAccount(threadId, activeConfigDir, active.provider);
-        const decision = store === null ? (fresh ? { kind: 'respawn' as const, threadId: null } : first) : respawnDecision({ ...base, store });
+        // Codex names a conversation as it starts but keeps it from the first message on: an agent nobody has spoken to has none to
+        // lose, and starts there with a new one.
+        const unspoken = store === 'absent' && entry.provider === 'codex' && !entry.resumed && !session.inTurn && session.turns === 0;
+        const decision = store === null || unspoken ? (fresh || unspoken ? { kind: 'respawn' as const, threadId: null } : first) : respawnDecision({ ...base, store });
         if (decision.kind === 'note') {
             this.#stayedWhy.set(agentId, { to: active.id, why: staysWhy(store === 'absent' ? 'absent' : 'indeterminate', active.label) });
             this.#tellStayed(agentId, entry.account, active, decision.text);
@@ -1981,7 +2001,7 @@ export class SessionHost {
         const cwd = entry.cwd;
         if (record === null || cwd === undefined) return;
         // The SAME thread, always: the one the provider reported, if the record has not caught up with it yet. FRESH: none.
-        const runRecord: AgentRecord = { ...record, threadId: fresh ? null : threadId };
+        const runRecord: AgentRecord = { ...record, threadId: fresh || unspoken ? null : threadId };
         // WHAT THIS MOVE ENDS (Tynn #1119), read before the old process is stopped: its background agents and shells, its
         // session-only scheduled jobs, and the turn a forced move cuts. The new run is told, as its first word from Genie.
         const cut = cutWork(entry.rows, this.#clock());
@@ -2049,7 +2069,7 @@ export class SessionHost {
     #tellStayed(agentId: AgentId, from: AccountRecord, to: AccountRecord, why: string, always = false): void {
         if (!always && this.#toldStayed.get(agentId) === to.id) return;
         this.#toldStayed.set(agentId, to.id);
-        this.#running.get(agentId)?.session.notice(stayedWords({ from: from.label, to: to.label, why }));
+        this.#running.get(agentId)?.session.notice(stayedWords({ from: from.label, to: to.label, why, provider: to.provider }));
     }
 
     /**

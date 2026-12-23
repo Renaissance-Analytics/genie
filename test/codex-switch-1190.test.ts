@@ -368,7 +368,7 @@ it('the host is wired to it', () => {
     expect(host).toMatch(/\{ \.\.\.claudeLive\.current\(20_000\), \.\.\.codexLive\.current\(60_000\) \}/);
     expect(host).toMatch(/codexBrowser: \(choose, context, switching\) => codexSignInFor\(choose, context, switching\)/);
     // Take Over: ready again before every start, and trusted there as an agent's start is.
-    expect(host).toMatch(/prepareAccount: \(record, cwd\) => \{[\s\S]{0,300}accountStartRefusal\(account, [\s\S]{0,200}trustForLaunch\(account, cwd\)/);
+    expect(host).toMatch(/prepareAccount: \(record, cwd\) => \{[\s\S]{0,300}accountStartRefusal\(account, [^\n]*\n\s*if \(refused !== null\) return refused;[\s\S]{0,200}trustForLaunch\(account, cwd\)/);
     expect(host).toMatch(/takeOverSignInWords\(accounts\.activeFor\(record\.provider\), \(dir\) => claudeSignIns\.busy\(dir\) \|\| codexSignIns\.busy\(dir\)\)/);
     // The main account's usage is read in the main home, and only while it is the one signed in there.
     expect(host).toMatch(/readCodexUsage\(account\.configDir \?\? legacyProviderHomes\(\)\.codex/);

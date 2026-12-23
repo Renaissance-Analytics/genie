@@ -98,7 +98,8 @@ export function respawnDecision(input: RespawnInput): RespawnDecision {
 
 /** What an agent is told when it cannot move: it keeps running where it is; nothing about its work changes. */
 export function stayedWords(input: { from: string; to: string; why: string; provider?: string }): string {
-    return `The active Claude account is ${input.to} now, but this agent keeps running on ${input.from}: ${input.why}. Its conversation and work are unchanged.`;
+    const name = input.provider === 'codex' ? 'Codex' : 'Claude';
+    return `The active ${name} account is ${input.to} now, but this agent keeps running on ${input.from}: ${input.why}. Its conversation and work are unchanged. Switch to another ${name} account to move it.`;
 }
 
 /** NO TERMINAL FOR A CLAUDE SIGN-IN (Tynn #1011; the owner: "I should not see any terminals"): what the terminal path says now. */

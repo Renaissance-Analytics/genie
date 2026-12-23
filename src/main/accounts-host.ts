@@ -259,7 +259,8 @@ export class AccountsHost {
                 account = this.#newAccount(provider, undefined, reported);
                 accounts = [...this.#accounts, account];
             }
-            const active = { ...this.#active, [provider]: account.id };
+            // An account with a folder of its own was CHOSEN, perhaps while this was being read: who is in the main home is recorded, not switched to.
+            const active = this.activeFor(provider).configDir !== undefined ? this.#active : { ...this.#active, [provider]: account.id };
             await this.#write(accounts, active); this.#accounts = accounts; this.#active = active;
             return detached(account);
         });

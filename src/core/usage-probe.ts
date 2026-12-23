@@ -59,8 +59,6 @@ export class UsageProbes {
     constructor(ports: UsageProbePorts) { this.#p = ports; }
 
     request(account: AccountRecord, options: { readonly manual?: boolean } = {}): Promise<UsageProbeOutcome> {
-        // A Codex account in the main home is read by its agents, as before; one with a folder of its own is asked there (Tynn #1190).
-        if (account.provider !== 'claude' && account.configDir === undefined) return Promise.resolve('skipped');
         const under = this.#running.get(account.id);
         if (under) return under;
         const now = this.#p.now();
