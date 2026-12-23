@@ -30,7 +30,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { engineProtocolIn, feedHostIdentity } from './feed-host-identity.mjs';
 import { packTrack } from './pack-track.mjs';
-import { bridgeConfig, clientBuilderConfig, launcherInstallerConfig, layoutBrowser, layoutHost, layoutWindowApp, programName, treeOf, trackTreeProblems } from './track-packages.mjs';
+import { bridgeConfig, clientBuilderConfig, copyLicences, launcherInstallerConfig, layoutBrowser, layoutHost, layoutLauncher, layoutWindowApp, programName, treeOf, trackTreeProblems } from './track-packages.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -146,9 +146,9 @@ async function packages(a) {
     await biggest('client', made.client);
     // The browser: no second copy of the app (browser.json; its manifest names the client it runs on).
     made.browser = join(trees, 'browser');
-    await layoutBrowser({ out: made.browser });
+    await layoutBrowser({ out: made.browser, root: ROOT });
     made.host = join(trees, 'host');
-    const h = await layoutHost({ unpackedApp, asarDir, dist: join(ROOT, 'dist'), runtimeDir: join(unpackedApp, 'resources', 'runtime'), out: made.host, platform, arch });
+    const h = await layoutHost({ unpackedApp, asarDir, dist: join(ROOT, 'dist'), runtimeDir: join(unpackedApp, 'resources', 'runtime'), root: ROOT, out: made.host, platform, arch });
     await biggest('host', made.host);
     console.log(`[tracks] host: ${h.files} files; ${h.leftOut.length} left out by Tynn #437's rule${h.leftOut.length ? ` (${h.leftOut.slice(0, 8).map((l) => l.file).join(', ')}${h.leftOut.length > 8 ? ', ...' : ''})` : ''}`);
     // electron-builder's record of the file patterns it applied (builder-debug.yml beside its output), said before that
@@ -163,8 +163,7 @@ async function packages(a) {
     await rm(asarDir, { recursive: true, force: true });
     await rm(join(ROOT, 'release', 'tracks', 'client-app'), { recursive: true, force: true });
     made.launcher = join(trees, 'launcher');
-    await mkdir(made.launcher, { recursive: true });
-    await copyFile(resolve(a.launcher), join(made.launcher, programName('launcher', platform)));
+    await layoutLauncher({ program: resolve(a.launcher), out: made.launcher, platform, root: ROOT });
 
     // What each package holds is checked before it is packed: a tree with a problem is never packed.
     let bad = 0;
@@ -192,6 +191,7 @@ async function installer(a) {
     await rm(dir, { recursive: true, force: true });
     await mkdir(join(dir, 'packages'), { recursive: true });
     await copyFile(resolve(a.launcher), join(dir, 'Genie.exe'));
+    await copyLicences(ROOT, dir);
     let n = 0;
     for (const name of await readdir(from)) {
         // This OS's client, browser and host: the launcher is the folder's Genie.exe.
@@ -232,6 +232,7 @@ async function bridge(a) {
     const program = join(dir, os === 'win' ? 'Genie.exe' : 'genie');
     await copyFile(resolve(a.launcher), program);
     if (os === 'linux') await chmod(program, 0o755);
+    await copyLicences(ROOT, dir);
     const { build, Platform, Arch } = require('electron-builder');
     const config = bridgeConfig(baseConfig(), { version: a.version, os, ...(a.feed ? { feed: a.feed } : {}) });
     if (os === 'win' && !a.signed) config.win = { ...config.win, signExecutable: false };

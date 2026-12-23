@@ -70,6 +70,12 @@ extraResources:
     to: icon.ico
   - from: build/icon.png
     to: icon.png
+  # Genie's licence and the notices of the parts others made (Tynn #1202): every installed Genie carries both. The host's,
+  # the browser's and the launcher's packages get them from scripts/track-packages.mjs `copyLicences`.
+  - from: LICENSE
+    to: LICENSE
+  - from: NOTICE
+    to: NOTICE
 
 asarUnpack:
   - "**/node_modules/node-pty/**"

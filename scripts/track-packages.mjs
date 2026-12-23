@@ -4,14 +4,17 @@
  *
  *   client    electron-builder's unpacked app, its program named genie-client, with no host bundle (no dist/main/host.js),
  *             no copy of the launcher and no Caddy (the host's)
- *   browser   browser.json alone: the Genie browser on its own track (the owner, 2026-11-26: each part updates on its own),
+ *   browser   browser.json: the Genie browser on its own track (the owner, 2026-11-26: each part updates on its own),
  *             with no second copy of the app. Its manifest names the client build it runs on, and the launcher starts that
  *             installed client with --genie-browser (the coordinator, 2026-11-26). It becomes a full package of its own
  *             only once its code differs from the client's.
  *   host      P6-1's copy, laid out at build time instead of at each start (src/main/host-runtime.ts): genie-host (Electron's
  *             binary, run as Node), its runtime files, the bundle under app/ (dist, package.json, node_modules with the
  *             unpacked natives over the packed ones), the bundled Caddy under resources/runtime, and no app.asar
- *   launcher  the launcher alone (Genie.exe / genie)
+ *   launcher  the launcher (Genie.exe / genie)
+ *
+ * Each also carries LICENSE and NOTICE (Tynn #1202), put in before it is packed: a manifest names every file, and an
+ * installed build holding a file its manifest does not name is refused.
  *
  * The names are the launcher's (native/launcher/src/layout.rs); the host's runtime files are host-runtime.ts's
  * `runtimeFiles` (test/track-packages.test.ts holds both). scripts/build-track-packages.mjs runs these on a real build.
@@ -160,12 +163,13 @@ async function copyInto(from, to) {
 /** What the browser's package holds: what is browser-only. Its manifest names the client build it runs on. */
 export const BROWSER_JSON = { runs: 'client', args: ['--genie-browser'] };
 
-/** The browser's package: browser.json alone (no second copy of the app). */
-export async function layoutBrowser({ out }) {
+/** The browser's package: browser.json and the licence files alone (no second copy of the app). */
+export async function layoutBrowser({ out, root }) {
     await rm(out, { recursive: true, force: true });
     await mkdir(out, { recursive: true });
     await writeFile(join(out, 'browser.json'), `${JSON.stringify(BROWSER_JSON)}\n`);
-    return { files: 1 };
+    await copyLicences(root, out);
+    return { files: 1 + LICENCE_FILES.length };
 }
 
 /** The client's package: the unpacked app, its program as built, nothing of the host or the launcher. */
@@ -195,10 +199,10 @@ function hostLeftovers(list, platform, arch) {
 /**
  * The host's package: P6-1's copy, laid out at build time. `unpackedApp` is electron-builder's unpacked client (its binary
  * is genie-host's, its app.asar.unpacked the natives); `asarDir` is that app.asar extracted (package.json, node_modules);
- * `dist` the build's dist (host.js and all); `runtimeDir` where the build's Caddy is. Leftovers by Tynn #437's rule are not
+ * `dist` the build's dist (host.js and all); `runtimeDir` where the build's Caddy is; `root` the repository, for the licence files. Leftovers by Tynn #437's rule are not
  * copied (a host runs from loose files, which antivirus reads one by one). Returns what was left out.
  */
-export async function layoutHost({ unpackedApp, asarDir, dist, runtimeDir, out, platform, arch = 'x64' }) {
+export async function layoutHost({ unpackedApp, asarDir, dist, runtimeDir, root, out, platform, arch = 'x64' }) {
     const exe = programName('client', platform);
     const have = await files(unpackedApp);
     if (!have.includes(exe)) throw new Error(`${exe} is not in ${unpackedApp}`);
@@ -219,6 +223,7 @@ export async function layoutHost({ unpackedApp, asarDir, dist, runtimeDir, out, 
         const at = join(runtimeDir, c);
         if (await stat(at).then((s) => s.isFile(), () => false)) planned.set(`resources/runtime/${c}`, at);
     }
+    for (const f of LICENCE_FILES) planned.set(f, join(root, f));
     // Third-party sourcemaps, as in the client (clientBuilderConfig): not shipped.
     for (const k of [...planned.keys()]) if (k.startsWith('app/node_modules/') && k.endsWith('.map')) planned.delete(k);
     const left = hostLeftovers([...planned.keys()], platform, arch);
@@ -236,13 +241,16 @@ export function licencePaths(track) {
     return LICENCE_FILES.map((f) => (track === 'client' ? `resources/${f}` : f));
 }
 
-/** Stub (Tynn #1202): the tests come first. */
-export async function copyLicences(_from, _to) {}
+/** Both files of the repository `from`, at the top of `to`. One that is not there fails the build. */
+export async function copyLicences(from, to) {
+    for (const f of LICENCE_FILES) await copyInto(join(from, f), join(to, f));
+}
 
-/** The launcher's package: the launcher. */
-export async function layoutLauncher({ program, out, platform }) {
+/** The launcher's package: the launcher and the licence files (`root`: the repository). */
+export async function layoutLauncher({ program, out, platform, root }) {
     await rm(out, { recursive: true, force: true });
     await copyInto(program, join(out, programName('launcher', platform)));
+    await copyLicences(root, out);
 }
 
 /** What a package of `track` must hold on `platform`-`arch`. */

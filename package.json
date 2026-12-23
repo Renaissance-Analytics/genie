@@ -3,6 +3,7 @@
   "version": "2.0.0-beta.68.1",
   "private": true,
   "type": "module",
+  "license": "SEE LICENSE IN LICENSE",
   "description": "Genie 2 — an agent is a session, never a terminal.",
   "engines": {
     "node": ">=22.16.0"
@@ -26,6 +27,7 @@
     "verify:app-inbox": "tsx test/live/app-inbox.live.ts",
     "docs:sdk": "tsx scripts/gen-sdk-docs.ts",
     "check:package": "tsx scripts/check-package.ts",
+    "write:notices": "tsx scripts/write-notices.ts",
     "publish:plugin": "tsx scripts/publish-plugin.ts"
   },
   "dependencies": {

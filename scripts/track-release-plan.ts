@@ -18,7 +18,7 @@ import { PACKAGE_TRACKS, type PackageTrack } from '../src/core/track-manifest.js
 import {
     fingerprintAssetName, fingerprintOf, hostOnlyFiles, lastPublished, parseRoundTag, tracksToRelease, type ReleaseListing, type TrackFingerprints,
 } from '../src/core/track-release-plan.js';
-import { BROWSER_JSON } from './track-packages.mjs';
+import { BROWSER_JSON, LICENCE_FILES } from './track-packages.mjs';
 
 const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 const posix = (p: string) => p.replace(/\\/g, '/');
@@ -49,12 +49,14 @@ function fingerprints(): TrackFingerprints {
     const shared = ['package.json', 'package-lock.json', 'scripts/track-packages.mjs', 'scripts/build-track-packages.mjs'];
     const client = [...dist.filter((p) => !hostOnly.has(p)), ...shared, 'electron-builder.yml', 'scripts/after-pack.cjs', ...walk('build')];
     const host = [...hostOnly, ...shared, 'scripts/fetch-caddy.ts', 'src/core/engine-protocol.ts'];
+    // In every package (Tynn #1202): a changed licence releases every track.
+    const licences = LICENCE_FILES.map(entry);
     const launcher = walk('native/launcher', (rel) => /^native\/launcher\/target[^/]*$/.test(rel)).concat('build/tray-icon.png');
     return {
-        client: fingerprintOf(client.filter((p) => existsSync(p)).map(entry)),
-        host: fingerprintOf(host.filter((p) => existsSync(p)).map(entry)),
-        browser: fingerprintOf([{ path: 'browser.json', sha256: sha(`${JSON.stringify(BROWSER_JSON)}\n`) }]),
-        launcher: fingerprintOf(launcher.map(entry)),
+        client: fingerprintOf([...client.filter((p) => existsSync(p)).map(entry), ...licences]),
+        host: fingerprintOf([...host.filter((p) => existsSync(p)).map(entry), ...licences]),
+        browser: fingerprintOf([{ path: 'browser.json', sha256: sha(`${JSON.stringify(BROWSER_JSON)}\n`) }, ...licences]),
+        launcher: fingerprintOf([...launcher.map(entry), ...licences]),
     };
 }
 

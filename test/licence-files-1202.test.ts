@@ -67,6 +67,10 @@ describe('the licensor\'s name', () => {
         expect(after.split('Orbit Tools Ltd').length).toBe(before.split(LICENSOR).length);
         const polyform = (s: string) => s.slice(s.indexOf(POLYFORM), s.indexOf(EXCEPTION));
         expect(polyform(after)).toBe(polyform(before));
+        // The PolyForm text names a company of its own: a licensor called so leaves it as it is.
+        const same = licenceFor(before, 'Yoyodyne');
+        expect(polyform(before)).toContain('Yoyodyne, Inc.');
+        expect(polyform(licenceFor(same, 'Orbit Tools Ltd'))).toBe(polyform(before));
         // A new name that holds the old one is not put in twice, and the old one can be put back.
         const longer = licenceFor(before, `${LICENSOR} Ltd`);
         expect(longer).toContain(`${LICENSOR} Ltd`);
