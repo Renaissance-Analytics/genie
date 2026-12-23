@@ -258,7 +258,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         // An older Claude desktop's own `claude` on PATH opens that app: never asked for a version (Tynn #1229). The row's
         // version is the health check's, of the program the agents run.
         const opens = provider !== undefined && opensDesktopApp(provider, { platform: process.platform, env: process.env, isFile: (path) => { try { return statSync(path).isFile(); } catch { return false; } } });
-        const run = async () => (opens ? { stdout: '', exitCode: 1 } : execFileRunner(binary, args, options));
+        const run = async () => (opens ? { stdout: '', exitCode: 1, streams: { stdout: '', stderr: '' } } : execFileRunner(binary, args, options));
         return provider !== undefined && deps.cliReading ? deps.cliReading(provider, run) : run();
     };
     // One that failed is not run again at every start, and its row says so (Tynn #1155).

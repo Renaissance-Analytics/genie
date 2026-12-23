@@ -334,7 +334,7 @@ describe('an agent on it', () => {
         // And an install makes a check that began before it count for nothing.
         expect(code('src/main/feature-native-toolchain.ts')).toMatch(/installTool\(tool[\s\S]{0,300}providerHealth\.outdated\(provider\)/);
         // The row's own version probe never opens Claude desktop.
-        expect(code('src/main/feature-native-toolchain.ts')).toMatch(/opensDesktopApp\(provider[\s\S]{0,300}opens \? \{ stdout: '', exitCode: 1 \}/);
+        expect(code('src/main/feature-native-toolchain.ts')).toMatch(/opensDesktopApp\(provider[\s\S]{0,300}opens \? \{ stdout: '', exitCode: 1/);
     });
 });
 
