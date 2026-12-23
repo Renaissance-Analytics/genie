@@ -13,6 +13,8 @@ import { realDay } from './validate.js';
 /** Beneath the workspace's folder, `/` on every system. */
 export const COMPLIANCE_DIR = '.ai/compliance';
 export const PROFILE_FILE = 'profile.json';
+/** The profile as a person finds it in the workspace. */
+export const PROFILE_PATH = `${COMPLIANCE_DIR}/${PROFILE_FILE}`;
 export const PROFILE_VERSION = 1;
 
 export type YesNo = 'yes' | 'no';
@@ -41,6 +43,20 @@ const isQuestionId = (id: string): boolean => id.length <= 80 && QUESTION_ID.tes
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isYesNo = (v: unknown): v is YesNo => v === 'yes' || v === 'no';
 
+const NOT_WHOLE = 'The profile is not whole JSON. It may be half written, or hold a merge conflict.';
+const NEWER = 'A newer Genie wrote this profile. Update Genie to read it.';
+/** Said by the door to the folder (main/compliance-files.ts). */
+export const FOLDER_AWAY = 'the workspace\'s folder is not there';
+
+/**
+ * What helps with a profile that is not known, from why it is not: `conflict` and `mend` are the file's own fault. With
+ * `none` there is nothing in it to mend: the reason says what to do, and an agent sent to mend it would break it.
+ */
+export function helpFor(reason: string): 'conflict' | 'mend' | 'none' {
+    if (reason.startsWith(NOT_WHOLE)) return 'conflict';
+    return reason.startsWith(NEWER) || reason.includes(FOLDER_AWAY) ? 'none' : 'mend';
+}
+
 const notKnown = (reason: string): Profile => ({ state: 'not_known', reason });
 
 /** The file's text as a profile; `null` is no file. */
@@ -50,11 +66,11 @@ export function readProfile(text: string | null): Profile {
     try {
         raw = JSON.parse(text);
     } catch {
-        return notKnown('The profile is not whole JSON. It may be half written, or hold a merge conflict.');
+        return notKnown(NOT_WHOLE);
     }
     if (!isRecord(raw)) return notKnown('The profile is not a JSON object.');
     if (typeof raw.version !== 'number' || !Number.isInteger(raw.version) || raw.version < 1) return notKnown('The profile does not say its version.');
-    if (raw.version > PROFILE_VERSION) return notKnown('A newer Genie wrote this profile. Update Genie to read it.');
+    if (raw.version > PROFILE_VERSION) return notKnown(NEWER);
     if (!isRecord(raw.answers)) return notKnown('The profile has no list of answers.');
     const answers = new Map<string, ProfileAnswer>();
     for (const [id, given] of Object.entries(raw.answers)) {

@@ -68,6 +68,8 @@ export interface InboxMessage {
      * ever present with a `from` that is that app's own id (`send` holds both directions).
      */
     readonly app?: AppMessageMeta;
+    /** What its sender named it (`SendInput.key`): stored once. */
+    readonly key?: string;
     /**
      * MAIL ANOTHER WORKSTATION SENT HERE (P9): the station it came from (Tynn's workstation id, from the grant), its name
      * then, and its id there. A repeat of the same origin is stored once. `receiptSent`: the read was told back to it.
@@ -150,6 +152,8 @@ export interface SendInput {
     readonly files?: readonly { readonly name: string; readonly bytes: Uint8Array }[];
     /** An app's facts (genie#1345). Required exactly when `from` is an app id, and it must be that app's. */
     readonly app?: AppMessageMeta;
+    /** Names this mail: a second send with it stores nothing and answers the first (Tynn #866: a council's mail after a restart). */
+    readonly key?: string;
     /** To another workstation (P9): kept as queued for it until it is settled. Never with attachments (P9.6). */
     readonly outbound?: { readonly station: string; readonly stationName?: string };
 }
@@ -332,6 +336,8 @@ export class InboxStore {
         // Everything that can refuse happens BEFORE anything is written: one bad path and the
         // message is not delivered, no blob lands, and the caller is told which path.
         const attachments = await this.#stageAttachments(input.from, input.attachments ?? [], input.workspaceRoot, input.files ?? []);
+        const already = input.key === undefined ? undefined : this.#mail.messages.find((m) => m.key === input.key);
+        if (already) return already;
         const seq = Math.max(this.#mail.lastSeq ?? 0, this.#mail.messages.at(-1)?.seq ?? 0) + 1;
         const message: InboxMessage = {
             seq,
@@ -343,6 +349,7 @@ export class InboxStore {
             sentAt: this.#now(),
             readAt: null,
             ...(input.app ? { app: input.app } : {}),
+            ...(input.key === undefined ? {} : { key: input.key }),
             ...(input.outbound ? { outbound: { station: input.outbound.station, ...(input.outbound.stationName ? { stationName: input.outbound.stationName } : {}), state: 'queued' as const, attempts: 0 } } : {}),
         };
         const arrivals: InboxMessage[] = [message];
@@ -364,7 +371,13 @@ export class InboxStore {
         // One durable write before either arrival is announced. No recursive send: two paused agents cannot loop.
         this.#mail.lastSeq = arrivals.at(-1)!.seq;
         this.#mail.messages.push(...arrivals);
-        await this.#flush(arrivals);
+        try {
+            await this.#flush(arrivals);
+        } catch (error) {
+            // Mail with a key is sent again by its sender: what was not kept must not pass for already sent.
+            if (input.key !== undefined) this.#mail.messages.splice(0, this.#mail.messages.length, ...this.#mail.messages.filter((m) => !arrivals.includes(m)));
+            throw error;
+        }
 
         for (const arrival of arrivals) {
             for (const w of [...this.#waiters]) {
