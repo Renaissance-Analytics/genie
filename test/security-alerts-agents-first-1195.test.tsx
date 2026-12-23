@@ -1,19 +1,19 @@
 // @vitest-environment happy-dom
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { JsonObject } from '@particle-academy/prism-mcp';
-import { activityNeeds } from '../src/core/activity.js';
+import { activityNeeds, activityTabCounts, activityView } from '../src/core/activity.js';
 import { alertsBetween } from '../src/core/alert-diff.js';
 import { needsYouCount, noticeClass, type DeckItem } from '../src/core/deck.js';
 import { isNoticeToast } from '../src/core/genie-notices.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import { SECURITY_FRAMING, type IssueWatchSummary, type IwEvent } from '../src/core/issue-watch.js';
-import { NEEDS_PERSON, SECURITY_GROUP_DECK_ID, SECURITY_HAND_WAIT_MS, SECURITY_NOBODY_MS, SECURITY_OVERDUE_MS, SecurityNoticeBook, securityAlertOf, securityDeckId, type HandEvent, type SecurityAlert } from '../src/core/security-notices.js';
-import { addCue, cueOfAction, NO_CUES, type NewCue } from '../src/core/sound-cues.js';
-import { ActivityRecorder } from '../src/main/activity-log-host.js';
+import { NEEDS_PERSON, SECURITY_GROUP_DECK_ID, SECURITY_HAND_WAIT_MS, SECURITY_NOBODY_MS, SECURITY_OVERDUE_MS, SecurityNoticeBook, securityAbout, securityAlertOf, securityDeckId, type HandEvent, type SecurityAlert } from '../src/core/security-notices.js';
+import { addCue, cueOfAction, NO_CUES } from '../src/core/sound-cues.js';
+import { ActivityLogStore, ActivityRecorder } from '../src/main/activity-log-host.js';
 import { AttentionStore } from '../src/main/attention-store.js';
 import { answerDeck } from '../src/main/deck-answer.js';
 import { InboxStore } from '../src/main/inbox-store.js';
@@ -257,19 +257,113 @@ describe('several asking are one notice with a list', () => {
         book.handled('acme/app#2', { by: 'atlas', verb: 'fixed', note: 'done' });
         expect(said(two, snap())).toEqual([]);
     });
+});
 
-    it('the history row of an alert that asked is over once it does not ask by itself', () => {
-        const { book } = clocked();
-        const present: (readonly string[])[] = [];
-        const added: NewCue[] = [];
-        const recorder = new ActivityRecorder({ store: { add: (c) => { added.push(c); return true; }, deck: (ids: ReadonlySet<string>) => { present.push([...ids]); return true; } } as never, settings: () => ({}), agent: () => undefined, now: () => T0, id: () => 'c', later: (run) => run() });
+/** An action notice of Genie's own that is not about an alert. */
+const updateFailed = (): DeckItem => { const { book } = clocked(); book.add([alertOf(3, 'secret-scanning')]); return { ...itemOf(book, 3, 'secret-scanning'), id: 'genie:cli-update:codex', title: 'The Codex update failed' }; };
+
+describe('Activity: an alert is one row, and "need you" is how many alerts ask', () => {
+    const made: string[] = [];
+    afterEach(async () => { for (const d of made.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+    const logFile = async (): Promise<string> => { const dir = await mkdtemp(join(tmpdir(), 'alerts-activity-')); made.push(dir); return join(dir, 'activity-log.json'); };
+    const needsPerson = { by: 'atlas', verb: NEEDS_PERSON, note: 'a paid plan' };
+
+    /** The host's own recorder and log over the book: what IssueWatch's sound says as alerts arrive, and the Deck as it changes. */
+    async function watching(file: string) {
+        const { book, clock } = clocked();
+        const store = await ActivityLogStore.open(file, { now: () => clock.now });
+        let n = 0;
+        const recorder = new ActivityRecorder({ store, settings: () => ({}), agent: () => undefined, now: () => clock.now, id: () => `cue_${(n += 1)}`, later: (run) => run() });
         recorder.deckReadable(() => true);
-        book.add([alertOf(3, 'secret-scanning')]);
-        recorder.snapshot({ deckItems: book.items(), agents: [] });
-        expect(present.at(-1)).toEqual([securityDeckId({ key: key(3, 'secret-scanning') })]);
-        book.githubSays(securityDeckId({ key: key(3, 'secret-scanning') }), { state: 'closed', reason: 'resolved' });
-        recorder.snapshot({ deckItems: book.items(), agents: [] });
-        expect(present.at(-1)).toEqual([]);
+        const others: DeckItem[] = [];
+        const deck = () => { recorder.snapshot({ deckItems: [...others, ...book.items()], agents: [] }); };
+        deck();
+        const arrive = (...alerts: SecurityAlert[]) => { recorder.action({ agentId: null, kind: 'ghsecurity', alerts: alerts.map(securityAbout) }); book.add(alerts); deck(); };
+        const waiting = () => new Map([...others, ...book.items()].map((i) => [i.id, i]));
+        const cues = () => store.cuesFor('owner');
+        const tab = () => ({ rows: cues().map((c) => c.kind), ...activityTabCounts(cues(), waiting()) });
+        const footer = () => { const v = activityView(cues(), { kind: 'all', workspace: 'all' }, { now: clock.now, waiting: waiting() }); return { fresh: v.fresh, needs: v.needs }; };
+        return { book, store, others, deck, arrive, tab, footer, cues };
+    }
+
+    it('one leaked secret: one row, and it is what needs the person; closed, the row stays and asks nothing', async () => {
+        const w = await watching(await logFile());
+        w.arrive(alertOf(3, 'secret-scanning'));
+        expect(needsYouCount(w.book.items())).toBe(1);
+        expect(w.tab()).toEqual({ rows: ['ghsecurity'], fresh: 1, needs: 1 });
+        expect(w.footer()).toEqual({ fresh: 1, needs: 1 });
+        w.book.githubSays(securityDeckId({ key: key(3, 'secret-scanning') }), { state: 'closed', reason: 'resolved' });
+        w.deck();
+        expect(w.tab()).toEqual({ rows: ['ghsecurity'], fresh: 1, needs: 0 });
+        await w.store.flushed();
+    });
+
+    it('one an agent has: its one row, and nothing needs the person', async () => {
+        const w = await watching(await logFile());
+        w.arrive(alertOf(1));
+        w.book.hand(hand(1, 'has'));
+        w.deck();
+        expect(w.tab()).toEqual({ rows: ['ghsecurity'], fresh: 1, needs: 0 });
+        await w.store.flushed();
+    });
+
+    it('three that ask, each in its row: three, as the notice says; the notice, raised again, makes no row', async () => {
+        const w = await watching(await logFile());
+        for (const n of [1, 2, 3, 4]) { w.arrive(alertOf(n)); w.book.hand(hand(n, 'has')); w.deck(); }
+        for (const n of [1, 2, 3]) { w.book.handled(`acme/app#${n}`, needsPerson); w.deck(); }
+        expect(toasts(w.book)[0]!.title).toBe('3 security alerts need you');
+        const four = { rows: ['ghsecurity', 'ghsecurity', 'ghsecurity', 'ghsecurity'], fresh: 4, needs: 3 };
+        expect(w.tab()).toEqual(four);
+        expect(w.footer()).toEqual({ fresh: 4, needs: 3 });
+        // Down to one, and a group again.
+        for (const n of [2, 3]) w.book.handled(`acme/app#${n}`, { by: 'atlas', verb: 'fixed', note: 'done' });
+        w.deck();
+        expect(w.tab()).toEqual({ ...four, needs: 1 });
+        w.book.handled('acme/app#2', needsPerson);
+        w.deck();
+        expect(w.tab()).toEqual({ ...four, needs: 2 });
+        await w.store.flushed();
+    });
+
+    it('three that came at once are one row, counted as the three they are; an alert two rows name is counted once', async () => {
+        const w = await watching(await logFile());
+        w.arrive(alertOf(1, 'secret-scanning'), alertOf(2, 'secret-scanning'), alertOf(3, 'secret-scanning'));
+        expect(w.tab()).toEqual({ rows: ['ghsecurity'], fresh: 1, needs: 3 });
+        expect(w.footer()).toEqual({ fresh: 1, needs: 3 });
+        // The same alert, heard for a second project.
+        w.arrive(alertOf(3, 'secret-scanning'));
+        expect(w.tab()).toMatchObject({ needs: 3 });
+        await w.store.flushed();
+    });
+
+    it('a row cleared while an agent had the alert says so when it asks later', async () => {
+        const w = await watching(await logFile());
+        w.arrive(alertOf(1));
+        w.book.hand(hand(1, 'has'));
+        w.deck();
+        w.store.see('owner', { all: true });
+        expect(w.tab()).toEqual({ rows: ['ghsecurity'], fresh: 0, needs: 0 });
+        w.book.handled('acme/app#1', needsPerson);
+        w.deck();
+        expect(w.tab()).toEqual({ rows: ['ghsecurity'], fresh: 0, needs: 1 });
+        await w.store.flushed();
+    });
+
+    it('CONTROL: another notice of Genie that needs the person still has its own row', async () => {
+        const w = await watching(await logFile());
+        w.others.push(updateFailed());
+        w.deck();
+        expect(w.tab()).toEqual({ rows: ['genieneeds'], fresh: 1, needs: 1 });
+        await w.store.flushed();
+    });
+
+    it('the rows these notices left before an update are not read back', async () => {
+        const file = await logFile();
+        const old = (deckId: string) => ({ id: `deck:${deckId}`, kind: 'genieneeds', workspaceId: '__genie__', agentId: null, who: 'Genie', detail: 'x', at: T0, deckId });
+        await writeFile(file, JSON.stringify({ version: 1, rows: [old(securityDeckId({ key: key(3, 'secret-scanning') })), old(SECURITY_GROUP_DECK_ID), old('genie:hosts')], seen: {}, left: [] }));
+        const w = await watching(file);
+        expect(w.cues().map((c) => c.deckId)).toEqual(['genie:hosts']);
+        await w.store.flushed();
     });
 });
 
