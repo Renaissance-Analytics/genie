@@ -171,7 +171,8 @@ describe('a profile that cannot be read is not known', () => {
             expect(s.profile.state).toBe('not_known');
             expect(new Set(s.obligations.map((o) => o.standing))).toEqual(new Set(['unresolved']));
             for (const by of ['person', 'agent'] as const) expect(await host().answer('shop', { 'Q-SOC2-ASKED': 'yes' }, by)).toMatchObject({ ok: false });
-            expect(await readFile(file())).toEqual(before);
+            // Compared as bytes: a deep comparison of the too-large one took longer than a test may on a small machine.
+            expect(before.equals(await readFile(file()))).toBe(true);
         });
     }
 
