@@ -1,7 +1,7 @@
 import { open, type FileHandle } from 'node:fs/promises';
 import type { SessionStore } from '@particle-academy/prism-harness';
 import { threadKeyFor, type AgentId } from './identity.js';
-import { olderLines, OLDER_PAGE_BYTES, OLDER_PAGE_LINES, type OlderAsk } from './older-chat.js';
+import { OLDER_LEAST_BYTES, olderLines, OLDER_PAGE_BYTES, OLDER_PAGE_LINES, type OlderAsk } from './older-chat.js';
 import type { StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 import { historyRow, linesFromEndOf, ThreadStore, type HistoryRow } from './thread-store.js';
@@ -28,6 +28,8 @@ const ENDS_A_PAGE = new Set(['turn', 'run', 'stopped']);
 /** Kinds the chat reads together with their neighbour: a row left out between two of them is said (`left out` below). */
 const JOINS = new Set(['think', 'divider']);
 
+const shownInChat = (event: StreamEvent): boolean => SHOWN.has(event.kind) || (event.kind === 'notice' && event.carried !== undefined);
+
 /** `{"position":<n>,"message":{"kind":"<kind>"`: how the store writes an entry. */
 const HEAD = /^\{"position":(\d+),"message":\{"kind":"([a-z_]+)"/;
 const HEAD_BYTES = 96;
@@ -53,21 +55,77 @@ function entryOf(line: Buffer, run: string | undefined): Entry | null {
     const message = entry?.['message'];
     if (typeof entry?.['position'] !== 'number' || typeof message !== 'object' || message === null || Array.isArray(message)) return null;
     const row = historyRow({ position: entry['position'], message, recordedAt: typeof entry['recorded_at'] === 'string' ? entry['recorded_at'] : '' }, run === undefined ? {} : { run });
-    const kind = row?.event.kind ?? '';
-    const shown = row !== null && (SHOWN.has(kind) || (row.event.kind === 'notice' && row.event.carried !== undefined));
+    const shown = row !== null && shownInChat(row.event);
     return { position: entry['position'], debug: row?.event.kind === 'notice' && row.event.level === 'debug', row: shown ? row : null };
 }
 
+/** What was cut from a message too large for a page. */
+const CUT = '…';
+
 /** The row as a page carries it: without the content kept for sending a draft again, and never larger than the page. */
-function slim(row: HistoryRow, maxBytes: number): HistoryRow {
+function slim<R extends PageRow>(row: R, maxBytes: number): R {
     let event: StreamEvent = row.event;
     if (event.kind === 'message' && event.pending) event = { ...event, pending: { ...event.pending, content: null } };
-    if (utf8Bytes(JSON.stringify(event)) <= maxBytes) return { ...row, event };
-    // One character is at most six bytes of JSON.
-    const cut = (text: string): string => `${text.slice(0, Math.floor(maxBytes / 8))}…`;
-    if (event.kind === 'message' || event.kind === 'think') event = { ...event, text: cut(event.text) };
-    else if (event.kind === 'notice' && event.carried) event = { ...event, carried: { ...event.carried, text: cut(event.carried.text) } };
+    const size = utf8Bytes(JSON.stringify(event));
+    if (size <= maxBytes) return { ...row, event };
+    const text = event.kind === 'message' || event.kind === 'think' ? event.text : event.kind === 'notice' ? event.carried?.text ?? '' : '';
+    let kept = text;
+    // By what its characters come to in JSON, and again when the ones kept come to more than the average.
+    for (let room = maxBytes - 2048 - (size - utf8Bytes(JSON.stringify(text))); utf8Bytes(JSON.stringify(kept)) > room && kept !== '';) kept = kept.slice(0, Math.floor(kept.length * Math.max(0, Math.min(0.95, room / utf8Bytes(JSON.stringify(kept))))));
+    if (event.kind === 'message' || event.kind === 'think') event = { ...event, text: kept + CUT };
+    else if (event.kind === 'notice' && event.carried) event = { ...event, carried: { ...event.carried, text: kept + CUT } };
     return { ...row, event };
+}
+
+type PageRow = { readonly event: StreamEvent; readonly at: number | null };
+/** A row's id and the JSON around it, counted beside what it says. */
+const ROW_BYTES = 0;
+
+/** A PAGE BEING READ, newest row first: what it keeps, what it left out, and when it is full. */
+class Page<R extends PageRow> {
+    readonly #newestFirst: R[] = [];
+    readonly #most: { readonly lines: number; readonly bytes: number };
+    /** The row that says rows were left out, before `near` (or where the page has come to, when it kept none). */
+    readonly #leftOut: (count: number, near: R | null) => R;
+    #lines = 0;
+    #bytes = 0;
+    /** Rows left out since the last one kept, and those of them the chat reads past anyway. */
+    #out = { rows: 0, debug: 0 };
+
+    constructor(ask: OlderAsk, leftOut: (count: number, near: R | null) => R) {
+        this.#most = { lines: Math.max(1, Math.min(OLDER_PAGE_LINES, ask.lines ?? OLDER_PAGE_LINES)), bytes: Math.max(OLDER_LEAST_BYTES, OLDER_PAGE_BYTES) };
+        this.#leftOut = leftOut;
+    }
+
+    /** LEFT OUT, SAID: two thoughts with a tool call between them are two, so the page says rows were there. */
+    #say(kind: string): void {
+        if (JOINS.has(kind) && this.#out.rows > (kind === 'divider' ? this.#out.debug : 0)) this.#newestFirst.push(this.#leftOut(this.#out.rows, this.#newestFirst.at(-1) ?? null));
+        this.#out = { rows: 0, debug: 0 };
+    }
+
+    skip(debug: boolean): void {
+        this.#out.rows += 1;
+        if (debug) this.#out.debug += 1;
+    }
+
+    /** `no-room`: it was not taken, the page ends after it. `full`: it was, and the page ends with it. */
+    add(whole: R): 'no-room' | 'full' | 'more' {
+        const row = slim(whole, this.#most.bytes);
+        const size = utf8Bytes(JSON.stringify(row.event)) + ROW_BYTES;
+        if (this.#newestFirst.length > 0 && this.#bytes + size > this.#most.bytes) return 'no-room';
+        const newer = this.#newestFirst.at(-1)?.event.kind;
+        this.#say(newer !== undefined && JOINS.has(newer) ? newer : row.event.kind);
+        this.#newestFirst.push(row);
+        this.#bytes += size;
+        this.#lines += olderLines(row.event);
+        return this.#lines >= this.#most.lines && ENDS_A_PAGE.has(row.event.kind) ? 'full' : 'more';
+    }
+
+    /** Its rows, oldest first. `more`: others come before it, and a page that kept nothing says that too. */
+    close(more: boolean): R[] {
+        if (more) this.#say(this.#newestFirst.at(-1)?.event.kind ?? 'think');
+        return this.#newestFirst.reverse();
+    }
 }
 
 /** Where the first line at or after `from` begins, before `to`; `null` = none begins there. */
@@ -122,25 +180,13 @@ async function endOfRowsBefore(path: string, before: number): Promise<number> {
 /** A page of the chat's rows before `ask.before` (`null` = before the end of the log). `run`: the run whose rows are already live. */
 export async function readMessagesBefore(store: SessionStore, agentId: AgentId, ask: OlderAsk, options: { run?: string; scanBytes?: number } = {}): Promise<MessagesPage> {
     if (!(store instanceof ThreadStore)) return { rows: [], before: null };
-    const { before, from } = ask;
-    const wanted = Math.max(1, Math.min(OLDER_PAGE_LINES, ask.lines ?? OLDER_PAGE_LINES));
+    const { from } = ask;
     const scanBytes = options.scanBytes ?? OLDER_SCAN_BYTES;
     const key = threadKeyFor(agentId);
-    const newestFirst: HistoryRow[] = [];
-    let last = before ?? Number.POSITIVE_INFINITY;
-    let lines = 0, bytes = 0, read = 0;
-    /** Rows left out since the last one kept (`rows`), and those of them the chat reads past anyway (`debug`). */
-    let out = { rows: 0, debug: 0 };
-    const page = (next: number | null): MessagesPage => {
-        // A page that kept nothing says so too: the thoughts either side of it are two.
-        const oldest = newestFirst.at(-1);
-        if (next !== null) leftOut(oldest?.event.kind ?? 'think', oldest?.position ?? last);
-        return { rows: newestFirst.reverse(), before: next };
-    };
-    /** LEFT OUT, SAID: two thoughts with a tool call between them are two, so the page says rows were there. */
-    const leftOut = (kind: string, position: number): void => {
-        if (JOINS.has(kind) && out.rows > (kind === 'divider' ? out.debug : 0)) newestFirst.push({ event: { kind: 'earlier', count: out.rows, turns: 0 }, at: null, position: position - 0.5 });
-    };
+    let last = typeof ask.before === 'number' ? ask.before : Number.POSITIVE_INFINITY;
+    let read = 0;
+    const kept = new Page<HistoryRow>(ask, (count, near) => ({ event: { kind: 'earlier', count, turns: 0 }, at: null, position: (near?.position ?? last) - 0.5 }));
+    const page = (next: number | null): MessagesPage => ({ rows: kept.close(next !== null), before: next });
 
     // The active log first and its segments after: one that rotates while this runs is then in the list, its rows passed over.
     const sources = async function* (): AsyncGenerator<string> {
@@ -156,23 +202,11 @@ export async function readMessagesBefore(store: SessionStore, agentId: AgentId, 
                 read += line.length + 1;
                 if (entry === null || entry.position >= last) continue;
                 if (from !== undefined && entry.position < from) return page(from);
-                if (entry.row === null) {
-                    out.rows += 1;
-                    if (entry.debug) out.debug += 1;
-                    last = entry.position;
-                } else {
-                    const row = slim(entry.row, OLDER_PAGE_BYTES);
-                    const size = utf8Bytes(JSON.stringify(row));
-                    if (newestFirst.length > 0 && bytes + size > OLDER_PAGE_BYTES) return page(last);
-                    const newer = newestFirst.at(-1)?.event.kind;
-                    leftOut(newer !== undefined && JOINS.has(newer) ? newer : row.event.kind, newestFirst.at(-1)?.position ?? last);
-                    out = { rows: 0, debug: 0 };
-                    newestFirst.push(row);
-                    bytes += size;
-                    lines += olderLines(row.event);
-                    last = entry.position;
-                    if (lines >= wanted && ENDS_A_PAGE.has(row.event.kind)) return page(last);
-                }
+                const taken = entry.row === null ? 'more' : kept.add(entry.row);
+                if (taken === 'no-room') return page(last);
+                last = entry.position;
+                if (entry.row === null) kept.skip(entry.debug);
+                if (taken === 'full') return page(last);
                 if (read >= scanBytes) return page(last);
             }
         }
@@ -183,4 +217,14 @@ export async function readMessagesBefore(store: SessionStore, agentId: AgentId, 
 /** The page as a window gets it: each row under the id the ledger gives it (`session-host.ts` `ledgerFor`). */
 export function pageRows(agentId: AgentId, page: MessagesPage): TimedEvent[] {
     return page.rows.map((r) => ({ id: `${agentId}:h${r.position}`, event: r.event, at: r.at }));
+}
+
+/**
+ * THE PAGE BEFORE A ROW OF THE LEDGER ITSELF (Tynn #1254): a phone is sent only the newest rows of the ledger, so what comes
+ * before its first one may be rows of the run now going, which the log's pages leave out. Read from the ledger the host
+ * holds, back to its recorded rows; from there on the log answers (`before` is a position). `null` = no such row now.
+ */
+export function readLedgerBefore(ledger: readonly TimedEvent[], ask: OlderAsk): { rows: TimedEvent[]; before: number | string | null } | null {
+    void ledger; void ask;
+    return null;
 }

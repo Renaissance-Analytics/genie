@@ -26,6 +26,8 @@ import { useNow } from '../use-now.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { MobileKeep, type MobileKeepProps } from './MobileKeep.js';
 import { ChatMessages, ComposerSendError } from './ChatFlyout.js';
+import { messagesInView, movedBy, type Place } from '../reader-place.js';
+import type { PhoneOlder } from '../older-chat.js';
 import { ChatProse } from './ChatProse.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { StartHeld } from './StartHeld.js';
@@ -370,6 +372,8 @@ export interface MobileAgentProps {
     loadToolOutput?: ((toolCallId: string) => Promise<ToolOutputReply>) | undefined;
     /** Read one image a sent message kept, from the host (Tynn #642): the chat panel's pills, as on the desktop. */
     loadAttachment?: ((attachmentId: string) => Promise<AttachmentReply>) | undefined;
+    /** The messages from before the rows the phone is sent (Tynn #1254). Absent = those rows are all the chat has. */
+    older?: PhoneOlder | undefined;
 }
 
 /** A picked photo or file before it is sent: a chip, removable. */
@@ -450,6 +454,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     const touchFrom = useRef<{ x: number; y: number } | null>(null);
     const chatScroll = useRef<HTMLElement | null>(null);
     const following = useRef(true);
+    const place = useRef<Place>([]);
     const agentRows = agents?.rows ?? null;
     // Keyed on what the thread reads of the agents (ids, names, fidelity), not on the snapshot's array, which is new
     // whenever any agent's status changes (genie#1340) — as the desktop chat keys it.
@@ -462,8 +467,13 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     // Following the end of the chat, as the desktop's does: new words come into view unless you scrolled up to read.
     useLayoutEffect(() => {
         const el = chatScroll.current;
-        if (el && following.current) el.scrollTop = el.scrollHeight;
-    }, [followKey, panel]);
+        if (!el) return;
+        if (following.current) { el.scrollTop = el.scrollHeight; return; }
+        // OLDER MESSAGES ABOVE (Tynn #1254): the one being read stays where it is, as on the desktop (reader-place.ts).
+        const moved = movedBy(el, place.current);
+        if (Math.abs(moved) >= 1) el.scrollTop += moved;
+        place.current = messagesInView(el);
+    }, [followKey, panel, thread?.messages[0]?.id, thread?.earlierLoading, thread?.earlierProblem, thread?.beginning]);
     if (!detail) {
         return (
             <div data-mobile-agent-view="loading" className={SCREEN} aria-busy>
@@ -563,7 +573,11 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     ref={(el) => { chatScroll.current = el; }}
                     data-mobile-panel="chat"
                     data-mobile-scroll
-                    onScroll={(e) => { const el = e.currentTarget; following.current = atThreadEnd(el.scrollTop, el.scrollHeight, el.clientHeight); }}
+                    onScroll={(e) => {
+                        const el = e.currentTarget;
+                        following.current = atThreadEnd(el.scrollTop, el.scrollHeight, el.clientHeight);
+                        place.current = following.current ? [] : messagesInView(el);
+                    }}
                     // A BLOCK scroller, as the desktop chat's (Tynn #862; the owner, 2026-11-18: "the chat can't be scrolled
                     // on mobile"). It was a flex column: its one child, the log, shrank to the scroller's height (its
                     // `min-h-full` floor) and `justify-end` pushed whatever did not fit out through the TOP, where no scroll
@@ -575,7 +589,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                         // Its history is still on its way (Tynn #659 `rowsPending`): loading, never "Nothing yet.", which
                         // says the agent has no conversation.
                         <p data-mobile-chat-loading="" aria-busy className="py-4 text-center text-[13px] text-[var(--fg-3)]">Loading the chat…</p>
-                    ) : messages.length === 0 ? (
+                    ) : messages.length === 0 && thread.earlierProblem === undefined ? (
                         <p className="py-4 text-center text-[13px] text-[var(--fg-3)]">Nothing yet.</p>
                     ) : (
                         <div data-chat-log="" className="flex min-h-full min-w-0 flex-col justify-end gap-3 px-3 py-3 text-[14px] [overflow-wrap:anywhere]">

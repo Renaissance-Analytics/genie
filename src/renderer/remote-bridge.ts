@@ -15,6 +15,7 @@ import { isFeaturesRevision } from '../core/remote-frame.js';
 import { deckActionForWire } from '../core/deck-answer-wire.js';
 import { bytesToBase64 } from '../core/mobile.js';
 import { BATON_REFUSAL } from '../core/remote.js';
+import type { OlderReply } from '../core/older-chat.js';
 import { refusalSkew, shownBuild, welcomeSkew, type HostSkew } from '../core/host-version.js';
 import { capability, hostUpdate, negotiate, offerOf, remoteOffer, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_ELEVATION_PROMPT, ELEVATION_ANSWER_METHOD, ELEVATION_EVENT, elevationPromptEvent } from '../core/elevation.js';
@@ -161,6 +162,9 @@ export interface RemoteOptions {
     readonly elevationPrompt?: true;
 }
 
+/** How a call an older host does not know is refused here (Tynn #894). */
+const OLDER_GENIE = ': it runs an older Genie';
+
 /**
  * WHAT THE PHONE HOLDS OF EACH AGENT IT HAS WATCHED (genie#1346): its ledger window, outliving any one connection — a
  * socket that dropped (the phone slept, it changed networks) is replaced by a new one that asks the host only for what
@@ -279,7 +283,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                         const waiter = pending.get(id);
                         pending.delete(id);
                         pendingMethods.delete(id);
-                        waiter?.({ ok: false, reason: `${state.host ?? 'the host'} does not have ${method}: it runs an older Genie` });
+                        waiter?.({ ok: false, reason: `${state.host ?? 'the host'} does not have ${method}${OLDER_GENIE}` });
                     }
                     return;
                 }
@@ -709,7 +713,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             // Inline when it fits a frame; this machine's own window takes a larger image as a blob (below, Tynn #642).
             attachment: (agentId, attachmentId) => answer('agents.attachment', agentId, attachmentId),
             // Inline always: a page is bounded well under every frame (core/older-chat.ts OLDER_PAGE_BYTES).
-            olderMessages: (agentId, ask) => answer('agents.olderMessages', agentId, ask),
+            olderMessages: (agentId, ask) => answer<OlderReply>('agents.olderMessages', agentId, ask),
             // What this window's composer holds (Tynn #730), and what another window on an agent is typing.
             typing: (agentId, text, source) => answer('agents.typing', agentId, text, source),
             onTyping: (listener) => on(local ? LOCAL_EVENTS.typing : TYPING_EVENT, (p) => { const event = readTypingEvent(p); if (event) listener(event); }),

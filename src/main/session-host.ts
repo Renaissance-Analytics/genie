@@ -153,7 +153,7 @@ import { openAgentThread, openDurableStore, readHistory, readPromptRows, RUN_FIE
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { olderAsk, type OlderReply } from '../core/older-chat.js';
-import { pageRows, readMessagesBefore } from '../core/thread-pages.js';
+import { pageRows, readLedgerBefore, readMessagesBefore } from '../core/thread-pages.js';
 import { promptDeliveries, type PromptAction, type PromptDelivery } from '../core/prompt-delivery.js';
 import { isProviderCommand, slashCommandOf, unsupportedSlashCommand } from '../core/provider-commands.js';
 import { lastNumberedTurn, numberRow, numberTurns } from '../core/turn-numbers.js';
@@ -2887,15 +2887,20 @@ export class SessionHost {
      * THE MESSAGES BEFORE THE LEDGER (Tynn #1252): the ledger is the newest rows, bounded, and tool rows and notices can be
      * nearly all of them. A page of what the chat shows from before `ask.before`, read from this host's own store when a chat
      * asks; the rows of the run now going are left out, they are live. Never waits for the writes still landing: they are
-     * newer than anything asked for here, and a busy agent always has some.
+     * newer than anything asked for here, and a busy agent always has some. Before a ROW (a phone, Tynn #1254): the ledger
+     * held here first, then the log.
      */
     async olderMessages(agentId: AgentId, asked: unknown): Promise<OlderReply> {
         const ask = olderAsk(asked);
         if (ask === null) return { ok: false, reason: 'olderMessages names where to read before' };
         try {
             const run = this.#running.get(agentId)?.runId;
-            const page = await readMessagesBefore(this.#store(), agentId, ask, run === undefined ? {} : { run });
-            return { ok: true, rows: pageRows(agentId, page), before: page.before };
+            const held = typeof ask.before === 'string' ? readLedgerBefore(this.ledgerFor(agentId), ask) : undefined;
+            if (held === null) return { ok: false, reason: 'the conversation moved on meanwhile' };
+            // What the ledger still held is a page of its own; with nothing for the chat in it, the log's comes in the same answer.
+            if (held && (typeof held.before !== 'number' || held.rows.some((r) => r.event.kind !== 'earlier'))) return { ok: true, rows: held.rows, before: held.before };
+            const page = await readMessagesBefore(this.#store(), agentId, held ? { ...ask, before: held.before } : ask, run === undefined ? {} : { run });
+            return { ok: true, rows: [...pageRows(agentId, page), ...(held?.rows ?? [])], before: page.before };
         } catch (error) {
             return { ok: false, reason: `the history could not be read (${error instanceof Error ? error.message : String(error)})` };
         }

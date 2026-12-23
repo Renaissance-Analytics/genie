@@ -53,7 +53,7 @@ function fakeLog(rows: readonly TimedEvent[], size = 100) {
         asks.push(a);
         if (state.hold) await new Promise<void>((go) => held.push(go));
         if (state.fail !== null) return { ok: false, reason: state.fail };
-        const all = rows.filter((r) => place(r) < (a.before ?? Infinity) && place(r) >= (a.from ?? 0));
+        const all = rows.filter((r) => place(r) < Number(a.before ?? Infinity) && place(r) >= (a.from ?? 0));
         const some = all.slice(-size);
         return { ok: true, rows: some, before: some.length < all.length ? place(some[0]!) : a.from ?? null };
     };
