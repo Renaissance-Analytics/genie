@@ -2618,7 +2618,8 @@ async function main(): Promise<void> {
         },
     });
     const phoneCwd = (record: AgentRecord): string => hostRegistry.workspace(record.workspaceId)?.path ?? osaHome;
-    const featureFilesHealth = new AgentFilesHealth();
+    // Each record is told to every window: one of Genie's own at start, or of a sync that failed, has no answer to bring it (Tynn #1233).
+    const featureFilesHealth = new AgentFilesHealth(() => featureChanged());
     const featureFiles = featureWorkspaceFiles({ mayWriteInto: hostMayWriteInto, settings, health: featureFilesHealth,
         tools: () => mcp?.status().tools ?? [], tracking: () => tynnAccountNow?.status().signedIn ? 'tynn' : 'files' });
     const featureConfig = async (workspacePath: string, source: import('../core/agent-files-health.js').SyncSource = 'start') => {

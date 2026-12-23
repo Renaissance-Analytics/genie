@@ -30,7 +30,8 @@ export class AgentFilesHealth {
     readonly #runs = new Map<string, { at: number; source: SyncSource; changed: string[]; failed: Array<{ step: string; error: string }> }>();
     readonly #config = new Map<string, { at: number; source: SyncSource; failed: Array<{ step: string; error: string }> }>();
 
-    constructor(_onChange: () => void = () => {}) {}
+    /** `onChange`: a record was made. */
+    constructor(private readonly onChange: () => void = () => {}) {}
 
     async run(workspacePath: string, steps: readonly AgentFilesStep[], now = Date.now(), source: SyncSource = 'start'): Promise<AgentFilesReport> {
         const changed: string[] = [];
@@ -45,11 +46,13 @@ export class AgentFilesHealth {
             try { await s.run(touched); } catch (error) { failed.push({ step: s.step, error: (error as Error).message }); }
         }
         this.#runs.set(workspacePath, { at: now, source, changed, failed });
+        this.onChange();
         return this.#report(workspacePath)!;
     }
 
     config(workspacePath: string, results: ReadonlyArray<{ label: string; ok: boolean; error?: string }>, now = Date.now(), source: SyncSource = 'start'): void {
         this.#config.set(workspacePath, { at: now, source, failed: results.filter((r) => !r.ok).map((r) => ({ step: r.label, error: r.error ?? 'failed' })) });
+        this.onChange();
     }
 
     list(): AgentFilesReport[] {
@@ -74,11 +77,15 @@ export function agentFilesLine(r: AgentFilesReport): string {
     return r.changed.length > 3 ? `upgraded: ${shown} (+${r.changed.length - 3} more)` : `upgraded: ${shown}`;
 }
 
-export const agentFilesStepName = (step: string): string => step;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const STEP_FILES: Readonly<Record<string, string>> = { gitignore: '.gitignore', dirty: '.ai/_dirty', protocol: '.agents/_genie', routers: 'AGENTS.md, CLAUDE.md and RULES.md', skills: 'Genie’s skills' };
+/** What a step writes, as the page names it; a harness config is already named by its label. */
+export const agentFilesStepName = (step: string): string => STEP_FILES[step] ?? step;
 
-/** When, and who: `at Genie start · 11:54`, `by you · 12:55` (local time). */
-export function agentFilesWhen(r: AgentFilesReport, _now = r.at): string {
+/** When, and who: `at Genie start · 11:54`, `by you · 12:55` (local time); with the day when it was not `now`'s. */
+export function agentFilesWhen(r: AgentFilesReport, now = r.at): string {
     const d = new Date(r.at);
     const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-    return r.source === 'you' ? `by you · ${hhmm}` : `at Genie start · ${hhmm}`;
+    const day = d.toDateString() === new Date(now).toDateString() ? '' : `, ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+    return `${r.source === 'you' ? 'by you' : 'at Genie start'} · ${hhmm}${day}`;
 }
