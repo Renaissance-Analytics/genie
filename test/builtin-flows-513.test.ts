@@ -90,7 +90,7 @@ async function run(over: { files?: Partial<ComplianceFilePorts>; trust?: 'truste
         driver: (r) => ({ events }) => {
             const mine = { for: r.id as string, events, left: false };
             reviews.push(mine);
-            return { start: () => undefined, prompt: (text) => { prompts.push({ for: mine.for, text: text as string }); }, kill: () => { mine.left = true; }, stop: async () => { mine.left = true; } };
+            return { cliSessionId: null, start: () => undefined, prompt: (text) => { prompts.push({ for: mine.for, text: text as string }); }, kill: () => { mine.left = true; }, stop: async () => { mine.left = true; } };
         },
     });
     const store = await FlowStore.open(join(dir, 'home'));
