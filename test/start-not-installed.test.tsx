@@ -92,7 +92,7 @@ describe('its card', () => {
         it(`${tool}: one button, "${label}"; none in a window that may not act`, () => {
             const card = renderToStaticMarkup(<StartFailureCard failure={cliNotInstalled(tool)} onFix={async () => ({ ok: true })} />);
             expect(card.match(/<button/g)).toHaveLength(1);
-            expect(card).toContain('data-start-fix="install"');
+            expect(card).toContain(`data-start-fix="install-${tool}"`);
             expect(card).toContain(label);
             expect(card).toContain('is not installed on this computer');
             expect(renderToStaticMarkup(<StartFailureCard failure={cliNotInstalled(tool)} />)).not.toContain('<button');
@@ -114,14 +114,14 @@ describe('what its button does', () => {
     for (const tool of ['claude-code', 'codex'] as const) {
         it(`${tool}: installs it as the Toolchain page does, then starts the agent`, async () => {
             const { did, a } = actions();
-            expect(await fixStart('a1', 'install', a, tool)).toEqual({ ok: true });
+            expect(await fixStart('a1', `install-${tool}`, a)).toEqual({ ok: true });
             expect(did).toEqual([`{"kind":"toolchain.install","tool":"${tool}","consent":true}`, 'restart a1']);
         });
     }
 
     it('an install that fails says why, and starts nothing', async () => {
         const { did, a } = actions([{ tool: 'claude-code', reason: 'The download failed.' }]);
-        expect(await fixStart('a1', 'install', a, 'claude-code')).toEqual({ ok: false, reason: 'The download failed.' });
+        expect(await fixStart('a1', 'install-claude-code', a)).toEqual({ ok: false, reason: 'The download failed.' });
         expect(did).toHaveLength(1);
     });
 
@@ -131,7 +131,7 @@ describe('what its button does', () => {
             agents: { restart: async (id, kind) => { did.push(`${kind} ${id}`); return { ok: true }; } },
             features: { act: async (action) => { did.push(action.kind); return { toolchain: { refusals: [] } } as unknown as FeatureData; } },
         };
-        expect(await fixStart('a1', 'install', phoneStartFixes(bridge, 'studio'), 'codex')).toEqual({ ok: true });
+        expect(await fixStart('a1', 'install-codex', phoneStartFixes(bridge, 'studio'))).toEqual({ ok: true });
         expect(did).toEqual(['toolchain.install', 'graceful a1']);
     });
 });

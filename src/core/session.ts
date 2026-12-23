@@ -24,7 +24,7 @@ import { randomUUID } from 'node:crypto';
 import { SLEEPING_AFTER_IDLE_MS } from './agent-status.js';
 import { redockReorientation } from './redock.js';
 import { providerProblemWords } from './claude-cli-version.js';
-import { claudeStartFailure, shownLine, startProblemWords, type StartFailure } from './claude-start-failure.js';
+import { claudeStartFailure, cliNotInstalled, LAUNCH_FAILED, shownLine, startProblemWords, type InstallableCli, type StartFailure } from './claude-start-failure.js';
 import { explainProviderStop, providerStopNote, type ProviderStopState } from './provider-stops.js';
 
 /**
@@ -407,6 +407,8 @@ export interface AgentSessionOptions {
     limitNudge?: boolean;
     store: SessionStore;
     driverFactory: SessionDriverFactory;
+    /** The provider's CLI when it is not on this machine, looked for now; `null` when it is there. Asked when the CLI could not be started. */
+    cliMissing?: () => InstallableCli | null;
     /** Resume this provider-side conversation instead of starting a fresh one. */
     resumeSessionId?: string | null;
     /**
@@ -1688,7 +1690,9 @@ export class AgentSession {
                      */
                     if (this.#failure === null) {
                         // prism-acp's refusal of an old Claude Code becomes what to do (core/claude-cli-version.ts).
-                        this.#failure = startProblemWords(providerProblemWords(problem));
+                        const missing = LAUNCH_FAILED.test(problem) ? this.#options.cliMissing?.() ?? null : null;
+                        this.#startFailure = missing === null ? null : cliNotInstalled(missing);
+                        this.#failure = this.#startFailure?.words ?? startProblemWords(providerProblemWords(problem));
                         this.#failedAt = this.#now();
                     }
                 },
@@ -1751,7 +1755,7 @@ export class AgentSession {
                     // Kept as node reported it — the one fact about the END of the process Genie actually has.
                     this.#exit = { code, signal };
                     // CLAUDE CODE QUIT AS IT STARTED (Tynn #1218): only now is all it wrote here, and how it ended known.
-                    this.#startFailure = claudeStartFailure(this.#failure, code, signal, this.#stderr);
+                    this.#startFailure ??= claudeStartFailure(this.#failure, code, signal, this.#stderr);
                     if (this.#startFailure) {
                         this.#failure = this.#startFailure.words;
                         // These lines go to the ledger and to the screen: without the secrets an error may quote.

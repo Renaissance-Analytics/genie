@@ -235,6 +235,8 @@ const says = (key) => cdp.evaluate((k) => {
 const agentSays = () => cdp.evaluate((id) => window.genieTest.agentDetail(id).then((d) => ({
     running: d?.session?.running === true && d.session.starting === false, refusal: d?.refusal ?? null,
     diagnosis: document.querySelector('[data-diagnosis-fault]')?.textContent ?? null, refused: document.querySelector('[data-start-refusal]')?.textContent ?? null,
+    // The card of a start that failed: its words, and the label of its one button.
+    card: document.querySelector('[data-start-words]')?.textContent ?? null, fix: document.querySelector('[data-action="start-fix"]')?.textContent ?? null,
     canStart: Boolean(document.querySelector('[data-bar-actions] [data-action="start"], [data-bar-actions] [data-action="restart"]')) })), AGENT);
 /** Start, or Restart on an agent whose last start failed: the bar has one of the two. */
 const pressStart = () => click(cdp, '[data-bar-actions] [data-action="start"], [data-bar-actions] [data-action="restart"]');
@@ -268,8 +270,9 @@ try {
     await goTo(`#genie://agent/${AGENT}?tab=stream`);
     await agentUntil((s) => s.canStart, 30_000);
     check(await pressStart(), '1f-start-pressed-without-the-cli');
-    const without = await agentUntil((s) => /not installed/i.test(`${s.diagnosis} ${s.refused} ${s.refusal}`), 60_000);
-    check(!without.running && /not installed/i.test(`${without.diagnosis} ${without.refused} ${without.refusal}`), '1g-the-agent-says-it-is-not-installed', JSON.stringify(without));
+    const without = await agentUntil((s) => s.card !== null, 60_000);
+    check(!without.running && /^Claude Code is not installed on this computer/.test(without.card ?? ''), '1g-the-agent-says-it-is-not-installed', JSON.stringify(without));
+    check(without.fix === 'Install Claude Code', '1h-and-offers-to-install-it', without.fix ?? 'no button');
     await shot('3-agent-without-the-cli');
     await goTo('#genie://settings/toolchain');
     await waitFor(cdp, `Boolean(document.querySelector('[data-surface="toolchain"] [data-tool-card="claude-code"]'))`, 30_000);
@@ -302,11 +305,15 @@ try {
     check(runs.running && runs.refused === null, '3c-the-agent-runs', JSON.stringify(runs));
     const events = () => readOr(join(state, 'events.log'));
     const session = () => events().split('\n').find((line) => / session start /.test(line)) ?? '';
+    // The session writes its line once its program is up, a moment after the agent counts as running; its files are there until it ends.
+    for (const end = Date.now() + 30_000; session() === '' && Date.now() < end;) await sleep(250);
     note(`the stand-in's session: ${session().slice(0, 900)}`);
     let servers = [];
     try { servers = Object.keys(JSON.parse(readFileSync(/--mcp-config (.+?\.json)/.exec(session())?.[1] ?? '', 'utf8')).mcpServers ?? {}); } catch (error) { note(`its MCP file: ${error.code ?? error.message}`); }
-    try { note(`its settings file: hooks ${Object.keys(JSON.parse(readFileSync(/--settings (.+?\.json)/.exec(session())?.[1] ?? '', 'utf8')).hooks ?? {}).join(' ') || 'none'}`); } catch (error) { note(`its settings file: ${error.code ?? error.message}`); }
+    let hooks = [];
+    try { hooks = Object.keys(JSON.parse(readFileSync(/--settings (.+?\.json)/.exec(session())?.[1] ?? '', 'utf8')).hooks ?? {}); } catch (error) { note(`its settings file: ${error.code ?? error.message}`); }
     check(servers.includes('genie'), '3d-it-was-given-genies-mcp-server', servers.join(' '));
+    check(hooks.includes('PreToolUse'), '3d2-and-its-hooks', hooks.join(' '));
     await cdp.evaluate((id) => { void window.genieTest.prompt(id, 'Say something.'); return true; }, AGENT);
     let answered = false;
     for (const end = Date.now() + 60_000; !answered && Date.now() < end;) { answered = /(?<!reading )turn 1 ended/.test(events()); if (!answered) await sleep(500); }
