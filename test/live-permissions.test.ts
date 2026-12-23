@@ -54,7 +54,7 @@ describe('every Claude agent starts the same way, whatever its setting', () => {
         const argvs = (['all', 'ask', 'edits', undefined] as const).map((p) => {
             const o = claudeOptionsFor(record(p), '/w/tynn', null);
             expect(o.permissionMode, String(p)).toBe('bypassPermissions');
-            expect(o.permissionPrompts, String(p)).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill'] });
+            expect(o.permissionPrompts, String(p)).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ScheduleWakeup', 'CronCreate'] });
             return claudeArgs(o).join(' ');
         });
         // The same argv for all four: nothing about the setting is fixed when the process starts.

@@ -28,7 +28,7 @@ describe('the options Claude starts with', () => {
         expect(o.permissionMode).toBe('bypassPermissions');
         expect(promptKeys(o)).toBe(1);
         // Every tool that can run a command (core/claude-tools.ts).
-        expect(o.permissionPrompts).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill'] });
+        expect(o.permissionPrompts).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ScheduleWakeup', 'CronCreate'] });
     });
 
     it('edits, all and absent start the SAME way as ask (genie#1188): bypass + the hook, answered per call by the setting', () => {
@@ -36,7 +36,7 @@ describe('the options Claude starts with', () => {
             const o = claudeOptionsFor(record(p), '/w/tynn', null);
             expect(o.permissionMode).toBe('bypassPermissions');
             expect(promptKeys(o)).toBe(1);
-            expect(o.permissionPrompts).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill'] });
+            expect(o.permissionPrompts).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ScheduleWakeup', 'CronCreate'] });
         }
     });
 

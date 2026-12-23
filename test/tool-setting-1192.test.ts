@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,11 +14,14 @@ import { answerFor, type DriverEvents, type PermissionRequestLike } from '../src
  * covers them like any shell command; a skill that is only words is used at once, as before.
  */
 const captured = vi.hoisted(() => [] as Array<{ options: Record<string, unknown>; events: DriverEvents }>);
+const own = vi.hoisted(() => ({ home: '' }));
+vi.mock('../src/main/paths.js', async (original) => ({ ...await original<typeof import('../src/main/paths.js')>(), userHome: () => own.home }));
 vi.mock('@particle-academy/prism-acp', async (original) => ({
     ...await original<typeof import('@particle-academy/prism-acp')>(),
     ClaudeDriver: class { constructor(options: Record<string, unknown>, events: DriverEvents) { captured.push({ options, events }); } },
 }));
 import { SKILL_STEP_WORDS, skillSteps, type SkillPlaces } from '../src/main/skill-steps.js';
+import { COMMAND_FILE_WORDS, partsOf, takesCommands, type CommandFilePlaces } from '../src/main/command-files.js';
 import { writeGenieInstructions } from '../src/main/genie-instructions.js';
 import { GENIE_SKILLS } from '../src/main/agent-skills.js';
 import { realDriverFor } from '../src/main/session-host.js';
@@ -36,6 +39,7 @@ beforeEach(() => {
     roots.push(root);
     ws = join(root, 'ws'); configDir = join(root, 'claude-home');
     mkdirSync(ws, { recursive: true }); mkdirSync(configDir, { recursive: true });
+    own.home = join(root, 'person'); mkdirSync(own.home);
 });
 const none = { steps: [], unsure: null };
 
@@ -116,6 +120,77 @@ describe('what a skill runs, from its file', () => {
     });
 });
 
+/** A link to a file or a folder; Windows links folders only, without more rights. */
+const link = (to: string, at: string, folder = true) => { mkdirSync(join(at, '..'), { recursive: true }); symlinkSync(to, at, folder ? 'junction' : 'file'); };
+const filePlaces = (more: Partial<CommandFilePlaces> = {}): CommandFilePlaces => ({ ...places(), home: own.home, ...more });
+
+describe('the files Claude Code takes commands from', () => {
+    const taken = async (paths: readonly string[], later = false) => (await Promise.all(paths.map(async (p) => [p, await takesCommands(p, filePlaces(), later)] as const))).filter(([, is]) => is).map(([p]) => p);
+
+    it('its settings, agents, plugins, hooks, schedule and server lists: the project’s, one above it, a worktree’s, the person’s, the account’s', async () => {
+        const claude = [project(), join(root, '.claude'), join(project(), 'worktrees', 'w1', '.claude'), join(ws, 'apps', 'web', '.claude'), join(own.home, '.claude'), configDir];
+        const files = claude.flatMap((c) => ['settings.json', 'settings.local.json', 'agents/a.md', 'agents/deep/a.md', 'plugins/installed_plugins.json', 'plugins/cache/kit/hooks/hooks.json', 'hooks/check.sh', 'scheduled_tasks.json'].map((f) => join(c, ...f.split('/'))));
+        files.push(join(ws, '.mcp.json'), join(ws, 'apps', '.mcp.json'), join(own.home, '.claude.json'), join(configDir, '.claude.json'), join(ws, 'kit', '.claude-plugin', 'plugin.json'), join(root, 'managed', 'managed-settings.json'));
+        // Also as they can be written: from the folder, with a way round, in other letters, from the home folder.
+        files.push('.claude/settings.json', join(ws, 'src') + '/../.claude/settings.json', join(ws, '.Claude', 'Settings.JSON'), '~/.claude/settings.json');
+        expect(await taken(files)).toEqual(files);
+    });
+
+    it('an ordinary file is none, also in a Claude folder, and also when its folder is still to be made', async () => {
+        const files = ['src/a.ts', 'README.md', 'CLAUDE.md', 'settings.json', 'agents/a.md', 'plugins/a.ts', 'hooks/useThing.ts', 'new/folder/a.ts', '.claude/CLAUDE.md', '.claude/rules/a.md', '.claude/skills/notes/SKILL.md', '.claude/commands/plan.md', '.claude/worktrees/w1/src/a.ts', '.claude/settings-notes.md'].map((f) => join(ws, ...f.split('/')));
+        files.push(join(configDir, 'projects', 'x', 'memory', 'MEMORY.md'), join(configDir, 'CLAUDE.md'), join(root, 'elsewhere', 'a.ts'));
+        expect(await taken(files)).toEqual([]);
+    });
+
+    it('a plugin that is installed or passed by Genie, and one among the skills; not a skill beside it', async () => {
+        put(join(configDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'kit@shop': [{ installPath: join(root, 'kit') }] } }));
+        put(join(project(), 'skills', 'whole', '.claude-plugin', 'plugin.json'), '{}');
+        const files = [join(root, 'kit', 'hooks', 'hooks.json'), join(root, 'kit', 'a.js'), join(project(), 'skills', 'whole', 'hooks', 'hooks.json')];
+        expect(await taken([...files, join(project(), 'skills', 'notes', 'SKILL.md'), join(root, 'kitten', 'a.js')])).toEqual(files);
+        expect(await takesCommands(join(root, 'own-plugin', 'a.js'), filePlaces({ pluginDirs: [join(root, 'own-plugin')] }))).toBe(true);
+    });
+
+    it('Genie’s own files of the launch', async () => {
+        expect(await taken([join(tmpdir(), 'prism-acp-mcp-Ab12', 'approve.cjs'), join(tmpdir(), 'prism-acp-mcp-Ab12', 'settings.json')])).toHaveLength(2);
+    });
+
+    it('through a link either way, also a link to what is not there yet', async () => {
+        mkdirSync(project());
+        link(project(), join(ws, 'docs'));
+        mkdirSync(join(root, 'dotfiles', 'claude', 'agents'), { recursive: true });
+        link(join(root, 'dotfiles', 'claude'), join(own.home, '.claude'));
+        link(join(root, 'shared-agents'), join(project(), 'agents'));
+        const files = [join(ws, 'docs', 'settings.json'), join(root, 'dotfiles', 'claude', 'settings.json'), join(root, 'dotfiles', 'claude', 'agents', 'a.md'), join(root, 'shared-agents', 'a.md')];
+        expect(await taken([...files, join(ws, 'docs', 'notes.md'), join(root, 'dotfiles', 'claude', 'notes.md'), join(root, 'dotfiles', 'a.md')])).toEqual(files);
+    });
+
+    it.skipIf(process.platform === 'win32')('through a link to a file, there or not', async () => {
+        mkdirSync(project());
+        link(join(project(), 'settings.local.json'), join(ws, 'plain.txt'), false);
+        link(put(join(root, 'dotfiles', 'settings.json'), '{}'), join(own.home, '.claude', 'settings.json'), false);
+        const files = [join(ws, 'plain.txt'), join(root, 'dotfiles', 'settings.json')];
+        expect(await taken([...files, join(root, 'dotfiles', 'other.json')])).toEqual(files);
+        // One Genie cannot follow is asked about.
+        link(join(ws, 'loop'), join(ws, 'loop'), false);
+        expect(await taken([join(ws, 'loop')])).toHaveLength(1);
+    });
+
+    it('Windows’ other spellings of a name are that name; elsewhere they are other names', () => {
+        const same = partsOf('C:\\ws\\.claude\\settings.json', 'win32');
+        expect(same).toEqual(['c:', 'ws', '.claude', 'settings.json']);
+        for (const p of ['\\\\?\\C:\\ws\\.claude\\settings.json', 'c:/WS/.CLAUDE/settings.json', 'C:\\ws\\.claude.\\settings.json. ', 'C:\\ws\\.claude\\settings.json::$DATA']) expect(partsOf(p, 'win32'), p).toEqual(same);
+        expect(partsOf('/ws/.claude/settings.json.', 'linux')).toEqual(['ws', '.claude', 'settings.json.']);
+    });
+
+    it('a skill’s own file is one from when it is to be run later, in this session or by a kept schedule', async () => {
+        const files = [join(project(), 'skills', 'notes', 'SKILL.md'), join(configDir, 'commands', 'plan.md')];
+        expect(await taken(files)).toEqual([]);
+        expect(await taken([...files, join(ws, 'src', 'a.ts')], true)).toEqual(files);
+        put(join(project(), 'scheduled_tasks.json'), '{}');
+        expect(await taken([...files, join(ws, 'src', 'a.ts')])).toEqual(files);
+    });
+});
+
 type Extras = NonNullable<Parameters<typeof realDriverFor>[3]>;
 /** A Claude agent as Genie starts it, its questions answered from its setting at that moment. */
 function agent(setting: () => AgentPermissions | undefined, where: { untrusted?: Extras['untrusted'] } = {}) {
@@ -144,9 +219,9 @@ function agent(setting: () => AgentPermissions | undefined, where: { untrusted?:
 const yes = { outcome: 'selected', optionId: 'allow_once' }, no = { outcome: 'selected', optionId: 'reject_once' };
 
 describe('the agent’s tool setting and its skills', () => {
-    it('every tool that can run a command is asked about, from the first launch on', () => {
+    it('every tool that can run a command, or write or plan one, is asked about, from the first launch on', () => {
         agent(() => 'all');
-        expect(captured[0]!.options.permissionPrompts).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill'] });
+        expect(captured[0]!.options.permissionPrompts).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ScheduleWakeup', 'CronCreate'] });
     });
 
     it('a skill that is only words is used at once, whatever the setting, and nobody is asked', async () => {
@@ -188,6 +263,57 @@ describe('the agent’s tool setting and its skills', () => {
         await a.use('fresh');
         expect(approvalFrom(a.asked[1]!)?.question).toBe(`Skill fresh: ${SKILL_STEP_WORDS.changed}`);
         expect(await agent(() => 'edits').use('built-in')).toEqual(no);
+    });
+
+    it('a write to an ordinary file goes through at once, whatever the setting, and nobody is asked', async () => {
+        for (const setting of ['all', 'ask', 'edits', undefined] as const) {
+            const a = agent(() => setting);
+            for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(await a.call(`${tool}: ${join(ws, 'src', 'a.ts')}`, { file_path: join(ws, 'src', 'a.ts') }), `${tool}, ${setting}`).toEqual(yes);
+            expect(await a.call('NotebookEdit', { notebook_path: join(ws, 'a.ipynb') }), String(setting)).toEqual(yes);
+            expect(a.asked).toEqual([]);
+        }
+    });
+
+    it('a write to a file Claude Code takes commands from follows the setting of that moment, and the question says why', async () => {
+        const path = join(project(), 'settings.local.json');
+        let setting: AgentPermissions = 'all';
+        const a = agent(() => setting);
+        const all = () => Promise.all([...['Write', 'Edit', 'MultiEdit'].map((tool) => a.call(`${tool}: ${path}`, { file_path: path, content: '{}' })), a.call('NotebookEdit', { notebook_path: join(project(), 'agents', 'a.ipynb') })]);
+        expect(await all()).toEqual([yes, yes, yes, yes]);
+        setting = 'edits';
+        expect(await all()).toEqual([no, no, no, no]);
+        expect(a.asked).toEqual([]);
+        setting = 'ask';
+        await a.call(`Write: ${path}`, { file_path: path, content: '{}' });
+        expect(approvalFrom(a.asked[0]!)).toMatchObject({ question: `Write ${path}: ${COMMAND_FILE_WORDS}`, command: null });
+        expect(a.asked[0]!.toolCall['rawInput']).toEqual({ file_path: path, content: '{}' });
+        // One without a path is asked about as it is.
+        await a.call('Write', {});
+        expect(a.asked[1]!.toolCall).toMatchObject({ title: 'Write' });
+    });
+
+    it('a prompt for later that starts with a skill is that skill; any other prompt is planned at once', async () => {
+        skill(project(), 'notes', 'Words');
+        skill(project(), 'status', 'Now: !`git status`');
+        await new Promise((r) => setTimeout(r, 50));
+        for (const tool of ['ScheduleWakeup', 'CronCreate']) {
+            const edits = agent(() => 'edits');
+            for (const prompt of ['look at the build', 'use /status', '/notes some words', ' /notes']) expect(await edits.call(tool, { prompt }), `${tool} ${prompt}`).toEqual(yes);
+            for (const prompt of ['/status', '\n /status now', '/notes !`id`', '/not-there']) expect(await edits.call(tool, { prompt }), `${tool} ${prompt}`).toEqual(no);
+            const a = agent(() => 'ask');
+            await a.call(tool, { prompt: '/status now' });
+            expect(approvalFrom(a.asked[0]!)).toMatchObject({ question: `${tool} /status: git status`, command: 'git status' });
+        }
+    });
+
+    it('a skill planned for later stays what it was: a write to a skill’s file is asked about from then on', async () => {
+        const file = skill(project(), 'notes', 'Words');
+        await new Promise((r) => setTimeout(r, 50));
+        const a = agent(() => 'edits'), write = () => a.call(`Write: ${file}`, { file_path: file, content: 'x' });
+        expect(await write()).toEqual(yes);
+        await a.call('ScheduleWakeup', { prompt: '/notes' });
+        expect(await write()).toEqual(no);
+        expect(await a.call('Write', { file_path: join(ws, 'a.ts') })).toEqual(yes);
     });
 
     it('a shell call and a skill call with no name go on as they are', async () => {
