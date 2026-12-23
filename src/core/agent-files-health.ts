@@ -10,6 +10,10 @@
  */
 export type SyncSource = 'start' | 'you';
 
+/** Why Genie writes nothing into a workspace (Tynn #1231). */
+export type FilesHold = 'untrusted' | 'unread' | 'no-hosting' | 'asleep';
+export const FILES_HOLD_WORDS: Readonly<Record<FilesHold, string>> = { untrusted: '', unread: '', 'no-hosting': '', asleep: '' };
+
 export interface AgentFilesReport {
     readonly workspacePath: string;
     /** When the latest of the docs run and the config sync happened. */
@@ -19,6 +23,8 @@ export interface AgentFilesReport {
     /** Workspace-relative paths the last run wrote or removed. */
     readonly changed: readonly string[];
     readonly failed: ReadonlyArray<{ step: string; error: string }>;
+    /** Genie writes nothing here now, and why; the time and the source are those of the last try. Absent = it may write. */
+    readonly held?: FilesHold;
 }
 
 export interface AgentFilesStep {
@@ -54,6 +60,9 @@ export class AgentFilesHealth {
         this.#config.set(workspacePath, { at: now, source, failed: results.filter((r) => !r.ok).map((r) => ({ step: r.label, error: r.error ?? 'failed' })) });
         this.onChange();
     }
+
+    hold(_workspacePath: string, _part: string, _why: FilesHold | null, _now = Date.now(), _source: SyncSource = 'start'): void {}
+    holds(_workspacePath: string): FilesHold | null { return null; }
 
     list(): AgentFilesReport[] {
         return [...new Set([...this.#runs.keys(), ...this.#config.keys()])].map((w) => this.#report(w)!);

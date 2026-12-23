@@ -3609,6 +3609,7 @@ async function main(): Promise<void> {
                     return () => { done = true; off?.(); };
                 },
                 onMcpServing: (listener) => { onMcpServing.add(listener); return () => { onMcpServing.delete(listener); }; },
+                onMayWrite: () => () => {},
                 // The same registry the loop lists and follows (phoneRegistry), so a workspace it was told of is found here.
                 tynnProject: (workspaceId) => { const w = phoneRegistry.workspace(workspaceId); return w ? tynnProjectOf(w.path) : null; },
                 syncAgentDocs: (path) => featureFiles.syncAgentDocs(path),

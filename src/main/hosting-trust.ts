@@ -49,6 +49,8 @@ export interface TrustApi {
     onTrusted?(listener: (workspaceId: string) => void): () => void;
     /** A registered workspace's folder takes Genie's files only once trusted. A folder that is no workspace is not this rule's. */
     mayWriteInto(folder: string): Promise<boolean>;
+    /** Told when a read that had failed succeeded (Tynn #1231), whether or not the verdict moved. Absent on a view that only reads. */
+    onReadAgain?(listener: (workspaceId: string) => void): () => void;
     /** A verdict moved. Fired after the record and the views are updated, so a reader then reads the new verdict. */
     onVerdict(listener: (workspaceId: string) => void): () => void;
 }
@@ -213,6 +215,7 @@ export function ownTrust(input: OwnTrustInput): OwnTrust {
             if (workspace.asleep) return false;
             return (await read(workspace.id))?.trusted === true;
         },
+        onReadAgain: () => () => {},
         onVerdict: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     };
     return {

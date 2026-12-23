@@ -20,6 +20,8 @@ export interface WorkspaceFilesSyncPorts {
     onTynnChanged(listener: () => void): () => void;
     /** Genie's MCP server serves now, and did not when this began. */
     onMcpServing(listener: () => void): () => void;
+    /** Genie may write now into a workspace it wrote nothing into: trusted, or its trust read at last. */
+    onMayWrite(listener: (workspaceId: string) => void): () => void;
     tynnProject(workspaceId: string): string | null;
     syncAgentDocs(path: string): Promise<unknown>;
     syncConfig(path: string): Promise<readonly { ok: boolean; label: string; error?: string | null }[]>;
