@@ -51,7 +51,7 @@ import { copyToClipboard } from './clipboard.js';
 import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, SERVABLE, pageBridge, tynnBoardHostOf, tynnIssuesHostOf, type AgentDetail, type GenieBridge, type GenieSnapshot } from './bridge.js';
 import { setDashboardFilter } from './dashboard-filter.js';
 import { useHostHome, withPickerStart } from './host-home.js';
-import { fixStart } from './start-fix.js';
+import { fixStart, phoneStartFixes } from './start-fix.js';
 import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type FeatureAction, type FeatureData } from './features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
@@ -1024,6 +1024,9 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 }}
                 // The phone's Start is the one restart too (genie#1238).
                 onStart={() => { void bridge.agents.restart(agentId, 'graceful'); }}
+                onFixStart={(fix) => fixStart(agentId, fix, phoneStartFixes(bridge, host))}
+                hostName={host}
+                readOnly={remote.state?.readonly === true || remote.state?.viewOnly === true}
                 onResumeLimit={() => { void bridge!.resumeLimit(agentId); }}
             />
         );
