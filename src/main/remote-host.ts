@@ -679,8 +679,9 @@ export class RemoteHost {
         if (auth.readonly) return `${auth.label} has read-only access to ${this.#hostName}`;
         const view = this.#viewOnlyRefusal(connection);
         if (view !== null) return view;
+        // The lock stops everybody else at once, whatever their link gives; only the owner passes.
+        if (this.#locked && !auth.isOwner) return `${this.#hostName} is locked`;
         if (controlsWhole(auth)) return null;
-        if (this.#locked) return `${this.#hostName} is locked`;
         return this.#sharedSites === null ? `${this.#hostName} serves no sites` : null;
     }
 

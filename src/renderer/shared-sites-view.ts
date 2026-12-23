@@ -11,7 +11,7 @@ import type { ActOutcome, FeatureAction, HostedSite } from './features.js';
 /** What this window's person may do with the sites it shows; undefined = it is no guest's window. */
 export function siteGuestOf(state: { connected: boolean; isOwner: boolean; workspaceId: string | null; readonly?: boolean; viewOnly?: boolean; locked?: boolean } | null | undefined): SiteGuest | undefined {
     if (!state || !state.connected || state.isOwner) return undefined;
-    return state.readonly === true || state.viewOnly === true ? 'look' : controlsWhole(state) ? undefined : state.locked === true ? 'look' : 'open';
+    return state.readonly === true || state.viewOnly === true || state.locked === true ? 'look' : controlsWhole(state) ? undefined : 'open';
 }
 
 /** A shared site as the Sites window draws one. */

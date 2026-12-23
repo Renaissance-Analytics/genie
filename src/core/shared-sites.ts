@@ -15,7 +15,8 @@ export interface SiteFact {
 
 /**
  * CONTROL OF THE WHOLE WORKSTATION IS FULL CONTROL OF IT (the owner, 2026-12-23): its sites as the owner's own link has them,
- * every name the front door answers. Whether the person here set them to view only is asked beside this.
+ * every name the front door answers. Whether the person here set them to view only, or locked
+ * the machine, is asked before this.
  */
 export function controlsWhole(who: { readonly isOwner: boolean; readonly workspaceId: string | null; readonly readonly?: boolean | undefined }): boolean {
     return who.isOwner || (who.workspaceId === null && who.readonly !== true);
