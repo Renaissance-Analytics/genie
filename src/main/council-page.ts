@@ -70,6 +70,8 @@ const NO_VOTE = 'This council’s charter asks for a council vote on a change of
 /** Of a council whose charter asks for a check nobody can pass here. Each of the ways it names is one that works. */
 const locked = ({ why, elsewhere }: CannotCheck): string => `This council asks for a second check of who you are first. ${why}.${elsewhere ? '' : ' You can still start a vote, reject what was never voted on, and let the members decide; or make a new council without the check.'}`;
 const alone = ({ why }: CannotCheck): string => `Approving it without a vote needs a check of who you are. ${why}.`;
+/** What nobody may do with words they were not shown; null when nothing that is left to decide needs them. */
+const refusedUnseen = (possible: readonly CouncilDecision[]): string | null => (possible.includes('start') ? 'It can be neither put to a vote nor approved while part of it is not shown.' : possible.includes('approve') ? 'It cannot be approved while part of it is not shown.' : null);
 
 export class CouncilPage {
     readonly #p: CouncilPagePorts;
@@ -167,8 +169,8 @@ export class CouncilPage {
             id: council.id, slug: council.slug, name: council.name, domain: council.domain, subjects: council.subjects,
             members: store.members(council.id).filter((m) => m.state !== 'removed').map((m) => this.#member(store, council, m, charter.default_weight, owed)),
             proposals: await Promise.all(newest.filter((p) => isOpen(p.state) || shown.has(p)).map(async (p): Promise<ProposalRow> => {
-                const { said } = await this.#said(p.initiator, p.title, oneLine(p.title), env);
-                return { ref: p.ref, title: said, state: p.state, by: this.#face(store, p.initiator), yours: yours.has(p.ref), deadline: p.state === 'round_open' ? store.round(council.id, p.ref)!.deadline : null };
+                const { said, held } = await this.#said(p.initiator, p.title, oneLine(p.title), env);
+                return { ref: p.ref, title: said, held, state: p.state, by: this.#face(store, p.initiator), yours: yours.has(p.ref), deadline: p.state === 'round_open' ? store.round(council.id, p.ref)!.deadline : null };
             })),
             earlier: done.length - shown.size,
             cannot: cannot ?? (unable && charter.owner_step_up.member_change === 'required' ? locked(unable) : null),
@@ -217,7 +219,7 @@ export class CouncilPage {
         const possible: readonly CouncilDecision[] = p.state === 'awaiting_owner' ? ['start', 'approve', 'reject'] : p.state === 'round_open' ? ['reject'] : p.state === 'awaiting_revision' || p.state === 'escalated' ? ['approve', 'reject'] : p.state === 'approved' ? ['revoke'] : [];
         const step = charter.owner_step_up[p.state === 'approved' ? 'revoke' : 'override'] === 'required' && (round !== null || p.state === 'approved');
         const solo = p.state === 'awaiting_owner', unable = mayNot === null && (step || solo) ? await this.#p.proofs.cannot(context) : null;
-        const cannot = !possible.length ? null : mayNot ?? (step && unable ? locked(unable) : unseen ? 'It cannot be approved while part of it is not shown.' : unable ? alone(unable) : null);
+        const cannot = !possible.length ? null : mayNot ?? (step && unable ? locked(unable) : unseen ? refusedUnseen(possible) : unable ? alone(unable) : null);
         return {
             council: { id: council.id, slug: council.slug, name: council.name }, ref: p.ref, state: p.state, project: p.project, kind: p.kind, subjects: p.subjects, by: this.#face(store, p.initiator),
             words: wrote, round: round && { round: round.number, digest: round.digest, of: workflow.rounds, deadline: round.deadline },

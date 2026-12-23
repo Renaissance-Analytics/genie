@@ -4,8 +4,10 @@ import {
     NEW_COUNCIL, PRESET_LOOK, STATE_LOOK, barParts, councilRoute, councilSettingsRoute, isOpen, missingIn, needsReason, notYet, openCount, ruleLines, rulesFor, subjectsOf, toAcknowledge,
     type Bar, type CouncilAction, type CouncilAnswer, type CouncilCard, type CouncilDecision, type CouncilsView, type MemberFace, type NewCouncil, type ProposalRow, type ProposalView, type VoteRow,
 } from '../../core/council-page.js';
+import { notOnPage } from '../../core/council-deck.js';
 import { SETTINGS } from '../../core/council-settings.js';
 import type { Impact } from '../../core/council/types.js';
+import type { DeckItem } from '../../core/deck.js';
 import type { CouncilsBridge } from '../bridge.js';
 import { useCouncils, type CouncilsState } from '../use-councils.js';
 import { CouncilSettingsPage } from './CouncilSettings.js';
@@ -25,6 +27,9 @@ export interface CouncilsPageProps {
     readonly onNavigate: (route: string) => void;
     /** Opens this agent's chat with the ask for a council in its box; absent: this client cannot. */
     readonly onAsk?: ((agentId: string) => void) | undefined;
+    /** What waits for the person about what is open here (council-deck.ts), and the answer to it: it is no card while it is. */
+    readonly waiting?: readonly DeckItem[] | undefined;
+    readonly onAnswerWaiting?: ((item: DeckItem, optionId: string) => void) | undefined;
     /** On a phone the page is the whole screen: its Back leaves it, and each control is a thumb's. */
     readonly onLeave?: (() => void) | undefined;
 }
@@ -37,7 +42,7 @@ export function CouncilsSurface({ bridge, ...page }: Omit<CouncilsPageProps, 'st
 const TOUCH = '[&_button]:min-h-11 [&_input]:text-[16px] [&_textarea]:text-[16px]';
 const when = (at: string): string => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, onAsk, onLeave }: CouncilsPageProps) {
+export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, onAsk, waiting = [], onAnswerWaiting, onLeave }: CouncilsPageProps) {
     const [making, setMaking] = useState(false);
     const [asking, setAsking] = useState(false);
     const settings = ref === SETTINGS;
@@ -61,11 +66,12 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
                 ) : null}
                 {!making && council && ref === null ? <Button type="button" size="sm" variant="ghost" icon="settings" data-council-settings="" title="Settings" aria-label="Settings" onClick={() => onNavigate(councilSettingsRoute(council.slug))} /> : null}
             </div>
-            <div data-councils-scroll="" {...(onLeave ? { 'data-mobile-scroll': true } : {})} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-                <div className={`mx-auto flex max-w-4xl flex-col gap-4 ${onLeave ? 'p-3 pb-[max(1rem,env(safe-area-inset-bottom))]' : 'p-6'}`}>
+            <div data-councils-scroll="" {...(onLeave ? { 'data-mobile-scroll': true } : {})} className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pb-[var(--toast-clear,0px)]">
+                <div className={`mx-auto flex max-w-4xl flex-col gap-4 ${onLeave ? 'p-3 pb-[max(1rem,env(safe-area-inset-bottom))]' : 'p-6 pb-[calc(1.5rem+var(--toast-clear,0px))]'}`}>
                     {state.refused ? <Said tone="bad" icon="triangle-alert" mark="refused">{state.refused}</Said> : null}
                     {state.said ? <Said tone="ok" icon="check" mark="done">{state.said}</Said> : null}
                     {state.failed ? <Said tone="bad" icon="triangle-alert" mark="failed" action={<Button type="button" size="xs" icon="rotate-ccw" onClick={state.again}>Try again</Button>}>{state.failed}</Said> : null}
+                    {council && onAnswerWaiting ? waiting.map((item) => <Waits key={item.id} item={item} onAnswer={onAnswerWaiting} />) : null}
                     {view === null ? (state.failed ? null : <Reading />)
                         : view.stopped !== null ? <Stopped why={view.stopped} state={state} may={view.cannot === null} />
                             : making && mayMake ? <NewCouncilForm view={view} busy={state.busy === 'create'} onMake={async (made) => {
@@ -83,6 +89,22 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
                 </div>
             </div>
         </div>
+    );
+}
+
+/** What waits here and has an answer the page itself has no button for. A press that did not go through comes back as another item. */
+function Waits({ item, onAnswer }: { item: DeckItem; onAnswer: (item: DeckItem, optionId: string) => void }) {
+    const [pressed, setPressed] = useState<string | null>(null);
+    const options = notOnPage(item);
+    if (!options.length) return null;
+    return (
+        <Said tone="warn" icon="hand" mark="waits" action={(
+            <div className="flex shrink-0 gap-2">
+                {options.map((o) => <Button key={o.id} type="button" size="xs" data-council-answer={o.id} loading={pressed === o.id} disabled={pressed !== null} onClick={() => { setPressed(o.id); onAnswer(item, o.id); }}>{o.label}</Button>)}
+            </div>
+        )}>
+            <b className="font-semibold">{item.title}.</b> {[item.lines?.[0]?.text, item.why].filter(Boolean).join(' ')}
+        </Said>
     );
 }
 
@@ -185,7 +207,7 @@ function One({ council: c, view, state, onNavigate }: { council: CouncilCard; vi
             <Button type="button" variant="ghost" data-council-proposal={p.ref} onClick={() => onNavigate(councilRoute(c.slug, p.ref))} labelClassName="contents" className="flex h-auto w-full items-center justify-start gap-3 rounded-none px-4 py-2.5 text-left font-normal">
                 <span className="shrink-0 font-mono text-xs text-[var(--fg-3)]">{p.ref}</span>
                 <Logo face={p.by} />
-                <span className="min-w-0 flex-1 truncate text-sm">{p.title ?? 'Not shown: it holds what looks like a secret'}</span>
+                <span title={p.title === null ? `Not shown: ${p.held}` : undefined} className="min-w-0 flex-1 truncate text-sm">{p.title ?? `Not shown: ${p.held}`}</span>
                 <StateMark state={p.state} />
             </Button>
         </li>
