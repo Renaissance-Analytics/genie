@@ -1618,7 +1618,7 @@ function InUse({ card }: { card: ToolCard }) {
 
 /** A card's status in its corner: an icon, named for a screen reader and on hover. Quiet and missing cards have none. */
 function CardStatus({ card }: { card: ToolCard }) {
-    const word = card.tool?.signedOut ? 'Not signed in' : card.tool ? toneLabel(card.tool.tone) : null;
+    const word = card.tool?.signedOut ? 'Not signed in' : card.tool ? toneLabel(card.tool.tone, card.tool.noFixes) : null;
     const look = {
         ok: { icon: 'check', tone: 'bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]', word: word ?? 'Up to date' },
         update: { icon: 'arrow-up', tone: 'bg-[color-mix(in_srgb,var(--warning)_15%,transparent)] text-[var(--warning)]', word: word ?? 'Update available' },
@@ -1769,7 +1769,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
             ) : null}
             {check ? <CheckStateMark tool={t?.tool ?? card.key} check={check} /> : null}
             {/* A SECURITY UPDATE is not a badge colour away from "update available" (PHP2Shell, 2026-10-22): the danger colour, and the advisory in words. */}
-            {t?.tone === 'security-update' ? <span data-tool-security={t.tool} className="self-start rounded-md bg-[var(--danger)] px-1.5 py-0.5 text-xs font-medium text-white">{toneLabel(t.tone)}</span> : null}
+            {t?.tone === 'security-update' ? <span data-tool-security={t.tool} className="self-start rounded-md bg-[var(--danger)] px-1.5 py-0.5 text-xs font-medium text-white">{toneLabel(t.tone, t.noFixes)}</span> : null}
             {t?.advisory ? <span data-tool-advisory={t.tool} className="w-full text-xs text-[var(--danger)]">{t.advisory}</span> : null}
             {/* Tynn #698: an agent CLI the health check found cannot run says why; an Update cannot fix it (the repair is its own action). */}
             {t?.problem ? <span data-tool-problem={t.tool} className="w-full text-xs [overflow-wrap:anywhere] text-[var(--danger)]">{t.problem}</span> : null}
@@ -1896,7 +1896,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                         <li key={m.version} {...attr('version', m.version)} {...(usedBy !== undefined ? attr('used', usedBy.length) : {})} data-default={isDefault ? 'true' : 'false'} className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-2)] px-2.5 py-2 text-sm">
                             <DefaultMark lang={lang} version={m.version} current={current} busy={busy} onAction={onAction} />
                             <b className="font-semibold">{m.version}</b>
-                            {advisory ? <Badge variant="soft" size="sm" color="red">security fix</Badge> : null}
+                            {advisory ? <Badge variant="soft" size="sm" color="red">{(m as { noFixes?: true }).noFixes ? 'no fixes' : 'security fix'}</Badge> : null}
                             <span className="flex-1" />
                             {/* "Used by 2 sites" (Tynn #1062: "2 sites · Remove" read as one thing). */}
                             {pinned ? <span data-used-by={usedBy!.length} title={usedBy!.join(', ')} className="rounded bg-[var(--bg-3)] px-1.5 text-[11px] text-[var(--fg-2)]">{`Used by ${usedBy!.length === 1 ? usedBy![0] : `${usedBy!.length} sites`}`}</span> : null}

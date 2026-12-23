@@ -42,7 +42,7 @@ describe('the floor: which PHP versions are unsafe', () => {
 
     it('a line with no fix is unsupported, and the words say where to go', () => {
         expect(phpVersionRisk('8.1.34')).toMatchObject({ risk: 'unsupported', supported: ['8.2.35', '8.3.36', '8.4.27', '8.5.12'] });
-        expect(phpAdvisoryText('8.1.34')).toMatch(/gets no fix; move to 8\.2\.35, 8\.3\.36, 8\.4\.27, 8\.5\.12/);
+        expect(phpAdvisoryText('8.1.34')).toMatch(/gets no security fixes; move to 8\.2\.35, 8\.3\.36, 8\.4\.27, 8\.5\.12/);
         expect(phpAdvisoryText(OLD)).toBe('PHP 8.4.24 is vulnerable to CVE-2026-109618 / CVE-2026-109619 (remote code execution); update to 8.4.27');
         expect(phpAdvisoryText(V)).toBeNull();
     });

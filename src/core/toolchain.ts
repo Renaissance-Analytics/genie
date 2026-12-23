@@ -11,7 +11,7 @@
  */
 
 import { findBatchFile, type LookupPorts } from './program-lookup.js';
-import { phpAdvisoryText } from './php-advisories.js';
+import { phpAdvisoryText, phpGetsNoFixes } from './php-advisories.js';
 import type { ElevatedStep } from './elevation.js';
 import { dockerServiceSteps, type DockerAccount, type DockerDaemon } from './docker-engine.js';
 import type { ProviderCopy } from './provider-copies.js';
@@ -163,6 +163,8 @@ export interface ToolStatus {
     readonly source: string | null;
     /** Why the installed version is unsafe (`security-update` only): the CVEs and the version to move to. */
     readonly advisory?: string;
+    /** With `advisory`: this line gets no fixes, so nothing may say there is one (Tynn #1237). */
+    readonly noFixes?: true;
     /**
      * genie#1306 — a language Genie installs itself: the PATCH in the installed line (8.4.24 → 8.4.27; a security
      * notice's fix), the row's primary action. Absent when there is none.
@@ -238,7 +240,7 @@ export function toolStatus(p: ToolProbe): ToolStatus {
     const latest = otherLine ? null : p.latest;
     const source = otherLine ? null : p.source;
     const advisory = p.installed === null ? null : advisoryFor(p.tool, p.installed);
-    if (advisory !== null) return { tool: p.tool, installed: p.installed, latest, tone: 'security-update', source, advisory, ...choices };
+    if (advisory !== null) return { tool: p.tool, installed: p.installed, latest, tone: 'security-update', source, advisory, ...(p.tool === 'php' && p.installed !== null && phpGetsNoFixes(p.installed) ? { noFixes: true as const } : {}), ...choices };
     let tone: Tone;
     if (p.installed === null) tone = 'not-installed';
     // The patch Genie can install in this line is an update whatever the index said.
@@ -559,10 +561,10 @@ export function groupTools<T extends { readonly tool: string }>(tools: readonly 
  * What a row's badge says. `unknown` says nothing: it was Genie not knowing the newest version, never the tool's state,
  * and a badge reading "unknown" made a working tool look broken (the owner's screenshot, 2026-10-18).
  */
-export function toneLabel(tone: Tone): string | null {
+export function toneLabel(tone: Tone, noFixes = false): string | null {
     switch (tone) {
         case 'security-update':
-            return 'Security update required';
+            return noFixes ? 'Gets no security fixes' : 'Security update required';
         case 'update-available':
             return 'Update available';
         case 'up-to-date':

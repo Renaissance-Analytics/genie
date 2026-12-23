@@ -361,6 +361,7 @@ export class SiteManager {
         if (!record?.input || !record.phpWorker || record.stopped) return { ok: true };
         const cgi = this.phpCgiFor(exactPin(to));
         if (!cgi.ok) return { ok: false, fault: 'version', reason: cgi.reason };
+        if (record.phpWorker.command === cgi.command) return { ok: true };
         this.#deps.preparePhpCgi?.(exactPin(to));
         const { fcgiPorts } = record.phpWorker;
         const generation = record.generation;
