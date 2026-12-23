@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import { lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { ClaudeSharedSessionsRefusal } from '@particle-academy/prism-acp';
 import type { AccountRecord } from '../core/accounts.js';
+import { renameOverSync } from '../core/atomic-rename.js';
 import { withOwnStores, withTrustedFolder } from '../core/codex-config.js';
 import type { RemovedDir } from './claude-sign-ins.js';
 import { ACCOUNT_DIR, readText, removeLink, removeTree, type PreparedAccountDir } from './claude-account-dirs.js';
@@ -121,7 +122,7 @@ function edit(dir: string, change: (text: string) => string | null): boolean {
     const temp = join(dir, `config.toml.genie-${randomBytes(6).toString('hex')}`);
     try {
         writeFileSync(temp, next, { mode: 0o600, flag: 'wx' });
-        renameSync(temp, file);
+        renameOverSync(temp, file);
     } catch (error) { rmSync(temp, { force: true }); throw error; }
     return true;
 }
