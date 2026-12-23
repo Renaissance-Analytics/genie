@@ -41,9 +41,11 @@ function kindOf(item: DeckItem): AlertKind | null {
 export function alertsBetween(prev: AlertSnapshot | null, next: AlertSnapshot): Alert[] {
     if (prev === null) return [];
     const alerts: Alert[] = [];
-    const seen = new Set((prev.deckItems ?? []).map((i) => i.id));
+    const seen = new Map((prev.deckItems ?? []).map((i) => [i.id, i]));
     for (const item of next.deckItems ?? []) {
-        if (seen.has(item.id)) continue;
+        const was = seen.get(item.id);
+        // Listed quietly until now and asking from now on is an arrival (Tynn #1195); left on its own by a group is not.
+        if (was && !(was.listed === 'quiet' && item.listed === undefined)) continue;
         const kind = kindOf(item);
         if (!kind) continue;
         // Genie's own ask with no agent behind it is said as Genie's (its workspace is Genie's own, `__genie__`), never "—@—".

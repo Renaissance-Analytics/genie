@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SecurityNoticeBook } from '../src/core/security-notices.js';
+import { SECURITY_NOBODY_MS, SecurityNoticeBook } from '../src/core/security-notices.js';
 import { addCue, cueOfAction, NO_CUES } from '../src/core/sound-cues.js';
 import { ActivityTab } from '../src/renderer/components/ActivityTab.js';
 import { SoundCuesContext } from '../src/renderer/sound-cues-context.js';
@@ -25,7 +25,10 @@ afterEach(() => { act(() => root?.unmount()); host?.remove(); root = null; host 
 
 describe('a toast card', () => {
     it('draws its title and why first, and its buttons on a row of their own under them, never beside the title', () => {
-        const book = new SecurityNoticeBook();
+        // No agent was handed it (Tynn #1195), and the minute one may take is over: it asks the person.
+        let now = NOW;
+        const book = new SecurityNoticeBook({ now: () => now });
+        now += SECURITY_NOBODY_MS;
         book.add([ALERT]);
         const item = book.items()[0]!;
         const html = drawNoticeToasts([item], NOW);

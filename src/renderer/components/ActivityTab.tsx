@@ -7,7 +7,7 @@ import type { DeckItem } from '../../core/deck.js';
 import { cueAge, type SoundCue } from '../../core/sound-cues.js';
 import { withoutGone } from '../../core/waiting.js';
 import { agentStatusStyle } from '../agent-status-color.js';
-import { useSoundCues, type CueHandled } from '../sound-cues-context.js';
+import { rowHandled, useSoundCues, type CueHandled } from '../sound-cues-context.js';
 import { useNow } from '../use-now.js';
 import { WorkspaceSwatch } from '../workspace-colors.js';
 import { ProviderLogo } from './ProviderLogo.js';
@@ -164,7 +164,7 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                     const context = activityContext(cue);
                     const age = cueAge(cue.at, now);
                     const spoken = `${item.subject} · ${item.event}${item.count > 1 ? `, ${item.count} times, latest ${age}` : `, ${age}`}`;
-                    const handled = handledLines(cue)[0];
+                    const handled = rowHandled(handledLines(cue));
                     const here = inPlace(cue);
                     // A security alert's Review IS its detail: it sits in the detail's trigger with Open.
                     const reviewHere = here && needs?.action === 'review' && (cue.about?.length ?? 0) > 0;

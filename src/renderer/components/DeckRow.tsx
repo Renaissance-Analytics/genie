@@ -157,7 +157,20 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, f
 
             {/* WHY GENIE ASKS, in place (Tynn #743): what the computer will be asked and why — "Open shop.gen in your
                 browser" says the one prompt before it is clicked, never behind Show all. Drawn from the first paint. */}
-            {item.source === 'genie' && item.why ? <p data-deck-why={item.id} className="mt-1 max-w-[72ch] text-[12px] leading-snug text-[var(--fg-3)]">{item.why}</p> : null}
+            {item.source === 'genie' && item.why ? <p data-deck-why={item.id} className="mt-1 max-w-[72ch] whitespace-pre-line text-[12px] leading-snug text-[var(--fg-3)]">{item.why}</p> : null}
+            {/* ONE NOTICE FOR SEVERAL THINGS (Tynn #1195): each by its title, which opens its page, with why under it. */}
+            {item.source === 'genie' && item.lines && item.lines.length > 0 ? (
+                <ul data-deck-lines={item.id} className="mt-1.5 flex max-h-64 flex-col gap-2 overflow-y-auto text-[12px] leading-snug text-[var(--fg-3)]">
+                    {item.lines.map((line, i) => (
+                        <li key={i} data-deck-line="" className="flex flex-col items-start gap-0.5">
+                            {line.label && line.link ? (
+                                <Button variant="ghost" size="xs" href={line.link} target="_blank" rel="noreferrer" data-deck-link="" className="inline h-auto justify-start whitespace-normal p-0 text-left text-[12px] font-medium text-[var(--accent)] underline">{line.label}</Button>
+                            ) : line.label ? <span className="font-medium text-[var(--fg-1)]">{line.label}</span> : null}
+                            <span>{line.text}</span>
+                        </li>
+                    ))}
+                </ul>
+            ) : null}
             {/* A toast card's buttons: their own row, under what they answer (`stacked`). */}
             {stacked && item.answer.kind === 'inline' && item.source !== 'agent-question' ? (
                 <InlineOptions options={item.answer.options} answering={answeringHere} busy={busy?.itemId === item.id ? busy.optionId : null} onAnswer={(optionId) => onAnswer(item, optionId)} />

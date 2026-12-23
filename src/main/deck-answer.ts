@@ -213,6 +213,8 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             await ports.openExternal(command.url);
             break;
         case 'dismiss-security-alert':
+            // Dismiss all puts away the list the person read (Tynn #1195), never an alert that joined it since.
+            if (typeof item.revision === 'number' && item.revision !== (action.item.revision ?? 0)) throw new Error('This list changed since you opened it. Nothing was dismissed: read it again.');
             if (!ports.securityNotices?.dismiss(command.id)) throw new Error(`no security alert ${command.id}`);
             break;
         case 'dismiss-php-patch':

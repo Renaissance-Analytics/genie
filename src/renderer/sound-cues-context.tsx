@@ -1,8 +1,19 @@
 import { createContext, useContext } from 'react';
+import { waitsOnPerson, type DeckItem } from '../core/deck.js';
 import { NO_CUES, type CueNames, type SoundCue, type SoundCues } from '../core/sound-cues.js';
 
-/** A security alert's handled line, and whether GitHub itself says it is closed. */
-export interface CueHandled { readonly line: string; readonly closed: boolean }
+/** What is said beside a security alert, whether GitHub itself says it is closed, and whether it asks nothing of the person. */
+export interface CueHandled { readonly line: string; readonly closed: boolean; readonly quiet?: boolean | undefined }
+
+/** An alert's line as its Deck item has it; `null` = nothing said. */
+export function cueHandledOf(item: DeckItem): CueHandled | null {
+    return item.handled ? { line: item.handled, closed: item.closedOnGitHub === true, quiet: !waitsOnPerson(item) } : null;
+}
+
+/** The line a row shows of several alerts: one that needs the person, else one still open, else the first. */
+export function rowHandled(lines: readonly CueHandled[]): CueHandled | undefined {
+    return lines.find((l) => !l.closed && l.quiet !== true) ?? lines.find((l) => !l.closed) ?? lines[0];
+}
 
 /**
  * WHAT SOUNDED, FOR EVERY SURFACE THAT SHOWS IT (Tynn #1057): the sidebar's rows, the Dashboard's activity and each
