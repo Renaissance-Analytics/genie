@@ -20,9 +20,9 @@ import type { Elevate } from '../core/elevation.js';
 
 /**
  * Run a binary with argv (never a shell). `options.env` is added to the child's inherited environment for that call only
- * (rustup's homes, TC6b-2) — Genie's own environment is not changed.
+ * (rustup's homes, TC6b-2) — Genie's own environment is not changed. `timeoutMs`: this call's own limit, instead of the runner's.
  */
-export type CommandRunner = (binary: string, args: readonly string[], options?: { readonly env?: Readonly<Record<string, string>> }) => Promise<{ stdout: string; exitCode: number }>;
+export type CommandRunner = (binary: string, args: readonly string[], options?: { readonly env?: Readonly<Record<string, string>>; readonly timeoutMs?: number }) => Promise<{ stdout: string; exitCode: number }>;
 /**
  * The newest version of `tool` a source knows. `installed`, when there is one, is asked for (Tynn #1130): a tool whose
  * lines are separate products (core/toolchain-update.ts LINE_BOUND_TOOLS) is read for THAT line — PHP 8.4's newest patch,
@@ -79,8 +79,13 @@ export interface LatestIndexPorts {
 /**
  * A package manager's own row for one package: installed, and the newest it would update to. `null`: it does not have it installed
  * (a Git from somewhere else), or could not say. Only read: `--source winget` leaves the Store out, whose terms it would stop to ask about.
+ *
+ * It cannot wait on a question: winget's source agreements (asked once, on a fresh account) are accepted, the runner gives a command no
+ * input, and each call ends at {@link PACKAGE_ROW_LIMIT_MS}: the answer is then "not known".
  */
-async function packageRow(manager: PackageManager, pkg: string, run: CommandRunner): Promise<PackageRow | null> {
+const PACKAGE_ROW_LIMIT_MS = 20_000;
+async function packageRow(manager: PackageManager, pkg: string, runner: CommandRunner): Promise<PackageRow | null> {
+    const run: CommandRunner = (binary, args, options) => runner(binary, args, { ...options, timeoutMs: PACKAGE_ROW_LIMIT_MS });
     switch (manager) {
         case 'winget': return wingetRow((await run('winget', ['list', '--id', pkg, '--exact', '--source', 'winget', '--accept-source-agreements'])).stdout, pkg);
         case 'brew': return brewRow((await run('brew', ['info', '--json=v2', pkg])).stdout);

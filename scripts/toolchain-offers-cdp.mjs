@@ -198,7 +198,7 @@ const newest = {
 };
 note(`the vendors say: ${JSON.stringify(newest)}`);
 
-for (const name of ['dotnet', 'ruby', 'git', 'composer', 'npm', 'cargo', ...(WIN ? ['docker', 'winget'] : ['apt', 'apt-cache'])]) tool(name);
+for (const name of ['dotnet', 'ruby', 'git', 'composer', 'npm', 'cargo', ...(WIN ? ['docker', 'winget'] : ['apt-get', 'apt-cache'])]) tool(name);
 says('dotnet', '10.0.405\n');
 says('ruby', 'ruby 4.0.1 (2026-01-01 revision 0) [x86_64]\n');
 says('git', 'git version 2.56.0\n');
@@ -211,7 +211,7 @@ if (WIN) {
     says('winget-Docker.DockerDesktop', 'Name Id Version Source\r\n----------------------\r\nDocker Desktop Docker.DockerDesktop 4.51.0 winget\r\n');
     says('winget-Git.Git', 'No installed package found matching input criteria.\r\n');
 } else {
-    says('apt', 'apt 2.7.14 (amd64)\n');
+    says('apt-get', 'apt 2.7.14 (amd64)\n');
     says('apt-cache-git', 'git:\n  Installed: (none)\n  Candidate: 1:2.99.0-1\n');
 }
 const gitIsKnown = () => (WIN
