@@ -176,6 +176,8 @@ export interface ToolStatus {
     readonly product?: { readonly name: string; readonly installed: string };
     /** `broken` only (Tynn #698): what the health check found, in words. */
     readonly problem?: string;
+    /** `broken` only: the health check found no such program. Absent = it is there and does not run. The one source for which of the two is said. */
+    readonly missing?: true;
     /** An agent CLI that runs and says it is signed out (Tynn #698): "Not signed in" and Log in, never Broken. */
     readonly signedOut?: boolean;
     /** An agent CLI with several copies on this machine (Tynn #1155): which one Genie runs, and the others. */
@@ -197,7 +199,7 @@ const PROVIDER_TOOL: Readonly<Record<string, string>> = { claude: 'claude-code',
  * its version print said (an npm placeholder answers nothing; another copy on PATH answered 2.1.316). Signed out is a login
  * matter, not the tool's state: that row keeps its tone and is marked `signedOut` ("Not signed in", Log in).
  */
-export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[], health: ReadonlyArray<{ readonly provider: string; readonly installed: boolean; readonly signedIn: boolean | null; readonly words: string | null; readonly version?: string | null; readonly copy?: ProviderCopy } | null>): T[] {
+export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[], health: ReadonlyArray<{ readonly provider: string; readonly installed: boolean; readonly signedIn: boolean | null; readonly words: string | null; readonly fault?: string | null; readonly version?: string | null; readonly copy?: ProviderCopy } | null>): T[] {
     return statuses.map((plain) => {
         const found = health.find((h) => h !== null && PROVIDER_TOOL[h.provider] === plain.tool) ?? null;
         if (found === null) return plain;
@@ -210,7 +212,7 @@ export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[],
             const row: T = measured === null || measured === status.installed ? status : { ...status, installed: measured, tone: status.latest === null ? 'unknown' : compareVersions(status.latest, measured) > 0 ? 'update-available' : 'up-to-date' };
             return found.signedIn === false ? { ...row, signedOut: true } : row;
         }
-        return { ...status, tone: 'broken', ...(found.words ? { problem: found.words } : {}) };
+        return { ...status, tone: 'broken', ...(found.fault === 'missing' ? { missing: true as const, installed: null } : {}), ...(found.words ? { problem: found.words } : {}) };
     });
 }
 

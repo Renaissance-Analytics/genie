@@ -30,6 +30,7 @@ export interface AgentOpsWiring {
     /** The finished items in attention: how a handoff asked for before a delete is seen to have landed. */
     finished(): readonly Finished[];
     readonly providerInstalled: AgentOpsPorts['providerInstalled'];
+    readonly providerProblem?: AgentOpsPorts['providerProblem'];
     /** What the provider's own status call last said (Tynn #698, the health book). */
     readonly signedIn: AgentOpsPorts['signedIn'];
     readonly applyOnStart?: AgentOpsPorts['applyOnStart'];
@@ -85,6 +86,7 @@ export function agentOpsPorts(wiring: AgentOpsWiring): AgentOpsPorts {
         },
         linkedSystems: () => [],
         providerInstalled: wiring.providerInstalled,
+        ...(wiring.providerProblem ? { providerProblem: wiring.providerProblem } : {}),
         signedIn: wiring.signedIn,
         ...(wiring.applyOnStart ? { applyOnStart: wiring.applyOnStart } : {}),
         ...(wiring.log ? { log: wiring.log } : {}),

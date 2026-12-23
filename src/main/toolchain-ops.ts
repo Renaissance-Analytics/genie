@@ -143,10 +143,10 @@ export async function detectPackageManager(platform: Platform, run: CommandRunne
  * Pick up PATH entries a winget install just persisted (Machine, then User), appended to Genie's own PATH — otherwise
  * the re-probe runs against the PATH Genie started with and calls a tool it just installed `not-installed`.
  */
-export async function refreshPersistedPath(ports: Pick<ToolchainOpsPorts, 'platform' | 'run' | 'env'>): Promise<void> {
+export async function refreshPersistedPath(ports: Pick<ToolchainOpsPorts, 'platform' | 'run' | 'env'>, timeoutMs?: number): Promise<void> {
     if (ports.platform !== 'win32') return;
     try {
-        const r = await ports.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "[Environment]::GetEnvironmentVariable('Path','Machine'); [Environment]::GetEnvironmentVariable('Path','User')"]);
+        const r = await ports.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "[Environment]::GetEnvironmentVariable('Path','Machine'); [Environment]::GetEnvironmentVariable('Path','User')"], ...(timeoutMs === undefined ? [] : [{ timeoutMs }]));
         if (r.exitCode !== 0) return;
         const persisted = r.stdout.split(/\r?\n/).filter((l) => l.trim().length > 0);
         ports.env.set('PATH', mergePersistedPath(ports.env.get('PATH') ?? '', persisted, ports.platform));

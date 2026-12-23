@@ -266,7 +266,8 @@ import { applyPlaywrightEnv, nodeToolchainFs, processEnv } from './toolchain-ops
 import { playwrightServerPort } from './playwright-server.js';
 import { nodePhpVersionsFs } from './php-versions.js';
 import { toolchainTrash } from './tree-trash.js';
-import { checkProviderHealth, ProviderHealthBook, realProviderHealthPorts } from './provider-health.js';
+import { checkProviderHealth, locateProviderProgram, ProviderHealthBook, realProviderHealthPorts } from './provider-health.js';
+import { SavedPath } from './saved-path.js';
 import { AccountIdentityReader } from './account-identity.js';
 import { claudePlanDisplay, withPlanDisplay } from './claude-plan-display.js';
 import { headroomArrival, IdentityWatch, identityReadHooks } from './identity-watch.js';
@@ -633,6 +634,9 @@ async function main(): Promise<void> {
     // GENIE'S OWN RUNS OF THOSE CLIs (Tynn #1163): usage, who is signed in, identity, models, health. Each waits while its CLI may
     // be being replaced, and an update waits for, then ends, those running: one left running failed the update as in use.
     const cliReadings = new CliReadings(providerHold, (line) => { say(line); lifecycleLog(line); });
+    // One installed since this host began is found, and started, on the PATH Windows has saved.
+    const savedPath = new SavedPath({ platform: process.platform as 'win32' | 'darwin' | 'linux', env: processEnv, run: execFileRunner, now: Date.now });
+    const measureProvider = (provider: AcpProvider) => savedPath.check(() => checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider)), (health) => health.fault === 'missing');
     /** A toolchain whose update or repair of an agent CLI has it to itself. */
     const withCliReadings = (toolchain: ReturnType<typeof nativeFeatureToolchain>): ReturnType<typeof nativeFeatureToolchain> => ({
         ...toolchain,
@@ -659,7 +663,7 @@ async function main(): Promise<void> {
     {
         const startupHealth = new ProviderHealthBook(async (provider) => {
             if (!isAcpProvider(provider)) throw new Error('Unknown provider account');
-            return checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider));
+            return measureProvider(provider);
         });
         // The host's own HTTPS (host-https-fetch.ts: the OS's roots and proxy routes), never Node's plain fetch.
         const startupMemory = await proxyMemory;
@@ -1930,7 +1934,7 @@ async function main(): Promise<void> {
     setInterval(() => { identityWatch.tick(); }, 60_000).unref();
     const providerHealth = new ProviderHealthBook(async (provider, own) => {
         if (!isAcpProvider(provider)) throw new Error('Unknown provider account');
-        const measure = () => checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider));
+        const measure = () => measureProvider(provider);
         const health = own ? await measure() : await cliReadings.run(provider, measure);
         void readIdentity(provider);
         return health;
@@ -2075,6 +2079,11 @@ async function main(): Promise<void> {
             },
         },
         agentKeys,
+        providerReady: async (provider) => {
+            const before = processEnv.get('PATH');
+            await savedPath.check(() => locateProviderProgram(provider, realProviderHealthPorts(execFileRunner)), (program) => program === null);
+            if (processEnv.get('PATH') !== before) void providerHealth.refresh(provider);
+        },
         mcp: {
             setView: (view) => mcp!.setView(view as never),
             sessionServers: (record) => mcp!.sessionServers(record),
@@ -3162,6 +3171,7 @@ async function main(): Promise<void> {
         headroom: headroomFeed,
         models: providerModels,
         providerInstalled: (provider) => providerHealth.installed(provider),
+        providerProblem: (provider) => providerHealth.problem(provider),
         signedIn: (provider) => providerHealth.signedIn(provider),
         attention: own.attention,
         approvals,

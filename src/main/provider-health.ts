@@ -169,6 +169,12 @@ export class ProviderHealthBook {
         return this.#latest.get(provider)?.installed ?? true;
     }
 
+    /** Why a CLI that is there does not run, in words; `null` when it runs, is not there, or was not measured. */
+    problem(provider: string): string | null {
+        const health = this.#latest.get(provider);
+        return !health || health.installed || health.fault === 'missing' ? null : health.words;
+    }
+
     signedIn(provider: string): boolean {
         return this.#latest.get(provider)?.signedIn !== false;
     }

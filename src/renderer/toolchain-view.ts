@@ -241,6 +241,25 @@ export interface ToolchainProblem {
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
+ * AN AGENT CLI THAT CANNOT START, said once for the list, the card and the panel: not there, or there and not running. The health
+ * check's own finding says which (`missing`), never the words it came with. `null`: it is not that.
+ */
+export function cliFix(t: ToolStatus, plan: InstallPreview | undefined): { readonly title: string; readonly word: string; readonly why: string | null; readonly label: 'Install' | 'Repair'; readonly action: FeatureAction } | null {
+    if (t.tone !== 'broken') return null;
+    const name = toolTitle(t.tool);
+    const repair: FeatureAction = { kind: 'toolchain.repairCli', tool: t.tool };
+    if (t.missing !== true) return { title: `${name} can't run`, word: 'Installed, does not run', why: t.problem ?? null, label: 'Repair', action: repair };
+    return {
+        title: `${name} isn't installed`, word: 'Not installed', label: 'Install',
+        why: `Genie found no \`${t.tool === 'claude-code' ? 'claude' : t.tool}\` program on this machine. Install adds a copy for Genie; one you already have stays as it is.`,
+        action: plan && 'label' in plan ? { kind: 'toolchain.install', tool: t.tool, consent: true } : repair,
+    };
+}
+
+/** What stands where a version would: "Not installed", or that it is there and does not run. */
+export const noVersionWord = (card: ToolCard): string => (card.tool ? cliFix(card.tool, undefined)?.word : undefined) ?? 'Not installed';
+
+/**
  * WHAT NEEDS THE PERSON, each with its one fix, most urgent first: a security fix (a tool's, or an installed version's),
  * a tool that cannot run, what Check and repair found missing, Docker absent (every hosted database, Redis and mail
  * runs on it), and last an agent CLI that only needs a login. `servicesWaiting`: services that cannot start until Docker is here.
@@ -276,16 +295,8 @@ export function toolchainProblems(tc: ToolchainSection, servicesWaiting = 0): To
     }
     for (const c of cards.values()) {
         if (!c.tool) continue;
-        if (c.tool.tone !== 'broken') continue;
-        // NOT INSTALLED IS NOT BROKEN (Tynn #1066, the fresh-Windows shots): "Repair" on a CLI that is not there read as
-        // fixing something. It is offered "Install" — its install plan when there is one, else the vendor's installer
-        // (repairCli installs it); "Repair" stays for an install that is there and does not run.
-        // The health check's own words say which (main/provider-health: "… is not installed: there is no `claude` program"); a
-        // CLI that is there but cannot run ("installed but cannot run") reads no version either, and stays a Repair.
-        if (c.tool.installed === null && /\bis not installed\b|^there is no `/i.test(c.tool.problem ?? '')) {
-            const plan = tc.installs?.[c.tool.tool];
-            out.push({ key: c.key, card: c.key, title: `${c.title} isn't installed`, why: c.tool.problem ?? null, label: 'Install', action: plan && 'label' in plan ? { kind: 'toolchain.install', tool: c.tool.tool, consent: true } : { kind: 'toolchain.repairCli', tool: c.tool.tool } });
-        } else out.push({ key: c.key, card: c.key, title: `${c.title} can't run`, why: c.tool.problem ?? null, label: 'Repair', action: { kind: 'toolchain.repairCli', tool: c.tool.tool } });
+        const fix = cliFix(c.tool, tc.installs?.[c.tool.tool]);
+        if (fix) out.push({ key: c.key, card: c.key, title: fix.title, why: fix.why, label: fix.label, action: fix.action });
     }
     for (const f of tc.findings ?? []) {
         if (f.result.kind !== 'needs-install') continue;

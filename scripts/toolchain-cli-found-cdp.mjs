@@ -1,0 +1,252 @@
+#!/usr/bin/env node
+/**
+ * AN AGENT CLI THAT IS NOT THERE, ONE THAT DOES NOT RUN, AND ONE INSTALLED WHILE GENIE RUNS, in the real app and its own genie-host
+ * (a customer's Claude Code "keeps showing as not installed", 2026-12-23), with real clicks on a test machine:
+ *
+ *   1. No `claude` anywhere, and a `codex` that ends with an error: the list at the top and each card say the same of both.
+ *   2. `claude` is then installed: on Windows into a folder only the machine's saved PATH names (as npm does), elsewhere into
+ *      ~/.local/bin (as its installer does). "Check for updates" finds it, with no restart of Genie.
+ *
+ *   node scripts/toolchain-cli-found-cdp.mjs [out-dir]
+ *
+ * One picture of each state. Prints a PASS/FAIL line per check, then `### toolchain-cli-found=PASS|FAIL`; exits non-zero on FAIL.
+ */
+import { callFunction } from './cdp-call.mjs';
+import { mainWindow } from './cdp-main-window.mjs';
+import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { execFileSync, spawn } from 'node:child_process';
+import { endOwnRun } from './end-own-tree.mjs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+
+if (process.env.GENIE_TEST_MACHINE !== '1' && !['genie'].includes(process.env.USERNAME ?? process.env.USER ?? '')) {
+    console.error('refusing: this starts Electron and writes the saved PATH; test machines only (GENIE_TEST_MACHINE=1)');
+    process.exit(2);
+}
+
+const PORT = Number(process.env.TOOLCHAIN_CLI_FOUND_CDP_PORT ?? 9484);
+const WIN = process.platform === 'win32';
+const OS = WIN ? 'windows' : 'linux';
+const OUT = process.argv[2] ?? join('ci-out', 'toolchain-cli-found');
+const RUN_BEGAN = Date.now();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const problems = [];
+const failures = [];
+const note = (line) => console.log(`  ${line}`);
+const check = (ok, name, detail = '') => { console.log(`### toolchain-cli-found ${name}=${ok ? 'PASS' : 'FAIL'}${detail ? `  ${detail}` : ''}`); if (!ok) failures.push(name); };
+
+// The page's full bridge as window.genieTest (preload.ts: --genie-page-probe), as the other *-cdp rows have it.
+process.env.GENIE_PAGE_PROBE ??= '1';
+const root = mkdtempSync(join(tmpdir(), 'toolchain-cli-found-'));
+const home = join(root, 'home');
+mkdirSync(join(home, 'AppData', 'Roaming'), { recursive: true });
+mkdirSync(join(home, 'AppData', 'Local'), { recursive: true });
+seedWhatsNewSeen(join(home, '.genie'));
+const log = join(root, 'electron.log');
+const env = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(home, 'AppData', 'Roaming'),
+    LOCALAPPDATA: join(home, 'AppData', 'Local'),
+    XDG_CONFIG_HOME: join(home, '.config'),
+    XDG_DATA_HOME: join(home, '.local', 'share'),
+};
+for (const key of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', 'GENIE_HOME']) delete env[key];
+/** npm's shim, which runs a script beside it with Node. */
+const shim = (script) => `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n)\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${script}" %*\r\n`;
+/** `name` in `dir`, a program that runs this JavaScript. */
+function program(dir, name, js) {
+    mkdirSync(dir, { recursive: true });
+    if (!WIN) { writeFileSync(join(dir, name), `#!/usr/bin/env node\n${js}\n`); chmodSync(join(dir, name), 0o755); return; }
+    writeFileSync(join(dir, `${name}-program.js`), js);
+    writeFileSync(join(dir, `${name}.cmd`), shim(`${name}-program.js`));
+}
+const VERSION = '2.1.300';
+const CLAUDE = `if (process.argv.includes('--version')) console.log('${VERSION} (Claude Code)'); else console.log(JSON.stringify({ loggedIn: true }));`;
+const broken = join(root, 'broken');
+program(broken, 'codex', `console.error('codex: this copy is damaged'); process.exit(1);`);
+// The machine's own PATH without a folder that has either CLI, and the damaged Codex.
+const folders = (Object.entries(process.env).find(([key]) => key.toLowerCase() === 'path')?.[1] ?? '').split(delimiter)
+    .filter((dir) => dir && !['claude', 'codex'].some((name) => ['', '.exe', '.cmd'].some((end) => existsSync(join(dir, `${name}${end}`)))));
+for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key];
+env.PATH = [broken, ...folders].join(delimiter);
+const powershell = (command, vars = {}) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', env: { ...process.env, ...vars } }).trim();
+const electron = createRequire(import.meta.url)('electron');
+
+function launch() {
+    const out = openSync(log, 'a');
+    const args = ['.', `--remote-debugging-port=${PORT}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])];
+    if (process.platform === 'linux' && ['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE ?? '')) args.push(`--ozone-platform=${process.env.XDG_SESSION_TYPE}`);
+    return spawn(electron, args, { env, stdio: ['ignore', out, out], detached: process.platform !== 'win32', windowsHide: false });
+}
+function hostPid() {
+    try {
+        const raw = JSON.parse(readFileSync(join(home, '.genie', 'runtime', 'host.json'), 'utf8'));
+        return typeof raw.pid === 'number' ? raw.pid : null;
+    } catch { return null; }
+}
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error?.code === 'EPERM'; } };
+async function stop(app) {
+    const host = hostPid();
+    const gone = new Promise((r) => { if (app.exitCode !== null) r(); else app.once('exit', r); });
+    if (process.platform === 'win32') {
+        const ended = await endOwnRun({ app, hostPid: host, since: RUN_BEGAN });
+        if (!ended.ok) problems.push(`left running: ${ended.words}`);
+    } else {
+        try { process.kill(-app.pid, 'SIGTERM'); } catch { /* gone */ }
+    }
+    await Promise.race([gone, sleep(20_000)]);
+    if (app.exitCode === null && process.platform !== 'win32') { try { process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ } }
+    if (host !== null && alive(host)) {
+        try { process.kill(host, 'SIGTERM'); } catch { /* gone */ }
+        for (const end = Date.now() + 15_000; alive(host) && Date.now() < end;) await sleep(100);
+        if (alive(host)) { try { process.kill(host, 'SIGKILL'); } catch { /* gone */ } }
+    }
+}
+
+class Cdp {
+    #ws; #id = 1; #pending = new Map();
+    static async connect() {
+        const until = Date.now() + 90_000;
+        let page = null;
+        let last = 'no attempt';
+        while (Date.now() < until && !page) {
+            try {
+                const targets = await (await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(5_000) })).json();
+                page = mainWindow(targets);
+                last = `no page yet (${targets.length})`;
+            } catch (error) { last = String(error); }
+            if (!page) await sleep(500);
+        }
+        if (!page) throw new Error(`no window on the debugger port: ${last}`);
+        const c = new Cdp();
+        c.#ws = new WebSocket(page.webSocketDebuggerUrl);
+        c.#ws.addEventListener('message', (ev) => { const f = JSON.parse(ev.data); const r = c.#pending.get(f.id); if (typeof r === 'function') { c.#pending.delete(f.id); r(f); } });
+        await new Promise((res, rej) => {
+            const timer = setTimeout(() => rej(new Error('the debugger socket did not open within 15 s')), 15_000);
+            c.#ws.addEventListener('open', () => { clearTimeout(timer); res(); }, { once: true });
+            c.#ws.addEventListener('error', () => { clearTimeout(timer); rej(new Error('CDP socket error')); }, { once: true });
+        });
+        return c;
+    }
+    send(method, params = {}) {
+        const id = this.#id++;
+        return new Promise((r, rej) => {
+            const timer = setTimeout(() => { this.#pending.delete(id); rej(new Error(`no answer to ${method} within 120 s`)); }, 120_000);
+            this.#pending.set(id, (f) => { clearTimeout(timer); r(f); });
+            this.#ws.send(JSON.stringify({ id, method, params }));
+        });
+    }
+    /** Fixed code, or a function with its values as arguments (cdp-call.mjs). */
+    async evaluate(code, ...args) {
+        const f = typeof code === 'function' ? await callFunction((method, params) => this.send(method, params), code, args)
+            : await this.send('Runtime.evaluate', { expression: code, returnByValue: true, awaitPromise: true });
+        if (f.error) throw new Error(`CDP: ${JSON.stringify(f.error)}`);
+        if (f.result.exceptionDetails) throw new Error(`page threw: ${f.result.exceptionDetails.exception?.description ?? '?'}`);
+        return f.result.result.value;
+    }
+    close() { this.#ws.close(); }
+}
+/** Until the page says yes. `asked`: fixed code, or [function, ...its values]. */
+async function waitFor(cdp, asked, ms = 30_000, every = 250) {
+    for (const until = Date.now() + ms; Date.now() < until;) {
+        if (await cdp.evaluate(...[asked].flat())) return true;
+        await sleep(every);
+    }
+    return false;
+}
+/** A real mouse click on what the selector finds, scrolled into view first; false when the mouse would not reach it. */
+async function click(cdp, selector) {
+    await closeWhatsNew((expression) => cdp.evaluate(expression));
+    const at = await cdp.evaluate((sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        el.scrollIntoView({ block: 'center', inline: 'center' });
+        const r = el.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        return { x, y, reaches: Boolean(hit && (hit === el || el.contains(hit))), under: hit ? hit.outerHTML.slice(0, 120) : null };
+    }, selector);
+    if (!at) { note(`no ${selector} on the page`); return false; }
+    if (!at.reaches) { note(`the mouse at ${selector} would reach: ${at.under}`); return false; }
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+        await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+    }
+    return true;
+}
+
+async function open() {
+    const c = await Cdp.connect();
+    if (!(await waitFor(c, `Boolean(document.querySelector('[data-route]'))`, 90_000))) throw new Error('the app did not come up');
+    await closeWhatsNew((expression) => c.evaluate(expression));
+    await c.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await c.evaluate(`window.location.hash = '#genie://settings/toolchain'; true`);
+    if (!(await waitFor(c, `Boolean(document.querySelector('[data-surface="toolchain"] [data-tool-card="claude-code"]'))`, 180_000, 500))) throw new Error('the Toolchain never drew its cards');
+    return c;
+}
+async function shot(name) {
+    const s = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    if (!s.result?.data) { check(false, `picture-${name}`); return; }
+    mkdirSync(OUT, { recursive: true });
+    writeFileSync(join(OUT, `${OS}-${name}.png`), Buffer.from(s.result.data, 'base64'));
+    note(`picture: ${join(OUT, `${OS}-${name}.png`)}`);
+}
+
+/** What the list at the top and the card say of one CLI. */
+const says = (key) => cdp.evaluate((k) => {
+    const inList = document.querySelector(`[data-problem="${k}"]`), card = document.querySelector(`[data-tool-card="${k}"]`);
+    return { list: inList?.textContent ?? null, listButton: inList?.querySelector('button')?.textContent.trim() ?? null, card: card?.textContent ?? null, cardButton: card?.querySelector('[data-card-primary] button')?.textContent.trim() ?? null };
+}, key);
+
+let app = launch();
+let cdp = null;
+let saved = null;
+try {
+    cdp = await open();
+
+    // 1. NOT THERE, AND NOT RUNNING
+    const measured = await waitFor(cdp, `Boolean(document.querySelector('[data-problem="claude-code"]') && document.querySelector('[data-problem="codex"]'))`, 90_000);
+    check(measured, '1a-both-are-in-the-list-at-the-top');
+    const claude = await says('claude-code'), codex = await says('codex');
+    check(/Claude Code isn't installed/.test(claude.list ?? '') && claude.listButton === 'Install', '1b-the-list-says-claude-is-not-installed', JSON.stringify(claude));
+    check(/Not installed/.test(claude.card ?? '') && !/does not run/.test(claude.card ?? '') && claude.cardButton === 'Install', '1c-its-card-says-the-same');
+    check(/Codex can't run/.test(codex.list ?? '') && codex.listButton === 'Repair', '1d-the-list-says-codex-does-not-run', JSON.stringify(codex));
+    check(/Installed, does not run/.test(codex.card ?? '') && !/Not installed/.test(codex.card ?? '') && codex.cardButton === 'Repair', '1e-its-card-says-the-same');
+    await shot('1-list-and-cards');
+    await cdp.evaluate(() => { document.querySelector('[data-tool-card="claude-code"]')?.scrollIntoView({ block: 'center' }); return true; });
+    await sleep(400);
+    await shot('2-the-two-cards');
+
+    // 2. INSTALLED WHILE GENIE RUNS
+    const bin = WIN ? join(root, 'npm') : join(home, '.local', 'bin');
+    program(bin, 'claude', CLAUDE);
+    if (WIN) {
+        saved = powershell("[Environment]::GetEnvironmentVariable('Path','User')");
+        powershell("[Environment]::SetEnvironmentVariable('Path', ([Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:ADD), 'User')", { ADD: bin });
+        await sleep(31_000); // the saved PATH is read at most every 30 s
+    }
+    const host = hostPid();
+    check(await click(cdp, '[data-action="toolchain-check-updates"]'), '2a-check-for-updates-clicked');
+    const found = await waitFor(cdp, [(version) => document.querySelector('[data-tool-card="claude-code"]')?.textContent.includes(version) === true, VERSION], 120_000);
+    const after = await says('claude-code');
+    check(found && !/isn't installed/.test(after.list ?? '') && !/Not installed/.test(after.card ?? ''), '2b-it-is-found', JSON.stringify(after));
+    check(host !== null && hostPid() === host, '2c-by-the-same-genie-host');
+    await cdp.evaluate(() => { document.querySelector('[data-tool-card="claude-code"]')?.scrollIntoView({ block: 'center' }); return true; });
+    await sleep(400);
+    await shot('3-found');
+} catch (error) {
+    check(false, 'the-run-finished', error instanceof Error ? error.message : String(error));
+    try { if (cdp) await shot('error'); } catch { /* gone */ }
+} finally {
+    if (saved !== null) powershell("[Environment]::SetEnvironmentVariable('Path', $env:WAS, 'User')", { WAS: saved });
+    if (cdp) cdp.close();
+    await stop(app);
+    for (const p of problems) check(false, 'ended-what-it-started', p);
+    if (failures.length > 0 && existsSync(log)) console.log(readFileSync(log, 'utf8').slice(-3000));
+    try { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch { /* the runner cleans up */ }
+}
+console.log(`### toolchain-cli-found=${failures.length === 0 ? 'PASS' : 'FAIL'}${failures.length ? `  failed: ${failures.join(', ')}` : ''}`);
+process.exit(failures.length === 0 ? 0 : 1);
