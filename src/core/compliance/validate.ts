@@ -176,7 +176,8 @@ export function validateCompliance(content: ComplianceContent, expects: readonly
                     s.fills?.forEach((f, j) => {
                         some(`steps[${i}].fills[${j}].keys`, f.keys);
                         const fields = keysOf.get(f.form_id);
-                        if (Array.isArray(fields)) f.keys.forEach((key, k) => { if (!fields.some((x) => x?.key === key)) report('field', id, `steps[${i}].fills[${j}].keys[${k}]`, `${f.form_id} has no field "${key}"`); });
+                        // A form with no fields is reported there, once.
+                        if (Array.isArray(fields) && fields.length > 0) f.keys.forEach((key, k) => { if (!fields.some((x) => x?.key === key)) report('field', id, `steps[${i}].fills[${j}].keys[${k}]`, `${f.form_id} has no field "${key}"`); });
                     });
                 });
             }

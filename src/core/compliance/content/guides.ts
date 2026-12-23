@@ -7,7 +7,7 @@ import { changing } from './sources.js';
  */
 export const GUIDES: readonly Guide[] = [
     {
-        id: 'GUIDE-QUESTIONNAIRE', title: 'A customer sent a security questionnaire', ...changing('2026-12-23', '2027-03-31'),
+        id: 'GUIDE-QUESTIONNAIRE', title: 'A customer sent a security questionnaire', ...changing('2026-12-23', '2027-01-31'),
         when: 'A customer, or one you want to win, asks how you protect their data, or for a report.',
         steps: [
             {
@@ -101,7 +101,7 @@ export const GUIDES: readonly Guide[] = [
         source_ids: ['SRC-NIST-61', 'SRC-GENIE'],
     },
     {
-        id: 'GUIDE-CARD-PAYMENTS', title: 'We\'re taking card payments', ...changing('2026-12-23', '2027-06-30'),
+        id: 'GUIDE-CARD-PAYMENTS', title: 'We\'re taking card payments', ...changing('2026-12-23', '2027-01-31'),
         when: 'You take payments by card, or are about to, yourself or for your customers.',
         steps: [
             {
