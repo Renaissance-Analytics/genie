@@ -349,6 +349,29 @@ describe('Activity: an alert is one row, and "need you" is how many alerts ask',
         await w.store.flushed();
     });
 
+    it("cleared while it asks, an alert's row still needs the person until the alert is put away; any other ask's row, cleared, does not", async () => {
+        const w = await watching(await logFile());
+        w.arrive(alertOf(3, 'secret-scanning'));
+        w.others.push(updateFailed());
+        w.deck();
+        expect(w.tab()).toMatchObject({ fresh: 2, needs: 2 });
+        w.store.see('owner', { all: true });
+        const needs = () => Object.fromEntries(w.cues().map((c) => [c.kind, activityNeeds(c, new Map([...w.others, ...w.book.items()].map((i) => [i.id, i])))]));
+        expect(needs()).toEqual({ ghsecurity: { tone: 'bad', badge: 'Needs review', action: 'review' }, genieneeds: null });
+        expect(w.tab()).toMatchObject({ fresh: 0, needs: 1 });
+        for (const kind of ['question', 'approval'] as const) {
+            const cue = { id: kind, kind, workspaceId: null, agentId: 'a1', who: 'atlas', detail: 'x', at: T0, deckId: 'q_1' };
+            const asks = new Map([['q_1', { ...updateFailed(), id: 'q_1' }]]);
+            expect(activityNeeds({ ...cue, seen: false }, asks), kind).not.toBeNull();
+            expect(activityNeeds({ ...cue, seen: true }, asks), kind).toBeNull();
+        }
+        w.book.dismiss(securityDeckId({ key: key(3, 'secret-scanning') }));
+        w.deck();
+        expect(needs()).toEqual({ ghsecurity: null, genieneeds: null });
+        expect(w.tab()).toMatchObject({ fresh: 0, needs: 0 });
+        await w.store.flushed();
+    });
+
     it('CONTROL: another notice of Genie that needs the person still has its own row', async () => {
         const w = await watching(await logFile());
         w.others.push(updateFailed());
