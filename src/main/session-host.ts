@@ -1307,6 +1307,13 @@ export class SessionHost {
         return [...this.#running.keys()];
     }
 
+    /** A provider's CLI was looked for (every check, install and start does): an agent that says it is not installed stops saying so once it is there. */
+    cliMeasured(provider: string): void {
+        const failed = [...this.#running.values()].filter((e) => e.provider === provider && e.session.startFailure?.install !== undefined);
+        if (failed.length === 0 || missingCli(provider) !== null) return;
+        for (const entry of failed) entry.session.cliFound();
+    }
+
     subscribe(listener: (agentId: AgentId) => void): () => void {
         this.#listeners.add(listener);
         return () => this.#listeners.delete(listener);

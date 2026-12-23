@@ -237,6 +237,9 @@ const agentSays = () => cdp.evaluate((id) => window.genieTest.agentDetail(id).th
     diagnosis: document.querySelector('[data-diagnosis-fault]')?.textContent ?? null, refused: document.querySelector('[data-start-refusal]')?.textContent ?? null,
     // The card of a start that failed: its words, and the label of its one button.
     card: document.querySelector('[data-start-words]')?.textContent ?? null, fix: document.querySelector('[data-action="start-fix"]')?.textContent ?? null,
+    // The header, the chat's line and the notices: everything here that names a state.
+    bar: document.querySelector('[data-pill]')?.textContent ?? null, chat: document.querySelector('[data-chat-context]')?.textContent ?? null,
+    toasts: [...document.querySelectorAll('[data-alert-toast]')].map((t) => t.textContent),
     canStart: Boolean(document.querySelector('[data-bar-actions] [data-action="start"], [data-bar-actions] [data-action="restart"]')) })), AGENT);
 /** Start, or Restart on an agent whose last start failed: the bar has one of the two. */
 const pressStart = () => click(cdp, '[data-bar-actions] [data-action="start"], [data-bar-actions] [data-action="restart"]');
@@ -272,6 +275,8 @@ try {
     check(await pressStart(), '1f-start-pressed-without-the-cli');
     const without = await agentUntil((s) => s.card !== null, 60_000);
     check(!without.running && /^Claude Code is not installed on this computer/.test(without.card ?? ''), '1g-the-agent-says-it-is-not-installed', JSON.stringify(without));
+    // The notice stays 8 s, so it is there now if it is said at all.
+    check(without.toasts.length === 1 && without.toasts[0].includes(`Broken: ${without.card}`), '1i-the-notice-gives-the-same-reason', JSON.stringify(without.toasts));
     check(without.fix === 'Install Claude Code', '1h-and-offers-to-install-it', without.fix ?? 'no button');
     await shot('3-agent-without-the-cli');
     await goTo('#genie://settings/toolchain');
@@ -298,11 +303,12 @@ try {
 
     // 3. ITS AGENT STARTS, WITH NO RESTART OF GENIE
     await goTo(`#genie://agent/${AGENT}?tab=stream`);
-    const ready = await agentUntil((s) => s.canStart && s.diagnosis === null, 30_000);
-    check(ready.diagnosis === null, '3a-the-agent-no-longer-says-not-installed', JSON.stringify(ready));
+    const ready = await agentUntil((s) => s.canStart && s.diagnosis === null && s.card === null, 30_000);
+    check(ready.canStart && !ready.running && !/not installed|Broken/i.test(JSON.stringify(ready)), '3a-the-agent-no-longer-says-not-installed', JSON.stringify(ready));
     if (!ready.running) check(await pressStart(), '3b-start-pressed');
     const runs = await agentUntil((s) => s.running, 60_000);
     check(runs.running && runs.refused === null, '3c-the-agent-runs', JSON.stringify(runs));
+    check(!runs.toasts.some((t) => /Broken/.test(t)), '3c2-no-notice-calls-it-broken', JSON.stringify(runs.toasts));
     const events = () => readOr(join(state, 'events.log'));
     const session = () => events().split('\n').find((line) => / session start /.test(line)) ?? '';
     // The session writes its line once its program is up, a moment after the agent counts as running; its files are there until it ends.

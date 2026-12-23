@@ -1937,6 +1937,7 @@ async function main(): Promise<void> {
         if (!isAcpProvider(provider)) throw new Error('Unknown provider account');
         const measure = () => measureProvider(provider);
         const health = own ? await measure() : await cliReadings.run(provider, measure);
+        hostForNotes?.cliMeasured(provider);
         void readIdentity(provider);
         return health;
     });

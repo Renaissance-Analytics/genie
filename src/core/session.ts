@@ -1174,6 +1174,16 @@ export class AgentSession {
     }
 
     /** Claude Code did not get through its start (Tynn #1218): known once its process has ended. `null` otherwise. */
+    /** Its CLI, not there at its start, is there now: nothing is wrong any more. It is stopped, and starts when the person says so. */
+    cliFound(): void {
+        if (this.#startFailure?.install === undefined) return;
+        this.#startFailure = null;
+        this.#failure = null;
+        this.#failedAt = null;
+        this.#turnState = 'stopped';
+        this.#changed();
+    }
+
     get startFailure(): StartFailure | null {
         return this.#startFailure;
     }
@@ -1679,7 +1689,6 @@ export class AgentSession {
                     this.#turnState = 'failed';
                     this.#stopCooling();
                     this.#leaveQueuedAsDrafts();
-                    this.#changed();
                     /*
                      * The FIRST error, not the last.
                      *
@@ -1695,6 +1704,8 @@ export class AgentSession {
                         this.#failure = this.#startFailure?.words ?? startProblemWords(providerProblemWords(problem));
                         this.#failedAt = this.#now();
                     }
+                    // Told with its reason: an alert is raised at the first word of it, and says what is known then.
+                    this.#changed();
                 },
                 onStderr: (line) => {
                     if (this.#ended) return;
