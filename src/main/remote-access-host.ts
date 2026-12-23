@@ -76,6 +76,8 @@ export interface HostRemoteApiPorts {
      * no rows ride on it, and each caller's read answers its own person's seen state.
      */
     readonly activityLog?: { onChange(listener: () => void): () => void };
+    /** The reviews of this host's workspaces (Tynn #520): that one started, went on or ended, by its workspace, from the start too. */
+    readonly complianceRuns?: { onChange(listener: (workspaceId: string) => void): () => void };
 }
 
 export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {

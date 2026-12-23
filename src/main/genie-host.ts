@@ -216,6 +216,7 @@ import { ComplianceFiles } from './compliance-files.js';
 import { ComplianceHeld } from './compliance-held.js';
 import { HeldMail } from './compliance-mail.js';
 import { ComplianceHost } from './compliance-host.js';
+import { ComplianceRuns } from './compliance-runs.js';
 import { complianceOwnAnswers } from './compliance-protocol.js';
 import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
 import { uploadSender } from './uploads.js';
@@ -1524,6 +1525,7 @@ async function main(): Promise<void> {
     // An agent whose write waited gets one mail by how it ended (Tynn #512), the way the person's answer to its question does.
     const complianceMail = new HeldMail({ file: join(home, 'compliance-waiting.json'), send: async (agentId, text) => { if (hostRegistry.registered(agentId)) await own.inbox.send({ from: HUMAN, to: agentId as AgentId, text }); }, log: say });
     const complianceDoor = new ComplianceFiles({ held: complianceHeld, mail: complianceMail, isPrivate: async (owner, repo) => githubAccountNow?.repoIsPrivate(owner, repo) ?? null });
+    const complianceRuns = new ComplianceRuns({ file: join(home, 'compliance-runs.json'), log: say });
     const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, files: complianceDoor, flows: () => flowsService.builtins() });
     const remoteAccessHost = await RemoteAccessHost.open({
         home,
@@ -3173,7 +3175,7 @@ async function main(): Promise<void> {
                     return agent?.provider === 'codex' && hostUntrustedNow(agent);
                 },
                 // The Flows Genie brings (Tynn #513): their one write is a report through the compliance door, told by the same mail.
-                builtins: { report: (workspaceId, given, agentId) => compliance.writeReport(workspaceId, given, agentId), mail: complianceMail },
+                builtins: { report: (workspaceId, given, agentId, settled) => compliance.writeReport(workspaceId, given, agentId, settled), mail: complianceMail, runs: complianceRuns },
             });
             // Genie's tools as flow steps: the host's MCP server's own (its native ones in place, the window's forwarded).
             const regs = mcp?.registrations() ?? [];

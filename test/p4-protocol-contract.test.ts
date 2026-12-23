@@ -89,6 +89,7 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     'activityLog.list': [], 'activityLog.see': [{ ids: ['cue_1'] }], 'activityLog.probe': [{ action: { agentId: null, kind: 'ghci' } }],
     // Compliance (Tynn #510): this host does not answer it, and says so the same both ways.
     'compliance.scope': ['work'], 'compliance.record': ['work', 'OBL-SOC2'], 'compliance.answer': ['work', { 'Q-SOC2-ASKED': 'yes' }],
+    'compliance.reviews': ['work'], 'compliance.report': ['work', '2026-12-23-gap-review'], 'compliance.guides': ['work'], 'compliance.run': ['work', 'builtin:gap-review'], 'compliance.stop': ['work', 'builtin:gap-review'],
     'inbox.sendFile': ['agent_a', 'hello', 'sample.txt', 'b2s='],
     'files.children': ['work', ''], 'files.open': ['work', 'missing.txt'],
     'files.readMedia': ['work', 'missing.png'], 'files.upload': ['work', '', null],

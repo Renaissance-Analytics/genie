@@ -1,8 +1,9 @@
 import { BUILTIN_FLOWS, BUILTIN_STEPS, isBuiltinFlowId, RUN_AGENT, type BuiltinFlow } from '../core/builtin-flows.js';
 import { canonicalKind } from '../core/flow-canvas.js';
 import { flowNodes } from '../core/flow-form.js';
-import type { WriteOutcome } from './compliance-files.js';
+import type { Settled, WriteOutcome } from './compliance-files.js';
 import type { HeldMail } from './compliance-mail.js';
+import type { ComplianceRuns } from './compliance-runs.js';
 import type { FlowPorts } from './flow-executors.js';
 import { importFlowDocument } from './flow-kinds.js';
 import type { createFlowRunner } from './flow-runner.js';
@@ -33,8 +34,9 @@ export interface BuiltinFlowsDeps {
     /** The runner every flow has (flow-runner.ts), over ports that `builtinPorts` made. */
     readonly run: ReturnType<typeof createFlowRunner>;
     /** The one write of a run: a report, through the one door (Tynn #511). `agentId` hears if it has to wait. */
-    readonly report: (workspaceId: string, given: unknown, agentId: string) => Promise<WriteOutcome>;
+    readonly report: (workspaceId: string, given: unknown, agentId: string | null, settled: Settled) => Promise<WriteOutcome>;
     readonly mail: Pick<HeldMail, 'waits' | 'ended'>;
+    readonly runs: ComplianceRuns;
     /** The workspace's verdict. An armed flow has a person's yes behind it; these have not, so only `trusted` starts one. */
     readonly trust: (workspaceId: string) => 'trusted' | 'untrusted' | 'unread';
 }
@@ -99,6 +101,8 @@ export class BuiltinFlows {
         return { ok: true, title: flow.title };
     }
 
+    stop(_workspaceId: string, _id: string): { readonly ok: true } | { readonly ok: false; readonly reason: string } { return refuse('Not built yet.'); }
+
     /** One run, whole; how it ended, in words. */
     async #run(workspaceId: string, flow: BuiltinFlow, agent: RunFor): Promise<string> {
         const outputs: Record<string, unknown> = {};
@@ -111,7 +115,7 @@ export class BuiltinFlows {
         if (ran.outcome !== 'ran') return `It did not finish, so there is no report: ${ran.reason}`;
         let given: unknown;
         try { given = flow.report(outputs); } catch { return 'It ended, and what came back is not a report. Nothing was saved.'; }
-        const saved = await this.#deps.report(workspaceId, given, agent.id);
+        const saved = await this.#deps.report(workspaceId, given, agent.id, () => {});
         return saved.ok ? `It ended, and its report is saved: ${saved.path}. \`runs\` and \`result\` of the \`compliance\` tool read it.` : `It ended. ${saved.reason}`;
     }
 

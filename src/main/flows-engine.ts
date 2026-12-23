@@ -37,7 +37,7 @@ export interface FlowsEngineDeps {
      */
     readonly escapesPromptValues?: (address: string) => boolean;
     /** Where a Flow that Genie brings hands in its report, and by what its agent hears (Tynn #513). Absent = none runs here. */
-    readonly builtins?: Pick<BuiltinFlowsDeps, 'report' | 'mail'>;
+    readonly builtins?: Pick<BuiltinFlowsDeps, 'report' | 'mail' | 'runs'>;
 }
 
 export interface FlowsEngine {

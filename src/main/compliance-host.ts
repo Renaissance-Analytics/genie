@@ -3,12 +3,18 @@ import { complianceFile, PROFILE_FILE, profileChangesOf, readProfile, withAnswer
 import { readReport, reportInputOf, reportPlace, reportsIn, reportText, REPORTS_FOLDER, type ReportId } from '../core/compliance/report.js';
 import { questionsOf, scopeCompliance, scopedRecord, type ComplianceScope, type ScopedRecord } from '../core/compliance/scope.js';
 import type { ComplianceContent, IsoDate } from '../core/compliance/types.js';
-import { ComplianceFiles, type FoundText, type WriteOutcome } from './compliance-files.js';
+import type { GuidesReply, ReportReply, ReviewsReply, RunReply } from '../core/compliance-view.js';
+import { ComplianceFiles, type FoundText, type Settled, type WriteOutcome } from './compliance-files.js';
+import type { ComplianceRuns } from './compliance-runs.js';
+
+const NOT_BUILT: Refused = { ok: false, reason: 'Not built yet.' };
 
 /** The Flows that Genie brings (builtin-flows.ts), as an agent's tool lists and starts them. */
 export interface ReviewFlows {
     list(workspaceId: string): readonly { readonly id: string; readonly title: string; readonly says: string; readonly running: boolean }[];
-    start(workspaceId: string, id: string, agent: { readonly id: string; readonly name: string }): Promise<{ readonly ok: true; readonly title: string } | Refused>;
+    /** `by`: who asked for it. The agent does it either way. */
+    start(workspaceId: string, id: string, agent: { readonly id: string; readonly name: string }, by?: AnsweredBy): Promise<{ readonly ok: true; readonly title: string } | Refused>;
+    stop(workspaceId: string, id: string): { readonly ok: true } | Refused;
 }
 
 /** A workspace as an agent's question is answered from it: the content, what of it concerns the workspace, and the day. */
@@ -32,6 +38,10 @@ export interface ComplianceHostPorts {
     readonly files?: ComplianceFiles;
     readonly content?: () => ComplianceContent;
     readonly today?: () => IsoDate;
+    /** Every run on this host (Tynn #520). */
+    readonly runs?: ComplianceRuns;
+    /** Who does a review that a person starts. */
+    readonly agentFor?: (workspaceId: string) => { readonly id: string; readonly name: string } | null;
     /** Null while the flows are opening. */
     readonly flows?: () => ReviewFlows | null;
 }
@@ -114,6 +124,12 @@ export class ComplianceHost {
         return { ok: true, path: complianceFile(name), report, bodies: read.bodies, content: this.#shown(), today: this.#today() };
     }
 
+    async reviews(_workspaceId: string): Promise<ReviewsReply> { return NOT_BUILT; }
+    async report(_workspaceId: string, _id: string): Promise<ReportReply> { return NOT_BUILT; }
+    async guides(_workspaceId: string): Promise<GuidesReply> { return NOT_BUILT; }
+    async runAsPerson(_workspaceId: string, _flowId: string): Promise<RunReply> { return NOT_BUILT; }
+    async stop(_workspaceId: string, _flowId: string): Promise<RunReply> { return NOT_BUILT; }
+
     /** Answers questions, or takes answers back. `by` is the host's own word for who called, never the caller's.
      * `agentId`: who hears by mail how it ended, if it has to wait. */
     async answer(workspaceId: string, given: unknown, by: AnsweredBy, agentId: string | null = null): Promise<WriteOutcome> {
@@ -129,7 +145,7 @@ export class ComplianceHost {
      * Writes a review of the workspace as a new report, and says where. No client method yet: a review calls it on
      * the host. What changed is told against the last report of the same review that this repo has.
      */
-    async writeReport(workspaceId: string, given: unknown, agentId: string | null = null): Promise<WriteOutcome> {
+    async writeReport(workspaceId: string, given: unknown, agentId: string | null = null, _settled: Settled | null = null): Promise<WriteOutcome> {
         const folder = this.#folderOf(workspaceId);
         if (folder === null) return NO_WORKSPACE;
         const content = this.#shown();

@@ -19,6 +19,7 @@ import { ComplianceBody } from '../src/renderer/components/CompliancePage.js';
 import { answerWaiting } from '../src/renderer/deck-answer.js';
 import { EMPTY_FEATURES } from '../src/renderer/features.js';
 import { Shell } from '../src/renderer/Shell.js';
+import { complianceBridge } from './support/compliance-bridge.js';
 
 /*
  * TYNN #519: THE WARNING ON THE PAGE. An answer git would commit to a repo that is public, or not known to be private,
@@ -44,7 +45,7 @@ beforeEach(async () => {
     held = new ComplianceHeld({ file: join(dir, 'choices.json'), workspaceName: () => 'Shop' });
     door = new ComplianceFiles({ held, isPrivate: async () => isPrivate });
     const host = new ComplianceHost({ folderOf: (id) => (id === 'shop' ? folder : null), files: door, today: () => '2026-12-23' });
-    bridge = { scope: (id) => host.scope(id), record: (id, what) => host.record(id, what), answer: (id, given) => host.answer(id, given, 'person') };
+    bridge = complianceBridge(host);
     box = document.createElement('div'); document.body.append(box); root = null;
 });
 afterEach(async () => { await act(async () => { root?.unmount(); }); box.remove(); await rm(dir, { recursive: true, force: true }); });

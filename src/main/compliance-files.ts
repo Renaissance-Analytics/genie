@@ -48,6 +48,9 @@ export interface Asker {
     readonly what: string;
 }
 
+/** How a write that waited for a person ended, once it did (Tynn #520). */
+export type Settled = (end: 'dropped' | { readonly saved: string } | { readonly refused: string }) => void;
+
 /** What to write in place of what was found, or why not. */
 export type NextValue = (found: FoundText) => { readonly ok: true; readonly value: unknown; readonly changed: boolean } | { readonly ok: false; readonly reason: string };
 
