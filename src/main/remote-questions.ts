@@ -121,8 +121,14 @@ export class RemoteQuestions {
         return [...this.#byWindow.values()].flatMap((r) => r.shown);
     }
 
-    /** The name a question's draft is kept under on this device (Tynn #1250). None yet. */
-    keyOf(_id: string): string | null { return null; }
+    /**
+     * The name a question's draft is kept under on this device (Tynn #1250): its machine and its own id there, because the shown id
+     * is made anew for each window that connects. `null` = no window shows it now.
+     */
+    keyOf(id: string): string | null {
+        for (const r of this.#byWindow.values()) { const own = r.originals.get(id); if (own) return `${PREFIX}@${r.host}:${own.id}`; }
+        return null;
+    }
 
     /** Is this (shown) id another machine's question? */
     owns(id: string): boolean {

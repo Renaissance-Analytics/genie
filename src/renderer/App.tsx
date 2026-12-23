@@ -114,7 +114,8 @@ import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobi
 import { useAskOnce } from './use-councils.js';
 import { offerKeep, phonePlatform } from '../core/pairing-guide.js';
 import { answerDeckForm, answerWaiting } from './deck-answer.js';
-import { answerGoing, answersOf, useWithLeftAnswers } from './kept-answers.js';
+import { answerGoing, answersOf, keepAnswersWith, useWithLeftAnswers } from './kept-answers.js';
+import { deviceAnswers } from './kept-answers-device.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
 import { waitingHere } from '../core/compliance-view.js';
@@ -770,6 +771,8 @@ export function App({ bridge }: AppProps) {
     const [entry] = useState<MobileEntry>(() =>
         typeof window === 'undefined' ? { kind: 'desktop' } : mobileEntry(window.location, (bridge ?? window.genie) !== undefined),
     );
+    // What is written in a question is kept on this device, whichever app this is (Tynn #1250).
+    useEffect(() => { const device = deviceAnswers(); if (device) void keepAnswersWith(device).catch((error: unknown) => { console.warn('[genie] what was written in questions could not be read:', error); }); }, []);
     return entry.kind === 'mobile' ? <MobileApp entry={entry} /> : <DesktopApp bridge={bridge} />;
 }
 
