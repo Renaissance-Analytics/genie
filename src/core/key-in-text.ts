@@ -79,6 +79,7 @@ const PROGRAMS: ReadonlyArray<readonly [RegExp, (args: readonly string[]) => boo
         const taking = 'AbcCdDeEFhHKmoPQrtTuUwxXyYz', of = (letter: string, long: RegExp) => [
             ...shorts(args, letter, taking).map((v) => v.value), ...args.flatMap((a, i) => (long.test(a) ? [a.includes('=') ? a.slice(a.indexOf('=') + 1) : args[i + 1] ?? ''] : []))];
         return of('u', /^--user(=|$)/).some((v) => pair(v)) || of('U', /^--proxy-user(=|$)/).some((v) => pair(v)) || of('b', /^--cookie$/).some((v) => pair(v, '='))
+            || of('H', /^--(proxy-)?header$/).some((v) => /^\s*cookie\s*:/i.test(v) && v.slice(v.indexOf(':') + 1).split(';').some((c) => pair(c.trim(), '=')))
             // A certificate's own password; a Windows path has a colon too.
             || of('E', /^--(proxy-)?cert$/).some((v) => pair(v.replace(/^[A-Za-z]:(?=[\\/])/, '')))
             || of('x', /^--(proxy|preproxy)$/).some((v) => /^[^/\s:@]+:[^/\s@]+@/.test(v) && pair(v.slice(0, v.indexOf('@')))) || after(args, /^--oauth2-bearer$/);
@@ -124,17 +125,31 @@ const PROGRAMS: ReadonlyArray<readonly [RegExp, (args: readonly string[]) => boo
     [/^mosquitto_\w+$/, (args) => typed(shorts(args, 'P', 'uhtmpiqfklL'))],
     [/^ipmitool$/, (args) => typed(shorts(args, 'P', 'IHUpL'))],
     [/^snmp\w+$/, (args) => typed(shorts(args, 'AXc', 'vualxnetrmMO'))],
+    [/^composer(\.phar)?$/, (args) => {
+        // A name and a password for a host, or a token alone; with neither it prints or removes the setting.
+        const at = args.findIndex((a) => /^(http-basic|bearer|gitlab-token)\../.test(a)), given = args.slice(at + 1).filter((a) => !a.startsWith('-'));
+        return at > 0 && args.slice(0, at).includes('config') && real(given[args[at]!.startsWith('http-basic') ? 1 : 0]);
+    }],
     [/^convertto-securestring$/, (args) => args.some((a) => /^-AsPlainText$/i.test(a)) && args.some(next)],
 ];
 const programOf = (word: string): string => word.slice(Math.max(word.lastIndexOf('/'), word.lastIndexOf('\\')) + 1).toLowerCase().replace(/\.(exe|cmd|bat)$/, '');
 /** An option whose value is a name of the person's: `docker run --name mongo -p 80:80` starts no `mongo`. */
 const NAMES = /^--(name|network|network-alias|hostname|link|service|label)$/;
 
-/** `--db-password x`, `--password=x`, `-password x`, whatever the program. */
-const PASSWORD_OPTION = /^--?(?:[\w-]*(?:password|passwd|passphrase)|(?:[a-z\d]+-)*(?:token|pass|secret|pwd|api-?key))(?:=(.*))?$/i;
+/** `--db-password x`, `--password=x`, `-password x`, whatever the program; without a mark between, only the names that are known. */
+const PASSWORD_OPTION = /^--?(?:[\w-]*(?:password|passwd|passphrase)|(?:[a-z\d]+-)*(?:token|pass|secret|pwd|api-?key|auth-?key)|db_?pass|user_pass)(?:=(.*))?$/i;
 /** `DB_PASS=x`, `$env:DB_PASS=x`. */
 const PASSWORD_VARIABLE = /^(?:\$env:)?(?:\w*(?:password|passwd|passphrase|token|secret|pwd|api_?key|access_?key|secret_?key)|(?:\w*_)?pass)=(.*)$/i;
 const PASSWORD_SETTING = /(?:^|[._:/])_?(?:password|passwd|passphrase|secret|token|auth_?token|(?:aws_)?(?:secret_access_key|session_token)|api_?key)$/i;
+/** A statement about who may sign in to a database, and the password in it. Only together: either alone is in ordinary text too. */
+const SIGN_IN = /\b(?:create|alter)\s+(?:or\s+replace\s+)?(?:user|role|login|group)\b|\bset\s+password\b|\bgrant\b(?=[\s\S]*\bto\b)/i;
+const ITS_PASSWORD = /\b(?:identified\s+(?:with\s+\S+\s+)?by|password)\s*[=(]?\s*(?:password\s*\(\s*)?n?(['"])([\s\S]*?)\1/gi;
+function sqlHoldsKey(text: string): boolean {
+    const at = text.search(SIGN_IN);
+    return at >= 0 && [...text.slice(at).matchAll(ITS_PASSWORD)].some((m) => real(m[2]));
+}
+/** Lines that are typed into a command (`<<EOF`): no quotes are taken off in them. */
+const TYPED_IN = /(?<!<)<<-?\s*['"\\]?[A-Za-z_]/;
 /** A value read from somewhere else, not typed here. */
 const ELSEWHERE = /^(env|file|fd):|^(stdin|prompt)$/i;
 /** A command that reads a password from what is printed into it. */
@@ -166,11 +181,11 @@ function commandHoldsKey({ words, piped }: Command, before: Command | undefined)
 /** `depth`: a word can be a command line itself (`bash -c "…"`, `ssh host '…'`). */
 function lineHoldsKey(line: string, depth = 0): boolean {
     const commands = commandsOf(line);
-    return commands.some((command, i) => commandHoldsKey(command, commands[i - 1]) || (depth < 4 && command.words.some((w) => /\s/.test(w) && lineHoldsKey(w.replaceAll(PLAIN_DOLLAR, '$'), depth + 1))));
+    return commands.some((command, i) => commandHoldsKey(command, commands[i - 1]) || (depth < 4 && command.words.some((w) => /\s/.test(w) && (sqlHoldsKey(w) || lineHoldsKey(w.replaceAll(PLAIN_DOLLAR, '$'), depth + 1)))));
 }
 
 /** What a rule names, out of its tool and without the `:*` that means "and whatever follows". */
 const withoutTool = (text: string): string => (/^\w+\(([\s\S]*)\)$/.exec(text)?.[1] ?? text).replace(/:\*$/, '');
 /** Twice the longest rule that is passed on: a longer hook is a program written on one line, which nobody can check. */
 const LONGEST = 8_000;
-export const mayHoldKey = (text: string): boolean => text.length > LONGEST || KEYISH.some((r) => r.test(text)) || lineHoldsKey(withoutTool(text));
+export const mayHoldKey = (text: string): boolean => text.length > LONGEST || KEYISH.some((r) => r.test(text)) || lineHoldsKey(withoutTool(text)) || (TYPED_IN.test(text) && sqlHoldsKey(text.slice(text.search(TYPED_IN))));
