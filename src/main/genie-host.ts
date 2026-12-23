@@ -3,6 +3,7 @@ import './close-inherited-fds.js';
 // ^ FIRST but for process-start, which opens nothing: close inherited handles before a contributor opens its own.
 import { BUILT_IN_MCP_SERVERS } from '../core/agent-mcp.js';
 import { SecurityNoticeBook } from '../core/security-notices.js';
+import { SecurityAlertsHost } from './security-alerts-host.js';
 import { featureDownload } from './feature-download.js';
 import { HostFeatures } from './features-host.js';
 import { personMailPort } from './feature-mail.js';
@@ -619,7 +620,7 @@ async function main(): Promise<void> {
     const proxyMemory = ProxyMemory.open(join(runtime, 'host-proxy.json'), say);
     // PHP SECURITY PATCHES (Tynn #1066): what Genie installed by itself, or could not, as the person's Deck items.
     const phpPatchNotices = new PhpPatchNotices(() => Date.now());
-    // A NEW SECURITY ALERT IS A NOTICE TO ACT ON (Tynn #1118): fed by IssueWatch below; an agent's `checkIssues` handled says so.
+    // THE SECURITY ALERTS (Tynn #1118, #1195): fed by IssueWatch below, and by an agent's `checkIssues` handled.
     const securityNoticesFile = join(home, 'security-notices.json');
     const securityNotices = new SecurityNoticeBook({
         load: () => { try { return JSON.parse(readFileSync(securityNoticesFile, 'utf8')); } catch { return null; } },
@@ -1027,7 +1028,14 @@ async function main(): Promise<void> {
         const workspace = hostRegistry.workspace(workspaceId);
         return workspace ? tynnProjectOf(workspace.path) : null;
     };
+    // GITHUB SAYS WHEN AN ALERT IS CLOSED (Tynn #1118), never an agent: read on the GitHub sign-in, once it is
+    // open, so the first pass after a start is a real one. Not read = still open.
+    const securityAlerts = new SecurityAlertsHost({
+        book: securityNotices,
+        read: async (path) => (await githubOpening).securityAlert(path),
+    });
     const issueWatch = new IssueWatchService({
+        security: securityAlerts,
         tynn: () => hostTynn,
         socket: tynnSocket,
         schedule: tynnTimer,
@@ -2144,15 +2152,8 @@ async function main(): Promise<void> {
     // A BATCH OF ISSUEWATCH PLAYS ITS SOUNDS IN THE WINDOWS OPEN NOW (Tynn #806; a tool signal since Tynn #934 task #1474): one
     // per kind, agentless, as the mail and the things are said. With no window nothing plays, and nothing is kept for later.
     sayIssueWatchSounds(issueWatch, (signal) => { engine.callback({ name: 'toolSignal', signal }); });
-    // GITHUB SAYS WHEN AN ALERT IS CLOSED (Tynn #1118), never an agent: each alert is re-read from GitHub on the sign-in
-    // when it arrives, when an agent says it handled it, and every ten minutes while it is not closed. Not read = still asks.
-    const readSecurityAlert = (path: string): Promise<unknown> => (githubAccountNow ? githubAccountNow.securityAlert(path) : Promise.reject(new Error('not signed in to GitHub')));
-    let securityRecheck: Promise<void> | null = null;
-    const recheckSecurity = (): void => { securityRecheck ??= securityNotices.recheck(readSecurityAlert).finally(() => { securityRecheck = null; }); };
-    issueWatch.onEvent((event) => { if (event.kind === 'sound' && event.alerts && securityNotices.add(event.alerts)) recheckSecurity(); });
-    const securityTimer = setInterval(recheckSecurity, 10 * 60_000);
-    securityTimer.unref?.();
-    recheckSecurity();
+    // The kept alerts are re-read from GitHub now and every ten minutes, and what time alone changes is said as it comes.
+    securityAlerts.start();
     // EACH ACCOUNT'S LAST READINGS SURVIVE A RESTART (Tynn #485): how an idle account's room is known. Read here, written as they change.
     const headroomBoardFile = join(home, 'headroom-board.json');
     headroomFeed.restore(((): unknown => { try { return JSON.parse(readFileSync(headroomBoardFile, 'utf8')); } catch { return []; } })());
@@ -3482,9 +3483,8 @@ async function main(): Promise<void> {
         },
         // `checkIssues` and imDone's count line (Tynn #934 task #1474): this host's own IssueWatch, a window open or not.
         issueWatch: hostIssueWatchTools({ issueWatch, projectFor: workspaceTynnProject, recheckSignIn: () => { void recheckTynn(); } }),
-        // An agent says it handled a security alert (Tynn #1118): its word is shown, GitHub is asked again at once, and
-        // only GitHub closing it stops the asking.
-        securityNotices: { handled: (_workspaceId, ref, mark) => { const known = securityNotices.handled(ref, { ...mark, at: Date.now() }); if (known) recheckSecurity(); return known; } },
+        // An agent's word on a security alert (Tynn #1118, #1195): shown beside it, and GitHub is asked again at once.
+        securityNotices: { handled: (_workspaceId, ref, mark) => securityAlerts.handled(ref, { ...mark, at: Date.now() }) },
         forwardedCalls,
         // THE AGENTS' `playwright` (Tynn #846): what Genie has, and asking it for a version.
         playwright: playwrightToolPort({ toolchainDir: playwrightToolchain, fs: nodePhpVersionsFs(), installer: playwrightInstaller, workspacePath: (id) => hostRegistry.workspace(id)?.path ?? null }),

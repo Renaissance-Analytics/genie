@@ -27,6 +27,8 @@ export interface Hold {
     readonly told: 'public' | 'not_known';
     readonly repo: string;
     readonly line: string | null;
+    /** Git already has the file, and it can be taken out. */
+    readonly tracked: boolean;
 }
 
 interface Asking extends Hold {
@@ -63,6 +65,9 @@ export class ComplianceHeld {
     #choices: Map<string, WriteChoice> | null = null;
     /** Never used twice, in this run or an earlier one, so an answer to an item that said something else finds nothing. */
     #n: number;
+    /** While what waited is being written nobody is told: they are told once, when it is there to be read. */
+    #quiet = 0;
+    #unsaid = false;
 
     constructor(ports: ComplianceHeldPorts = { file: null, workspaceName: (id) => id }) {
         this.#ports = ports;
@@ -76,7 +81,7 @@ export class ComplianceHeld {
             const waiting = this.#waiting.get(workspaceId) ?? [];
             const workspaceName = this.#ports.workspaceName(workspaceId);
             if (waiting.length === 0 || workspaceName === null) return [];
-            const asked: Asked = { id: idOf(workspaceId, a), workspaceId, workspaceName, told: a.told, line: a.line, at: a.at, failed: a.failed, waiting: [...new Set(waiting.map((w) => w.what))] };
+            const asked: Asked = { id: idOf(workspaceId, a), workspaceId, workspaceName, told: a.told, line: a.line, tracked: a.tracked, at: a.at, failed: a.failed, waiting: [...new Set(waiting.map((w) => w.what))] };
             return [consentItem(asked)];
         });
     }
@@ -114,17 +119,29 @@ export class ComplianceHeld {
         const was = this.#asking.get(workspaceId);
         // A line that helps one of the writes is worth offering.
         const line = why.line ?? (waiting.length > 0 ? was?.line ?? null : null);
+        const tracked = why.tracked || (waiting.length > 0 && was?.tracked === true);
         this.#waiting.set(workspaceId, [...waiting, write]);
-        if (!was || was.told !== why.told || was.repo !== why.repo || was.line !== line) this.#asking.set(workspaceId, { ...why, line, n: ++this.#n, at: this.#now(), failed: null });
+        if (!was || was.told !== why.told || was.repo !== why.repo || was.line !== line || was.tracked !== tracked) this.#asking.set(workspaceId, { ...why, line, tracked, n: ++this.#n, at: this.#now(), failed: null });
         this.#changed();
         return true;
     }
 
-    /** An answer did not do it: the question stays, says why, and can be answered again. */
-    failed(workspaceId: string, why: string): void {
+    /** An answer did not do it: the question stays, says why, and can be answered again. `again`: the same answer may do it yet. */
+    failed(workspaceId: string, why: string, again: boolean): void {
         const was = this.#asking.get(workspaceId);
-        if (was) this.#asking.set(workspaceId, { ...was, line: null, failed: why, n: ++this.#n });
+        if (was) this.#asking.set(workspaceId, { ...was, ...(again ? {} : { line: null, tracked: false }), failed: why, n: ++this.#n });
         this.#changed();
+    }
+
+    /** What changes in here is told at its end, once. */
+    async quietly<T>(run: () => Promise<T>): Promise<T> {
+        this.#quiet += 1;
+        try {
+            return await run();
+        } finally {
+            this.#quiet -= 1;
+            if (this.#quiet === 0 && this.#unsaid) { this.#unsaid = false; this.#changed(); }
+        }
     }
 
     /** What waits for this key, taken out in order. */
@@ -164,7 +181,10 @@ export class ComplianceHeld {
 
     #now(): number { return (this.#ports.now ?? Date.now)(); }
 
-    #changed(): void { for (const listener of [...this.#listeners]) { try { listener(); } catch { /* the next change says it again */ } } }
+    #changed(): void {
+        if (this.#quiet > 0) { this.#unsaid = true; return; }
+        for (const listener of [...this.#listeners]) { try { listener(); } catch { /* the next change says it again */ } }
+    }
 }
 
 const idOf = (workspaceId: string, a: { readonly n: number }): string => `${COMPLIANCE_DECK_PREFIX}${workspaceId}:${a.n}`;
