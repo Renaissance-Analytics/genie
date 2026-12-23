@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { DeckItem } from '../src/core/deck.js';
-import { EMPTY_TOASTS, TOAST_GAP, TOAST_LIMIT, TOAST_WIDTH, isApprovalToast, toastBox, toastReducer, toastView, type ToastEvent, type ToastState } from '../src/core/approval-toasts.js';
+import { EMPTY_TOASTS, TOAST_GAP, APPROVAL_LIMIT, limitStack, TOAST_WIDTH, isApprovalToast, toastBox, toastReducer, toastView, type ToastEvent, type ToastState } from '../src/core/approval-toasts.js';
 
 /**
  * APPROVALS AS PERSISTENT LEFT TOASTS (Tynn #730; the owner, 2026-11-14): everything in the Deck waiting for an approval is
- * a toast, stacked bottom-left, up to three drawn plus "+N more" that expands. It stays until answered — here, in the
+ * a toast, stacked bottom-left, one drawn plus "+N more" (Tynn #1255) that expands. It stays until answered — here, in the
  * agent's chat, or on another device — and then it leaves. Names are RFC 2606 fixtures.
  */
 const T0 = 1_760_000_000_000;
@@ -37,24 +37,25 @@ describe('which Deck items are toasts', () => {
     });
 });
 
-describe('the stack: up to three, then "+N more"', () => {
-    it('3 or fewer: every one drawn, nothing more', () => {
-        const view = toastView(run([{ kind: 'items', items: items(3), dnd: false }]), items(3));
-        expect(TOAST_LIMIT).toBe(3);
-        expect(view.shown).toHaveLength(3);
+describe('the stack: one, then "+N more" (Tynn #1255)', () => {
+    it('one: drawn, nothing more; CONTROL: notices and alerts still draw three', () => {
+        const view = toastView(run([{ kind: 'items', items: items(1), dnd: false }]), items(1));
+        expect(APPROVAL_LIMIT).toBe(1);
+        expect(limitStack(items(4), false).shown).toHaveLength(3);
+        expect(view.shown).toHaveLength(1);
         expect(view.more).toBe(0);
-        expect(view.total).toBe(3);
+        expect(view.total).toBe(1);
     });
 
-    it('5 waiting: three drawn and "+2 more"; the most urgent first (blocking, priority, oldest)', () => {
+    it('6 waiting: one drawn and "+5 more"; the most urgent first (blocking, priority, oldest)', () => {
         const five = [...items(5), approval(6, { blocking: false, priority: 'low', at: T0 - 1_000_000 })];
         const view = toastView(run([{ kind: 'items', items: five, dnd: false }]), five);
-        expect(view.shown.map((i) => i.id)).toEqual(['appr_1', 'appr_2', 'appr_3']);
-        expect(view.more).toBe(3);
+        expect(view.shown.map((i) => i.id)).toEqual(['appr_1']);
+        expect(view.more).toBe(5);
         expect(view.total).toBe(6);
     });
 
-    it('"+N more" expands to every toast, and collapses back; CONTROL: nothing to expand at 3', () => {
+    it('"+N more" expands to every toast, and collapses back; CONTROL: nothing to expand at 1', () => {
         const five = items(5);
         let state = run([{ kind: 'items', items: five, dnd: false }]);
         state = toastReducer(state, { kind: 'expand', on: true });
@@ -64,12 +65,12 @@ describe('the stack: up to three, then "+N more"', () => {
         expect(view.more).toBe(0);
         state = toastReducer(state, { kind: 'expand', on: false });
         view = toastView(state, five);
-        expect(view.shown).toHaveLength(3);
-        expect(view.more).toBe(2);
-        // Answering down to three folds the expansion away: it never reads "expanded" over a stack that fits.
-        const three = items(3);
-        const folded = toastReducer(toastReducer(run([{ kind: 'items', items: five, dnd: false }]), { kind: 'expand', on: true }), { kind: 'items', items: three, dnd: false });
-        expect(toastView(folded, three).expanded).toBe(false);
+        expect(view.shown).toHaveLength(1);
+        expect(view.more).toBe(4);
+        // Answering down to one folds the expansion away: it never reads "expanded" over a stack that fits.
+        const last = items(1);
+        const folded = toastReducer(toastReducer(run([{ kind: 'items', items: five, dnd: false }]), { kind: 'expand', on: true }), { kind: 'items', items: last, dnd: false });
+        expect(toastView(folded, last).expanded).toBe(false);
     });
 });
 
@@ -78,7 +79,7 @@ describe('persistent: it leaves only when the request does', () => {
         const a = items(2);
         const first = run([{ kind: 'items', items: a, dnd: false }]);
         const later = run([{ kind: 'items', items: a, dnd: false }, { kind: 'items', items: [...a], dnd: false }], first);
-        expect(toastView(later, a).shown.map((i) => i.id)).toEqual(['appr_1', 'appr_2']);
+        expect(toastView(later, a).ids).toEqual(['appr_1', 'appr_2']);
         expect(later).toBe(first);
     });
 
@@ -89,15 +90,6 @@ describe('persistent: it leaves only when the request does', () => {
         const after = [both[1]!];
         const next = toastReducer(state, { kind: 'items', items: after, dnd: false });
         expect(toastView(next, after).shown.map((i) => i.id)).toEqual(['appr_2']);
-    });
-
-    it('pressed: its buttons stop taking a second press until the request leaves (the in-flight lock)', () => {
-        const a = items(2);
-        const state = run([{ kind: 'items', items: a, dnd: false }, { kind: 'answering', id: 'appr_1' }]);
-        expect(toastView(state, a).answering).toEqual(['appr_1']);
-        // It leaves: the lock goes with it.
-        const left = toastReducer(state, { kind: 'items', items: [a[1]!], dnd: false });
-        expect(left.answering).toEqual([]);
     });
 });
 
@@ -143,7 +135,7 @@ describe('what a toast carries', () => {
     it('the view lists every id a toast carries (drawn or behind "+N more"), and not one held back by Do Not Disturb', () => {
         const five = items(5);
         const view = toastView(run([{ kind: 'items', items: five, dnd: false }]), five);
-        expect(view.shown).toHaveLength(3);
+        expect(view.shown).toHaveLength(1);
         expect(view.ids).toEqual(['appr_1', 'appr_2', 'appr_3', 'appr_4', 'appr_5']);
         const held = toastView(run([{ kind: 'items', items: five, dnd: true }]), five);
         expect(held.ids).toEqual([]);

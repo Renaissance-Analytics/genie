@@ -26,6 +26,7 @@ import { DAY_MS, deckBand, dismissableOlderThan, dismissableStale, signalStrip, 
 import type { ApprovalAnswering } from '../../core/approval-answering.js';
 import { groupWaiting, needsYouChipCount, needsYouRows, waitingBadges, withoutGone, type WaitingBadge, type WaitingKind } from '../../core/waiting.js';
 import { DeckRow, type RowProps } from './DeckRow.js';
+import type { RefusedAnswer } from '../../core/sent-answers.js';
 import { activityTabCounts, type ActivityFilter } from '../../core/activity.js';
 import { dashboardAction, isTypingTarget, stepFocus } from '../../core/keys.js';
 import {
@@ -599,6 +600,8 @@ export interface DashboardWaiting {
     onTell?: ((item: DeckItem, text: string) => void) | undefined;
     /** The last refused action, said beside THAT item (or under the header for the two bulk dismissals). */
     formRefusal?: { itemId: string; reason: string } | null | undefined;
+    /** The last approval the host would not take (Tynn #1255): its card says why. */
+    refusedAnswer?: RefusedAnswer | null | undefined;
     /** Items the host answered as no longer waiting (core/waiting.ts `rememberGone`, Tynn issue #770): not drawn. */
     gone?: ReadonlySet<string> | undefined;
     /** Dismiss an agent's question without an answer, with the notes written in its form. Absent = not offered. */
@@ -750,7 +753,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     useEffect(() => { focusRef.current?.scrollIntoView?.({ block: 'center' }); }, [focusItem]);
     const rowProps: RowProps | null = waiting ? {
         answering: waiting.answering, onAnswer: waiting.onAnswer, onOpenItem: waiting.onOpenItem, onAnswerForm: waiting.onAnswerForm, onTell: waiting.onTell,
-        formRefusal: waiting.formRefusal ?? null, focusId: focusItem, focusRef: focusRef as RefObject<HTMLDivElement | null>,
+        formRefusal: waiting.formRefusal ?? null, refusedAnswer: waiting.refusedAnswer, focusId: focusItem, focusRef: focusRef as RefObject<HTMLDivElement | null>,
         onDismiss: waiting.onDismiss, now: waiting.now ?? Date.now(), busy: waiting.busy, onTrustWorkspace: waiting.onTrustWorkspace, toastIds: waiting.toastIds, initiallyExpanded: waiting.initiallyExpanded,
     } : null;
     const [ownFocus, setOwnFocus] = useState<string | null>(null);

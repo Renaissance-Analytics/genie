@@ -68,6 +68,9 @@ const names = (all: readonly string[]): string => (all.length < 2 ? all.join('')
 const PYTHON_STAYS = 'projects may have their own environment made from it, so Genie leaves it to you';
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** An update from `replaces` to `installed`, just installed. */
+export interface PatchUpdate { readonly installed: string; readonly replaces: string; readonly unattended?: true }
+
 export class PatchReplacer {
     readonly #ports: PatchReplacePorts;
     readonly #kept = new Map<string, KeptPatch>();
@@ -83,9 +86,10 @@ export class PatchReplacer {
 
     /**
      * `installed` with `replaces`: an update from one to the other has just been installed, and the older one goes. Without them:
-     * a check, for what earlier updates left. One at a time; never rejects.
+     * a check, for what earlier updates left. `unattended`: nobody clicked it (a security patch Genie installed by itself), so nothing
+     * the person runs is restarted: what still runs from the older one keeps it, and a later check takes it. One at a time; never rejects.
      */
-    replace(lang: DefaultLang, update?: { readonly installed: string; readonly replaces: string }): Promise<PatchOutcome[]> {
+    replace(lang: DefaultLang, update?: PatchUpdate): Promise<PatchOutcome[]> {
         const run = this.#tail.then(() => this.#replace(lang, update));
         this.#tail = run.catch(() => undefined);
         return run.catch((error: unknown) => { this.#ports.log?.(`older patches of ${lang}: ${words(error)}`); return []; });
@@ -110,13 +114,13 @@ export class PatchReplacer {
         return run;
     }
 
-    async #replace(lang: DefaultLang, update: { readonly installed: string; readonly replaces: string } | undefined): Promise<PatchOutcome[]> {
+    async #replace(lang: DefaultLang, update: PatchUpdate | undefined): Promise<PatchOutcome[]> {
         const have = this.#ports.managed(lang).map((m) => m.version);
         for (const key of [...this.#kept.keys()]) if (key.startsWith(`${lang}:`) && !have.includes(key.slice(lang.length + 1))) this.#kept.delete(key);
         if (update !== undefined) this.#mark(lang, update.installed, null);
         this.#prune(lang, have);
         const out: PatchOutcome[] = [];
-        for (const group of crowdedLines(lang, have).filter((g) => update === undefined || g.newest === update.installed)) out.push(await this.#line(lang, group, update?.replaces));
+        for (const group of crowdedLines(lang, have).filter((g) => update === undefined || g.newest === update.installed)) out.push(await this.#line(lang, group, update));
         if (update !== undefined && !out.some((o) => o.failed)) this.#remember(lang, update.installed, null);
         for (const o of out) {
             for (const version of [o.version, ...o.removed]) this.#kept.delete(`${lang}:${version}`);
@@ -126,9 +130,11 @@ export class PatchReplacer {
         return out;
     }
 
-    async #line(lang: DefaultLang, { line, newest, older }: PatchGroup, replaces: string | undefined): Promise<PatchOutcome> {
+    async #line(lang: DefaultLang, { line, newest, older }: PatchGroup, update: PatchUpdate | undefined): Promise<PatchOutcome> {
         const p = this.#ports;
+        const replaces = update?.replaces;
         const fresh = replaces !== undefined;
+        const clicked = fresh && update?.unattended !== true;
         const marks = p.marks.read();
         /** What an update replaced: the only versions this moves anything from or takes away. */
         const targets = older.filter((v) => v === replaces || (lang !== 'python' && marks.replaced.includes(`${lang}:${v}`)));
@@ -176,8 +182,8 @@ export class PatchReplacer {
         const removed: string[] = [];
         const kept: Array<PatchOutcome['kept'][number]> = [];
         if (sites === null) return { ...nothing, kept };
-        // Only after an update: a check stops nothing the person did not touch. An older Python stays, so what runs from it may too.
-        if (fresh && lang !== 'python' && p.restartUsers) {
+        // Only after an update the person clicked: nothing else stops what they run. An older Python stays, so what runs from it may too.
+        if (clicked && lang !== 'python' && p.restartUsers) {
             try { restarted = await p.restartUsers(targets.filter((v) => !held.has(v)).flatMap((v) => dirOf(v) ?? [])); } catch (error) { p.log?.(`older patches of ${lang}: what runs from them could not be restarted: ${words(error)}`); }
         }
 
@@ -187,7 +193,7 @@ export class PatchReplacer {
                 ?? (lang === 'python' ? { why: PYTHON_STAYS } : null)
                 ?? (p.defaultVersion(lang) === version ? { why: 'it is still the default' } : null)
                 ?? (stuck.length > 0 ? { why: stuck.join('; ') } : null)
-                ?? await this.#runsFrom(dirOf(version), fresh || moved.length > 0 || restarted.length > 0);
+                ?? await this.#runsFrom(dirOf(version), clicked || moved.length > 0 || restarted.length > 0);
             if (why !== null) { kept.push({ version, ...why }); continue; }
             const gone = await p.remove(lang, version);
             if (gone.kind === 'removed') { removed.push(version); this.#mark(lang, version, null); }

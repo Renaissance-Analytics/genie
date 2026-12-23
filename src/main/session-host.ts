@@ -132,6 +132,8 @@ const BETWEEN_RUNS = { running: false, starting: true, turnState: 'idle', inTurn
 
 /** The most recent recorded rows the Agent view loads; older ones are counted, not shown. */
 export const HISTORY_LIMIT = 3000;
+/** How long a provider switch waits for what the chat missed. */
+const PUT_BACK_WAIT_MS = 20_000;
 /** The most one `historyRows` reply carries, in bytes of JSON, whatever the caller asks (Tynn story #380). */
 export const HISTORY_ROWS_MAX_BYTES = 256 * 1024;
 /** The most one `toolOutput` reply carries, in bytes, whatever the output's size (Tynn story #386): the rest is said cut. */
@@ -166,7 +168,10 @@ import type { StreamEvent } from '../core/stream-event.js';
 import type { CommandRunRef } from '../core/command-run.js';
 import type { TimedEvent } from '../core/stream-view.js';
 import { randomUUID } from 'node:crypto';
+import { hasChatFile } from '../core/provider-chat.js';
+import { putBackMissed } from '../core/put-back.js';
 import { chatsNotSaved, saveChatNow } from '../core/unsaved-chat.js';
+import { providerChatFile } from './provider-chat-file.js';
 import type { NotSaved, SaveAnswer } from '../core/not-saved.js';
 import { openAgentThread, openDurableStore, readHistory, readPromptRows, RUN_FIELD, ThreadStore } from '../core/thread-store.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
@@ -979,6 +984,8 @@ export class SessionHost {
              */
             accountOf?: (provider: string) => Promise<string | null>;
         };
+        /** The folders a provider keeps its own copies of conversations under (Tynn #1251, `chatHomesOf`). Absent = nothing is put back. */
+        chatHomes?: (provider: string) => readonly string[];
         /** Where the threads are kept. Default: the durable file store under `userData` — a test may hand in its own. */
         store?: () => SessionStore;
         /** A graceful stop's grace for a provider that has one (`gracefulEndFor`). Default `STOP_GRACE_MS`. */
@@ -999,6 +1006,7 @@ export class SessionHost {
         this.#activeAccount = options.activeAccount;
         this.#threadInAccount = options.threadInAccount ?? realThreadInAccount;
         this.#chatReady = options.chatReady;
+        this.#chatHomes = options.chatHomes ?? (() => []);
         this.#launchBlocked = options.launchBlocked;
         this.#launchHeld = options.launchHeld;
         this.#onAccountUsed = options.onAccountUsed;
@@ -1503,6 +1511,7 @@ export class SessionHost {
 
         this.refusals.delete(record.id);
         this.#wayBack.delete(record.id);
+        void this.putBack(record.id);
 
         const rows: TimedEvent[] = [];
         const startedAt = this.#clock();
@@ -1522,6 +1531,7 @@ export class SessionHost {
             cwd,
             // The OS agent is never told to continue after a rate limit (Tynn #543).
             limitNudge: !isOsAgent(record),
+            onSavedAgain: () => { void this.putBack(record.id, true); },
             store: this.#store(),
             driverFactory,
             runId,
@@ -2815,6 +2825,41 @@ export class SessionHost {
         return answer;
     }
 
+    readonly #chatHomes: (provider: string) => readonly string[];
+    /** One look at a time over every agent: a provider's file can be hundreds of megabytes. */
+    #lookingBack: Promise<unknown> = Promise.resolve();
+    readonly #putBacks = new Map<AgentId, { readonly thread: string; readonly done: Promise<void> }>();
+    /** Agents whose ledger is to be read again: rows were put back in it. */
+    readonly #reread = new Set<AgentId>();
+
+    /**
+     * WHAT THIS AGENT'S CHAT MISSED IS PUT BACK (Tynn #1251; core/put-back.ts), once per conversation and host, and `again` each time a
+     * chat that was not being saved is saved again. In the background: no start waits for it. A failure is logged; the next host looks again.
+     */
+    putBack(agentId: AgentId, again = false): Promise<void> {
+        const record = this.#currentRecord?.(agentId) ?? this.#running.get(agentId)?.startRecord ?? null;
+        const store = this.#store(), provider = record?.provider ?? '', threadId = record?.threadId ?? null;
+        if (threadId === null || !hasChatFile(provider) || !(store instanceof ThreadStore)) return Promise.resolve();
+        const known = this.#putBacks.get(agentId);
+        if (known?.thread === threadId && !again) return known.done;
+        const look = async (): Promise<void> => {
+            try {
+                const file = await providerChatFile(provider, threadId, this.#chatHomes(provider));
+                const answer = file === null ? null : await putBackMissed(store, agentId, { provider, threadId, file });
+                if (answer === null || answer.rows === 0) return;
+                console.log(`genie: ${answer.rows} missed messages were put back in ${agentId}'s chat from the provider's own file${answer.cut ? '; there were more, older ones' : ''}`);
+                this.#reread.add(agentId);
+                this.#emit(agentId);
+            } catch (error) {
+                console.error(`genie: what ${agentId}'s chat missed could not be put back: ${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : 'an error')}`);
+            }
+        };
+        const done = this.#lookingBack.then(look);
+        this.#lookingBack = done;
+        this.#putBacks.set(agentId, { thread: threadId, done });
+        return done;
+    }
+
     /** At this host's start: the chats' locks a killed Genie or a restart left are moved aside, before anything is written (Tynn #1251). */
     async clearGoneLocks(): Promise<number> {
         const store = this.#store();
@@ -3084,6 +3129,10 @@ export class SessionHost {
      * input and output and thinking are left out: the carry-over never uses them, and they are the bulk of a ledger.
      */
     async historyRows(agentId: AgentId, options: { limit: number; maxBytes: number }): Promise<{ rows: readonly { event: StreamEvent; at: number | null }[]; cut: boolean }> {
+        // What was missed first, so a record that stopped is not taken for the recent chat (Tynn #1251). Bounded: the switch goes on without it.
+        let late: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([this.putBack(agentId), new Promise<void>((done) => { late = setTimeout(done, PUT_BACK_WAIT_MS); })]);
+        clearTimeout(late);
         await this.settled();
         const limit = Math.max(0, Math.min(HISTORY_LIMIT, Math.floor(options.limit)));
         const maxBytes = Math.max(0, Math.min(HISTORY_ROWS_MAX_BYTES, Math.floor(options.maxBytes)));
@@ -3204,6 +3253,9 @@ export class SessionHost {
     ledgerFor(agentId: AgentId): readonly TimedEvent[] {
         const entry = this.#running.get(agentId);
         const before = entry ? entry.startedAt : null;
+        void this.putBack(agentId);
+        // Not in the middle of a turn: what waits for its reply reads on from a place in these rows.
+        if (this.#reread.has(agentId) && this.#histories.get(agentId) !== 'loading' && entry?.session.inTurn !== true) { this.#reread.delete(agentId); this.#histories.delete(agentId); }
         const cached = this.#histories.get(agentId);
         if (cached === undefined || (cached !== 'loading' && cached.before !== before)) {
             this.#histories.set(agentId, 'loading');

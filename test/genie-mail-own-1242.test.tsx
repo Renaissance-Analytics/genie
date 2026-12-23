@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { GenieMailSetup } from '../src/core/genie-mail-inbox.js';
-import { GenieMailInbox, GenieMailInboxView } from '../src/renderer/components/PersonInbox.js';
+import { GenieMailPage, GenieMailPageView } from '../src/renderer/components/PersonInbox.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
 import { pressMailSetup } from '../src/renderer/mail-setup.js';
 import { settle } from './inbox-genie-mail-1135.fixtures.js';
@@ -16,7 +16,7 @@ import { settle } from './inbox-genie-mail-1135.fixtures.js';
 const noop = () => {};
 const WORKING: GenieMailSetup = { state: 'working', step: 'download', since: 0 };
 const DOCKER: GenieMailSetup = { state: 'docker', how: 'start', reason: 'the daemon is not running' };
-const view = (setup: GenieMailSetup | null) => renderToStaticMarkup(<GenieMailInboxView list={{ items: [], total: 0, problem: 'old words' }} openId={null} message={null} now={0} onOpen={noop} onClose={noop} setup={setup} onSetup={noop} />);
+const view = (setup: GenieMailSetup | null) => renderToStaticMarkup(<GenieMailPageView list={{ items: [], total: 0, problem: 'old words' }} openId={null} message={null} now={0} onOpen={noop} setup={setup} onSetup={noop} />);
 const buttons = (html: string) => (html.match(/data-action="mail-setup"/g) ?? []).length;
 
 describe('what it draws', () => {
@@ -54,7 +54,7 @@ describe('what it draws', () => {
     });
 });
 
-describe('the drawer, live', () => {
+describe('the page, live', () => {
     let host: HTMLDivElement;
     let root: Root;
     beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
@@ -66,7 +66,7 @@ describe('the drawer, live', () => {
         let ready = false;
         const list = async () => { listed += 1; return ready ? { items: [], total: 0 } : { items: [], total: 0, problem: 'old words', setup: DOCKER }; };
         const draw = (setup: GenieMailSetup | null, changed: number) => act(async () => {
-            root.render(<GenieMailInbox open changed={changed} setup={setup} list={list} read={async () => { throw new Error('none'); }} onClose={noop} onSetup={async (s) => { pressed.push(s.state); return 'Docker was not started: cancelled'; }} />);
+            root.render(<GenieMailPage openId={null} changed={changed} setup={setup} list={list} read={async () => { throw new Error('none'); }} onOpen={noop} onSetup={async (s) => { pressed.push(s.state); return 'Docker was not started: cancelled'; }} />);
             await settle();
         });
         await draw(null, 1);

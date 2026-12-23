@@ -3,6 +3,7 @@ import { phpAdvisoryText, phpVersionRisk } from '../core/php-advisories.js';
 import { PHP_PATCH_DECK_PREFIX, catalogLine, lineOf, type PhpCatalog } from '../core/php-releases.js';
 import { patchWords, type PatchOutcome } from '../core/patch-line.js';
 import { compareVersionsDesc, isExactPin, type ManagedPhp } from '../core/php-versions.js';
+import type { PatchUpdate } from './patch-replace.js';
 import type { PhpInstallOutcome } from './php-versions.js';
 
 /**
@@ -41,8 +42,8 @@ export interface PhpPatchPorts {
     install(version: string, progress: (step: string | null) => void): Promise<PhpInstallOutcome>;
     /** The version `current/php` points at, or `null`. */
     defaultVersion(): string | null;
-    /** The new patch takes the place of `from`, the newest there was (main/patch-replace.ts `replace`); never rejects. */
-    replaceOlder(version: string, from: string): Promise<readonly PatchOutcome[]>;
+    /** The new patch takes the place of the newest there was (main/patch-replace.ts `replace`); never rejects. */
+    replaceOlder(update: PatchUpdate & { readonly unattended: true }): Promise<readonly PatchOutcome[]>;
     /** Why this version did not serve before, or `null`: it is then left to the person. */
     failedBefore(version: string): string | null;
     /** The php sites. */
@@ -115,7 +116,7 @@ async function securityPatch(ports: PhpPatchPorts, catalog: PhpCatalog, line: st
     }
     progress(`PHP ${target}: moving what runs on ${have}`);
     const before = ports.defaultVersion();
-    const outcomes = await ports.replaceOlder(target, have);
+    const outcomes = await ports.replaceOlder({ installed: target, replaces: have, unattended: true });
     // On this line: pinned to it or to a patch of it (`8.4`, `8.4.27`), or unpinned while the default is on it. An exact pin stays.
     const defaultOn = [before, ports.defaultVersion()].some((v) => v !== null && lineOf(v) === line);
     const onLine = ports.sites().filter((s) => (s.pin !== null && s.pin !== '' ? !isExactPin(s.pin) && lineOf(s.pin) === line : defaultOn));

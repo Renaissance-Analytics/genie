@@ -487,6 +487,11 @@ try {
     await goTo('genie://dashboard');
     const card = '[data-approval-toast^="council_ask:"]';
     if (!(await seen(card, 30_000))) await press('[data-toast-more]');
+    const short = await textOf(card);
+    check(['own vote weighs 3', 'alone could approve', 'Show all'].every((w) => short?.includes(w)), '5f-folded-it-still-says-what-is-unusual', short?.slice(0, 500));
+    await shot('9-an-agent-asks-for-a-council-folded');
+    await press(`${card} [data-approval-show-all]`);
+    await sleep(300);
     const cardSays = await textOf(card);
     check(['Error codes', 'own vote weighs 3', 'alone could approve', 'Time to vote', 'Second check of you'].every((w) => cardSays?.includes(w)), '5f-the-card-says-all-of-it-and-what-is-unusual', cardSays?.slice(0, 500));
     await shot('9-an-agent-asks-for-a-council');
@@ -509,9 +514,10 @@ try {
     await sleep(600);
     if (!(await has(toast))) await press('[data-toast-more]');
     check(await press(`${toast} [data-toast-open]`) && Boolean(await says('[data-council-says="suspended"]', 'builder')), '7-open-on-its-card-leads-to-the-council', await ev(`window.location.hash`));
+    if (await has('[data-toast-fewer]')) { await press('[data-toast-fewer]'); await sleep(300); }
     check((await ev(`document.querySelectorAll('[data-council-says="suspended"] button').length`)) === 1, '7a-one-action-ends-it', await textOf('[data-council-says="suspended"]'));
     await top();
-    check((await cardsOf('member/')) === 0 && (await cardsOf('/start')) === 3 && await clearOfCards('[data-council-says="suspended"]') && await onTop('[data-council-remove]'), '7b-three-other-cards-leave-the-notice-free');
+    check((await cardsOf('member/')) === 0 && (await cardsOf('/start')) === 1 && (await waitingHere()).length === 4 && await clearOfCards('[data-council-says="suspended"]') && await onTop('[data-council-remove]'), '7b-three-other-cards-leave-the-notice-free');
     await shot('10-suspended-member');
     const LAST = '[data-council-proposals] li:last-child';
     await top(true);
@@ -528,7 +534,7 @@ try {
     await goTo(`genie://councils/${slug}/${other}`);
     await seen(START);
     await top(true);
-    check((await cardsOf('member/')) === 1 && (await cardsOf(other)) === 0 && await clearOfCards('[data-council-decide]'), '7f-other-cards-leave-a-proposals-buttons-free');
+    check((await ev(`document.querySelectorAll('[data-approval-toast]').length`)) >= 1 && (await cardsOf(other)) === 0 && await clearOfCards('[data-council-decide]'), '7f-other-cards-leave-a-proposals-buttons-free');
     await shot('10-proposal-end-clear-of-cards');
     await narrow(async () => { await top(true); check(await clearOfCards('[data-council-decide]') && await onTop(START, REJECT), '7g-at-a-narrow-window-too'); await top(true); await shot('10-proposal-end-clear-of-cards-narrow'); });
     for (const one of more) await ev(async (council, ref) => { const { id } = (await window.genieTest.councils.overview()).councils.find((c) => c.slug === council); return window.genieTest.councils.act({ kind: 'reject', council: id, ref, shown: { round: null, digest: null }, acknowledged: [], reason: '' }); }, slug, one);

@@ -458,6 +458,8 @@ export interface AgentSessionOptions {
      * on screen would differ.
      */
     onStateChange?: () => void;
+    /** This chat is saved again (Tynn #1251): what it missed meanwhile may be in the provider's own file. */
+    onSavedAgain?: () => void;
     /**
      * HOW A PERMISSION REQUEST IS ANSWERED, decided per request (genie#1188): `ask` parks it for the person, as every
      * request was before; `allow` and `deny` answer it at once, with the request's own option of that ACP kind
@@ -2776,7 +2778,10 @@ export class AgentSession {
      */
     /** `whole`: a tool's output that did not fit its row's preview, kept beside the ledger first (Tynn story #386). */
     #record(event: StreamEvent, whole: string | null = null, images: readonly KeptImage[] = [], began?: number): Promise<void> {
-        this.#pendingRows.push({ event, whole, images, began, at: new Date().toISOString() });
+        // A message has the time it was SAID (Tynn #1235): the disk may take it seconds later, and mail that came between would then
+        // stand above it after a restart.
+        const now = new Date();
+        this.#pendingRows.push({ event, whole, images, began: began ?? (event.kind === 'message' ? now.getTime() : undefined), at: now.toISOString() });
         // A write already waiting on the chain takes this row too; otherwise one is chained for it.
         if (this.#pendingWrite !== null) return this.#pendingWrite;
         const write = async (): Promise<void> => {
@@ -2847,6 +2852,7 @@ export class AgentSession {
         if (state === null) {
             if (this.#notSavedSaid) say('info', ['This chat is being saved again.', lostWords(lost)].filter((words) => words !== null).join(' '));
             this.#notSavedSaid = false;
+            this.#options.onSavedAgain?.();
         } else if (!this.#notSavedSaid) {
             this.#notSavedSaid = true;
             say('error', state.words);
