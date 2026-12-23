@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatThreadFrom } from '../src/core/chat-view.js';
 import { mintAgentId } from '../src/core/identity.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
@@ -71,6 +71,24 @@ describe('where a reply stands after Genie starts again', () => {
         const want = ['you: Anything new?', 'agent: Nothing new for you yet.', 'mail: The build is ready.'];
         expect(s.chat(s.live, sentAt), 'live').toEqual(want);
         expect(s.chat(await s.stored(), sentAt), 'after a restart').toEqual(want);
+    });
+
+    it.each([['the person\'s message', 'you'], ['another agent\'s', 'wren']] as const)('%s that the disk took late has the time it was said: mail that came after it stands after it', async (_whose, by) => {
+        const s = open();
+        // The thread's lock is held for longer than the mail takes to come (a slow disk, or the log's reader).
+        const lock = s.store.withLock.bind(s.store);
+        vi.spyOn(s.store, 'withLock').mockImplementation(async (...args: Parameters<typeof lock>) => { await new Promise((go) => { setTimeout(go, 200); }); return lock(...args); });
+        s.session.prompt('Anything new?', by);
+        await pause();
+        const sentAt = new Date().toISOString();
+        await pause();
+        s.say('Nothing yet.');
+        s.end();
+        const said = `${by === 'you' ? 'you' : 'agent'}: Anything new?`;
+        const places = (chat: string[]) => chat.map((line) => (line.endsWith(': Anything new?') ? said : line));
+        const want = [said, 'mail: The build is ready.', 'agent: Nothing yet.'];
+        expect(places(s.chat(s.live, sentAt)), 'live').toEqual(want);
+        expect(places(s.chat(await s.stored(), sentAt)), 'after a restart').toEqual(want);
     });
 
     it('a thought, the same', async () => {
