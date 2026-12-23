@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hasFullControl } from '../src/core/full-control.js';
+import { partsRef } from '../src/core/answer-parts.js';
+import { remoteOffer } from '../src/core/protocol-version.js';
 import { Baton, PairingPins } from '../src/core/remote.js';
+import { REMOTE_FRAME_MAX_BYTES } from '../src/core/remote-frame.js';
 import { REMOTE_METHODS, capabilityOf, inMemoryPair, parseMessage, type ClientTransport, type PreAuth, type WireMessage } from '../src/core/remote-protocol.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost, type HostApi } from '../src/main/remote-host.js';
@@ -77,6 +80,7 @@ const features = {
 
 function fakeApi() {
     const calls: Array<{ method: string; args: unknown[] }> = [];
+    const outputs = new Map<string, unknown>();
     const listeners = new Set<(channel: string, payload: unknown) => void>();
     const api: HostApi = {
         invoke: async (method, args) => {
@@ -84,6 +88,7 @@ function fakeApi() {
             if (method === 'snapshot') return { agents, workspaces: [{ id: 'tynn' }, { id: 'fancy' }], deckItems };
             if (method === 'features.snapshot' || method === 'features.act') return features;
             if (method === 'host.home') return '/home/someone';
+            if (method === 'agents.toolOutput' && outputs.has(String(args[0]))) return outputs.get(String(args[0]));
             if (method === 'takeOver') return { ok: true, terminalId: 'term_tui', started: true };
             return { ok: true };
         },
@@ -92,7 +97,7 @@ function fakeApi() {
         workspaceOfTerminal: (id) => ({ term_t: 'tynn', term_f: 'fancy' } as Record<string, string>)[id] ?? null,
         workspacePaths: () => ({ tynn: '/w/tynn', fancy: '/w/fancy' }),
     };
-    return { api, calls, emit: (channel: string, payload: unknown) => { for (const l of listeners) l(channel, payload); } };
+    return { api, calls, outputs, emit: (channel: string, payload: unknown) => { for (const l of listeners) l(channel, payload); } };
 }
 
 type Reply = Extract<WireMessage, { kind: 'result' }>;
@@ -146,11 +151,11 @@ const WHO = {
 type Who = keyof typeof WHO;
 const LETTERS = Object.keys(WHO) as Who[];
 
-async function admitted(letter: Who, options: { drive?: boolean; companion?: string } = {}) {
+async function admitted(letter: Who, options: { drive?: boolean; companion?: string; thisRelease?: boolean } = {}) {
     const who = WHO[letter];
     if (letter === 'V') host.setMode(who.label, 'view');
     const c = connectRelay(who);
-    c.send({ kind: 'hello', auth: { kind: 'relay' }, label: who.label, ...(options.companion ? { companion: options.companion } : {}) });
+    c.send({ kind: 'hello', auth: { kind: 'relay' }, label: who.label, ...(options.companion ? { companion: options.companion } : {}), ...(options.thisRelease ? remoteOffer('client') : {}) });
     let welcome = await c.next();
     while (welcome.kind === 'pairing') welcome = await c.next();
     expect(welcome).toMatchObject({ kind: 'welcome', isOwner: who.isOwner, workspaceId: who.workspaceId });
@@ -452,6 +457,37 @@ describe('a link to one workspace, with Control', () => {
         await w.call('baton.release');
         expect(await (await admitted('C')).call(method, ...args())).toMatchObject({ ok: true });
         expect(asked(method)).toBe(1);
+    });
+
+    // Since Tynn #1260 a window of this release reads a long answer in parts, and follows an agent by `agent.watch`.
+    it('cannot read another connection’s answer by asking for its parts', async () => {
+        const long = (of: string) => `${of} `.repeat(REMOTE_FRAME_MAX_BYTES / 4);
+        fake.outputs.set(A, long('ours')); fake.outputs.set(B, long('theirs'));
+        const c = await admitted('C', { drive: false, thisRelease: true }), w = await admitted('W', { thisRelease: true });
+        const theirs = partsRef(((await c.call('agents.toolOutput', B, 't1')) as { value?: unknown }).value);
+        expect(theirs?.count).toBeGreaterThan(1);
+        expect(await w.call('answer.part', theirs!.id, 0)).toMatchObject({ ok: false, reason: 'that part of the answer is not here any more; ask again' });
+        // Its own long answer has a name of its own making; under it, it reads its own, and the other's stays with who asked.
+        const ours = partsRef(((await w.call('agents.toolOutput', A, 't1')) as { value?: unknown }).value);
+        const read = async (from: ReturnType<typeof client>, id: string) => Buffer.from(String(((await from.call('answer.part', id, 0)) as { value?: unknown }).value), 'base64').toString('utf8');
+        const mine = await read(w, ours!.id);
+        expect(mine).toContain('ours'); expect(mine).not.toContain('theirs');
+        expect(await read(c, theirs!.id)).toContain('theirs');
+    });
+
+    it('cannot follow another workspace’s agent, nor read back in its chat; Control of the whole workstation can', async () => {
+        const w = await admitted('W', { thisRelease: true });
+        for (const options of [undefined, { older: true }, { tail: 5 }]) {
+            expect(await w.call('agent.watch', B, options)).toMatchObject({ ok: false, reason: `${B} is not in the workspace this link shares` });
+        }
+        expect(asked('agentDetail')).toBe(0);
+        expect(await w.call('agent.watch', A)).toMatchObject({ ok: true });
+        const said = (id: string, text: string) => ({ agent: agents.find((a) => a.id === id), rows: [{ id: `${id}:1`, at: 1, event: { kind: 'message', speaker: 'agent', peerName: null, text } }] });
+        fake.emit(`agent:${B}`, said(B, 'of the other workspace'));
+        fake.emit(`agent:${A}`, said(A, 'of ours'));
+        await vi.waitFor(() => expect(JSON.stringify(w.events)).toContain('of ours'));
+        expect(JSON.stringify(w.events)).not.toContain('of the other workspace');
+        expect(await (await admitted('C', { drive: false, thisRelease: true })).call('agent.watch', B)).toMatchObject({ ok: true });
     });
 
     it('sees that workspace’s questions, and no other’s', async () => {
