@@ -4,10 +4,17 @@
  * and their names look like anywhere, and the options that take a password in the programs people type them for (`curl -u me:pw`,
  * `mysql -pSECRET`), where nothing in the text itself looks like a key. A variable, a wildcard or an empty value holds none.
  */
+const WORD = '[-_A-Za-z0-9]{8,}', PLAIN = '[A-Za-z0-9]{8,}';
+/**
+ * How keys start, each with what follows it, as parts of a pattern. secret-scan.ts has a rule for each of these; its test keeps the two
+ * together. The later ones with the mark they are written with: `npm-check-updates` is a program.
+ */
+export const KEY_STARTS: Readonly<Record<string, string>> = {
+    ghp: WORD, gho: WORD, ghu: WORD, ghs: WORD, ghr: WORD, github_pat: WORD, glpat: WORD, 'xox[abeoprs]': WORD, AKIA: WORD, ASIA: WORD, AIza: WORD, 'ya29\\.?': WORD, eyJ: WORD,
+    'sk[-_]': WORD, 'pk[-_]': WORD, 'rk[-_]': WORD, whsec_: PLAIN, npm_: PLAIN, hf_: PLAIN, gpk_: PLAIN, rpk_: PLAIN, 'hv[sb]\\.': '\\w{8,}',
+};
 const KEYISH: readonly RegExp[] = [
-    /\b(ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abprs]|AKIA|ASIA|AIza|ya29|eyJ)[-_A-Za-z0-9]{8,}/,
-    // With the mark these are written with: `npm-check-updates` is a program.
-    /\b((sk|pk|rk)[-_][-_A-Za-z0-9]{8,}|(npm|hf)_[A-Za-z0-9]{8,}|hv[sb]\.\w{8,})/,
+    new RegExp(`\\b(${Object.entries(KEY_STARTS).map(([start, rest]) => start + rest).join('|')})`),
     /\b(bearer|basic)\s+\S{6,}/i,
     /(token|secret|passw(or)?d|pwd|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|credential|authorization)["']?\s*[=:]\s*["']?(?!\$[\w{(])[^\s"'*)]{3,}/i,
     /(?<!--no)--?(token|password|passwd|pass|secret|api-?key|key)[ =]["']?(?!\$[\w{(])[^\s"'*)-]{3,}/i,

@@ -11,6 +11,8 @@
  *   1 the request waits: its toast, and the attention count      2 Approve: decided in Tynn, the agent runs with its key
  *   3 Decline: declined in Tynn with its reason, nothing made    4 decided on tynn.ai: it left the Deck by itself
  *   5 Tynn did not take the answer: it stays and says why        6 the request in a narrow window
+ * The sidebar's hand on the workspace (Tynn #1188) is there while a request waits and gone once it is answered from the toast
+ * with the Dashboard open: 7 while it waits, 8 after; with two waiting, the hand stays for the second.
  * And the agent's own door to Genie (its MCP server, with its real key) lists no tool that answers one.
  *
  * Prints a PASS/FAIL line per check, then `### tynn-approvals=PASS|FAIL`; exits non-zero on FAIL.
@@ -243,6 +245,9 @@ const gone = (id) => until(`the toast of ${id} to leave`, async () => (await toa
 /** A real press on the toast's own button. */
 const press = (id, option) => ev((want, opt) => { const b = document.querySelector(`[data-approval-toast^="tynnreq_${want}"] [data-approval-option="${opt}"]`); if (!b) return false; b.click(); return true; }, id, option);
 const agents = () => ev('window.genieTest.snapshot().then((s) => s.agents.map((a) => ({ id: a.id, name: a.name, workspaceId: a.workspaceId })))');
+/** What the workspace's row in the sidebar shows for its newest unseen event ('approval' = the hand; '' = nothing). */
+const cueHere = () => ev((ws) => document.querySelector(`[data-workspace="${ws}"] [data-cue-slot]`)?.getAttribute('data-cue-slot') ?? null, WORKSPACE);
+const handGone = () => until('the hand to go', async () => { const c = await cueHere(); return c !== null && c !== 'approval'; }, 10_000);
 const waitingHere = () => ev(`window.genieTest.snapshot().then((s) => (s.deckItems ?? []).filter((i) => i.id.startsWith('tynnreq_')).length)`);
 
 try {
@@ -285,11 +290,15 @@ try {
     const badge = await ev(`document.querySelector('[data-rail="dashboard"], [data-nav="dashboard"]')?.textContent ?? document.querySelector('nav')?.textContent ?? ''`);
     check((await waitingHere()) === 1, '1b-it-is-one-item-of-the-deck', `rail says: ${String(badge).slice(0, 80)}`);
     check(tynn.posts.length === 0, '1c-nothing-is-decided-by-showing-it');
+    check((await until('the hand', async () => (await cueHere()) === 'approval', 10_000)) === true, '1d-the-workspace-shows-the-hand', String(await cueHere()));
     await shot('1-request-waits');
+    await shot('7-hand-while-it-waits');
 
     // 2. APPROVE: one press; the agent runs with its key.
     check(await press('ask-1', 'approve'), '2a-approve-was-pressed');
     await gone('ask-1');
+    check(await handGone(), '2e-answered-from-the-toast-the-hand-is-gone', `route ${await ev('window.location.hash')}; the row shows "${await cueHere()}"`);
+    await shot('8-hand-after-the-answer');
     check(JSON.stringify(tynn.posts) === JSON.stringify([{ id: 'ask-1', verb: 'approve', body: { digest: 'digest-ask-1' } }]), '2b-tynn-was-told-once', JSON.stringify(tynn.posts));
     const started = await until('the new agent to start with its key', () => records().find((r) => r.servers?.tynn?.enabled && r.servers.tynn.bearer === tynn.minted.find((m) => m.agent === 'reviewer')?.token));
     check(Boolean(started), '2c-the-agent-runs-holding-its-own-key', `mints: ${tynn.minted.map((m) => m.agent).join(',')}; starts: ${records().length}`);
@@ -325,11 +334,19 @@ try {
     check(tynn.posts.length === 2 && tynn.posts[1].verb === 'reject' && !(await agents()).some((a) => a.name === 'auditor') && !tynn.minted.some((m) => m.agent === 'auditor'), '4b-declined-in-tynn-and-nothing-made', JSON.stringify(tynn.posts[1] ?? null));
     await shot('3-declined');
 
-    // 4. DECIDED ON TYNN.AI.
-    tynn.waiting = [request('ask-3', 'auditor', 'Reviewer', 'Asked again.')];
+    // TWO WAIT, ONE IS ANSWERED: the hand stays for the other.
+    tynn.waiting = [request('ask-6', 'tester', 'Reviewer', 'One of two.'), request('ask-3', 'auditor', 'Reviewer', 'Asked again.')];
+    await shown('ask-6');
     check(Boolean(await shown('ask-3')), '5a-CONTROL-it-was-here');
+    await press('ask-6', 'decline');
+    await gone('ask-6');
+    await sleep(2_000);
+    check((await cueHere()) === 'approval', '5c-one-of-two-answered-the-hand-stays', String(await cueHere()));
+
+    // 4. DECIDED ON TYNN.AI.
     tynn.waiting = [];
-    check(Boolean(await gone('ask-3')) && (await waitingHere()) === 0 && tynn.posts.length === 2, '5b-decided-elsewhere-it-leaves-and-genie-sent-nothing');
+    check(Boolean(await gone('ask-3')) && (await waitingHere()) === 0 && tynn.posts.length === 3, '5b-decided-elsewhere-it-leaves-and-genie-sent-nothing');
+    check(await handGone(), '5d-decided-elsewhere-the-hand-is-gone', String(await cueHere()));
     await shot('4-decided-on-tynn-it-left');
 
     // 5. TYNN DOES NOT TAKE THE ANSWER.
