@@ -1,4 +1,4 @@
-# Genie launcher 2026.12.23-2
+# Genie launcher 2026.12.23-3
 
 ## What's new
 - **A failed host update goes back to the version before it, with everything running again**, and is remembered until you try again.

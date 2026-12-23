@@ -1,4 +1,4 @@
-# Genie client 2026.12.23-2
+# Genie client 2026.12.23-3
 
 ## What's new
 - **A Councils page and a Compliance page.**

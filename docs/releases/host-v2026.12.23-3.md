@@ -1,4 +1,4 @@
-# Genie host 2026.12.23-2
+# Genie host 2026.12.23-3
 
 ## What's new
 - **Councils**: your agents vote on a change, and you decide when they cannot.
