@@ -3,12 +3,11 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentRow } from '../src/core/dashboard-view.js';
-import type { ChatThread } from '../src/core/chat-view.js';
 import { useAgentDetail } from '../src/renderer/App.js';
 import { useSnapshot, type SnapshotProblem } from '../src/renderer/use-snapshot.js';
 import { EMPTY_SNAPSHOT, type AgentDetail, type GenieBridge, type GenieSnapshot } from '../src/renderer/bridge.js';
 import type { AgentReadProblem } from '../src/renderer/components/AgentReadState.js';
-import { ChatMessages } from '../src/renderer/components/ChatFlyout.js';
+import { ChatMessages, type ChatThread } from '../src/renderer/components/ChatFlyout.js';
 import { MobileAgent } from '../src/renderer/components/MobileShell.js';
 import { Shell } from '../src/renderer/Shell.js';
 

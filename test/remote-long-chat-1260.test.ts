@@ -27,7 +27,7 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'se
 afterEach(() => { (g as Genies | undefined)?.end(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 const textOf = (r: TimedEvent | undefined): string => (r?.event as { text?: string } | undefined)?.text ?? '';
-const newest = (d: AgentDetail | null | undefined): string => textOf(d?.rows.at(-1)).slice(0, 14).trim();
+const newest = (d: AgentDetail | null | undefined): string => /^message \d+/.exec(textOf(d?.rows.at(-1)))?.[0] ?? '';
 const events = () => g.received.map((t) => JSON.parse(t) as { kind: string; channel?: string; payload?: { rows?: { append?: unknown[]; base?: unknown } } }).filter((m) => m.kind === 'event' && m.channel === `agent:${ID}`);
 /** The chat as a window opens it: read, then followed. */
 async function open(client: RemoteClient, id = ID): Promise<{ shown: AgentDetail | null | undefined; heard: number; off: () => void }> {

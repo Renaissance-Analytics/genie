@@ -1460,9 +1460,11 @@ export class RemoteHost {
             return { seq: 0, detail: null, rows: { base: null, keep: 0, append: [] } };
         }
         const { rows = [], ...whole } = detail;
-        const frame = this.#frameBytes(connection), rest = fitDetail(whole, frame), room = roomForRows(rest, frame);
-        const held = options.older === true ? connection.watching.get(agentId) : undefined;
-        if (options.older === true && !held) throw new Error(`${agentId} is not watched here; open it first`);
+        // One that does not say it can (beta.69's window, which asks here only by hand) is answered as that release did.
+        const windowed = this.#windowed(connection), frame = this.#frameBytes(connection);
+        const rest = windowed ? fitDetail(whole, frame) : whole, room = windowed ? roomForRows(rest, frame) : Number.POSITIVE_INFINITY;
+        const older = windowed && options.older === true, held = older ? connection.watching.get(agentId) : undefined;
+        if (older && !held) throw new Error(`${agentId} is not watched here; open it first`);
         const opened = held ? widenWindow(held, rows, room) : openWindow(rows, options, room);
         const first = !connection.watching.has(agentId);
         connection.watching.set(agentId, opened.state);
@@ -1478,7 +1480,8 @@ export class RemoteHost {
             if (!this.#connections.has(connection.id) || !connection.watching.has(agentId)) return;
             for (const wanted of [...this.#agentsWanted]) wanted([agentId]);
         });
-        return { seq: opened.state.seq, detail: rest, rows: opened.rows };
+        const { earlier: _unsaid, ...rows69 } = opened.rows;
+        return { seq: opened.state.seq, detail: rest, rows: windowed ? opened.rows : rows69 };
     }
 
     /** `features.act`'s reply to another device (Tynn #861): a revision for a phone or a snapshot over the cap, else the snapshot as pushed. */
