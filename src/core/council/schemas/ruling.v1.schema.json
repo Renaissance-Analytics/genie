@@ -22,7 +22,7 @@
     "proposal": {
       "type": "object",
       "required": ["ref", "kind"],
-      "properties": { "ref": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*-[0-9]{4,}$" }, "kind": { "$ref": "#/$defs/kind" } }
+      "properties": { "ref": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*-[0-9]{4,}$" }, "kind": { "$ref": "#/$defs/kind" }, "digest": { "description": "Of the approach that was decided on, where rounds is empty and so does not say it. An owner who approves alone always gives it.", "$ref": "#/$defs/digest" } }
     },
     "state": { "enum": ["approved", "rejected", "revoked"] },
     "flags": {
@@ -33,7 +33,7 @@
     "decided_by": { "type": "string", "pattern": "^(tally|owner:\\S+)$" },
     "decided_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
     "rounds": {
-      "description": "Empty for a solo owner approval.",
+      "description": "Empty for a solo owner approval, which has an override with the reason's digest and the hash of the check of who approved.",
       "type": "array",
       "items": {
         "type": "object",

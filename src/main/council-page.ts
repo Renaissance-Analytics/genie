@@ -212,7 +212,7 @@ export class CouncilPage {
         const wrote = await this.#said(p.initiator, raw, said, env);
         const unseen = wrote.held !== null || votes.some((v) => v.blocking && v.words?.held != null);
         const possible: readonly CouncilDecision[] = p.state === 'awaiting_owner' ? ['start', 'reject'] : p.state === 'round_open' ? ['reject'] : p.state === 'awaiting_revision' || p.state === 'escalated' ? ['approve', 'reject'] : p.state === 'approved' ? ['revoke'] : [];
-        const step = charter.owner_step_up[p.state === 'approved' ? 'revoke' : 'override'] === 'required' && round !== null;
+        const step = charter.owner_step_up[p.state === 'approved' ? 'revoke' : 'override'] === 'required' && (round !== null || p.state === 'approved');
         const cannot = !possible.length ? null : mayNot ?? (step ? NO_CHECK : unseen ? 'It cannot be approved while part of it is not shown.' : null);
         return {
             council: { id: council.id, slug: council.slug, name: council.name }, ref: p.ref, state: p.state, project: p.project, kind: p.kind, subjects: p.subjects, by: this.#face(store, p.initiator),
@@ -290,7 +290,8 @@ export class CouncilPage {
         const p = store.proposal(council.id, action.ref);
         if (!p) return no(`There is no proposal ${action.ref} in ${council.name}.`);
         const view = await this.#view(store, council, p, context);
-        if (!view.can.includes(action.kind)) return no(view.cannot ?? `${p.ref} has moved on, so there is nothing to ${action.kind} here now.`);
+        const alone = action.kind === 'approve' && p.state === 'awaiting_owner';
+        if (alone ? view.cannot !== null : !view.can.includes(action.kind)) return no(view.cannot ?? `${p.ref} has moved on, so there is nothing to ${action.kind} here now.`);
         const reason = action.reason.trim();
         if (needsReason(action.kind, toAcknowledge(view).length) && !reason) return no('Say why.');
         const rule = secretIn(reason);
@@ -298,7 +299,10 @@ export class CouncilPage {
         const { shown } = action;
         if (shown.round !== (view.round?.round ?? null) || shown.digest !== (view.round?.digest ?? null)) return no(`${p.ref} has changed since you opened it. Read it again, then decide.`);
         if (action.kind === 'start') await store.letStart(council.id, p.ref, reason);
-        else {
+        else if (alone) {
+            const why = reason || 'Approved by the owner in Genie, without a vote and with no reason given.';
+            await store.approveAlone(council.id, p.ref, { reason: why, proof: await this.#p.proofs.prove(store.aloneAct(council.id, p.ref, why)) });
+        } else {
             await store.decide(council.id, p.ref, {
                 decision: action.kind, acknowledged: action.kind === 'approve' ? [...action.acknowledged].sort((a, b) => a - b) : [], shown,
                 reason: reason || `${action.kind === 'approve' ? 'Approved' : 'Rejected'} by the owner in Genie, with no reason given.`,

@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+import { CouncilError, canonicalize, digest } from '../core/council/index.js';
 
 /**
  * THE ONE PLACE A CHECKED PROOF COMES IN (Tynn #869, spec #499 §2.6): that the person at this Genie is who they say, for one
@@ -50,8 +52,29 @@ export class OwnerProofs {
 
     constructor(check: OwnerCheck | null, now: () => number = Date.now) { this.#check = check; this.#now = now; }
 
-    async prove(_asked: OwnerAct): Promise<OwnerProof> { void this.#check; void this.#now; void this.#open; return Object.freeze({}) as OwnerProof; }
-    spend(_proof: OwnerProof, act: OwnerAct): { readonly hash: string; readonly record: CheckRecord } {
-        return { hash: '', record: { schema: 'genie/owner-check.v1', act, nonce: '', checked_at: '', method: '', evidence: {} } };
+    /** Asks the person, for this act. */
+    async prove(asked: OwnerAct): Promise<OwnerProof> {
+        if (!this.#check) throw new CouncilError(NO_OWNER_CHECK);
+        const text = canonicalize(asked), nonce = randomBytes(16).toString('hex');
+        const act = (): OwnerAct => JSON.parse(text) as OwnerAct;
+        const passed = await this.#check.ask({ act: act(), challenge: digest(canonicalize({ schema: 'genie/owner-challenge.v1', act: act(), nonce })) });
+        if (!passed) throw new CouncilError('It was not confirmed that it is you, so nothing was decided');
+        const at = this.#now();
+        const record: CheckRecord = { schema: 'genie/owner-check.v1', act: act(), nonce, checked_at: new Date(at).toISOString(), method: passed.method, evidence: passed.evidence };
+        const proof = Object.freeze({}) as OwnerProof;
+        // Copied as it is now, and refused here when it could not be written down.
+        this.#open.set(proof, { act: text, at, record: JSON.parse(canonicalize(record)) as CheckRecord });
+        return proof;
+    }
+
+    /** Uses the proof up, whatever comes of it. Throws unless it is for exactly this act, now. */
+    spend(proof: OwnerProof, act: OwnerAct): { readonly hash: string; readonly record: CheckRecord } {
+        const held = this.#open.get(proof);
+        this.#open.delete(proof);
+        if (!held) throw new CouncilError('This check of who you are is not one Genie made, or it was used already. Approve again to be asked again');
+        const age = this.#now() - held.at;
+        if (!(age >= 0 && age <= PROOF_MS)) throw new CouncilError('It is more than five minutes since Genie checked who you are. Approve again to be asked again');
+        if (held.act !== canonicalize(act)) throw new CouncilError('What you confirmed is not what is decided here. Read it again, then approve it');
+        return { hash: digest(canonicalize(held.record)), record: held.record };
     }
 }
