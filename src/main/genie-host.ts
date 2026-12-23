@@ -19,6 +19,7 @@ import { PROVIDER_TOOL } from '../core/cli-repair.js';
 import { featureWorkspaceFiles } from './feature-workspace-files.js';
 import { syncWorkspaceFiles } from './host-workspace-files.js';
 import { AgentFilesHealth } from '../core/agent-files-health.js';
+import { filesTrust, trustWithoutHosting } from './agent-files-trust.js';
 import { GENIE_MCP, heldForMcp, holdForMcp } from './mcp-listening.js';
 import { IssueWatchReplica } from './issue-watch-replica.js';
 import { hostIssueWatchTools, sayIssueWatchSounds } from './issue-watch-tools.js';
@@ -886,10 +887,6 @@ async function main(): Promise<void> {
      * workspace the registry does not have, none starts (workspace-verdict.ts).
      */
     const { armed: hostTrustState, unarmed: hostUnarmedTrust } = workspaceVerdicts({ trust: hostingStack?.trust ?? null, known: (id) => hostRegistry.workspace(id) !== null });
-    /** A registered workspace's folder takes Genie's files only once trusted; with no hosting, none is. */
-    const hostMayWriteInto = (folder: string): Promise<boolean> => (hostingStack
-        ? hostingStack.trust.mayWriteInto(folder)
-        : Promise.resolve(!hostRegistry.workspaceStates().some((w) => w.path === folder)));
     /*
      * THE TERMINALS (P3.3e): the `terminals` spawn-host child is this host's own now — its shells (and their scrollback)
      * outlive the window, and an agent's `manageTerminals` works with none. Windows drive them through the service.
@@ -2620,10 +2617,15 @@ async function main(): Promise<void> {
     const phoneCwd = (record: AgentRecord): string => hostRegistry.workspace(record.workspaceId)?.path ?? osaHome;
     // Each record is told to every window: one of Genie's own at start, or of a sync that failed, has no answer to bring it (Tynn #1233).
     const featureFilesHealth = new AgentFilesHealth(() => featureChanged());
-    const featureFiles = featureWorkspaceFiles({ mayWriteInto: hostMayWriteInto, settings, health: featureFilesHealth,
+    // A registered workspace's folder takes Genie's files only once trusted; a no is said on its Settings, and is not the last
+    // word (Tynn #1231). With no hosting, the person's yeses are read from their record alone.
+    const withoutHosting = hostingStack ? null : trustWithoutHosting({ recordFile: join(home, 'runtime', 'workspace-trust.json'), workspaces: () => hostRegistry.workspaceStates() });
+    if (withoutHosting) workspacesListeners.add(() => withoutHosting.workspacesChanged());
+    const agentFilesTrust = filesTrust({ workspaces: () => hostRegistry.workspaceStates(), trust: hostingStack?.trust ?? withoutHosting!.trust, hosting: hostingStack !== null, health: featureFilesHealth });
+    const featureFiles = featureWorkspaceFiles({ mayWriteInto: (folder, source) => agentFilesTrust.may(folder, 'docs', source), settings, health: featureFilesHealth,
         tools: () => mcp?.status().tools ?? [], tracking: () => tynnAccountNow?.status().signedIn ? 'tynn' : 'files' });
     const featureConfig = async (workspacePath: string, source: import('../core/agent-files-health.js').SyncSource = 'start') => {
-        if (!await hostMayWriteInto(workspacePath)) return [];
+        if (!await agentFilesTrust.may(workspacePath, 'config', source)) return [];
         const endpoint = mcp?.endpoint();
         if (!endpoint) {
             const reason = 'Genie’s own MCP server is still starting; Genie writes this by itself once it serves';
@@ -3596,7 +3598,7 @@ async function main(): Promise<void> {
     {
         let stopWorkspaceFiles: (() => void) | null = null;
         let stopped = false;
-        clocks.push({ stop: () => { stopped = true; stopWorkspaceFiles?.(); } });
+        clocks.push({ stop: () => { stopped = true; stopWorkspaceFiles?.(); agentFilesTrust.close(); void withoutHosting?.close(); } });
         void mcp.ready().then(() => {
             if (stopped) return;
             stopWorkspaceFiles = syncWorkspaceFiles({
@@ -3609,7 +3611,7 @@ async function main(): Promise<void> {
                     return () => { done = true; off?.(); };
                 },
                 onMcpServing: (listener) => { onMcpServing.add(listener); return () => { onMcpServing.delete(listener); }; },
-                onMayWrite: () => () => {},
+                onMayWrite: (listener) => agentFilesTrust.onMayWrite(listener),
                 // The same registry the loop lists and follows (phoneRegistry), so a workspace it was told of is found here.
                 tynnProject: (workspaceId) => { const w = phoneRegistry.workspace(workspaceId); return w ? tynnProjectOf(w.path) : null; },
                 syncAgentDocs: (path) => featureFiles.syncAgentDocs(path),

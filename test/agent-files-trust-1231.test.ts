@@ -106,6 +106,8 @@ describe('written by itself, without a restart', () => {
         // As feature-machine.ts does for the person's Trust.
         await t.trust.trust('acme');
         await p.docs();
+        // Writing the first part takes a while; the second is asked for after it.
+        await sleep(150);
         await p.config();
         await sleep(250);
         expect(p.written).toEqual(['docs', 'config']);
@@ -119,7 +121,8 @@ describe('written by itself, without a restart', () => {
         await soon(() => { expect(p.all()).toEqual(['config', 'docs']); });
         await t.trust.untrust('acme');
         await t.trust.trust('acme');
-        await sleep(250);
+        // Longer than a write is given to finish (20 settle times).
+        await sleep(1_200);
         expect(p.written).toHaveLength(2);
     });
 

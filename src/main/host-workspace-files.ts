@@ -11,6 +11,8 @@
  *    yet gets it now (one that already carries a token is not minted again).
  *  - GENIE'S MCP SERVES (Tynn #1230): the config names its endpoint, so when the server comes up after this began, every
  *    workspace's config is written then. It used to stay failed until Genie was restarted.
+ *  - GENIE MAY WRITE AFTER ALL (Tynn #1231): a workspace nothing was written into, because it was not trusted or its trust
+ *    could not be read, is written the moment that ends (agent-files-trust.ts). It used to wait for the next start too.
  * A failure is said, by workspace, and never stops the others.
  */
 export interface WorkspaceFilesSyncPorts {
@@ -56,5 +58,6 @@ export function syncWorkspaceFiles(ports: WorkspaceFilesSyncPorts): () => void {
         for (const w of ports.workspaces()) if (ports.tynnProject(w.id) !== null) config(w);
     });
     const offMcp = ports.onMcpServing(() => { for (const w of ports.workspaces()) config(w); });
-    return () => { offRegistry(); offTynn(); offMcp(); };
+    const offMay = ports.onMayWrite((id) => { for (const w of ports.workspaces()) if (w.id === id) { docs(w); config(w); } });
+    return () => { offRegistry(); offTynn(); offMcp(); offMay(); };
 }

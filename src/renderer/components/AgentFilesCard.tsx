@@ -1,12 +1,14 @@
 import { Badge, Button, Icon } from '@particle-academy/react-fancy';
-import { agentFilesLine, agentFilesStepName, agentFilesWhen } from '../../core/agent-files-health.js';
+import { FILES_HOLD_WORDS, agentFilesLine, agentFilesStepName, agentFilesWhen } from '../../core/agent-files-health.js';
 import type { WorkspaceOpsProps } from './Workspace.js';
 
 /**
  * THIS WORKSPACE'S AGENT FILES (Tynn #1233): when Genie last wrote them and by whom, each file that was not written with its
- * reason, and Sync now. `held` is why Genie writes nothing here at all; then there is nothing to press.
+ * reason, and Sync now. `held` is what the page itself knows to stand in the way (not trusted,
+ * hibernated); then there is nothing to press. What only the host knows, it says in the record (Tynn #1231), and Sync now asks again.
  */
 export function AgentFilesCard({ report, results, syncing, problem, onSync, held }: NonNullable<WorkspaceOpsProps['agentFiles']> & { held: string | null }) {
+    const why = held ?? (report?.held ? FILES_HOLD_WORDS[report.held] : null);
     const state = report === null ? 'none' : report.failed.length > 0 ? 'failed' : report.changed.length > 0 ? 'upgraded' : 'current';
     // What the sync says of each harness file, and before it every other step that failed.
     const failed = (report?.failed ?? []).filter((f) => !results?.some((r) => r.label === f.step));
@@ -22,14 +24,14 @@ export function AgentFilesCard({ report, results, syncing, problem, onSync, held
                     {syncing ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />Syncing…</> : 'Sync now'}
                 </Button>
             </div>
-            {held !== null ? <p data-agent-files-held="" className="mt-1 text-[var(--fg-3)]">{held}</p> : null}
+            {why !== null ? <p data-agent-files-held="" className="mt-1 text-[var(--fg-2)]">{why}</p> : null}
             {problem !== null && !files.some((f) => f.error === problem) ? <p data-agent-files-problem="" role="alert" className="mt-1 text-[var(--danger)]">{`Not synced: ${problem}`}</p> : null}
             {report === null ? (
-                held === null ? <p data-ws-agent-files-state="none" className="mt-1 text-[var(--fg-3)]">Not synced since Genie started.</p> : null
+                why === null ? <p data-ws-agent-files-state="none" className="mt-1 text-[var(--fg-3)]">Not synced since Genie started.</p> : null
             ) : (
-                <p data-ws-agent-files-state={state} className="mt-1 flex flex-wrap items-center gap-2">
-                    <span className={state === 'failed' ? 'text-[var(--danger)]' : 'text-[var(--fg-2)]'}>{state === 'failed' ? `${report.failed.length} not written` : agentFilesLine(report)}</span>
-                    <span className="text-[var(--fg-4)]">{agentFilesWhen(report, Date.now())}</span>
+                <p data-ws-agent-files-state={report.held ? 'held' : state} className="mt-1 flex flex-wrap items-center gap-2">
+                    {report.held ? null : <span className={state === 'failed' ? 'text-[var(--danger)]' : 'text-[var(--fg-2)]'}>{state === 'failed' ? `${report.failed.length} not written` : agentFilesLine(report)}</span>}
+                    <span className="text-[var(--fg-4)]">{report.held ? `Last tried ${agentFilesWhen(report, Date.now())}` : agentFilesWhen(report, Date.now())}</span>
                 </p>
             )}
             {files.length > 0 ? (

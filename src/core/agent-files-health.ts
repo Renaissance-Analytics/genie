@@ -12,7 +12,12 @@ export type SyncSource = 'start' | 'you';
 
 /** Why Genie writes nothing into a workspace (Tynn #1231). */
 export type FilesHold = 'untrusted' | 'unread' | 'no-hosting' | 'asleep';
-export const FILES_HOLD_WORDS: Readonly<Record<FilesHold, string>> = { untrusted: '', unread: '', 'no-hosting': '', asleep: '' };
+export const FILES_HOLD_WORDS: Readonly<Record<FilesHold, string>> = {
+    untrusted: 'Genie writes nothing here because this workspace is not trusted; it writes these files as soon as you trust it, at the top of this page.',
+    unread: 'Genie wrote nothing here because it could not read whether this workspace is trusted; it tries again by itself.',
+    'no-hosting': 'Genie wrote nothing here because its hosting did not start, so it cannot tell whether this workspace is trusted; it tries again by itself.',
+    asleep: 'Genie writes nothing here while it is hibernated.',
+};
 
 export interface AgentFilesReport {
     readonly workspacePath: string;
@@ -35,6 +40,9 @@ export interface AgentFilesStep {
 export class AgentFilesHealth {
     readonly #runs = new Map<string, { at: number; source: SyncSource; changed: string[]; failed: Array<{ step: string; error: string }> }>();
     readonly #config = new Map<string, { at: number; source: SyncSource; failed: Array<{ step: string; error: string }> }>();
+
+    /** Per workspace, per part of the sync (its instructions, its harness configs): why it was not written. */
+    readonly #holds = new Map<string, Map<string, { why: FilesHold; at: number; source: SyncSource }>>();
 
     /** `onChange`: a record was made. */
     constructor(private readonly onChange: () => void = () => {}) {}
@@ -61,14 +69,33 @@ export class AgentFilesHealth {
         this.onChange();
     }
 
-    hold(_workspacePath: string, _part: string, _why: FilesHold | null, _now = Date.now(), _source: SyncSource = 'start'): void {}
-    holds(_workspacePath: string): FilesHold | null { return null; }
+    /** One part was not written, and why; `null` = it may be written now. */
+    hold(workspacePath: string, part: string, why: FilesHold | null, now = Date.now(), source: SyncSource = 'start'): void {
+        const parts = this.#holds.get(workspacePath) ?? new Map<string, { why: FilesHold; at: number; source: SyncSource }>();
+        if (why === null) {
+            if (!parts.delete(part)) return;
+            if (parts.size === 0) this.#holds.delete(workspacePath);
+        } else {
+            parts.set(part, { why, at: now, source });
+            this.#holds.set(workspacePath, parts);
+        }
+        this.onChange();
+    }
+
+    /** Why Genie writes nothing here now, from its last try; `null` = nothing is held. */
+    holds(workspacePath: string): FilesHold | null { return this.#lastHold(workspacePath)?.why ?? null; }
+
+    #lastHold(workspacePath: string): { why: FilesHold; at: number; source: SyncSource } | null {
+        return [...(this.#holds.get(workspacePath)?.values() ?? [])].reduce<{ why: FilesHold; at: number; source: SyncSource } | null>((last, h) => (last === null || h.at >= last.at ? h : last), null);
+    }
 
     list(): AgentFilesReport[] {
-        return [...new Set([...this.#runs.keys(), ...this.#config.keys()])].map((w) => this.#report(w)!);
+        return [...new Set([...this.#runs.keys(), ...this.#config.keys(), ...this.#holds.keys()])].map((w) => this.#report(w)!);
     }
 
     #report(workspacePath: string): AgentFilesReport | null {
+        const held = this.#lastHold(workspacePath);
+        if (held) return { workspacePath, at: held.at, source: held.source, changed: [], failed: [], held: held.why };
         const run = this.#runs.get(workspacePath);
         const config = this.#config.get(workspacePath);
         if (!run && !config) return null;

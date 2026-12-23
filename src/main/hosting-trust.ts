@@ -105,6 +105,7 @@ export interface OwnTrust {
  */
 export function ownTrust(input: OwnTrustInput): OwnTrust {
     const listeners = new Set<(workspaceId: string) => void>();
+    const readAgain = new Set<(workspaceId: string) => void>();
     const workspaceTrust = new WorkspaceTrust({
         readText: input.readText,
         gitConfig: folderGitConfig,
@@ -138,6 +139,8 @@ export function ownTrust(input: OwnTrustInput): OwnTrust {
         if (!retry) return;
         if (retry.timer) clearTimeout(retry.timer);
         retries.delete(id);
+        if (closed || !here(id)) return;
+        for (const l of [...readAgain]) { try { l(id); } catch { /* one listener never costs another */ } }
     };
     const notRead = (id: string, error: unknown): void => {
         // An interrupted read is the interrupter's to finish (a redock reads it itself).
@@ -215,7 +218,7 @@ export function ownTrust(input: OwnTrustInput): OwnTrust {
             if (workspace.asleep) return false;
             return (await read(workspace.id))?.trusted === true;
         },
-        onReadAgain: () => () => {},
+        onReadAgain: (listener) => { readAgain.add(listener); return () => { readAgain.delete(listener); }; },
         onVerdict: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     };
     return {

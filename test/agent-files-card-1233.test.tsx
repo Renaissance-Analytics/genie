@@ -114,7 +114,7 @@ describe('the card on a workspace’s Settings', () => {
     });
 
     it.each([
-        ['not trusted yet', { trustStep: { workspaceId: 'orbit', list: { sites: [], hooks: [], servers: [], gitKeys: [], approvals: [] } } as unknown as TrustStepView }, 'until you trust it'],
+        ['not trusted yet', { trustStep: { workspaceId: 'orbit', list: { sites: [], hooks: [], servers: [], gitKeys: [], approvals: [] } } as unknown as TrustStepView }, 'as soon as you trust it'],
         ['hibernated', { asleep: true }, 'while it is hibernated'],
     ])('%s: nothing to press, and why', async (_what, more, why) => {
         await draw(dataWith([]), more);
