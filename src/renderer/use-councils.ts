@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { councilRoute, type CouncilAction, type CouncilAnswer, type CouncilsView, type ProposalView } from '../core/council-page.js';
+import { FINISHED, councilRoute, type CouncilAction, type CouncilAnswer, type CouncilsView, type MoreFinished, type ProposalView } from '../core/council-page.js';
 import type { CouncilsBridge } from './bridge.js';
 
 /**
@@ -19,6 +19,9 @@ export interface CouncilsState {
     readonly refused: string | null;
     act(action: CouncilAction): Promise<CouncilAnswer>;
     again(): void;
+    /** Older finished proposals of the council that is open: they are being read, and to ask for them. */
+    readonly reading: boolean;
+    older(): void;
     /** What was refused has been read. */
     forget(): void;
 }
@@ -34,6 +37,10 @@ export function useCouncils(bridge: CouncilsBridge | undefined, council: string 
     const [busy, setBusy] = useState<string | null>(null);
     // Said on the page it is about: another page does not carry it along.
     const [refused, setRefused] = useState<{ readonly page: string; readonly reason: string } | null>(null);
+    // How far back this council is read, until another one is opened.
+    const [more, setMore] = useState<MoreFinished | null>(null);
+    const finished = more !== null && more.council === council ? more.finished : null;
+    const [shownBack, setShownBack] = useState<number | null>(null);
     const page = councilRoute(council, ref);
     const key = council !== null && ref !== null ? `${council}/${ref}` : null;
     const reader = useRef<() => Promise<void>>(async () => {});
@@ -45,11 +52,12 @@ export function useCouncils(bridge: CouncilsBridge | undefined, council: string 
         const look = async (): Promise<void> => {
             const n = (asked += 1);
             try {
-                const [all, one] = await Promise.all([bridge.overview(), key === null ? null : bridge.proposal(council!, ref!)]);
+                const [all, one] = await Promise.all([bridge.overview(finished === null ? null : { council: council!, finished }), key === null ? null : bridge.proposal(council!, ref!)]);
                 if (!live || n < shown) return;
                 shown = n;
                 setFailed(all === null ? NO_HOST : null);
                 setView(all);
+                setShownBack(finished);
                 setRead(key === null ? null : { key, proposal: one });
             } catch (error) { if (live && n >= shown) { shown = n; setFailed(words(error)); } }
         };
@@ -57,7 +65,7 @@ export function useCouncils(bridge: CouncilsBridge | undefined, council: string 
         // Told once as it binds, which is the first read (bridge.ts).
         const off = bridge.subscribe(() => { void look(); });
         return () => { live = false; off(); };
-    }, [bridge, council, ref, key]);
+    }, [bridge, council, ref, key, finished]);
     const act = useCallback(async (action: CouncilAction): Promise<CouncilAnswer> => {
         if (!bridge) return { ok: false, reason: NO_HOST };
         setBusy(actionKey(action));
@@ -70,5 +78,7 @@ export function useCouncils(bridge: CouncilsBridge | undefined, council: string 
         setBusy(null);
         return answer;
     }, [bridge, page]);
-    return { view, proposal: read !== null && read.key === key ? read.proposal : undefined, failed, busy, refused: refused?.page === page ? refused.reason : null, act, again: () => { void reader.current(); }, forget: () => setRefused(null) };
+    return { view, proposal: read !== null && read.key === key ? read.proposal : undefined, failed, busy, refused: refused?.page === page ? refused.reason : null, act, again: () => { void reader.current(); },
+        reading: finished !== null && finished !== shownBack && failed === null, older: () => { if (council !== null) setMore({ council, finished: (finished ?? FINISHED) + FINISHED }); },
+        forget: () => setRefused(null) };
 }

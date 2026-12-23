@@ -514,7 +514,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         dismissSwitchOffer: async (id: string) => { const r = await call('accounts.dismissOffer', id); return r.ok && r.value === true; },
         // THE COUNCILS (Tynn #867): what the host answers this caller; a refusal is thrown in the host's words. The host says they changed.
         councils: {
-            overview: async () => { const r = await call('councils.overview'); if (!r.ok) throw new Error(r.reason); return r.value as CouncilsView | null; },
+            overview: async (more) => { const r = await call('councils.overview', ...(more ? [more] : [])); if (!r.ok) throw new Error(r.reason); return r.value as CouncilsView | null; },
             proposal: async (council, ref) => { const r = await call('councils.proposal', council, ref); if (!r.ok) throw new Error(r.reason); return r.value as ProposalView | null; },
             act: (action) => answer<CouncilAnswer>('councils.act', action),
             subscribe: (onChange) => {

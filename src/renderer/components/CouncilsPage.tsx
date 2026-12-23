@@ -191,6 +191,7 @@ function One({ council: c, view, state, onNavigate }: { council: CouncilCard; vi
             </section>
             <section data-council-proposals="" className={`${PANEL} overflow-hidden`}>
                 {c.proposals.length ? <ul className="divide-y divide-[var(--border-1)]">{[...open, ...done].map(row)}</ul> : <p className="px-4 py-6 text-center text-sm text-[var(--fg-3)]">No proposals yet. Its members make them.</p>}
+                {c.earlier ? <div className="border-t border-[var(--border-1)] p-2"><Button type="button" size="sm" icon="history" data-council-older={c.earlier} loading={state.reading} disabled={state.reading} onClick={state.older}>{state.reading ? 'Reading' : `Older (${c.earlier})`}</Button></div> : null}
             </section>
         </>
     );

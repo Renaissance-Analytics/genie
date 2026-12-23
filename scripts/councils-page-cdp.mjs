@@ -423,8 +423,18 @@ try {
     check(await press('[data-council-remove]') && Boolean(await until('it to leave', async () => !(await has('[data-council-says="suspended"]')))) && (await ev(`document.querySelectorAll('[data-council-member]').length`)) === 2, '9-remove-ends-it');
     check((await waitingHere()).length === 0, '9a-and-nothing-waits-any-more', JSON.stringify(await waitingHere()));
     await shot('14-council-with-its-proposals');
+    // MORE FINISHED ONES than it is answered with: the open one stays, the oldest wait for a press.
+    for (let i = 1; i <= 21; i++) {
+        const one = await propose({ title: `Small change ${i}`, summary: 'One file.', approach: 'Change it.' });
+        await ev(async (council, ref) => { const { id } = (await window.genieTest.councils.overview()).councils.find((c) => c.slug === council); return window.genieTest.councils.act({ kind: 'reject', council: id, ref, shown: { round: null, digest: null }, acknowledged: [], reason: '' }); }, slug, one);
+    }
+    const waits = await propose({ title: 'Still open' });
+    check(Boolean(await seen('[data-council-older]')) && await has(`[data-council-proposal="${waits}"]`) && !(await has(`[data-council-proposal="${ref}"]`)), '9b-the-oldest-finished-ones-wait-for-a-press', await textOf('[data-council-older]'));
+    await top(true);
+    await shot('15-older-proposals');
+    check(await press('[data-council-older]') && Boolean(await seen(`[data-council-proposal="${ref}"]`)) && !(await has('[data-council-older]')), '9c-and-then-they-are-there');
     const tools = (await rpc('planner', 'tools/list', {}))?.result?.tools ?? [];
-    check(tools.length > 5 && !/councils\.|remove-member|"revoke"/.test(JSON.stringify(tools)), '9b-no-tool-of-an-agent-decides-for-the-person', `${tools.length} tools`);
+    check(tools.length > 5 && !/councils\.|remove-member|"revoke"/.test(JSON.stringify(tools)), '9d-no-tool-of-an-agent-decides-for-the-person', `${tools.length} tools`);
 } catch (error) {
     check(false, 'the-check-threw', error instanceof Error ? error.stack ?? error.message : String(error));
     try { await shot('failed'); } catch { /* no window */ }

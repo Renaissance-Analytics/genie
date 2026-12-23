@@ -13,7 +13,7 @@ const face = (id: string, provider = 'claude') => ({ id: `agent_${id}`, name: id
 const member = (id: string, over: Partial<MemberFace> = {}): MemberFace => ({ ...face(id), weight: 1, steward: false, suspended: null, blocks: null, waiting: [], ...over });
 const card = (over: Partial<CouncilCard> = {}): CouncilCard => ({
     id: 'c1', slug: 'ui-kit', name: 'UI kit', domain: 'How the kit looks', subjects: ['style'], members: [member('atlas'), member('birch', { provider: 'codex' }), member('cedar')], cannot: null,
-    proposals: [{ ref: 'ui-kit-0002', title: 'Use tabs', state: 'escalated', by: face('atlas'), yours: true, deadline: null }, { ref: 'ui-kit-0001', title: 'Round corners', state: 'approved', by: face('atlas'), yours: false, deadline: null }], ...over,
+    proposals: [{ ref: 'ui-kit-0002', title: 'Use tabs', state: 'escalated', by: face('atlas'), yours: true, deadline: null }, { ref: 'ui-kit-0001', title: 'Round corners', state: 'approved', by: face('atlas'), yours: false, deadline: null }], earlier: 0, ...over,
 });
 const all = (over: Partial<CouncilsView> = {}): CouncilsView => ({ stopped: null, cannot: null, councils: [card()], agents: [{ ...face('atlas'), workspace: 'ui' }, { ...face('birch', 'codex'), workspace: 'api' }, { ...face('delta'), workspace: 'docs' }], projects: ['ui', 'api'], ...over });
 const vote = (id: string, over: Partial<VoteRow> = {}): VoteRow => ({ member: face(id), tier: 'required', weight: 1, verdict: 'approve', ballot_id: 1, words: null, blocking: false, ...over });
@@ -126,6 +126,28 @@ describe('one council', () => {
         await show(served(all({ cannot: 'no', councils: [card({ cannot: 'no', members: [member('birch', { suspended: 'gone', blocks: 'style in ui' })] })] })), 'ui-kit');
         expect(has('[data-council-says="suspended"]')).toBe(true);
         expect(has('[data-council-add]') || has('[data-council-remove]')).toBe(false);
+    });
+
+    it('OLDER finished ones are read when asked for, more each time, and say so while they are', async () => {
+        const s = served(all({ councils: [card({ earlier: 30 })] }));
+        await show(s, 'ui-kit');
+        expect(s.bridge.overview).toHaveBeenLastCalledWith(null);
+        expect(at('[data-council-older]').textContent).toBe('Older (30)');
+        let read!: () => void;
+        (s.bridge.overview as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => { await new Promise<void>((resolve) => { read = resolve; }); return all({ councils: [card({ earlier: 10 })] }); });
+        await press('[data-council-older]');
+        expect(s.bridge.overview).toHaveBeenLastCalledWith({ council: 'ui-kit', finished: 40 });
+        expect(at('[data-council-older]').disabled).toBe(true);
+        expect(at('[data-council-older]').textContent).toContain('Reading');
+        await act(async () => { read(); });
+        expect(at('[data-council-older]').textContent).toBe('Older (10)');
+        s.now.view = all({ councils: [card({ earlier: 0 })] });
+        await press('[data-council-older]');
+        expect(s.bridge.overview).toHaveBeenLastCalledWith({ council: 'ui-kit', finished: 60 });
+        expect(has('[data-council-older]')).toBe(false);
+        // Another council is read from its newest again.
+        await show(s, 'other');
+        expect(s.bridge.overview).toHaveBeenLastCalledWith(null);
     });
 
     it('one that is not here says so', async () => { await show(served(all()), 'other'); expect(at('[data-council-says="gone"]').textContent).toContain('no such council'); });

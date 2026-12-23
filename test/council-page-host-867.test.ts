@@ -63,6 +63,34 @@ describe('what is shown', () => {
         expect(await r.act(await r.decision('reject', ref))).toEqual({ ok: true });
     });
 
+    it('WITH MANY FINISHED PROPOSALS: the newest of them, all when asked, and an OPEN one however old it is', async () => {
+        const r = await councilPageRig();
+        const first = await r.propose();
+        const done: string[] = [];
+        for (let i = 0; i < 25; i++) { const ref = await r.propose({ title: `Change ${i}` }); await r.store().decide(r.council.id, ref, { decision: 'reject', acknowledged: [], reason: 'no' }); done.unshift(ref); }
+        const refs = async (...more: [{ council: string; finished: number }?]) => { const [c] = (await r.page.overview(caller(), ...more)).councils; return { refs: c!.proposals.map((p) => p.ref), earlier: c!.earlier }; };
+        expect(await refs()).toEqual({ refs: [...done.slice(0, 20), first], earlier: 5 });
+        expect(await refs({ council: 'ui-kit', finished: 40 })).toEqual({ refs: [...done, first], earlier: 0 });
+        expect(await refs({ council: 'another', finished: 40 })).toMatchObject({ earlier: 5 });
+    });
+
+    it('EACH WORKSPACE’S ENV IS READ ONCE for an answer, however many proposals, and again for the next', async () => {
+        const r = await councilPageRig();
+        const value = ['held', 'value', 'q7Zk2mXw9Lr4'].join('-');
+        for (let i = 0; i < 12; i++) await r.propose({ title: `Change ${i} for ${value}` });
+        const read: string[] = [];
+        r.world.env = async (workspace) => { read.push(workspace); return []; };
+        expect((await r.page.overview(caller())).councils[0]!.proposals).toHaveLength(12);
+        expect(read).toEqual(['ws-a']);
+        r.world.env = async (workspace) => { read.push(workspace); return [['SERVICE_TOKEN', value]]; };
+        expect((await r.page.overview(caller())).councils[0]!.proposals.every((p) => p.title === null)).toBe(true);
+        expect(read).toEqual(['ws-a', 'ws-a']);
+        // One that cannot be read holds back all of its agents' words, and is not asked again for each.
+        r.world.env = async (workspace) => { read.push(workspace); throw new Error('locked'); };
+        expect((await r.page.overview(caller())).councils[0]!.proposals.every((p) => p.title === null)).toBe(true);
+        expect(read).toHaveLength(3);
+    });
+
     it('A SUSPENDED MEMBER who blocks a vote says why, what waits, and one action ends it', async () => {
         const r = await councilPageRig({ workflow: { initiation: 'owner_gate' } });
         const ref = await r.propose();

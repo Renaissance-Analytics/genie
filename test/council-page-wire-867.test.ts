@@ -59,6 +59,7 @@ describe('the councils on the one protocol', () => {
         await settle();
         expect(heard).toBe(1);
         expect((await mine.overview())!.councils).toMatchObject([{ slug: 'ui-kit', proposals: [{ ref, state: 'escalated', yours: true }] }]);
+        expect((await mine.overview({ council: 'ui-kit', finished: 40 }))!.councils).toMatchObject([{ earlier: 0 }]);
         expect(await mine.proposal('ui-kit', ref)).toMatchObject({ ref, can: ['approve', 'reject'] });
         expect(await mine.proposal('ui-kit', 'ui-kit-9999')).toBeNull();
         expect(await mine.act(await rig.decision('approve', ref))).toEqual({ ok: true });

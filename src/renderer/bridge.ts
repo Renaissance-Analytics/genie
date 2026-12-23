@@ -185,7 +185,8 @@ export interface ActivityLogBridge {
 
 /** The councils page over a host (Tynn #867): its reads throw what the host refuses them with. */
 export interface CouncilsBridge {
-    overview(): Promise<import('../core/council-page.js').CouncilsView | null>;
+    /** `more`: that council with more of its finished proposals. */
+    overview(more?: import('../core/council-page.js').MoreFinished | null): Promise<import('../core/council-page.js').CouncilsView | null>;
     proposal(council: string, ref: string): Promise<import('../core/council-page.js').ProposalView | null>;
     act(action: import('../core/council-page.js').CouncilAction): Promise<import('../core/council-page.js').CouncilAnswer>;
     /** Told once as it binds, and at each change. */

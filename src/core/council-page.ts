@@ -42,11 +42,18 @@ export interface CouncilCard {
     readonly domain: string;
     readonly subjects: readonly string[];
     readonly members: readonly MemberFace[];
-    /** Newest first. */
+    /** Newest first: every open one, and the newest of those that are finished. */
     readonly proposals: readonly ProposalRow[];
+    /** How many finished ones are not in `proposals`: older than those that are. */
+    readonly earlier: number;
     /** Why this caller cannot change its members here, or null. */
     readonly cannot: string | null;
 }
+
+/** How many finished proposals a council is answered with, and how many more each time a person asks. */
+export const FINISHED = 20;
+/** One council's finished proposals, as many of its newest as this. The other councils keep to FINISHED. */
+export interface MoreFinished { readonly council: string; readonly finished: number }
 
 export interface CouncilsView {
     /** Why the councils stand still, or null: nothing of them is shown then. */
@@ -268,6 +275,12 @@ export const subjectsOf = (text: string): string[] => [...new Set(text.split(/[,
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown, max = 4000): v is string => typeof v === 'string' && v.length <= max;
 const texts = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 200 && v.every((x) => text(x, 200) && x.trim() !== '');
+
+/** How far back a client asked to see one council, when it is exactly that; null otherwise. */
+export function moreFinishedOf(value: unknown): MoreFinished | null {
+    if (!record(value) || !text(value.council, 200) || !Number.isSafeInteger(value.finished)) return null;
+    return { council: value.council, finished: Math.max(FINISHED, value.finished as number) };
+}
 
 /** What was asked, when it is exactly an action; null otherwise. */
 export function councilActionOf(value: unknown): CouncilAction | null {

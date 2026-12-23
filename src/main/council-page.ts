@@ -1,6 +1,6 @@
 import {
-    councilActionOf, isOpen, missingIn, needsReason, barOf, ruleOf, rulesFor, toAcknowledge,
-    type CouncilAction, type CouncilAnswer, type CouncilCard, type CouncilDecision, type CouncilsView, type Face, type MemberFace, type NewCouncil, type ProposalRow, type ProposalSaid, type ProposalView, type Said, type VoteRow, type VoteSaid,
+    FINISHED, councilActionOf, isOpen, missingIn, moreFinishedOf, needsReason, barOf, ruleOf, rulesFor, toAcknowledge,
+    type CouncilAction, type CouncilAnswer, type CouncilCard, type CouncilDecision, type CouncilsView, type Face, type MemberFace, type MoreFinished, type NewCouncil, type ProposalRow, type ProposalSaid, type ProposalView, type Said, type VoteRow, type VoteSaid,
 } from '../core/council-page.js';
 import { oneLine } from '../core/council-deck.js';
 import type { Proposal } from '../core/council/index.js';
@@ -40,6 +40,16 @@ export interface CouncilPagePorts {
     env: DeskPorts['env'];
 }
 
+/** Each workspace's env, read at most once for the ONE answer this is made for; never kept past it, so a changed secret counts in the next. */
+function readOnce(env: DeskPorts['env']): DeskPorts['env'] {
+    const read = new Map<string, ReturnType<DeskPorts['env']>>();
+    return (workspace) => {
+        const values = read.get(workspace) ?? env(workspace);
+        read.set(workspace, values);
+        return values;
+    };
+}
+
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const NOT_YOURS = 'Only the owner of this Genie decides here; you can read.';
 const SIGN_IN = 'Sign in to Tynn first: a council belongs to a person.';
@@ -51,13 +61,13 @@ export class CouncilPage {
     readonly #p: CouncilPagePorts;
     constructor(ports: CouncilPagePorts) { this.#p = ports; }
 
-    async overview(context: CallContext): Promise<CouncilsView> {
+    async overview(context: CallContext, more: MoreFinished | null = null): Promise<CouncilsView> {
         const cannot = this.#mayNot(context);
         const mine = cannot === null;
-        const read = this.#open();
+        const read = this.#open(), env = readOnce((id) => this.#p.env(id));
         return {
             stopped: read.stopped, cannot,
-            councils: read.store === null ? [] : await Promise.all(read.store.councils().map((c) => this.#card(read.store!, c, context))),
+            councils: read.store === null ? [] : await Promise.all(read.store.councils().map((c) => this.#card(read.store!, c, context, more?.council === c.slug ? more.finished : FINISHED, env))),
             agents: mine ? this.#p.agents().map((a) => ({ ...this.#face(null, a.id), workspace: this.#p.workspaces().find((w) => w.id === a.workspaceId)?.slug ?? '' })).filter((a) => a.workspace !== '') : [],
             projects: mine ? this.#p.workspaces().map((w) => w.slug) : [],
         };
@@ -121,24 +131,26 @@ export class CouncilPage {
         return { id, name: agent?.name ?? store?.called(id) ?? id, provider: agent?.provider ?? null, here: agent !== null };
     }
 
-    async #said<T>(who: string, raw: unknown, said: T): Promise<Said<T>> {
-        const held = await heldBack(this.#p.agent(who)?.workspaceId ?? null, raw, (id) => this.#p.env(id));
+    async #said<T>(who: string, raw: unknown, said: T, env: DeskPorts['env']): Promise<Said<T>> {
+        const held = await heldBack(this.#p.agent(who)?.workspaceId ?? null, raw, env);
         return { held, said: held === null ? said : null, flagged: held === null ? flagsIn(raw) : [] };
     }
 
-    async #card(store: CouncilStore, council: Council, context: CallContext): Promise<CouncilCard> {
+    async #card(store: CouncilStore, council: Council, context: CallContext, finished: number, env: DeskPorts['env']): Promise<CouncilCard> {
         const cannot = this.#mayNotIn(store, council.id, context);
         const charter = store.charter(council.id)!;
         const owner = this.#p.owner();
         const owed = owner.kind === 'person' ? store.owed(owner.id).filter((o) => o.council.id === council.id) : [];
         const yours = new Set(cannot === null ? owed.flatMap((o) => (o.kind === 'start' || o.kind === 'escalated' ? [o.proposal.ref] : [])) : []);
+        const newest = [...store.proposals(council.id)].reverse(), done = newest.filter((p) => !isOpen(p.state)), shown = new Set(done.slice(0, finished));
         return {
             id: council.id, slug: council.slug, name: council.name, domain: council.domain, subjects: council.subjects,
             members: store.members(council.id).filter((m) => m.state !== 'removed').map((m) => this.#member(store, council, m, charter.default_weight, owed)),
-            proposals: await Promise.all([...store.proposals(council.id)].reverse().map(async (p): Promise<ProposalRow> => {
-                const { said } = await this.#said(p.initiator, p.title, oneLine(p.title));
+            proposals: await Promise.all(newest.filter((p) => isOpen(p.state) || shown.has(p)).map(async (p): Promise<ProposalRow> => {
+                const { said } = await this.#said(p.initiator, p.title, oneLine(p.title), env);
                 return { ref: p.ref, title: said, state: p.state, by: this.#face(store, p.initiator), yours: yours.has(p.ref), deadline: p.state === 'round_open' ? store.round(council.id, p.ref)!.deadline : null };
             })),
+            earlier: done.length - shown.size,
             cannot: cannot ?? (charter.owner_step_up.member_change === 'required' ? NO_CHECK : null),
         };
     }
@@ -158,17 +170,17 @@ export class CouncilPage {
         const round = store.round(council.id, p.ref), charter = store.charter(council.id)!;
         const open = this.#mayRead(store, council.id, visibility, context);
         const more = { ...(p.evidence.length ? { evidence: p.evidence } : {}), ...p.kind_data };
-        const raw = wordsOf(p);
+        const raw = wordsOf(p), env = readOnce((id) => this.#p.env(id));
         const said: ProposalSaid = { title: oneLine(p.title), summary: p.summary, approach: p.approach, pros: p.pros, cons: p.cons, links: p.links, more: Object.keys(more).length ? JSON.stringify(more, null, 2) : null };
         const votes = await Promise.all(seats.map(async ({ member, tier, weight, vote }): Promise<VoteRow> => ({
             member: this.#face(store, member), tier, weight, verdict: vote?.verdict ?? null, ballot_id: vote?.ballot_id ?? null,
-            words: vote && this.#spoke(vote) ? await this.#said(member, wordsIn(vote), { impacts: vote.impacts, reason: vote.reason, alternative: vote.alternative } satisfies VoteSaid) : null,
+            words: vote && this.#spoke(vote) ? await this.#said(member, wordsIn(vote), { impacts: vote.impacts, reason: vote.reason, alternative: vote.alternative } satisfies VoteSaid, env) : null,
             blocking: vote !== null && blocking.includes(vote.ballot_id),
         })));
         const found = isOpen(p.state) || p.state === 'withdrawn' ? null : await store.ruling(council.id, p.ref);
         const byOwner = found !== null && found.ruling.decided_by !== 'tally';
         const mayNot = this.#mayNotIn(store, council.id, context);
-        const wrote = await this.#said(p.initiator, raw, said);
+        const wrote = await this.#said(p.initiator, raw, said, env);
         const unseen = wrote.held !== null || votes.some((v) => v.blocking && v.words?.held != null);
         const possible: readonly CouncilDecision[] = p.state === 'awaiting_owner' ? ['start', 'reject'] : p.state === 'round_open' ? ['reject'] : p.state === 'awaiting_revision' || p.state === 'escalated' ? ['approve', 'reject'] : p.state === 'approved' ? ['revoke'] : [];
         const step = charter.owner_step_up[p.state === 'approved' ? 'revoke' : 'override'] === 'required' && round !== null;
@@ -248,7 +260,7 @@ export const isCouncilsMethod = (method: string): method is CouncilsMethod => (C
 /** genie-host's own answers for the family. A host without councils (a test's) answers none. */
 export function councilsOwnAnswers(page: () => CouncilPage | null): Partial<Record<RemoteMethod, (args: unknown[], context?: CallContext) => Promise<unknown>>> {
     return {
-        'councils.overview': async (_args, context) => (context ? page()?.overview(context) ?? null : null),
+        'councils.overview': async ([more], context) => (context ? page()?.overview(context, moreFinishedOf(more)) ?? null : null),
         'councils.proposal': async ([council, ref], context) => (context && typeof council === 'string' && typeof ref === 'string' ? page()?.proposal(context, council, ref) ?? null : null),
         'councils.act': async ([action], context) => (context && page() ? page()!.act(context, action) : { ok: false, reason: 'Genie’s councils are still starting; try again in a moment.' }),
     };
