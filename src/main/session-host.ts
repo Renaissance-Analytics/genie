@@ -539,6 +539,9 @@ export function claudeDriverAccountOptions(account: { readonly legacy: boolean; 
     return { configDir: claudeLaunchConfigDir(account, env) };
 }
 
+/** Stub (red): every Codex launch uses the one main home. */
+export function codexDriverAccountOptions(_account: { readonly configDir?: string } | undefined, _launch: { readonly parentEnv?: Readonly<Record<string, string | undefined>> }): { parentEnv?: Readonly<Record<string, string | undefined>> } { return {}; }
+
 /** The directory a launch on that account is in: its own, or the default's (see `claudeDriverAccountOptions`). */
 export function claudeLaunchConfigDir(account: { readonly configDir?: string }, env: Readonly<Record<string, string | undefined>> = process.env): string | null {
     return account.configDir ?? (env.CLAUDE_CONFIG_DIR || null);
@@ -857,6 +860,7 @@ export class SessionHost {
         serviceEnvFor?: (workspaceId: string) => Readonly<Record<string, string>>;
         /** Make that account's folder ready for a launch in it (Tynn #1182). Never throws. */
         prepareAccount?: (account: AccountRecord) => void;
+        trustedLaunch?: (account: AccountRecord, cwd: string) => void;
         /**
          * Who this agent exchanged AgentInbox mail with since `since` (its session start) — the Dashboard's comms
          * cell and the collaborator reveal (core/comms.ts). Late-bound: the inbox exists after the host. Absent or

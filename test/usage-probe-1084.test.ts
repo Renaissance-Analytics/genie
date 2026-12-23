@@ -106,9 +106,13 @@ describe('UsageProbes: an account with no reading is read at once, keyed to it',
         expect(r.probes.state('home')).toMatchObject({ state: 'failed', code: 'home-other-account', reason: 'the default Claude home is signed in to another account' });
     });
 
-    it('only Claude accounts are probed', async () => {
+    it('a Codex account in the main home is not probed: its agents report it', async () => {
         const r = rig();
-        expect(await r.probes.request(account('cx', { provider: 'codex' }))).toBe('skipped');
+        const { configDir: _own, ...home } = account('cx', { provider: 'codex' });
+        expect(await r.probes.request(home)).toBe('skipped');
         expect(r.asked).toEqual([]);
+        // One with a folder of its own is asked there (Tynn #1190).
+        expect(await r.probes.request(account('own', { provider: 'codex' }))).toBe('read');
+        expect(r.asked).toEqual(['own']);
     });
 });

@@ -36,7 +36,11 @@ export interface ClaudeLoginOptions {
 /** A folder removed, or why not. `partial`: the removal was started and did not finish, so the same step can finish it later. */
 export type RemovedDir = { ok: true } | { ok: false; reason: string; partial?: boolean };
 
+/** Stub (red): only a Claude account signs in here. */
+export const CODEX_SIGN_IN = 'codex';
+
 export interface ClaudeSignInPorts {
+    readonly cli?: string;
     readonly get: (id: string) => AccountRecord | null;
     readonly activeId: () => string;
     readonly addClaude: (input: { method: 'subscription' | 'console'; label?: string }) => Promise<AccountRecord>;

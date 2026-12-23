@@ -146,6 +146,11 @@ export class AccountsHost {
         });
     }
 
+    /** Stubs (red): a Codex account is another name in the one main home. */
+    addCodex(input: { label?: string } = {}): Promise<AccountRecord> { return this.add({ provider: 'codex', ...input }); }
+    prepareCodexDir(_configDir: string): PreparedAccountDir { return { ok: true }; }
+    syncCodexDirs(): string[] { return []; }
+
     /**
      * KEEP EVERY DIRECTORY GENIE MADE IN STEP (at the host's start): its history still shared, and its `cleanupPeriodDays` the
      * default account's, so no account prunes the shared store sooner than the default does. A directory that refuses is left
