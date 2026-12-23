@@ -408,7 +408,7 @@ try {
     const secId = (a) => SEC + a.key;
     const secCard = await ev(toastCard(secId(SEC_C)));
     proof.seen.securityToast = secCard;
-    check('15. a leaked secret is an ACTION toast: Needs you, why he is asked, its title and severity, Open on GitHub and Dismiss', secCard !== null && secCard.cls === 'action' && secCard.needs && secCard.text.includes('A secret was leaked. Revoke it where it was issued.') && secCard.text.includes(SEC_C.title) && /High severity/.test(secCard.text) && secCard.buttons.includes('Open on GitHub') && secCard.buttons.includes('Dismiss'), secCard);
+    check('15. a leaked secret is an ACTION toast: Needs you, why the person is asked, its title and severity, Open on GitHub and Dismiss', secCard !== null && secCard.cls === 'action' && secCard.needs && secCard.text.includes('A secret was leaked. Revoke it where it was issued.') && secCard.text.includes(SEC_C.title) && /High severity/.test(secCard.text) && secCard.buttons.includes('Open on GitHub') && secCard.buttons.includes('Dismiss'), secCard);
     // An agent's word never closes an alert (Tynn #1118); it shows beside it.
     check('15a. and says what the agent said of it: "tynn says: … (still open on GitHub)"', secCard !== null && secCard.text.includes('tynn says: rotated the token (still open on GitHub)'), secCard);
     // THE AGENTS FIRST (Tynn #1195): an alert an agent has is no toast at all, action or info.
@@ -427,7 +427,7 @@ try {
     const rowUp = await waitFor('the security row', [(s) => Boolean(document.querySelector(s)), rowSel], 10_000);
     const row = await ev([(s) => { const r = document.querySelector(s); const c = r?.querySelector('[data-cue-handled-chip]'); return r ? { needs: r.getAttribute('data-activity-needs'), badge: r.querySelector('[data-activity-badge]')?.textContent ?? null, review: Boolean(r.querySelector('[data-activity-act="review"]')), handled: c ? { text: c.textContent, closed: c.getAttribute('data-cue-closed') } : null } : null; }, rowSel]);
     proof.seen.securityRow = row;
-    check('16. the alert is a red row on the Activity tab ("Needs review", its Review), and says the one that needs him, not the one an agent has or GitHub closed', rowUp && row?.needs === 'bad' && row.badge === 'Needs review' && row.review && row.handled?.text === 'tynn says: rotated the token (still open on GitHub)' && row.handled.closed === 'false', row);
+    check('16. the alert is a red row on the Activity tab ("Needs review", its Review), and says the one that needs the person, not the one an agent has or GitHub closed', rowUp && row?.needs === 'bad' && row.badge === 'Needs review' && row.review && row.handled?.text === 'tynn says: rotated the token (still open on GitHub)' && row.handled.closed === 'false', row);
     await ev([(s) => { document.querySelector(s + ' [data-cue-open]')?.click(); return true; }, rowSel]);
     // Fancy draws a popover invisible at -9999 until its first position pass, then scales it in: wait for it to be PLACED.
     const opened = await waitFor('the row’s detail, placed', [() => { const d = document.querySelector('[data-cue-detail]'); const f = d?.closest('[data-react-fancy-popover]'); return Boolean(d && f && !f.classList.contains('invisible') && f.getAnimations().every((a) => a.playState !== 'running')); }], 5_000);

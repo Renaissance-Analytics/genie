@@ -31,8 +31,8 @@ import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
  * said beside it: "tynn says: … (still open on GitHub)".
  *
  * WHO IS ASKED changed with Tynn #1195: an alert an agent was handed asks the person nothing
- * (security-alerts-agents-first-1195.test.tsx). Here no agent was handed any, so each asks him: ACTION NEEDED (Tynn #1068's
- * class: a persistent toast with its own buttons, counted where he looks), whatever an agent says of it.
+ * (security-alerts-agents-first-1195.test.tsx). Here no agent was handed any, so each asks the person: ACTION NEEDED (Tynn #1068's
+ * class: a persistent toast with its own buttons, counted where they look), whatever an agent says of it.
  */
 const raw = (n: number, extra: Record<string, unknown> = {}) => ({ kind: 'code-scanning', key: `acme/app:code-scanning:${n}`, number: n, title: `Uncontrolled data used in path expression ${n}`, url: `https://github.com/acme/app/security/code-scanning/${n}`, updatedAt: 't', owner: 'acme', repo: 'app', severity: 'high', ...extra });
 const ENTRY = parseIssueWatchEntry({ projectId: 'proj_1', items: [raw(7), raw(8, { severity: 'medium' }), { ...raw(9), kind: 'issue', key: 'acme/app:issue:9' }], feedbackItems: [] })!;

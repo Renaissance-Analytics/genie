@@ -2,8 +2,8 @@ import type { DeckItem } from './deck.js';
 import type { IwItem } from './issue-watch.js';
 
 /**
- * A SECURITY ALERT GOES TO THE AGENTS; THE PERSON IS ASKED ONLY WHEN IT NEEDS HIM (Tynn #1195; the owner, 2026-12-23, of a
- * stack of "Needs you" toasts for dependency alerts his agents had already been given to fix).
+ * A SECURITY ALERT GOES TO THE AGENTS; THE PERSON IS ASKED ONLY WHEN IT NEEDS THEM (Tynn #1195; the owner, 2026-12-23, of a
+ * stack of "Needs you" toasts for dependency alerts the agents had already been given to fix).
  *
  * Each NEW security alert IssueWatch hears (Dependabot, code scanning, secret scanning: `security.new`) is kept here UNTIL
  * GITHUB SAYS IT IS CLOSED (fixed or dismissed there), read back from GitHub itself (Tynn #1118: an alert is never lost). It
@@ -172,7 +172,7 @@ export function securityStateLine(alert: Pick<SecurityAlert, 'handled' | 'github
 }
 
 /**
- * WHY THE PERSON IS ASKED ABOUT IT, in one line; `null` = he is not (Tynn #1195). `openedAt`: when this genie-host began, so
+ * WHY THE PERSON IS ASKED ABOUT IT, in one line; `null` = they are not (Tynn #1195). `openedAt`: when this genie-host began, so
  * an alert kept from before is given the same minute to reach an agent as a new one.
  */
 export function securityAskReason(alert: SecurityAlert, now: number, openedAt = 0): string | null {
@@ -232,7 +232,7 @@ function revisionOf(ids: readonly string[]): number {
     return h;
 }
 
-/** SEVERAL ALERTS ASKING ARE ONE NOTICE, never a stack of toasts (Tynn #1195): each with its page and why he is needed. */
+/** SEVERAL ALERTS ASKING ARE ONE NOTICE, never a stack of toasts (Tynn #1195): each with its page and why the person is needed. */
 export function securityGroupItem(asking: readonly { readonly alert: SecurityAlert; readonly why: string }[]): DeckItem {
     return {
         id: SECURITY_GROUP_DECK_ID,
@@ -247,7 +247,7 @@ export function securityGroupItem(asking: readonly { readonly alert: SecurityAle
         at: Math.min(...asking.map((a) => a.alert.at)),
         answer: { kind: 'inline', options: [{ id: SECURITY_DISMISS_OPTION, label: 'Dismiss all', tone: 'neutral' }] },
         forwardedFrom: null,
-        // Dismiss all answers the list he read: one that joined since is refused (main/deck-answer.ts).
+        // Dismiss all answers the list the person read: one that joined since is refused (main/deck-answer.ts).
         revision: revisionOf(asking.map((a) => a.alert.key)),
         lines: asking.map(({ alert, why }) => ({ label: alert.title, text: `${alert.ref} · ${severityWords(alert.severity)} · ${why}`, ...(isAlertUrl(alert.url) ? { link: alert.url } : {}) })),
     };

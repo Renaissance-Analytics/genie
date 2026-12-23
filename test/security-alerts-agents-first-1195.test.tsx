@@ -27,8 +27,8 @@ import { cueHandledOf, SoundCuesContext } from '../src/renderer/sound-cues-conte
 import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
 
 /**
- * SECURITY ALERTS GO TO THE AGENTS; THE PERSON IS ASKED ONLY WHEN ONE NEEDS HIM (Tynn #1195). Until now every open alert was
- * a "Needs you" toast until GitHub closed it (Tynn #1118), a stack of them for alerts his agents had already been given.
+ * SECURITY ALERTS GO TO THE AGENTS; THE PERSON IS ASKED ONLY WHEN ONE NEEDS THEM (Tynn #1195). Until now every open alert was
+ * a "Needs you" toast until GitHub closed it (Tynn #1118), a stack of them for alerts the agents had already been given.
  *
  * Who has an alert is a fact of IssueWatch's delivery, so it is tested through the delivery and the service, not only on the
  * book that keeps it. Fixture repo and names only.
@@ -48,7 +48,7 @@ function clocked(at = T0, disk: { file: unknown } = { file: null }) {
 }
 const itemOf = (book: SecurityNoticeBook, n: number, kind = 'dependabot'): DeckItem => book.items().find((i) => i.id === securityDeckId({ key: key(n, kind) }))!;
 const toasts = (book: SecurityNoticeBook): DeckItem[] => book.items().filter((i) => isNoticeToast(i, new Set()));
-/** The first line the person reads under a toast's title: why he is asked. */
+/** The first line the person reads under a toast's title: why they are asked. */
 const reason = (item: DeckItem | undefined): string | undefined => item?.why?.split('\n')[0];
 
 describe('an alert an agent has asks nothing of the person', () => {
@@ -80,7 +80,7 @@ describe('an alert an agent has asks nothing of the person', () => {
         expect(toasts(book)).toEqual([]);
     });
 
-    it('its Activity row carries its repo, severity and who has it, is not a warning, and does not need him', () => {
+    it('its Activity row carries its repo, severity and who has it, is not a warning, and does not need the person', () => {
         const { book } = clocked();
         book.add([alertOf(1)]);
         book.hand(hand(1, 'has'));
@@ -98,7 +98,7 @@ describe('an alert an agent has asks nothing of the person', () => {
         expect(chip.slice(0, 300)).not.toContain('--warning');
     });
 
-    it('a row about several shows the one that needs him, not the first', () => {
+    it('a row about several shows the one that needs the person, not the first', () => {
         const alerts = [1, 2].map((n) => ({ ref: `acme/app#${n}`, title: `Unsafe parser ${n}`, repo: 'acme/app', severity: 'high', url: `https://github.com/acme/app/security/dependabot/${n}`, deckId: `genie:security:${key(n)}` }));
         const cues = addCue(NO_CUES, cueOfAction({ agentId: null, kind: 'ghsecurity', alerts }, [], T0, 'c1')!);
         const said = new Map([[alerts[0]!.deckId, { line: 'atlas has it', closed: false, quiet: true }], [alerts[1]!.deckId, { line: 'atlas needs you: a paid plan', closed: false, quiet: false }]]);
@@ -116,7 +116,7 @@ describe('it asks the person only for one of four reasons, and says which in one
         expect(reason(toasts(book)[0])).toBe('A secret was leaked. Revoke it where it was issued.');
     });
 
-    it('an agent says it needs the person: its reason is what he reads', () => {
+    it('an agent says it needs the person: its reason is what they read', () => {
         const { book } = clocked();
         book.add([alertOf(1)]);
         book.hand(hand(1, 'has'));
@@ -126,7 +126,7 @@ describe('it asks the person only for one of four reasons, and says which in one
         // Said once: the agent's word is the reason, not a second line under it.
         expect(toasts(book)[0]!.why!.match(/paid plan/g)).toHaveLength(1);
         expect(needsYouCount(book.items())).toBe(1);
-        // The agent takes it back: he is asked no more.
+        // The agent takes it back: the person is asked no more.
         book.handled('acme/app#1', { by: 'atlas', verb: 'fixed', note: 'a free fix exists' });
         expect(toasts(book)).toEqual([]);
     });
@@ -219,7 +219,7 @@ describe('several asking are one notice with a list', () => {
         expect(html).toContain('href="https://github.com/acme/app/security/secret-scanning/3"');
     });
 
-    it('Dismiss all puts away the list he read, and is refused when it changed since', async () => {
+    it('Dismiss all puts away the list the person read, and is refused when it changed since', async () => {
         const { book } = three();
         const ports = {
             deckItems: () => book.items(),
@@ -487,7 +487,7 @@ describe('an agent says an alert needs the person (checkIssues handled, outcome:
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie2-sec-1195-')); });
     afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
-    it('with why it asks him; without why it is refused; the tool says when he is asked', async () => {
+    it('with why it asks the person; without why it is refused; the tool says when they are asked', async () => {
         const inbox = await InboxStore.open(dir);
         const attention = await AttentionStore.open(dir, inbox);
         const atlas = agentRecord({ id: mintAgentId(), workspaceId: 'ws', provider: 'claude', name: 'atlas' });
