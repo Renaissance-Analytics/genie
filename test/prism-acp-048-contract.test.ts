@@ -4,21 +4,23 @@ import { describe, expect, it } from 'vitest';
 import { PLAN_STEP_PREFIX } from '../src/core/stream-event.js';
 
 /**
- * WHAT GENIE READS OF prism-acp 0.48.0, held to the INSTALLED package (Tynn #1060). Genie's overload retry and its plan views
+ * WHAT GENIE READS OF prism-acp, held to the INSTALLED package (Tynn #1060). Genie's overload retry and its plan views
  * were built against 0.48.0's documented shape with fakes (test/overload-retry-048.test.ts, test/plan-step-prefix-048.test.ts);
  * this is where the real package has to agree, so a later prism release that changes a spelling fails here, not in a chat.
  */
 
 const installed = (JSON.parse(readFileSync('node_modules/@particle-academy/prism-acp/package.json', 'utf8')) as { version: string }).version;
 
-describe('prism-acp 0.48.0, as Genie reads it', () => {
+const PINNED = '0.50.1';
+
+describe(`prism-acp ${PINNED}, as Genie reads it`, () => {
     it('is the version installed, pinned in package.json and the lockfile', () => {
         const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { dependencies: Record<string, string> };
         const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')) as { packages: Record<string, { version?: string; dependencies?: Record<string, string> }> };
-        expect(installed).toBe('0.48.0');
-        expect(pkg.dependencies['@particle-academy/prism-acp']).toBe('0.48.0');
-        expect(lock.packages['']!.dependencies!['@particle-academy/prism-acp']).toBe('0.48.0');
-        expect(lock.packages['node_modules/@particle-academy/prism-acp']!.version).toBe('0.48.0');
+        expect(installed).toBe(PINNED);
+        expect(pkg.dependencies['@particle-academy/prism-acp']).toBe(PINNED);
+        expect(lock.packages['']!.dependencies!['@particle-academy/prism-acp']).toBe(PINNED);
+        expect(lock.packages['node_modules/@particle-academy/prism-acp']!.version).toBe(PINNED);
     });
 
     it("Claude's 529 (server_error, api_error_status 529) is overloaded, retryable and resumable: what Genie retries", () => {

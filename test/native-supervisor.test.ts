@@ -24,7 +24,7 @@ const onWindows = <T>(run: () => Promise<T>): Promise<T> => {
 };
 
 describe('prism-acp, shipped and signed', () => {
-    it('pins 0.48.0, signed by Renaissance Analytics', () => {
+    it('pins 0.50.1, signed by Renaissance Analytics', () => {
         // Adoption evidence: both native images in the integrity-verified 0.44.0 npm artifact, measured for #926 on an Azure Windows VM
         // (queue item 1119-210951-268956, after npm ci), have a Valid, timestamped (Microsoft Public RSA Time Stamping Authority)
         // Renaissance Analytics Authenticode signature: win32-x64 sha256 C8CE43E5…F7C, win32-arm64 02ABA367…CA0. The packaging
@@ -35,7 +35,8 @@ describe('prism-acp, shipped and signed', () => {
         // Renaissance Analytics: win32-x64 sha256 009E80A7…546735, win32-arm64 C7CDD75A…F6F688.
         // 0.48.0 (Tynn #1060; integrity sha512-RonztKb/…BYigow==): its supervisors' signatures are checked by the gate's Windows
         // packaging row (scripts/verify-windows-signatures.ps1), not read by hand here.
-        expect((JSON.parse(read('package.json')) as { dependencies: Record<string, string> }).dependencies['@particle-academy/prism-acp']).toBe('0.48.0');
+        // 0.50.1 (Tynn #1192; integrity sha512-FZc41dcP…yI/hNQ==): the same check.
+        expect((JSON.parse(read('package.json')) as { dependencies: Record<string, string> }).dependencies['@particle-academy/prism-acp']).toBe('0.50.1');
     });
 
     it('unpacks the prebuilt supervisors from the asar (the package picks by the machine, so an x64 Genie on ARM64 needs both)', () => {
