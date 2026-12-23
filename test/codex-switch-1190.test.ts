@@ -164,12 +164,15 @@ describe('the active Codex account changes under a running agent', () => {
         const w = world();
         await spoken(w);
         let kept: unknown = null;
-        w.onStop = () => { queueMicrotask(() => { kept = w.host.promptWith(w.record.id, 'in between', [], 'you'); }); };
+        // As the composer sends it (start-on-demand.ts): an agent with no session is started first, and a refusal sends nothing.
+        w.onStop = () => { delete w.onStop; queueMicrotask(() => { const up = w.host.start(w.record, dir); kept = up.ok ? w.host.promptWith(w.record.id, 'in between', [], 'you') : up; }); };
         w.switchTo(second());
         await until(() => said(w.runs[1]).includes('in between'));
         expect(kept).toEqual({ ok: true });
         expect(said(w.runs[1]).split('in between')).toHaveLength(2);
         expect(said(w.runs[0])).not.toContain('in between');
+        await w.host.moved();
+        expect([w.runs.length, w.host.refusals.get(w.record.id)]).toEqual([2, undefined]);
     });
 
     it('a switch while a turn runs: the turn ends where it is, and what was sent behind it goes to the new account', async () => {
