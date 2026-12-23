@@ -38,6 +38,7 @@ import { questionRead } from '../../core/question-drafts.js';
 import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
 import { Stream } from './Stream.js';
 import { personLine } from '../../core/person-text.js';
+import { readsOnPage } from '../../core/council-deck.js';
 import { councilRoute, isCouncilRoute } from '../../core/council-page.js';
 import { CouncilsSurface } from './CouncilsPage.js';
 import { headroomOf } from '../../core/headroom.js';
@@ -235,11 +236,11 @@ function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, on
                 <span className="font-mono">{personLine(workspace)}</span>
             </div>
             {item.answer.kind === 'inline' ? (
-                <ApprovalCard noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
+                <ApprovalCard compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
             ) : (
                 <p className="mt-1 text-[13px]">{personLine(read.title)}</p>
             )}
-            {isCouncilRoute(item.link) && onOpenCouncils ? <Button type="button" size="sm" icon="vote" data-mobile-council={item.id} onClick={() => onOpenCouncils(item.link!)} className={`mt-2 ${TOUCH}`}>Open</Button> : null}
+            {isCouncilRoute(item.link) && onOpenCouncils ? <Button type="button" size="sm" icon="vote" data-mobile-council={item.id} onClick={() => onOpenCouncils(item.link!)} className={`mt-2 ${TOUCH}`}>{readsOnPage(item) ? 'Read it' : 'Open'}</Button> : null}
             {questions ? (
                 <div data-mobile-question={item.id} className={`mt-2 ${QUESTION_TOUCH}`}>
                     {/* The Deck's rules (Tynn #1250): an update never takes the form, a question that left keeps what was written. */}

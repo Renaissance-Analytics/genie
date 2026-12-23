@@ -1347,7 +1347,7 @@ export function Shell({
                     ) : null}
                 </main>
                 </OnPageContext.Provider>
-                <ToastColumn leaveRoom={parsed.surface === 'councils'}>
+                <ToastColumn leaveRoom={parsed.surface === 'councils' || toasts.view.total > 0}>
                 {scoped ? null : <ErrorBoundary surface="Approvals">
                 <ApprovalToastStack
                     view={toasts.view}

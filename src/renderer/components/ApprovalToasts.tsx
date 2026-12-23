@@ -1,6 +1,7 @@
 import { Button } from '@particle-academy/react-fancy';
 import { useEffect, useReducer } from 'react';
 import { personLine } from '../../core/person-text.js';
+import { readsOnPage } from '../../core/council-deck.js';
 import { isCouncilRoute } from '../../core/council-page.js';
 import { refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import type { DeckItem } from '../../core/deck.js';
@@ -62,7 +63,7 @@ function workspaceOf(item: DeckItem, { workspaces, agents }: Pick<ApprovalToastS
     return { name: workspaceLabel(workspaces, known.id), color: item.workspaceColor ?? known.color };
 }
 
-function ToastCard({ item, busy, refusedAnswer: refused, onAnswer, onOpenAgent, onTrustWorkspace, workspaces, agents }: { item: DeckItem; busy: boolean } & Pick<ApprovalToastStackProps, 'refusedAnswer' | 'onAnswer' | 'onOpenAgent' | 'onTrustWorkspace' | 'workspaces' | 'agents'>) {
+function ToastCard({ item, refusedAnswer: refused, onAnswer, onOpenAgent, onTrustWorkspace, workspaces, agents }: { item: DeckItem } & Pick<ApprovalToastStackProps, 'refusedAnswer' | 'onAnswer' | 'onOpenAgent' | 'onTrustWorkspace' | 'workspaces' | 'agents'>) {
     const where = workspaceOf(item, { workspaces, agents });
     const options = item.answer.kind === 'inline' ? item.answer.options : [];
     return (
@@ -73,20 +74,22 @@ function ToastCard({ item, busy, refusedAnswer: refused, onAnswer, onOpenAgent, 
                 {/* The workspace's colour beside its name (genie#1300). */}
                 <WorkspaceSwatch color={where.color} />
                 <span data-approval-toast-workspace="" className="min-w-0 flex-1 truncate">{where.name}</span>
-                {onOpenAgent && item.agentId ? (
+                {onOpenAgent && item.agentId && !readsOnPage(item) ? (
                     <Button type="button" size="xs" variant="ghost" data-toast-open={item.id} onClick={() => onOpenAgent(item)} title={isCouncilRoute(item.link) ? 'Open it in its council' : "Open this agent's chat"}>Open</Button>
                 ) : null}
             </div>
             <ApprovalCard
                 flat
+                compact
                 noNote={item.noNote}
                 noteHint={item.noteHint}
                 approval={{ question: personLine(item.title), options, why: whyBesides(item, refused) }}
                 {...refusedOn(refused, item)}
                 lines={item.lines}
                 agentName={item.agentName ?? undefined}
-                // '' = an answer in flight: every option refuses a second press until the request leaves.
-                answering={busy ? '' : null}
+                // Never in flight: it leaves with the press (core/sent-answers.ts).
+                answering={null}
+                read={onOpenAgent && readsOnPage(item) ? <Button type="button" size="xs" icon="book-open" data-toast-open={item.id} onClick={() => onOpenAgent(item)} title="All of it, on its council's page">Read it</Button> : undefined}
                 onAnswer={(optionId, note) => onAnswer(item, optionId, note)}
                 onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined}
             />
@@ -110,7 +113,7 @@ export function ApprovalToastStack({ view, refusedAnswer, onAnswer, onExpand, on
         >
             {view.shown.map((item) => (
                 <div key={item.id} className="pointer-events-auto">
-                    <ToastCard item={item} busy={view.answering.includes(item.id)} refusedAnswer={refusedAnswer} onAnswer={onAnswer} onOpenAgent={onOpenAgent} onTrustWorkspace={onTrustWorkspace} workspaces={workspaces} agents={agents} />
+                    <ToastCard item={item} refusedAnswer={refusedAnswer} onAnswer={onAnswer} onOpenAgent={onOpenAgent} onTrustWorkspace={onTrustWorkspace} workspaces={workspaces} agents={agents} />
                 </div>
             ))}
             {view.more > 0 ? (
@@ -131,13 +134,12 @@ export function ApprovalToastStack({ view, refusedAnswer, onAnswer, onExpand, on
  * (not by the stack), because the agent's page and its chat need to know which approvals a toast carries — they show a
  * marker for those and no second set of buttons (agent-view.ts `approvalPlacement`).
  */
-export function useApprovalToasts(items: readonly DeckItem[], dnd: boolean): { view: ToastStackView; pressed: (item: DeckItem) => void; expand: (on: boolean) => void } {
+export function useApprovalToasts(items: readonly DeckItem[], dnd: boolean): { view: ToastStackView; expand: (on: boolean) => void } {
     // The first render already knows what arrived under DND, so nothing flashes on boot.
     const [state, dispatch] = useReducer(toastReducer, null, () => toastReducer(EMPTY_TOASTS, { kind: 'items', items, dnd }));
     useEffect(() => { dispatch({ kind: 'items', items, dnd }); }, [items, dnd]);
     return {
         view: toastView(state, items),
-        pressed: (item) => dispatch({ kind: 'answering', id: item.id }),
         expand: (on) => dispatch({ kind: 'expand', on }),
     };
 }

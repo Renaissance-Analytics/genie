@@ -1,6 +1,6 @@
 import { CouncilError, type Proposal, type TallyReason } from '../core/council/index.js';
 import {
-    COUNCIL_ACKNOWLEDGE, COUNCIL_APPROVE, COUNCIL_DECK_PREFIX, COUNCIL_LET_RUN, COUNCIL_REJECT, COUNCIL_REMOVE, COUNCILS_STOPPED_DISMISS, COUNCILS_STOPPED_ID, councilDeckItem, councilsStoppedItem, sentence, type CouncilAsk, type CouncilItemInput, type Words,
+    COUNCIL_ACKNOWLEDGE, COUNCIL_APPROVE, COUNCIL_DECK_PREFIX, COUNCIL_LET_RUN, COUNCIL_REJECT, COUNCIL_REMOVE, COUNCILS_STOPPED_DISMISS, COUNCILS_STOPPED_ID, councilDeckItem, councilsStoppedItem, type CouncilAsk, type CouncilItemInput, type Words,
 } from '../core/council-deck.js';
 import { appSenderId, appSenderLabel, type AppSource } from '../core/app-inbox.js';
 import { COUNCIL_SOURCE, type CouncilMail, type Frame, type MailRole } from '../core/council-mail.js';
@@ -327,20 +327,11 @@ export class CouncilNotices {
     }
 
     async #proposalWords(p: Proposal): Promise<Words> {
-        const name = this.#name(p.initiator), wrote = (what: string, text: string) => ({ label: `${name} wrote, ${what}`, text });
-        const list = (what: string, items: readonly string[]) => items.map((text, i) => wrote(items.length > 1 ? `${what} ${i + 1}` : what, text));
-        return {
-            who: name, held: await this.#held(p.initiator, wordsOf(p)), flagged: flagsIn(wordsOf(p)).length > 0,
-            lines: [wrote('title', p.title), wrote('summary', p.summary), wrote('what is voted on', p.approach), wrote('it touches', p.subjects.join(', ')), ...list('for it', p.pros), ...list('against it', p.cons), ...list('link', p.links)],
-        };
+        return { who: this.#name(p.initiator), title: p.title, held: await this.#held(p.initiator, wordsOf(p)), flagged: flagsIn(wordsOf(p)).length > 0 };
     }
 
     async #voteWords(v: SaidVote): Promise<Words> {
-        const name = this.#name(v.member), said = wordsIn(v);
-        const text = [
-            ...v.impacts.map((i) => `${i.severity} for ${i.target}${i.paths?.length ? ` (${i.paths.join(', ')})` : ''}${i.note ? `: ${i.note}` : ''}`), ...(v.reason ? [v.reason] : []), ...(v.alternative ? [`Instead: ${v.alternative}`] : []),
-        ].map(sentence).join(' ');
-        return { who: name, held: await this.#held(v.member, said), flagged: flagsIn(said).length > 0, lines: [{ label: `${name} objects`, text }] };
+        return { who: this.#name(v.member), title: null, held: await this.#held(v.member, wordsIn(v)), flagged: false };
     }
 
     /** THE PERSON'S ANSWER, from their Deck (deck-answer.ts, the only caller). A refusal is thrown in words, and the item stays. */
