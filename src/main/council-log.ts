@@ -176,10 +176,16 @@ export class CouncilLog {
         return this.#rows().map((row) => { const { seq, at, type, council } = JSON.parse(row.text) as CouncilEvent; return { seq, at, type, council }; });
     }
 
-    /** The event after `seq`, whole: for the store alone, since a body can hold a nonce. */
+    /**
+     * The event after `seq`, whole: for the store alone, since a body can hold a nonce. One that says it is another event than
+     * the one in its place is refused: whoever reads on from the number it gives would read it again for ever.
+     */
     after(seq: number): CouncilEvent | null {
-        const row = this.#db.prepare('SELECT text FROM events WHERE seq > ? ORDER BY seq LIMIT 1').get(seq) as { text: string } | undefined;
-        return row ? (JSON.parse(row.text) as CouncilEvent) : null;
+        const row = this.#db.prepare('SELECT seq, text FROM events WHERE seq > ? ORDER BY seq LIMIT 1').get(seq) as Pick<Row, 'seq' | 'text'> | undefined;
+        if (!row) return null;
+        const event = JSON.parse(row.text) as CouncilEvent;
+        if (event.seq !== row.seq) throw changed(`event ${row.seq} is not what was written`);
+        return event;
     }
 
     /** When the last event of this type was recorded whose body says all of `body`; null when there is none. */
