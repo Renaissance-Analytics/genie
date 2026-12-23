@@ -283,7 +283,7 @@ describe('standards, corrected', () => {
     it('SOC 2 is a report, for few readers, over a period long enough', () => {
         const soc2 = obligation('OBL-SOC2');
         expect(soc2.nature).toBe('attestation');
-        expect(soc2.answers!.find((a) => /certification/i.test(a.ask))?.answer).toMatch(/^No.*attestation report/i);
+        expect(soc2.answers!.find((a) => /certification/i.test(a.ask))?.answer).toMatch(/^SOC 2 is a report by an auditor, and not a certification\..*attestation report/i);
         expect(soc2.answers!.find((a) => /publish/i.test(a.ask))?.answer).toMatch(/restricted.*SOC 3/i);
         expect(requirement('REQ-SOC2-PERIOD').summary).toMatch(/two months/);
         expect(requirement('REQ-SOC2-PERIOD').source_ids).toEqual(['SRC-SOC2-GUIDE']);

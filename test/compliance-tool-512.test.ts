@@ -152,7 +152,7 @@ describe('each action', () => {
         const g = run();
         // Its words are those of "Is a draft or a proposal already the law?", and it asks something else: only a reader sees that.
         const said = await g.a('ask', { question: 'Do we already have a draft of the law?' });
-        expect(said).toMatchObject({ ok: true, state: 'answered', says: expect.stringMatching(/for the question in its `asks`.*take no yes or no from it.*read the records/i) });
+        expect(said).toMatchObject({ ok: true, state: 'answered', says: expect.stringMatching(/for the question in its `asks`, which may not be the one you asked.*take no yes or no from it.*read the records/i) });
         expect(said.answers.map((a: Answer) => a.asks)).toEqual(['Is a draft or a proposal already the law?']);
         expect(claimsIn(said.says)).toEqual([]);
     });

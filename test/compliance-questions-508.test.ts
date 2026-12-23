@@ -16,6 +16,9 @@ const TODAY = '2026-12-23';
 const ask = (question: string, content: ComplianceContent = SHIPPED, today = TODAY) => askCompliance(content, question, today);
 const records = new Map(COMPLIANCE_KINDS.flatMap((kind) => SHIPPED[kind].map((r) => [r.id as RecordId, r] as const)));
 
+/** Two questions get this answer, "Is SOC 2 a certification?" and "Is a SOC 2 certification a report?": a no at its start is wrong for one of them. */
+const SOC2_STARTS = /^SOC 2 is a report by an auditor, and not a certification\./;
+
 interface Expected {
     readonly asked: string;
     readonly reworded: string;
@@ -33,7 +36,7 @@ const EIGHT: readonly Expected[] = [
         asked: 'Is SOC 2 a certification?',
         reworded: 'Can we tell customers that we are SOC 2 certified?',
         on: 'OBL-SOC2',
-        answer: [/^No\b/, /attestation report/i, /CPA firm/, /nobody issues a certificate/i],
+        answer: [SOC2_STARTS, /attestation report/i, /CPA firm/, /nobody issues a certificate/i],
         distinctions: [['REQ-SOC2-DESCRIPTION', /report is about that description/i], ['REQ-SOC2-PERIOD', /period/i], ['OBL-ISO27001', /certif/i]],
         sources: ['SRC-SOC2-GUIDE'],
         limits: /drafts for 2027.*not read/i,
@@ -254,6 +257,7 @@ const NEAR: readonly (readonly [string, RecordId])[] = [
     ['Should we get SOC 2 certified?', 'OBL-SOC2'],
     ['Is SOC 2 certification a requirement?', 'OBL-SOC2'],
     ['Isn\'t SOC 2 a certification?', 'OBL-SOC2'],
+    ['Is a SOC 2 certification an opinion?', 'OBL-SOC2'],
     ['Must we publish our SOC 2 report?', 'OBL-SOC2'],
 
     ['Can we use HITRUST for HIPAA?', 'OBL-HITRUST'],
@@ -305,7 +309,6 @@ const NO = /^(?:no|not|none|nobody|nothing|never|neither)\b/i;
  * that opens with a no: the question, the one whose answer it must not get, and the words that are in the text only.
  */
 const IN_THE_TEXT: readonly (readonly [string, string, readonly string[]])[] = [
-    ['Is a SOC 2 certification an opinion?', 'Is SOC 2 a certification?', ['opinion']],
     ['Was a certificate for the 2013 edition still good in 2025?', 'Is a certificate for the 2013 edition still good?', ['2025']],
     ['Must we give a reason for every control in Annex A?', 'Must we have every control in Annex A?', ['reason']],
     ['Must we compare every control with Annex A?', 'Must we have every control in Annex A?', ['compare']],
@@ -323,7 +326,7 @@ const IN_THE_TEXT: readonly (readonly [string, string, readonly string[]])[] = [
 describe('a word that is in the answer\'s text only', () => {
     it('every answer that opens with a no has a near miss here, one written later too', () => {
         const opens = ANSWERS.filter((a) => NO.test(a.answer)).map((a) => a.ask);
-        expect(opens.length).toBe(12);
+        expect(opens.length).toBe(11);
         expect([...new Set(IN_THE_TEXT.map(([, of]) => of))].sort()).toEqual([...opens].sort());
     });
 
@@ -371,6 +374,15 @@ describe('a question that is nearly one of them', () => {
         ['Is the breach deadline 96 hours?', 'OBL-GDPR'],
         ['Has the HIPAA Security Rule already changed?', 'OBL-HIPAA'],
     ] as const)('one that asks the same gets the answer: %s', (question, id) => { expect(answered(question).record.id).toBe(id); });
+});
+
+describe('asked either way round', () => {
+    it.each(['Is a SOC 2 certification a report?', 'Is a SOC 2 report a certification?', 'Is SOC 2 a certification?'])('the answer starts right: %s', (question) => {
+        const { asks, answer } = answered(question);
+        expect(asks).toBe('Is SOC 2 a certification?');
+        expect(answer).toMatch(SOC2_STARTS);
+        expect(answer).not.toMatch(NO);
+    });
 });
 
 describe('the records behind it', () => {
