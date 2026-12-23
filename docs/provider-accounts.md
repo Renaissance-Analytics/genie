@@ -119,8 +119,9 @@ main folder. `src/main/claude-settings-follow.ts` passes on an allow-list, befor
   sign-in in it. An update made in the main account is in use at the next start; one made in the account stays the account's;
 - permission rules, model and look, hooks and the status line as keys in the account's own `settings.json`. A hook follows with every
   setting Claude Code has for one (`if`, `args`, `shell` and so on), or not at all: without its condition it would run more often.
+  One with a setting Genie does not know stays, and so does an HTTP hook; the status line the same. Settings gives the reason.
   With `disableAllHooks` in the main settings, no hook and no status line is passed on. An account with hooks or a status line of its
-  own keeps those.
+  own keeps those, and Settings names it.
 
 `settings.json` is never linked or copied. `env`, `apiKeyHelper` and the other key commands, MCP servers, sign-ins and any key not
 on the list never follow, and a rule or hook that looks as if it holds a key stays behind; Settings says how many.

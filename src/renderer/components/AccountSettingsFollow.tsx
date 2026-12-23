@@ -41,6 +41,7 @@ export function AccountSettingsFollow({ provider, view, onAct }: { provider: str
             </div>
             {view.missing ? <Callout color="amber" icon={<Icon name="info" size="sm" />} data-follow-missing="">{view.missing}</Callout> : null}
             {view.stayed ? <p data-follow-stayed="" className="text-[var(--fg-3)]">{view.stayed}</p> : null}
+            {view.own ? <p data-follow-own="" className="text-[var(--fg-3)]">{view.own}</p> : null}
             {refused ? <AccountFailure reason={refused.reason} onRetry={() => act(refused.action)} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.action.kind }} /> : null}
             {view.mode === 'choose' ? (
                 <ul className="flex flex-col divide-y divide-[var(--border-1)]">

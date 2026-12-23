@@ -1,9 +1,9 @@
 import type { AccountRecord } from '../core/accounts.js';
 import {
-    ACCOUNT_SETTINGS_FOLLOW_SETTING, ACCOUNT_SETTINGS_LEFT_SETTING, followChoiceOf, followProvider, foundWords, leftBehind, leftSeen, missingStops, stayedBehind, withFollowChoice, withLeftSeen,
-    type AccountSettingsFollowView, type FollowFound, type FollowMode, type FollowPartId,
+    ACCOUNT_SETTINGS_FOLLOW_SETTING, ACCOUNT_SETTINGS_LEFT_SETTING, followChoiceOf, followProvider, foundWords, leftBehind, leftSeen, missingStops, ownKept, stayedBehind, withFollowChoice, withLeftSeen,
+    type AccountSettingsFollowView, type FollowFound, type FollowMode, type FollowOwn, type FollowPartId,
 } from '../core/account-settings-follow.js';
-import { applyClaudeFollow, findClaudeSettings } from './claude-settings-follow.js';
+import { applyClaudeFollow, findClaudeSettings, ownInClaudeFolder } from './claude-settings-follow.js';
 
 /**
  * THE PERSON'S SETTINGS, FOLLOWING A SWITCH (Tynn #1182): the choice kept, the accounts' folders made to match it, and what the
@@ -15,8 +15,10 @@ import { applyClaudeFollow, findClaudeSettings } from './claude-settings-follow.
 export interface SettingsFollower {
     readonly apply: (input: { readonly main: string; readonly dir: string; readonly parts: readonly FollowPartId[] }) => { problems: string[] };
     readonly find: (main: string) => FollowFound;
+    /** What the account in `dir` has its own of, so that the main one's does not follow there. */
+    readonly own: (main: string, dir: string) => FollowOwn;
 }
-export const SETTINGS_FOLLOWERS: Readonly<Record<string, SettingsFollower>> = { claude: { apply: applyClaudeFollow, find: findClaudeSettings } };
+export const SETTINGS_FOLLOWERS: Readonly<Record<string, SettingsFollower>> = { claude: { apply: applyClaudeFollow, find: findClaudeSettings, own: ownInClaudeFolder } };
 
 export interface SettingsFollowPorts {
     readonly followers?: Readonly<Record<string, SettingsFollower>>;
@@ -35,7 +37,7 @@ const FOUND_MS = 10_000;
 export class SettingsFollow {
     readonly #p: SettingsFollowPorts;
     readonly #followers: Readonly<Record<string, SettingsFollower>>;
-    readonly #found = new Map<string, { at: number; found: FollowFound }>();
+    readonly #found = new Map<string, { at: number; found: FollowFound; own: ReadonlyMap<string, FollowOwn> }>();
     readonly #said = new Map<string, string>();
 
     constructor(ports: SettingsFollowPorts) { this.#p = ports; this.#followers = ports.followers ?? SETTINGS_FOLLOWERS; }
@@ -80,26 +82,28 @@ export class SettingsFollow {
         const accounts = this.#p.accounts().filter((a) => a.provider === provider);
         if (it === null || known === null || !accounts.some((a) => a.configDir !== undefined)) return null;
         const choice = followChoiceOf(this.#p.setting(ACCOUNT_SETTINGS_FOLLOW_SETTING), provider);
-        const found = this.#look(provider, it);
+        const { found, own } = this.#look(provider, it);
         const home = accounts.find((a) => a.configDir === undefined && a.identity.email !== null);
         const main = home?.label ?? 'the first account';
         const active = accounts.find((a) => a.id === this.#p.activeId(provider));
         const left = active?.configDir !== undefined ? leftBehind({ choice, found, main, on: active.label }) : null;
         const others = { choice, found, main, on: 'your other accounts' };
         const missing = missingStops(others), stayed = stayedBehind(others);
+        const kept = ownKept({ choice, main, accounts: accounts.flatMap((a) => { const has = own.get(a.id); return has ? [{ label: a.label, ...has }] : []; }) });
         return {
-            mode: choice.mode, main, ...(missing !== null ? { missing } : {}), ...(stayed !== null ? { stayed } : {}),
+            mode: choice.mode, main, ...(missing !== null ? { missing } : {}), ...(stayed !== null ? { stayed } : {}), ...(kept !== null ? { own: kept } : {}),
             parts: known.parts.map((p) => ({ id: p.id, on: choice.parts.includes(p.id), found: foundWords(p.id, found) })),
             ...(left !== null && left.key !== leftSeen(this.#p.setting(ACCOUNT_SETTINGS_LEFT_SETTING), provider) ? { left } : {}),
         };
     }
 
     /** Read at most every ten seconds: a window asks for its accounts often. */
-    #look(provider: string, it: { follower: SettingsFollower; main: string }): FollowFound {
+    #look(provider: string, it: { follower: SettingsFollower; main: string }): { readonly found: FollowFound; readonly own: ReadonlyMap<string, FollowOwn> } {
         const now = (this.#p.now ?? Date.now)(), last = this.#found.get(provider);
-        if (last && now - last.at < FOUND_MS) return last.found;
-        const found = it.follower.find(it.main);
-        this.#found.set(provider, { at: now, found });
-        return found;
+        if (last && now - last.at < FOUND_MS) return last;
+        const own = new Map(this.#p.accounts().flatMap((a) => (a.provider === provider && a.configDir !== undefined ? [[a.id, it.follower.own(it.main, a.configDir)] as const] : [])));
+        const look = { at: now, found: it.follower.find(it.main), own };
+        this.#found.set(provider, look);
+        return look;
     }
 }

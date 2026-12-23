@@ -530,7 +530,9 @@ try {
         // A PASSWORD TYPED IN A DENY RULE (Tynn #1186): neither it nor what would run the denied command unasked is passed on, and both are said.
         const settings = JSON.parse(readFileSync(join(mainDir, 'settings.json'), 'utf8'));
         put('settings.json', JSON.stringify({ ...settings, permissions: { allow: ['Bash(npm test:*)', 'Bash(mkdir -p build)', 'Bash(docker run -p 8080:80 x)', 'Bash(curl *)', 'Bash(sshpass -p PLANTEDTWO ssh host)'], deny: ['Bash(curl -u me:PLANTEDTWO *)', 'Read(./.env)'], defaultMode: 'bypassPermissions' },
-            hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done' }, { type: 'command', command: 'curl -u me:PLANTEDTWO https://example.invalid' }] }] } }));
+            hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done' }, { type: 'command', command: 'curl -u me:PLANTEDTWO https://example.invalid' }, { type: 'http', url: 'https://example.invalid' }] }] } }));
+        // Team API gets a hook of its own (Tynn #1243).
+        writeFileSync(join(dirOf(TEAM), 'settings.json'), JSON.stringify({ ...own(TEAM), hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo team' }] }] } }));
         await sleep(10_500);
         await closePopover(cdp);
         await cdp.evaluate(`window.location.hash = '#genie://settings/providers'; true`);
@@ -540,7 +542,9 @@ try {
         const said = await waitFor(cdp, [has, `${FOLLOW} [data-follow-missing]`], 15_000) ? await cdp.evaluate(textOf, `${FOLLOW} [data-follow-missing]`) : 'nothing';
         check(DENIED.test(said) && (await cdp.evaluate(textOf, FOLLOW)).includes('can still run hooks and MCP servers of its own.'), '56. Settings says the deny rule is missing on the other accounts, and that a plugin brings its MCP servers', said);
         const STAYED = `${FOLLOW} [data-follow-stayed]`, kept = (await cdp.evaluate(textOf, STAYED)) || 'nothing';
-        check(/^1 hook and 1 allow rule may hold a key, so they stay with .+[.] Agents on your other accounts run without them[.]$/.test(kept) && hooksOf(LAB).includes('echo done') && !hooksOf(LAB).includes('curl'), '56b. and in plain words what may hold a key and stays (Tynn #1243)', kept);
+        check(/^1 hook and 1 allow rule may hold a key, so they stay with .+[.] 1 hook is of a kind Genie does not pass on, so it stays too[.] Agents on your other accounts run without them[.]$/.test(kept) && hooksOf(LAB).includes('echo done') && !hooksOf(LAB).includes('curl'), '56b. and in plain words what stays and why (Tynn #1243)', kept);
+        const ownSaid = (await cdp.evaluate(textOf, `${FOLLOW} [data-follow-own]`)) || 'nothing';
+        check(/^Team API keeps its own hooks, so those from .+ do not follow there[.]$/.test(ownSaid) && hooksOf(TEAM).includes('echo team') && !hooksOf(TEAM).includes('echo done'), '56c. and that Team API keeps its own hooks', ownSaid);
         await show();
         await cdp.shot('claude-accounts-1186-settings.png');
         await cdp.evaluate(`window.location.hash = '#genie://dashboard'; true`);

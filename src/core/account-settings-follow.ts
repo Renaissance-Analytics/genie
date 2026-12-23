@@ -108,10 +108,12 @@ export interface FollowFound {
     /** so these stay too: the allow rules that would run what those name unasked, and a permission mode that would. */
     readonly heldAllow: number;
     readonly heldMode: boolean;
-    /** Of the hooks and status line, those that stay behind even when that part follows, for the same reason. */
+    /** Of the hooks and status line, those that stay behind even when that part follows, for the same reason, */
     readonly keyedHooks: number;
-    /** Whether the status line is one of them. */
-    readonly keyedStatusLine: boolean;
+    /** those that are of a kind that is not passed on, */
+    readonly otherHooks: number;
+    /** and for which of the two the status line does. */
+    readonly statusLineStays: 'keyed' | 'other' | null;
 }
 
 /** What the windows draw of it: the choice, what was found, and what stayed behind. */
@@ -122,8 +124,10 @@ export interface AccountSettingsFollowView {
     readonly parts: ReadonlyArray<{ readonly id: FollowPartId; readonly on: boolean; readonly found: string }>;
     /** What the other accounts are not kept from, while permission rules follow: said in Settings for as long as it is so. */
     readonly missing?: string | undefined;
-    /** What may hold a key and so does not follow, though its part does: said in Settings only. */
+    /** What does not follow though its part does, and why: said in Settings only. */
     readonly stayed?: string | undefined;
+    /** Which accounts keep hooks or a status line of their own: said in Settings only. */
+    readonly own?: string | undefined;
     /** The notice after a switch, until it is put away. */
     readonly left?: { readonly key: string; readonly words: string } | undefined;
 }
@@ -152,23 +156,39 @@ export function missingStops(input: { readonly choice: FollowChoice; readonly fo
     return said.join(' ');
 }
 
+const listed = (things: readonly string[]): string => (things.length > 1 ? `${things.slice(0, -1).join(', ')} and ${things.at(-1)}` : things[0] ?? '');
+const sentence = (words: string): string => `${words[0]!.toUpperCase()}${words.slice(1)}`;
+
 /**
- * WHAT MAY HOLD A KEY AND SO STAYS, though its part follows, or `null` (Tynn #1243). Agents elsewhere run without it and nothing is freer
- * for that, so it is said in Settings, not after each switch. What the person kept apart is not said: the choice itself shows it.
+ * WHAT STAYS THOUGH ITS PART FOLLOWS, and why, or `null` (Tynn #1243). Agents elsewhere run without it and nothing is freer for that, so
+ * it is said in Settings, not after each switch. What the person kept apart is not said: the choice itself shows it.
  */
 export function stayedBehind(input: { readonly choice: FollowChoice; readonly found: FollowFound; readonly main: string; readonly on: string }): string | null {
-    const { choice, found, main, on } = input;
-    const things: string[] = [];
-    let count = 0;
-    if (choice.parts.includes('hooks')) {
-        const hooks = found.keyedHooks - (found.keyedStatusLine ? 1 : 0);
-        if (hooks > 0) { things.push(some(hooks, 'hook')); count += hooks; }
-        if (found.keyedStatusLine) { things.push('the status line'); count += 1; }
-    }
-    if (choice.parts.includes('permissions') && found.keyedRules > 0) { things.push(some(found.keyedRules, 'allow rule')); count += found.keyedRules; }
-    if (count === 0) return null;
-    const list = things.length > 1 ? `${things.slice(0, -1).join(', ')} and ${things.at(-1)}` : things[0]!;
-    return `${list[0]!.toUpperCase()}${list.slice(1)} may hold a key, so ${count === 1 ? 'it stays' : 'they stay'} with ${main}. Agents on ${on} run without ${count === 1 ? 'it' : 'them'}.`;
+    const { choice, found, main, on } = input, line = choice.parts.includes('hooks') ? found.statusLineStays : null;
+    const those = (hooks: number, withLine: boolean, rules: number) => {
+        const only = hooks - (withLine ? 1 : 0);
+        return { count: hooks + rules, words: listed([...(only > 0 ? [some(only, 'hook')] : []), ...(withLine ? ['the status line'] : []), ...(rules > 0 ? [some(rules, 'allow rule')] : [])]) };
+    };
+    const hooks = choice.parts.includes('hooks');
+    const keyed = those(hooks ? found.keyedHooks : 0, line === 'keyed', choice.parts.includes('permissions') ? found.keyedRules : 0);
+    const other = those(hooks ? found.otherHooks : 0, line === 'other', 0);
+    if (keyed.count + other.count === 0) return null;
+    const said: string[] = [];
+    if (keyed.count > 0) said.push(`${sentence(keyed.words)} may hold a key, so ${keyed.count === 1 ? 'it stays' : 'they stay'} with ${main}.`);
+    if (other.count > 0) said.push(`${sentence(other.words)} ${other.count === 1 ? 'is' : 'are'} of a kind Genie does not pass on, so ${other.count === 1 ? 'it stays' : 'they stay'} ${keyed.count > 0 ? 'too' : `with ${main}`}.`);
+    return `${said.join(' ')} Agents on ${on} run without ${keyed.count + other.count === 1 ? 'it' : 'them'}.`;
+}
+
+/** Which of the hooks and status line that would follow an account has its own of instead. */
+export interface FollowOwn { readonly hooks: boolean; readonly statusLine: boolean }
+
+/** WHERE THE MAIN ONE'S DO NOT FOLLOW because the account has its own (Tynn #1243), in one line for all accounts, or `null`. */
+export function ownKept(input: { readonly choice: FollowChoice; readonly main: string; readonly accounts: ReadonlyArray<FollowOwn & { readonly label: string }> }): string | null {
+    const has = input.choice.parts.includes('hooks') ? input.accounts.filter((a) => a.hooks || a.statusLine) : [], [first] = has;
+    if (first === undefined) return null;
+    if (has.length > 1) return `${listed(has.map((a) => a.label))} keep hooks or a status line of their own, so those from ${input.main} do not follow there.`;
+    const what = [...(first.hooks ? ['hooks'] : []), ...(first.statusLine ? ['status line'] : [])].join(' and ');
+    return `${first.label} keeps its own ${what}, so ${first.hooks ? `those from ${input.main} do` : `the one from ${input.main} does`} not follow there.`;
 }
 
 /** THE NOTICE AFTER A SWITCH, or `null`: only a missing deny or ask rule, which makes the account freer (Tynn #1243). */
