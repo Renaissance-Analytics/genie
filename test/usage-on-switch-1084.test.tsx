@@ -119,7 +119,7 @@ describe('the account an agent and its readings are really on is named', () => {
     it('the stream\'s rate-limit line names the account the reading came from', () => {
         expect(headroomLine(room, 'wish+ai@')).toMatch(/67% of 7d window left on wish\+ai@ · resets /);
         // CONTROL: with no account named, the line is as before.
-        expect(headroomLine(room)).toMatch(/^max · 67% of 7d window left · resets /);
+        expect(headroomLine(room)).toMatch(/^Max or Ultra · 67% of 7d window left · resets /);
     });
 
     it('the agent header names its account; one still on the old account says where it switches to, with no button', () => {

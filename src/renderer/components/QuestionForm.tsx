@@ -7,7 +7,8 @@ import type { DeckItem } from '../../core/deck.js';
 import { toggleChoice, unansweredCount } from '../../core/deck-resolve.js';
 import { carryDraft, draftMessage, questionChanged, questionRead, writeDraft, type QuestionDraft } from '../../core/question-drafts.js';
 import { isRemoteQuestionId } from '../../core/remote-question-id.js';
-import { copyText, copyWords, type CopyState } from './CopyText.js';
+import type { CopyState } from './ChatProse.js';
+import { copyText, copyWords } from './CopyText.js';
 import { imageTypeOf } from '../../core/prompt-content.js';
 import { QUESTION_IMAGE_COUNT_REFUSAL, QUESTION_IMAGE_LIMITS, questionImageRefusal, type QuestionImageDraft } from '../../core/question-images.js';
 
@@ -92,14 +93,24 @@ export interface QuestionFormProps {
 }
 
 const NO_DRAFT: QuestionDraft = { selections: [], notes: [] };
+const startFrom = (initial: QuestionDraft | undefined, item: DeckItem): QuestionDraft => (!initial ? NO_DRAFT : initial.item || (initial.revision ?? 0) === (item.revision ?? 0) ? initial : carryDraft(initial, item));
 /** A line above the questions about the question itself; the first one stays in view while the form scrolls. */
 const NOTICE = 'm-0 rounded-md border border-[var(--border-2)] bg-[var(--bg-2)] px-3 py-2 text-[12px] text-[var(--fg-2)]';
 
 export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel = 'Cancel', cancelKey, onDismiss, refusal = null, initial, showHeaders = true, onDraft, onTell, onLetGo, wide = false, fill = false, submitLabel = 'Answer' }: QuestionFormProps) {
     // What the person has written, with the version of the question they wrote it on (core/question-drafts.ts). A draft kept
     // for another version, without that version, has only its places to go by.
-    const [draft, setDraft] = useState<QuestionDraft>(() => (!initial ? NO_DRAFT : initial.item || (initial.revision ?? 0) === (item.revision ?? 0) ? initial : carryDraft(initial, item)));
+    const [draft, setDraft] = useState<QuestionDraft>(() => startFrom(initial, item));
     const written = useRef(draft);
+    // A draft that comes back from the device after the form is drawn is taken up, unless the person has begun (Tynn #1250).
+    const begun = useRef(false);
+    const started = useRef(initial);
+    useEffect(() => {
+        if (!initial || begun.current || started.current === initial) return;
+        started.current = initial;
+        written.current = startFrom(initial, item);
+        setDraft(written.current);
+    }, [initial, item]);
     const read = questionRead(item, draft);
     const changed = questionChanged(item, draft);
     const questions = read.answer.kind === 'form' ? (read.answer.questions ?? null) : null;
@@ -127,6 +138,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
     if (!questions) return null;
 
     const keep = (next: QuestionDraft) => {
+        begun.current = true;
         written.current = next;
         setDraft(next);
         onDraft?.(next);

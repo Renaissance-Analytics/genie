@@ -116,7 +116,8 @@ import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobi
 import { useAskOnce } from './use-councils.js';
 import { offerKeep, phonePlatform } from '../core/pairing-guide.js';
 import { answerDeckForm, answerWaiting } from './deck-answer.js';
-import { answerGoing, answersOf, useWithLeftAnswers } from './kept-answers.js';
+import { answerGoing, answersOf, keepAnswersWith, useWithLeftAnswers } from './kept-answers.js';
+import { deviceAnswers } from './kept-answers-device.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
 import { waitingHere } from '../core/compliance-view.js';
@@ -773,6 +774,8 @@ export function App({ bridge }: AppProps) {
     const [entry] = useState<MobileEntry>(() =>
         typeof window === 'undefined' ? { kind: 'desktop' } : mobileEntry(window.location, (bridge ?? window.genie) !== undefined),
     );
+    // What is written in a question is kept on this device, whichever app this is (Tynn #1250).
+    useEffect(() => { const device = deviceAnswers(); if (device) void keepAnswersWith(device).catch((error: unknown) => { console.warn('[genie] what was written in questions could not be read:', error); }); }, []);
     return entry.kind === 'mobile' ? <MobileApp entry={entry} /> : <DesktopApp bridge={bridge} />;
 }
 
@@ -2214,7 +2217,7 @@ function DesktopApp({ bridge }: AppProps) {
     // chatTailStart) — the flyout says how many, and asks for more when the person pages into earlier history.
     const [chatLines, setChatLines] = useState(CHAT_LIVE_LINES);
     // And the messages from before the ledger, read from the log as the chat needs them (Tynn #1252).
-    const olderChat = useOlderChat(resolvedBridge, chatDetail, chatLines);
+    const olderChat = useOlderChat(resolvedBridge ?? null, chatDetail, chatLines);
     // NOT ON EVERY ESTATE SNAPSHOT (genie#1340): the thread reads only the agents' ids, names and fidelity, and the
     // snapshot changes whenever any agent's status does — twenty times a second with eleven at work. Keyed on what it
     // reads, the list it is given changes only when one of those does.

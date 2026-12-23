@@ -11,7 +11,8 @@
  * the update also moves the question's row under another one.
  *
  * Shots: 01-updated-while-typing, 02-new-version, 03-withdrawn-while-typing (the question window), 04-deck-updated-while-typing,
- * 05-deck-withdrawn-while-typing, 06-agent-mail (the main window). Exit 0 all proven; 1 a check failed; 2 cannot run here.
+ * 05-deck-withdrawn-while-typing, 06-agent-mail (the main window). Then Genie's window process is KILLED while a question holds
+ * text in both places, and opened again: 07-window-after-restart, 08-deck-after-restart (point 5: on disk, on this device). Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
 import { callFunction } from './cdp-call.mjs';
 import { isGeniePage, mainWindow } from './cdp-main-window.mjs';
@@ -111,7 +112,8 @@ const env = {
 for (const key of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN']) delete env[key];
 const electron = createRequire(import.meta.url)('electron');
 const logFd = openSync(join(OUT, 'electron.log'), 'a');
-const app = spawn(electron, ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=basic']), `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: !WIN, windowsHide: false });
+const launch = () => spawn(electron, ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=basic']), `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: !WIN, windowsHide: false });
+let app = launch();
 
 const processes = () => (WIN ? '' : spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout ?? '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(' '); return { pid: Number(l.slice(0, i)), args: l.slice(i + 1) }; });
 /** A process of this run: its environment names this run's GENIE_HOME (Linux, /proc). */
@@ -233,8 +235,8 @@ const inTime = (run) => run.arrivedAt > 0 && run.arrivedAt < run.keys;
 const mailTo = async () => { const key = [AGENT.id, 'human'].sort().join('|'); const data = JSON.parse(await main.evaluate((k) => window.genieTest.features.act({ kind: 'inbox.thread', key: k, limit: 20 }).then((d) => JSON.stringify(d?.inbox?.thread ?? null)), key)); return (data?.messages ?? []).filter((m) => m.from === 'human').map((m) => m.text ?? ''); };
 async function mailWith(pattern) { for (const until = Date.now() + 20_000; Date.now() < until;) { const m = (await mailTo()).find((t) => pattern.test(t)); if (m) return m; await sleep(400); } return null; }
 
-let failed = false;
-try {
+/** The main window of the app that is running, connected and past its What's New. */
+async function mainOpened(label) {
     const page = await (async () => { const until = Date.now() + 90_000; while (Date.now() < until) { try { const p = mainWindow(await targets()); if (p) return p; } catch { /* not up */ } await sleep(500); } return null; })();
     if (!page) throw new Error('the Electron window never appeared on its debugger port');
     main = await Cdp.connect(page.webSocketDebuggerUrl);
@@ -242,23 +244,34 @@ try {
     await main.send('Page.enable');
     await main.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await waitForPageProbe(main);
-    check('0. the app is up, on a seeded home of its own', await has(main, 'the Dashboard', '[data-surface="dashboard"]', 60_000));
+    check(label, await has(main, 'the Dashboard', '[data-surface="dashboard"]', 60_000));
     if (await has(main, "the What's new window (if it shows)", '[data-action="whats-new-close"]', 15_000)) {
         const closed = await closeWhatsNew((e) => main.evaluate(e));
         check("0b. the What's new window is closed with its Close button", closed.closed);
     }
+}
+/** The question window, connected, with its form drawn; `null` when none opens in time. */
+async function questionOpened(ms = 60_000) {
+    let t = null;
+    for (const until = Date.now() + ms; !t && Date.now() < until;) { try { t = await questionTarget(); } catch { /* not up */ } if (!t) await sleep(500); }
+    if (t === null) return null;
+    const cdp = await Cdp.connect(t.webSocketDebuggerUrl);
+    await cdp.send('Runtime.enable');
+    await cdp.send('Page.enable');
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    return cdp;
+}
+
+let failed = false;
+try {
+    await mainOpened('0. the app is up, on a seeded home of its own');
 
     writeFileSync(ASK_MARKER, JSON.stringify({ owner: process.pid, questions: ENGINE, quiet: true }));
     await main.evaluate((id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), AGENT.id);
     await waitOn(main, `${AGENT.key}'s session`, [(id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), AGENT.id], 60_000);
     await main.evaluate((id) => window.genieTest.prompt(id, 'ask me which engine to use').then((r) => JSON.stringify(r)), AGENT.id);
-    let qt = null;
-    for (const until = Date.now() + 60_000; !qt && Date.now() < until;) { try { qt = await questionTarget(); } catch { /* not up */ } if (!qt) await sleep(500); }
-    if (!check('1. the agent asked and the question window opened', qt !== null, answers().slice(-300))) throw new Error('no question window');
-    ask = await Cdp.connect(qt.webSocketDebuggerUrl);
-    await ask.send('Runtime.enable');
-    await ask.send('Page.enable');
-    await ask.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    ask = await questionOpened() ?? undefined;
+    if (!check('1. the agent asked and the question window opened', ask !== undefined, answers().slice(-300))) throw new Error('no question window');
     const engineId = await nthId(1);
     const WINDOW = '[data-question-window]';
     await has(ask, 'the question', `${WINDOW} [data-question-note="0"]`, 20_000);
@@ -333,6 +346,39 @@ try {
     await main.evaluate((hash) => { window.location.hash = hash; return true; }, `genie://dashboard?inbox=${encodeURIComponent([AGENT.id, 'human'].sort().join('|'))}`);
     check('25. the agent\'s inbox shows the version answered', await waitOn(main, 'the answer in the Inbox', () => document.body.innerText.includes('Answer to version 1 of your question'), 15_000));
     await shot(main, '06-agent-mail');
+
+    // GENIE KILLED AND OPENED AGAIN, with something written in both places. Killed, not quit: nothing gets to say goodbye.
+    await main.evaluate(() => { window.location.hash = 'genie://dashboard'; return true; });
+    agentCalls({ action: 'ask', questions: question('Queue', 'Which queue should the workers use?', ['Redis', 'Database']) });
+    const queueId = await nthId(4);
+    const QUEUE_ROW = `[data-deck-item="${queueId}"]`;
+    ask = await questionOpened() ?? undefined;
+    if (!check('26. the question window opened on the next question', ask !== undefined && await has(ask, 'its form', `[data-question-window="${queueId}"] [data-question-note="0"]`))) throw new Error('no question window');
+    await click(ask, '[data-question-option="Database"]');
+    await click(ask, '[data-question-note="0"]');
+    await type(ask, 'one less thing to run');
+    if (!(await main.evaluate((sel) => Boolean(document.querySelector(sel)), QUEUE_ROW))) await click(main, BADGE);
+    await has(main, 'the question on the Dashboard', `${QUEUE_ROW} [data-question-note="0"]`);
+    await click(main, `${QUEUE_ROW} [data-question-note="0"]`);
+    await type(main, 'ask me again on Monday');
+    // Longer than the pause after which it is written.
+    await sleep(1_000);
+    ask.close(); ask = undefined; main.close();
+    const was = app.pid;
+    app.kill('SIGKILL');
+    for (const until = Date.now() + 20_000; app.exitCode === null && app.signalCode === null && Date.now() < until;) await sleep(100);
+    app = launch();
+    await mainOpened('27. Genie was killed and is open again');
+    ask = await questionOpened() ?? undefined;
+    const back = proof.seen.back = ask && await has(ask, 'its form', `[data-question-window="${queueId}"] [data-question-note="0"]`) ? await seen(ask, WINDOW) : null;
+    check('28. the question window has the text and the pick', app.pid !== was && back?.text === 'one less thing to run' && back.picked[0] === 'Database' && back.left === null, back);
+    if (ask) await shot(ask, '07-window-after-restart');
+    await has(main, "the agent's badge", BADGE);
+    if (!(await main.evaluate((sel) => Boolean(document.querySelector(sel)), QUEUE_ROW))) await click(main, BADGE);
+    await has(main, 'the question on the Dashboard', `${QUEUE_ROW} [data-question-note="0"]`);
+    const backRow = proof.seen.backRow = await seen(main, QUEUE_ROW);
+    check('29. the Dashboard has what was written there', backRow.text === 'ask me again on Monday' && backRow.left === null, backRow);
+    await shot(main, '08-deck-after-restart');
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);
