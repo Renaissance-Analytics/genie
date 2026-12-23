@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { headerActions } from '../src/core/agent-view.js';
+import { chatContext } from '../src/core/chat-view.js';
 import { cliNotInstalled, LAUNCH_FAILED, PREPARATION_FAILED } from '../src/core/claude-start-failure.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
@@ -39,15 +42,26 @@ afterEach(async () => {
 });
 
 /** Start one agent as Genie does, its connections prepared first, and answer what its session says once it has failed. */
-async function started(provider: 'claude' | 'codex', prepare: () => Promise<readonly []> = async () => []) {
+async function start(provider: 'claude' | 'codex', prepare: () => Promise<readonly []> = async () => []) {
     const host = new SessionHost({ userData: dir, processTree: noTree, stopGraceMs: 0, prepareMcpServers: prepare });
     hosts.push(host);
     const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider, name: 'atlas' });
+    /** Each reason the person is told while it fails, in order: what an alert says is the first. */
+    const told: string[] = [];
+    host.subscribe((id) => { const reason = host.probe(id)?.failure?.reason; if (reason !== undefined && told.at(-1) !== reason) told.push(reason); });
     expect(host.start(record, join(dir, 'work'))).toEqual({ ok: true });
     await vi.waitFor(() => { expect(host.probe(record.id)?.failure).toBeTruthy(); }, { timeout: 20_000, interval: 50 });
     // How it ended is told a moment after why; the card is the same then.
     await vi.waitFor(() => { expect(host.probe(record.id)?.running).toBe(false); }, { timeout: 20_000, interval: 50 });
-    return host.probe(record.id)!.failure!;
+    return { host, record, told };
+}
+const started = async (...args: Parameters<typeof start>) => { const { host, record } = await start(...args); return host.probe(record.id)!.failure!; };
+
+/** A file where the CLI's own would be. It is only looked for here, never run. */
+async function installed(provider: 'claude' | 'codex') {
+    const file = join(dir, 'bin', process.platform === 'win32' ? `${provider}.exe` : provider);
+    await writeFile(file, '#!/no/such/interpreter\n');
+    await chmod(file, 0o755);
 }
 
 describe('an agent started where its CLI is not installed', () => {
@@ -73,6 +87,46 @@ describe('an agent started where its CLI is not installed', () => {
         const failure = await started('claude');
         expect(failure.reason).not.toContain('not installed');
         expect(failure.start?.install).toBeUndefined();
+    }, 45_000);
+});
+
+describe('once the CLI is there', () => {
+    for (const [provider, name] of [['claude', 'Claude Code'], ['codex', 'Codex']] as const) {
+        it(`${provider}: the agent no longer says ${name} is not installed, offers Start, and is not started`, async () => {
+            const { host, record } = await start(provider);
+            // Looked for and still not there: it goes on saying so.
+            host.cliMeasured(provider);
+            expect(host.probe(record.id)?.failure?.start).toEqual(cliNotInstalled(provider === 'claude' ? 'claude-code' : 'codex'));
+            await installed(provider);
+            // The other provider's look says nothing of this one.
+            host.cliMeasured(provider === 'claude' ? 'codex' : 'claude');
+            expect(host.probe(record.id)?.failure).not.toBeNull();
+            host.cliMeasured(provider);
+            const now = host.probe(record.id)!;
+            expect([now.failure, now.turnState, now.running]).toEqual([null, 'stopped', false]);
+            expect(headerActions(now, 'declared')).toMatchObject({ start: true, restart: false });
+            expect(chatContext({ agent: { id: record.id, name: 'atlas', provider, fidelity: 'declared' }, session: now, rows: [] }).text).not.toMatch(/Broken|not installed/);
+        }, 45_000);
+    }
+
+    it('CONTROL: a start that failed for another reason keeps its own words', async () => {
+        await installed('claude');
+        const { McpPreparationError } = await import('../src/main/mcp-preparation-error.js');
+        const { host, record } = await start('claude', async () => { throw new McpPreparationError('inactive'); });
+        host.cliMeasured('claude');
+        expect(host.probe(record.id)?.failure?.reason).toContain('This Tynn agent or key is inactive.');
+    }, 45_000);
+
+    it('genie-host says so after every measurement of a CLI: a check for updates, an install, the page and a start', () => {
+        const src = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
+        expect(src).toMatch(/new ProviderHealthBook\(async \(provider, own\) => \{[^}]*await cliReadings\.run\(provider, measure\);[^}]*hostForNotes\?\.cliMeasured\(provider\);[^}]*return health;/);
+    });
+});
+
+describe('what an alert says of it', () => {
+    it('the first reason told is the card\'s own, never that no reason was given', async () => {
+        const { told } = await start('claude');
+        expect(told).toEqual(['Claude Code is not installed on this computer, so the agent did not start.']);
     }, 45_000);
 });
 
