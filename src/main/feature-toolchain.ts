@@ -405,6 +405,11 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 break;
             }
             const known = (state.toolStatuses ?? []).find((t) => t.tool === action.tool);
+            // A security notice with no version to go to is not an update, whoever asks (Tynn #1241); one that is named is.
+            if (known && known.tone === 'security-update' && !action.version && action.systemUpdate !== true && updateTarget(known) === null) {
+                refuse(next, action.tool, `Genie knows no newer version of ${LABELS[action.tool] ?? action.tool} to install`);
+                break;
+            }
             const activity = await tc.activity();
             const risk = updateRisk(action.tool, activity, { installed: known ? known.installed !== null : true });
             // Tynn #1067: agents on this CLI are drained around the update; with no drain wired it is refused, as before.
