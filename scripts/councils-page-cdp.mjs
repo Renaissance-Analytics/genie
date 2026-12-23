@@ -636,7 +636,7 @@ try {
     await seen('[data-council-state="round_open"]');
     await vote('planner', stopped, 'approve');
     await vote('checker', stopped, 'object', { impacts: [{ target: 'the docs', severity: 'blocker', note: 'They still show them.' }], reason: 'The docs come first.' });
-    check(Boolean(await seen('[data-council-decision="reject"]')), '10o-it-is-offered-on-this-machine');
+    check(Boolean(await seen('[data-council-state="awaiting_revision"]')) && Boolean(await seen('[data-council-decision="reject"]')), '10o-it-is-offered-on-this-machine', await textOf('[data-council-state]'));
     cdp = await Cdp.connect(target.webSocketDebuggerUrl);
     await cdp.send('Runtime.enable'); await cdp.send('Page.enable');
     await goTo(`councils=${encodeURIComponent(slug)}&ref=${encodeURIComponent(stopped)}`);
@@ -665,9 +665,9 @@ try {
     for (let i = 0; i < 5; i++) await answer(`${PASSWORD}-${i}`);
     check(Boolean(await says('[data-council-says="refused"]', 'Too many wrong passwords')), '10s-five-wrong-ones-are-the-end-of-it', await textOf('[data-council-says="refused"]'));
     await shot('28-too-many');
-    await press('[data-council-decision="reject"]');
+    const pressed = await press('[data-council-decision="reject"]');
     await sleep(1500);
-    check(!(await has(prompt)) && !(await has('[data-council-state="rejected"]')), '10t-and-nobody-is-asked-until-the-wait-is-over');
+    check(pressed && !(await has(prompt)) && !(await has('[data-council-state="rejected"]')), '10t-and-nobody-is-asked-until-the-wait-is-over');
     check(!readFileSync(join(runtime, 'owner-check.json'), 'utf8').includes(PASSWORD) && !readFileSync(join(runtime, 'lifecycle.log'), 'utf8').includes(PASSWORD), '10u-the-password-is-in-neither-the-count-nor-the-log');
 
     // 11. A RECORD THAT DOES NOT CHECK OUT: one event is written twice behind Genie's back.
