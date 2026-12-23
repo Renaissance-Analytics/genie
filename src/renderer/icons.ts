@@ -38,6 +38,8 @@ import { ACTIVITY_KINDS } from '../core/activity.js';
 export const ICON_NAMES: readonly string[] = [
     // The Toolchain version picker (Tynn #713): the default version, a newer patch available.
     'star', 'arrow-up',
+    // Compliance (Tynn #518): its row and its doors.
+    'scale',
     // chrome
     'search', 'inbox', 'layout-list', 'sparkles',
     // The Tynn tab's board (genie#1295): each card's next step, delete, its claimant.
@@ -195,7 +197,7 @@ export const ICON_NAMES: readonly string[] = [
     'activity', 'arrow-up-right',
     // The councils (Tynn #867): the page, the ways one decides and a proposal's states (named in data, council-page.ts), a
     // member taken out, and a vote's side.
-    'scale', 'handshake', 'vote', 'undo-2', 'user-minus', 'minus',
+    'handshake', 'vote', 'undo-2', 'user-minus', 'minus',
     ...ACTIVITY_KINDS.flatMap((k) => (k.icon ? [k.icon] : [])),
 ];
 
