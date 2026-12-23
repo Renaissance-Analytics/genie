@@ -16,6 +16,8 @@ export const PROFILE_FILE = 'profile.json';
 /** The profile as a person finds it in the workspace. */
 export const PROFILE_PATH = `${COMPLIANCE_DIR}/${PROFILE_FILE}`;
 export const PROFILE_VERSION = 1;
+/** Where one of its files is, as a person reads it. */
+export const complianceFile = (name: string): string => `${COMPLIANCE_DIR}/${name}`;
 
 export type YesNo = 'yes' | 'no';
 /** An agent answers from what it read in the repo; a person knows. So who answered is part of the answer. */
@@ -107,7 +109,7 @@ export function withAnswers(profile: Profile, changes: ProfileChanges, by: Answe
         const had = known.get(id);
         if (by === 'agent' && had?.by === 'person') {
             if (had.answer === answer) continue;
-            return { ok: false, reason: `A person answered ${id}, so an agent does not change it. Nothing was saved.` };
+            return { ok: false, reason: `A person answered ${id}, so an agent does not change it: only they do. Tell them what you found. Nothing was saved.` };
         }
         if (answer === null) {
             if (had === undefined) continue;

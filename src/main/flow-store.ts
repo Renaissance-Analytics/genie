@@ -3,6 +3,7 @@ import type { OutsideMailProps } from '../core/outside-comms.js';
 import { safeToRerun, type NodeOutcome } from '../core/flow-canvas.js';
 import { boundStepDetail, type FlowRunStepDetail } from '../core/flow-run-review.js';
 import type { V1FlowPlan } from '../core/v1-flows.js';
+import { isBuiltinFlowId } from '../core/builtin-flows.js';
 import { stepLabel } from '../core/flow-reach.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -274,7 +275,7 @@ export class FlowStore {
 
     list(workspaceId?: string): FlowRecord[] {
         const hidden = new Set(this.#hiddenWorkspaces());
-        return this.#data.flows.filter((f) => !hidden.has(f.workspaceId) && (workspaceId === undefined || f.workspaceId === workspaceId));
+        return this.#flows().filter((f) => !hidden.has(f.workspaceId) && (workspaceId === undefined || f.workspaceId === workspaceId));
     }
 
     /** The schedule triggers in a flow's document, as written. */
@@ -336,7 +337,7 @@ export class FlowStore {
 
     /** The runs Genie quit under that may resume (genie#1204): each such flow, still holding its run in flight. */
     interrupted(): FlowRecord[] {
-        return this.#data.flows.filter((f) => f.inFlight !== undefined);
+        return this.#flows().filter((f) => f.inFlight !== undefined);
     }
 
     /** Keep the run going now on disk, as it goes (genie#1204 (e)); `null` = none. A flow removed meanwhile is left alone. */
@@ -375,6 +376,7 @@ export class FlowStore {
     }
 
     async remove(id: string): Promise<boolean> {
+        if (isBuiltinFlowId(id)) return false;
         const before = this.#data.flows.length;
         this.#data.flows = this.#data.flows.filter((f) => f.id !== id);
         if (this.#data.flows.length === before) return false;
@@ -426,9 +428,17 @@ export class FlowStore {
         return record;
     }
 
+    /**
+     * The flows in the file. A record with the id of a Flow that Genie brings (Tynn #513) is none, whoever wrote it there: it
+     * is kept in the file, and never listed, planned, resumed or changed.
+     */
+    #flows(): FlowRecord[] {
+        return this.#data.flows.filter((f) => !isBuiltinFlowId(f.id));
+    }
+
     #require(id: string): FlowRecord {
         // Finishing an already-running flow must still record its outcome after hibernation hides its view.
-        const flow = this.#data.flows.find((f) => f.id === id);
+        const flow = this.#flows().find((f) => f.id === id);
         if (!flow) throw new Error(`no flow ${id}`);
         return flow;
     }

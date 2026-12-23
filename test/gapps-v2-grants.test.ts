@@ -131,7 +131,8 @@ describe('Genie\'s own tools that act as the person are never granted', () => {
         // `lists` too (the coordinator's ruling, 2026-11-08): its items put work in front of the person; start conservative.
         // `playwright` too (Tynn #846): its install can wait on the person's approval.
         // `council` too (Tynn #865): a vote is a member agent's own.
-        expect([...PERSON_ONLY_TOOLS].sort()).toEqual(['ForceTheQuestion', 'agentinbox', 'council', 'createAgent', 'flows', 'imDone', 'lists', 'mail', 'manageTerminals', 'pages', 'plan', 'playwright', 'processes', 'services', 'sites', 'thumbsUp', 'workspaceTabs'].sort());
+        // `compliance` too (Tynn #512): it tells a repo's weak spots, and what it answers is marked as an agent's.
+        expect([...PERSON_ONLY_TOOLS].sort()).toEqual(['ForceTheQuestion', 'agentinbox', 'compliance', 'council', 'createAgent', 'flows', 'imDone', 'lists', 'mail', 'manageTerminals', 'pages', 'plan', 'playwright', 'processes', 'services', 'sites', 'thumbsUp', 'workspaceTabs'].sort());
         for (const id of PERSON_ONLY_TOOLS) {
             expect(genie.get(id)?.payload.grantable, id).toBe(false);
             const r = installReview(request({ uses: [id] }), (x) => genie.get(x));
