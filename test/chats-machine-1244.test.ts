@@ -232,7 +232,7 @@ describe('with the real account folders', () => {
         keepsOwn(one, provider);
         w.chats.ready({ provider, threadId: null }, one, true);
         const accounts = dirname(one.configDir!);
-        const answer = provider === 'claude' ? removeAccountDir(one.configDir!, accounts) : removeCodexAccountDir(one.configDir!, accounts);
+        const answer = provider === 'claude' ? await removeAccountDir(one.configDir!, accounts) : await removeCodexAccountDir(one.configDir!, accounts);
         expect(answer).toEqual({ ok: false, reason: 'There are chats in this account\'s folder that are nowhere else, so it is left on disk for you to keep or delete.' });
         expect(read(join(one.configDir!, `${folder[provider]}-own`, FILE[provider]))).toBe('made there');
     });

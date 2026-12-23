@@ -66,10 +66,11 @@ export function mismatchWords(differences: readonly ClaudeAccountDifference[]): 
 
 /**
  * WHETHER A RUNNING AGENT MOVES TO THE ACTIVE ACCOUNT NOW (Tynn #1011). A running `claude` has its directory fixed at spawn, so
- * the move is a new process on the SAME thread, and only at a clean idle: no turn, no running tool, no approval or question
- * waiting, nothing queued (that runs on the old process first; the move follows). Its chat is the machine's, so it goes on with it
- * on any account; one that is gone from the machine never holds a move back: the agent goes on in a new chat with what Genie recorded
- * (Tynn #1244). Only when Genie could not look does it stay, and is told: a chat that may be there is not given up unasked.
+ * the move is a new process on the SAME thread. Asked with a turn, a tool, an approval, a question or a queued message in hand it
+ * answers `wait`; WHEN an agent goes is core/account-move.ts (Tynn #1248), which asks this once it goes. Its chat is the machine's,
+ * so it goes on with it on any account; one that is gone from the machine never holds a move back: the agent goes on in a new chat
+ * with what Genie recorded (Tynn #1244). Only when Genie could not look does it stay, and is told: a chat that may be there is not
+ * given up unasked.
  */
 export interface RespawnInput {
     readonly launchedConfigDir: string | null;

@@ -8,8 +8,9 @@ import { join } from 'node:path';
 import type { ListProviderModels } from '../core/provider-models.js';
 import type { SessionStore } from '@particle-academy/prism-harness';
 import { LiveReadings, planStepsOf } from '../core/live-readings.js';
-import { BackgroundCount, touchesBackground } from '../core/background-count.js';
-import { cutWork, cutWorkWords, resumedWords, type CutWork } from '../core/cut-work.js';
+import { BackgroundCount } from '../core/background-count.js';
+import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
+import { cutWork, cutWorkWords, resumedWords, type CutWork, type MoveCut } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
 import { resetsIn, type Headroom, type ReadingStamp } from '../core/headroom.js';
@@ -671,6 +672,12 @@ interface Running {
     heldForMove?: boolean;
     /** Work waits here while Genie's record of the earlier chat is read (Tynn #1244): the first prompt carries it. */
     readingRecord?: boolean;
+    /** How long this move has been waited for (Tynn #1248): `due` after MOVE_BOUND_MS, `last` after MOVE_EDIT_MS more. */
+    moveWait?: { due: boolean; last: boolean; timer: ReturnType<typeof setTimeout> | undefined };
+    /** The next look at whether it moves, one at a time. */
+    moveLook?: { timer: ReturnType<typeof setTimeout>; dropped: () => void };
+    /** This run is a move's: its chat is told once it is up. */
+    sayRunning?: boolean;
     /** What waited goes to this run after all, now: not held again for the same move. */
     releasing?: boolean;
     /** The record and folder this run was started with: what a move to another account starts again (Tynn #1011). */
@@ -719,6 +726,14 @@ export class SessionHost {
     readonly #stoppingIn = new Map<AgentId, string>();
     /** Agents being moved to the active account now (Tynn #1011): one move at a time per agent. */
     readonly #moving = new Set<AgentId>();
+    /** What the windows read of an agent between its two processes (Tynn #1248): restarting, on which account; never "stopped". */
+    readonly #betweenRuns = new Map<AgentId, LiveSession>();
+    /** What a move cut, until its new run is up: said again to the run it goes back to when it is not (Tynn #1248). */
+    readonly #cutByMove = new Map<AgentId, { readonly cut: CutWork; readonly of: MoveCut; readonly paused: boolean }>();
+    /** One agent starts moving every MOVE_GAP_MS on this machine: until then the others wait here, still working. */
+    #moveGap: Promise<void> | null = null;
+    #lastMoved: AgentId | null = null;
+    readonly #inLine = new Set<AgentId>();
     /** Tynn #1119: a moved run told to resume its background agents, until its next turn ends and Genie says which came back. */
     readonly #resuming = new Map<AgentId, { readonly run: number; readonly cut: CutWork }>();
     /** Every move scheduled or under way, from the switch to the owed prompts handed to the new run (`moved`, Tynn #794). */
@@ -1498,8 +1513,9 @@ export class SessionHost {
             onStartSettled: (ok) => {
                 if (startReport !== null) clearTimeout(startReport);
                 if (this.#running.get(record.id)?.session === session) startPhase(ok ? 'ready' : 'failed');
+                if (ok && entry.sayRunning === true && this.#running.get(record.id)?.session === session) this.#trackMove(this.#moveIsUp(record.id, entry));
                 // A move to a new account that did not come up goes back to the account it came from, same thread (Tynn #1011).
-                if (!ok && entry.movedFrom && this.#running.get(record.id)?.session === session) this.#moveBack(record, cwd, entry.movedFrom, entry.account);
+                if (!ok && entry.movedFrom && this.#running.get(record.id)?.session === session) this.#moveBack(record, cwd, entry.movedFrom, entry.account, session.failure ?? session.recentStderr.at(-1) ?? null);
             },
             onReadingFailed: (pids) => this.#lifecycle?.readingFailed?.(record.id, entry.run, pids),
             onStraggler: () => this.#lifecycle?.straggler(record.id, entry.run),
@@ -1562,9 +1578,8 @@ export class SessionHost {
                     }
                     entry.sounded.clear();
                 }
-                // If the active account changed under it, the agent moves once it is quiet (Tynn #1011): after its turn and
-                // the Cooling wait, which this change may be the end of.
-                if (this.#awaitsMove(entry)) this.#scheduleMove(record.id);
+                // If the active account changed under it, this may be the moment it moves (`#considerMove`).
+                if (this.#elsewhere(entry) !== null) this.#scheduleMove(record.id);
                 this.#emit(record.id);
             },
             /*
@@ -1623,13 +1638,9 @@ export class SessionHost {
                     rows.push({ id: `${record.id}:${entry.nextRowId++}`, event, at: this.#clock() });
                     rowAdded(entry);
                 }
-                /*
-                 * A BACKGROUND SHELL ENDED UNDER A HELD AGENT (Tynn #1089; the owner's coordinator sat 52 min on a spent week): the
-                 * move off a refused account waits while Claude's own background work runs, and that work ending is no state
-                 * change of the session, so nothing asked again until his message did. Asked again here, whenever a row can
-                 * change the count (cheap: `#awaitsMove` is false for an agent at work).
-                 */
-                if (touchesBackground(event) && this.#awaitsMove(entry)) this.#scheduleMove(record.id);
+                // THE END OF A CALL, or the turn's first sign of life, is when a waiting move goes (Tynn #1248), and neither is a
+                // change of the session's state. Cheap: `#elsewhere` is null for every agent on the active account.
+                if (this.#elsewhere(entry) !== null) this.#scheduleMove(record.id, event.kind === 'tool' && (event.status === 'completed' || event.status === 'failed'));
                 this.#emit(record.id);
             },
         });
@@ -1764,22 +1775,23 @@ export class SessionHost {
 
     /**
      * THE ACTIVE ACCOUNT OF A PROVIDER CHANGED (Tynn #1011). The owner: "agents keep running when we switch. provider accounts
-     * never dictate agent operations, only rate limits." Each running agent of the provider draws on the new account from its
-     * next clean idle: one idle now moves now; one in a turn, a tool, an approval or with work queued moves when that is over.
+     * never dictate agent operations, only rate limits." Every running agent of the provider moves to the new account within
+     * moments, busy ones too (Tynn #1248, core/account-move.ts: at the end of the call it is in).
      */
     /**
-     * THE AGENTS NOT YET ON THE ACTIVE ACCOUNT (Tynn #1084): per account they are still on, how many. An agent moves at its next
-     * clean idle, and a busy one may not have one for hours; the panel says so instead of leaving the person to guess.
+     * THE AGENTS NOT YET ON THE ACTIVE ACCOUNT (Tynn #1084): per account they are still on, how many, and what they wait for when
+     * that has no time limit; the panel says so instead of leaving the person to guess.
      */
-    stillOn(provider: string): Array<{ accountId: string; label: string; count: number; stays?: string }> {
-        const out = new Map<string, { accountId: string; label: string; count: number; stays?: string }>();
+    stillOn(provider: string): Array<{ accountId: string; label: string; count: number; stays?: string; after?: MoveAfter }> {
+        const out = new Map<string, { accountId: string; label: string; count: number; stays?: string; after?: MoveAfter }>();
         for (const entry of this.#running.values()) {
             if (entry.provider !== provider || !this.#movesTo(entry)) continue;
             const on = entry.account!;
-            // One that cannot move is counted apart, with why it stays (never "until idle").
+            // One that cannot move is counted apart, with why it stays.
             const stays = this.#staysWhy(entry);
-            const key = `${on.id}|${stays ?? ''}`;
-            const seen = out.get(key) ?? { accountId: on.id, label: on.label, count: 0, ...(stays !== null ? { stays } : {}) };
+            const after = stays === null ? moveAfter(this.#moveWhen(entry)) : undefined;
+            const key = `${on.id}|${stays ?? ''}|${after ?? ''}`;
+            const seen = out.get(key) ?? { accountId: on.id, label: on.label, count: 0, ...(stays !== null ? { stays } : {}), ...(after ? { after } : {}) };
             seen.count += 1;
             out.set(key, seen);
         }
@@ -1858,7 +1870,7 @@ export class SessionHost {
         return entry.account;
     }
 
-    /** The active account a run moves to at its next idle, or `null` when it is on it already. */
+    /** The active account a run moves to, or `null` when it is on it already. */
     #movesTo(entry: Running): AccountRecord | null {
         if (entry.account === undefined || entry.launchedConfigDir === undefined) return null;
         const active = this.#activeAccount?.(entry.provider);
@@ -1872,7 +1884,10 @@ export class SessionHost {
         const to = this.#movesTo(entry);
         const stays = this.#staysWhy(entry);
         if (to && stays !== null) return { account: { id: on.id, label: on.label, stays: { id: to.id, label: to.label, why: stays } } };
-        return { account: { id: on.id, label: on.label, ...(to ? { movesTo: { id: to.id, label: to.label } } : {}) } };
+        const after = to ? moveAfter(this.#moveWhen(entry)) : undefined;
+        // Moved here and not up yet, or moved back to where it was: each is said while it lasts (Tynn #1248).
+        const restarting = entry.sayRunning === true;
+        return { account: { id: on.id, label: on.label, ...(to ? { movesTo: { id: to.id, label: to.label, ...(after ? { after } : {}) } } : {}), ...(restarting ? { restarting: true as const } : {}) } };
     }
 
     /** Tynn #1089: what the held agents on each provider's spent ACTIVE account are shown (core/active-out.ts); absent = nothing. */
@@ -1941,7 +1956,7 @@ export class SessionHost {
             // A run in another directory than the new account's moves (`#considerMove`); until it does it is on the OLD account,
             // so its hold stays and what waited goes to the new process, never to the account that refuses it.
             const moves = entry.account !== undefined && entry.launchedConfigDir !== undefined && entry.launchedConfigDir !== accountLaunchDir(input.account);
-            // Honest about where it is (Tynn #1084): one that moves later is still on the old account until it is idle.
+            // Honest about where it is (Tynn #1084): until it has moved, it is still on the old account.
             entry.session.accountSwitched(switchNoteFor({ to: input.account.label, from: entry.account?.label ?? input.account.label, movesLater: moves, headroom: input.headroom, nowMs: now }), input.headroom, !moves);
             if (moves) this.#scheduleMove(id);
             // Only a run on the new account can read the new account's room.
@@ -1963,13 +1978,6 @@ export class SessionHost {
         return { accountId: this.#activeId(entry.provider) };
     }
 
-    /** Cheap, for every state change: a run on another account than the active one, not already moving. */
-    #awaitsMove(entry: Running): boolean {
-        // Quiet, or HELD ON THE LIMIT with nothing working (`limitIdle`, Tynn #1070): a run the old account refused after the
-        // switch has nothing to cut, so it moves to the new account instead of waiting out the old one's reset.
-        return (this.#restful(entry) || entry.session.limitIdle) && this.#elsewhere(entry) !== null;
-    }
-
     /** The active account, when this run is on another one and was not told that it stays there. */
     #elsewhere(entry: Running): AccountRecord | null {
         if (entry.account === undefined) return null;
@@ -1979,28 +1987,54 @@ export class SessionHost {
         return this.#toldStayed.get(entry.session.agentId as AgentId) !== active.id ? active : null;
     }
 
+    /** When this run's move goes (core/account-move.ts), whether or not it was told that it stays. */
+    #moveWhen(entry: Running): MoveWhen {
+        const { session } = entry, active = this.#activeAccount?.(entry.provider);
+        const idle = !session.inTurn && !session.starting;
+        return moveWhen({
+            usable: session.running && !session.needsNewDriver,
+            approval: session.pendingApproval !== null,
+            accountBusy: active != null && (this.#launchBlocked?.(active) != null || this.#launchHeld?.(active.provider) != null),
+            limitIdle: session.limitIdle, editing: session.editing, starting: session.starting,
+            inTurn: session.inTurn, inCall: session.openCalls.length > 0 || session.stopAskedByYou, begun: session.turnBegun,
+            // Codex takes no prompt mid-turn (Genie holds it), so nothing of its can still open a turn.
+            cooling: entry.provider !== 'codex' && session.cooling,
+            failedIdle: idle && session.turnState === 'failed' && entry.heldForMove !== true && entry.background.count(entry.rows) === 0,
+            due: entry.moveWait?.due === true, last: entry.moveWait?.last === true,
+        });
+    }
+
     /**
-     * A MOVE CUTS NOTHING HERE. Claude can still open a turn for a prompt it took mid-turn, so its Cooling is waited out; Codex takes
-     * no prompt mid-turn (Genie holds it), so between turns it moves at once. With work waiting for the move, a turn that failed or was
-     * stopped is no reason to stay.
+     * THE TIME A MOVE MAY BE WAITED FOR, from the switch on (Tynn #1248). It does not run while the move waits for the person or for
+     * the new account's folder: the call an approval was for gets its own time, however long the answer took.
      */
-    #restful(entry: Running): boolean {
-        const { session } = entry, codex = entry.provider === 'codex';
-        if (entry.heldForMove === true) return session.opensTurn && (codex || !session.cooling);
-        return codex ? session.opensTurn && session.promptable : session.quiet;
+    #timeMove(agentId: AgentId, entry: Running): void {
+        if (this.#elsewhere(entry) === null || moveAfter(this.#moveWhen(entry)) !== undefined) {
+            clearTimeout(entry.moveWait?.timer);
+            delete entry.moveWait;
+            return;
+        }
+        if (entry.moveWait) return;
+        const wait: NonNullable<Running['moveWait']> = { due: false, last: false, timer: undefined };
+        const after = (ms: number, then: () => void): void => {
+            wait.timer = setTimeout(() => { if (this.#running.get(agentId) !== entry || entry.moveWait !== wait) return; then(); this.#scheduleMove(agentId, true); }, ms);
+            wait.timer.unref?.();
+        };
+        entry.moveWait = wait;
+        after(MOVE_BOUND_MS, () => { wait.due = true; after(MOVE_EDIT_MS, () => { wait.last = true; }); });
     }
 
     /**
      * WHAT IS SENT AFTER A SWITCH GOES TO THE ACCOUNT SWITCHED TO (Tynn #1190). The person sees the new account as the active one from
-     * the switch on, and the agent moves a moment later (Claude: after Cooling). Work that would open a turn on the old account in
-     * between waits in the session, and the new run gets it (`deliverOwed`). Only for a move that can go now: an agent with background
-     * work, or whose new account's folder is not free, may stay for hours, says it is still on the old account, and works on there.
+     * the switch on, and the agent moves a moment later. What is sent in between waits in the session, mid-turn too (Tynn #1248: the
+     * process it would go to is about to end), and the new run gets it (`deliverOwed`). Only for a move that comes by itself: an agent
+     * that waits for an answer, or whose new account's folder is not free, may stay for long, and works on where it is.
      */
     #waitsForMove(agentId: AgentId): boolean {
         const entry = this.#running.get(agentId);
-        if (!entry || entry.releasing === true || !entry.session.opensTurn) return false;
-        const active = this.#elsewhere(entry);
-        if (active === null || entry.session.runningCall !== null || entry.background.count(entry.rows) > 0 || this.#launchBlocked?.(active) != null || this.#launchHeld?.(active.provider) != null) return false;
+        if (!entry || entry.releasing === true || !entry.session.running || entry.session.needsNewDriver || this.#elsewhere(entry) === null) return false;
+        const when = this.#moveWhen(entry);
+        if (when === 'answer' || when === 'account') return false;
         if (entry.heldForMove !== true) { entry.heldForMove = true; this.#scheduleMove(agentId); }
         return true;
     }
@@ -2014,10 +2048,28 @@ export class SessionHost {
         this.#emit(agentId);
     }
 
-    /** After the turn's own end handling (what was queued is handed over first), see whether the agent moves. */
-    #scheduleMove(agentId: AgentId): void {
+    /**
+     * See whether the agent moves: after the turn's own end handling (what was queued is handed over first), and mid-turn a moment
+     * after the last call ended (`MOVE_SETTLE_MS`; `again`: the wait starts anew). One look at a time per agent.
+     */
+    #scheduleMove(agentId: AgentId, again = false): void {
+        const entry = this.#running.get(agentId);
+        if (!entry) return;
+        this.#timeMove(agentId, entry);
+        if (entry.moveLook) {
+            if (!again) return;
+            clearTimeout(entry.moveLook.timer);
+            entry.moveLook.dropped();
+        }
         this.#trackMove(new Promise<void>((resolve, reject) => {
-            setTimeout(() => { this.#considerMove(agentId).then(resolve, reject); }, 0);
+            const look: NonNullable<Running['moveLook']> = {
+                timer: setTimeout(() => {
+                    if (entry.moveLook === look) delete entry.moveLook;
+                    this.#considerMove(agentId).then(resolve, reject);
+                }, entry.session.inTurn ? MOVE_SETTLE_MS : 0),
+                dropped: resolve,
+            };
+            entry.moveLook = look;
         }));
     }
 
@@ -2036,19 +2088,60 @@ export class SessionHost {
         while (this.#moves.size > 0) await Promise.allSettled([...this.#moves]);
     }
 
+    /** Moves the agent if this is the moment, in its turn: `force`, the person's own Restart, does not wait for the moment. */
     async #considerMove(agentId: AgentId, force = false, fresh = false): Promise<void> {
-        const entry = this.#running.get(agentId);
-        if (!entry || this.#moving.has(agentId)) return;
-        try {
-            await this.#moveIfItCan(agentId, entry, force, fresh);
-        } finally {
-            // Still here, and not only for Cooling, whose end asks again: nothing waits for a move that does not come.
-            const cooling = entry.provider !== 'codex' && entry.session.cooling && this.#elsewhere(entry) !== null;
-            if (!cooling) this.#releaseFromMove(agentId, entry);
+        for (;;) {
+            const entry = this.#running.get(agentId);
+            // Genie is ending: nothing moves any more, and what waits is kept for the next start.
+            if (!entry || this.#moving.has(agentId) || this.#shutdownPending) return;
+            if (!force && this.#movesTo(entry) !== null) {
+                const when = this.#moveWhen(entry);
+                if (when !== 'now') {
+                    // Nothing waits here for a move that may be long in coming: what was held goes on in this run.
+                    if (when === 'answer' || when === 'account') this.#releaseFromMove(agentId, entry);
+                    return;
+                }
+            }
+            const gap = this.#movesTo(entry) === null || this.#lastMoved === agentId ? null : this.#moveGap;
+            if (gap === null) {
+                try { await this.#moveIfItCan(agentId, entry, fresh); }
+                // Still here: nothing waits for a move that does not come.
+                finally { this.#releaseFromMove(agentId, entry); }
+                return;
+            }
+            // Another agent has just started moving: this one goes on working, and is looked at again when it is its turn.
+            if (this.#inLine.has(agentId) && !force) return;
+            this.#inLine.add(agentId);
+            try { await gap; } finally { this.#inLine.delete(agentId); }
         }
     }
 
-    async #moveIfItCan(agentId: AgentId, entry: Running, force: boolean, fresh: boolean): Promise<void> {
+    /** This agent starts moving now: the next one MOVE_GAP_MS later. */
+    #takeMoveGap(agentId: AgentId): void {
+        this.#lastMoved = agentId;
+        const gap: Promise<void> = new Promise<void>((resolve) => {
+            setTimeout(() => { if (this.#moveGap === gap) this.#moveGap = null; resolve(); }, MOVE_GAP_MS).unref?.();
+        });
+        this.#moveGap = gap;
+    }
+
+    /** The new run is up: its chat says so, and it is told what the move ended, so that it carries on by itself. */
+    async #moveIsUp(agentId: AgentId, entry: Running): Promise<void> {
+        entry.sayRunning = false;
+        const cut = this.#cutByMove.get(agentId);
+        this.#cutByMove.delete(agentId);
+        if (entry.account) entry.session.notice(runningWords(entry.account.label), { level: 'info', chat: true });
+        this.#emit(agentId);
+        await this.#carryOn(agentId, entry, cut ? cutWorkWords(cut.cut, cut.of) : null, cut?.paused === true);
+    }
+
+    /** What the agent is owed goes to this run, and then what its move ended: with its next message when the person had stopped it. */
+    async #carryOn(agentId: AgentId, entry: Running, words: string | null, paused: boolean): Promise<void> {
+        if (paused && words !== null) entry.session.holdForNextWork(words, null, 'Genie told it what the move ended.');
+        await this.deliverOwed(agentId, words !== null && !paused ? { text: words, by: 'genie' } : undefined, paused ? (by) => by === 'you' : undefined);
+    }
+
+    async #moveIfItCan(agentId: AgentId, entry: Running, fresh: boolean): Promise<void> {
         if (entry.account === undefined) return;
         const active = this.#activeAccount?.(entry.provider);
         if (!active || active.provider !== entry.provider) return;
@@ -2058,19 +2151,8 @@ export class SessionHost {
         const session = entry.session;
         const base = {
             launchedConfigDir: entry.launchedConfigDir ?? null, activeConfigDir,
-            // QUIET (core/session.ts): promptable, not held, and past Cooling, in which Claude may still open a turn for a
-            // prompt it took mid-turn. A move while it is not would cut that prompt's work.
-            // HELD ON THE LIMIT with nothing working (`limitIdle`): the old account refuses it, so moving cuts nothing, and what
-            // waits is owed to the next run (`deliverOwed`), so it does not hold the move either.
-            // The person's "Restart on <active> now" (`force`, Tynn #1084) cuts what is under way: it does not wait for it.
-            inTurn: !force && !session.limitIdle && (session.inTurn || session.starting || !this.#restful(entry)), pendingApproval: !force && session.pendingApproval !== null,
-            // A question to the person parks as an approval (`pendingApproval`); an answer arrives as queued work.
-            pendingQuestion: false,
-            // Its background agents and shells count as work (Tynn #1119): a new process ends them. HELD ON THE LIMIT, its
-            // background AGENTS do not hold the move: they draw on the same refused account, so waiting for them waits out its
-            // reset; they are handed to the new run to resume (`cutWorkWords`). Its shells do hold it: they need no account.
-            backgroundRunning: !force && (session.runningCall !== null || (session.limitIdle ? cutWork(entry.rows, this.#clock()).tasks.length : entry.background.count(entry.rows)) > 0),
-            queued: force || session.limitIdle || entry.heldForMove === true ? 0 : session.queuedPromptIds.length + (session.workWaiting ? 1 : 0), threadId,
+            // WHEN is decided before this (`#considerMove`, Tynn #1248): nothing here is waited for any more.
+            inTurn: false, pendingApproval: false, pendingQuestion: false, backgroundRunning: false, queued: 0, threadId,
         };
         const first = respawnDecision({ ...base, store: 'absent' });
         if (first.kind === 'stay' || first.kind === 'wait') return;
@@ -2114,25 +2196,41 @@ export class SessionHost {
         // WHAT THIS MOVE ENDS (Tynn #1119), read before the old process is stopped: its background agents and shells, its
         // session-only scheduled jobs, and the turn a forced move cuts. The new run is told, as its first word from Genie.
         const cut = cutWork(entry.rows, this.#clock());
-        const turnCut = force && (session.inTurn || session.runningCall !== null);
-        const cutWords = cutWorkWords(cut, { from: from.label, to: active.label, turnCut });
+        const limited = session.limitIdle;
+        const of: MoveCut = { from: from.label, to: active.label, provider: entry.provider, fresh, turnCut: (session.inTurn && !limited) || (session.limitCutTurn && !session.workWaiting), calls: limited ? [] : session.openCalls, unread: session.takenMidTurn };
+        this.#takeMoveGap(agentId);
+        clearTimeout(entry.moveWait?.timer);
         this.#moving.add(agentId);
+        // `paused`: stopped by the person and not asked to go on since. It moves, and is not set to work.
+        this.#cutByMove.set(agentId, { cut, of, paused: session.stoppedByYou || session.stopAskedByYou });
+        const before = this.probe(agentId);
+        if (before) this.#betweenRuns.set(agentId, { ...before, account: { id: active.id, label: active.label, restarting: true }, running: false, starting: true, turnState: 'idle', inTurn: false, cooling: false, pendingApproval: null, failure: null, background: 0 });
         try {
+            session.notice(restartingWords(active.label, fresh), { level: 'info', chat: true });
             // What waits goes to the new run (`deliverOwed` below): carried, never "undelivered" meanwhile (Tynn #1089).
             session.carryToNextRun();
             this.stop(agentId, { graceful: false });
             const verdict = await this.ended(agentId);
-            if (verdict && !verdict.verified && verdict.survivors.length > 0) return;
             const started = this.start(runRecord, cwd, { account: active, quiet: true, movedFrom: from, why: 'account-move', ...(gone ? { fromRecord: 'gone' as const } : fresh ? { fromRecord: 'asked' as const } : {}) });
-            if (!started.ok) { this.#moveBack(runRecord, cwd, from, active); return; }
+            // Its old process could not be ended: the start refuses to put a second one beside it, and says so on the agent.
+            if (verdict && !verdict.verified && verdict.survivors.length > 0 && !started.ok) { this.#cutByMove.delete(agentId); return; }
+            if (!started.ok) { this.#moveBack(runRecord, cwd, from, active, started.reason); return; }
             this.#toldStayed.delete(agentId);
             if (this.#stayedWhy.delete(agentId)) this.#movesChanged();
             // Which background agents come back is reported after the turn these words open (`#reportResumed`).
             const moved = this.#running.get(agentId);
             if (moved && cut.subagents.length > 0) this.#resuming.set(agentId, { run: moved.run, cut });
-            await this.deliverOwed(agentId, cutWords !== null ? { text: cutWords, by: 'genie' } : undefined);
+            if (moved) {
+                moved.sayRunning = true;
+                this.#emit(agentId);
+                // Still coming up: what waited is with it already, and the rest follows when it is up (`onStartSettled`).
+                if (moved.session.starting) await this.#carryOn(agentId, moved, null, this.#cutByMove.get(agentId)?.paused === true);
+                else await this.#moveIsUp(agentId, moved);
+            }
         } finally {
+            this.#betweenRuns.delete(agentId);
             this.#moving.delete(agentId);
+            this.#emit(agentId);
         }
     }
 
@@ -2146,12 +2244,16 @@ export class SessionHost {
         if (!waiting || waiting.run !== entry.run) return;
         this.#resuming.delete(agentId);
         const words = resumedWords(waiting.cut, entry.rows);
-        if (words !== null) entry.session.notice(words);
+        if (words !== null) entry.session.notice(words, { chat: true });
     }
 
     /** A move that did not come up: the agent runs again on the account it came from, on its thread, and is told. */
-    #moveBack(record: AgentRecord, cwd: string, from: AccountRecord, to: AccountRecord | undefined): void {
+    #moveBack(record: AgentRecord, cwd: string, from: AccountRecord, to: AccountRecord | undefined, reason: string | null = null): void {
         const id = record.id;
+        const cut = this.#cutByMove.get(id);
+        this.#cutByMove.delete(id);
+        // Why, in the provider's own words, on one line (Tynn #1248).
+        const why = `it could not start on ${to?.label ?? 'the new account'}${reason === null ? '' : `: ${reason.replace(/\s+/g, ' ').trim().replace(/[.]+$/, '').slice(0, 300)}`}`;
         let back!: () => void;
         this.#trackMove(new Promise<void>((resolve) => { back = resolve; }));
         setTimeout(() => {
@@ -2163,13 +2265,15 @@ export class SessionHost {
                 const gone = this.#chatGone(now, from) || (now.threadId === null && (now.lastTurn ?? 0) > 0);
                 const again = this.start(gone ? { ...now, threadId: null } : now, cwd, { account: from, quiet: true, why: 'account-move-back', ...(gone ? { fromRecord: 'gone' as const } : {}) });
                 // What the move carried goes to this run instead (Tynn #1089): carried is never left waiting for nobody.
-                if (again.ok) await this.deliverOwed(id);
                 if (again.ok && to) {
-                    this.#stayedWhy.set(id, { to: to.id, why: `it could not start on ${to.label}` });
-                    this.#tellStayed(id, from, to, `it could not start on ${to.label}`, true);
+                    this.#stayedWhy.set(id, { to: to.id, why });
+                    this.#tellStayed(id, from, to, why, true);
                     this.#emit(id);
                     this.#movesChanged();
                 }
+                // And what the move cut: it carries on here, with no message from the person (Tynn #1248).
+                const running = this.#running.get(id);
+                if (again.ok && running) await this.#carryOn(id, running, cut ? cutWorkWords(cut.cut, { ...cut.of, back: true }) : null, cut?.paused === true);
             })().catch(() => { /* the refusal is on the agent's row (start says why) */ }).finally(back);
         }, 0);
     }
@@ -2182,7 +2286,7 @@ export class SessionHost {
     #tellStayed(agentId: AgentId, from: AccountRecord, to: AccountRecord, why: string, always = false, restart = false): void {
         if (!always && this.#toldStayed.get(agentId) === to.id) return;
         this.#toldStayed.set(agentId, to.id);
-        this.#running.get(agentId)?.session.notice(stayedWords({ from: from.label, to: to.label, why, provider: to.provider, restart }));
+        this.#running.get(agentId)?.session.notice(stayedWords({ from: from.label, to: to.label, why, provider: to.provider, restart }), { chat: true });
     }
 
     /**
@@ -3005,8 +3109,8 @@ export class SessionHost {
         if (entry.ledger !== null && entry.ledger.history === loaded) return entry.ledger.rows;
         // Where this run begins: said once, when there is something before it to tell it from — recorded rows, or a
         // conversation the provider resumed (which it remembers even when Genie recorded none of it).
-        // A move to the active account (Tynn #1011) says nothing: it is the same conversation, between two of its turns, and it
-        // only happens at a clean idle (no shell, tool, approval or queued message a run boundary would end).
+        // A move to the active account (Tynn #1011) says nothing: it is the same conversation, and its
+        // chat says the move itself (Tynn #1248).
         const quiet = entry.marker.event.kind === 'run' && entry.marker.event.quiet === true;
         const marker: TimedEvent[] = !quiet && (history.length > 0 || entry.resumed) ? [entry.marker] : [];
         // This run's turns number on from the history's — once it is read; until then they keep the session's own numbers.
@@ -3120,7 +3224,7 @@ export class SessionHost {
 
     probe(agentId: AgentId): LiveSession | null {
         const entry = this.#running.get(agentId);
-        if (!entry) return null;
+        if (!entry) return this.#betweenRuns.get(agentId) ?? null;
 
         const { session, rows, startedAt, mcp } = entry;
 
@@ -3156,7 +3260,7 @@ export class SessionHost {
                 : null;
 
         return {
-            // The account it is really on, and where it moves at its next idle (Tynn #1084).
+            // The account it is really on, and where it moves (Tynn #1084).
             ...this.#accountView(entry),
             ...this.#activeOutOf(entry),
             // ITS OWN LOGIN'S limit (Tynn #1089): a run held on the spent account it is still in read the ACTIVE one's — open.

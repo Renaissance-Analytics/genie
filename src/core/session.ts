@@ -602,7 +602,9 @@ export class AgentSession {
      */
     #inTurn = false;
     /** The calls of the turn in flight that have not finished, by id (Tynn #855): what `runningCall` reads. */
-    readonly #calls = new Map<string, { label: string | null; command: string | null; since: number; open: boolean }>();
+    readonly #calls = new Map<string, { label: string | null; command: string | null; since: number; open: boolean; edit: boolean; sub: boolean }>();
+    /** The provider has begun the turn in flight (its first word, thought or call): its prompt is in the conversation (Tynn #1248). */
+    #begun = false;
     /** When the provider last sent anything (Genie's own stamp; prism G-314's `lastFrameAt` is the same fact from the wire). */
     #lastEventAt: number | null = null;
     /** The last turn Genie ended as stalled (Tynn #855); cleared when a turn starts again. */
@@ -1142,6 +1144,7 @@ export class AgentSession {
 
     /** The next turn's number, taken now: one past every turn started or ended. */
     #nextTurn(): number {
+        this.#begun = false;
         this.#marked = Math.max(this.#marked, this.#turns) + 1;
         return this.#marked;
     }
@@ -2368,6 +2371,41 @@ export class AgentSession {
         return this.#stalled;
     }
 
+    /**
+     * WHAT IS RUNNING NOW, for a move that would end it (Tynn #1248): the turn's own calls, in the order they started. A call inside
+     * a foreground subagent is not listed: the subagent's own call is, and it is open for as long.
+     */
+    get openCalls(): readonly { readonly label: string; readonly command: string | null }[] {
+        if (!this.#inTurn) return [];
+        return [...this.#calls.values()].filter((c) => c.open && !c.sub && c.label !== null).map((c) => ({ label: c.label!, command: c.command }));
+    }
+
+    /** A file edit is under way, the agent's own or a subagent's: ending the process now could leave a file half written. */
+    get editing(): boolean {
+        for (const c of this.#calls.values()) if (c.open && c.edit) return true;
+        return false;
+    }
+
+    /** The provider has begun the turn in flight, so the prompt that opened it is in the conversation. */
+    get turnBegun(): boolean {
+        return this.#inTurn && this.#begun;
+    }
+
+    /** Prompts Claude took mid-turn and has not answered for: it may or may not have read them, and they end with its process. */
+    get takenMidTurn(): readonly { readonly by: string | null; readonly text: string }[] {
+        return this.#queued.map((p) => ({ by: p.by, text: p.text }));
+    }
+
+    /** The person's Stop is on its way to the provider, and the turn has not ended yet. */
+    get stopAskedByYou(): boolean {
+        return this.#inTurn && this.#stopAskedBy === 'you';
+    }
+
+    /** The limit cut its turn, and it is told to carry on once it can (never the OS agent, Tynn #543). */
+    get limitCutTurn(): boolean {
+        return this.#held && this.#options.limitNudge !== false && (this.#cutByLimit || (this.#inTurn && this.#limitThisTurn));
+    }
+
     #trackCall(event: Extract<StreamEvent, { kind: 'tool' }>): void {
         const c = this.#calls.get(event.toolCallId);
         const input = event.rawInput;
@@ -2379,6 +2417,8 @@ export class AgentSession {
             command: c?.command ?? command,
             since: c?.since ?? this.#now(),
             open,
+            edit: c?.edit === true || event.toolKind === 'edit',
+            sub: event.parentToolCallId !== undefined,
         });
     }
 
@@ -2460,9 +2500,10 @@ export class AgentSession {
         return true;
     }
 
-    /** A warning Genie says in this agent's chat (the plan keepalive's stop, core/plan-keepalive.ts). Not a prompt. */
-    notice(message: string): void {
-        void this.#emitRow({ kind: 'notice', level: 'warning', message });
+    /** A warning Genie says about this agent, in its Stream (the plan keepalive's stop, core/plan-keepalive.ts). Not a prompt.
+     * `chat`: also a line in the agent's chat (Tynn #1248), where the person looks; `level`: `info` when nothing is wrong. */
+    notice(message: string, how: { readonly level?: 'info' | 'warning'; readonly chat?: boolean } = {}): void {
+        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.chat === true ? { chat: true } : {}) });
         this.#changed();
     }
 
@@ -3184,6 +3225,8 @@ export class AgentSession {
                 return;
             }
         }
+
+        if (activity && this.#inTurn && !(event.kind === 'tool' && event.parentToolCallId !== undefined)) this.#begun = true;
 
         if (this.#besideTheOpen(event)) {
             this.#heldBeside.push(event);

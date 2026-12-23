@@ -31,10 +31,10 @@ describe('switchNoteFor: what an agent is told on a switch', () => {
     it('an agent that moves now is told the switch, as before', () => {
         expect(switchNoteFor({ to: 'Account 2', from: 'Account 1', movesLater: false, headroom: null, nowMs: 0 })).toMatch(/^Account switched to Account 2/);
     });
-    it('an agent still on the old account is told it stays there until it is idle, then continues on the new one', () => {
+    it('an agent still on the old account is told so, and that it moves at the end of the step it is in', () => {
         const note = switchNoteFor({ to: 'Account 2', from: 'Account 1', movesLater: true, headroom: null, nowMs: 0 });
         expect(note).toMatch(/still running on Account 1/);
-        expect(note).toMatch(/until (its|your) current work is idle/);
+        expect(note).toMatch(/moves you at the end of the step you are in/);
         expect(note).toMatch(/then .*Account 2/);
         expect(note).not.toMatch(/^Account switched to/);
     });
@@ -95,7 +95,7 @@ describe('an agent busy on the old account after a switch', () => {
         const w = world();
         expect(w.host.start(w.record, dir)).toEqual({ ok: true });
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
-        // A turn in hand: the move waits for a clean idle.
+        // A turn the agent has not begun: the move waits for its first sign of life (Tynn #1248).
         w.host.prompt(w.record.id, 'work', 'you');
         w.switchTo(B);
         await flush();
@@ -130,7 +130,7 @@ describe('an agent busy on the old account after a switch', () => {
         expect(w.host.stillOn('claude')).toEqual([]);
     });
 
-    it('CONTROL: without the explicit go the busy agent stays where it is', async () => {
+    it('CONTROL: without the explicit go a turn it has only just been given is not cut at once', async () => {
         const w = await busyAfterSwitch();
         await flush();
         expect(w.drivers).toHaveLength(1);
@@ -147,7 +147,7 @@ describe('an agent busy on the old account after a switch', () => {
 
 /**
  * AN AGENT THAT DOES NOT MOVE BY ITSELF SAYS SO (Tynn #1084, the coordinator's review; #1244). When Genie could not look for its
- * chat, the move at its next idle never happens: the chat may well be there, and is not given up unasked. "Moves at next idle"
+ * chat, the move never happens: the chat may well be there, and is not given up unasked. "Switching to <new>"
  * would then be the very screen this story fixes. So it says it STAYS on the old account and why, in plain words, and "Restart
  * on <active> now" starts it fresh there, a new chat, only as the person's explicit choice. A chat that is GONE from the
  * machine holds nothing back.
@@ -181,7 +181,7 @@ describe('an agent whose chat Genie could not look for', () => {
         expect(account?.stays?.why).toBe('Genie could not look for its chat on this computer');
     });
 
-    it('the windows are told when an agent turns out to stay, so an open panel shows it (not a stale "until idle")', async () => {
+    it('the windows are told when an agent turns out to stay, so an open panel shows it (not a stale "switching")', async () => {
         let told = 0;
         const w = makeWorld(dir, hosts, 'indeterminate', () => { told += 1; });
         w.host.start(w.record, dir);

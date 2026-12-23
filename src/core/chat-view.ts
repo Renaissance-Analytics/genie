@@ -1,3 +1,4 @@
+import type { MoveAfter } from './account-move.js';
 import { limitTitle, limitWords } from './limit-words.js';
 import { chatPlanView, type ChatPlanView } from './chat-plan.js';
 import { planSteps } from './agent-view.js';
@@ -193,8 +194,8 @@ export interface ChatThreadView {
     beginning?: boolean;
     /** The message still arriving ({@link arrivingMessageId}), drawn progressively; `null` = every message is finished. */
     arriving: string | null;
-    /** Tynn #1084: the account the agent is really on, and the active one it moves to at its next idle. Absent = not known. */
-    account?: { readonly label: string; readonly movesTo?: string; readonly stays?: string };
+    /** Tynn #1084: the account the agent is really on, and the active one it moves to (core/account-move.ts). Absent = not known. */
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly restarting?: true; readonly stays?: string };
     /** Tynn #1089: the active account ran out — its line, and the account `Switch to` names (Ask me). */
     activeOut?: import('./active-out.js').ActiveOutView;
 }
@@ -238,7 +239,8 @@ export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): Ch
         return { text: `Broken · ${s.failure.reason}`, tone: 'bad', ...(stop ? { stop: providerStopView(stop) } : {}) };
     }
     // COMING UP (q_04ce323c): its first message waits for the start, and the line says why.
-    if (s.running && s.starting === true && s.turnState !== 'working') return { text: 'Starting', tone: 'muted' };
+    // A move to another account (Tynn #1248): between its two processes it is coming up, not stopped.
+    if ((s.running || s.account?.restarting === true) && s.starting === true && s.turnState !== 'working') return { text: 'Starting', tone: 'muted' };
     if (s.running && s.turnState === 'working') {
         if (!s.plan) return { text: 'Working', tone: 'ok' };
         const planView = chatPlanView(s.planSteps && s.planSteps.length > 0 ? s.planSteps : planSteps(detail.rows));
@@ -293,6 +295,11 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         // What a provider switch carried into this turn: a marker, never the person's words (Tynn story #380).
         if (e.kind === 'notice' && e.carried) {
             out.push({ id: row.id, who: 'system', from: '', text: e.message, delivered: true, at: row.at, carried: e.carried.text });
+            continue;
+        }
+        // Said by Genie in the chat itself (Tynn #1248): the steps of an account move.
+        if (e.kind === 'notice' && e.chat === true) {
+            out.push({ id: row.id, who: 'system', from: '', text: e.message, delivered: true, at: row.at });
             continue;
         }
         if (e.kind === 'divider' && e.variant === 'compaction') {
@@ -489,7 +496,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         ...(pages?.paged && !more && start === 0 ? { beginning: true } : {}),
         arriving: conversation ? arrivingMessageId(conversation, messages) : null,
         ...(detail?.session?.activeOut ? { activeOut: detail.session.activeOut } : {}),
-        ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
+        ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label, ...(detail.session.account.movesTo.after ? { after: detail.session.account.movesTo.after } : {}) } : {}), ...(detail.session.account.restarting ? { restarting: true as const } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
     };
 }
 

@@ -139,7 +139,7 @@ describe('accountsActionOf: the new account actions, checked', () => {
 
 const idle: RespawnInput = { launchedConfigDir: '/a', activeConfigDir: '/b', inTurn: false, pendingApproval: false, pendingQuestion: false, backgroundRunning: false, queued: 0, threadId: 'thread-1', store: 'present' };
 
-describe('respawnDecision: a switch reaches a running agent only at a clean idle, on the same thread', () => {
+describe('respawnDecision: asked with work in hand it waits; a switch reaches a running agent on the same thread', () => {
     it('nothing to do when the run already uses the active account', () => {
         expect(respawnDecision({ ...idle, activeConfigDir: '/a' })).toEqual({ kind: 'stay' });
         expect(respawnDecision({ ...idle, launchedConfigDir: null, activeConfigDir: null })).toEqual({ kind: 'stay' });
@@ -149,7 +149,7 @@ describe('respawnDecision: a switch reaches a running agent only at a clean idle
             expect(respawnDecision({ ...idle, ...busy })).toEqual({ kind: 'wait' });
         }
     });
-    it('re-spawns on the SAME thread at a clean idle when the store has it under the new account', () => {
+    it('re-spawns on the SAME thread when the store has it under the new account', () => {
         expect(respawnDecision(idle)).toEqual({ kind: 'respawn', threadId: 'thread-1' });
     });
     it('an agent with no thread yet re-spawns fresh: there is nothing to fork', () => {
