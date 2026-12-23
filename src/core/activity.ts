@@ -1,4 +1,4 @@
-import type { DeckItem } from './deck.js';
+import { waitsOnPerson, type DeckItem } from './deck.js';
 import { cueEvent, cueSubject, cueVerb, cueWorkspaceName, type CueKind, type CueNames, type SoundCue, type SoundCues } from './sound-cues.js';
 
 /**
@@ -73,16 +73,25 @@ export const RETRY_OPTION = 'retry';
 
 const retries = (item: DeckItem | undefined): boolean => item?.answer.kind === 'inline' && item.answer.options.some((o) => o.id === RETRY_OPTION);
 
+/** Of the Deck items a row is about, those that wait on the person; with no Deck known here, all of them. */
+function waitingOf(cue: SoundCue, waiting: Waiting): string[] {
+    const ids = cue.deckId !== undefined ? [cue.deckId] : (cue.about ?? []).map((a) => a.deckId);
+    // A security alert an agent has is on the list and waits on nobody (Tynn #1195).
+    return waiting === null ? ids : ids.filter((id) => { const item = waiting.get(id); return item !== undefined && waitsOnPerson(item); });
+}
+
 /**
  * WHETHER A ROW NEEDS THE PERSON: an agent's question or approval (amber, Answer), a security alert (red, Review), Genie's
  * own ask (amber, Review) — red, Retry, when it is a failure it offers to retry (a failed update). Only while it is unseen
- * and still waits: answered (its Deck item gone) or cleared, it is a plain row of the history. Its toast and count are not
- * decided here (Tynn #1068).
+ * and still waits: answered (its Deck item gone) or cleared, it is a plain row of the history. A security alert's row needs
+ * them for as long as an alert in it asks, cleared or not: it may have been cleared while an agent had the alert, and it is
+ * the only row that says so (Tynn #1195). Its toast and count are not decided here (Tynn #1068).
  */
 export function activityNeeds(cue: SoundCue, waiting: Waiting): ActivityNeeds | null {
-    if (cue.seen) return null;
-    const ids = cue.deckId !== undefined ? [cue.deckId] : (cue.about ?? []).map((a) => a.deckId);
-    if (waiting !== null && ids.length > 0 && !ids.some((id) => waiting.has(id))) return null;
+    const about = cue.deckId !== undefined || (cue.about ?? []).length > 0;
+    const asks = waitingOf(cue, waiting).length > 0;
+    if (about && !asks) return null;
+    if (cue.seen && !(cue.kind === 'ghsecurity' && waiting !== null && asks)) return null;
     switch (cue.kind) {
         case 'question':
         case 'approval':
@@ -96,6 +105,17 @@ export function activityNeeds(cue: SoundCue, waiting: Waiting): ActivityNeeds | 
         default:
             return null;
     }
+}
+
+/** How many things in these rows need the person: a row is one, a security alert's row the alerts in it that ask, each once. */
+function needsCount(cues: SoundCues, waiting: Waiting): number {
+    const things = new Set<string>();
+    for (const cue of cues) {
+        if (activityNeeds(cue, waiting) === null) continue;
+        const alerts = cue.kind === 'ghsecurity' ? waitingOf(cue, waiting) : [];
+        for (const thing of alerts.length > 0 ? alerts : [cue.id]) things.add(thing);
+    }
+    return things.size;
 }
 
 /**
@@ -149,7 +169,7 @@ export interface ActivityViewModel {
     readonly counts: Record<ActivityKind, number>;
     /** The workspace filter's entries: each workspace with events, by name, in the order of its newest; the machine last. */
     readonly workspaces: readonly { id: string; name: string; count: number }[];
-    /** Events shown (not rows): the footer's "N events"; of them, how many are new and how many need the person. */
+    /** Events shown (not rows): the footer's "N events"; how many are new; how many things in them need the person ({@link needsCount}). */
     readonly total: number;
     readonly fresh: number;
     readonly needs: number;
@@ -205,13 +225,13 @@ export function activityView(cues: SoundCues, filter: ActivityFilter, ctx: { now
         items, counts, workspaces,
         total: shown.length,
         fresh: shown.filter((c) => !c.seen).length,
-        needs: shown.filter((c) => activityNeeds(c, waiting) !== null).length,
+        needs: needsCount(shown, waiting),
     };
 }
 
 /** The Activity tab's own words: how many events are new, and how many need the person, over everything kept. */
 export function activityTabCounts(cues: SoundCues, waiting: Waiting): { fresh: number; needs: number } {
-    return { fresh: cues.filter((c) => !c.seen).length, needs: cues.filter((c) => activityNeeds(c, waiting) !== null).length };
+    return { fresh: cues.filter((c) => !c.seen).length, needs: needsCount(cues, waiting) };
 }
 
 /** The Activity table's columns, in mockup A's order: unseen dot, When, Agent, Workspace, What happened, Context, Actions. */

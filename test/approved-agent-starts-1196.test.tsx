@@ -71,7 +71,7 @@ function machine() {
             tynn: { signedIn: () => s.credential !== null, credentialId: () => s.credential, person: () => s.person, request: (path, init) => s.tynn.request(path, init) },
             workspaceOf: (p) => (p === 'p1' && s.open ? 'w1' : null),
             agentNamed: (ws, name) => s.agents.find((a) => a.ws === ws && a.name === name) ?? null,
-            create, start,
+            create, start, running: () => false,
             kept: { load: () => JSON.parse(s.disk ?? '[]') as unknown, save: async (rows) => { if (s.diskFull) throw new Error('no space left'); s.disk = JSON.stringify(rows); s.writes.push(s.disk); } },
             held: () => s.held, log: () => {}, now: () => s.now,
         });

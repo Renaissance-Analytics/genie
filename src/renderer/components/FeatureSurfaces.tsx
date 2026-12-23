@@ -9,6 +9,7 @@ import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } fr
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 import { McpServerPanel } from './McpServerPanel.js';
 import { Avatar, Badge, Button, Icon, Input, Kbd, Modal, Progress, Select, Sidebar, Skeleton, Switch, Table, Tabs, Textarea, Tooltip, browserPlatformHints, detectPlatform } from '@particle-academy/react-fancy';
+import { LicenceRow } from './LicenceRow.js';
 import { BINDING_SETTING, DEFAULT_HOTKEYS, bindingProblem, bindingsFrom, type BindingName, type HotkeyBindings } from '../../core/hotkeys.js';
 import { DEFAULT_SEND_KEY, SEND_KEY_SETTING, keycaps, newlineKeyFor, sendKeyFrom, sendKeyProblem } from '../../core/send-key.js';
 import { HotkeyCapture } from './HotkeyCapture.js';
@@ -2251,6 +2252,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                                         <ul className="divide-y divide-[var(--border-1)] border-t border-[var(--border-1)]" data-skeleton={values === null ? '' : undefined}>{newProjectRows.map(row)}</ul>
                                     </SetSection>
                                     <SetSection title="Startup and focus" desc="What Genie does when it starts, and Do not disturb.">{rows('general')}</SetSection>
+                                    <LicenceRow />
                                 </>
                             ) : null}
                             {active === 'notifications' ? (
