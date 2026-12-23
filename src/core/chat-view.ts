@@ -308,7 +308,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         lastWasThink = false;
         if (e.kind === 'turn') reply = -1;
         if (e.kind !== 'message') continue;
-        if (continuesReply(e) && reply >= 0) {
+        if (reply >= 0 && continuesReply(e, out[reply]!.text)) {
             out[reply] = { ...out[reply]!, text: e.text };
             continue;
         }

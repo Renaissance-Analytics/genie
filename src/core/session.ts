@@ -2641,7 +2641,7 @@ export class AgentSession {
      */
     #interruptMessage(by: StreamEvent): void {
         const open = this.#openMessage;
-        const cut = open && open.event.kind === 'message' && open.event.speaker === 'agent' && open.event.text.length > 0
+        const cut = open && open.event.kind === 'message' && open.event.speaker === 'agent'
             ? { event: open.event, messageId: open.messageId ?? null, answered: false }
             : this.#setAside;
         this.#closeMessage();

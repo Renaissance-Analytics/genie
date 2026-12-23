@@ -204,6 +204,29 @@ describe('mail delivered in the middle of a reply (Tynn #1235)', () => {
         expect((await s.reloaded()).filter((l) => l.startsWith('agent'))).toEqual([`agent: ${WHOLE}`]);
     });
 
+    it('an empty chunk after the mail adds no row', () => {
+        const s = open();
+        s.session.prompt('Go', 'you');
+        s.emit(chunk(A, 'm1'));
+        s.mail();
+        const rows = s.live.length;
+        s.emit(chunk('', 'm1'));
+        expect(s.live).toHaveLength(rows);
+        s.emit(chunk(B, 'm1'));
+        expect(s.bubbles()).toEqual([WHOLE]);
+    });
+
+    it('a reply whose beginning is not on disk never takes the place of the reply before it', async () => {
+        const s = open();
+        s.session.prompt('Go', 'you');
+        s.emit(chunk('First.', 'm1'));
+        s.emit(chunk('', 'm2')); // empty: shown while it is written, never stored
+        s.mail();
+        s.emit(chunk('Second.', 'm2'));
+        s.end();
+        expect((await s.reloaded()).filter((l) => l.startsWith('agent'))).toEqual(['agent: First.', 'agent: Second.']);
+    });
+
     it('a window of history that starts after the reply began still holds the whole reply', async () => {
         const s = open();
         s.session.prompt('Go', 'you');
@@ -429,9 +452,22 @@ describe('everything else that reads a reply says it once, whole', () => {
         expect(joined[1]).toMatchObject({ id: 'r1', at: T + 1000 });
         const plain = rows.slice(0, 3);
         expect(wholeReplies(plain)).toBe(plain);
-        // Its beginning is not here (a window), or a turn stands between: it is a whole reply as it stands.
+        // Its beginning is not here: a window that starts after it, a turn between, another reply before it. It is whole as it stands.
         expect(texts(wholeReplies(rows.slice(2)))).toEqual(['Also this', WHOLE]);
-        expect(texts(wholeReplies([ev(say('Old.'), 0), ev({ kind: 'turn', n: 2, by: null }, 1), ev(say(WHOLE, { continues: true }), 2)]))).toEqual(['Old.', WHOLE]);
+        expect(texts(wholeReplies([ev(say(A), 0), ev({ kind: 'turn', n: 2, by: null }, 1), ev(say(WHOLE, { continues: true }), 2)]))).toEqual([A, WHOLE]);
+        expect(texts(wholeReplies([ev(say('Old.'), 0), ev(say(WHOLE, { continues: true }), 1)]))).toEqual(['Old.', WHOLE]);
+    });
+
+    it('the chat joins nothing across a turn either', () => {
+        const detail = (between: TimedEvent[]): ChatDetail => ({ agent: { id: 'a', name: 'main', provider: 'claude', fidelity: 'declared' }, session: null, rows: [ev(say(A), 0), ...between, ev(say(WHOLE, { continues: true }), 2)] });
+        const said = (between: TimedEvent[]) => chatThreadFrom(detail(between), 'a', [], () => T).messages.map((m) => m.text);
+        expect(said([]), 'without one it does').toEqual([WHOLE]);
+        expect(said([ev({ kind: 'turn', n: 2, by: null }, 1)])).toEqual([A, WHOLE]);
+    });
+
+    it('the transcript doctor mode gives (a source pin: that module starts Electron)', () => {
+        const src = readFileSync(new URL('../src/main/doctor.ts', import.meta.url), 'utf8');
+        expect(src).toContain('transcript: (limit) => wholeReplies(host.rowsFor(record.id).slice(-limit)).map(');
     });
 
     it('the Dashboard’s feed', () => {
