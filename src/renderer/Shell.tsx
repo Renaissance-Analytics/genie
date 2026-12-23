@@ -89,6 +89,7 @@ import { InstallScreen } from './components/InstallScreen.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { ConnectedHereBanner } from './components/ConnectedHereBanner.js';
 import { SafeModeBanner } from './components/SafeModeBanner.js';
+import { mcpRetryOf } from './components/StartHeld.js';
 import { HangNoticeBar } from './components/HangNoticeBar.js';
 import { RendererNoticeBar } from './components/RendererNoticeBar.js';
 import type { Attachment } from '../core/prompt-content.js';
