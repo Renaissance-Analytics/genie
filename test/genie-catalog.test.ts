@@ -13,18 +13,18 @@ import { parseManifest } from '../src/core/plugins.js';
  * whatever module could run it.
  */
 
-/** Today's list, every part present (normal Genie): 20 builtin tools (`council` since Tynn #865; Genie Mail's `mail` since G6, Tynn #492; `playwright` since Tynn #846), then the three official plugin tools. */
+/** Today's list, every part present (normal Genie): 21 builtin tools (`compliance` since Tynn #512; `council` since Tynn #865; Genie Mail's `mail` since G6, Tynn #492; `playwright` since Tynn #846), then the three official plugin tools. */
 const TODAY = [
     'imDone', 'ForceTheQuestion', 'agentinbox', 'lists', 'thumbsUp', 'checkIssues', 'knowledge', 'manageTerminals', 'openFileForUser', 'plan',
-    'services', 'sites', 'processes', 'flows', 'mail', 'createAgent', 'workspaceTabs', 'pages', 'playwright', 'council',
+    'services', 'sites', 'processes', 'flows', 'mail', 'createAgent', 'workspaceTabs', 'pages', 'playwright', 'council', 'compliance',
     'ai.genie.spreadsheet.createWorkbook', 'ai.genie.presentation.createDeck', 'ai.genie.artboard.post',
 ];
 
 describe('the catalog alone lists today’s MCP tools', () => {
-    it('exactly today’s 23 names, in today’s order — from the catalog, with no tool module and no deps', () => {
+    it('exactly today’s 24 names, in today’s order — from the catalog, with no tool module and no deps', () => {
         const names = genieCatalog().list('tool').map((d) => d.id);
         expect(names).toEqual(TODAY);
-        expect(names).toHaveLength(23);
+        expect(names).toHaveLength(24);
     });
 
     it('the five official plugins are there whole: their editors and panels too, each in its own package', () => {
@@ -38,8 +38,8 @@ describe('the catalog alone lists today’s MCP tools', () => {
         expect(catalog.revision).toBe(7);
     });
 
-    it('CONTROL: there are 20 builtin tool declarations and three official plugin tools (20 + 3 = 23)', () => {
-        expect(BUILTIN_TOOLS).toHaveLength(20);
+    it('CONTROL: there are 21 builtin tool declarations and three official plugin tools (21 + 3 = 24)', () => {
+        expect(BUILTIN_TOOLS).toHaveLength(21);
         const official = OFFICIAL_PLUGINS.flatMap((p) => ((p.manifest.mcpTools as unknown[] | undefined) ?? []));
         expect(official).toHaveLength(3);
     });
