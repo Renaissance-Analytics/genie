@@ -9,6 +9,7 @@ import { composeServices } from './helpers/compose-alone.js';
 import { handleFeatureAction, type FeaturePorts } from '../src/main/feature-ipc.js';
 import { launcherRows } from '../src/main/launcher-toolchain.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
+import { rememberedPackageManager } from '../src/main/toolchain-ops.js';
 import { latestIndex, probeTools, runUpdate, type CommandRunner } from '../src/main/toolchain-prober.js';
 import { ToolchainSurface, ToolUpdateActions } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
@@ -134,6 +135,46 @@ describe('#1241: an update of Docker Desktop is judged by Docker Desktop', () =>
             return { stdout: winget('Docker Desktop', 'Docker.DockerDesktop', at, at === '4.51.0' ? null : '4.51.0'), exitCode: 0 };
         };
         expect(await runUpdate('docker', { platform: 'win32', packageManager: 'winget' }, run, '4.51.0')).toEqual({ kind: 'repaired', from: '4.48.0', to: '4.51.0' });
+    });
+});
+
+describe('#1241: a first `winget list` on a fresh account asks about its source agreements', () => {
+    /** Every winget call: its arguments and its limit. */
+    const asking = (answer: () => Promise<{ stdout: string; exitCode: number }>) => {
+        const calls: Array<{ readonly args: readonly string[]; readonly timeoutMs: number | undefined }> = [];
+        const run: CommandRunner = async (binary, args, options) => {
+            if (binary !== 'winget') return { stdout: 'Docker version 29.9.3, build abc', exitCode: 0 };
+            calls.push({ args, timeoutMs: options?.timeoutMs });
+            return answer();
+        };
+        return { run, calls };
+    };
+    const never = async (): Promise<never> => { throw new Error('no network in this test'); };
+
+    it('each call accepts them and has a limit of a minute at most; one that runs into it is "not known"', async () => {
+        const { run, calls } = asking(async () => { throw Object.assign(new Error('winget did not answer'), { code: 'ETIMEDOUT' }); });
+        const latest = latestIndex({ run, platform: 'win32', packageManager: async () => 'winget', fetchJson: never, fetchText: never });
+        expect(await latest('git', '2.56.0')).toBeNull();
+        expect(await latest('docker', '29.9.3')).toBeNull();
+        expect(calls).toHaveLength(2);
+        for (const c of calls) { expect(c.args).toContain('--accept-source-agreements'); expect(c.timeoutMs).toBeLessThanOrEqual(60_000); }
+    });
+
+    it('the look before and after Docker Desktop’s update has that limit too, not the update’s half hour', async () => {
+        const { run, calls } = asking(async () => ({ stdout: winget('Docker Desktop', 'Docker.DockerDesktop', '4.51.0', null), exitCode: 0 }));
+        await runUpdate('docker', { platform: 'win32', packageManager: 'winget' }, run, '4.51.0');
+        const looks = calls.filter((c) => c.args[0] === 'list');
+        expect(looks).toHaveLength(2);
+        for (const c of looks) expect(c.timeoutMs).toBeLessThanOrEqual(60_000);
+        expect(calls.find((c) => c.args[0] === 'upgrade')?.timeoutMs).toBeUndefined();
+    });
+
+    it('a package manager that did not answer once is asked again; one that did is remembered', async () => {
+        const answers: Array<PackageManager | null> = [null, 'winget', 'brew'];
+        let asked = 0;
+        const manager = rememberedPackageManager(async () => answers[asked++]!);
+        expect([await manager(), await manager(), await manager()]).toEqual([null, 'winget', 'winget']);
+        expect(asked).toBe(2);
     });
 });
 
