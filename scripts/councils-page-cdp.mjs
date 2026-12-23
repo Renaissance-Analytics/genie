@@ -524,9 +524,10 @@ try {
     check((await waitingHere()).length === 0, '9a-and-nothing-waits-any-more', JSON.stringify(await waitingHere()));
     await shot('14-council-with-its-proposals');
     // APPROVED OVER OBJECTIONS TOO FEW TO STOP IT: the card's one answer is on the page while the page is open. Two must object
-    // here from now on, so that one major objection does not stop it; a minor one never does, and is put to nobody.
-    const looser = await ev(async (council) => { const c = (await window.genieTest.councils.overview()).councils.find((x) => x.slug === council), [w] = c.settings.workflows; return window.genieTest.councils.act({ kind: 'set-workflow', council: c.id, version: w.version, workflow: { ...w.rules, blocking_threshold: 2 } }); }, slug);
-    check(looser?.ok === true, '9i-two-must-object-from-now-on', JSON.stringify(looser));
+    // here until it is answered, so that one major objection does not stop it; a minor one never does, and is put to nobody.
+    const mustObject = (weight) => ev(async (council, weight) => { const c = (await window.genieTest.councils.overview()).councils.find((x) => x.slug === council), [w] = c.settings.workflows; return { was: w.rules.blocking_threshold, ...(await window.genieTest.councils.act({ kind: 'set-workflow', council: c.id, version: w.version, workflow: { ...w.rules, blocking_threshold: weight } })) }; }, slug, weight);
+    const looser = await mustObject(2);
+    check(looser?.ok === true, '9i-two-must-object-for-now', JSON.stringify(looser));
     const few = await propose({ title: 'Shorter class names' });
     await goTo(`genie://councils/${slug}/${few}`);
     await press(START);
@@ -537,6 +538,8 @@ try {
     await top();
     await shot('14-acknowledge-on-the-page');
     check(await press('[data-council-answer="acknowledge"]') && Boolean(await until('it to go', async () => (await waitingHere()).length === 0 && !(await has('[data-council-says="waits"]')))), '9f-and-answers-it');
+    const again = await mustObject(looser?.was);
+    check(again?.ok === true && again.was === 2, '9j-and-as-many-as-before-again', JSON.stringify(again));
 
     // WORDS THAT CANNOT BE SHOWN, since the workspace's env cannot be read: each place says that, and Revoke is not in doubt.
     const envFile = join(workspacePath, '.env');
