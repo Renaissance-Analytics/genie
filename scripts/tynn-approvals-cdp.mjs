@@ -249,12 +249,15 @@ async function launch(tag) {
     return await waitFor('the account to be signed in', '(window.genieTest ?? window.genie).features.snapshot().then((d) => d?.integrations?.tynn?.user?.name ?? null)', 60_000);
 }
 
-/** All it says: what is folded away is opened to be read, and folded again (Tynn #1255). */
+/** All it says: a card behind "+N more" and what is folded away in it are opened to be read, and folded again (Tynn #1255). */
 const toast = (id) => ev(async (want) => {
     const card = () => document.querySelector(`[data-approval-toast^="tynnreq_${want}"]`), flip = async (how) => { const b = card()?.querySelector(`[data-approval-show-all="${how}"]`); if (b) { b.click(); await new Promise((r) => setTimeout(r, 100)); } };
+    const list = async (how) => { const b = document.querySelector(`[data-toast-${how}]`); if (b) { b.click(); await new Promise((r) => setTimeout(r, 100)); } return b !== null; };
+    const opened = !card() && await list('more');
     await flip('');
     const text = card()?.textContent ?? null;
     await flip('less');
+    if (opened) await list('fewer');
     return text;
 }, id);
 /** Whether that toast has a box for a note; null when it is not there. */

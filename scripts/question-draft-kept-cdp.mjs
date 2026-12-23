@@ -334,8 +334,18 @@ try {
     const REGION_ROW = `[data-deck-item="${regionId}"]`;
     // Its badge on the agent's row opens what waits under it.
     const BADGE = `[data-waiting-badges="${AGENT.id}"] [data-waiting-badge]`;
-    await has(main, "the agent's badge", BADGE);
-    if (!(await main.evaluate((sel) => Boolean(document.querySelector(sel)), CACHE_ROW))) await click(main, BADGE);
+    // Pressed once, when the page has both and the badge stands still: the second one's arrival moves what is above it.
+    check('13b. the badge counts both', await waitOn(main, 'both on the badge', [(sel) => {
+        const el = document.querySelector(sel), r = el?.getBoundingClientRect(), at = r ? `${r.left},${r.top},${r.width}` : null, still = at !== null && at === window.badgeAt;
+        window.badgeAt = at;
+        return still && el.textContent.includes('2 questions');
+    }, BADGE], 30_000));
+    const badgeOpen = () => main.evaluate((sel) => document.querySelector(sel)?.getAttribute('aria-expanded') ?? null, BADGE);
+    if (!(await main.evaluate((sel) => Boolean(document.querySelector(sel)), CACHE_ROW))) {
+        const was = await badgeOpen(), pressed = await click(main, BADGE);
+        await sleep(500);
+        check('13c. one press on it opens what waits', pressed && was === 'false' && (await badgeOpen()) === 'true', { was, pressed, now: await badgeOpen() });
+    }
     check('14. both questions are on the Dashboard, under their agent', await has(main, 'the first', `${CACHE_ROW} [data-question-note="0"]`) && await has(main, 'the second', `${REGION_ROW} [data-question-note="0"]`));
     const order = () => main.evaluate((a, b) => { const x = document.querySelector(a), y = document.querySelector(b); return x && y ? (x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING ? 'first' : 'second') : null; }, CACHE_ROW, REGION_ROW);
     const orderBefore = await order();

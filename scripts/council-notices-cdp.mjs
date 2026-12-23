@@ -371,18 +371,23 @@ async function cards() {
     writeFileSync(join(temp, 'genie-stub-codex-command'), JSON.stringify({ owner: process.pid, command }));
     await ev((id) => window.genieTest.prompt(id, 'build the pages').then((r) => JSON.stringify(r)), AGENTS.builder);
     await until('the command to wait', first, 45_000);
-    const refs = [];
-    for (const what of ['Spacing', 'Type sizes', 'Colours']) { refs.push(await propose('gated', long(what))); await sleep(400); }
-    await until('three proposals and a command', async () => (await cardsNow())?.total === 4, 45_000);
 
-    // 1. THE COMMAND'S CARD, AND THREE BEHIND IT.
-    await smallEnough('1', 'a-long-command', 4);
+    // 1. THE COMMAND'S CARD.
+    await smallEnough('1', 'a-long-command', 1);
     const folded = await first();
     check(folded?.text.includes('[U+202E]') === true && folded.text.includes('Show all (27 lines)'), '1c-folded-it-says-how-long-it-is-and-names-what-cannot-be-seen', folded?.text.slice(-300));
     check(await click('[data-approval-show-all]') && Boolean(await until('all of the command', async () => (await first())?.text.includes('echo done') && (await cardsNow()).nested === 0, 5_000)), '1d-show-all-shows-it-there-with-no-scroll-area-in-another');
     await shot('1-a-long-command-shown-whole');
+
+    // AND THREE PROPOSALS WITH IT: still one card, the command found in the list and approved there.
+    const refs = [];
+    for (const what of ['Spacing', 'Type sizes', 'Colours']) { refs.push(await propose('gated', long(what))); await sleep(400); }
+    await until('three proposals and a command', async () => (await cardsNow())?.total === 4, 45_000);
+    await smallEnough('1b', 'a-command-and-three-proposals', 4);
+    check(await click('[data-toast-more]') && Boolean(await until('the command in the list', () => there(`[data-approval-toast="${folded.id}"]`), 5_000)), '1b-the-command-is-in-the-list');
     const ran = await pressed(folded.id, folded.options.find((o) => o.tone === 'ok')?.id ?? '');
     check(ran.card !== null && ran.card >= 0 && ran.card <= 1_000, '1e-the-command-s-card-is-gone-within-a-second', JSON.stringify(ran));
+    await click('[data-toast-fewer]');
 
     // 2. THREE PROPOSALS.
     await until('the first proposal', async () => (await first())?.id.startsWith('council_'), 10_000);

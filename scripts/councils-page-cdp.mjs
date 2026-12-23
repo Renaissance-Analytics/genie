@@ -446,6 +446,7 @@ try {
     await sleep(600);
     if (!(await has(toast))) await press('[data-toast-more]');
     check(await press(`${toast} [data-toast-open]`) && Boolean(await says('[data-council-says="suspended"]', 'builder')), '7-open-on-its-card-leads-to-the-council', await ev(`window.location.hash`));
+    if (await has('[data-toast-fewer]')) { await press('[data-toast-fewer]'); await sleep(300); }
     check((await ev(`document.querySelectorAll('[data-council-says="suspended"] button').length`)) === 1, '7a-one-action-ends-it', await textOf('[data-council-says="suspended"]'));
     await top();
     check((await cardsOf('member/')) === 0 && (await cardsOf('/start')) === 1 && (await waitingHere()).length === 4 && await clearOfCards('[data-council-says="suspended"]') && await onTop('[data-council-remove]'), '7b-three-other-cards-leave-the-notice-free');
