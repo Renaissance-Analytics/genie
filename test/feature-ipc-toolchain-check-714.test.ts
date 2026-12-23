@@ -61,7 +61,7 @@ const act = (action: FeatureAction, state: FeatureState = scanned()) => handleFe
 beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie2-714-'));
     services = await composeServices({ userData: dir, pty, v1Settings: () => null, caddyBin: null, frontDoorPort: 0, roster: () => [] });
-    order = []; inFlight = 0; maxInFlight = 0; pushes = []; updates = []; installs = []; answers = {}; gate = {};
+    order = []; inFlight = 0; maxInFlight = 0; pushes = []; updates = []; installs = []; answers = { rustc: tool('rustc', null, 'not-installed') }; gate = {};
 });
 afterEach(async () => {
     await services.shutdown();
@@ -69,10 +69,29 @@ afterEach(async () => {
 });
 
 describe('#714 — the check, one tool at a time', () => {
-    it('checks each installed tool in the list order, never two at once, and skips what is not installed', async () => {
+    it('checks each installed tool in the list order, never two at once, then looks for what was not installed', async () => {
         await act({ kind: 'toolchain.checkUpdates' } as FeatureAction);
-        expect(order).toEqual(['git', 'composer', 'npm']);
+        expect(order).toEqual(['git', 'composer', 'npm', 'rustc']);
         expect(maxInFlight).toBe(1);
+    });
+
+    it('one installed since the last scan is found by the button, with its version; one still not there gets no row', async () => {
+        const still = await act({ kind: 'toolchain.checkUpdates' } as FeatureAction);
+        const rowsOf = (snap: typeof still) => (snap.toolchain as unknown as { checkRun: { rows: Record<string, unknown> } }).checkRun.rows;
+        expect(rowsOf(still)['rustc']).toBeUndefined();
+        answers['rustc'] = tool('rustc', '1.90.0', 'up-to-date', '1.90.0');
+        const snap = await act({ kind: 'toolchain.checkUpdates' } as FeatureAction);
+        expect((snap.toolchain as unknown as { tools: ToolStatus[] }).tools.find((x) => x.tool === 'rustc')).toMatchObject({ installed: '1.90.0', tone: 'up-to-date' });
+        expect(rowsOf(snap)['rustc']).toEqual({ state: 'up-to-date' });
+    });
+
+    it('one that cannot be looked for stays not installed, and the rest of the check stands', async () => {
+        answers['rustc'] = new Error('no answer');
+        const snap = await act({ kind: 'toolchain.checkUpdates' } as FeatureAction);
+        const tc = snap.toolchain as unknown as { checkedAt: number; tools: ToolStatus[]; checkRun: { rows: Record<string, unknown> } };
+        expect(tc.tools.find((x) => x.tool === 'rustc')).toMatchObject({ installed: null, tone: 'not-installed' });
+        expect(Object.keys(tc.checkRun.rows)).toEqual(['git', 'composer', 'npm']);
+        expect(tc.checkedAt).toBe(9_000);
     });
 
     it('pushes the states as they move: all waiting, then each row checking then its answer', async () => {
@@ -108,7 +127,7 @@ describe('#714 — the check, one tool at a time', () => {
         const rows = (snap.toolchain as unknown as { checkRun: { rows: Record<string, { state: string; reason?: string }> } }).checkRun.rows;
         expect(rows['git']).toEqual({ state: 'failed', reason: 'git did not answer within 20 s' });
         expect(rows['composer']!.state).toBe('up-to-date');
-        expect(order).toEqual(['git', 'composer', 'npm']);
+        expect(order).toEqual(['git', 'composer', 'npm', 'rustc']);
     });
 
     it('a tool whose newest version no source could name is FAILED with that said, never "up to date"', async () => {
