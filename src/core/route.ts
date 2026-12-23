@@ -1,4 +1,5 @@
 import { formatRange, parseRange, type TimeRange } from './lanes.js';
+import { councilRoute } from './council-page.js';
 import { followChat, type ChatRosterAgent } from './chat-scope.js';
 import { sectionFromRoute, type SectionId } from './settings-nav.js';
 /**
@@ -114,6 +115,8 @@ export type Route =
     | ({ surface: 'flow'; flowId: string | null; workspaceId: string | null; /** Tynn #860: the run to open in review. */ run?: number | null } & Common)
     /** The feature surfaces (§4.0's title-bar icons and the rest of §6): one route each. */
     | ({ surface: PlainFeature } & Common)
+    /** The councils (Tynn #867): all of them, one by its slug, or one of its proposals. */
+    | ({ surface: 'councils'; council: string | null; ref: string | null } & Common)
     | ({ surface: 'hosting'; tab?: HostingTab; commandRun?: { processId: string; workspaceId: string } } & Common)
     /** COMPLIANCE (Tynn #518): what applies in one workspace; `null` = none named, so the one last visited. */
     | ({ surface: 'compliance'; workspaceId: string | null } & Common)
@@ -148,6 +151,9 @@ export function routeWorkspace(route: string, agents: ReadonlyArray<{ id: string
     if (r.surface === 'agent') return agents.find((a) => a.id === r.agentId)?.workspaceId ?? null;
     return null;
 }
+
+/** One part of a path as it was; as it stands when it is not well-formed. */
+function plain(part: string): string { try { return decodeURIComponent(part); } catch { return part; } }
 
 export function parseRoute(input: string): Route {
     const blank: Common = { chat: null, pin: null };
@@ -250,6 +256,11 @@ export function parseRoute(input: string): Route {
         case 'browser':
             return { surface: 'browser', url: params.get('url') || null, ...common };
 
+        case 'councils': {
+            const [council = '', ref = ''] = rest.map(plain);
+            return { surface: 'councils', council: council || null, ref: council && ref ? ref : null, ...common };
+        }
+
         // TOOLCHAIN LIVES IN SETTINGS (beta.33 item 20; the owner: "Tool chain is a Settings thing, it should not be its
         // own page in the menu"): the old page's links land on its Settings section.
         case 'toolchain':
@@ -338,6 +349,7 @@ export function formatRoute(route: Route): string {
         : route.surface === 'files' ? `files/${route.workspaceId}`
         : route.surface === 'flow' ? `flow/${route.flowId === null ? 'new' : encodeURIComponent(route.flowId)}`
         : route.surface === 'settings' && route.section !== null ? `settings/${route.section}`
+        : route.surface === 'councils' ? councilRoute(route.council, route.ref).slice('genie://'.length)
         : route.surface;
 
     // No trailing `?` when there is nothing to say. Small, but it is the difference between
