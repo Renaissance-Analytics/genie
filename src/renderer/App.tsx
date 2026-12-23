@@ -281,6 +281,9 @@ function useTypingMirror(bridge: GenieBridge | undefined, agentId: string | null
 /** Every agent's last detail, for the first frame of a switch (agent-detail.ts). One per window. */
 const detailCache = new AgentDetailCache<AgentDetail>();
 
+/** The places of this window whose read of an agent was refused: once one of them reads it, the others do too (Tynn #1260). */
+const unread = new WeakMap<GenieBridge, Set<{ readonly agentId: string; readonly again: () => void }>>();
+
 /**
  * One agent's detail, with `resolved` reported separately.
  *
@@ -315,7 +318,10 @@ export function useAgentDetail(
         let retryOff: (() => void) | null = null;
         let reading = false;
         /** In words where the agent is shown (Tynn #1260); `null` = it is read again. */
-        const said = (reason: string | null): void => setState(({ problem: _was, ...s }) => (reason === null ? s : { ...s, problem: { reason, retry: () => { said(null); read(); } } }));
+        const said = (reason: string | null): void => setState(({ problem: _was, ...s }) => (reason === null ? s : { ...s, problem: { reason, retry: () => refusedHere.again() } }));
+        const refusedHere = { agentId, again: () => { said(null); read(); } };
+        const refused = unread.get(bridge) ?? new Set<{ readonly agentId: string; readonly again: () => void }>();
+        unread.set(bridge, refused);
         const failed = (error: unknown): void => {
             reading = false;
             if (!live) return;
@@ -327,6 +333,7 @@ export function useAgentDetail(
                 // Retry a closed link on an actual host update, never permission failures or on a timer.
                 if (!closed) {
                     retryOff?.(); retryOff = null;
+                    refused.add(refusedHere);
                     said(reason || 'Genie did not say why.');
                     return;
                 }
@@ -353,11 +360,13 @@ export function useAgentDetail(
                     const canonical = detail && settle ? canonicalAgentRoute(window.location.hash.slice(1) || '', detail.agent.id) : null;
                     if (canonical) { window.location.replace(`#${canonical}`); return; }
                     setState({ detail: detailCache.land(agentId, detail), resolved: true });
+                    refused.delete(refusedHere);
+                    for (const other of [...refused]) if (other.agentId === agentId || other.agentId === detail?.agent.id) { refused.delete(other); other.again(); }
                 }).catch(failed);
             } catch (error) { failed(error); }
         };
         read();
-        return () => { live = false; off?.(); retryOff?.(); };
+        return () => { live = false; refused.delete(refusedHere); off?.(); retryOff?.(); };
     }, [bridge, agentId]);
 
     return agentId === null ? { detail: null, resolved: false } : state;
