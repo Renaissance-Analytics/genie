@@ -123,7 +123,7 @@ try {
 
     const tunnels = [];
     proxy = createServer();
-    proxy.on('connect', (req, client) => { tunnels.push(req.url ?? ''); client.end('HTTP/1.1 502 Not Going Anywhere\r\n\r\n'); });
+    proxy.on('connect', (req, client) => { client.on('error', () => client.destroy()); tunnels.push(req.url ?? ''); client.end('HTTP/1.1 502 Not Going Anywhere\r\n\r\n'); });
     await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
     const proxyPort = proxy.address().port;
     say(`local proxy on ${proxyPort}`);
