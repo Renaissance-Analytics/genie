@@ -10,6 +10,11 @@ import { dropDraft, leftQuestions, putDraft, type QuestionDraft, type QuestionDr
  *
  * One set per host this window drives: its questions are not another host's, so a switch never makes one look withdrawn.
  */
+export interface AnswersPort {
+    load(): Promise<Record<string, QuestionDrafts>>;
+    save(host: string, id: string, draft: QuestionDraft | null): void;
+}
+export async function keepAnswersWith(_device: AnswersPort): Promise<void> {}
 let host = '';
 const byHost = new Map<string, QuestionDrafts>();
 const NONE: QuestionDrafts = Object.freeze({});

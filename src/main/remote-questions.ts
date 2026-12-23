@@ -121,6 +121,9 @@ export class RemoteQuestions {
         return [...this.#byWindow.values()].flatMap((r) => r.shown);
     }
 
+    /** The name a question's draft is kept under on this device (Tynn #1250). None yet. */
+    keyOf(_id: string): string | null { return null; }
+
     /** Is this (shown) id another machine's question? */
     owns(id: string): boolean {
         return [...this.#byWindow.values()].some((r) => r.originals.has(id));

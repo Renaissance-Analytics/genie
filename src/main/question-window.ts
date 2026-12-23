@@ -78,6 +78,8 @@ export interface QuestionWindowDeps {
     readonly dismiss: (item: DeckItem, notes: string[]) => Promise<void>;
     /** Do Not Disturb (Settings → General, `do_not_disturb`), read at every change. Absent = off. */
     readonly dnd?: () => boolean;
+    /** The drafts on this device (Tynn #1250). Not read yet. */
+    readonly kept?: { readonly all: () => QuestionDrafts; readonly save: (name: string, draft: QuestionDraft | null) => void; readonly nameOf: (id: string) => string | null; readonly known: () => boolean };
 }
 
 type Outcome = { ok: true } | { ok: false; reason: string };
