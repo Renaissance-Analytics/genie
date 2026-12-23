@@ -86,7 +86,7 @@ try {
 
     // 1. THE CHAT AND THE WORK.
     await remote.evaluate(GO, `#genie://agent/${ATLAS}?tab=stream`);
-    const chat = await until(async () => { const c = await remote.evaluate(CHAT); return c.loaded && c.count > 20 && c.newest.includes('Answer 1100') && c.rows > 0 ? c : null; }, 60_000) ?? await remote.evaluate(CHAT);
+    const chat = await until(async () => { const c = await remote.evaluate(CHAT); return c.loaded && c.count > 10 && c.newest.includes('Answer 1100') && c.rows > 0 ? c : null; }, 60_000) ?? await remote.evaluate(CHAT);
     check(chat.loaded && chat.newest.includes('Answer 1100'), '2a-the-newest-messages-show', `${chat.count} messages; newest: ${chat.newest.slice(0, 60)}`);
     check(chat.rows > 0, '2b-the-agent-view-shows-its-work', `${chat.rows} rows`);
     await remote.shot(join(OUT, '1-chat-and-work.png'));

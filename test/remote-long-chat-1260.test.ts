@@ -250,17 +250,17 @@ describe('the list of agents larger than a frame, on a host that still runs beta
         await expect((async () => { const read = client.bridge.snapshot(); read.catch(() => {}); await settle(); return read; })()).rejects.toThrow(/too large for the older Genie[^]*Update Genie there/);
     });
     it('a list that grew past the frame is said as standing still, and as kept up again once it fits', async () => {
-        g = await genies({ agents: [], protocol: beta69() });
+        g = await genies({ agents: [agent({ rows: [row(1)] })], protocol: beta69() });
         g.snapshot = () => list(10);
         const client = await g.connect(GUEST_OF_TYNN);
         const said: (string | null)[] = [], heard: unknown[] = [];
         client.bridge.subscribe((s) => heard.push(s), (reason) => said.push(reason));
         g.snapshot = () => list(5_000);
         g.emit('snapshot', list(5_000));
-        g.emit('activity', { agentId: 'a1', running: true });
+        g.emit('activity', { agentId: ID, running: true });
         await pass(31_000);
         const before = g.reads.length;
-        for (let i = 0; i < 20; i += 1) { g.emit('activity', { agentId: 'a1', running: true }); await pass(100); }
+        for (let i = 0; i < 20; i += 1) { g.emit('activity', { agentId: ID, running: true }); await pass(100); }
         expect(said.at(-1)).toMatch(/Update Genie there/);
         expect(g.reads.length - before).toBe(1);
         expect(heard).toEqual([]);
