@@ -5,13 +5,15 @@
  *
  *   node + tsx: mcp-files-whole-path-1230.live.ts claude|codex <cli package dir> <out dir>
  *
- * Nothing reaches a provider or Tynn: the model, Genie's MCP server and the Tynn account are stand-ins, and it refuses to run
- * unless tynn.ai is this machine (the job writes that into the hosts file). It uses only what both builds have.
+ * Nothing reaches a provider or Tynn: the model, Genie's MCP server and the Tynn account are stand-ins. In this process the
+ * name tynn.ai is this machine. The CLI is a process of its own, so it gets a proxy that lets nothing out and names what was
+ * asked, and only made-up keys; a CLI that does not go through that proxy ends the run. It uses only what both builds have.
  */
-import { lookup } from 'node:dns/promises';
+import dns from 'node:dns';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { agentRecord, mintAgentId } from '../../src/core/identity.js';
@@ -21,7 +23,23 @@ import { SessionHost } from '../../src/main/session-host.js';
 import { configWriter, writeWorkspaceConfig } from '../../src/main/workspace-config-sync.js';
 
 const [which, pkgDir, outGiven] = process.argv.slice(2) as ['claude' | 'codex', string, string];
-if ((await lookup('tynn.ai')).address !== '127.0.0.1') throw new Error('tynn.ai is not this machine: nothing here may reach Tynn');
+
+// ---- nothing here may reach Tynn: its name is this machine for this whole process (net, tls and fetch all ask dns.lookup)
+const isTynn = (host: unknown) => /(^|\.)tynn\.ai\.?$/i.test(String(host));
+const realLookup = dns.lookup as any, realPromised = dns.promises.lookup as any;
+(dns as any).lookup = (host: string, options: any, done?: any) => {
+    if (!isTynn(host)) return done === undefined ? realLookup(host, options) : realLookup(host, options, done);
+    const answer = done ?? options;
+    return process.nextTick(() => options?.all ? answer(null, [{ address: '127.0.0.1', family: 4 }]) : answer(null, '127.0.0.1', 4));
+};
+(dns.promises as any).lookup = async (host: string, options?: any) => {
+    if (!isTynn(host)) return realPromised(host, options);
+    return options?.all ? [{ address: '127.0.0.1', family: 4 }] : { address: '127.0.0.1', family: 4 };
+};
+syncBuiltinESMExports();
+for (const answer of [(await dns.promises.lookup('tynn.ai')).address, await new Promise((r) => dns.lookup('tynn.ai', (_e, address) => r(address)))])
+    if (answer !== '127.0.0.1') throw new Error('tynn.ai is not this machine: nothing here may reach Tynn');
+
 const FIXED = existsSync('src/main/agent-config-files.ts');
 const outDir = resolve(outGiven); mkdirSync(outDir, { recursive: true });
 const say = (line: string) => { console.log(line); appendFileSync(join(outDir, `${which}-whole-path.txt`), `${line}\n`); };
@@ -97,14 +115,22 @@ await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 const endpoint = { url: `${base}/mcp`, token: 'synthetic-genie' };
 
+// ---- the only way out the CLI is given: it answers 403 to everything and keeps the names that were asked
+let asked: string[] = [];
+const proxy = createServer((req, res) => { asked.push(String(req.url)); res.writeHead(403); res.end(); });
+proxy.on('connect', (req, socket) => { asked.push(String(req.url)); socket.on('error', () => {}); socket.end('HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n'); });
+await new Promise<void>((r) => proxy.listen(0, '127.0.0.1', r));
+const out = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`, direct = '127.0.0.1,localhost';
+const noWayOut = { HTTPS_PROXY: out, https_proxy: out, HTTP_PROXY: out, http_proxy: out, ALL_PROXY: out, all_proxy: out, NO_PROXY: direct, no_proxy: direct };
+
 // ---- the real CLI, started by Genie as a configured script that adds only the stand-in model and a home of its own
 const pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
 const bin = join(pkgDir, typeof pkg.bin === 'string' ? pkg.bin : pkg.bin[which]);
 const script = readFileSync(bin).subarray(0, 64).toString('latin1').startsWith('#!') || /\.[cm]?js$/.test(bin);
 const home = join(root, 'cli-home'); mkdirSync(home, { recursive: true });
 const env = which === 'claude'
-    ? { ANTHROPIC_BASE_URL: base, ANTHROPIC_API_KEY: 'probe-not-a-key', CLAUDE_CONFIG_DIR: home, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' }
-    : { CODEX_HOME: home };
+    ? { ...noWayOut, ANTHROPIC_BASE_URL: base, ANTHROPIC_API_KEY: 'probe-not-a-key', CLAUDE_CONFIG_DIR: home, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' }
+    : { ...noWayOut, CODEX_HOME: home };
 process.env[`GENIE2_${which.toUpperCase()}_BINARY`] = put(join(root, 'cli.mjs'), `import{spawn}from'node:child_process';const real=${JSON.stringify(script ? [process.execPath, bin] : [bin])};const c=spawn(real[0],[...real.slice(1),...process.argv.slice(2)],{stdio:'inherit',env:{...process.env,...${JSON.stringify(env)}}});c.on('exit',(code)=>process.exit(code??1));for(const s of['SIGTERM','SIGINT'])process.on(s,()=>c.kill(s));`);
 
 const wrong: string[] = [];
@@ -138,13 +164,16 @@ for (const c of CASES) {
         if (got.note) host.notice(record.id, got.note);
         return [...genieMcpServers(endpoint, book.keyFor(record.id)), ...got.servers];
     } });
-    genieAsked = 0; modelTurns = 0;
+    genieAsked = 0; modelTurns = 0; asked = [];
     const agent = agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: which, name: `whole-path-${n}` });
     const started = host.start(agent, ws);
     host.prompt(agent.id, 'Say done.', 'you');
     const failure = () => host.probe(agent.id)?.failure?.reason ?? host.refusals.get(agent.id) ?? (started.ok ? null : started.reason);
     for (const end = Date.now() + 75_000; modelTurns === 0 && failure() === null && Date.now() < end;) await sleep(100);
     await sleep(2000);
+    // An agent that runs was handed a Tynn server, so its CLI asks for one. Not seen at the proxy: it may have gone past it.
+    const tynnAsked = () => asked.some((a) => a.includes('tynn.ai') || a.includes('your-domain.invalid'));
+    for (const end = Date.now() + 20_000; modelTurns > 0 && !tynnAsked() && Date.now() < end;) await sleep(100);
     const text = (file: string) => { try { return readFileSync(join(ws, file), 'utf8'); } catch { return ''; } };
     const written = { claude: text('.mcp.json').includes(endpoint.url), codex: text('.codex/config.toml').includes(endpoint.url), cursor: text('.cursor/mcp.json').includes(endpoint.url), hook: text('.claude/settings.local.json').includes('imDone') };
     const names = Object.keys(c.servers); let now: Record<string, unknown> = {}; try { now = JSON.parse(text('.mcp.json')).mcpServers; } catch { /* said below */ }
@@ -159,9 +188,11 @@ for (const c of CASES) {
         : got.ran && got.genie && got.handed.includes('tynn') && Object.values(written).every(Boolean) && kept === c.kept;
     say(`    ${expected ? 'AS EXPECTED' : 'NOT AS EXPECTED'} of ${FIXED ? 'the fix' : 'beta.69'}: ${refused ? 'agent refused, no file written' : 'agent runs with Genie’s MCP, all files written'}`);
     if (!expected) wrong.push(c.name);
+    say(`    ASKED OF THE PROXY (all refused): ${[...new Set(asked)].join(', ') || 'nothing'}`);
     host.stopAll(); await host.drained(5000); await host.settled();
+    if (got.ran && !tynnAsked()) { say('STOPPED: the CLI did not ask the proxy for its Tynn server, so nothing more is started'); process.exit(3); }
 }
 say(`${which} on ${process.platform}, ${FIXED ? 'the fix' : 'beta.69'}: ${CASES.length} cases, ${wrong.length === 0 ? 'ALL AS EXPECTED' : `NOT AS EXPECTED: ${wrong.join('; ')}`}`);
 say('RUN TO THE END');
-server.closeAllConnections(); server.close();
+server.closeAllConnections(); server.close(); proxy.closeAllConnections(); proxy.close();
 process.exit(wrong.length === 0 ? 0 : 1);
