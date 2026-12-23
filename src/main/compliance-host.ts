@@ -126,6 +126,14 @@ export class ComplianceHost {
     }
 
     /**
+     * The yeses that a review found in the repo's code, each with where (Tynn #515), as an agent's. Only what is still open when
+     * it is written: an answer that anybody gave meanwhile stays.
+     */
+    async fill(_workspaceId: string, _found: ReadonlyMap<string, readonly string[]>, _agentId: string): Promise<WriteOutcome> {
+        return { ok: false, reason: 'Not written yet.' };
+    }
+
+    /**
      * Writes a review of the workspace as a new report, and says where. No client method yet: a review calls it on
      * the host. What changed is told against the last report of the same review that this repo has.
      */

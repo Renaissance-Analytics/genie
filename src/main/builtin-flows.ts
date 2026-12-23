@@ -1,6 +1,7 @@
 import { BUILTIN_FLOWS, BUILTIN_STEPS, isBuiltinFlowId, RUN_AGENT, type BuiltinFlow } from '../core/builtin-flows.js';
 import { canonicalKind } from '../core/flow-canvas.js';
 import { flowNodes } from '../core/flow-form.js';
+import type { ComplianceAsking } from './compliance-asking.js';
 import type { WriteOutcome } from './compliance-files.js';
 import type { HeldMail } from './compliance-mail.js';
 import type { FlowPorts } from './flow-executors.js';
@@ -36,6 +37,8 @@ export interface BuiltinFlowsDeps {
     readonly run: ReturnType<typeof createFlowRunner>;
     /** The one write of a run: a report, through the one door (Tynn #511). `agentId` hears if it has to wait. */
     readonly report: (workspaceId: string, given: unknown, agentId: string) => Promise<WriteOutcome>;
+    /** Where a run's answers go (Tynn #515): why there is nothing to run for, or null; and how the saving went, in words. */
+    readonly answers: Pick<ComplianceAsking, 'refusal' | 'save'>;
     readonly mail: Pick<HeldMail, 'waits' | 'ended'>;
     /** The session a run is done in. The ports of `run` ask it. */
     readonly review: Pick<ReviewSessions, 'refusal' | 'open' | 'end' | 'endAll'>;
@@ -98,6 +101,8 @@ export class BuiltinFlows {
         // Taken before anything is waited for, so that two asked for together are not both started.
         this.#running.add(key);
         const end = (): void => { this.#running.delete(key); this.#changed(); };
+        const nothing = flow.hands_in === 'answers' ? await this.#deps.answers.refusal(workspaceId).catch(() => 'Genie could not read what is answered here.') : null;
+        if (nothing !== null) { end(); return refuse(nothing); }
         const note = await this.#deps.mail.waits(agent.id, `the run of "${flow.title}"`, 'run').catch(() => null);
         if (note === null) { end(); return refuse('Genie could not write down that you are to hear how it ends.'); }
         this.#changed();
@@ -127,7 +132,8 @@ export class BuiltinFlows {
         const ran = await this.#deps.run(record, null, { output: (nodeId, value) => { outputs[nodeId] = value; } }).finally(() => this.#deps.review.end(workspaceId));
         if (ran.outcome !== 'ran') return `It did not finish, so there is no report: ${ran.reason}`;
         let given: unknown;
-        try { given = flow.report(outputs); } catch { return 'It ended, and what came back is not a report. Nothing was saved.'; }
+        try { given = flow.report(outputs); } catch { return `It ended, and what came back is not a ${flow.hands_in === 'answers' ? 'list of findings' : 'report'}. Nothing was saved.`; }
+        if (flow.hands_in === 'answers') return `It ended. ${await this.#deps.answers.save(workspaceId, given, agent)}`;
         const saved = await this.#deps.report(workspaceId, given, agent.id);
         return saved.ok ? `It ended, and its report is saved: ${saved.path}. \`runs\` and \`result\` of the \`compliance\` tool read it.` : `It ended. ${saved.reason}`;
     }
