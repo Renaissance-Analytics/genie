@@ -305,6 +305,7 @@ try {
     note(`the stand-in's session: ${session().slice(0, 900)}`);
     let servers = [];
     try { servers = Object.keys(JSON.parse(readFileSync(/--mcp-config (.+?\.json)/.exec(session())?.[1] ?? '', 'utf8')).mcpServers ?? {}); } catch (error) { note(`its MCP file: ${error.code ?? error.message}`); }
+    try { note(`its settings file: hooks ${Object.keys(JSON.parse(readFileSync(/--settings (.+?\.json)/.exec(session())?.[1] ?? '', 'utf8')).hooks ?? {}).join(' ') || 'none'}`); } catch (error) { note(`its settings file: ${error.code ?? error.message}`); }
     check(servers.includes('genie'), '3d-it-was-given-genies-mcp-server', servers.join(' '));
     await cdp.evaluate((id) => { void window.genieTest.prompt(id, 'Say something.'); return true; }, AGENT);
     let answered = false;
