@@ -63,9 +63,10 @@ describe('whether an account can open a conversation', () => {
 describe('the active Codex account changes under a running agent', () => {
     const hosts: SessionHost[] = [];
     afterEach(async () => { vi.useRealTimers(); for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); } });
-    interface Run { account: string | undefined; resume: string | null; killed: boolean; prompts: unknown[]; events: DriverEvents }
-    function world(opts: { store?: () => 'present' | 'absent' | 'indeterminate'; ready?: (a: AccountRecord) => string | null; thread?: string | null; blocked?: () => string | null; failOn?: string } = {}) {
-        let active = codex();
+    interface Run { account: string | undefined; resume: string | null; killed: boolean; prompts: unknown[]; events: DriverEvents; refuses?: boolean }
+    function world(opts: { store?: () => 'present' | 'absent' | 'indeterminate'; ready?: (a: AccountRecord) => string | null; thread?: string | null; blocked?: () => string | null; failOn?: string; provider?: 'claude' } = {}) {
+        const provider = opts.provider ?? 'codex', hooks: { onStop?: () => void } = {};
+        let active = codex({ provider });
         const runs: Run[] = [], order: string[] = [];
         let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
         const tree: ProcessTree = { snapshot: () => [...processes], killTree: (t) => { const ids = new Set(t.map((p) => p.pid)); processes = processes.filter((p) => !ids.has(p.pid)); return { killed: t.length, refused: false }; } };
@@ -76,25 +77,25 @@ describe('the active Codex account changes under a running agent', () => {
             runs.push(r);
             const driver: SessionDriver = {
                 start: () => { if (opts.failOn === r.account) throw new Error('Codex did not come up'); running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'codex-fixture' }); },
-                prompt: (content) => { r.prompts.push(content); }, cancel: () => Promise.resolve(),
-                kill: () => { r.killed = true; order.push('stopped'); running = false; processes = processes.filter((p) => p.pid !== pid); },
+                prompt: (content) => { if (r.refuses) throw new Error('a turn is running'); r.prompts.push(content); }, cancel: () => Promise.resolve(),
+                kill: () => { r.killed = true; order.push('stopped'); running = false; processes = processes.filter((p) => p.pid !== pid); hooks.onStop?.(); },
                 get running() { return running; }, get cliSessionId() { return THREAD; },
             };
             return driver;
         };
         const host = new SessionHost({
-            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, accountsOf: () => [codex(), second()],
+            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, accountsOf: () => [codex({ provider }), second({ provider })],
             threadInAccount: (_id, _dir, provider) => { order.push(`asked ${provider}`); return opts.store?.() ?? 'present'; },
             ...(opts.ready ? { accountReady: (a) => { order.push(`ready ${a.label}`); return opts.ready!(a); } } : {}),
             ...(opts.blocked ? { launchBlocked: opts.blocked } : {}),
         });
         hosts.push(host);
-        const record: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'codex', name: 'atlas' }), threadId: opts.thread === undefined ? THREAD : opts.thread };
+        const record: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'w', provider, name: 'atlas' }), threadId: opts.thread === undefined ? THREAD : opts.thread };
         const start = () => { expect(host.start(record, dir)).toEqual({ ok: true }); order.length = 0; };
-        const switchTo = (a: AccountRecord) => { active = a; host.accountChanged('codex'); };
+        const switchTo = (a: AccountRecord) => { active = a; host.accountChanged(provider); };
         const notices = () => host.rowsFor(record.id).map((r) => r.event).filter((e) => e.kind === 'notice').map((e) => (e as { message: string }).message);
         const quiet = async () => { await new Promise((r) => setTimeout(r, 30)); await host.moved(); };
-        return { host, record, runs, order, start, switchTo, notices, quiet };
+        return Object.assign(hooks, { host, record, runs, order, start, switchTo, notices, quiet });
     }
 
     it('an idle agent goes on with its conversation on the new account, and on the main one again after a switch back', async () => {
@@ -124,6 +125,110 @@ describe('the active Codex account changes under a running agent', () => {
         for (let t = 0; t < COOLING_MS + 5_000 && w.runs.length < 2; t += 50) await vi.advanceTimersByTimeAsync(50);
         expect(w.runs.map((r) => [r.account, r.resume])).toEqual([['Main', THREAD], ['Second', THREAD]]);
         expect(w.host.stillOn('codex')).toEqual([]);
+    });
+
+    /** One turn asked for and ended, on a faked clock: the agent is in Cooling (COOLING_MS). */
+    const spoken = async (w: ReturnType<typeof world>) => { w.start(); expect(w.host.prompt(w.record.id, 'work', 'you')).toBe(true); end(w.runs[0]!); await vi.advanceTimersByTimeAsync(100); };
+    const end = (r: Run) => { r.events.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: 'end_turn' }); };
+    const said = (r: Run | undefined) => JSON.stringify(r?.prompts ?? []);
+    const until = async (done: () => boolean, ms = 3_000) => { for (let t = 0; t < ms && !done(); t += 20) { await vi.advanceTimersByTimeAsync(20); await new Promise((r) => { setImmediate(r); }); } };
+    const FAKE: Parameters<typeof vi.useFakeTimers>[0] = { toFake: ['setTimeout', 'clearTimeout'] };
+
+    it('a message right after the switch, the last turn only just over, goes to the new account; and back again', async () => {
+        vi.useFakeTimers(FAKE);
+        const w = world();
+        await spoken(w);
+        w.switchTo(second());
+        // In the same moment as the switch, before anything of the move has run.
+        expect(w.host.promptWith(w.record.id, 'after the switch', [], 'you')).toEqual({ ok: true });
+        await until(() => said(w.runs[1]).includes('after the switch'));
+        expect([w.runs.map((r) => r.account), said(w.runs[0]).includes('after the switch'), said(w.runs[1]).includes('after the switch')]).toEqual([['Main', 'Second'], false, true]);
+        end(w.runs[1]!); await vi.advanceTimersByTimeAsync(100);
+        w.switchTo(codex());
+        expect(w.host.promptWith(w.record.id, 'and back', [], 'you')).toEqual({ ok: true });
+        await until(() => said(w.runs[2]).includes('and back'));
+        expect([w.runs.map((r) => r.account), said(w.runs[1]).includes('and back'), said(w.runs[2]).includes('and back')]).toEqual([['Main', 'Second', 'Main'], false, true]);
+    });
+
+    it('nothing said: Codex takes nothing mid-turn, so it moves at once and does not wait out Cooling', async () => {
+        vi.useFakeTimers(FAKE);
+        const w = world();
+        await spoken(w);
+        w.switchTo(second());
+        await until(() => w.runs.length === 2, 2_000);
+        expect(w.runs.map((r) => r.account)).toEqual(['Main', 'Second']);
+    });
+
+    it('a message while the old run is stopping is kept, and the new one gets it once', async () => {
+        vi.useFakeTimers(FAKE);
+        const w = world();
+        await spoken(w);
+        let kept: unknown = null;
+        w.onStop = () => { queueMicrotask(() => { kept = w.host.promptWith(w.record.id, 'in between', [], 'you'); }); };
+        w.switchTo(second());
+        await until(() => said(w.runs[1]).includes('in between'));
+        expect(kept).toEqual({ ok: true });
+        expect(said(w.runs[1]).split('in between')).toHaveLength(2);
+        expect(said(w.runs[0])).not.toContain('in between');
+    });
+
+    it('a switch while a turn runs: the turn ends where it is, and what was sent behind it goes to the new account', async () => {
+        vi.useFakeTimers(FAKE);
+        const w = world();
+        w.start();
+        w.host.prompt(w.record.id, 'work', 'you');
+        w.runs[0]!.refuses = true; // Codex takes no second prompt in a turn.
+        w.switchTo(second());
+        expect(w.host.promptWith(w.record.id, 'behind it', [], 'you')).toEqual({ ok: true });
+        await vi.advanceTimersByTimeAsync(500);
+        expect([w.runs.length, w.runs[0]!.killed]).toEqual([1, false]);
+        w.runs[0]!.refuses = false; end(w.runs[0]!);
+        await until(() => said(w.runs[1]).includes('behind it'));
+        expect([said(w.runs[0]).includes('behind it'), said(w.runs[1]).split('behind it').length]).toEqual([false, 2]);
+    });
+
+    it.each(['stopped', 'failed'] as const)('a message to an agent whose last turn was %s goes to the new account too', async (how) => {
+        vi.useFakeTimers(FAKE);
+        const w = world();
+        w.start();
+        w.host.prompt(w.record.id, 'work', 'you');
+        w.runs[0]!.events.onTurnEnd?.(how === 'failed' ? { stopReason: 'end_turn', isError: true, raw: 'broke' } : { stopReason: 'cancelled', isError: false, raw: 'cancelled' });
+        w.switchTo(second());
+        await vi.advanceTimersByTimeAsync(200);
+        w.host.promptWith(w.record.id, 'go on', [], 'you');
+        await until(() => said(w.runs[1]).includes('go on'));
+        expect([said(w.runs[0]).includes('go on'), said(w.runs[1]).includes('go on')]).toEqual([false, true]);
+    });
+
+    it('an agent that cannot move is still spoken to where it is: nothing waits for a move that does not come', async () => {
+        vi.useFakeTimers(FAKE);
+        const w = world({ store: () => 'absent' });
+        await spoken(w);
+        w.switchTo(second());
+        w.host.promptWith(w.record.id, 'still here', [], 'you');
+        await until(() => said(w.runs[0]).includes('still here'));
+        expect([w.runs.length, said(w.runs[0]).split('still here').length]).toEqual([1, 2]);
+        expect(w.notices().some((m) => m.includes('keeps running on Main'))).toBe(true);
+        // The same when a switch back comes before the move.
+        const b = world();
+        await spoken(b);
+        b.switchTo(second());
+        b.host.promptWith(b.record.id, 'never mind', [], 'you');
+        b.switchTo(codex());
+        await until(() => said(b.runs[0]).includes('never mind'));
+        expect([b.runs.length, said(b.runs[0]).split('never mind').length]).toEqual([1, 2]);
+    });
+
+    it('Claude: the message waits for Cooling, in which Claude may still start on what it took mid-turn, and then goes to the new account', async () => {
+        vi.useFakeTimers(FAKE);
+        const w = world({ provider: 'claude' });
+        await spoken(w);
+        w.switchTo(second({ provider: 'claude' }));
+        expect(w.host.promptWith(w.record.id, 'after the switch', [], 'you')).toEqual({ ok: true });
+        await vi.advanceTimersByTimeAsync(COOLING_MS - 2_000);
+        expect([w.runs.length, said(w.runs[0]).includes('after the switch')]).toEqual([1, false]);
+        await until(() => said(w.runs[1]).includes('after the switch'), 6_000);
+        expect([w.runs.map((r) => r.account), said(w.runs[0]).includes('after the switch'), said(w.runs[1]).split('after the switch').length]).toEqual([['Main', 'Second'], false, 2]);
     });
 
     it.each(['absent', 'indeterminate'] as const)('a conversation that is %s there: the agent is not stopped, and the person sees why', async (store) => {
@@ -260,10 +365,13 @@ describe('signing in an account of the main home', () => {
         expect([there.book.size, unknown.book.size, there.logins, unknown.logins]).toEqual([2, 2, [], []]);
     });
     it('a sign-in under way says it is Codex\'s, so only Codex\'s menu shows it', async () => {
-        const r = rig(false);
-        const started = r.s.useAnother('subscription', undefined, { label: 'Third' });
-        await vi.waitFor(() => expect(r.s.view()).toEqual([{ accountId: SECOND, label: 'Third', state: 'browser', provider: 'codex' }]));
-        expect(await started).toEqual({ ok: true });
+        let finish!: (v: { signedIn: boolean }) => void;
+        const r = rig(false, () => new Promise((done) => { finish = done; }));
+        expect(await r.s.useAnother('subscription', undefined, { label: 'Third' })).toEqual({ ok: true });
+        await vi.waitFor(() => expect(r.logins).toEqual([own]));
+        expect(r.s.view()).toEqual([{ accountId: SECOND, label: 'Third', state: 'browser', provider: 'codex' }]);
+        finish({ signedIn: true });
+        await vi.waitFor(() => expect(r.s.view()).toEqual([]));
     });
     it('one that failed says so too', async () => {
         const r = rig(false, async () => { throw new Error('no answer'); });
@@ -293,7 +401,7 @@ it('who is signed in to the main home, read late, never takes the place of the a
 describe('nothing signs the main account out any more', () => {
     const rig = (answer: { ok: true } | { ok: false; reason: string } | null) => {
         const asked: unknown[][] = [], terminal = vi.fn(() => ({ ok: true as const, terminalId: 't1' }));
-        const api = hostSignIns({ login: terminal, providerOf: () => 'codex', cancel: () => {}, openWindow: () => true, codexBrowser: async (choose, _ctx, switching) => { asked.push([choose, switching]); return answer; } } as never);
+        const api = hostSignIns({ login: terminal, providerOf: () => 'codex', cancel: () => {}, openWindow: () => true, codexBrowser: async (choose: string | undefined, _ctx: unknown, switching: boolean) => { asked.push([choose, switching]); return answer; } } as never);
         return { api, asked, terminal };
     };
     it('an agent\'s Log in and a switch go to the browser sign-in', async () => {
