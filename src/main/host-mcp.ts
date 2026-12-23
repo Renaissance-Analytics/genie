@@ -64,6 +64,8 @@ export interface HostMcpPorts {
     readonly flows?: import('./mcp-tools-flows.js').FlowsPort;
     /** Genie's Playwright installer and what is on disk, for the `playwright` tool (Tynn #846). */
     readonly playwright?: import('./mcp-tools-playwright.js').PlaywrightToolPort;
+    /** What an agent may do in this host's councils, for the `council` tool (Tynn #865). Absent = no such tool. */
+    readonly councils?: import('./council-desk.js').CouncilsForAgents;
     /** Genie Mail's inboxes and the shared Mailpit, for the `mail` tool (G6): the host's hosting. */
     readonly mail?: import('./mcp-tools-mail.js').MailPort;
     /**
@@ -194,6 +196,7 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
             ...(ports.flows ? { flows: ports.flows } : {}),
             ...(ports.mail ? { mail: ports.mail } : {}),
             ...(ports.playwright ? { playwright: ports.playwright } : {}),
+            ...(ports.councils ? { councils: ports.councils, log: ports.log } : {}),
             ...(ports.hosting ? { hosting: ports.hosting } : {}),
             ...(ports.workspaceTrusted ? { workspaceTrusted: ports.workspaceTrusted } : {}),
             ...(ports.workspaceTrustedNow ? { workspaceTrustedNow: ports.workspaceTrustedNow } : {}),

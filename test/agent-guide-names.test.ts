@@ -239,6 +239,7 @@ describe('the guide is caught up with what Genie serves', () => {
         'genie-processes': ['processes'],
         'genie-flows': ['flows'],
         'genie-knowledge': ['knowledge'],
+        'genie-councils': ['council'],
     };
     it.each(Object.entries(OWN))('%s names every action of its tools', (name, tools) => {
         const body = skill(name).body;
@@ -341,7 +342,7 @@ describe('how the guide is written', () => {
 
     it('a description is one line a skill list can show, with no colon-space that would break its front matter’s reading', () => {
         // The older descriptions carry one; a new topic's does not.
-        for (const name of ['genie-agents', 'genie-flows', 'genie-automation']) {
+        for (const name of ['genie-agents', 'genie-flows', 'genie-automation', 'genie-councils']) {
             const d = skill(name).description;
             expect(d, name).not.toMatch(/: |\n/);
             expect(d.length, name).toBeLessThan(220);

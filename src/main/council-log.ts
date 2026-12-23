@@ -39,6 +39,8 @@ export interface LogWrite {
     readonly at: string;
     readonly secretKey: string;
     readonly publicKey: string;
+    /** The hash of the last event, this change's own so far among them. */
+    head(): string;
     emit(type: string, council: string, body: Record<string, unknown>): void;
 }
 
@@ -111,7 +113,7 @@ export class CouncilLog {
                 if (end.seq !== before.seq || end.hash !== before.hash) throw changed('it does not end where Genie left it');
                 try {
                     return decide({
-                        at, ...held,
+                        at, ...held, head: () => last.hash,
                         emit: (type, council, body) => {
                             const event: CouncilEvent = { schema: EVENT, log: this.#id, seq: last.seq + 1, at, type, council, prev: last.hash, body };
                             const text = canonicalize(event);

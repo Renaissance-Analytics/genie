@@ -90,6 +90,9 @@ export interface GenieToolParts {
     readonly pages?: { open(): readonly DrivablePage[] };
     /** `playwright` (Tynn #846): genie-host's installer and what is on disk. Absent = no such tool (the window, doctor mode). */
     readonly playwright?: PlaywrightToolPort;
+    /** `council` (Tynn #865): what an agent may do in this host's councils. Absent = no such tool (the window, doctor mode). */
+    readonly councils?: import('./council-desk.js').CouncilsForAgents;
+    readonly log?: (line: string) => void;
 }
 
 /**
@@ -183,6 +186,7 @@ export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
                 approve: (caller: Caller, action: PageAction, detail: string, call: McpCall | undefined) => p.approve(caller, action, detail, call),
             },
         } : {}),
+        ...(p.councils ? { council: { resolveCaller: p.resolveCaller, councils: p.councils, ...(p.log ? { log: p.log } : {}) } } : {}),
         ...(p.playwright ? {
             playwright: {
                 resolveCaller: p.resolveCaller,
