@@ -89,6 +89,7 @@ import { DesignAuthBook } from '../core/design-auth.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
 import { TrustVerdicts } from './trust-verdict.js';
 import { setGitReadPolicy, trustAwarePolicy } from './git-read-policy.js';
+import { claudeLaunchSettingsFile } from './claude-launch-settings.js';
 import { writeGenieInstructions } from './genie-instructions.js';
 import { SpawnLedger } from './spawn-ledger.js';
 import { startSpawnRelay, type SpawnRelay } from './spawn-relay.js';
@@ -912,6 +913,7 @@ async function main(): Promise<void> {
             trustForLaunch(account, cwd);
             return null;
         },
+        claudeSettings: () => claudeLaunchSettingsFile(join(runtime, 'claude-launch'), (line) => lifecycleLog(line)),
         terminals: terminalHost,
         openWindow: () => {},
         mcp: () => { const e = mcp?.endpoint() ?? null; return e ? { mcpUrl: e.url, token: e.token } : null; },
