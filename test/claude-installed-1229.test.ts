@@ -10,7 +10,7 @@ import { opensDesktopApp, resolveProviderProgram } from '../src/core/provider-pr
 import { startupTasks } from '../src/core/startup-updates.js';
 import { withProviderHealth, type ToolStatus } from '../src/core/toolchain.js';
 import { diagnoseAgent } from '../src/core/workspace-model.js';
-import { switchDriver, type AgentOpsPorts } from '../src/main/agent-ops-host.js';
+import { diagnose, switchDriver, type AgentOpsPorts } from '../src/main/agent-ops-host.js';
 import { runCliRepair } from '../src/main/cli-repair.js';
 import { type ComposedServices } from '../src/main/compose.js';
 import { handleFeatureAction, type FeaturePorts, type FeatureState } from '../src/main/feature-ipc.js';
@@ -142,6 +142,7 @@ describe('"not installed" is said after a second look', () => {
 describe('the copies other apps keep for themselves', () => {
     it.each([
         ['the VS Code extension', EXTENSION, 'Claude Code is not installed: VS Code keeps its own copy, and Genie needs Claude Code itself'],
+        ['the same extension in Cursor', EXTENSION.replace('.vscode', '.cursor'), 'Claude Code is not installed: Cursor keeps its own copy, and Genie needs Claude Code itself'],
         ['Claude desktop', DESKTOP, 'Claude Code is not installed: Claude desktop keeps its own copy, and Genie needs Claude Code itself'],
         ['Claude desktop, installed as a Windows package', PACKAGED, 'Claude Code is not installed: Claude desktop keeps its own copy, and Genie needs Claude Code itself'],
     ])('only %s has one: said in one sentence, and that copy is never run', async (_app, file, words) => {
@@ -173,6 +174,8 @@ describe('the copies other apps keep for themselves', () => {
         const m = windows([file], { platform: 'linux', env: { PATH: '/usr/bin', HOME: '/home/client' } });
         expect((await check(m)).words).toBe('Claude Code is not installed: VS Code keeps its own copy, and Genie needs Claude Code itself');
         expect(ownCopies('claude', { platform: 'linux', variable: (n) => m.env[n], isFile: m.ports.isFile, names: m.ports.names! })).toEqual([{ app: 'VS Code', file }]);
+        const desktop = windows(['/home/client/.config/Claude/claude-code/2.1.301/claude'], { platform: 'linux', env: { PATH: '/usr/bin', HOME: '/home/client' } });
+        expect((await check(desktop)).words).toContain('Claude desktop keeps its own copy');
     });
 
     it('Codex has none of these', () => {
@@ -305,10 +308,16 @@ describe('an agent on it', () => {
             registry: { find: () => record },
             workspacePathFor: () => '/w', cwdFor: () => '/w', readManifest: async () => null,
             providerProblem: async (provider: string) => { asked.push(provider); return problem; },
-            providerInstalled: () => installed, signedIn: () => false,
+            providerInstalled: () => installed, signedIn: () => false, host: { probe: () => null },
         } as unknown as AgentOpsPorts;
         return { ports, asked };
     };
+
+    it('Diagnose reads it again before it answers', async () => {
+        const there = ops(broken.words);
+        expect(await diagnose(there.ports, 'a1')).toMatchObject({ ok: true, diagnosis: { state: 'broken', cause: broken.words } });
+        expect(there.asked).toEqual(['claude']);
+    });
 
     it('a switch reads it again, and is refused in the check\'s words: Install one that is not there, Repair one that is', async () => {
         const gone = ops('Codex is not installed on this machine');
@@ -414,6 +423,20 @@ describe('the Toolchain reads it again (Claude Code installed outside Genie)', (
         expect(asked).toEqual([]);
         expect(scans).toBe(0);
         expect(steps).toEqual([]);
+    });
+
+    it('CONTROL: one being repaired is left to its repair, which reads the row itself', async () => {
+        let finish!: () => void;
+        const wait = new Promise<void>((ok) => { finish = ok; });
+        const during = ports();
+        Object.assign(during.toolchain!, { repairCli: async () => { await wait; return { kind: 'repaired', version: '2.1.300', signedIn: true, words: 'ok' }; } });
+        const repair = handleFeatureAction(services, { kind: 'toolchain.repairCli', tool: 'claude-code' } as FeatureAction, state(gone), during);
+        await act('toolchain.check', gone);
+        const meanwhile = [...asked];
+        finish();
+        await repair;
+        expect(meanwhile).toEqual([]);
+        expect(scans).toBe(1);
     });
 
     it('Check for updates asks it too, and still leaves out a tool that is not installed', async () => {
