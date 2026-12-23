@@ -10,9 +10,12 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mintAgentId } from '../../src/core/identity.js';
 import { readMessagesBefore } from '../../src/core/thread-pages.js';
-import { readHistory, RUN_FIELD, threadLogFile, ThreadStore } from '../../src/core/thread-store.js';
+import { readHistory, RUN_FIELD, threadLogFile, ThreadStore, type History } from '../../src/core/thread-store.js';
 import { HISTORY_LIMIT } from '../../src/main/session-host.js';
-import { HeartbeatGauge, historyJsonBytes, measurementFailures, serializeLedgerEntry } from './ledger-1gb-support.js';
+import { HeartbeatGauge, measurementFailures, serializeLedgerEntry } from './ledger-1gb-support.js';
+
+/** Its rows as the read counts them against its 4 MiB: each one's event and time. The position beside each is not in that bound. */
+const budgeted = (h: History): number => h.rows.reduce((n, r) => n + Buffer.byteLength(JSON.stringify({ event: r.event, at: r.at })), 0);
 
 async function main(): Promise<void> {
     if (process.env['CI'] !== 'true' && process.env['GENIE_TEST_MACHINE'] !== '1') throw new Error('refused: this writes about a gigabyte, and runs only on a test machine');
@@ -51,7 +54,7 @@ async function main(): Promise<void> {
             return value;
         };
         console.log(`LOG ${Math.round(size / 1e6)} MB, ${position} rows`);
-        const history = await measured('the ledger, as at every start', () => readHistory(store, id, { limit: HISTORY_LIMIT }), (h) => historyJsonBytes(h.rows));
+        const history = await measured('the ledger, as at every start', () => readHistory(store, id, { limit: HISTORY_LIMIT }), budgeted);
         if (history.rows.some((r) => r.event.kind === 'message')) failures.push('CONTROL: the ledger was to hold no message');
         const first = await measured('one older page', () => readMessagesBefore(store, id, { before: history.rows[0]!.position }));
         if (first.before === null) failures.push('CONTROL: one page was to be only a piece of this log');

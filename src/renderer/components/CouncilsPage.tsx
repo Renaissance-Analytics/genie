@@ -11,6 +11,7 @@ import type { DeckItem } from '../../core/deck.js';
 import type { CouncilsBridge } from '../bridge.js';
 import { useOnPage } from '../on-page.js';
 import { useCouncils, type CouncilsState } from '../use-councils.js';
+import { CouncilMembers, refusedInRow } from './CouncilMembers.js';
 import { CouncilSettingsPage } from './CouncilSettings.js';
 import { Choice, LABEL, Logo, Name, ON, PANEL, Said, TONE } from './council-parts.js';
 
@@ -67,11 +68,11 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
                         <Button type="button" size="sm" icon="plus" data-council-new="" onClick={() => setMaking(true)}>New council</Button>
                     </>
                 ) : null}
-                {!making && council && ref === null ? <Button type="button" size="sm" variant="ghost" icon="settings" data-council-settings="" title="Settings" aria-label="Settings" onClick={() => onNavigate(councilSettingsRoute(council.slug))} /> : null}
+                {!making && council && ref === null ? <Button type="button" size="sm" icon="settings" data-council-settings="" onClick={() => onNavigate(councilSettingsRoute(council.slug))}>Settings</Button> : null}
             </div>
             <div data-councils-scroll="" {...(onLeave ? { 'data-mobile-scroll': true } : {})} className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pb-[var(--toast-clear,0px)]">
                 <div className={`mx-auto flex max-w-4xl flex-col gap-4 ${onLeave ? 'p-3 pb-[max(1rem,env(safe-area-inset-bottom))]' : 'p-6 pb-[calc(1.5rem+var(--toast-clear,0px))]'}`}>
-                    {state.refused ? <Said tone="bad" icon="triangle-alert" mark="refused">{state.refused}</Said> : null}
+                    {state.refused && !(ref === null && council !== null && refusedInRow(state, council.members)) ? <Said tone="bad" icon="triangle-alert" mark="refused">{state.refused}</Said> : null}
                     {state.said ? <Said tone="ok" icon="check" mark="done">{state.said}</Said> : null}
                     {state.failed ? <Said tone="bad" icon="triangle-alert" mark="failed" action={<Button type="button" size="xs" icon="rotate-ccw" onClick={state.again}>Try again</Button>}>{state.failed}</Said> : null}
                     {view === null ? (state.failed ? null : <Reading />)
@@ -225,19 +226,9 @@ function One({ council: c, view, state, onNavigate }: { council: CouncilCard; vi
         <>
             <p className="text-sm text-[var(--fg-2)]">{c.domain}</p>
             {c.members.filter((m) => m.suspended !== null && m.blocks !== null).map((m) => <Suspended key={m.id} member={m} council={c} state={state} />)}
-            <section className={`${PANEL} p-3`}>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-                    {c.members.map((m) => (
-                        <span key={m.id} data-council-member={m.id} title={m.suspended ? `Suspended: ${m.suspended}` : m.steward ? 'Steward' : undefined} className={`inline-flex items-center gap-1.5 ${m.suspended === null ? '' : 'opacity-50'}`}>
-                            <Name face={m} />
-                            {m.weight === 1 ? null : <span title="Weight" className="text-xs text-[var(--fg-3)]">×{m.weight}</span>}
-                        </span>
-                    ))}
-                    {c.members.length ? null : <span className="text-[var(--fg-3)]">No members</span>}
-                    {c.cannot === null && free.length ? <Button type="button" size="xs" icon={adding ? 'x' : 'user-plus'} data-council-add="" aria-expanded={adding} onClick={() => setAdding(!adding)}>{adding ? 'Close' : 'Add'}</Button> : null}
-                </div>
+            <CouncilMembers council={c} state={state} action={c.cannot === null && free.length ? <Button type="button" size="xs" icon={adding ? 'x' : 'user-plus'} data-council-add="" aria-expanded={adding} onClick={() => setAdding(!adding)}>{adding ? 'Close' : 'Add'}</Button> : null}>
                 {adding ? (
-                    <div data-council-adding="" className="mt-3 flex flex-wrap gap-2 border-t border-[var(--border-1)] pt-3">
+                    <div data-council-adding="" className="flex flex-wrap gap-2 border-t border-[var(--border-1)] p-3">
                         {free.map((a) => (
                             <Button key={a.id} type="button" size="sm" data-council-add-agent={a.id} title={`${a.name} in ${a.workspace}: it must vote on ${c.subjects.join(', ')}`} loading={state.busy === `add-member/${a.id}`} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'add-member', council: c.id, member: a.id }); }}>
                                 <Name face={a} />
@@ -245,7 +236,7 @@ function One({ council: c, view, state, onNavigate }: { council: CouncilCard; vi
                         ))}
                     </div>
                 ) : null}
-            </section>
+            </CouncilMembers>
             <section data-council-proposals="" className={`${PANEL} overflow-hidden`}>
                 {c.proposals.length ? <ul className="divide-y divide-[var(--border-1)]">{[...open, ...done].map(row)}</ul> : <p className="px-4 py-6 text-center text-sm text-[var(--fg-3)]">No proposals yet. Its members make them.</p>}
                 {c.earlier ? <div className="border-t border-[var(--border-1)] p-2"><Button type="button" size="sm" icon="history" data-council-older={c.earlier} loading={state.reading} disabled={state.reading} onClick={state.older}>{state.reading ? 'Reading' : `Older (${c.earlier})`}</Button></div> : null}

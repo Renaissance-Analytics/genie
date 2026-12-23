@@ -57,7 +57,7 @@ describe('asking', () => {
         expect(r.line(item!, 'name-a wrote, name')).toEqual(['API design']);
         expect(r.line(item!, 'name-a wrote, why')).toEqual(['We broke each other’s clients twice.']);
         expect(r.line(item!, 'Project')).toEqual(['ui']);
-        expect(r.line(item!, 'Its members')).toEqual(['name-a (ui), name-b (api), name-c (docs)']);
+        expect(r.line(item!, 'Its members')).toEqual(['name-a (ui, vote weight 1), name-b (api, vote weight 1), name-c (docs, vote weight 1)']);
         for (const label of ['Decided', 'Starts', 'Time to vote', 'Rounds', 'Quorum', 'Silent', 'Nobody must vote', 'No decision', 'After', 'Weight', 'Votes', 'Your vote', 'Members', 'Rule changes', 'Second check of you']) expect(r.line(item!, label).length, label).toBeGreaterThan(0);
         expect(JSON.stringify(item!.lines)).not.toMatch(/agent-[a-z]|not the usual/);
         expect(r.councils.existing()).toBeNull();
