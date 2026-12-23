@@ -1,0 +1,108 @@
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { writeJsonAtomic } from './store.js';
+
+/**
+ * HOW A WRITE THAT WAITED ENDED, told to the agent that asked for it (Tynn #512): one mail, when it was saved, dropped or
+ * refused, so an agent never has to ask. The write itself is only in memory (compliance-held.ts). That an agent was
+ * promised a mail is a file, so that the next start of Genie says of a write that went with the last one that it is lost.
+ *
+ * Nothing here decides anything about the write.
+ */
+
+export type HeldEnd = 'saved' | 'dropped' | { readonly refused: string };
+
+export interface HeldMailPorts {
+    /** Where the promises are kept; null keeps them for this run only. */
+    readonly file: string | null;
+    readonly send: (agentId: string, text: string) => Promise<void>;
+    readonly log?: (line: string) => void;
+}
+
+interface Promised {
+    readonly agentId: string;
+    readonly what: string;
+    /** A mail that could not be sent: it is, at the next start. */
+    readonly text: string | null;
+}
+
+const isText = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= 20_000;
+function promisesOf(raw: unknown): Map<string, Promised> {
+    const entries = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? Object.entries(raw) : [];
+    return new Map(entries.flatMap(([id, given]): [string, Promised][] => {
+        const p = given as Partial<Promised> | null;
+        return isText(p?.agentId) && isText(p.what) ? [[id, { agentId: p.agentId, what: p.what, text: isText(p.text) ? p.text : null }]] : [];
+    }));
+}
+
+const endedText = (what: string, end: HeldEnd): string => {
+    if (end === 'saved') return `Genie: saved now, after it waited for a person: ${what}.`;
+    if (end === 'dropped') return `Genie: not saved: ${what}. It waited for a person, who chose not to save it. Do not send it again unless they ask for it.`;
+    return `Genie: not saved: ${what}. It waited for a person, and could not be written then. ${end.refused}`;
+};
+const lostText = (what: string): string => `Genie: lost: ${what}. It waited for a person when Genie stopped. It was not saved, and waits no more. If it still matters, look at how things stand now and send it again.`;
+
+export class HeldMail {
+    readonly #ports: HeldMailPorts;
+    readonly #mine = new Set<string>();
+    #promised: Map<string, Promised> | null = null;
+    #turn: Promise<unknown> = Promise.resolve();
+
+    constructor(ports: HeldMailPorts = { file: null, send: async () => undefined }) { this.#ports = ports; }
+
+    /** Promises an agent a mail about a write that waits: what to end it by, or null when the promise cannot be kept. */
+    waits(agentId: string, what: string): Promise<string | null> {
+        return this.#inTurn(async () => {
+            const id = randomUUID();
+            this.#mine.add(id);
+            const promised = (await this.#read()).set(id, { agentId, what, text: null });
+            try { await this.#save(); return id; } catch (error) { promised.delete(id); this.#failed('keep a promise', error); return null; }
+        });
+    }
+
+    /** It ended. `id` null: nobody was promised anything. */
+    ended(id: string | null, end: HeldEnd): Promise<void> {
+        return this.#inTurn(async () => {
+            const promised = id === null ? undefined : (await this.#read()).get(id);
+            if (id !== null && promised) await this.#send(id, promised, endedText(promised.what, end));
+        });
+    }
+
+    /** At the host's start: whatever an earlier run promised went with it. */
+    tellLost(): Promise<void> {
+        return this.#inTurn(async () => {
+            for (const [id, p] of [...(await this.#read())]) if (!this.#mine.has(id)) await this.#send(id, p, p.text ?? lostText(p.what));
+        });
+    }
+
+    async #send(id: string, p: Promised, text: string): Promise<void> {
+        const promised = await this.#read();
+        try {
+            await this.#ports.send(p.agentId, text);
+            promised.delete(id);
+        } catch (error) {
+            promised.set(id, { ...p, text });
+            this.#failed('send', error);
+        }
+        await this.#save().catch((error: unknown) => this.#failed('put away', error));
+    }
+
+    async #read(): Promise<Map<string, Promised>> {
+        if (this.#promised === null) {
+            let raw: unknown = null;
+            if (this.#ports.file !== null) try { raw = JSON.parse(await readFile(this.#ports.file, 'utf8')); } catch { /* nothing promised that can be known */ }
+            this.#promised = promisesOf(raw);
+        }
+        return this.#promised;
+    }
+
+    async #save(): Promise<void> { if (this.#ports.file !== null) await writeJsonAtomic(this.#ports.file, Object.fromEntries(await this.#read())); }
+
+    #failed(what: string, error: unknown): void { this.#ports.log?.(`compliance mail: could not ${what}: ${error instanceof Error ? error.name : typeof error}`); }
+
+    #inTurn<T>(run: () => Promise<T>): Promise<T> {
+        const mine = this.#turn.then(run);
+        this.#turn = mine.catch(() => undefined);
+        return mine;
+    }
+}

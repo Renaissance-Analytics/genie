@@ -485,6 +485,13 @@ export class GithubAccount implements GithubAccountPort {
         return this.#call('GET', path);
     }
 
+    /** Whether GitHub has this repository as private (Tynn #511). Null when it does not say: signed out, not visible to this sign-in, no answer. */
+    async repoIsPrivate(owner: string, repo: string): Promise<boolean | null> {
+        if (this.#status !== 'signed-in' || !this.#token) return null;
+        const found = await this.#call('GET', `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`).catch(() => null) as { private?: unknown } | null;
+        return typeof found?.private === 'boolean' ? found.private : null;
+    }
+
     /** `#request`, with anything but a 2xx thrown as GitHub said it. */
     async #call(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<unknown> {
         const answer = await this.#request(method, path, body);
