@@ -46,7 +46,8 @@ export async function councilPageRig(over: { charter?: Partial<NewCharter>; work
     });
     running.push(councils);
     const page = new CouncilPage({
-        store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, owner: () => world.owner, stopped: () => world.stopped, check: async () => { world.checked += 1; },
+        store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, owner: () => world.owner, stopped: () => world.stopped, check: async () => { world.checked += 1; world.stopped = null; },
+        saveCopy: () => councils.saveCopy(), setAside: () => councils.setAside(),
         agent: (id) => world.agents.get(id) ?? null, agents: () => [...world.agents.values()], workspaces: () => [{ id: 'ws-a', slug: 'ui' }, { id: 'ws-b', slug: 'api' }, { id: 'ws-c', slug: 'docs' }], env: (workspace) => world.env(workspace),
     });
     const store = () => councils.store();
@@ -75,5 +76,5 @@ export async function councilPageRig(over: { charter?: Partial<NewCharter>; work
         const v = await see(ref);
         return { kind, council: council!.id, ref, shown: { round: v.round?.round ?? null, digest: v.round?.digest ?? null }, acknowledged: kind === 'approve' ? v.votes.filter((x) => x.blocking).map((x) => x.ballot_id!) : [], reason: 'I have read it.', ...more };
     };
-    return { world, councils, page, store, council: council!, propose, vote, blocked, see, decision, act: (action: unknown, who = caller()) => page.act(who, action) };
+    return { home, kept, world, councils, page, store, council: council!, propose, vote, blocked, see, decision, act: (action: unknown, who = caller()) => page.act(who, action) };
 }

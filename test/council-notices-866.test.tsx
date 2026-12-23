@@ -87,13 +87,16 @@ async function rig(over: { charter?: Partial<NewCharter>; workflow?: Partial<New
         return me;
     };
     let genie = start();
+    const { owner_step_up: step, ...rules } = over.charter ?? {};
     const store = () => genie.councils.store();
-    const council = await store().createCouncil({ name: 'UI kit', domain: 'the UI kit', subjects: ['style', 'icons'], charter: charter(over.charter) });
+    const council = await store().createCouncil({ name: 'UI kit', domain: 'the UI kit', subjects: ['style', 'icons'], charter: charter(rules) });
     await store().setWorkflow(council.id, workflow(over.workflow));
     for (const m of over.members ?? [
         { agent: 'agent-a', subjects: { ui: ['style'] } }, { agent: 'agent-b', subjects: { ui: ['style', 'icons'] } }, { agent: 'agent-c', watches: { ui: ['style'] } }, { agent: 'agent-s' }, { agent: 'agent-z' },
     ]) await genie.councils.desk.admit(council.id, m);
     if ((over.members ?? []).length === 0) await store().setSteward(council.id, 'agent-s');
+    // Switched on once the council is made: from then on its members and rules are not changed without the check.
+    if (step) await store().amendCharter(council.id, charter(over.charter));
     const as = (n: string) => ({ agent: `agent-${n}`, workspaceId: `ws-${n}` });
     const propose = async (more: object = {}) => (await genie.councils.forAgents.propose(as('a'), council.id, { ...PROPOSAL, ...more })).ref;
     const vote = async (n: string, ref: string, more: object = {}) => {

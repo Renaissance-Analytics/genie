@@ -1,5 +1,6 @@
-import { existsSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
+import { CouncilError } from '../core/council/index.js';
 import { CouncilStore, type CouncilOwner, type CouncilPorts } from './council-store.js';
 import { CouncilDesk, type CouncilsForAgents, type DeskPorts } from './council-desk.js';
 import { runtimeDir } from './paths.js';
@@ -22,7 +23,9 @@ export class HostCouncils {
     readonly #listeners = new Set<() => void>();
     /** Admitting and removing members, and what an owner is shown of a proposal's text. */
     readonly desk: CouncilDesk;
-    /** What the `council` tool is given: an agent's seven actions, by name, and not the desk they are on. */
+    /** Where an agent's request for a new council goes (council-requests.ts); null until genie-host has it. */
+    asks: CouncilsForAgents['request'] | null = null;
+    /** What the `council` tool is given: an agent's eight actions, by name, and not the desk they are on. */
     readonly forAgents: CouncilsForAgents;
 
     constructor(options: HostCouncilsOptions) {
@@ -32,6 +35,7 @@ export class HostCouncils {
         this.forAgents = {
             list: (me) => desk.list(me), get: (me, what) => desk.get(me, what), propose: (me, council, input) => desk.propose(me, council, input), vote: (me, ref, vote) => desk.vote(me, ref, vote),
             revise: (me, ref, approach) => desk.revise(me, ref, approach), withdraw: (me, ref) => desk.withdraw(me, ref), ruling: (me, ref) => desk.ruling(me, ref),
+            request: async (me, input) => { if (!this.asks) throw new CouncilError('Genie’s councils are still starting; try again in a moment'); return this.asks(me, input); },
         };
     }
 
@@ -62,6 +66,43 @@ export class HostCouncils {
             if (!this.#closed && this.#failed !== why) this.#options.log(`councils: the members could not be checked: ${why}`);
             this.#failed = why;
         }
+    }
+
+    /**
+     * WHAT A PERSON DOES WITH COUNCILS THAT STOPPED (Tynn #867). The copy and what is set aside are the files as they are:
+     * nothing is repaired, and its key stays in the keychain. Answers the folder.
+     */
+    #keep(ends: readonly string[], put: (from: string, to: string) => void, back?: (from: string, to: string) => void): string {
+        if (this.#closed) throw new Error('Genie is shutting down');
+        const from = ends.map((end) => `councils.db${end}`).filter((name) => existsSync(join(runtimeDir(this.#options.home), name)));
+        if (!existsSync(this.#file)) throw new Error('There is no council file here.');
+        const stamp = new Date((this.#options.now ?? Date.now)()).toISOString().replace(/[:.]/g, '-'), all = join(runtimeDir(this.#options.home), 'councils-kept');
+        let folder = join(all, stamp);
+        for (let n = 2; existsSync(folder); n += 1) folder = join(all, `${stamp}-${n}`);
+        mkdirSync(folder, { recursive: true });
+        const done: string[] = [];
+        try {
+            for (const name of from) { put(join(runtimeDir(this.#options.home), name), join(folder, name)); done.push(name); }
+        } catch (error) {
+            // Never half of it in each place.
+            if (back) for (const name of done) back(join(folder, name), join(runtimeDir(this.#options.home), name));
+            throw error;
+        }
+        return folder;
+    }
+
+    /**
+     * The database and its log, which holds what is not in the database yet. `-shm` is no record: it is SQLite's index of the
+     * log, mapped and locked by whoever has it open, and made again from the log when the copy is opened.
+     */
+    saveCopy(): string { return this.#keep(['', '-wal'], copyFileSync); }
+
+    /** Puts them away and starts with none. */
+    setAside(): string {
+        // Open, the file cannot be moved on Windows.
+        this.#store?.close();
+        this.#store = null;
+        try { return this.#keep(['', '-wal', '-shm'], renameSync, renameSync); } finally { this.#failed = null; for (const listener of [...this.#listeners]) listener(); }
     }
 
     close(): void {

@@ -63,6 +63,34 @@ describe('what is shown', () => {
         expect(await r.act(await r.decision('reject', ref))).toEqual({ ok: true });
     });
 
+    it('WHAT IS HELD BACK says its own reason in the list too: a value of the env, or an env that cannot be read', async () => {
+        const r = await councilPageRig();
+        const value = ['held', 'value', 'q7Zk2mXw9Lr4'].join('-');
+        const ref = await r.propose({ title: `Use ${value}` });
+        const row = async () => (await r.page.overview(caller())).councils[0]!.proposals.find((p) => p.ref === ref)!;
+        expect(await row()).toMatchObject({ title: `Use ${value}`, held: null });
+        r.world.env = async () => [['SERVICE_TOKEN', value]];
+        expect(await row()).toMatchObject({ title: null, held: expect.stringContaining('it holds what looks like') });
+        r.world.env = async () => { throw new Error('locked'); };
+        const unread = await row();
+        expect(unread).toMatchObject({ title: null, held: expect.stringContaining('env could not be read') });
+        expect(unread.held).toBe((await r.see(ref)).words.held);
+    });
+
+    it('WHAT CANNOT BE DONE UNSEEN is said only where it is what is refused', async () => {
+        const locked = async () => { throw new Error('locked'); };
+        const gate = await councilPageRig({ workflow: { initiation: 'owner_gate' } }), waiting = await gate.propose();
+        gate.world.env = locked;
+        expect(await gate.see(waiting)).toMatchObject({ can: ['reject'], cannot: 'It cannot be put to a vote while part of it is not shown.' });
+        const r = await councilPageRig(ONE_ROUND);
+        const voting = await r.propose(), stopped = await r.blocked(), approved = await r.propose();
+        for (const n of ['a', 'b', 'c']) await r.vote(n, approved);
+        r.world.env = locked;
+        expect(await r.see(voting)).toMatchObject({ state: 'round_open', words: { said: null }, can: ['reject'], cannot: null });
+        expect(await r.see(stopped)).toMatchObject({ can: ['reject'], cannot: 'It cannot be approved while part of it is not shown.' });
+        expect(await r.see(approved)).toMatchObject({ state: 'approved', words: { said: null }, can: ['revoke'], cannot: null });
+    });
+
     it('WITH MANY FINISHED PROPOSALS: the newest of them, all when asked, and an OPEN one however old it is', async () => {
         const r = await councilPageRig();
         const first = await r.propose();

@@ -250,6 +250,13 @@ function ulid(at: number): string {
     return out;
 }
 const slugOf = (name: string): string => name.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, '-').slice(0, 40).replace(/^-+|-+$/g, '') || 'council';
+/** What the refs of a council by this name start with, before one that is taken gets a number. */
+export function councilSlug(name: string): string {
+    const slug = slugOf(name);
+    // change-council's refs start so; one of ours must never pass for one of its.
+    if (slug === 'cc' || slug.startsWith('cc-')) throw new CouncilError('A council’s name cannot start with “cc”: those refs are change-council’s');
+    return slug;
+}
 const instant = (ms: number): string => new Date(ms).toISOString().replace('.000Z', 'Z');
 
 const FINAL: readonly string[] = ['approved', 'rejected', 'withdrawn', 'revoked'];
@@ -271,6 +278,8 @@ const DECIDED_FROM: Readonly<Record<'approve' | 'reject' | 'revoke', readonly st
     approve: ['awaiting_revision', 'escalated'], reject: ['awaiting_owner', 'round_open', 'awaiting_revision', 'escalated'], revoke: ['approved'],
 };
 const NO_FLAGS = { approved_unopposed: false, approved_with_notes: false, blocking_below_threshold: false };
+const CHANGED = 'The council’s rules have changed since you opened them. Read them again, then change them';
+const STEP_UP_CHANGE = 'This council’s charter asks for a second check of who you are before this is changed, and Genie cannot do that yet';
 const STEP_UP = 'This council’s charter asks for a second check of who you are before an owner decides over it, and Genie cannot do that yet';
 
 /** What a member said in a ballot: who, what and in which words. Not its nonce, nor the signed ballot, which holds it. */
@@ -447,9 +456,7 @@ export class CouncilStore {
     createCouncil(input: { readonly name: string; readonly domain: string; readonly subjects: readonly string[]; readonly charter: NewCharter }): Promise<Council> {
         return this.#log.write((w) => {
             const person = this.#person();
-            const base = slugOf(input.name);
-            // change-council's refs start so; one of ours must never pass for one of its.
-            if (base === 'cc' || base.startsWith('cc-')) throw new CouncilError('A council’s name cannot start with “cc”: those refs are change-council’s');
+            const base = councilSlug(input.name);
             const taken = new Set(this.councils().map((c) => c.slug));
             let slug = base;
             for (let n = 2; taken.has(slug); n += 1) slug = `${base}-${n}`;
@@ -461,10 +468,13 @@ export class CouncilStore {
         });
     }
 
-    amendCharter(council: string, rules: NewCharter): Promise<Charter> {
+    /** `was`: the version this changes. */
+    amendCharter(council: string, rules: NewCharter, was?: number): Promise<Charter> {
         return this.#log.write((w) => {
             const { person, charter } = this.#asOwner(council);
             refuseWithoutVote(charter);
+            refuseWithoutCheck(charter, 'rules_change');
+            if (was !== undefined && was !== charter.version) throw new CouncilError(CHANGED);
             const record = this.#charterRecord(w, charter.council, charter.version + 1, rules, person);
             w.emit('charter.set', council, { record });
             return record;
@@ -472,11 +482,13 @@ export class CouncilStore {
     }
 
     /** How one project runs one kind of proposal. A new version each time; a round keeps the one it opened under. */
-    setWorkflow(council: string, rules: NewWorkflow): Promise<Workflow> {
+    setWorkflow(council: string, rules: NewWorkflow, was?: number): Promise<Workflow> {
         return this.#log.write((w) => {
             const { charter } = this.#asOwner(council);
             const now = this.workflow(council, rules.project, rules.kind);
-            if (now) refuseWithoutVote(charter);
+            // Its first one is part of making the council. Each one after that is a change of its rules, a new kind too.
+            if (this.workflows(council).length) { refuseWithoutVote(charter); refuseWithoutCheck(charter, 'rules_change'); }
+            if (was !== undefined && was !== (now?.version ?? 0)) throw new CouncilError(CHANGED);
             const record = signRecord('workflow', { ...rules, schema: 'council/workflow.v1', version: (now?.version ?? 0) + 1 }, w.secretKey);
             w.emit('workflow.set', council, { record });
             return record;
@@ -485,7 +497,7 @@ export class CouncilStore {
 
     setSteward(council: string, member: string | null): Promise<void> {
         return this.#log.write((w) => {
-            this.#asOwner(council);
+            refuseWithoutCheck(this.#asOwner(council).charter, 'member_change');
             if (member !== null) this.#standing(w, council, member);
             w.emit('council.steward', council, { steward: member });
         });
@@ -507,11 +519,14 @@ export class CouncilStore {
         });
     }
 
-    updateMember(council: string, member: string, change: MemberSettings): Promise<Member> {
+    /** `was`: the weight this changes. */
+    updateMember(council: string, member: string, change: MemberSettings, was?: number): Promise<Member> {
         return this.#log.write((w) => {
-            this.#asOwner(council);
+            const { charter } = this.#asOwner(council);
+            refuseWithoutCheck(charter, 'member_change');
             const now = this.#member(council, member);
             if (!now) throw new CouncilError(`${member} is not a member of this council`);
+            if (was !== undefined && was !== (now.weight ?? charter.default_weight)) throw new CouncilError(CHANGED);
             w.emit('member.updated', council, { member, ...settings(change, now, w.at) });
             return this.#member(council, member)!;
         });
@@ -1121,6 +1136,10 @@ function boundBy({ signature, ...body }: Admission, council: string, member: str
 /** Refused rather than done without the vote the charter asks for. */
 function refuseWithoutVote(charter: Charter): void {
     if (charter.amendment === 'owners_and_council_vote') throw new CouncilError('This council’s charter asks for a council vote on a change of its rules, and Genie cannot take one yet');
+}
+
+function refuseWithoutCheck(charter: Charter, what: 'rules_change' | 'member_change'): void {
+    if (charter.owner_step_up[what] === 'required') throw new CouncilError(STEP_UP_CHANGE);
 }
 
 /** A member's own settings as an event holds them: what is not given stays as it was. */

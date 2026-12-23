@@ -103,6 +103,8 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('workstation.json', false, 'which workstation this is to Tynn; its key is in the keychain'),
     state('credentials/', false, 'who is signed in to Tynn; the credential is in the keychain', { names: ['tynn.json'], transient: [TEMPS] }),
     state('runtime/councils.db', false, 'the councils, their votes and the log this machine’s council key signed; the key is in the keychain'),
+    state('runtime/councils-kept/', false, 'councils that stopped, copied or set aside by the person: the same file, under when that was', { names: ['councils.db'] }),
+    state('runtime/council-requests.json', false, 'the councils agents asked for, until the person has answered'),
     state('github.json', false, 'who is signed in to GitHub; the tokens are in the keychain'),
     state('agent-credentials/', false, 'the agents’ Tynn identities; their keys are in the keychain', { transient: [TEMPS] }),
     state('runtime/device-hosts.json', false, 'the machines this one is paired with; the tokens are in the keychain'),

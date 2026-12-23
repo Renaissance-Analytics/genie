@@ -36,6 +36,18 @@ export function councilsStoppedItem({ why, at }: { readonly why: string; readonl
     };
 }
 
+/**
+ * WHAT WAITS ABOUT WHAT IS OPEN on the councils page (Tynn #867): it is there, so it is no card over it as well (Shell.tsx).
+ */
+export function councilWaitingHere(items: readonly DeckItem[] | null, council: string | null, ref: string | null): readonly DeckItem[] {
+    if (council === null) return [];
+    const here = councilRoute(council, ref);
+    return (items ?? []).filter((i) => i.id.startsWith(COUNCIL_DECK_PREFIX) && i.link === here);
+}
+/** The answers of it that the page has no button of its own for. */
+export const notOnPage = ({ answer }: Pick<DeckItem, 'answer'>): readonly ApprovalOption[] =>
+    (answer.kind === 'inline' ? answer.options.filter((o) => ![COUNCIL_APPROVE, COUNCIL_REJECT, COUNCIL_REMOVE].includes(o.id)) : []);
+
 /** What one agent wrote, as it is shown: `held` says why it is not shown at all. */
 export interface Words { readonly who: string; readonly lines: readonly DeckLine[]; readonly flagged: boolean; readonly held: string | null }
 export type CouncilAsk =

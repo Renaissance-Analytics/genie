@@ -319,6 +319,9 @@ import { PRIVATE_FILE, Store, writeJsonAtomic } from './store.js';
 import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
 import { CouncilPage, councilsOwnAnswers } from './council-page.js';
+import { makeCouncil } from './council-maker.js';
+import { CouncilRequests } from './council-requests.js';
+import { CouncilError } from '../core/council/types.js';
 import { workspaceEnv } from './workspace-env.js';
 import { dotEnvTargets } from '../core/dotenv.js';
 import { nodeMissingWorkspaces } from './missing-workspaces.js';
@@ -2482,6 +2485,23 @@ async function main(): Promise<void> {
         held: safeNow,
         log: say,
     });
+    const councilMail = councilMailer(own.inbox, (id) => hostRegistry.anyAgent(id)?.workspaceId ?? '', (id) => hostRegistry.workspaceSlugs().get(id) ?? id);
+    /*
+     * THE COUNCILS AGENTS ASK FOR (Tynn #867). Their cards and answers go through the councils' notices, which are the owner's
+     * windows' alone.
+     */
+    const councilRequests = new CouncilRequests({
+        home, owner: () => councilOwner(tynnAccountNow), agent: (id) => { const a = hostRegistry.anyAgent(id); return a ? { name: a.name, workspaceId: a.workspaceId } : null; },
+        find: (named) => {
+            const found = resolveOnRoster(named, hostRegistry.listAgents(), hostRegistry.workspaceSlugs());
+            if (found.kind === 'one') return { id: found.id, name: hostRegistry.anyAgent(found.id)!.name };
+            throw new CouncilError(found.kind === 'ambiguous' ? `More than one agent is called ${named}: say which, as ${found.forms.join(' or ')}. Nothing was asked` : `There is no agent ${JSON.stringify(named.slice(0, 80))} here. Nothing was asked`);
+        },
+        slugs: () => hostRegistry.workspaceSlugs(), env: (workspaceId) => councils.env(workspaceId), stopped: () => councilNotices.stoppedBy(),
+        make: (plan) => makeCouncil(councils.store(), councils.desk, plan, (id) => hostRegistry.anyAgent(id)?.name ?? id),
+        send: councilMail, log: say,
+    });
+    councils.asks = (me, input) => councilRequests.ask(me, input);
     /*
      * THE COUNCILS' MAIL AND THE PERSON'S DECISIONS (Tynn #866). Its `answer` is handed to the features' deck alone, as
      * tynnApprovals' is. The mail is Genie's own and wakes its agent as another agent's mail does.
@@ -2493,7 +2513,7 @@ async function main(): Promise<void> {
         agent: (id) => { const a = hostRegistry.anyAgent(id); return a ? { name: a.name, workspaceId: a.workspaceId } : null; },
         unread: (id) => hostRegistry.registered(id) === null,
         env: (workspaceId) => councils.env(workspaceId),
-        send: councilMailer(own.inbox, (id) => hostRegistry.anyAgent(id)?.workspaceId ?? '', (id) => hostRegistry.workspaceSlugs().get(id) ?? id),
+        send: councilMail, requests: councilRequests,
         remove: (council, member) => councils.desk.remove(council, member),
         log: say,
     });
@@ -2524,7 +2544,7 @@ async function main(): Promise<void> {
     councilNotices.onChange(() => phoneRegistry.touch());
     councilPageNow = new CouncilPage({
         store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, owner: () => councilOwner(tynnAccountNow),
-        stopped: () => councilNotices.stoppedBy(), check: () => councilNotices.tick(),
+        stopped: () => councilNotices.stoppedBy(), check: () => councilNotices.tick(), saveCopy: () => councils.saveCopy(), setAside: () => councils.setAside(),
         agent: (id) => hostRegistry.anyAgent(id), agents: () => hostRegistry.listAgents(),
         workspaces: () => [...hostRegistry.workspaceSlugs()].map(([id, slug]) => ({ id, slug })), env: (workspaceId) => councils.env(workspaceId),
     });
