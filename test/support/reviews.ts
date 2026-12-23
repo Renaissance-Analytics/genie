@@ -13,6 +13,7 @@ import { startFlowsEngine } from '../../src/main/flows-engine.js';
 import { FlowsService } from '../../src/main/flows-host.js';
 import { repoPlaces } from '../../src/main/repo-places.js';
 import { ReviewSessions } from '../../src/main/review-session.js';
+import type { UnarmedVerdict } from '../../src/main/workspace-verdict.js';
 
 /*
  * ONE GENIE THAT RUNS REVIEWS, less the agents: the engine, the runner, the store of runs, the host, the one door for files and
@@ -27,7 +28,8 @@ export const findings = (flow: string, ...found: readonly Found[]): string => JS
 
 export interface ReviewsOver {
     readonly files?: Partial<ComplianceFilePorts>;
-    readonly trust?: 'trusted' | 'untrusted' | 'unread';
+    /** The verdict for what no person armed. */
+    readonly trust?: UnarmedVerdict;
     /** Who a person's review goes to. */
     readonly agent?: string | null;
     readonly today?: () => string;
@@ -65,7 +67,7 @@ export async function reviews(dir: string, over: ReviewsOver = {}) {
         sessions: { session: () => null, rows: () => [], prompt: () => { throw new Error('a review asks no agent'); }, subscribe: () => () => undefined },
         resolve: () => ({ kind: 'none' }), agent: () => null,
         supervisor: { start: () => {}, status: () => null, onChange: () => () => {}, readLog: () => null, stop: () => null } as never,
-        envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention: {} as never, trust: () => over.trust ?? 'trusted',
+        envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention: {} as never, trust: () => 'trusted',
         builtins: { report: (ws, given, agentId, settled) => host.writeReport(ws, given, agentId, settled), answers: { refusal: async () => null, save: async () => { throw new Error('not for a report'); } }, look: over.look ?? ((ws) => repoPlaces(join(dir, ws))), mail, runs, review, trust: () => over.trust ?? 'trusted' },
     });
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });
