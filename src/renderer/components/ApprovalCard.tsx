@@ -126,6 +126,8 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
     const drawnLines = (lines ?? []).map((line, i) => ({ line, i, parts: partOf(i + 1) })).filter((l) => l.parts !== null);
     const commandParts = partOf((lines?.length ?? 0) + 1);
     const noteShown = !compact || noteOpen || note !== '';
+    /** Who reads the note: in the field, and on the button that opens it, before a word is written. */
+    const noteFor = noteHint ?? (agentName ? `Note for ${agentName} (optional)` : 'Note (optional)');
     // Asked ONLY because the workspace isn't trusted, on a surface that can trust it: the way out is offered right here.
     const canTrust = approval.why === AUTONOMY_UNTRUSTED && onTrustWorkspace !== undefined;
     // The board's heading and meta, each only when the request reported the piece; the question itself always.
@@ -201,7 +203,7 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
                 value={note}
                 onValueChange={onNote}
                 size="sm"
-                placeholder={noteHint ?? (agentName ? `Note for ${agentName} (optional)` : 'Note (optional)')}
+                placeholder={noteFor}
                 aria-label={noteHint ?? 'Note with your answer'}
                 className="mb-2"
             />}
@@ -228,7 +230,7 @@ export function ApprovalCardView({ approval, lines, answering, refusal = null, o
                     </Button>
                 )))}
                 {read}
-                {noNote || noteShown || !onOpenNote ? null : <Button size="xs" type="button" variant="ghost" icon="pencil" data-approval-note-open="" disabled={answering !== null} onClick={onOpenNote} className="text-xs">Add a note</Button>}
+                {noNote || noteShown || !onOpenNote ? null : <Button size="xs" type="button" variant="ghost" icon="pencil" data-approval-note-open="" title={noteFor} disabled={answering !== null} onClick={onOpenNote} className="text-xs">Add a note</Button>}
             </div>
             {/* Pressed, and on its way: said, besides the button that turns (Tynn #1255). */}
             {answering !== null && answering !== '' ? <div data-approval-sending="" role="status" className="mt-2 text-xs text-[var(--fg-3)]">Sending your answer</div> : null}
