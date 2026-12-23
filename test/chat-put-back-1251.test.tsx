@@ -320,6 +320,14 @@ describe('what is not put back', () => {
         expect(await chat(store)).toEqual(['go on', 'done', '+go on', '+done', 'go on', 'done']);
     });
 
+    it('a reply Genie recorded as one and the provider\'s file holds in parts: no part of it, beside a real gap', async () => {
+        const store = new ThreadStore(dir), one = 'The header now wraps below 600 px.', two = 'The footer has its links first.';
+        await recordLate(store, key, exchange(1, T, 'first question', `${one}\n\n${two}`));
+        const file = claudeChat([user(T, 'first question'), answer(T + 6000, one), answer(T + 8000, two), ...said(2, T + DAY, 'missed one', 'missed answer one')]);
+        expect(await look(store, file)).toEqual({ rows: 2, cut: false });
+        expect(await chat(store)).toEqual(['first question', `${one}\n\n${two}`, '+missed one', '+missed answer one']);
+    });
+
     it('the last two minutes: their rows may still be on their way; the next look has them', async () => {
         const store = new ThreadStore(dir), now = Date.now();
         await recordLate(store, key, exchange(1, T, 'first question', 'first answer'));
