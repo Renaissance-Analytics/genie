@@ -9,6 +9,7 @@ import { LIMIT_NOTICE_DECK_PREFIX } from './limit-alerts.js';
 import { PLAYWRIGHT_NOTICE_DECK_PREFIX } from './playwright-managed.js';
 import { PHP_PATCH_DECK_PREFIX } from './php-releases.js';
 import { TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
+import { COUNCIL_DECK_PREFIX, COUNCILS_STOPPED_ID } from './council-deck.js';
 import { STALLED_DECK_PREFIX } from './hung-call.js';
 import { isAlertUrl, SECURITY_DECK_PREFIX, SECURITY_DISMISS_OPTION, SECURITY_OPEN_OPTION } from './security-notices.js';
 
@@ -20,7 +21,7 @@ import { isAlertUrl, SECURITY_DECK_PREFIX, SECURITY_DISMISS_OPTION, SECURITY_OPE
  * pressed the only button is a Deck that lost a decision.
  *
  * The item id's prefix is the item's ORIGIN, decided by whoever minted it: `q_` the attention
- * store's questions, `appr_` the approval queue, `tynnreq_` what an agent asked Tynn for, `approval:<agent>` a provider's permission request
+ * store's questions, `appr_` the approval queue, `tynnreq_` what an agent asked Tynn for, `council_` what a council asks its owner, `approval:<agent>` a provider's permission request
  * (the session layer), `li_` list items, `msg_` mail, `genie:` Genie's own asks. (A finish is no Deck item: Tynn #658.)
  */
 
@@ -30,6 +31,8 @@ export type DeckCommand =
     | { kind: 'resolve-approval'; approvalId: string; choice: 'allow' | 'deny'; note: string }
     /** What an agent asked Tynn for (`tynnreq_`, core/tynn-approvals.ts): the person's answer, which Genie sends to Tynn. */
     | { kind: 'answer-tynn-approval'; id: string; optionId: string; note: string }
+    /** What a council asks its owner (`council_`, core/council-deck.ts): the person's decision. */
+    | { kind: 'answer-council'; id: string; optionId: string; note: string }
     /** An approval nobody answered in time (`apprx_`, Tynn #1006): the person dismisses its notice. */
     | { kind: 'dismiss-expired-approval'; approvalId: string }
     | { kind: 'answer-provider-approval'; agentId: string; optionId: string; note: string }
@@ -182,6 +185,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
         case 'agent-question':
             if (item.id.startsWith('q_')) return { kind: 'answer-question', questionId: item.id, selections: [[optionId]], notes: [''], note: note.trim() };
             if (item.id.startsWith(TYNN_APPROVAL_DECK_PREFIX)) return { kind: 'answer-tynn-approval', id: item.id, optionId, note: note.trim() };
+            if (item.id.startsWith(COUNCIL_DECK_PREFIX)) return { kind: 'answer-council', id: item.id, optionId, note: note.trim() };
             if (item.id.startsWith('apprx_')) return { kind: 'dismiss-expired-approval', approvalId: item.id };
             if (item.id.startsWith('appr_')) return { kind: 'resolve-approval', approvalId: item.id, choice: optionId === 'allow' ? 'allow' : 'deny', note: note.trim() };
             if (item.id.startsWith('approval:') && item.agentId) return { kind: 'answer-provider-approval', agentId: item.agentId, optionId, note: note.trim() };
@@ -217,6 +221,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
                 return { kind: 'stalled-turn', agentId, action: optionId === 'stop' ? 'stop' : optionId === 'restart' ? 'restart' : 'dismiss' };
             }
             if (item.id.startsWith(PLAYWRIGHT_NOTICE_DECK_PREFIX)) return { kind: 'playwright-install', id: item.id, retry: optionId === 'retry' };
+            if (item.id === COUNCILS_STOPPED_ID) return { kind: 'answer-council', id: item.id, optionId, note: '' };
             if (item.id.startsWith(PHP_PATCH_DECK_PREFIX)) return { kind: 'dismiss-php-patch', id: item.id };
             if (item.id.startsWith(SECURITY_DECK_PREFIX)) {
                 if (optionId === SECURITY_OPEN_OPTION) return isAlertUrl(item.link) ? { kind: 'open-security-alert', id: item.id, url: item.link } : refuse('this alert carries no GitHub page to open');

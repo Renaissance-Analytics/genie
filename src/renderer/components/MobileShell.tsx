@@ -205,7 +205,7 @@ function NeedsYou({ item, host, answering, onAnswer, onAnswerForm, label, worksp
                 <span className="font-mono">{personLine(workspace)}</span>
             </div>
             {item.answer.kind === 'inline' ? (
-                <ApprovalCard approval={{ question: item.title, options: item.answer.options, why: item.why ?? null }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
+                <ApprovalCard noNote={item.noNote} approval={{ question: item.title, options: item.answer.options, why: item.why ?? null }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
             ) : (
                 <p className="mt-1 text-[13px]">{personLine(item.title)}</p>
             )}
