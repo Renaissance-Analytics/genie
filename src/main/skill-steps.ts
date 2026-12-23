@@ -62,7 +62,7 @@ async function entriesOf(dir: string): Promise<string[]> {
     try { return await readdir(dir); } catch (e) { if (absent(e)) return []; throw e; }
 }
 
-function frontmatter(text: string): string {
+export function frontmatter(text: string): string {
     const body = text.replace(/^\uFEFF/, '');
     if (!body.startsWith('---')) return '';
     const end = body.indexOf('\n---', 3);

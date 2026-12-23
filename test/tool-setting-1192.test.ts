@@ -21,7 +21,7 @@ vi.mock('@particle-academy/prism-acp', async (original) => ({
     ClaudeDriver: class { constructor(options: Record<string, unknown>, events: DriverEvents) { captured.push({ options, events }); } },
 }));
 import { SKILL_STEP_WORDS, skillSteps, type SkillPlaces } from '../src/main/skill-steps.js';
-import { COMMAND_FILE_WORDS, partsOf, takesCommands, type CommandFilePlaces } from '../src/main/command-files.js';
+import { COMMAND_FILE_WORDS, CommandFiles, commandWords, partsOf, type CommandFilePlaces } from '../src/main/command-files.js';
 import { writeGenieInstructions } from '../src/main/genie-instructions.js';
 import { GENIE_SKILLS } from '../src/main/agent-skills.js';
 import { realDriverFor } from '../src/main/session-host.js';
@@ -124,12 +124,17 @@ describe('what a skill runs, from its file', () => {
 const link = (to: string, at: string, folder = true) => { mkdirSync(join(at, '..'), { recursive: true }); symlinkSync(to, at, folder ? 'junction' : 'file'); };
 const filePlaces = (more: Partial<CommandFilePlaces> = {}): CommandFilePlaces => ({ ...places(), home: own.home, ...more });
 
-describe('the files Claude Code takes commands from', () => {
-    const taken = async (paths: readonly string[], later = false) => (await Promise.all(paths.map(async (p) => [p, await takesCommands(p, filePlaces(), later)] as const))).filter(([, is]) => is).map(([p]) => p);
+const taken = async (paths: readonly string[], later = false) => {
+    const files = new CommandFiles(filePlaces()), found: string[] = [];
+    files.later = later;
+    for (const p of paths) if (await files.has(p)) found.push(p);
+    return found;
+};
 
-    it('its settings, agents, plugins, hooks, schedule and server lists: the project’s, one above it, a worktree’s, the person’s, the account’s', async () => {
+describe('the files Claude Code runs something from by itself', () => {
+    it('its settings, agents, plugins, schedule and server lists: the project’s, one above it, a worktree’s, the person’s, the account’s', async () => {
         const claude = [project(), join(root, '.claude'), join(project(), 'worktrees', 'w1', '.claude'), join(ws, 'apps', 'web', '.claude'), join(own.home, '.claude'), configDir];
-        const files = claude.flatMap((c) => ['settings.json', 'settings.local.json', 'agents/a.md', 'agents/deep/a.md', 'plugins/installed_plugins.json', 'plugins/cache/kit/hooks/hooks.json', 'hooks/check.sh', 'scheduled_tasks.json'].map((f) => join(c, ...f.split('/'))));
+        const files = claude.flatMap((c) => ['settings.json', 'settings.local.json', 'agents/a.md', 'agents/deep/a.md', 'plugins/installed_plugins.json', 'plugins/cache/kit/hooks/hooks.json', 'scheduled_tasks.json'].map((f) => join(c, ...f.split('/'))));
         files.push(join(ws, '.mcp.json'), join(ws, 'apps', '.mcp.json'), join(own.home, '.claude.json'), join(configDir, '.claude.json'), join(ws, 'kit', '.claude-plugin', 'plugin.json'), join(root, 'managed', 'managed-settings.json'));
         // Also as they can be written: from the folder, with a way round, in other letters, from the home folder.
         files.push('.claude/settings.json', join(ws, 'src') + '/../.claude/settings.json', join(ws, '.Claude', 'Settings.JSON'), '~/.claude/settings.json');
@@ -137,7 +142,7 @@ describe('the files Claude Code takes commands from', () => {
     });
 
     it('an ordinary file is none, also in a Claude folder, and also when its folder is still to be made', async () => {
-        const files = ['src/a.ts', 'README.md', 'CLAUDE.md', 'settings.json', 'agents/a.md', 'plugins/a.ts', 'hooks/useThing.ts', 'new/folder/a.ts', '.claude/CLAUDE.md', '.claude/rules/a.md', '.claude/skills/notes/SKILL.md', '.claude/commands/plan.md', '.claude/worktrees/w1/src/a.ts', '.claude/settings-notes.md'].map((f) => join(ws, ...f.split('/')));
+        const files = ['src/a.ts', 'README.md', 'CLAUDE.md', 'settings.json', 'agents/a.md', 'plugins/a.ts', 'hooks/useThing.ts', '.claude/hooks/not-named.sh', '.claude/settings.old.json', 'new/folder/a.ts', '.claude/CLAUDE.md', '.claude/rules/a.md', '.claude/skills/notes/SKILL.md', '.claude/commands/plan.md', '.claude/worktrees/w1/src/a.ts', '.claude/settings-notes.md'].map((f) => join(ws, ...f.split('/')));
         files.push(join(configDir, 'projects', 'x', 'memory', 'MEMORY.md'), join(configDir, 'CLAUDE.md'), join(root, 'elsewhere', 'a.ts'));
         expect(await taken(files)).toEqual([]);
     });
@@ -147,7 +152,7 @@ describe('the files Claude Code takes commands from', () => {
         put(join(project(), 'skills', 'whole', '.claude-plugin', 'plugin.json'), '{}');
         const files = [join(root, 'kit', 'hooks', 'hooks.json'), join(root, 'kit', 'a.js'), join(project(), 'skills', 'whole', 'hooks', 'hooks.json')];
         expect(await taken([...files, join(project(), 'skills', 'notes', 'SKILL.md'), join(root, 'kitten', 'a.js')])).toEqual(files);
-        expect(await takesCommands(join(root, 'own-plugin', 'a.js'), filePlaces({ pluginDirs: [join(root, 'own-plugin')] }))).toBe(true);
+        expect(await new CommandFiles(filePlaces({ pluginDirs: [join(root, 'own-plugin')] })).has(join(root, 'own-plugin', 'a.js'))).toBe(true);
     });
 
     it('Genie’s own files of the launch', async () => {
@@ -188,6 +193,43 @@ describe('the files Claude Code takes commands from', () => {
         expect(await taken([...files, join(ws, 'src', 'a.ts')], true)).toEqual(files);
         put(join(project(), 'scheduled_tasks.json'), '{}');
         expect(await taken([...files, join(ws, 'src', 'a.ts')])).toEqual(files);
+    });
+});
+
+describe('a script those files name', () => {
+    it('is read out of a hook’s command and a server’s, in its quotes or without', () => {
+        expect(commandWords(JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node "my scripts/a.js" --x=./b.js' }] }] } }))).toEqual(expect.arrayContaining(['my scripts/a.js', './b.js']));
+        expect(commandWords(JSON.stringify({ mcpServers: { s: { command: './run.sh', args: ['tools/s.js'] } }, projects: { '/x': { mcpServers: { t: { command: 'node', args: ['t.js'] } } } } }))).toEqual(expect.arrayContaining(['./run.sh', 'tools/s.js', 't.js']));
+        for (const text of ['', '{oops', 'null', '[]', '{"hooks":{"Stop":"x"},"mcpServers":[1]}']) expect(commandWords(text), text).toEqual([]);
+    });
+
+    it('is one of them; what it loads in turn, and a script nothing names, are not', async () => {
+        put(join(project(), 'settings.json'), JSON.stringify({ hooks: { PostToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: '"$CLAUDE_PROJECT_DIR"/scripts/format.sh' }, { type: 'command', command: 'node ./tools/check.mjs --fix' }] }] } }));
+        put(join(ws, '.mcp.json'), JSON.stringify({ mcpServers: { s: { command: 'node', args: ['servers/s.js'] } } }));
+        const files = ['scripts/format.sh', 'tools/check.mjs', 'servers/s.js'].map((f) => join(ws, ...f.split('/')));
+        expect(await taken([...files, join(ws, 'scripts', 'other.sh'), join(ws, 'tools', 'lib.mjs'), join(ws, 'package.json')])).toEqual(files);
+    });
+
+    it('is found again when the settings change, and they are not read again when they did not', async () => {
+        const settings = join(project(), 'settings.json'), names = (script: string) => put(settings, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: `sh ${script}` }] }] } }));
+        names('one.sh');
+        utimesSync(settings, 1000, 1000);
+        const files = new CommandFiles(filePlaces()), has = async () => [await files.has(join(ws, 'one.sh')), await files.has(join(ws, 'two.sh'))];
+        expect(await has()).toEqual([true, false]);
+        // The same time and length: nothing says that it changed, so it is not read.
+        names('two.sh');
+        utimesSync(settings, 1000, 1000);
+        expect(await has()).toEqual([true, false]);
+        utimesSync(settings, 2000, 2000);
+        expect(await has()).toEqual([false, true]);
+    });
+
+    it('a skill an agent starts with is one, since nobody is asked when that agent starts', async () => {
+        const file = skill(project(), 'notes', 'Words');
+        put(join(project(), 'agents', 'plain.md'), '---\nname: plain\n---\nskills: words');
+        expect(await taken([file])).toEqual([]);
+        put(join(project(), 'agents', 'ready.md'), '---\nname: ready\nskills:\n  - notes\n---\nhelp');
+        expect(await taken([file])).toEqual([file]);
     });
 });
 

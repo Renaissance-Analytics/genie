@@ -1,5 +1,5 @@
 import { answerFor, type DriverEvents, type PermissionRequestLike } from '../core/session.js';
-import { COMMAND_FILE_WORDS, takesCommands, type CommandFilePlaces } from './command-files.js';
+import { COMMAND_FILE_WORDS, CommandFiles, type CommandFilePlaces } from './command-files.js';
 import { skillSteps } from './skill-steps.js';
 
 /**
@@ -8,7 +8,7 @@ import { skillSteps } from './skill-steps.js';
  *
  * - a skill that is only words (skill-steps.ts);
  * - a prompt for later, unless it starts with a skill that is more than words;
- * - a write to a file, unless Claude Code takes commands from it (command-files.ts).
+ * - a write to a file, unless Claude Code runs something from it by itself (command-files.ts).
  *
  * Every other call goes on to the setting, with a question that says what it is about.
  */
@@ -25,8 +25,7 @@ const LATER = ['ScheduleWakeup', 'CronCreate'];
 export function withToolSetting(events: DriverEvents, places: CommandFilePlaces): DriverEvents {
     const ask = events.onRequestPermission;
     if (!ask) return events;
-    // From then on its file is read at a time nobody is asked.
-    let later = false;
+    const files = new CommandFiles(places);
     return {
         ...events,
         onRequestPermission: async (request) => {
@@ -38,7 +37,7 @@ export function withToolSetting(events: DriverEvents, places: CommandFilePlaces)
                 return asks(`${said}: ${[unsure, ...steps].filter(Boolean).join(' ')}`, steps.join('\n'));
             };
             const field = WRITES[tool], path = field === undefined ? undefined : input[field];
-            if (typeof path === 'string') return await takesCommands(path, places, later) ? asks(`${tool} ${path}: ${COMMAND_FILE_WORDS}`) : answerFor(request, 'allow');
+            if (typeof path === 'string') return await files.has(path) ? asks(`${tool} ${path}: ${COMMAND_FILE_WORDS}`) : answerFor(request, 'allow');
             if (tool === 'Skill' && typeof input['skill'] === 'string') {
                 const { args } = input;
                 return skill(`Skill ${input['skill']}`, input['skill'], typeof args === 'string' ? args : args === undefined ? '' : JSON.stringify(args));
@@ -46,7 +45,8 @@ export function withToolSetting(events: DriverEvents, places: CommandFilePlaces)
             if (LATER.includes(tool) && typeof input['prompt'] === 'string') {
                 const named = /^\/(\S+)\s*([\s\S]*)$/.exec(input['prompt'].trim());
                 if (named === null) return answerFor(request, 'allow');
-                later = true;
+                // From then on its file is read at a time nobody is asked.
+                files.later = true;
                 return skill(`${tool} /${named[1]}`, named[1]!, named[2]!);
             }
             return ask(request);
