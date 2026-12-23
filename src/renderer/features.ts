@@ -256,7 +256,9 @@ export interface IntegrationsSection {
     readonly gated: readonly AnnotatedRow[];
     readonly lastSync: { workspaceId: string; results: readonly SyncResult[] } | null;
     /** Genie's own MCP server (§6.9): where it listens, and whether a real server/discover answered at boot (§6.4). */
-    readonly mcp: { url: string | null; verified: { ok: true; versions: readonly string[] } | { ok: false; reason: string } | null; tools?: readonly import('../core/mcp-tool-summaries.js').McpToolRow[] };
+    readonly mcp: { url: string | null; verified: { ok: true; versions: readonly string[] } | { ok: false; reason: string } | null; tools?: readonly import('../core/mcp-tool-summaries.js').McpToolRow[];
+        /** Why it does not serve, so no agent starts (Tynn #1230). Absent from an older host; `null` = it serves, or is only starting. */
+        problem?: import('../core/genie-mcp-wait.js').McpProblem | null };
     /** What the sync last did to each workspace's agent files: current, upgraded, or failed (absent before the first sync). */
     readonly agentFiles?: readonly AgentFilesReport[];
     /** Linux with no keyring: the card (main/linux-keyring.ts), null when the keyring is fine or off Linux. */
@@ -699,6 +701,8 @@ export type FeatureAction =
     | { kind: 'integrations.githubRefresh' }
     | { kind: 'integrations.githubOpen'; target: { page: 'install' } | { page: 'device' } | { page: 'authorizations' } | { page: 'installation'; installationId: number } }
     | { kind: 'integrations.githubSignOut' }
+    /** Try again now to serve Genie's own MCP (Tynn #1230): the one button where it could not. */
+    | { kind: 'integrations.mcpRetry' }
     | { kind: 'workspace.syncAgentFiles'; workspaceId: string; workspacePath: string }
     /** The person's yes to what a workspace would run. */
     | { kind: 'workspace.trust'; workspaceId: string; workspacePath: string }

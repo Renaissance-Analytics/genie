@@ -1153,6 +1153,7 @@ export function Shell({
                                 session={agentDetail.session}
                                 startRefusal={agentDetail.refusal}
                                 startHeld={agentDetail.refusalHeld === true}
+                                heldRetry={mcpRetryOf(features.integrations?.mcp.problem, readOnly ? undefined : onFeature)}
                                 coming={comingOf(snapshot, agentDetail.agent.id)}
                                 providerSignedOut={agentDetail.providerSignedOut === true}
                                 rows={agentDetail.rows}

@@ -19,7 +19,7 @@ export type MachineFeatureServices = Pick<WindowServices, 'remote' | 'pairing' |
 };
 export type MachineFeaturePorts = Pick<FeaturePorts, 'tynnAccount' | 'githubAccount' | 'keyring' | 'issueWatch'
     | 'issueWatchRefresh' | 'issueWatchSetRepo' | 'storage' | 'tailscale' | 'firewall' | 'toolchain' | 'tynnWorkstation'
-    | 'remoteAccess' | 'appVersion' | 'whatsNew'>;
+    | 'remoteAccess' | 'appVersion' | 'whatsNew' | 'genieMcp'>;
 
 /** The account, or a refusal in words: without one nothing pretends to sign in. */
 function tynnAccountOf(ports: MachineFeaturePorts): TynnAccountPort {
@@ -207,6 +207,11 @@ export async function applyMachineFeatureAction(services: MachineFeatureServices
             break;
         case 'integrations.githubRefresh':
             await githubAccountOf(ports).refresh();
+            break;
+        // GENIE'S OWN MCP, TRIED NOW (Tynn #1230). Not waited for: each try is pushed as it goes.
+        case 'integrations.mcpRetry':
+            if (!ports.genieMcp) throw new Error('this Genie does not run its own MCP server here');
+            ports.genieMcp.retry();
             break;
         case 'integrations.githubSignOut':
             await githubAccountOf(ports).signOut();
