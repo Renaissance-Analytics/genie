@@ -8,7 +8,7 @@ import { applyClaudeFollow, findClaudeSettings, mayAllow } from '../src/main/cla
 /**
  * AN ALLOW RULE FOR A PROGRAM THAT RUNS ANOTHER ONE (Tynn #1189). Measured (Claude Code 2.1.356, run 1223-005228-50bf54): a deny rule for
  * `curl` also stops `timeout 5 curl …`, and without it an allow rule for `timeout` alone runs that. So where the deny rule stays behind,
- * such an allow rule stays too, and one that cannot get to `curl` follows.
+ * such an allow rule stays too, and one that cannot get to `curl` follows. `sudo` the same (run 1223-015519-615fa4).
  */
 const DENY = 'Bash(curl -u me:pw *)';
 /** Each may run what DENY names. */
@@ -16,13 +16,19 @@ const REACH = [
     'timeout *', 'timeout:*', 'timeout 5 *', 'timeout 5*', 'timeout -k 1 5 *', 'timeout --signal=KILL 5 *', 'timeout 5 cur*', 'timeout 5 curl *', 'time *', 'time -p *', 'nice *', 'nice -n 5 *', 'nice -5 *', 'nohup *', 'stdbuf -o0 *', 'stdbuf -o 0 *', 'stdbuf *',
     'xargs *', 'xargs -n 1 *', 'xargs -I {} *', 'xargs -0 -P4 *', 'env *', 'env A=1 *', 'env -i A=1 *', 'env -u B *', 'env -S *', 'command *', 'command -p *', 'A=1 *', 'A=1 B=2 *', 'A=*',
     'timeout 5 env *', 'timeout 5 env curl *', 'env A=1 timeout 5 *', 'nice nohup *', 'A=1 timeout 5 cur*', 'time timeout 5 nice -n 5 cur*', '/usr/bin/timeout *', 'time*', 'ti*', 'xar*',
+    'sudo *', 'sudo:*', 'sudo -n *', 'sudo -u root *', 'sudo -u root cur*', 'sudo --user root cur*', 'sudo A=1 *', 'sudo timeout 5 *', 'timeout 5 sudo cur*', 'sud*',
+    // A program Genie does not know, with the denied one named behind it.
+    'doas curl *', 'nice doas curl *',
 ];
 /** Each names something else, or runs nothing. */
 const ELSEWHERE = [
     'timeout 5 npm test', 'timeout 5 npm *', 'timeout 5 npm run *', 'timeout -k 1 5 npm *', 'time npm *', 'nice -n 5 make *', 'nohup node *', 'stdbuf -o0 grep *', 'xargs rm *', 'xargs -n 1 echo *', 'xargs -I {} cp {} *', 'env', 'env npm *', 'env A=1 npm *', 'A=1 npm *', 'NODE_ENV=test npm test',
     'command -v *', 'command -V *', 'command ls *', 'timeout 5 env npm *', 'env A=1 timeout 5 npm test', 'timeout 5', 'timeout --help', 'git *', 'npm *', 'timeouts *', 'environment *', 'timeout 5 curlie *', 'timeout 5 curl-config *',
-    // Measured: main's deny rule does not stop this one, so nothing is lost without it.
-    'sh -c *', 'bash -c *',
+    'sudo npm *', 'sudo -u root npm *', 'sudo -n timeout 5 npm test',
+    // Measured: main's deny rule does not stop these, so nothing is lost without it.
+    'sh -c *', 'bash -c *', 'npx *', 'npx -y *',
+    // Measured: Claude Code does not run what is behind these on an allow rule for them alone.
+    'find *', 'watch *',
 ];
 
 describe('whether an allow rule may run what a deny rule that stayed behind names', () => {
