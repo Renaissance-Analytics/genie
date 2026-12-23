@@ -90,7 +90,6 @@ function Reading() {
     return <p data-councils-reading="" role="status" className="flex items-center gap-2 text-sm text-[var(--fg-3)]"><Icon name="loader" size="sm" className="animate-spin" />Reading</p>;
 }
 
-const NOT_YET: boolean = true;
 function Stopped({ why, state, may }: { why: string; state: CouncilsState; may: boolean }) {
     const [sure, setSure] = useState(false);
     return (
@@ -98,7 +97,7 @@ function Stopped({ why, state, may }: { why: string; state: CouncilsState; may: 
             <Said tone="bad" icon="octagon-alert" mark="stopped" action={may ? <Button type="button" size="xs" icon="rotate-ccw" data-council-check="" loading={state.busy === 'check'} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'check' }); }}>Check again</Button> : null}>
                 <b className="font-semibold">The councils have stopped.</b> Genie could not check their record, so it decides nothing from it: {why}
             </Said>
-            {may && !NOT_YET ? (
+            {may ? (
                 <div data-council-away="" className={`${PANEL} flex flex-wrap items-center gap-2 p-3 text-sm`}>
                     <Button type="button" size="sm" icon="copy" data-council-copy="" loading={state.busy === 'save-copy'} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'save-copy' }); }}>Save a copy</Button>
                     {sure ? null : <Button type="button" size="sm" icon="archive" data-council-aside="" disabled={state.busy !== null} onClick={() => setSure(true)}>Set aside</Button>}
@@ -124,7 +123,6 @@ function StateMark({ state }: { state: ProposalView['state'] }) {
 
 /** Whom to ask: its chat opens with the ask in its box, and the person sends it. */
 function AskWho({ view, onAsk }: { view: CouncilsView; onAsk: (agentId: string) => void }) {
-    if (NOT_YET) return null;
     return (
         <div data-council-asking="" role="group" aria-label="Which agent" className="flex flex-wrap justify-center gap-2">
             {view.agents.map((a) => <Button key={a.id} type="button" size="sm" data-council-ask-agent={a.id} title={`Opens the chat of ${a.name} in ${a.workspace}, with the ask written for you to send`} onClick={() => onAsk(a.id)}><Name face={a} /></Button>)}

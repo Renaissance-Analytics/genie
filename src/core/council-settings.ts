@@ -25,8 +25,6 @@ export interface CouncilSettings {
 
 /** The last part of its address, where a proposal's ref would be. No ref is this: they end in a number. */
 export const SETTINGS = 'settings';
-/** Its behaviour is not there yet: these tests come first. */
-const NOT_YET: boolean = true;
 
 /** A workflow while it is typed: a number is the text of it, and what is not chosen is null or empty. */
 export interface WorkflowDraft {
@@ -59,11 +57,10 @@ const decidesOf = (w: Preset['workflow'] | WorkflowEdit): Omit<WorkflowDraft, 'p
     silence: w.silence_outcomes, unopposed: typeof w.unopposed_rule === 'string' ? w.unopposed_rule : 'unless_stale', days: typeof w.unopposed_rule === 'string' ? '' : `${w.unopposed_rule.approve_unless_stale.max_age_days}`,
 });
 export function draftOf(w: WorkflowEdit): WorkflowDraft {
-    if (NOT_YET) return BLANK_WORKFLOW;
     return { project: w.project, kind: w.kind, start: typeof w.initiation === 'string' ? w.initiation : 'named', named: typeof w.initiation === 'string' ? [] : w.initiation.members, ...decidesOf(w) };
 }
 /** A preset says how it is decided; for which proposals, and who starts them, stays the person's. */
-export const withPreset = (draft: WorkflowDraft, preset: Preset): WorkflowDraft => (NOT_YET ? draft : { ...draft, ...decidesOf(preset.workflow) });
+export const withPreset = (draft: WorkflowDraft, preset: Preset): WorkflowDraft => ({ ...draft, ...decidesOf(preset.workflow) });
 
 /** A whole number from `min`, or null. */
 export function whole(text: string, min: number, max = 1_000_000): number | null {
@@ -79,7 +76,6 @@ function share(text: string): Fraction | null {
 /** The rules of a draft, or the first thing that is still open or cannot be read. */
 export function workflowOf(d: WorkflowDraft): { readonly rules: WorkflowEdit } | { readonly missing: string } {
     const missing = (words: string) => ({ missing: words });
-    if (NOT_YET) return missing('');
     if (!d.project) return missing('Choose a project');
     if (!/^[a-z][a-z0-9_-]*$/.test(d.kind)) return missing(d.kind ? 'The kind is lower-case letters, digits and dashes' : 'Name the kind of proposal it takes');
     if (d.start === null) return missing('Choose who starts a vote');
@@ -112,14 +108,12 @@ export function workflowOf(d: WorkflowDraft): { readonly rules: WorkflowEdit } |
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 /** What a client sent as a workflow, when it can be one. Its rules are the record's own schema to check, as it is signed. */
 export function workflowEditOf(value: unknown): WorkflowEdit | null {
-    if (NOT_YET) return null;
     if (!record(value) || typeof value.project !== 'string' || typeof value.kind !== 'string' || value.kind.length > 200 || JSON.stringify(value).length > 10_000) return null;
     const { initiation } = value;
     const named = record(initiation) && Array.isArray(initiation.members) && initiation.members.every((m) => typeof m === 'string');
     return initiation === 'all_members' || initiation === 'owner_gate' || named ? (value as unknown as WorkflowEdit) : null;
 }
 export function charterEditOf(value: unknown): CharterEdit | null {
-    if (NOT_YET) return null;
     if (!record(value)) return null;
     const { default_weight, default_silence_policy: silence, ballot_visibility: votes } = value;
     if (!Number.isSafeInteger(default_weight) || (silence !== 'escalate' && silence !== 'proceed_and_notify') || (votes !== 'members' && votes !== 'owner_only')) return null;

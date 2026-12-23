@@ -424,7 +424,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
     // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
     // `started` once it was seen down and then up (what the phone shows can lag the host's answer).
-    const [text, setText] = useState('');
+    const [text, setText] = useState(draft);
     const [unsent, setUnsent] = useState(draft !== '');
     const [heldSend, setHeldSend] = useState<{ reason: string; down: boolean; started: boolean } | null>(null);
     const up = detail !== null && detail.session !== null;

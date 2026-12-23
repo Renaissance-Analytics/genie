@@ -32,10 +32,8 @@ function Part({ title, mark, action, children }: { title: string; mark: string; 
 
 export function CouncilSettingsPage({ council: c, view, state }: Props) {
     const { settings: s } = c, may = s.cannot === null;
-    const NOT_YET: boolean = true;
     const [open, setOpen] = useState<string | null>(null);
     const save = (action: CouncilAction): Promise<boolean> => state.act(action).then((answer) => answer.ok);
-    if (NOT_YET) return null;
     return (
         <>
             {s.cannot ? <Said tone="neutral" icon="lock" mark="locked">{s.cannot}</Said> : <p className="text-xs text-[var(--fg-3)]">A vote that is open keeps the rules it started with.</p>}

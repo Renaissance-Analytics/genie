@@ -14,7 +14,6 @@ export interface HostCouncilsOptions extends Omit<CouncilPorts, 'file' | 'log' |
     log(line: string): void;
 }
 
-const NOT_YET: boolean = true;
 export class HostCouncils {
     readonly #options: HostCouncilsOptions;
     readonly #file: string;
@@ -92,11 +91,10 @@ export class HostCouncils {
         return folder;
     }
 
-    saveCopy(): string { return NOT_YET ? '' : this.#keep(copyFileSync); }
+    saveCopy(): string { return this.#keep(copyFileSync); }
 
     /** Puts them away and starts with none. */
     setAside(): string {
-        if (NOT_YET) return '';
         // Open, the file cannot be moved on Windows.
         this.#store?.close();
         this.#store = null;

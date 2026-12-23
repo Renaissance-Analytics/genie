@@ -279,7 +279,6 @@ const DECIDED_FROM: Readonly<Record<'approve' | 'reject' | 'revoke', readonly st
 };
 const NO_FLAGS = { approved_unopposed: false, approved_with_notes: false, blocking_below_threshold: false };
 const CHANGED = 'The council’s rules have changed since you opened them. Read them again, then change them';
-const NOT_YET: boolean = true;
 const STEP_UP_CHANGE = 'This council’s charter asks for a second check of who you are before this is changed, and Genie cannot do that yet';
 const STEP_UP = 'This council’s charter asks for a second check of who you are before an owner decides over it, and Genie cannot do that yet';
 
@@ -1140,7 +1139,6 @@ function refuseWithoutVote(charter: Charter): void {
 }
 
 function refuseWithoutCheck(charter: Charter, what: 'rules_change' | 'member_change'): void {
-    if (NOT_YET) return;
     if (charter.owner_step_up[what] === 'required') throw new CouncilError(STEP_UP_CHANGE);
 }
 

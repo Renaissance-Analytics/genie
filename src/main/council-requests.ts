@@ -50,7 +50,6 @@ interface Kept {
 
 /** Waiting for the person at once, from all agents; each agent has one. */
 const AT_MOST = 20;
-const NOT_YET: boolean = true;
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class CouncilRequests {
@@ -91,7 +90,6 @@ export class CouncilRequests {
     // --- The agent ---------------------------------------------------------------------------------------------------
 
     async ask(me: Me, input: CouncilAskInput): Promise<{ readonly name: string }> {
-        if (NOT_YET) return { name: input.name };
         const project = input.project ?? this.#p.slugs().get(me.workspaceId) ?? '';
         if (![...this.#p.slugs().values()].includes(project)) throw new CouncilError(`There is no workspace ${JSON.stringify(project.slice(0, 80))} here for \`project\`. Nothing was asked`);
         const ask = councilAskOf(input, project, (named) => this.#p.find(named));
