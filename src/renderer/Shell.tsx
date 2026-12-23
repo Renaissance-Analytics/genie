@@ -61,8 +61,8 @@ import { TynnProjectPicker, type TynnProjectsView } from './components/TynnProje
 import { WorkspaceRuntimeModal } from './components/WorkspaceRuntimeModal.js';
 import { CouncilsSurface } from './components/CouncilsPage.js';
 import { isCouncilRoute } from '../core/council-page.js';
-import { ComplianceSurface } from './components/CompliancePage.js';
-import { complianceWorkspace } from '../core/compliance-view.js';
+import { ComplianceSurface, type ComplianceBodyProps } from './components/CompliancePage.js';
+import { complianceWorkspace, waitingHere } from '../core/compliance-view.js';
 import { BrowserSurface, FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface, type RemoteConnectProps } from './components/FeatureSurfaces.js';
 import { InboxFlyout } from './components/InboxFlyout.js';
 import { GenieMailInbox } from './components/PersonInbox.js';
@@ -275,6 +275,8 @@ export interface ShellProps {
     loadAttachment?: ((agentId: string, attachmentId: string) => Promise<AttachmentReply>) | undefined;
     /** What applies in a workspace (Tynn #518): the host's, in this window or another machine's. */
     compliance?: GenieBridge['compliance'] | undefined;
+    /** What waits before it is saved there, answered on the page (Tynn #519); absent = not this person's to decide. */
+    onAnswerCompliance?: ComplianceBodyProps['onAnswerWaiting'];
     /** The Tynn tab's door to Tynn (genie#1295); absent = no Tynn tab in this window. */
     tynnBoard?: TynnTabHost | undefined;
     /** The Tynn tab's Issues (genie#1295 I1); absent = the tab has no Issues page in this window. */
@@ -483,6 +485,7 @@ export function Shell({
     loadToolOutput,
     loadAttachment,
     compliance,
+    onAnswerCompliance,
     tynnBoard,
     tynnIssues,
     onPopOutFiles,
@@ -579,9 +582,6 @@ export function Shell({
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [snapshot.agents, snapshot.osAgent, snapshot.workspaces, snapshot.hibernatedWorkspaces]);
     const noticeFocus = useRef<HTMLDivElement | null>(null);
-    const notices = useNoticeToasts(snapshot.deckItems ?? NO_DECK_ITEMS, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
-        if (item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
-    });
     const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     const route = routeInScope(askedRoute, windowScope, snapshot.agents);
     // Read-only (a share) or view only (the host's person chose it, Tynn #732): nothing offers Take control.
@@ -598,6 +598,12 @@ export function Shell({
     // Whom it can ask: the agent the chat is with when it is of that workspace, else the workspace's default, else its first.
     const complianceAgent = complianceId === null ? undefined
         : snapshot.agents.find((a) => a.id === chatSubjectInScope(chatThread?.agentId ?? null, { kind: 'workspace', workspaceId: complianceId, readonly: false }, snapshot.agents, snapshot.workspaces));
+    // What waits before it is saved there is answered on that page (Tynn #519), so it is no toast over it as well.
+    const complianceWaiting = servable.includes('compliance') ? waitingHere(snapshot.deckItems, complianceId) : null;
+    const noticeItems = useMemo(() => (complianceWaiting === null ? snapshot.deckItems ?? NO_DECK_ITEMS : (snapshot.deckItems ?? NO_DECK_ITEMS).filter((i) => i.id !== complianceWaiting.id)), [snapshot.deckItems, complianceWaiting]);
+    const notices = useNoticeToasts(noticeItems, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
+        if (item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
+    });
     // The open workspace's agents' activity feeds, kept live by the host's pushes — its Dashboard's lanes.
     const activityFeeds = useActivityFeeds(activity, parsed.surface === 'workspace' ? parsed.workspaceId : null);
     const updateState = useUpdateState(updates);
@@ -1076,6 +1082,8 @@ export function Shell({
                                 workspaceId={complianceId}
                                 ask={complianceAgent ? { name: complianceAgent.name, run: (text) => askAgent(complianceAgent.id, text, 'Mend the compliance profile') } : undefined}
                                 onOpenFile={complianceId === null ? undefined : (path) => onNavigate(openFileRoute(complianceId, path))}
+                                waiting={complianceWaiting}
+                                onAnswerWaiting={onAnswerCompliance}
                                 readOnly={readOnly ? 'This link only reads.' : remote?.viewOnly === true ? 'This window only watches.' : null}
                                 onPickWorkspace={(workspaceId) => onNavigate(formatRoute({ ...parsed, workspaceId }))}
                             />
