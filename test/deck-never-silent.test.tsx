@@ -85,7 +85,7 @@ describe('the person sees the reason on that item', () => {
         expect(shell).toMatch(/const dismissQuestion = \(item: DeckItem, notes: string\[\]\): void => deckAct\(item\.id, \{ kind: 'deck\.dismiss', item, notes \}, answerGoing\(item\.id\)\);/);
         expect(shell.match(/onDismiss: dismissQuestion,/g)).toHaveLength(2);
         expect(shell).toMatch(/onDismissStale: \(ids\) => deckAct\('deck:stale', \{ kind: 'deck\.dismissStale', ids \}\),/);
-        expect(shell).toMatch(/onDismissOlder: \(olderThanMs\) => deckAct\('deck:older', \{ kind: 'deck\.dismissOlder', olderThanMs \}\),/);
+        expect(shell).toMatch(/onDismissOlder: scoped \? undefined : \(olderThanMs\) => deckAct\('deck:older', \{ kind: 'deck\.dismissOlder', olderThanMs \}\),/);
         const app = readFileSync('src/renderer/App.tsx', 'utf8');
         expect(app).toMatch(/console\.error\('\[genie\] deck answer refused:', reason\);\s*setDeckFormRefusal\(\{ itemId: item\.id, reason \}\);/);
     });

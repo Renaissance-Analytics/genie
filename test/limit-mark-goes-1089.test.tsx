@@ -110,3 +110,32 @@ describe('the pause mark beside a workspace', () => {
         expect(h.mark()).toBe('replied');
     });
 });
+
+describe('the Broken mark beside a workspace', () => {
+    const agents = (h: Awaited<ReturnType<typeof host>>, all: Record<string, string>) => h.recorder.snapshot({ deckItems: [], agents: Object.entries(all).map(([id, state]) => ({ id, name: id, workspaceId: 'shop', state, reason: state === 'broken' ? 'It broke.' : null })) });
+
+    it('goes once the agent is no longer broken; another agent’s stays, and the event stays in the history', async () => {
+        const h = await host();
+        agents(h, { atlas: 'idle', wren: 'idle' });
+        agents(h, { atlas: 'broken', wren: 'broken' });
+        agents(h, { atlas: 'broken', wren: 'broken' });
+        expect(h.store.cuesFor('owner').map((c) => [c.kind, c.agentId, c.seen]).sort()).toEqual([['broken', 'atlas', false], ['broken', 'wren', false]]);
+        agents(h, { atlas: 'working', wren: 'broken' });
+        expect(h.store.cuesFor('owner').map((c) => [c.kind, c.agentId, c.seen]).sort()).toEqual([['broken', 'atlas', true], ['broken', 'wren', false]]);
+        expect(h.mark()).toBe('broken');
+        agents(h, { atlas: 'working', wren: 'stopped' });
+        expect(h.mark()).toBeNull();
+    });
+
+    it('after a restart of genie-host nothing runs yet: the mark stays until the agent does', async () => {
+        const before = await host();
+        agents(before, { atlas: 'idle' });
+        agents(before, { atlas: 'broken' });
+        await before.store.flushed();
+        const h = await host(NOW + 60_000);
+        agents(h, { atlas: 'stopped' });
+        expect(h.mark()).toBe('broken');
+        agents(h, { atlas: 'starting' });
+        expect(h.mark()).toBeNull();
+    });
+});

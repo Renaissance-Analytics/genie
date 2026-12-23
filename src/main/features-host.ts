@@ -3,6 +3,7 @@ import type { AgentRecord } from '../core/identity.js';
 import { agentAddress } from '../core/inbox.js';
 import { LatestPush } from '../core/latest-push.js';
 import type { Resolution } from '../core/inbox.js';
+import { hasFullControl } from '../core/full-control.js';
 import type { CallContext } from '../core/remote-protocol.js';
 import type { FeatureAction, FeatureData } from '../renderer/features.js';
 import type { AttentionStore } from './attention-store.js';
@@ -301,7 +302,7 @@ export class HostFeatures {
                 || (this.#machine ? await applyMachineFeatureAction(this.#machine, action, state, next, effects) : false)
                 || (this.#hosting ? await applyToolchainCoreFeatureAction(this.#hosting, action, state, next, effects, this.#repairingCli, this.#checkControl) : false)
                 // "Open <name> in your browser" ends in the person's normal browser, from the window they clicked in (Tynn #743).
-                || (deck ? await applyDeckFeatureAction({ ...deck, ...(context.isOwner && !context.readonly ? {} : { tynnApprovals: undefined, complianceDoor: undefined, councilNotices: undefined }), ...(ui?.mainErrors ? { mainErrors: ui.mainErrors } : {}), ...(ui?.openExternal ? { openExternal: ui.openExternal } : {}) }, action) : false)
+                || (deck ? await applyDeckFeatureAction({ ...deck, ...(hasFullControl(context) ? {} : { tynnApprovals: undefined, complianceDoor: undefined, councilNotices: undefined }), ...(ui?.mainErrors ? { mainErrors: ui.mainErrors } : {}), ...(ui?.openExternal ? { openExternal: ui.openExternal } : {}) }, action) : false)
                 || await applyFeatureControlAction({ ...(this.#machine ? { pairing: this.#machine.pairing } : {}), routes: () => this.#hosting?.routes() ?? [] }, action, next,
                     { ...effects, ...this.ports.system, ...(ui?.rendererNotice ? { rendererNotice: ui.rendererNotice } : {}),
                         ...(ui?.browser ? { browser: ui.browser } : {}),
@@ -342,10 +343,10 @@ export class HostFeatures {
     async #applyMail(action: FeatureAction, next: FeatureState, context: CallContext): Promise<boolean> {
         if (action.kind !== 'mail.list' && action.kind !== 'mail.read' && action.kind !== 'mail.setUp') return false;
         if (!this.#mail) throw new Error('this Genie has no Genie Mail (doctor mode runs none); nothing was read');
-        // Making and starting an engine on this machine is its owner's; a guest is answered with how it stands (Tynn #1242).
-        const setUp = context.isOwner && !context.readonly;
+        // Making and starting an engine on this machine takes full control of it; anyone else is answered with how it stands (Tynn #1242).
+        const setUp = hasFullControl(context);
         if (action.kind === 'mail.setUp') {
-            if (!setUp) throw new Error('only this machine’s owner sets Genie Mail up');
+            if (!setUp) throw new Error('only someone with full control of this machine sets Genie Mail up');
             await this.#mail.setUp();
         } else if (action.kind === 'mail.list') next.mailList = await this.#mail.list(typeof action.limit === 'number' && Number.isFinite(action.limit) ? action.limit : undefined, { setUp });
         else next.mailMessage = await this.#mail.read(action.id);
@@ -460,6 +461,9 @@ export class HostFeatures {
         this.#changed();
         await this.#reprobe(langs.flatMap(rowsOfLang));
     }
+
+    /** A tool came on this machine outside the Toolchain (an agent's start found its CLI): its row is read again. */
+    toolFound(tool: string): void { void this.#reprobe([tool]); }
 
     /**
      * Tynn #1130: …and the PHP ROW is read again. A background patch moves the default (8.4.28 → 8.4.29), and the row kept

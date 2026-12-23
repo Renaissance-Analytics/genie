@@ -1,3 +1,4 @@
+import { hasFullControl } from '../../core/full-control.js';
 import { deviceExpiryText, isExpiringSoon } from '../../core/device-expiry.js';
 import { TYNN_ROLE_RESTRICTED } from '../../core/tynn-role.js';
 import { useHostPathPicker } from './HostPathPicker.js';
@@ -19,10 +20,9 @@ import { browserRoute, classifyNavigation } from '../../core/browser-policy.js';
 import { mobilePageUrl } from '../../core/mobile.js';
 import { PairGuide } from './PairGuide.js';
 import { toneLabel, updateTarget, type ToolStatus } from '../../core/toolchain.js';
-import { shouldCheckUpdates } from '../../core/toolchain-indexes.js';
 import { isLineBound, notBelow, type LineBoundTool } from '../../core/toolchain-update.js';
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
-import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, copiesWords, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
+import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, cliFix, copiesWords, formatElapsed, installNote, langView, looksOnOpen, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
 import { ToolLogo } from './ToolLogo.js';
 import { NAV_GROUPS, NEW_PROJECT_DEFAULTS, sectionOf, type SectionId } from '../../core/settings-nav.js';
 import { SETTINGS, searchSettings, type SettingDef } from '../../core/settings.js';
@@ -1150,7 +1150,7 @@ type ToolchainData = NonNullable<FeatureData['toolchain']>;
  * A BROKEN AGENT CLI'S ONE ACTION (Tynn #698): Repair, Genie running the vendor's installer itself. While it runs the row
  * shows its step on the busy button; it ends repaired (the row re-checked) or failed, the reason on the row and Repair again.
  */
-export function CliRepairAction({ t, busy, updating, onAction }: { t: ToolStatus; busy: boolean; updating?: ToolchainData['updating'] | null; onAction: SurfaceProps['onAction'] }) {
+export function CliRepairAction({ t, install, busy, updating, onAction }: { t: ToolStatus; install?: InstallPreview | undefined; busy: boolean; updating?: ToolchainData['updating'] | null; onAction: SurfaceProps['onAction'] }) {
     if (updating && updating.tool === t.tool) {
         return (
             <span data-tool-updating={t.tool} className="ml-auto flex items-center gap-2">
@@ -1158,9 +1158,11 @@ export function CliRepairAction({ t, busy, updating, onAction }: { t: ToolStatus
             </span>
         );
     }
+    const fix = cliFix(t, install);
+    if (!fix) return null;
     return (
-        <Button type="button" size="sm" color="red" className="ml-auto" disabled={busy || (updating ?? null) !== null} data-action="toolchain-repair-cli" onClick={() => onAction({ kind: 'toolchain.repairCli', tool: t.tool })}>
-            Repair
+        <Button type="button" size="sm" color="red" className="ml-auto" disabled={busy || (updating ?? null) !== null} data-action={fix.action.kind === 'toolchain.install' ? 'toolchain-install' : 'toolchain-repair-cli'} onClick={() => onAction(fix.action)}>
+            {fix.label}
         </Button>
     );
 }
@@ -1344,7 +1346,8 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     const asked = useRef(false);
     useEffect(() => {
         // Open with a scan six hours old and it reads the newest versions again by itself (Tynn #1241); the host has the last word.
-        if (!asked.current && shouldCheckUpdates(tc?.checkedAt ?? null, Date.now())) {
+        // With one that is newer, the host looks only for what was not there.
+        if (!asked.current && looksOnOpen(tc, Date.now())) {
             asked.current = true;
             onAction({ kind: 'toolchain.check' });
         }
@@ -1471,7 +1474,7 @@ function ToolchainTallies({ tally }: { tally: ReturnType<typeof toolchainTally> 
     return (
         <div data-toolchain-tallies="" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             {item('ready', tally.ready, 'ready', 'bg-[var(--success)]')}
-            {item('updates', tally.updates, tally.security > 0 ? `updates · ${tally.security} security` : tally.updates === 1 ? 'update' : 'updates', 'bg-[var(--warning)]')}
+            {item('updates', tally.updates, `${tally.updates === 1 ? 'update' : 'updates'}${tally.security > 0 ? ` · ${tally.security} security` : ''}`, 'bg-[var(--warning)]')}
             {item('need-you', tally.needYou, 'need you', 'bg-[var(--danger)]')}
         </div>
     );
@@ -1606,7 +1609,7 @@ function InUse({ card }: { card: ToolCard }) {
     const chip = card.version !== null ? card.chips.find((c) => c.version === card.version) : undefined;
     return (
         <span data-in-use={card.key} data-in-use-kind={card.inUse ?? 'none'} className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span {...(chip ? { 'data-version-chip': `${card.key}:${chip.version}`, 'data-default': chip.isDefault ? 'true' : 'false' } : {})} className={card.version === null ? 'text-xs text-[var(--fg-3)]' : 'font-mono text-xs text-[var(--fg-1)]'}>{card.version ?? 'Not installed'}</span>
+            <span {...(chip ? { 'data-version-chip': `${card.key}:${chip.version}`, 'data-default': chip.isDefault ? 'true' : 'false' } : {})} className={card.version === null ? 'text-xs text-[var(--fg-3)]' : 'font-mono text-xs text-[var(--fg-1)]'}>{card.version ?? noVersionWord(card)}</span>
             {card.inUse === 'default' ? (
                 <Badge variant="soft" size="sm" color="blue" data-in-use-badge="default" title={`Genie's copy, the default: what ${card.title} commands run`} className="inline-flex items-center gap-1"><Icon name="star" size="xs" />Default</Badge>
             ) : card.inUse === 'system' ? (
@@ -1618,7 +1621,7 @@ function InUse({ card }: { card: ToolCard }) {
 
 /** A card's status in its corner: an icon, named for a screen reader and on hover. Quiet and missing cards have none. */
 function CardStatus({ card }: { card: ToolCard }) {
-    const word = card.tool?.signedOut ? 'Not signed in' : card.tool ? toneLabel(card.tool.tone, card.tool.noFixes) : null;
+    const word = card.tool?.signedOut ? 'Not signed in' : card.tool ? cliFix(card.tool, undefined)?.word ?? toneLabel(card.tool.tone, card.tool.noFixes) : null;
     const look = {
         ok: { icon: 'check', tone: 'bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]', word: word ?? 'Up to date' },
         update: { icon: 'arrow-up', tone: 'bg-[color-mix(in_srgb,var(--warning)_15%,transparent)] text-[var(--warning)]', word: word ?? 'Update available' },
@@ -1679,7 +1682,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
     const genies = (label: string) => (card.inUse === 'system' || sys ? label.replace(/^Install /, "Install Genie's ") : label);
     let actions: React.ReactNode = null;
     if (t && t.tone === 'broken') {
-        actions = <span data-card-primary="repair" className="contents"><CliRepairAction t={t} busy={busy} updating={updating} onAction={onAction} /></span>;
+        actions = <span data-card-primary={t.missing ? 'install' : 'repair'} className="contents"><CliRepairAction t={t} install={install} busy={busy} updating={updating} onAction={onAction} /></span>;
     } else if (t && t.installed !== null && t.daemon) {
         // Tynn #970: Docker installed and not usable says so, ahead of any version talk; Start is one password prompt.
         const words = DOCKER_DAEMON_WORDS[t.daemon];
@@ -1772,7 +1775,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
             {t?.tone === 'security-update' ? <span data-tool-security={t.tool} className="self-start rounded-md bg-[var(--danger)] px-1.5 py-0.5 text-xs font-medium text-white">{toneLabel(t.tone, t.noFixes)}</span> : null}
             {t?.advisory ? <span data-tool-advisory={t.tool} className="w-full text-xs text-[var(--danger)]">{t.advisory}</span> : null}
             {/* Tynn #698: an agent CLI the health check found cannot run says why; an Update cannot fix it (the repair is its own action). */}
-            {t?.problem ? <span data-tool-problem={t.tool} className="w-full text-xs [overflow-wrap:anywhere] text-[var(--danger)]">{t.problem}</span> : null}
+            {t?.problem ? <span data-tool-problem={t.tool} className="w-full text-xs [overflow-wrap:anywhere] text-[var(--danger)]">{cliFix(t, install)?.why ?? t.problem}</span> : null}
             {t?.daemon && t.installed !== null ? <span data-docker-why={t.daemon} className="w-full text-xs text-[var(--warning)]">{DOCKER_DAEMON_WORDS[t.daemon].why}</span> : null}
             {progress ? (
                 <CardProgress card={card} progress={progress} />
@@ -1815,7 +1818,7 @@ function ToolPanel({ card, tc, busy, check, working, onAction, onClose }: { card
     const dir = (view?.managed.find((m) => m.version === current) as { dir?: string } | undefined)?.dir;
     // WHERE IT COMES FROM, in words (Tynn #1062: "php → 8.4.27 · C:\Users\<name>\.g…" was cut off and showed the home
     // folder). The folder is only behind the copy button.
-    const origin = card.inUse === 'default' ? 'Installed by Genie · the default' : card.inUse === 'system' ? 'On your system' : card.version === null ? 'Not installed' : null;
+    const origin = card.inUse === 'default' ? 'Installed by Genie · the default' : card.inUse === 'system' ? 'On your system' : card.version === null ? noVersionWord(card) : null;
     const copied = useCopyText();
     return (
         <div data-toolchain-panel={card.key} className="flex flex-col">
@@ -2747,8 +2750,8 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
                 <span>Driving {state.host} — {state.viewOnly ? 'view only' : state.locked ? 'locked' : state.driving ? 'you hold the baton' : state.driver ? `${state.driver} is driving` : 'nobody is driving'}</span>
                 {upgradeLine}
                 {/* The host's OWNER only: a shared workspace cannot change the host itself (main/remote-host.ts refuses it). */}
-                {onUpgradeHost && state.isOwner && !upgrading ? <Button size="xs" type="button" data-action="upgrade-host" className={`ml-auto ${button}`} onClick={onUpgradeHost}>Upgrade {state.host}</Button> : null}
-                <Button size="xs" type="button" className={`${onUpgradeHost && state.isOwner && !upgrading ? '' : 'ml-auto '}${button}`} onClick={onDisconnect}>Disconnect</Button>
+                {onUpgradeHost && hasFullControl(state) && !upgrading ? <Button size="xs" type="button" data-action="upgrade-host" className={`ml-auto ${button}`} onClick={onUpgradeHost}>Upgrade {state.host}</Button> : null}
+                <Button size="xs" type="button" className={`${onUpgradeHost && hasFullControl(state) && !upgrading ? '' : 'ml-auto '}${button}`} onClick={onDisconnect}>Disconnect</Button>
             </div>
         );
     }
@@ -3232,7 +3235,7 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
             {/* THIS MACHINE'S OWN, OR THE HOST THIS WINDOW DRIVES (Tynn #640; the owner: "that is for settings on the host I am
                 connected to"). Connecting to other machines is the title bar's host picker alone (Genie 1's HostsButton); a
                 connected window's Disconnect is its host badge's. Upgrading the host this window drives is about that host. */}
-            {connect?.state?.connected === true && connect.state.host && connect.state.isOwner && connect.onUpgradeHost ? (
+            {connect?.state?.connected === true && connect.state.host && hasFullControl(connect.state) && connect.onUpgradeHost ? (
                 <HostUpgradeRow host={connect.state.host} upgrade={connect.upgrade ?? null} onUpgradeHost={connect.onUpgradeHost} />
             ) : null}
             {remote === null && connect?.state?.connected === true && connect.state.host ? (

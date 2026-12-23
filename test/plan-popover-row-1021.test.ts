@@ -46,6 +46,7 @@ describe.each([
     ['plan-popover (Tynn #1021)', 'plan-popover'],
     ['dashboard-table (Tynn #769)', 'dashboard-table'],
     ['toolchain-remove (Tynn #1240)', 'toolchain-remove'],
+    ['toolchain-cli-found (a CLI that is not there, or does not run)', 'toolchain-cli-found'],
     ['toolchain-offers (Tynn #1239)', 'toolchain-offers'],
     ['dashboard-notices (Tynn issue #770)', 'dashboard-notices'],
     ['chat-long-lines (Tynn issue #784)', 'chat-long-lines'],

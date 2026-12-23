@@ -132,14 +132,26 @@ describe('the accounts family is on the remote wire, for every client', () => {
     });
 
     it.each([
-        ['workspace guest', 'work'],
-        ['host guest', null],
-    ] as const)('a share-link %s is refused every accounts method, and no host function runs', async (label, workspaceId) => {
+        ['workspace guest', 'work', false],
+        ['host guest that only reads', null, true],
+        ['host guest on View', null, false],
+    ] as const)('a share-link %s is refused every accounts method, and no host function runs', async (label, workspaceId, readonly) => {
         const accounts = port(), source = server(accounts);
-        const guest = source.raw({ kind: 'relay', label, isOwner: false, workspaceId, readonly: false });
+        const guest = source.raw({ kind: 'relay', label, isOwner: false, workspaceId, readonly });
         expect(await guest.hello()).toMatchObject({ kind: 'welcome' });
+        if (label === 'host guest on View') source.host.setMode(label, 'view');
         for (const method of METHODS) expect(await guest.call(method, method === 'accounts.act' ? RENAME : 'offer_1')).toMatchObject({ kind: 'result', ok: false, reason: expect.any(String) });
         expect(accounts.list).not.toHaveBeenCalled(); expect(accounts.act).not.toHaveBeenCalled(); expect(accounts.dismissOffer).not.toHaveBeenCalled();
+    });
+
+    it('a share-link guest of the whole host with Control has full control: the same answers as the owner', async () => {
+        const accounts = port(), source = server(accounts);
+        const guest = source.raw({ kind: 'relay', label: 'host guest', isOwner: false, workspaceId: null, readonly: false });
+        expect(await guest.hello()).toMatchObject({ kind: 'welcome', isOwner: false });
+        await guest.call('baton.take');
+        expect(await guest.call('accounts.list')).toMatchObject({ kind: 'result', ok: true, value: SNAPSHOT });
+        expect(await guest.call('accounts.act', RENAME)).toMatchObject({ kind: 'result', ok: true, value: { ok: true } });
+        expect(await guest.call('accounts.dismissOffer', 'offer_1')).toMatchObject({ kind: 'result', ok: true, value: true });
     });
 
     it.each([undefined, null, 42, 'rename', {}, { kind: 'rename', id: 'acct_1' }, { kind: 'forget', id: '' }, { kind: 'wipe', id: 'acct_1' }].map((raw) => [raw]))(
