@@ -1,4 +1,4 @@
-import { complianceGraph } from './graph.js';
+import { complianceGraph, linksOf } from './graph.js';
 import type { AnsweredBy, Profile, ProfileAnswer } from './profile.js';
 import { COMPLIANCE_KINDS, type ComplianceContent, type ComplianceKind, type ComplianceRecord, type DecidingQuestion, type IsoDate, type Obligation, type ObligationId, type ObligationNature, type RecordId } from './types.js';
 
@@ -126,13 +126,21 @@ export interface ScopedRecord extends Checked {
     readonly record: ComplianceRecord;
     /** How it stands here; `null` for a guide, a form or a source, which no answer decides. */
     readonly standing: ObligationStanding | WorkStanding | null;
+    /**
+     * For a guide or a form: how each obligation, requirement and control it names stands here. A guide is for a task
+     * somebody has, so it is never left out: who is about to take cards still answers no to having any.
+     */
+    readonly names: readonly (ObligationStanding | WorkStanding)[];
 }
 
 /** One record, whole, whether it applies here or not: "why is this left out?" is answered as readily as "what is this?". */
 export function scopedRecord(content: ComplianceContent, scope: ComplianceScope, id: string, today: IsoDate): ScopedRecord | null {
+    const standings = [...scope.obligations, ...scope.work, ...scope.left_out];
     for (const kind of COMPLIANCE_KINDS) {
         const record = (content[kind] as readonly ComplianceRecord[]).find((r) => r.id === id);
-        if (record) return { kind, record, standing: [...scope.obligations, ...scope.work, ...scope.left_out].find((s) => s.id === id) ?? null, ...checkedAt(record, today) };
+        if (!record) continue;
+        const named = new Set<RecordId>(linksOf(record).filter((l) => l.type === 'uses' || l.type === 'about').map((l) => l.to));
+        return { kind, record, standing: standings.find((s) => s.id === id) ?? null, names: standings.filter((s) => named.has(s.id)), ...checkedAt(record, today) };
     }
     return null;
 }
