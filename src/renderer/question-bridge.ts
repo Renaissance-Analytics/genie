@@ -33,23 +33,28 @@ export interface QuestionPreload {
     later(): Promise<void>;
     select?(id: string): Promise<void>;
     draft?(id: string, draft: QuestionDraft): Promise<void>;
+    /** The person is done with a question (Tynn #1250): what they wrote in it is let go. */
     done?(id: string): Promise<void>;
     onShow(listener: (view: QuestionView) => void): () => void;
     openInFiles?(id: string, path: string): Promise<boolean>;
     drawer?(open: boolean): Promise<void>;
     /** The whole window maximized to its display's work area, or restored (Tynn #1019). */
     maximize?(on: boolean): Promise<void>;
-    remote(request: { kind: 'answer'; id: string; selections: string[][]; notes: string[] } | { kind: 'dismiss'; id: string; notes: string[] } | { kind: 'visuals'; id: string }): Promise<unknown>;
+    remote(request: { kind: 'answer'; id: string; selections: string[][]; notes: string[]; revision?: number } | { kind: 'dismiss'; id: string; notes: string[]; revision?: number } | { kind: 'visuals'; id: string }): Promise<unknown>;
 }
 
 /** What the page calls (components/QuestionApp via question-main.tsx). */
 export interface QuestionBridge {
     current(): Promise<QuestionView | null>;
     /** `images` (Tynn #1105): pasted or dropped into the notes, each under its question; they go with the answer. */
+    /** `revision`: the older version the person answered (Tynn #1250); absent = the question as it is now. */
     answer(selections: string[][], notes: string[], id?: string, images?: readonly QuestionImageDraft[], revision?: number): Promise<Outcome>;
     later(): Promise<void>;
-    dismiss(notes: string[], id?: string): Promise<Outcome>;
+    dismiss(notes: string[], id?: string, revision?: number): Promise<Outcome>;
+    /** What was written in a question no longer asked, sent to its agent on this machine as a message from the person. */
     tell(agentId: string, text: string): Promise<Outcome>;
+    /** The person is done with a question: its draft is let go. */
+    done?(id: string): Promise<void>;
     select?(id: string): Promise<void>;
     draft?(id: string, draft: QuestionDraft): Promise<void>;
     onShow(listener: (view: QuestionView) => void): () => void;
@@ -131,26 +136,29 @@ export function questionBridge(preload: QuestionPreload, connect: () => Question
         later: () => preload.later(),
         ...(preload.select ? { select: (id: string) => preload.select!(id) } : {}),
         ...(preload.draft ? { draft: (id: string, draft: QuestionDraft) => preload.draft!(id, draft) } : {}),
+        ...(preload.done ? { done: (id: string) => preload.done!(id) } : {}),
+        tell: (agentId, text) => act({ kind: 'inbox.send', to: agentId, text }),
         ...(preload.openInFiles ? { openInFiles: (id: string, path: string) => preload.openInFiles!(id, path) } : {}),
         ...(preload.drawer ? { drawer: (open: boolean) => preload.drawer!(open) } : {}),
         ...(preload.maximize ? { maximize: (on: boolean) => preload.maximize!(on) } : {}),
-        answer: async (selections, notes, id, images) => {
+        answer: async (selections, notes, id, images, revision) => {
+            const older = revision === undefined ? {} : { revision };
             const target = id ?? view?.item.id;
             const withImages = images && images.length > 0 ? { images } : {};
-            if (target !== undefined && isRemoteQuestionId(target)) return outcomeOf(await preload.remote({ kind: 'answer', id: target, selections, notes, ...withImages }).catch((e: unknown) => ({ ok: false, reason: reasonOf(e) })));
+            if (target !== undefined && isRemoteQuestionId(target)) return outcomeOf(await preload.remote({ kind: 'answer', id: target, selections, notes, ...withImages, ...older }).catch((e: unknown) => ({ ok: false, reason: reasonOf(e) })));
             const item = itemOf(target);
             if (!item) return { ok: false, reason: ANSWERED };
             // The Deck's own answer (Tynn #861): the item by id and revision, the picks, one note per question, no overall note.
-            return act({ kind: 'deck.answerForm', item: deckItemRef(item), selections, notes, note: '', ...withImages } as unknown as FeatureAction);
+            return act({ kind: 'deck.answerForm', item: deckItemRef({ ...item, ...older }), selections, notes, note: '', ...withImages } as unknown as FeatureAction);
         },
-        tell: async () => ({ ok: false, reason: 'not yet' }),
-        dismiss: async (notes, id) => {
+        dismiss: async (notes, id, revision) => {
+            const older = revision === undefined ? {} : { revision };
             const target = id ?? view?.item.id;
-            if (target !== undefined && isRemoteQuestionId(target)) return outcomeOf(await preload.remote({ kind: 'dismiss', id: target, notes }).catch((e: unknown) => ({ ok: false, reason: reasonOf(e) })));
+            if (target !== undefined && isRemoteQuestionId(target)) return outcomeOf(await preload.remote({ kind: 'dismiss', id: target, notes, ...older }).catch((e: unknown) => ({ ok: false, reason: reasonOf(e) })));
             const item = itemOf(target);
             if (!item) return { ok: false, reason: ANSWERED };
             // The Deck's own Dismiss: it carries the item, which the host checks is an agent's question (feature-deck.ts).
-            return act({ kind: 'deck.dismiss', item, notes });
+            return act({ kind: 'deck.dismiss', item: revision === undefined ? item : { ...item, revision }, notes });
         },
         files: async (id, paths) => {
             if (isRemoteQuestionId(id)) return null;

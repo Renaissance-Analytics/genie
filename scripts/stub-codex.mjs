@@ -148,6 +148,10 @@ async function reportPlanToGenie(steps) {
  * blocks, so the agent is idle, waiting for its mail. Asked once per marker (the marker's `asked` file records it), so a
  * restarted run does not ask again. What Genie answered goes to `<tmpdir>/genie-stub-codex-ask.result`. Without the file
  * nothing below changes.
+ *
+ * After it asked, whatever a row writes to `<marker>.then` is called too, at any moment, turn or no turn: ForceTheQuestion with
+ * those arguments (ask, update or cancel; scripts/question-draft-kept-cdp.mjs, Tynn #1250). `quiet: true` in the marker ends
+ * every later turn at once, so the mail that wakes the agent leaves no approval on the Dashboard.
  */
 function askScript() {
     const marker = join(tmpdir(), 'genie-stub-codex-ask');
@@ -157,6 +161,24 @@ function askScript() {
         process.kill(script.owner, 0);
         return Array.isArray(script.questions) ? script : null;
     } catch { return null; }
+}
+/** Each `<marker>.then`, taken once and called, in order. */
+function followCalls(marker, run) {
+    let id = 3;
+    let busy = false;
+    setInterval(() => {
+        if (busy || !existsSync(`${marker}.then`)) return;
+        busy = true;
+        let args = null;
+        try { args = JSON.parse(readFileSync(`${marker}.then`, 'utf8')); rmSync(`${marker}.then`, { force: true }); } catch { busy = false; return; }
+        void run(id++, args).catch((error) => { appendFileSync(`${marker}.result`, `ForceTheQuestion call failed: ${String(error)}\n`); }).finally(() => { busy = false; });
+    }, 50).unref();
+}
+/** The marker asked for quiet: a turn after the ask ends at once. */
+function quietAfterAsk() {
+    const marker = join(tmpdir(), 'genie-stub-codex-ask');
+    if (!existsSync(`${marker}.asked`)) return false;
+    try { return JSON.parse(readFileSync(marker, 'utf8')).quiet === true; } catch { return false; }
 }
 async function askGenie(questions) {
     const marker = join(tmpdir(), 'genie-stub-codex-ask');
@@ -172,6 +194,7 @@ async function askGenie(questions) {
     try {
         say(await call(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'stub-codex', version: '0.0.0' } }));
         say(await call(2, 'tools/call', { name: 'ForceTheQuestion', arguments: { questions } }));
+        followCalls(marker, async (id, args) => { say(await call(id, 'tools/call', { name: 'ForceTheQuestion', arguments: args })); });
     } catch (error) { say(`ForceTheQuestion call failed: ${String(error)}`); }
 }
 /**
@@ -421,6 +444,11 @@ function handle(frame) {
                 void askGenie(asking.questions).finally(() => {
                     send({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: TURN_ID, status: 'completed', items: [], error: null } } });
                 });
+                return;
+            }
+
+            if (quietAfterAsk()) {
+                send({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: TURN_ID, status: 'completed', items: [], error: null } } });
                 return;
             }
 
