@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { phpAdvisoryText } from '../core/php-advisories.js';
+import { phpAdvisoryText, phpGetsNoFixes, phpVersionRisk } from '../core/php-advisories.js';
 import { catalogLine, catalogVersions, currentPhpCatalog } from '../core/php-releases.js';
 import {
     PHP_PIN,
@@ -115,9 +115,9 @@ export interface PhpVersionsView {
      * Genie's own, newest first, each with the sites pinned to it (Remove is refused while there are any). `advisory`:
      * why this version is unsafe and what to move to (core/php-advisories.ts) — absent for a safe one.
      */
-    readonly managed: ReadonlyArray<{ readonly version: string; readonly dir: string; readonly usedBy: readonly string[]; readonly advisory?: string }>;
+    readonly managed: ReadonlyArray<{ readonly version: string; readonly dir: string; readonly usedBy: readonly string[]; readonly advisory?: string; readonly noFixes?: true }>;
     /** The php-cgi on PATH — what an unpinned site runs — or `null` when none answers. `advisory` as above. */
-    readonly system: { readonly version: string; readonly advisory?: string } | null;
+    readonly system: { readonly version: string; readonly advisory?: string; readonly noFixes?: true } | null;
     /**
      * What Genie can install, and whether each is here already: the newest patch of each supported line, from php.net's
      * live data (Tynn #1066; the baked list offline). Empty where Genie installs none.
@@ -255,10 +255,10 @@ export function refreshAllManagedInis(ports: Pick<PhpVersionsPorts, 'platform' |
     return written;
 }
 
-/** The advisory words as an optional field — present only for a version under its floor (core/php-advisories.ts). */
-function withAdvisory(version: string): { advisory?: string } {
+/** The advisory words as an optional field — present only for a version under its floor (core/php-advisories.ts) — and whether its line gets no fixes. */
+function withAdvisory(version: string): { advisory?: string; noFixes?: true } {
     const advisory = phpAdvisoryText(version);
-    return advisory === null ? {} : { advisory };
+    return advisory === null ? {} : { advisory, ...(phpGetsNoFixes(version) ? { noFixes: true as const } : {}) };
 }
 
 /** Whether the php-cgi on PATH (`where` / `which`: the first one) lives under `dir`. Unreadable = no. */
@@ -330,7 +330,8 @@ export async function installPhpVersion(asked: string, consent: boolean, ports: 
     // instead — before the recipe list is consulted and before a byte is fetched. "Genie has no installer for 8.4.24"
     // would be true and would hide the reason there is none.
     const unsafe = phpAdvisoryText(version);
-    if (unsafe !== null) return { kind: 'refused', reason: `${unsafe}; Genie will not install it` };
+    const risk = phpVersionRisk(version);
+    if (unsafe !== null) return { kind: 'refused', reason: `${unsafe}; Genie will not install it${risk.risk === 'unsupported' ? ` (${risk.cves.join(' / ')})` : ''}` };
     // What php.net lists now (Tynn #1066): the newest patch of each supported line, or the baked list offline.
     const offered = catalogVersions(currentPhpCatalog());
     if (!offered.includes(version)) return { kind: 'refused', reason: `Genie has no installer for PHP ${version}; it installs the newest patch of each line php.net supports: ${offered.join(', ')}` };
