@@ -99,7 +99,7 @@ function turnsOf(input: CarryOverInput): string[][] {
     const said = (e: Extract<StreamEvent, { kind: 'message' }>): string => `${e.speaker === 'you' ? 'Person' : e.speaker === 'peer' ? (e.peerName ?? 'A peer') : input.agentName}: ${e.text.trim()}`;
     const inScope = ({ at }: { readonly at: number | null }): boolean => since === null || (at !== null && at > since);
     // One that waited while the agent left is said after `since`, and written before it.
-    for (const row of input.rows) if (!inScope(row) && row.event.kind === 'message' && row.event.pending) held.set(row.event.pending.id, said(row.event));
+    for (const row of input.rows) if (!inScope(row) && row.event.kind === 'message' && row.event.pending && row.event.text.trim() !== '') held.set(row.event.pending.id, said(row.event));
     // A reply mail arrived in the middle of is said once, whole (Tynn #1235).
     for (const { event: e } of wholeReplies(input.rows.filter(inScope))) {
         if (e.kind === 'turn') { current = []; turns.push(current); tools = new Map(); continue; }

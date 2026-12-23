@@ -55,9 +55,9 @@ describe('the carry-over builder', () => {
     it('switching back: a message held before the agent left and delivered after it is carried, one delivered before is not', () => {
         const held = (id: string, text: string): Row => ({ event: { kind: 'message', speaker: 'you', peerName: null, text, pending: { id, content: null } } as unknown as StreamEvent, at: ++t });
         const went = (id: string): Row => ({ event: { kind: 'prompt_delivery', id, status: 'sent' } as unknown as StreamEvent, at: ++t });
-        const before = [held('s1', 'Said before it left'), turn(1), went('s1'), agent('Heard there.'), held('s2', 'Waited over the switch')];
+        const before = [held('s1', 'Said before it left'), turn(1), went('s1'), agent('Heard there.'), held('s2', 'Waited over the switch'), held('s3', '')];
         const since = t;
-        const c = build({ ...base, since, rows: [...before, turn(2), went('s2'), agent('Heard here.')] })!;
+        const c = build({ ...base, since, rows: [...before, turn(2), went('s2'), went('s3'), agent('Heard here.')] })!;
         expect([c.turns, c.of]).toEqual([1, 1]);
         expect(c.text).toContain('Person: Waited over the switch\natlas: Heard here.');
         expect(c.text).not.toMatch(/Said before it left|Heard there/);
