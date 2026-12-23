@@ -1,7 +1,8 @@
 /**
- * PROGRAMS THAT RUN ANOTHER ONE, AS CLAUDE CODE SEES THROUGH THEM (Tynn #1189). Measured (Claude Code 2.1.356, Linux, run
- * 1223-005228-50bf54): a deny rule for `curl` stops `curl` behind each of these and behind `A=1`; it does not stop `sh -c "curl …"`, so
- * no shell is here. `takes`: the options with a value in a word of its own. `then`: how many words come before the command.
+ * PROGRAMS THAT RUN ANOTHER ONE, AS CLAUDE CODE SEES THROUGH THEM (Tynn #1189). Measured (Claude Code 2.1.356, Linux, runs
+ * 1223-005228-50bf54 and 1223-015519-615fa4): a deny rule for `curl` stops `curl` behind each of these and behind `A=1`. It does not stop
+ * `sh -c "curl …"` or `npx curl …`, and an allow rule for `find` or `watch` alone runs nothing behind them, so none of those is here.
+ * `takes`: the options with a value in a word of its own. `then`: how many words come before the command.
  */
 const WRAPPERS: ReadonlyMap<string, { readonly takes: RegExp; readonly then: number }> = new Map([
     ['timeout', { takes: /^(-[ks]|--signal|--kill-after)$/, then: 1 }],
@@ -12,6 +13,7 @@ const WRAPPERS: ReadonlyMap<string, { readonly takes: RegExp; readonly then: num
     ['xargs', { takes: /^(-[adEILnPs]|--arg-file|--delimiter|--max-args|--max-procs|--max-lines|--max-chars|--replace)$/, then: 0 }],
     ['env', { takes: /^(-[uC]|--unset|--chdir)$/, then: 0 }],
     ['command', { takes: /^$/, then: 0 }],
+    ['sudo', { takes: /^(-[CDghpRrTtUu]|--(chdir|chroot|close-from|command-timeout|group|host|other-user|prompt|role|type|user))$/, then: 0 }],
 ]);
 
 /**

@@ -117,8 +117,8 @@ export function mayAllow(allow: string, stopped: string): boolean {
     // Behind the programs Claude Code sees through (`timeout 5 cur*`), which may leave the command open (`timeout *`).
     const behind = unwrapped(a.says.replace(/:\*$/, ' *'));
     return meets(a.says) || behind === null || behind.some(meets)
-        // Behind any other: `sudo curl *`.
-        || a.says.split(/\s+/).slice(1).some((w) => w.replace(/:?\*$/, '') === program);
+        // Behind any other (`doas curl *`): named in what is left, not in what was taken off, where `timeout` may be in every rule.
+        || (behind.at(-1) ?? a.says).split(/\s+/).slice(1).some((w) => w.replace(/:?\*$/, '') === program);
 }
 
 interface Rules { readonly lists: ReadonlyMap<string, readonly string[]>; readonly mode: unknown; readonly found: Pick<FollowFound, 'keyedRules' | 'keyedDeny' | 'keyedAsk' | 'longStops' | 'heldAllow' | 'heldMode'> }
