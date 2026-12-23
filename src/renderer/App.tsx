@@ -1326,7 +1326,7 @@ function DesktopApp({ bridge }: AppProps) {
     useEffect(() => { if (resolvedBridge) setCustomSoundLoader((key) => resolvedBridge.features.soundData(key)); }, [resolvedBridge]);
     const keptDrafts = useChatDrafts(resolvedBridge);
     // An alert's toast (genie#1211), until what it is about no longer waits (use-alerts.ts).
-    const { alertToasts, setAlertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems);
+    const { alertToasts, setAlertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems, hostSnapshot.agents);
     /*
      * EVERY SOUND HAS A SIGHT (Tynn #1057), KEPT BY GENIE-HOST (Tynn #1139): what sounded is the host's activity log
      * (main/activity-log-host.ts) — the same rows and the same seen state in every window, across a restart of either.

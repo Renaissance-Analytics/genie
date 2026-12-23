@@ -328,8 +328,21 @@ export class ActivityRecorder {
         this.#handoffs = finishes.seen;
         const deck = snapshot.deckItems !== null ? alertsBetween(this.#prev, snapshot) : [];
         if (snapshot.deckItems !== null) this.#deckLeft(snapshot.deckItems);
+        this.#mended(snapshot.agents);
         for (const alert of [...deck, ...finishes.alerts]) this.#alert(alert, alert.deckId ? this.#deckRow(alert.deckId) : this.#id());
         if (snapshot.deckItems !== null) this.#prev = snapshot;
+    }
+
+    /**
+     * "Broken" is over once the agent is not (as a pause is, below). After a restart of genie-host every agent is stopped, which
+     * says nothing of what an earlier run's row told: that one waits until the agent runs.
+     */
+    #mended(agents: AlertSnapshot['agents']): void {
+        const state = new Map(agents.map((a) => [a.id, a.state]));
+        this.#ports.store.over?.((row) => {
+            const now = row.kind === 'broken' && row.agentId !== null ? state.get(row.agentId) : undefined;
+            return now !== undefined && now !== 'broken' && (now !== 'stopped' || this.#added.has(row.id));
+        });
     }
 
     /**

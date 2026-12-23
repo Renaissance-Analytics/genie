@@ -5,6 +5,7 @@ import { askedWhy, codexDecisionFor, permissionDecisionFor } from '../core/agent
 import { PROGRAM_LOOKUP_VARIABLE } from '../core/program-lookup.js';
 import { listModels, type CodexConfig, type ListModelsOptions, type McpServer, type SessionModelState } from '@particle-academy/prism-acp';
 import { join } from 'node:path';
+import type { InstallableCli } from '../core/claude-start-failure.js';
 import type { ListProviderModels } from '../core/provider-models.js';
 import type { SessionStore } from '@particle-academy/prism-harness';
 import { LiveReadings, planStepsOf } from '../core/live-readings.js';
@@ -19,7 +20,7 @@ import type { StartRefused } from '../core/start-refused.js';
 import type { Comms } from '../core/comms.js';
 import { supervisorFailureWords } from '../core/supervisor-failure.js';
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { providerProgramProblem, resolveProviderProgram, type ProviderProgramPorts } from '../core/provider-program.js';
+import { providerOnPath, providerProgramProblem, resolveProviderProgram, type ProviderProgramPorts } from '../core/provider-program.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
 import { deferredDriverFactory } from './deferred-driver.js';
 import { McpPreparationError } from './mcp-preparation-error.js';
@@ -323,6 +324,13 @@ function realProgramPorts(env: Record<string, string | undefined>): ProviderProg
         chosen: (provider) => readProviderChoice(providerChoiceFile(), provider),
         realpath: (path) => { try { return realpathSync(path); } catch { return path; } },
     };
+}
+
+/** The provider's CLI when no start would find one: not chosen, not Genie's, not on PATH, not in its vendor's place. `null` when there is one. */
+export function missingCli(provider: string, env: Record<string, string | undefined> = process.env, ports: ProviderProgramPorts = realProgramPorts(env)): InstallableCli | null {
+    if (provider !== 'claude' && provider !== 'codex') return null;
+    if (env[`GENIE2_${provider.toUpperCase()}_BINARY`]?.trim() || resolveProviderProgram(provider, ports).kind !== 'default' || providerOnPath(provider, ports) !== null) return null;
+    return provider === 'claude' ? 'claude-code' : 'codex';
 }
 
 /** The words for a provider whose wrapper hides its program, or `null`. An explicit `GENIE2_<PROVIDER>_BINARY` is the person's answer. */
@@ -1299,6 +1307,13 @@ export class SessionHost {
         return [...this.#running.keys()];
     }
 
+    /** A provider's CLI was looked for (every check, install and start does): an agent that says it is not installed stops saying so once it is there. */
+    cliMeasured(provider: string): void {
+        const failed = [...this.#running.values()].filter((e) => e.provider === provider && e.session.startFailure?.install !== undefined);
+        if (failed.length === 0 || missingCli(provider) !== null) return;
+        for (const entry of failed) entry.session.cliFound();
+    }
+
     subscribe(listener: (agentId: AgentId) => void): () => void {
         this.#listeners.add(listener);
         return () => this.#listeners.delete(listener);
@@ -1534,6 +1549,7 @@ export class SessionHost {
             onSavedAgain: () => { void this.putBack(record.id, true); },
             store: this.#store(),
             driverFactory,
+            cliMissing: () => missingCli(record.provider),
             runId,
             clock: () => this.#clock(),
             ...(record.threadId ? { resumeSessionId: record.threadId } : {}),

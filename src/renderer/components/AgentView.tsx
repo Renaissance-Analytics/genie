@@ -231,6 +231,7 @@ export interface AgentOpsProps {
 
 const REPAIR_LABEL = (r: Repair): string =>
     r.action === 'install-provider' ? 'install the provider'
+    : r.action === 'repair-provider' ? 'repair the provider'
     : r.action === 'sign-in' ? 'sign in to the provider'
     : r.action === 'restart-graceful' ? 'Restart'
     : `restart fresh — ${r.reason}`;

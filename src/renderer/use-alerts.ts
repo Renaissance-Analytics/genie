@@ -39,7 +39,7 @@ export function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<str
         // What needs the person has a toast here that stays, so in front there is only its sound: a notice of Genie's own (Tynn
         // #1068), and what a council asks (Tynn #1199), whose card is not drawn under Do Not Disturb.
         const hasCard = alert.kind === 'genieneeds' || (alert.deckId?.startsWith(COUNCIL_DECK_PREFIX) === true && settings?.do_not_disturb !== true);
-        show({ ...toastFor(alert, slugsFor(snapshot.workspaces ?? [])), ...(color ? { color } : {}), ...(hasCard ? { osOnly: true } : {}), ...(alert.deckId ? { deckId: alert.deckId } : {}) });
+        show({ ...toastFor(alert, slugsFor(snapshot.workspaces ?? [])), ...(color ? { color } : {}), ...(hasCard ? { osOnly: true } : {}), ...(alert.deckId ? { deckId: alert.deckId } : {}), ...(alert.kind === 'broken' && alert.agentId ? { brokenAgent: alert.agentId } : {}) });
     };
     useEffect(() => {
         const next: AlertSnapshot = { deckItems: snapshot.deckItems, agents: snapshot.agents.map((a) => ({ id: a.id, name: a.name, workspaceId: a.workspaceId, state: a.state, reason: a.reason, handoff: a.handoff ?? null })) };
@@ -64,28 +64,36 @@ export function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<str
 }
 
 /** What an alert says, and how. `deckId`: the waiting item it is about, by its id. */
-export interface AlertShown { title: string; body: string; color?: string; action?: AlertToast['action']; about?: string; osOnly?: boolean; deckId?: string }
+export interface AlertShown { title: string; body: string; color?: string; action?: AlertToast['action']; about?: string; osOnly?: boolean; deckId?: string; brokenAgent?: string }
 
 /**
  * AN ALERT'S TOAST (genie#1211): Genie in front → its own, bottom-left, clear of the chat; behind → the OS notification.
  *
  * IT GOES WHEN WHAT IT IS ABOUT IS SETTLED (Tynn #866), however that came: the item is not on the Deck of the next snapshot,
  * which every client of the host is sent. A Deck that is not read yet (null) says nothing of what waits.
+ * One that calls an agent broken goes once its row says otherwise; an agent that is not listed says nothing.
  */
-export function useAlertToasts(deckItems: GenieSnapshot['deckItems']) {
+export function useAlertToasts(deckItems: GenieSnapshot['deckItems'], agents: GenieSnapshot['agents']) {
     const [alertToasts, setAlertToasts] = useState<readonly AlertToast[]>([]);
-    /** The system's notifications of what waits. */
-    const outside = useRef(new Map<Notification, string>());
+    /** The system's notifications of what waits, or of an agent that is broken. */
+    const outside = useRef(new Map<Notification, Pick<AlertShown, 'deckId' | 'brokenAgent'>>());
+    /** The toasts and notifications this says are over go. */
+    const keep = useCallback((still: (about: Pick<AlertToast, 'deckId' | 'brokenAgent'>) => boolean) => {
+        setAlertToasts((prev) => (prev.every(still) ? prev : prev.filter(still)));
+        for (const [n, about] of outside.current) {
+            if (still(about)) continue;
+            n.close(); outside.current.delete(n);
+        }
+    }, []);
     useEffect(() => {
         if (deckItems === null) return;
         const waiting = new Set(deckItems.map((i) => i.id));
-        const still = (id: string | undefined): boolean => id === undefined || waiting.has(id);
-        setAlertToasts((prev) => (prev.every((t) => still(t.deckId)) ? prev : prev.filter((t) => still(t.deckId))));
-        for (const [n, id] of outside.current) {
-            if (still(id)) continue;
-            n.close(); outside.current.delete(n);
-        }
-    }, [deckItems]);
+        keep((about) => about.deckId === undefined || waiting.has(about.deckId));
+    }, [deckItems, keep]);
+    useEffect(() => {
+        const mended = new Set(agents.filter((a) => a.state !== 'broken').map((a) => a.id));
+        keep((about) => about.brokenAgent === undefined || !mended.has(about.brokenAgent));
+    }, [agents, keep]);
     const dismissAlert = useCallback((id: string) => setAlertToasts((prev) => prev.filter((t) => t.id !== id)), []);
     const showAlert = useCallback((toast: AlertShown) => {
         // `osOnly` (Tynn #1068): what the alert is about already has its own toast here (a notice), so only the OS notification.
@@ -99,7 +107,7 @@ export function useAlertToasts(deckItems: GenieSnapshot['deckItems']) {
         } else if (typeof Notification !== 'undefined' && Notification.permission !== 'denied') {
             try {
                 const n = new Notification(toast.title, { body: toast.body });
-                if (toast.deckId !== undefined) outside.current.set(n, toast.deckId);
+                if (toast.deckId !== undefined || toast.brokenAgent !== undefined) outside.current.set(n, toast);
             } catch { /* no notification surface here */ }
         }
     }, [dismissAlert]);

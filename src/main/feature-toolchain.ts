@@ -284,6 +284,23 @@ function checkStateOf(status: ToolStatus): CheckRows[string] {
     return { state: 'failed', reason: 'no source could name its newest version' };
 }
 
+/**
+ * WHAT WAS NOT THERE IS LOOKED FOR AGAIN, one at a time: it may have been installed since the last scan. The check used to leave
+ * these out, so a Claude Code installed meanwhile stayed "not installed" however often it was pressed. One that is still not
+ * there, or cannot be asked, keeps the status it had. `only`: that tool alone; `found` is told of each one that is there now.
+ */
+async function lookForMissing(statuses: readonly ToolStatus[], tc: ToolchainPort, ask: { readonly only?: string | undefined; readonly stopped?: () => boolean; readonly found?: (status: ToolStatus) => void } = {}): Promise<ToolStatus[]> {
+    let now = [...statuses];
+    for (const { tool } of statuses.filter((t) => t.installed === null && (ask.only === undefined || t.tool === ask.only))) {
+        if (!tc.probeTool || ask.stopped?.()) break;
+        const fresh = await tc.probeTool(tool).catch(() => null);
+        if (fresh === null) continue;
+        now = now.map((t) => (t.tool === tool ? fresh : t));
+        if (fresh.installed !== null) ask.found?.(fresh);
+    }
+    return now;
+}
+
 /** Shared check, install, update, repair, default, PATH and CLI rules. */
 export async function applyToolchainCoreFeatureAction(services: ToolchainFeatureServices, action: FeatureAction,
     state: FeatureState, next: FeatureState, ports: Pick<FeaturePorts, 'toolchain'>, repairingCli = legacyRepairingCli, checkControl = legacyCheckControl): Promise<boolean> {
@@ -334,6 +351,8 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             if (!tc) throw new Error('no toolchain runner is wired into this Genie; the scan cannot run');
             if (shouldCheckUpdates(state.toolchainCheckedAt ?? null, tc.now(), action.force === true)) {
                 await rescanToolchain(next, tc, sitePins(services));
+            } else if (state.toolStatuses) {
+                next.toolStatuses = await lookForMissing(state.toolStatuses, tc);
             }
             break;
         }
@@ -374,6 +393,13 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                         rows[tool] = { state: 'failed', reason: error instanceof Error ? error.message : String(error) };
                     }
                     publish(true);
+                }
+                if (!stopped) {
+                    statuses = await lookForMissing(statuses, tc, {
+                        only: action.tool, stopped: () => checkControl.stop,
+                        found: (status) => { rows[status.tool] = checkStateOf(status); publish(true); },
+                    });
+                    stopped = checkControl.stop;
                 }
             } finally {
                 checkControl.running = false;
