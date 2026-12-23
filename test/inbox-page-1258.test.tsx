@@ -168,8 +168,8 @@ describe('list and mail (live)', () => {
         await act(async () => { late[0]!(); await settle(); });
         expect(host.querySelector('[data-mail-open="m3"]')).not.toBeNull();
         expect(host.querySelector('[data-mail-open="m4"]')).toBeNull();
-        expect(host.querySelector('[data-mail-item="m3"]')!.getAttribute('aria-current')).toBe('true');
-        expect(host.querySelector('[data-mail-item="m4"]')!.getAttribute('aria-current')).toBeNull();
+        expect(host.querySelector('[data-mail-item="m3"]')!.getAttribute('aria-pressed')).toBe('true');
+        expect(host.querySelector('[data-mail-item="m4"]')!.getAttribute('aria-pressed')).toBe('false');
         await page({ openId: 'm2', read });
         await page({ openId: 'm4', read: async (id) => mail(id) });
         expect(host.querySelector('[data-mail-item="m4"]')!.getAttribute('data-unread')).toBe('false');
