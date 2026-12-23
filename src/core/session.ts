@@ -742,6 +742,12 @@ export class AgentSession {
      * reached the screen.
      */
     #heldBeside: StreamEvent[] = [];
+    /**
+     * THE REPLY A ROW OF GENIE'S OWN ARRIVED IN THE MIDDLE OF (Tynn #1235): its text so far is a row already, shown and
+     * written, and its next words carry it on (`#carriesOn`). `answered`: a prompt reached the agent since, so without the
+     * provider's id nothing says whether the next words are this reply or the answer to that prompt.
+     */
+    #setAside: { event: Extract<StreamEvent, { kind: 'message' }>; messageId: string | null; answered: boolean } | null = null;
     /** A subagent's calls not yet answered, and the call that spawned each: a row of one is known as theirs even if it comes without the mark. */
     #subagentCalls = new Map<string, string>();
     /** The carry-over waiting for the next prompt, and the one sent with the turn now running (Tynn story #380). */
@@ -2614,6 +2620,7 @@ export class AgentSession {
      * What was held beside it follows it, in the order it came.
      */
     #closeMessage(): void {
+        this.#setAside = null;
         const open = this.#openMessage;
         this.#openMessage = null;
         this.#enqueue(open);
@@ -2621,6 +2628,32 @@ export class AgentSession {
         const held = this.#heldBeside;
         this.#heldBeside = [];
         for (const event of held) void this.#wireRow(event);
+    }
+
+    /**
+     * A ROW OF GENIE'S OWN LANDS IN THE MIDDLE OF A REPLY, and does not end it (Tynn #1235: the owner's "Nothing new for you
+     * y" | a mail card | "et. The tests…"). It is shown and written at once, so nothing waits in memory for the reply to end.
+     * The words before it are written as they stand and stay their own row; the reply's next words open a row that carries
+     * ALL of its text, marked `continues`, and every reader puts that in the first one's place (core/whole-replies.ts).
+     *
+     * Why not let the reply grow where it stands: everything after the session relies on only the NEWEST row ever changing
+     * (the host's `replacesLast`, the push's patch, the phone's cursor, an append-only thread), and all of it still holds.
+     */
+    #interruptMessage(by: StreamEvent): void {
+        const open = this.#openMessage;
+        const cut = open && open.event.kind === 'message' && open.event.speaker === 'agent'
+            ? { event: open.event, messageId: open.messageId ?? null, answered: false }
+            : this.#setAside;
+        this.#closeMessage();
+        const reachedTheAgent = (by.kind === 'message' && by.pending === undefined) || (by.kind === 'prompt_delivery' && by.status === 'sent');
+        this.#setAside = cut === null ? null : { ...cut, answered: cut.answered || reachedTheAgent };
+    }
+
+    /** Whether these words are more of the reply set aside: the provider's id says so; without one, only while no prompt came between. */
+    #carriesOn(messageId: string | null): boolean {
+        const cut = this.#setAside;
+        if (this.#openMessage !== null || cut === null) return false;
+        return cut.messageId !== null && messageId !== null ? cut.messageId === messageId : !cut.answered;
     }
 
     /**
@@ -2634,8 +2667,7 @@ export class AgentSession {
      * separate two of them.
      */
     #besideTheOpen(event: StreamEvent): boolean {
-        const subagent = event.kind === 'tool' && event.parentToolCallId !== undefined;
-        return this.#openMessage !== null && (subagent || event.kind === 'notice');
+        return this.#openMessage !== null && besideReply(event);
     }
 
     /**
@@ -3162,6 +3194,17 @@ export class AgentSession {
                 return; // Written to the thread once, when it closes.
             }
 
+            // MORE OF THE REPLY a row of Genie's own arrived in the middle of (Tynn #1235): the whole of it, in a new row.
+            const cut = this.#setAside;
+            if (cut !== null && event.speaker === 'agent' && this.#carriesOn(messageId)) {
+                if (event.text.length === 0) return;
+                const whole = { ...cut.event, text: cut.event.text + event.text, continues: true as const };
+                this.#closeMessage();
+                this.#openMessage = { event: whole, persisted: false, messageId: cut.messageId ?? messageId };
+                this.#options.onEvent?.(whole, { replacesLast: false });
+                return;
+            }
+
             // A different speaker: the previous message is finished, and must reach the thread
             // before this one does.
             this.#closeMessage();
@@ -3183,7 +3226,10 @@ export class AgentSession {
 
     /** A row off the wire that is not a message chunk, arriving now or held until now: emitted, and what it says acted on. */
     #wireRow(event: StreamEvent): Promise<void> {
-        const written = this.#emitRow(event);
+        // A subagent's row or a notice beside a reply set aside does not end that either.
+        if (besideReply(event)) this.#interruptMessage(event);
+        else this.#closeMessage();
+        const written = this.#writeRow(event);
         // The machine's Design authorization (Tynn #480): only the host decides what this proves.
         const auth = this.#options.onDesignAuth ? this.#designOps.track(event) : null;
         if (auth) this.#options.onDesignAuth?.(auth);
@@ -3216,12 +3262,17 @@ export class AgentSession {
     }
 
     /**
-     * One row that is not a message chunk — from the wire or minted here (a turn marker): closes the open message,
-     * reaches the renderer synchronously, and is written to the thread after the message it closed.
+     * One row GENIE writes itself (a turn marker, a prompt, a notice): it ends the reply being written, or stands beside
+     * it ({@link GENIE_ROWS}); then it is shown and written.
      */
-    async #emitRow(raw: StreamEvent, images: readonly KeptImage[] = []): Promise<void> {
-        this.#closeMessage();
+    #emitRow(row: GenieRow, images: readonly KeptImage[] = []): Promise<void> {
+        if (GENIE_ROWS[row.kind] === 'beside') this.#interruptMessage(row);
+        else this.#closeMessage();
+        return this.#writeRow(row, images);
+    }
 
+    /** One row that is not a message chunk: reaches the renderer synchronously, and is written to the thread after the message before it. */
+    async #writeRow(raw: StreamEvent, images: readonly KeptImage[] = []): Promise<void> {
         /*
          * BOUNDED BEFORE ANYONE HOLDS IT (Tynn story #386): a tool row carries at most a 16 KB preview of its input and
          * output, and an unfinished call none — in this session's rows, the window's, and the ledger. The whole output
@@ -3236,6 +3287,28 @@ export class AgentSession {
         // take the turn down with it — and must not vanish either (`#record`).
         await this.#record(event, whole, images);
     }
+}
+
+/**
+ * WHAT EACH ROW GENIE WRITES ITSELF DOES TO THE REPLY BEING WRITTEN (Tynn #1235). `ends`: the turn it belongs to began or
+ * ended. `beside`: it says nothing about what the agent is saying, however it lands, so the reply goes on. A new kind of
+ * row does not compile until it is decided here, and `test/reply-whole-1235.test.ts` lists them.
+ */
+export const GENIE_ROWS = {
+    turn: 'ends',
+    stopped: 'ends',
+    finished: 'ends',
+    message: 'beside',
+    prompt_delivery: 'beside',
+    notice: 'beside',
+    plan: 'beside',
+    approval: 'beside',
+} as const satisfies Partial<Record<StreamEvent['kind'], 'ends' | 'beside'>>;
+type GenieRow = Extract<StreamEvent, { kind: keyof typeof GENIE_ROWS }>;
+
+/** Off the wire, a subagent's call and a notice say nothing about the agent's own reply (`#besideTheOpen`). */
+function besideReply(event: StreamEvent): boolean {
+    return event.kind === 'notice' || (event.kind === 'tool' && event.parentToolCallId !== undefined);
 }
 
 /** An image a message sent, to be kept under the id its row names (Tynn #642). */
@@ -3284,11 +3357,11 @@ function replayOf(update: Record<string, unknown>): { summary: string | null } |
 }
 
 /** The small row that a provider command ran (Tynn #702): a notice, not a message of yours. */
-function commandRow(text: string): StreamEvent {
+function commandRow(text: string): GenieRow {
     return { kind: 'notice', level: 'info', message: `Ran ${text.trim()}` };
 }
 
-function promptRow(text: string, by: string | null, sent: { attachments: readonly string[] } | null, context: PromptContext, kept: readonly AttachmentRef[] = []): StreamEvent {
+function promptRow(text: string, by: string | null, sent: { attachments: readonly string[] } | null, context: PromptContext, kept: readonly AttachmentRef[] = []): GenieRow {
     const attachments = sent && sent.attachments.length > 0 ? { attachments: sent.attachments, ...(kept.length > 0 ? { attachmentRefs: kept } : {}) } : {};
     const mail = context.mail && context.mail.length > 0 ? { mail: context.mail } : {};
     return by === null || by === 'you'

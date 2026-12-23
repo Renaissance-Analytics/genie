@@ -1,5 +1,6 @@
 import type { PlanStepRecord } from './identity.js';
 import type { StreamEvent } from './stream-event.js';
+import { wholeReplies } from './whole-replies.js';
 
 /**
  * WHAT COMES WITH AN AGENT TO ANOTHER PROVIDER (Tynn story #380). The owner: "We dropped tui as a t1 model, it's just the
@@ -67,8 +68,9 @@ function turnsOf(input: CarryOverInput): string[][] {
         if (current === null) { current = []; turns.push(current); tools = new Map(); }
         return current;
     };
-    for (const { event: e, at } of input.rows) {
-        if (input.since !== null && (at === null || at <= input.since)) continue;
+    const since = input.since;
+    // A reply mail arrived in the middle of is said once, whole (Tynn #1235).
+    for (const { event: e } of wholeReplies(since === null ? input.rows : input.rows.filter(({ at }) => at !== null && at > since))) {
         if (e.kind === 'turn') { current = []; turns.push(current); tools = new Map(); continue; }
         if (e.kind === 'message') {
             const text = e.text.trim();

@@ -1,4 +1,5 @@
 import type { LiveSession } from './roster.js';
+import { wholeReplies } from './whole-replies.js';
 import { editCountsFor, editLineCounts, joinToolCalls, ledgerRow, type TimedEvent } from './stream-view.js';
 
 /**
@@ -196,7 +197,7 @@ export function activityFeed(input: { agentId: string; rows: readonly TimedEvent
     }
 
     const items: FeedItem[] = [];
-    const joined = joinToolCalls(rows.slice(start));
+    const joined = joinToolCalls(wholeReplies(rows.slice(start)));
     for (let i = joined.length - 1; i >= 0 && items.length < FEED_ITEMS; i -= 1) {
         const item = itemOf(joined[i]!);
         if (item) items.push(item);
