@@ -302,7 +302,7 @@ describe('files git already has (Tynn #519)', () => {
         const g = run({ 'example/shop': false });
         await g.host.answer('shop', NO, 'person');
         // What it does somewhere else, before the click: a pull is not only git forgetting them.
-        for (const said of ['They stay on this machine', 'deletes them from other people\'s copies', 'Earlier commits still have them']) expect(g.held.items()[0]!.why).toContain(said);
+        for (const said of ['Its files stay on this machine', 'deletes them from other people\'s copies', 'Earlier commits still have them']) expect(g.held.items()[0]!.why).toContain(said);
         await g.press('untrack');
         expect(g.held.items()).toEqual([]);
         expect(JSON.parse(await readFile(at(PROFILE), 'utf8')).answers['Q-CARD-DATA'].answer).toBe('no');
@@ -314,6 +314,78 @@ describe('files git already has (Tynn #519)', () => {
         expect([git('show', ':shop.txt'), await readFile(at('shop.txt'), 'utf8')]).toEqual(['two', 'three']);
         expect(await g.write()).toMatchObject({ ok: true });
         expect(git('status', '--porcelain', '-uall')).not.toMatch(/^(?:\?\?| ?[AM]).*\.ai/m);
+    });
+
+    /** What the card says of "Take out of git", and the folder it names. */
+    const outOf = (item: DeckItem | undefined) => /Take out of git: (.*?) Write anyway:/.exec(item?.why ?? '')?.[1] ?? '';
+    const named = (item: DeckItem | undefined) => /the whole (.+?) folder out of git/.exec(outOf(item))?.[1] ?? null;
+
+    it.each([
+        ['the workspace is the repository', '.ai/compliance/', ''],
+        ['`.ai` is a repository of its own', 'compliance/', ''],
+        // Genie works from the workspace there too: its own `.gitignore` gets the line, and git is given the path from it.
+        ['the workspace is inside a larger one', '.ai/compliance/', 'packages/my app/'],
+    ])('the card names the folder that is given to git, and all of it and nothing else goes: %s (Tynn #1207)', async (_where, expected, inside) => {
+        const top = folder;
+        if (inside !== '') {
+            // The larger one has a folder of that name too, which is not this workspace's.
+            await mkdir(join(top, '.ai', 'compliance'), { recursive: true });
+            await writeFile(join(top, '.ai', 'compliance', 'theirs.txt'), 'x');
+            folder = join(top, 'packages', 'my app');
+        }
+        await mkdir(at('.ai/compliance/reports'), { recursive: true });
+        await writeFile(at(PROFILE), OLD);
+        for (const beside of ['.ai/compliance/reports/old.md', '.ai/compliance/notes.txt', '.ai/compliance-notes.txt', '.ai/other.txt']) await writeFile(at(beside), 'x');
+        const root = expected === 'compliance/' ? at('.ai') : top;
+        gitIn(root, 'init');
+        gitIn(root, 'add', '.');
+        const has = () => gitIn(root, 'ls-files', '-z').split('\0').filter(Boolean);
+        const before = has();
+
+        const given: string[] = [];
+        const held = new ComplianceHeld({ file: null, workspaceName: () => 'Shop' });
+        const door = new ComplianceFiles({ held, untrack: async (_root, path) => { given.push(path); return 'busy'; } });
+        await new ComplianceHost({ folderOf: () => folder, files: door, today: () => '2026-12-23' }).answer('shop', NO, 'person');
+        const name = named(held.items()[0]);
+        await expect(door.answer(held.items()[0]!.id, 'untrack')).rejects.toThrow('busy');
+        expect([name, given.map((path) => `${path}/`)]).toEqual([expected, [expected]]);
+
+        // And what the real git took out is what is in that folder.
+        const g = run();
+        await g.host.answer('shop', NO, 'person');
+        expect(named(g.held.items()[0])).toBe(expected);
+        await g.press('untrack');
+        expect(before.filter((path) => path.startsWith(inside + expected))).toHaveLength(3);
+        expect(has()).toEqual(before.filter((path) => !path.startsWith(inside + expected)));
+        expect(has().includes('.ai/compliance/theirs.txt')).toBe(inside !== '');
+    });
+
+    it('says that reports go too when git has some, and only then (Tynn #1207)', async () => {
+        await had();
+        git('rm', '--cached', '--quiet', '.ai/compliance/reports/old.md');
+        const g = run({ 'example/shop': false });
+        await g.host.answer('shop', NO, 'person');
+        const [first] = g.held.items();
+        expect(named(first)).toBe('.ai/compliance/');
+        expect(outOf(first)).not.toMatch(/report/i);
+        git('add', '.ai/compliance/reports/old.md');
+        await g.host.answer('shop', { 'Q-SOC2-ASKED': 'yes' }, 'person');
+        const [now, ...more] = g.held.items();
+        expect([outOf(now).includes('with the reports already in git'), more, now!.id === first!.id]).toEqual([true, [], false]);
+        // A new report, which git does not have, waits too: what goes is the same.
+        await g.write();
+        expect(outOf(g.held.items()[0])).toBe(outOf(now));
+        await g.press('untrack');
+        expect(git('ls-files')).toBe('shop.txt\n');
+    });
+
+    it('is not offered when git cannot say whether it has reports (Tynn #1207)', async () => {
+        await mkdir(at('.git'));
+        const held = new ComplianceHeld({ file: null, workspaceName: () => 'Shop' });
+        const files = new ComplianceFiles({ held, gitIgnored: async () => 'not-ignored', seen: async () => ({ visibility: 'public', repo: 'r' }), tracked: async (_dir, file) => { if (file.endsWith('reports')) throw new Error('no answer'); return true; } });
+        await new ComplianceHost({ folderOf: () => folder, files, today: () => '2026-12-23' }).answer('shop', NO, 'person');
+        const [item] = held.items();
+        expect(item!.answer.kind === 'inline' ? item!.answer.options.map((o) => o.id) : null).toEqual(['write', 'drop']);
     });
 
     it('when git does not do it: said in git\'s words, nothing is saved, and it can be tried again', async () => {

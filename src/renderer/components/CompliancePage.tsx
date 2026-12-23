@@ -371,6 +371,8 @@ interface Settled {
     readonly optionId: string;
     readonly carriedOut: boolean;
     readonly retried: boolean;
+    /** The folder its item said would be taken out of git. */
+    readonly takesOut: string | undefined;
 }
 
 /** The person's choice, from the press until the host did it or said why not. */
@@ -406,7 +408,7 @@ function useWaiting(item: DeckItem | null, onAnswer: ComplianceBodyProps['onAnsw
             if (!live.current) return;
             setBusy(null);
             if (got.state === 'failed') { setFailed({ itemId: item.id, optionId, why: got.why }); return; }
-            setDone({ itemId: item.id, optionId, carriedOut: got.state === 'done', retried });
+            setDone({ itemId: item.id, optionId, carriedOut: got.state === 'done', retried, takesOut: item.takesOut });
             settled();
         });
     };
@@ -416,9 +418,9 @@ function useWaiting(item: DeckItem | null, onAnswer: ComplianceBodyProps['onAnsw
 }
 
 const OPTION_ICON: Readonly<Record<string, string>> = { [COMPLIANCE_IGNORE_OPTION]: 'eye-off', [COMPLIANCE_UNTRACK_OPTION]: 'git-branch', [COMPLIANCE_WRITE_OPTION]: 'git-commit-horizontal', [COMPLIANCE_DROP_OPTION]: 'x' };
+const takenOut = (folder: string): string => `Saved. Git leaves out all of ${folder}. The files stay on this machine; the next commit is yours to make, pulling it deletes them from other people's copies, and earlier commits still have them.`;
 const DONE: Readonly<Record<string, string>> = {
     [COMPLIANCE_IGNORE_OPTION]: 'Saved. Git leaves these files out.',
-    [COMPLIANCE_UNTRACK_OPTION]: 'Saved. The files stay on this machine; the next commit is yours to make, pulling it deletes them from other people\'s copies, and earlier commits still have them.',
     [COMPLIANCE_WRITE_OPTION]: 'Saved. Git will commit these files.',
     [COMPLIANCE_DROP_OPTION]: 'Nothing was saved.',
 };
@@ -445,7 +447,7 @@ function Waits({ waiting, asked, unsaved, touch }: { waiting: DeckItem | null; a
         if (done === null) return null;
         return (
             <p role="status" {...(done.carriedOut ? { 'data-compliance-settled': done.optionId } : { 'data-compliance-elsewhere': '' })} className="flex items-center gap-2 text-[13px] text-[var(--fg-2)]">
-                <Icon name="info" size="sm" /><span>{done.carriedOut ? DONE[done.optionId] ?? 'Done.' : done.retried ? ALREADY : ELSEWHERE}</span>
+                <Icon name="info" size="sm" /><span>{done.carriedOut ? (done.optionId === COMPLIANCE_UNTRACK_OPTION ? takenOut(done.takesOut ?? 'the folder') : DONE[done.optionId] ?? 'Done.') : done.retried ? ALREADY : ELSEWHERE}</span>
             </p>
         );
     }

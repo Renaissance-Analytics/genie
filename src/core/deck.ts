@@ -106,6 +106,8 @@ export interface DeckItem {
     noNote?: boolean | undefined;
     /** What its note field says before anything is typed, when more than the asking agent reads the note (Tynn #1199). */
     noteHint?: string | undefined;
+    /** The folder one of its answers takes out of git, as its words name it, to say once it is done (Tynn #1207). */
+    takesOut?: string | undefined;
     /** The provider it is about (a rate-limit notice: `claude`), drawn as its logo — never an account name or address (Tynn issue #770). */
     provider?: string | undefined;
     /**

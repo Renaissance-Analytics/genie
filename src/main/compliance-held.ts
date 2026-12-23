@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { choiceHolds, choiceOnceSeen, COMPLIANCE_DECK_PREFIX, consentItem, type Asked, type RepoSeen, type WriteChoice } from '../core/compliance/consent.js';
+import { choiceHolds, choiceOnceSeen, COMPLIANCE_DECK_PREFIX, consentItem, type Asked, type RepoSeen, type TakenOut, type WriteChoice } from '../core/compliance/consent.js';
 import { realDay } from '../core/compliance/validate.js';
 import type { DeckItem } from '../core/deck.js';
 import type { WriteOutcome } from './compliance-files.js';
@@ -29,8 +29,8 @@ export interface Hold {
     readonly told: 'public' | 'not_known';
     readonly repo: string;
     readonly line: string | null;
-    /** Git already has the file, and it can be taken out. */
-    readonly tracked: boolean;
+    /** Git already has the file, and the folder can be taken out: what goes then. */
+    readonly tracked: TakenOut | false;
 }
 
 interface Asking extends Hold {
@@ -49,6 +49,7 @@ export interface ComplianceHeldPorts {
 
 /** What may wait in one workspace. An agent that keeps trying does not fill the host. */
 const MAX_WAITING = 50;
+const sameOut = (a: Hold['tracked'], b: Hold['tracked']): boolean => (a && b ? a.folder === b.folder && a.reports === b.reports : a === b);
 const day = (at: number): string => new Date(at).toISOString().slice(0, 10);
 
 function choicesOf(raw: unknown): Map<string, WriteChoice> {
@@ -122,9 +123,9 @@ export class ComplianceHeld {
         const was = this.#asking.get(workspaceId);
         // A line that helps one of the writes is worth offering.
         const line = why.line ?? (waiting.length > 0 ? was?.line ?? null : null);
-        const tracked = why.tracked || (waiting.length > 0 && was?.tracked === true);
+        const tracked = why.tracked || (waiting.length > 0 && was ? was.tracked : false);
         this.#waiting.set(workspaceId, [...waiting, write]);
-        if (!was || was.told !== why.told || was.repo !== why.repo || was.line !== line || was.tracked !== tracked) this.#asking.set(workspaceId, { ...why, line, tracked, n: ++this.#n, at: this.#now(), failed: null });
+        if (!was || was.told !== why.told || was.repo !== why.repo || was.line !== line || !sameOut(was.tracked, tracked)) this.#asking.set(workspaceId, { ...why, line, tracked, n: ++this.#n, at: this.#now(), failed: null });
         this.#changed();
     }
 
