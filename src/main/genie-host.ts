@@ -870,13 +870,10 @@ async function main(): Promise<void> {
      * A WORKSPACE'S VERDICT FOR ITS KEPT PROCESSES AND FLOWS (Tynn #364): `untrusted` once a read says so (the person's
      * Untrust, or what would run and was never trusted) — they are held; `unread` before the first read, unless the person's
      * own yes stands — the launch restore waits for it; `trusted` otherwise. With no hosting nothing is held, as before.
+     * `hostUnarmedTrust`: for the Flows Genie brings and their reviews, which no person armed. With no hosting, or in a
+     * workspace the registry does not have, none starts (workspace-verdict.ts).
      */
-    const hostTrustState = (workspaceId: string): 'trusted' | 'untrusted' | 'unread' => {
-        if (!hostingStack || !hostRegistry.workspace(workspaceId)) return 'trusted';
-        const view = hostingStack.trust.view(workspaceId);
-        if (view === null) return hostingStack.trust.durable(workspaceId) ? 'trusted' : 'unread';
-        return view.trusted ? 'trusted' : 'untrusted';
-    };
+    const { armed: hostTrustState, unarmed: hostUnarmedTrust } = workspaceVerdicts({ trust: hostingStack?.trust ?? null, known: (id) => hostRegistry.workspace(id) !== null });
     /** A registered workspace's folder takes Genie's files only once trusted; with no hosting, none is. */
     const hostMayWriteInto = (folder: string): Promise<boolean> => (hostingStack
         ? hostingStack.trust.mayWriteInto(folder)
@@ -3225,7 +3222,7 @@ async function main(): Promise<void> {
                 agent: (id) => hostRegistry.find(id as AgentId) ?? null,
                 agentsIn: (workspaceId) => hostRegistry.listAgents().filter((a) => a.workspaceId === workspaceId),
                 folder: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null,
-                trusted: (workspaceId) => hostTrustState(workspaceId) === 'trusted',
+                trusted: (workspaceId) => hostUnarmedTrust(workspaceId) === 'trusted',
                 blocked: (provider) => {
                     const dir = isAcpProvider(provider) ? accounts.activeFor(provider).configDir : undefined;
                     return dir !== undefined && claudeSignIns.busy(dir) ? 'That account is signing in. Try again once the sign-in is over.' : null;
@@ -3278,7 +3275,7 @@ async function main(): Promise<void> {
                     return agent?.provider === 'codex' && hostUntrustedNow(agent);
                 },
                 // The Flows Genie brings (Tynn #513): their one write is a report through the compliance door, told by the same mail.
-                builtins: { report: (workspaceId, given, agentId, settled) => compliance.writeReport(workspaceId, given, agentId, settled), answers: complianceAsking, look: (workspaceId) => repoPlaces(hostRegistry.workspace(workspaceId)?.path ?? null), mail: complianceMail, runs: complianceRuns, review: reviews },
+                builtins: { report: (workspaceId, given, agentId, settled) => compliance.writeReport(workspaceId, given, agentId, settled), answers: complianceAsking, look: (workspaceId) => repoPlaces(hostRegistry.workspace(workspaceId)?.path ?? null), mail: complianceMail, runs: complianceRuns, review: reviews, trust: hostUnarmedTrust },
             });
             // Genie's tools as flow steps: the host's MCP server's own (its native ones in place, the window's forwarded).
             const regs = mcp?.registrations() ?? [];

@@ -57,12 +57,15 @@ export function claimsIn(text: string, notClaims: readonly NotAClaim[] = []): re
         .flatMap((sentence) => wordsIn(sentence).map(({ word }) => ({ word, sentence })));
 }
 
+/** How Genie refuses a word an agent wrote: it names that word, one, back to its writer, and repeats nothing else. */
+const REFUSED_WORD = /(?:uses|has) "[a-z]{1,20}"(?: in it)?, which reads as a result/gi;
+
 /**
  * A reason, as an agent may be told it, by the tool or in a mail: one that claims something (it can name what somebody wrote
  * in the file) is not passed on, and `instead` is said.
  */
 export function reasonForAgent(reason: string, instead = 'What is in the file cannot be read. Nothing was done, and it is left as it is.'): string {
-    return claimsIn(reason).length > 0 ? instead : reason;
+    return claimsIn(reason.replace(REFUSED_WORD, '')).length > 0 ? instead : reason;
 }
 
 const NEGATION = /(?<![a-z])(?:not|never|no|nor|neither|none|nobody|nothing|cannot|without|[a-z]+n['’]t)(?![a-z])/i;

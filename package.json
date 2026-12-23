@@ -3,6 +3,7 @@
   "version": "2.0.0-beta.68.1",
   "private": true,
   "type": "module",
+  "license": "SEE LICENSE IN LICENSE",
   "description": "Genie 2 — an agent is a session, never a terminal.",
   "engines": {
     "node": ">=22.16.0"
@@ -13,7 +14,7 @@
     "build:renderer": "vite build",
     "build:main": "node scripts/build-win-launcher.mjs && vite build -c vite.main.config.ts",
     "build:preload": "vite build -c vite.preload.config.ts",
-    "build": "npm run build:renderer && npm run build:main && npm run build:preload",
+    "build": "npm run build:renderer && npm run build:main && npm run build:preload && node scripts/third-party-notices.mjs app",
     "verify": "npm run typecheck && npm test && npm run build",
     "verify:live": "tsx test/live/claude-session.live.ts",
     "verify:flow": "tsx test/live/agent-flow.live.ts",
@@ -26,6 +27,7 @@
     "verify:app-inbox": "tsx test/live/app-inbox.live.ts",
     "docs:sdk": "tsx scripts/gen-sdk-docs.ts",
     "check:package": "tsx scripts/check-package.ts",
+    "write:notices": "tsx scripts/write-notices.ts",
     "publish:plugin": "tsx scripts/publish-plugin.ts"
   },
   "dependencies": {
