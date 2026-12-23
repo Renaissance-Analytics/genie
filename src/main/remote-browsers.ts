@@ -1,9 +1,10 @@
 import type { SiteOpen } from './relay-site.js';
 
 /**
- * ONE DOOR PER WORKSTATION CONNECTION (browser rebuild step 4). The Genie browser's session for another workstation is
- * routed to a loopback door (relay-site.ts `siteDoor`) that opens `site` streams on THAT window's relay connection. The
- * door lives as long as the connection: it closes with it, and a reconnect gets a new one (a new port, which the
+ * ONE DOOR PER WORKSTATION (browser rebuild step 4). The Genie browser's session for another workstation is routed to a
+ * loopback door (relay-site.ts `siteDoor`) that opens `site` streams on a relay connection of this machine's to it: the
+ * one that browsed last, or another still open once that one is gone (Tynn #1261: two windows on one workstation share
+ * its one browser window). The door closes with the last of them, and a reconnect gets a new one (a new port, which the
  * session is re-routed to). The host's CA arrives with the host's answer to an open, over the authenticated session;
  * it is what that connection's browser trusts, and nothing else is.
  */
@@ -16,20 +17,20 @@ export interface SiteTransport {
 
 export type MakeDoor = (input: { allowed(host: string): boolean; open(host: string): Promise<SiteOpen> }) => Promise<{ port: number; close(): void }>;
 
-/** A connection's browsing: the door's port now, and the host's CA as last answered (`null` before any open). */
+/** A workstation's browsing: the door's port now, and the host's CA as last answered (`null` before any open). */
 export interface RemoteVia {
     port(): number;
     ca(): string | null;
 }
 
 interface Entry {
-    readonly transport: SiteTransport;
+    /** The connections that browsed and are still open, the last to browse at the end: that one opens the streams. */
+    readonly transports: Set<SiteTransport>;
     readonly door: Promise<{ port: number; close(): void }>;
     /** The door once made; closed at once on a drop, or as soon as it is made. */
     made: { port: number; close(): void } | null;
     port: number;
     ca: string | null;
-    readonly off: () => void;
 }
 
 export class RemoteBrowsers {
@@ -56,13 +57,9 @@ export class RemoteBrowsers {
 
     async connect(workstationId: string, transport: SiteTransport): Promise<RemoteVia> {
         let entry = this.#by.get(workstationId);
-        if (entry && entry.transport !== transport) {
-            this.#drop(workstationId, entry);
-            entry = undefined;
-        }
         if (!entry) {
             const fresh: Entry = {
-                transport,
+                transports: new Set(),
                 made: null,
                 port: 0,
                 ca: null,
@@ -70,7 +67,9 @@ export class RemoteBrowsers {
                 door: this.#makeDoor({
                     allowed: () => true,
                     open: async (host) => {
-                        const opened = await transport.openSite(host);
+                        const last = [...fresh.transports].at(-1);
+                        if (!last) return { ok: false, reason: 'the connection to that machine is closed' };
+                        const opened = await last.openSite(host);
                         if (opened.ok && opened.ca !== undefined && this.#by.get(workstationId) === fresh && fresh.ca !== opened.ca) {
                             fresh.ca = opened.ca;
                             for (const l of [...this.#changed]) l(workstationId);
@@ -79,12 +78,17 @@ export class RemoteBrowsers {
                         return opened;
                     },
                 }),
-                off: transport.onClose(() => { if (this.#by.get(workstationId) === fresh) this.#drop(workstationId, fresh); }),
             };
             this.#by.set(workstationId, fresh);
             entry = fresh;
         }
         const live = entry;
+        if (!live.transports.has(transport)) transport.onClose(() => {
+            live.transports.delete(transport);
+            if (live.transports.size === 0 && this.#by.get(workstationId) === live) this.#drop(workstationId, live);
+        });
+        live.transports.delete(transport);
+        live.transports.add(transport); // At the end: it browsed last.
         const door = await live.door;
         live.made = door;
         live.port = door.port;
@@ -93,7 +97,6 @@ export class RemoteBrowsers {
 
     #drop(workstationId: string, entry: Entry): void {
         this.#by.delete(workstationId);
-        entry.off();
         if (entry.made) entry.made.close();
         else void entry.door.then((d) => d.close(), () => {});
     }
