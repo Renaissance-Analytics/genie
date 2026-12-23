@@ -1,4 +1,4 @@
-import type { AnsweredBy } from './profile.js';
+import { isAnsweredBy, type AnsweredBy } from './profile.js';
 import type { ReportId } from './report.js';
 import type { IsoDate } from './types.js';
 
@@ -75,7 +75,7 @@ function endOf(given: unknown): RunEnd | null | undefined {
 function runOf(given: unknown): readonly ReviewRun[] {
     if (!isObject(given)) return [];
     const { id, flow, title, by, agent, started } = given, end = endOf(given.end);
-    return isText(id, 100) && isText(flow, 200) && isText(title, 200) && (by === 'person' || by === 'agent') && isText(agent, 200) && isText(started, 40) && !Number.isNaN(Date.parse(started)) && end !== undefined
+    return isText(id, 100) && isText(flow, 200) && isText(title, 200) && isAnsweredBy(by) && isText(agent, 200) && isText(started, 40) && !Number.isNaN(Date.parse(started)) && end !== undefined
         ? [{ id, flow, title, by, agent, started, end }] : [];
 }
 

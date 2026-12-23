@@ -118,7 +118,7 @@ export class BuiltinFlows {
         const going: Going = { abort: new AbortController(), saving: false, run: null };
         this.#running.set(key, going);
         const over = (): void => { this.#running.delete(key); this.#changed(); };
-        const note = by === 'person' ? null : await this.#deps.mail.waits(agent.id, whatOf(flow), 'run').catch(() => null);
+        const note = by !== 'agent' ? null : await this.#deps.mail.waits(agent.id, whatOf(flow), 'run').catch(() => null);
         if (note === null && by === 'agent') { over(); return refuse('Genie could not write down that you are to hear how it ends.'); }
         const run = going.run = this.#deps.runs.begin(workspaceId, { flow: flow.id, title: flow.title, by, agent: agent.name }, promptsOf(flow).length);
         this.#changed();
@@ -171,7 +171,7 @@ export class BuiltinFlows {
         if ((given as { flow?: unknown } | null)?.flow !== reviewOf(flow.id)) return noReport('It ended, and what came back is the report of another review. Nothing was saved.');
         going.saving = true;
         let settled: RunEnd | null = null;
-        const saved = await this.#deps.report(workspaceId, given, by === 'person' ? null : agent.id, (end) => {
+        const saved = await this.#deps.report(workspaceId, given, by !== 'agent' ? null : agent.id, (end) => {
             settled = end === 'dropped' ? { kind: 'no_report', reason: 'A person chose not to save its report.' }
                 : 'saved' in end ? { kind: 'report', report: idOf(end.saved) } : { kind: 'no_report', reason: end.refused };
             runs.end(run, settled);
