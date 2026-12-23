@@ -132,9 +132,9 @@ const click = async (el: HTMLElement | null, detail = 1) => {
     if (!el) throw new Error(`nothing to click. The page says: ${box.textContent?.slice(0, 600)}`);
     await act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail })); });
 };
-const page = async (context: CallContext, readOnly: string | null = null) => {
+const page = async (context: CallContext, readOnly: string | null = null, bridge = bridgeAs(context)) => {
     await act(async () => { root?.unmount(); }); root = createRoot(box);
-    await act(async () => { root!.render(<ComplianceBody bridge={bridgeAs(context)} workspaceId="shop" readOnly={readOnly} />); });
+    await act(async () => { root!.render(<ComplianceBody bridge={bridge} workspaceId="shop" readOnly={readOnly} />); });
     await until('the page is read', () => at('[data-compliance-ready]') !== null);
 };
 const row = (id: string) => at(`[data-obligation="${id}"]`)!;
@@ -158,12 +158,15 @@ describe('on the page, the owner', () => {
 
     it('changes it in one click; the second click of a double click does nothing', async () => {
         await put({ [Q]: ['no', 'guest'] });
-        await page(OWNER);
+        // What the page asks the host to save, at the click itself: the file only shows it later.
+        const real = bridgeAs(OWNER), asked: unknown[] = [];
+        await page(OWNER, null, { ...real, answer: (workspaceId, answers) => { asked.push(answers); return real.answer(workspaceId, answers); } });
         const change = () => at('[data-action="change-answer"]', row('OBL-PCI-DSS'));
         expect(change()!.textContent).toBe('Change to Yes');
         await click(change(), 2);
-        expect((await saved())[Q]!.by).toBe('guest');
+        expect(asked).toEqual([]);
         await click(change());
+        expect(asked).toEqual([{ [Q]: 'yes' }]);
         await until('it applies', () => row('OBL-PCI-DSS').getAttribute('data-standing') === 'applies');
         expect((await saved())[Q]).toEqual({ answer: 'yes', by: 'person', on: TODAY });
     });
