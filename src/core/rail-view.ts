@@ -205,6 +205,7 @@ export type RailSurface = 'dashboard' | 'mail' | 'genie' | 'councils' | 'hosting
 export function railSurfacesFor(servable: readonly Surface[]): readonly RailSurface[] {
     const rows: RailSurface[] = [];
     if (servable.includes('dashboard')) rows.push('dashboard');
+    if (servable.includes('mail')) rows.push('mail');
     if (servable.includes('agent')) rows.push('genie');
     if (servable.includes('councils')) rows.push('councils');
     // Labelled rows, not palette-only (the owner, 2026-10-14: "WTF happened to all of our genie sites and bg processes

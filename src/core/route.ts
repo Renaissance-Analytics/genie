@@ -1,5 +1,6 @@
 import { formatRange, parseRange, type TimeRange } from './lanes.js';
 import { councilRoute } from './council-page.js';
+import { isPersonInbox, mailRoute } from './person-inbox.js';
 import { followChat, type ChatRosterAgent } from './chat-scope.js';
 import { sectionFromRoute, type SectionId } from './settings-nav.js';
 /**
@@ -173,6 +174,9 @@ export function parseRoute(input: string): Route {
         ...(params.has('inbox') ? { inbox: params.get('inbox') ?? '' } : {}),
     };
 
+    // The Inbox was a drawer over any page (`inbox=you`); it is a page now (Tynn #1258). A window that is no page never had it.
+    if (isPersonInbox(common.inbox) && !['takeover', 'files', 'flow'].includes(head)) return { surface: 'mail', message: null, chat: common.chat, pin: common.pin };
+
     switch (head) {
         // The Deck merged into the Dashboard (Tynn #730): its route is the Dashboard, on the item it named.
         case 'deck': {
@@ -257,6 +261,9 @@ export function parseRoute(input: string): Route {
 
         case 'browser':
             return { surface: 'browser', url: params.get('url') || null, ...common };
+
+        case 'mail':
+            return { surface: 'mail', message: plain(tail) || null, ...common };
 
         case 'councils': {
             const [council = '', ref = ''] = rest.map(plain);
@@ -351,6 +358,7 @@ export function formatRoute(route: Route): string {
         : route.surface === 'files' ? `files/${route.workspaceId}`
         : route.surface === 'flow' ? `flow/${route.flowId === null ? 'new' : encodeURIComponent(route.flowId)}`
         : route.surface === 'settings' && route.section !== null ? `settings/${route.section}`
+        : route.surface === 'mail' ? mailRoute(route.message).slice('genie://'.length)
         : route.surface === 'councils' ? councilRoute(route.council, route.ref).slice('genie://'.length)
         : route.surface;
 
