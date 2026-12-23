@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { phpAdvisoryText } from '../core/php-advisories.js';
 import { catalogLine, catalogVersions, currentPhpCatalog } from '../core/php-releases.js';
@@ -35,6 +35,7 @@ import {
     type PhpPlatform,
 } from '../core/php-versions.js';
 import { buildFromSource } from './source-build.js';
+import { isAside, toolchainTrash, type TreeTrash } from './tree-trash.js';
 import type { CommandRunner } from './toolchain-prober.js';
 
 /**
@@ -57,7 +58,7 @@ export interface PhpVersionsFs {
     writeText(path: string, content: string): void;
     writeBytes(path: string, bytes: Uint8Array): void;
     rename(from: string, to: string): void;
-    /** Delete a file or a directory tree. */
+    /** Take a file or a directory tree away: out of its place when this returns, its files possibly later (main/tree-trash.ts). Throws when something holds it. */
     removeTree(path: string): void;
     /** A file's text, `null` when it cannot be read — the ini being rewritten (genie#1334). Absent = nothing to carry. */
     readText?(path: string): string | null;
@@ -545,16 +546,16 @@ export function removePhpVersion(version: string, pins: readonly SitePin[], port
     return { kind: 'removed', version };
 }
 
-/** The real filesystem. */
-export function nodePhpVersionsFs(): PhpVersionsFs {
+/** The real filesystem. Nothing here deletes a tree on the host's loop: {@link TreeTrash} takes it (Tynn #1240). */
+export function nodePhpVersionsFs(trash: Pick<TreeTrash, 'take'> = toolchainTrash): PhpVersionsFs {
     return {
         exists: (p) => { try { return existsSync(p); } catch { return false; } },
-        list: (d) => { try { return readdirSync(d); } catch { return []; } },
+        list: (d) => { try { return readdirSync(d).filter((name) => !isAside(name)); } catch { return []; } },
         mkdirp: (d) => { mkdirSync(d, { recursive: true }); },
         writeText: (p, c) => writeFileSync(p, c, 'utf8'),
         writeBytes: (p, b) => writeFileSync(p, b),
         rename: (a, b) => renameSync(a, b),
-        removeTree: (p) => rmSync(p, { recursive: true, force: true }),
+        removeTree: (p) => { trash.take(p); },
         readText: (p) => { try { return readFileSync(p, 'utf8'); } catch { return null; } },
     };
 }

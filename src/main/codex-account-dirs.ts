@@ -6,7 +6,8 @@ import type { AccountRecord } from '../core/accounts.js';
 import { renameOverSync } from '../core/atomic-rename.js';
 import { withOwnStores, withTrustedFolder } from '../core/codex-config.js';
 import type { RemovedDir } from './claude-sign-ins.js';
-import { ACCOUNT_DIR, readText, removeLink, removeTree, type PreparedAccountDir } from './claude-account-dirs.js';
+import { ACCOUNT_DIR, readText, removeLink, type PreparedAccountDir } from './claude-account-dirs.js';
+import { removeTreeNoFollow } from './workspace-move-copy.js';
 
 /**
  * A CODEX ACCOUNT'S FOLDER, MADE READY (Tynn #1190). Each Codex account Genie adds runs in a CODEX_HOME of its own: its sign-in, its
@@ -76,7 +77,7 @@ export function prepareCodexAccountDir(configDir: string, mainHome: string, link
  * the folder deleted. A folder with conversations of its own is the person's and stays whole. Measured on Linux and Windows with a real
  * Codex's files (0.180.0). `partial`: not finished, and the same call finishes it later. The one way a Codex account's folder is deleted.
  */
-export function removeCodexAccountDir(configDir: string, accountsRoot: string, unlink: (path: string) => void = removeLink): RemovedDir {
+export async function removeCodexAccountDir(configDir: string, accountsRoot: string, unlink: (path: string) => void = removeLink): Promise<RemovedDir> {
     const dir = resolve(configDir);
     if (dirname(dir) !== resolve(accountsRoot) || !ACCOUNT_DIR.test(basename(dir))) return { ok: false, reason: 'That is not a folder Genie made for an account, so Genie leaves it as it is.' };
     try {
@@ -93,7 +94,7 @@ export function removeCodexAccountDir(configDir: string, accountsRoot: string, u
         const links = CODEX_SHARED.filter(isLink);
         for (const name of links) unlink(join(dir, name));
         if (links.some(isLink)) return { ok: false, partial: true, reason: 'The shared conversations could not be taken off the account\'s folder, so nothing was deleted.' };
-        removeTree(dir);
+        await removeTreeNoFollow(dir);
         return { ok: true };
     } catch (error) {
         return { ok: false, partial: true, reason: `The account's folder could not be removed completely: ${error instanceof Error ? error.message : String(error)}` };
