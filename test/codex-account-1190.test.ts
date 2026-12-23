@@ -7,7 +7,7 @@ import type { AccountRecord } from '../src/core/accounts.js';
 import { isCodexSignInUrl } from '../src/core/codex-accounts.js';
 import { tomlStatements, withOwnStores, withTrustedFolder } from '../src/core/codex-config.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
-import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
+import { systemProcessTree, type ProcessInfo, type ProcessTree } from '../src/core/process-tree.js';
 import { AccountsHost, type AccountsOptions } from '../src/main/accounts-host.js';
 import { ClaudeSignIns, CODEX_SIGN_IN, type ClaudeLoginOptions } from '../src/main/claude-sign-ins.js';
 import { claudeSignedInNow } from '../src/main/claude-accounts-live.js';
@@ -316,6 +316,7 @@ describe('what runs on the account runs in its folder', () => {
         const work = join(dir, 'work');
         mkdirSync(work); standin('silent', true);
         vi.stubEnv('GENIE2_CODEX_BINARY', CLI.binaryArgs[0]!);
+        expect(await systemProcessTree.read!(), 'CONTROL: this machine\'s processes can be read').not.toBeNull();
         const verdicts: unknown[] = [];
         const host = new SessionHost({ userData: dir, driverFor: realDriverFor, stopGraceMs: 0, mcpServersFor: () => [], prepareMcpServers: async () => [], activeAccount: () => account(),
             lifecycle: { spawned: () => {}, ended: (_id, _run, verdict) => { verdicts.push(verdict); }, straggler: () => {} } });
