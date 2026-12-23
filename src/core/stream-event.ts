@@ -199,6 +199,8 @@ export type StreamEvent =
           message: string;
           /** Host-authored reference to the actual visible command, available before completion (#633). */
           commandRun?: CommandRunRef;
+          /** Said in the agent's chat too, as a line of its own (Tynn #1248): the steps of an account move. Absent = the Stream only. */
+          chat?: true;
           /** The provider's rate-limit headroom when the notice carried it (`core/headroom.ts`); `null` otherwise. */
           headroom?: Headroom | null;
           /** The account the run was on when that reading came (Tynn #1084): whose limit it is. Absent = not known. */

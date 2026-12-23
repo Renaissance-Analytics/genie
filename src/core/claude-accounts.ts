@@ -66,8 +66,8 @@ export function mismatchWords(differences: readonly ClaudeAccountDifference[]): 
 
 /**
  * WHETHER A RUNNING AGENT MOVES TO THE ACTIVE ACCOUNT NOW (Tynn #1011). A running `claude` has its directory fixed at spawn, so
- * the move is a new process on the SAME thread, and only at a clean idle: no turn, no running tool, no approval or question
- * waiting, nothing queued (that runs on the old process first; the move follows). The thread must be in the store under the
+ * the move is a new process on the SAME thread. Asked with a turn, a tool, an approval, a question or a queued message in hand it
+ * answers `wait`; WHEN an agent goes is core/account-move.ts (Tynn #1248), which asks this once it goes. The thread must be in the store under the
  * new account (`probeSessionStore`); anything else never forks it: the agent stays where it is and is told.
  */
 export interface RespawnInput {

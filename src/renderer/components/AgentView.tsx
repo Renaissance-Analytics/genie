@@ -1,3 +1,4 @@
+import { accountLine } from '../../core/account-move.js';
 import { activityRows } from '../../core/stream-view.js';
 import { formatRoute } from '../../core/route.js';
 import type { OutputStream } from '../../core/terminal-output-stream.js';
@@ -336,7 +337,7 @@ export interface AgentViewProps {
     onStopToolCall?: ((agentId: string, toolCallId: string) => void) | undefined;
     /** `Resume now` while the agent's provider login is held for its rate limit (Tynn #794). */
     onResumeLimit?: ((agentId: string) => void) | undefined;
-    /** Tynn #1084: `Restart on <active> now` while it is still on another account than the active one (until idle). */
+    /** Tynn #1084: `Restart on <active> now` for one that stays on another account than the active one. */
     onMoveNow?: ((agentId: string, options?: { readonly fresh?: boolean }) => void) | undefined;
     /** `Log in to <provider>` for a signed-out agent (the owner, 2026-10-18). */
     onProviderLogin?: ((agentId: string) => void) | undefined;
@@ -828,27 +829,16 @@ function AgentViewBody({
                         // truncate (every word in their tooltip); the buttons never shrink, so they wrap whole and stay on screen.
                         <span data-account-line="" className="flex min-w-0 max-w-full shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5">
                         {session?.account ? (
-                            // THE ACCOUNT IT IS REALLY ON (Tynn #1084): where it moves at its next idle, or that it STAYS and why.
-                            <span data-agent-runs-on={session.account.id} data-moves-to={session.account.movesTo?.id} data-stays={session.account.stays ? 'true' : undefined}
+                            // THE ACCOUNT IT IS REALLY ON (Tynn #1084), each step of a move to another (Tynn #1248), or that it STAYS and why.
+                            <span data-agent-runs-on={session.account.id} data-moves-to={session.account.movesTo?.id} data-restarting={session.account.restarting ? 'true' : undefined} data-stays={session.account.stays ? 'true' : undefined}
                                 title={session.account.stays
                                     ? `It cannot move to ${session.account.stays.label}: ${session.account.stays.why}. Restart on ${session.account.stays.label} starts a new conversation there.`
-                                    : session.account.movesTo ? `Still running on ${session.account.label} until its current work is idle; then it continues on ${session.account.movesTo.label}` : `Running on ${session.account.label}`}
-                                className={`min-w-0 max-w-full shrink truncate text-xs ${session.account.movesTo || session.account.stays ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>
+                                    : accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, restarting: session.account.restarting }).title}
+                                className={`min-w-0 max-w-full shrink truncate text-xs ${session.account.movesTo || session.account.restarting || session.account.stays ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>
                                 {session.account.stays
                                     ? `Stays on ${session.account.label}: ${session.account.stays.why}`
-                                    : session.account.movesTo ? `On ${session.account.label} · moves to ${session.account.movesTo.label} at next idle` : `On ${session.account.label}`}
+                                    : accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, restarting: session.account.restarting }).words}
                             </span>
-                        ) : null}
-                        {actions.moveNow && onMoveNow && session?.account?.movesTo ? (
-                            <Button size="xs"
-                                type="button"
-                                data-action="move-now"
-                                title={`Stop what it is doing and continue on ${session.account.movesTo.label} now, on this same conversation`}
-                                onClick={() => onMoveNow(agent.id)}
-                                className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
-                            >
-                                {`Restart on ${session.account.movesTo.label} now`}
-                            </Button>
                         ) : null}
                         {actions.moveNow && onMoveNow && session?.account?.stays ? (
                             // It cannot carry its conversation: Restart starts it FRESH there, asked first (MoveFreshConfirm).

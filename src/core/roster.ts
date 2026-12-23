@@ -1,3 +1,4 @@
+import type { MoveAfter } from './account-move.js';
 import type { AccountPause } from './account-pause.js';
 import type { GateView } from './rate-limit-gate.js';
 import type { CommsLink } from './comms.js';
@@ -66,13 +67,16 @@ export interface LiveSession {
     /** Waiting on the Claude Design login (core/design-login.ts, #1081): `Log in to Claude Design`. Absent = not waiting. */
     designLogin?: boolean | undefined;
     /**
-     * The account it is really on (Tynn #1084), and the active one it moves to at its next clean idle when that differs.
+     * The account it is really on (Tynn #1084), and the active one it moves to when that differs (Tynn #1248: at the end of the
+     * step it is in, or after what `after` names).
      * Absent = not known (no account, or an older snapshot).
      */
     account?: {
         readonly id: string;
         readonly label: string;
-        readonly movesTo?: { readonly id: string; readonly label: string };
+        readonly movesTo?: { readonly id: string; readonly label: string; readonly after?: MoveAfter };
+        /** Its process starts again on this account now (Tynn #1248): the old one has ended or is ending, the new one is not up. */
+        readonly restarting?: true;
         /** It cannot move to the active account (`id`, `label`), and why, in plain words: it stays. */
         readonly stays?: { readonly id: string; readonly label: string; readonly why: string };
     } | undefined;
@@ -211,6 +215,8 @@ export function agentRowFor(
         : session.failure !== null ? 'broken'
         // ENDED AS STALLED (Tynn #855): never Working, never a quiet Idle either.
         : session.stalled != null && session.turnState !== 'working' ? 'broken'
+        // Between the two processes of an account move (Tynn #1248): not stopped, it comes up by itself.
+        : !session.running && session.account?.restarting === true ? 'idle'
         : !session.running || session.turnState === 'stopped' || session.stoppedByYou === true ? 'stopped'
         : session.running && session.turnState === 'working' ? 'working'
         // Between turns: Cooling for COOLING_MS, sorted with Working, so a turn ending does not reorder the board.
@@ -256,7 +262,7 @@ export function agentRowFor(
         signedOut: session?.signedOut === true,
         accountPaused: session?.accountPaused ?? null,
         designLogin: session?.designLogin === true,
-        ...(session?.account ? { account: { label: session.account.label, ...(session.account.movesTo ? { movesTo: session.account.movesTo.label } : {}), ...(session.account.stays ? { stays: session.account.stays.why } : {}) } } : {}),
+        ...(session?.account ? { account: { label: session.account.label, ...(session.account.movesTo ? { movesTo: session.account.movesTo.label, ...(session.account.movesTo.after ? { after: session.account.movesTo.after } : {}) } : {}), ...(session.account.restarting ? { restarting: true as const } : {}), ...(session.account.stays ? { stays: session.account.stays.why } : {}) } } : {}),
         // Only a running process has work running: a process that exited leaves its last count behind, until its next `run`.
         background: session?.running ? session.background ?? null : null,
     };

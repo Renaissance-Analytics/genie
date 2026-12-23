@@ -1,3 +1,4 @@
+import type { MoveAfter } from './account-move.js';
 import type { AccountHeadroom } from './headroom-board.js';
 import type { Headroom, WindowReading } from './headroom.js';
 import type { SwitchOffer } from './switch-offer.js';
@@ -40,11 +41,13 @@ export interface AccountView {
     readonly usage?: UsageProbeState;
 }
 
-/** Tynn #1084: running agents of a provider still on another account than its active one, until each is idle. */
+/** Tynn #1084: running agents of a provider still on another account than its active one, until each has moved. */
 export interface StillOnAccount {
     readonly accountId: string;
     readonly label: string;
     readonly count: number;
+    /** What they wait for that has no time limit (Tynn #1248). */
+    readonly after?: MoveAfter;
     /** It cannot move to the active account: why, in plain words (Restart then starts it fresh, a new conversation). */
     readonly stays?: string;
 }

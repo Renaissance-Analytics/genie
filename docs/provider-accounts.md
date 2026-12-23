@@ -107,6 +107,22 @@ These tests prove environment selection and host wiring with inert process
 ports. They do not prove real subscription isolation or Design authorization;
 the owner-arranged VM measurements retain those claims.
 
+## How a switch moves the running agents (Tynn #1084, #1248)
+
+A CLI has its account fixed when it starts, so an agent moves by ending its process and starting it again on the new account, on the
+same conversation. `src/core/account-move.ts` says when, `SessionHost` (`#considerMove`, `#moveIfItCan`) does it:
+
+- it goes at the end of the tool call it is in, and 30 seconds after the switch at the latest: a call that is still running then (a
+  build, a test) is ended, and the new run is told which one and to check what it left. A file edit gets a minute more;
+- a call that waits for the person's approval is waited for however long. The answer goes to the process that asked, and the agent
+  moves after that call, which has 30 seconds of its own;
+- background agents, shells, session-only scheduled jobs and messages it may not have read end with the process. The new run is told of
+  each and how to start it again (`src/core/cut-work.ts`), and carries on with no message from the person. One the person had stopped
+  moves too, and is told with their next message;
+- agents start moving 1.5 seconds apart on a machine. What the person sends meanwhile goes to the new run;
+- the header and the chat say each step: Switching to, Restarting on, Running on. When it does not come up there it is back on the old
+  account, and both say why.
+
 ## Settings that follow a switch (Tynn #1182)
 
 A Claude account Genie adds has a configuration folder of its own, so Claude Code there does not see the person's settings in the
