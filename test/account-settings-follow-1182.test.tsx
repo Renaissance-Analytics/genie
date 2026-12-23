@@ -242,11 +242,11 @@ describe('what follows, part by part', () => {
         expect(apply().problems.join()).toMatch(/the account's is not a JSON object/);
         expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toBe('nope');
     });
-    it('the account removed: its links go, what they point to stays', () => {
+    it('the account removed: its links go, what they point to stays', async () => {
         put(join(main, 'skills', 's', 'SKILL.md'), 'S'); put(join(main, 'rules', 'r.md'), 'R'); mkdirSync(join(main, 'projects'));
         apply();
         symlinkSync(join(main, 'projects'), join(dir, 'projects'), process.platform === 'win32' ? 'junction' : 'dir');
-        expect(removeAccountDir(dir, join(root, 'accounts'))).toEqual({ ok: true });
+        expect(await removeAccountDir(dir, join(root, 'accounts'))).toEqual({ ok: true });
         expect(existsSync(dir)).toBe(false);
         expect(existsSync(join(main, 'skills', 's', 'SKILL.md'))).toBe(true);
         expect(existsSync(join(main, 'rules', 'r.md'))).toBe(true);

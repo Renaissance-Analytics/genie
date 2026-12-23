@@ -18,6 +18,9 @@ export const RENAME_RETRY_SYNC_DELAYS_MS: readonly number[] = [10, 20, 40, 80, 1
 
 const TRANSIENT = new Set(['EPERM', 'EACCES', 'EBUSY']);
 
+/** A bounded spin, only while Windows reports a lock (at most RENAME_RETRY_SYNC_DELAYS_MS in all): the rename is what is waited for. */
+export const spinFor = (ms: number): void => { const end = Date.now() + ms; while (Date.now() < end) { /* the lock */ } };
+
 interface AsyncPorts { readonly platform?: NodeJS.Platform; readonly rename?: (from: string, to: string) => Promise<void>; readonly remove?: (path: string) => Promise<void>; readonly sleep?: (ms: number) => Promise<void> }
 interface SyncPorts { readonly platform?: NodeJS.Platform; readonly rename?: (from: string, to: string) => void; readonly remove?: (path: string) => void; readonly sleep?: (ms: number) => void }
 
@@ -50,8 +53,7 @@ export function renameOverSync(temp: string, file: string, ports: SyncPorts = {}
     const windows = (ports.platform ?? process.platform) === 'win32';
     const move = ports.rename ?? renameSync;
     const remove = ports.remove ?? ((path: string) => rmSync(path, { force: true }));
-    // A bounded spin, only while Windows reports a lock (at most RENAME_RETRY_SYNC_DELAYS_MS in all).
-    const sleep = ports.sleep ?? ((ms: number) => { const end = Date.now() + ms; while (Date.now() < end) { /* the rename is what we wait for */ } });
+    const sleep = ports.sleep ?? spinFor;
     for (let attempt = 0; ; attempt += 1) {
         try {
             move(temp, file);
