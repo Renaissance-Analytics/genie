@@ -11,6 +11,8 @@ import { SHIPPED } from '../src/core/compliance/content/index.js';
 import type { NotAClaim } from '../src/core/compliance/types.js';
 import { waitingHere, type ComplianceBridge } from '../src/core/compliance-view.js';
 import { ComplianceBody, ComplianceSurface } from '../src/renderer/components/CompliancePage.js';
+import { answerWaiting } from '../src/renderer/deck-answer.js';
+import { EMPTY_FEATURES } from '../src/renderer/features.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { complianceBridge } from './support/compliance-bridge.js';
 import { GAP, TWO } from './support/review-flows.js';
@@ -81,7 +83,7 @@ describe('four tabs, and the first is this workspace', () => {
 
     it('what waits for a person is above every tab', async () => {
         const g = await genie({ files: { gitIgnored: async () => 'not-ignored', tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) } });
-        const show = () => <ComplianceBody bridge={bridgeOf(g)} workspaceId="shop" waiting={waitingHere(g.held.items(), 'shop')} onAnswerWaiting={async (item, id) => { await g.door.answer(item.id, id); return null; }} />;
+        const show = () => <ComplianceBody bridge={bridgeOf(g)} workspaceId="shop" waiting={waitingHere(g.held.items(), 'shop')} onAnswerWaiting={async (item, id) => { await g.door.answer(item.id, id); return { state: 'done' }; }} />;
         g.held.onChange(() => { void act(async () => { root?.render(show()); }); });
         await draw(show());
         await until('the page is read', () => at('[data-compliance-ready]') !== null);
@@ -93,6 +95,31 @@ describe('four tabs, and the first is this workspace', () => {
         await click('[data-waiting-option="write"]');
         await until('the report is there', () => at(`${card()} [data-action="open-report"]`) !== null);
         expect(at('[data-compliance-waiting]')).toBeNull();
+    });
+
+    it('a report not saved on another machine, then "Add to .gitignore" pressed on a page that has not heard: it was answered elsewhere, and the run says how it ended', async () => {
+        const g = await genie({ files: { gitIgnored: async () => 'not-ignored', tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) } });
+        // It hears of nothing by itself, neither of its runs nor of what waits.
+        const deaf: ComplianceBridge = { ...bridgeOf(g), onRuns: () => () => {} };
+        const answer = (item: { id: string }, id: string) => answerWaiting({ act: async (action) => { const { item: on, optionId } = action as unknown as { item: { id: string }; optionId: string }; await g.door.answer(on.id, optionId); return EMPTY_FEATURES; } }, item as never, id);
+        await page(g, { bridge: deaf });
+        expect(await deaf.run('shop', GAP)).toEqual({ ok: true });
+        await until('it runs', () => g.prompts.length === 1);
+        g.reply('wren', one);
+        await vi.waitFor(async () => { expect((await g.runs.of('shop'))[0]!.end?.kind).toBe('waits'); });
+        const old = waitingHere(g.held.items(), 'shop')!;
+        await page(g, { bridge: deaf, waiting: old, onAnswerWaiting: answer });
+        await tab('runs');
+        await until('the run waits', () => at(`${card()} [data-review-ended="waits"]`) !== null);
+        expect(await answer(old, 'drop')).toEqual({ state: 'done' });
+        await click('[data-waiting-option="ignore"]');
+        await until('the item is gone', () => at('[data-compliance-waiting]') === null);
+        expect(at('[data-compliance-settled]')).toBeNull();
+        expect(at('[data-compliance-elsewhere]')!.textContent).toMatch(/already answered somewhere else/);
+        await until('how the run ended', () => at(`${card()} [data-review-ended="no_report"]`) !== null);
+        expect(at(`${card()} [data-review-ended]`)!.textContent).toBe('A person chose not to save its report.');
+        expect(at('[role="alert"]')).toBeNull();
+        expect([existsSync(join(dir, 'shop', '.gitignore')), existsSync(join(dir, 'shop', '.ai'))]).toEqual([false, false]);
     });
 });
 
@@ -143,6 +170,39 @@ describe('a review, from Run to its report', () => {
         expect(at(`${card()} [data-action="run-review"]`)!.textContent).toBe('Run again');
         await tab('findings');
         expect(at('[data-report]')).toBeNull();
+    });
+
+    it('stopped on another machine, then Stop pressed on a page that has not heard: that is no error, it says how the run ended, and it is not said of the next run', async () => {
+        const g = await genie();
+        const deaf: ComplianceBridge = { ...bridgeOf(g), onRuns: () => () => {} };
+        await runs(g, { bridge: deaf });
+        await press(g);
+        expect(await deaf.stop('shop', GAP)).toEqual({ ok: true });
+        await vi.waitFor(async () => { expect((await g.runs.of('shop'))[0]!.end?.kind).toBe('stopped'); });
+        await click(`${card()} [data-action="stop-review"]`);
+        await until('it says so', () => at(`${card()} [data-review-refused]`) !== null);
+        const said = at(`${card()} [data-review-refused]`)!;
+        expect(said.textContent).toMatch(/not running any more/);
+        expect([said.getAttribute('role'), /danger/.test(said.className)]).toEqual(['status', false]);
+        expect(at(`${card()} [data-review-ended="stopped"]`)!.textContent).toMatch(/A person stopped it/);
+        expect(at(`${card()} [data-action="run-review"]`)!.textContent).toBe('Run again');
+        // Another run, started elsewhere: it is running, and the page does not say that it is not.
+        expect(await deaf.run('shop', GAP)).toEqual({ ok: true });
+        await until('the next one runs', () => g.prompts.length === 2);
+        await act(async () => { window.dispatchEvent(new Event('focus')); });
+        await until('it shows', () => at(`${card()} [data-review-running]`) !== null);
+        expect(at(`${card()} [data-review-refused]`)).toBeNull();
+    });
+
+    it('a Stop that did not go through while it runs is an error, and stays with that run', async () => {
+        const g = await genie();
+        await runs(g, { bridge: { ...bridgeOf(g), stop: async () => { throw new Error('The connection was lost.'); } } });
+        await press(g);
+        await click(`${card()} [data-action="stop-review"]`);
+        await until('why', () => at(`${card()} [data-review-refused]`) !== null);
+        expect(at(`${card()} [data-review-refused]`)!.textContent).toBe('The connection was lost.');
+        expect(at(`${card()} [data-review-refused]`)!.getAttribute('role')).toBe('alert');
+        expect(at(`${card()} [data-action="stop-review"]`)!.textContent).toBe('Stop');
     });
 
     it('one that failed says why and offers Retry, and Retry runs it', async () => {
