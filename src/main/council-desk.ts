@@ -49,7 +49,7 @@ export interface CouncilsForAgents {
     list(me: Me): Promise<{ readonly councils: readonly Council[]; readonly waiting: readonly Waiting[] }>;
     get(me: Me, what: { readonly council: string } | { readonly ref: string }): Promise<SeenCouncil | SeenProposal>;
     propose(me: Me, council: string | undefined, input: ProposalInput): Promise<Proposal & PutTo>;
-    vote(me: Me, ref: string, vote: Vote): Promise<{ readonly ballot_id: number; readonly proposal: Proposal }>;
+    vote(me: Me, ref: string, vote: Vote): Promise<{ readonly ballot_id: number; readonly proposal: Proposal } & PutTo>;
     revise(me: Me, ref: string, approach: string): Promise<Proposal & PutTo>;
     withdraw(me: Me, ref: string): Promise<Proposal>;
     ruling(me: Me, ref: string): Promise<{ readonly ruling: Ruling; readonly fault: string | null }>;
@@ -153,8 +153,10 @@ export class CouncilDesk implements CouncilsForAgents {
         await this.#clean(me, vote);
         await this.#settled(store, council, ref);
         const secret_key = await this.#key(store, council, me);
+        // Read while the round is open: this vote may close it.
+        const put = store.putTo(council, ref);
         const { ballot_id } = await store.vote({ council, ref, member: me.agent, secret_key, vote });
-        return { ballot_id, proposal: await this.#settled(store, council, ref) };
+        return { ballot_id, proposal: await this.#settled(store, council, ref), ...put };
     }
 
     async revise(me: Me, ref: string, approach: string): Promise<Proposal & PutTo> {

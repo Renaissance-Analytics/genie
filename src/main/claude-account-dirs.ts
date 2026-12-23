@@ -60,6 +60,14 @@ export function signInFolderRefusal(prepared: PreparedAccountDir): string | null
     return prepared.reason;
 }
 
+/**
+ * A small text file as UTF-8, `undefined` when there is none, `null` when it is there and cannot be read as that (Tynn #1189): one of
+ * another encoding would be written back with its letters broken.
+ */
+export function readText(file: string): string | null | undefined {
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file)); } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : null; }
+}
+
 /** Claude Code's own default for `cleanupPeriodDays` (code.claude.com settings reference). */
 export const CLAUDE_CLEANUP_DEFAULT_DAYS = 30;
 
@@ -83,9 +91,10 @@ export function syncCleanupPeriod(configDir: string, defaultHome: string): void 
     const days = defaultCleanupDays(defaultHome);
     const file = join(configDir, 'settings.json');
     let current: Record<string, unknown> = {};
-    let text: string | null = null;
-    try { text = readFileSync(file, 'utf8'); } catch { /* none yet: written fresh */ }
-    if (text !== null) {
+    const text = readText(file);
+    if (text === null) return;
+    // None yet: written fresh.
+    if (text !== undefined) {
         let parsed: unknown;
         // A settings file that is not a JSON object is the person's to fix: never overwritten here.
         try { parsed = JSON.parse(text); } catch { return; }

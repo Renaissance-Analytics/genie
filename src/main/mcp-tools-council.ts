@@ -67,9 +67,16 @@ function writtenBy(who: string, words: Readonly<Record<string, unknown>>): objec
 
 const standing = (p: { ref: string; state: string; round?: number | undefined }) => ({ ref: p.ref, state: p.state, ...(p.round === undefined ? {} : { round: p.round }) });
 
+/** Said when no other member was asked: the vote of the one that was then decides. */
+const onlyYou = (me: Me, { must_vote, asked }: PutTo) => {
+    const all = [...must_vote, ...asked];
+    return all.length && all.every((member) => member === me.agent)
+        ? { only_you: 'Nobody else was asked: no other member depends on these subjects or watches them, so nobody but you looks at this. If somebody should, name the subjects they depend on in a new proposal' } : {};
+};
+
 /** Who was asked, so that whoever started it sees at once when nobody has to answer. */
-const started = (p: Parameters<typeof standing>[0] & PutTo) => ({
-    ...standing(p), must_vote: p.must_vote, asked: p.asked,
+const started = (me: Me, p: Parameters<typeof standing>[0] & PutTo) => ({
+    ...standing(p), ...onlyYou(me, p), must_vote: p.must_vote, asked: p.asked,
     ...(p.must_vote.length ? {} : { nobody: 'Nobody has to vote on this: no member depends on these subjects, so the workflow’s `unopposed_rule` decides. If somebody should, withdraw it and name the subjects they depend on' }),
 });
 
@@ -115,13 +122,13 @@ async function act(councils: CouncilsForAgents, me: Me, action: Action, args: Re
         }
         case 'propose': {
             const input = { pros: [], cons: [], evidence: [], links: [], kind_data: {}, ...given('project', 'kind', 'title', 'summary', 'approach', 'subjects', 'pros', 'cons', 'evidence', 'links', 'kind_data') } as unknown as ProposalInput;
-            return ok(started(await councils.propose(me, args.council, input)));
+            return ok(started(me, await councils.propose(me, args.council, input)));
         }
         case 'vote': {
-            const { ballot_id, proposal } = await councils.vote(me, args.ref, given('round', 'digest', 'verdict', 'impacts', 'alternative', 'reason') as unknown as Vote);
-            return ok({ ...standing({ ref: proposal.ref, state: proposal.state, round: args.round }), ballot_id });
+            const { ballot_id, proposal, ...put } = await councils.vote(me, args.ref, given('round', 'digest', 'verdict', 'impacts', 'alternative', 'reason') as unknown as Vote);
+            return ok({ ...standing({ ref: proposal.ref, state: proposal.state, round: args.round }), ballot_id, ...onlyYou(me, put) });
         }
-        case 'revise': return ok(started(await councils.revise(me, args.ref, args.approach)));
+        case 'revise': return ok(started(me, await councils.revise(me, args.ref, args.approach)));
         case 'withdraw': return ok(standing(await councils.withdraw(me, args.ref)));
         case 'ruling': {
             const { ruling, fault } = await councils.ruling(me, args.ref);
