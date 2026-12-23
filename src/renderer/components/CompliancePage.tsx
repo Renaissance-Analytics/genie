@@ -21,6 +21,10 @@ export interface ComplianceBodyProps {
     readonly readOnly?: string | null | undefined;
     /** The phone: targets a thumb can hit. */
     readonly touch?: boolean | undefined;
+    /** Opens a file of the workspace in Genie's Files. */
+    readonly onOpenFile?: ((path: string) => void) | undefined;
+    /** The workspace's agent, and its chat with these words ready to send. */
+    readonly ask?: { readonly name: string; readonly run: (text: string) => void } | undefined;
 }
 
 export interface ComplianceSurfaceProps extends Omit<ComplianceBodyProps, 'workspaceId'> {

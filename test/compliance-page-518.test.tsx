@@ -320,6 +320,47 @@ describe('answers that cannot be read', () => {
         expect(at('[data-compliance-not-known]')).toBeNull();
     });
 
+    it('gives the step that helps: asks an agent of the workspace, or opens the file; a merge conflict is named only where it can be one', async () => {
+        const opened: string[] = [], asked: string[] = [];
+        const help = { onOpenFile: (path: string) => { opened.push(path); }, ask: { name: 'atlas', run: (text: string) => { asked.push(text); } } };
+        await put('{ "version": 1,\n<<<<<<< ours\n');
+        await page(help);
+        const said = () => at('[data-compliance-not-known]')!;
+        expect(said().textContent).toContain('Usually that is a merge conflict');
+        await click(at('[data-action="open-file"]', said()));
+        expect(opened).toEqual(['.ai/compliance/profile.json']);
+        expect(at('[data-action="ask-agent"]', said())!.textContent).toBe('Ask atlas');
+        await click(at('[data-action="ask-agent"]', said()));
+        expect(asked).toHaveLength(1);
+        for (const words of ['.ai/compliance/profile.json', 'not whole JSON', 'Keep every answer', 'ask me which']) expect(asked[0]).toContain(words);
+        // Not whole JSON is one reason. Another is not a conflict, and mending is still what helps.
+        await put('{ "version": 1, "answers": { "Q-CARD-DATA": { "answer": "maybe" } } }');
+        await click(at('[data-action="read-again"]', said()));
+        await until('the other reason', () => said().textContent!.includes('neither yes nor no'));
+        expect(said().textContent).not.toContain('merge conflict');
+        expect(at('[data-action="ask-agent"]', said())).not.toBeNull();
+        // A newer Genie's file has nothing to mend: an agent asked to would break it.
+        await put('{ "version": 2, "answers": {} }');
+        await click(at('[data-action="read-again"]', said()));
+        await until('the newer one', () => said().textContent!.includes('Update Genie'));
+        expect(all('[data-action="ask-agent"], [data-action="open-file"]', said())).toHaveLength(0);
+        expect(at('[data-action="read-again"]', said())).not.toBeNull();
+    });
+
+    it('a folder that is away has no file to open', async () => {
+        await rm(folder, { recursive: true });
+        await page({ onOpenFile: () => {}, ask: { name: 'atlas', run: () => {} } });
+        expect(at('[data-compliance-not-known]')!.textContent).toContain('folder is not there');
+        expect(all('[data-action="ask-agent"], [data-action="open-file"]')).toHaveLength(0);
+    });
+
+    it('who only reads can open the file and is not offered the agent', async () => {
+        await put('{');
+        await page({ readOnly: 'This link only reads.', onOpenFile: () => {}, ask: { name: 'atlas', run: () => {} } });
+        expect(at('[data-action="open-file"]')).not.toBeNull();
+        expect(at('[data-action="ask-agent"]')).toBeNull();
+    });
+
     it('a host that does not answer the page is said in its words', async () => {
         await draw(<ComplianceBody bridge={{ ...bridgeTo(), scope: async () => ({ ok: false, reason: 'the connection closed' }) }} workspaceId="shop" />);
         await until('the reason', () => at('[data-compliance-failed]') !== null);
@@ -428,6 +469,27 @@ describe('in the window', () => {
         expect(box.textContent).not.toContain('Add a workspace first');
     });
 
+    it('answers that cannot be read: the file opens in this workspace\'s Files, and its own agent is the one asked', async () => {
+        await put('{');
+        const agent = (id: string, workspaceId: string) => ({ id, name: id, provider: 'claude', workspaceId, fidelity: 'declared', state: 'idle', duration: null, ask: null, reason: null, fixes: [], step: null, target: null, activity: null }) as unknown as GenieSnapshot['agents'][number];
+        const agents = [agent('bolt', 'other'), agent('wren', 'shop'), agent('atlas', 'shop')];
+        const workspaces = snapshot.workspaces!.map((w) => (w.id === 'shop' ? { ...w, defaultAgentId: 'atlas' } : w));
+        const went: string[] = [], picked: string[] = [];
+        const at518 = (over: Partial<Parameters<typeof Shell>[0]> = {}) => shell('genie://compliance?workspace=shop', { snapshot: { ...snapshot, workspaces, agents }, onNavigate: (r) => { went.push(r); }, onChatAgent: (id) => { picked.push(id); }, ...over });
+        await draw(at518());
+        await until('the reason', () => at('[data-compliance-not-known]') !== null);
+        await click(at('[data-action="open-file"]'));
+        expect(parseRoute(went.at(-1)!)).toMatchObject({ surface: 'workspace', workspaceId: 'shop', panel: 'files', file: '.ai/compliance/profile.json' });
+        expect(at('[data-action="ask-agent"]')!.textContent).toBe('Ask atlas');
+        await click(at('[data-action="ask-agent"]'));
+        expect(picked).toEqual(['atlas']);
+        // The agent the person talks to already, when it is one of this workspace's.
+        await draw(at518({ chatThread: { agentId: 'wren', name: 'wren', fidelity: 'declared', unread: null, messages: [] } }));
+        await until('that one', () => at('[data-action="ask-agent"]')?.textContent === 'Ask wren');
+        await draw(at518({ snapshot: { ...snapshot, workspaces, agents: [agents[0]!] } }));
+        await until('no agent here', () => at('[data-compliance-not-known]') !== null && at('[data-action="ask-agent"]') === null);
+    });
+
     it('a guest of one workspace reaches that workspace\'s page and no other\'s; one that only reads is offered no answer', async () => {
         const scope = (readonly: boolean): WindowScope => ({ kind: 'workspace', workspaceId: 'shop', readonly });
         expect(routeInScope('genie://compliance?workspace=shop', scope(true), [])).toBe('genie://compliance?workspace=shop');
@@ -494,6 +556,8 @@ describe('from another machine and from the phone', () => {
         expect(app).toMatch(/compliance=\{resolvedBridge\?\.compliance\}/);
         expect(app).toMatch(/view\.kind === 'compliance'/);
         expect(app).toMatch(/onOpenCompliance=/);
+        // The phone's own Files viewer.
+        expect(app).toMatch(/<ComplianceBody [^]*?onOpenFile=\{\(path\) => go\(\{ kind: 'files', workspaceId: view\.workspaceId, path, file: true \}\)\}/);
         expect(readFileSync('src/renderer/bridge.ts', 'utf8')).toMatch(/compliance: local\.compliance/);
         // The control: this page draws with none, and says so instead of waiting for ever.
         expect(renderToStaticMarkup(<ComplianceBody bridge={undefined} workspaceId="shop" />)).toContain('data-compliance-failed');
