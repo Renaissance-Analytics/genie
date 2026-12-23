@@ -14,7 +14,7 @@
  *
  * Prints a PASS/FAIL line per check, then `### full-control=PASS|FAIL`; exits non-zero on FAIL.
  */
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { deflateSync, crc32 } from 'node:zlib';
 import { HOST_WORKSTATION, WORKSPACE, twoGenies, until } from './two-genies-relay.mjs';
@@ -80,7 +80,12 @@ async function asks(g, question, after = null) {
     }
     const asked = await until(() => onHost(g, (not) => (window.genieTest ?? window.genie).snapshot().then((s) => (s.deckItems ?? []).find((d) => d.source === 'agent-question' && d.answer?.kind === 'form' && d.id !== not)?.id ?? null), after), 60_000);
     let said = ''; try { said = readFileSync(`${asker}.result`, 'utf8'); } catch { /* none */ }
-    return { asked, said: said.slice(-300) };
+    if (asked) return { asked, said: said.slice(-300) };
+    // Nothing came: how far the ask got, and what its agent is at.
+    const files = ['', '.asked', '.then', '.result'].map((end) => `${end || 'marker'} ${existsSync(`${asker}${end}`) ? 'there' : 'not there'}`).join(', ');
+    const agent = await onHost(g, (id) => (window.genieTest ?? window.genie).agentDetail(id).then((d) => JSON.stringify(d?.session ?? null).slice(0, 700), (e) => String(e.message)), ATLAS);
+    console.log(`--- the ask: ${files}\n--- the tool said: ${said === '' ? 'nothing' : said.slice(-900)}\n--- its agent: ${agent}`);
+    return { asked, said: `${files}; the tool said: ${said === '' ? 'nothing' : said.slice(-160)}` };
 }
 /** What the agent's mail holds of an answer that has `note` in it. */
 const mailWith = (g, note) => until(() => onHost(g, (key, text) => (window.genieTest ?? window.genie).features.act({ kind: 'inbox.thread', key, limit: 20 }).then((d) => { const m = (d?.inbox?.thread?.messages ?? []).find((x) => x.from === 'human' && String(x.text ?? '').includes(text)); return m ? { text: m.text, images: (m.attachments ?? []).map((a) => [a.name, a.size]) } : null; }), [ATLAS, 'human'].sort().join('|'), note), 30_000);
@@ -197,6 +202,10 @@ try {
         const done = await answers(page, asked, note, null, '6-one-workspace-question.png', '7-one-workspace-answered.png');
         check(done.ok, '6b-a-link-to-one-workspace-answers-its-agent', done.detail);
         check(Boolean((await mailWith(g, note))?.text.includes('Tonight')), '6c-the-agent-has-it');
+        // The mail of the answer wakes it, and that turn ends: an agent left in it asks nothing more.
+        const lane = () => page.evaluate((id) => { const l = document.querySelector(`[data-dash-lane="${id}"]`); return { state: l?.querySelector('[data-lane-state]')?.textContent ?? 'no lane', woken: l?.querySelector('[data-lane-feed]')?.textContent?.includes('AgentInbox delivery') === true }; }, ATLAS);
+        const rested = await until(async () => { const l = await lane(); return l.woken && !l.state.includes('Working') ? l : null; }, 45_000);
+        check(rested !== null, '6d-the-mail-woke-it-and-that-turn-ended', JSON.stringify(rested ?? await lane()));
         // ON VIEW, set on the host's own screen: the next question is named, cannot be answered, and Open goes to its agent.
         const watched = await click(g.host.page, '[data-connected-mode] [role="radio"]') && await until(() => page.evaluate(() => window.genieTestRemote.state()?.viewOnly === true), 20_000);
         check(watched === true, '7a-the-person-is-put-on-View');
