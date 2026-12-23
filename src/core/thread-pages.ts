@@ -1,7 +1,7 @@
 import { open, type FileHandle } from 'node:fs/promises';
 import type { SessionStore } from '@particle-academy/prism-harness';
 import { threadKeyFor, type AgentId } from './identity.js';
-import { OLDER_LEAST_BYTES, olderLines, OLDER_PAGE_BYTES, OLDER_PAGE_LINES, type OlderAsk } from './older-chat.js';
+import { OLDER_LEAST_BYTES, olderLines, OLDER_PAGE_BYTES, OLDER_PAGE_LINES, positionIn, type OlderAsk } from './older-chat.js';
 import type { StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 import { historyRow, linesFromEndOf, ThreadStore, type HistoryRow } from './thread-store.js';
@@ -217,9 +217,6 @@ export function pageRows(agentId: AgentId, page: MessagesPage): TimedEvent[] {
     return page.rows.map((r) => ({ id: `${agentId}:h${r.position}`, event: r.event, at: r.at }));
 }
 
-/** `<agent>:h<position>`: a row of the log. Any other id is a row of a run, whose position its host does not keep. */
-const positionOf = (id: string): number | null => { const at = /:h(\d+)$/.exec(id); return at === null ? null : Number(at[1]); };
-
 /**
  * THE PAGE BEFORE A ROW OF THE LEDGER ITSELF (Tynn #1254): a phone is sent only the newest rows of the ledger, so what comes
  * before its first one may be rows of the run now going, which the log's pages leave out. Read from the ledger the host
@@ -233,7 +230,8 @@ export function readLedgerBefore(ledger: readonly TimedEvent[], ask: OlderAsk): 
     const page = (before: number | string | null) => ({ rows: kept.close(before !== null), before });
     for (let i = at - 1; i >= 0; i -= 1) {
         const row = ledger[i]!;
-        const position = positionOf(row.id);
+        // A row of the log. Any other id is a row of a run, whose position its host does not keep.
+        const position = positionIn(row.id);
         if (position !== null) return page(position + 1);
         // The ledger's own first row says it was cut, with no recorded row after it: the log, from its end.
         if (i === 0 && row.event.kind === 'earlier') return page(Number.MAX_SAFE_INTEGER);
