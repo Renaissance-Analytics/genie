@@ -26,5 +26,6 @@ export function crateParts(metadatas: unknown[]): ThirdParty[];
 export function problemsOf(parts: readonly ThirdParty[], rules: LicenceRules): string[];
 export function noticesText(options: { parts: readonly ThirdParty[]; rules: LicenceRules; whose: string; source: string }): string;
 export function unlisted(root: string, notices: string): string[];
+export function refuse(problems: readonly string[]): void;
 export function writeAppNotices(root: string): string[];
 export function writeLauncherNotices(root: string, out?: string): string[];

@@ -208,9 +208,24 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 Caddy (Apache License 2.0)
 ========================================================================
 
-Genie comes with Caddy, to serve the sites it hosts.
+Genie comes with Caddy, to serve the sites it hosts. Its licence is in
+LICENSE.caddy.txt beside it, in resources/runtime.
 https://github.com/caddyserver/caddy
-https://www.apache.org/licenses/LICENSE-2.0
+
+========================================================================
+Electron and Chromium
+========================================================================
+
+Genie runs on Electron, which is built on Chromium. Their licences are in
+LICENSE.electron.txt and LICENSES.chromium.html, beside the program.
+https://www.electronjs.org
+
+========================================================================
+Everything else
+========================================================================
+
+The other packages Genie is made with are listed, each with its licence, in the
+THIRD-PARTY-NOTICES file beside this one.
 
 ========================================================================
 The compliance content (CC BY 4.0)

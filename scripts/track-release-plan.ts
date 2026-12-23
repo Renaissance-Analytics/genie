@@ -18,6 +18,7 @@ import { PACKAGE_TRACKS, type PackageTrack } from '../src/core/track-manifest.js
 import {
     fingerprintAssetName, fingerprintOf, hostOnlyFiles, lastPublished, parseRoundTag, tracksToRelease, type ReleaseListing, type TrackFingerprints,
 } from '../src/core/track-release-plan.js';
+import { APP_NOTICES, BROWSER_NOTICES, THIRD_PARTY_FILE } from './third-party-notices.mjs';
 import { BROWSER_JSON, LICENCE_FILES } from './track-packages.mjs';
 
 const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
@@ -48,14 +49,16 @@ function fingerprints(): TrackFingerprints {
     const hostOnly = new Set(hostOnlyFiles('dist/main/host.js', mainEntries, read));
     const shared = ['package.json', 'package-lock.json', 'scripts/track-packages.mjs', 'scripts/build-track-packages.mjs'];
     const client = [...dist.filter((p) => !hostOnly.has(p)), ...shared, 'electron-builder.yml', 'scripts/after-pack.cjs', ...walk('build')];
-    const host = [...hostOnly, ...shared, 'scripts/fetch-caddy.ts', 'src/core/engine-protocol.ts'];
+    const host = [...hostOnly, ...shared, 'scripts/fetch-caddy.ts', 'scripts/caddy-licence.ts', APP_NOTICES, 'src/core/engine-protocol.ts'];
     // In every package (Tynn #1202): a changed licence releases every track.
     const licences = LICENCE_FILES.map(entry);
-    const launcher = walk('native/launcher', (rel) => /^native\/launcher\/target[^/]*$/.test(rel)).concat('build/tray-icon.png');
+    const launcher = walk('native/launcher', (rel) => /^native\/launcher\/target[^/]*$/.test(rel)).concat('build/tray-icon.png',
+        // Its list of third-party parts is made from its Cargo.lock by these, where there is a cargo (Tynn #1202).
+        ...['scripts/third-party-notices.mjs', 'scripts/third-party-licences.json'].filter((p) => existsSync(p)));
     return {
         client: fingerprintOf([...client.filter((p) => existsSync(p)).map(entry), ...licences]),
         host: fingerprintOf([...host.filter((p) => existsSync(p)).map(entry), ...licences]),
-        browser: fingerprintOf([{ path: 'browser.json', sha256: sha(`${JSON.stringify(BROWSER_JSON)}\n`) }, ...licences]),
+        browser: fingerprintOf([{ path: 'browser.json', sha256: sha(`${JSON.stringify(BROWSER_JSON)}\n`) }, { path: THIRD_PARTY_FILE, sha256: sha(BROWSER_NOTICES) }, ...licences]),
         launcher: fingerprintOf([...launcher.map(entry), ...licences]),
     };
 }

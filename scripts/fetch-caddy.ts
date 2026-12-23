@@ -5,12 +5,13 @@
 // build — a binary that does not match its published sum is not the binary we meant to ship. Zero
 // dependencies: node's fetch, crypto, and the platform's tar / PowerShell Expand-Archive.
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync, existsSync, readFileSync, chmodSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, chmodSync, renameSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
 import { retry } from '../src/core/retry.js';
 import { CADDY_VERSION, caddyDownload } from '../src/main/caddy-runtime.js';
+import { hasCaddyLicence, keepCaddyLicence } from './caddy-licence.js';
 
 const platform = process.platform as 'win32' | 'darwin' | 'linux';
 const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
@@ -19,7 +20,7 @@ const outDir = join(process.cwd(), 'build', 'runtime');
 const outBin = join(outDir, d.binaryInArchive);
 mkdirSync(outDir, { recursive: true });
 
-if (existsSync(outBin)) {
+if (existsSync(outBin) && hasCaddyLicence(outDir)) {
     const v = execFileSync(outBin, ['version'], { encoding: 'utf8' });
     if (v.includes(`v${CADDY_VERSION}`)) { console.log(`caddy ${CADDY_VERSION} already in build/runtime`); process.exit(0); }
 }
@@ -42,18 +43,25 @@ if (sum !== d.sha512) {
 }
 const archive = join(outDir, `caddy.${d.archive}`);
 writeFileSync(archive, bytes);
+// The whole archive, in a folder of its own: the program and its licence are taken out of it, and the rest goes.
+const unpacked = join(outDir, '.unpacked');
+rmSync(unpacked, { recursive: true, force: true });
+mkdirSync(unpacked);
 if (d.archive === 'zip') {
     // Windows' own bsdtar reads zip, by its full path: never PATH (Git's GNU tar cannot read zip). Not PowerShell's
     // Expand-Archive: launched from a pwsh 7 step, Windows PowerShell inherits pwsh's PSModulePath and loads pwsh 7's
     // Archive module, which fails ("Cannot find an overload for ExtractToDirectory"), release run 45729527045.
     const systemTar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
-    execFileSync(systemTar, ['-xf', archive, '-C', outDir, d.binaryInArchive]);
+    execFileSync(systemTar, ['-xf', archive, '-C', unpacked]);
 } else {
-    execFileSync('tar', ['-xzf', archive, '-C', outDir, d.binaryInArchive]);
-    chmodSync(outBin, 0o755);
+    execFileSync('tar', ['-xzf', archive, '-C', unpacked]);
+    chmodSync(join(unpacked, d.binaryInArchive), 0o755);
 }
+keepCaddyLicence(unpacked, outDir);
+rmSync(outBin, { force: true });
+renameSync(join(unpacked, d.binaryInArchive), outBin);
 rmSync(archive);
-for (const extra of ['LICENSE', 'README.md']) { const p = join(outDir, extra); if (existsSync(p)) rmSync(p); }
+rmSync(unpacked, { recursive: true, force: true });
 const v = execFileSync(outBin, ['version'], { encoding: 'utf8' });
 if (!v.includes(`v${CADDY_VERSION}`)) { console.error(`extracted caddy reports ${v.trim()}, not v${CADDY_VERSION}`); process.exit(1); }
 console.log(`caddy ${v.trim()} → ${outBin} (${bytes.length} bytes, sha512 verified)`);

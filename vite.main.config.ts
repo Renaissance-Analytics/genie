@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
+import { recordBundle } from './scripts/third-party-notices.mjs';
 
 const { version: genieVersion } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 
@@ -8,6 +9,7 @@ const { version: genieVersion } = JSON.parse(readFileSync(new URL('./package.jso
  * has supported ESM main since 28.
  */
 export default defineConfig({
+    plugins: [recordBundle('main')],
     // The test build that stops at each step of the keychain move (src/main/migration-holds.ts). Nothing that ships sets it.
     // The host-update row's mark (Tynn #1036 P6-2, scripts/vm-windows-update.ps1): its update is built with one, so that build
     // carries ANOTHER genie-host (host.js differs) and says so in the lifecycle log. Nothing that ships sets it.

@@ -55,12 +55,12 @@ npmRebuild: false
 extraResources:
   - from: build/runtime
     to: runtime
-    filter: ['caddy', 'caddy.exe']
+    filter: ['caddy', 'caddy.exe', 'LICENSE.caddy.txt', 'NOTICE.caddy.txt']
   # genie-launch.exe (Windows; #1628): the launcher, built from native/launcher (Rust, Tynn #1058 L2) by `npm run build:main`, never checked in. Signed
   # with the app's executables wherever the app is signed. Elsewhere the folder is empty and nothing is packed.
   - from: build/win-launcher
     to: bin
-    filter: ['genie-launch.exe']
+    filter: ['genie-launch.exe', 'THIRD-PARTY-NOTICES']
   # Genie's own tray mark, read at runtime from resources/ (an asar-packed PNG cannot be handed to the tray).
   - from: build/tray-icon.png
     to: tray-icon.png
@@ -76,6 +76,9 @@ extraResources:
     to: LICENSE
   - from: NOTICE
     to: NOTICE
+  # What others made in the app, each with its licence: made by `npm run build` (scripts/third-party-notices.mjs).
+  - from: build/third-party/THIRD-PARTY-NOTICES
+    to: THIRD-PARTY-NOTICES
 
 asarUnpack:
   - "**/node_modules/node-pty/**"

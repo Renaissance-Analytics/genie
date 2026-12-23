@@ -13,8 +13,9 @@
  *             unpacked natives over the packed ones), the bundled Caddy under resources/runtime, and no app.asar
  *   launcher  the launcher (Genie.exe / genie)
  *
- * Each also carries LICENSE and NOTICE (Tynn #1202), put in before it is packed: a manifest names every file, and an
- * installed build holding a file its manifest does not name is refused.
+ * Each also carries LICENSE, NOTICE and THIRD-PARTY-NOTICES (Tynn #1202; the last is made by the build,
+ * scripts/third-party-notices.mjs), put in before it is packed: a manifest names every file, and an installed build holding a
+ * file its manifest does not name is refused. The host, which is Electron's program and Caddy's, carries their licences too.
  *
  * The names are the launcher's (native/launcher/src/layout.rs); the host's runtime files are host-runtime.ts's
  * `runtimeFiles` (test/track-packages.test.ts holds both). scripts/build-track-packages.mjs runs these on a real build.
@@ -22,7 +23,8 @@
 import { chmod, copyFile, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { asarTopProblems, leftovers } from './packed-tree-check.mjs';
-import { THIRD_PARTY_FILE } from './third-party-notices.mjs';
+import { readArchive } from './pack-track.mjs';
+import { APP_NOTICES, BROWSER_NOTICES, LAUNCHER_NOTICES, THIRD_PARTY_FILE } from './third-party-notices.mjs';
 
 /** The tracks packed from the app build, each its own package and manifest. GApps join as tracks of their own later. */
 export const COMPONENT_TRACKS = ['client', 'browser', 'host'];
@@ -175,7 +177,8 @@ export async function layoutBrowser({ out, root }) {
     await mkdir(out, { recursive: true });
     await writeFile(join(out, 'browser.json'), `${JSON.stringify(BROWSER_JSON)}\n`);
     await copyLicences(root, out);
-    return { files: 1 + LICENCE_FILES.length };
+    await writeFile(join(out, THIRD_PARTY_FILE), BROWSER_NOTICES);
+    return { files: 1 + licencePaths('browser').length };
 }
 
 /** The client's package: the unpacked app, its program as built, nothing of the host or the launcher. */
@@ -187,7 +190,7 @@ export async function layoutWindowApp({ from, out, track, platform }) {
     await rm(out, { recursive: true, force: true });
     for (const f of all) {
         if (f === 'resources/bin/genie-launch.exe') continue;
-        if (CADDY.some((c) => f === `resources/runtime/${c}`)) continue;
+        if (WITH_CADDY.some((c) => f === `resources/runtime/${c}`)) continue;
         await copyInto(join(from, f), join(out, f === built ? programName(track, platform) : f));
     }
     return { files: (await files(out)).length };
@@ -225,11 +228,13 @@ export async function layoutHost({ unpackedApp, asarDir, dist, runtimeDir, root,
     // The unpacked side after the packed one: a native file wins, and an asar holds only a stub of it.
     const unpacked = join(unpackedApp, 'resources', 'app.asar.unpacked', 'node_modules');
     for (const f of await files(unpacked).catch(() => [])) planned.set(`app/node_modules/${f}`, join(unpacked, f));
-    for (const c of CADDY) {
+    for (const c of WITH_CADDY) {
         const at = join(runtimeDir, c);
         if (await stat(at).then((s) => s.isFile(), () => false)) planned.set(`resources/runtime/${c}`, at);
     }
     for (const f of LICENCE_FILES) planned.set(f, join(root, f));
+    planned.set(THIRD_PARTY_FILE, join(root, APP_NOTICES));
+    for (const f of ELECTRON_LICENCES) planned.set(f, join(unpackedApp, f));
     // Third-party sourcemaps, as in the client (clientBuilderConfig): not shipped.
     for (const k of [...planned.keys()]) if (k.startsWith('app/node_modules/') && k.endsWith('.map')) planned.delete(k);
     const left = hostLeftovers([...planned.keys()], platform, arch);
@@ -252,14 +257,24 @@ export async function copyLicences(from, to) {
     for (const f of LICENCE_FILES) await copyInto(join(from, f), join(to, f));
 }
 
-/** The launcher's third-party notices, for a folder it is installed from. NOT BUILT YET. */
-export async function launcherNotices() { /* the tests first */ }
+/**
+ * The launcher's third-party notices, for a folder it is installed from: out of its package in `from`, so that an installer
+ * made on a machine without the launcher's sources carries the very list that was packed and signed.
+ */
+export async function launcherNotices({ from, to, platform, arch = 'x64' }) {
+    const name = (await readdir(from)).find((n) => n.startsWith('launcher-') && n.endsWith(`-${platform}-${arch}${platform === 'win32' ? '.zip' : '.tar.zst'}`));
+    const entry = name && (await readArchive(join(from, name))).find((e) => e.path === THIRD_PARTY_FILE);
+    if (!entry) throw new Error(`no launcher package with ${THIRD_PARTY_FILE} in it for ${platform}-${arch} in ${from}`);
+    await mkdir(to, { recursive: true });
+    await writeFile(join(to, THIRD_PARTY_FILE), entry.data);
+}
 
 /** The launcher's package: the launcher and the licence files (`root`: the repository). */
 export async function layoutLauncher({ program, out, platform, root }) {
     await rm(out, { recursive: true, force: true });
     await copyInto(program, join(out, programName('launcher', platform)));
     await copyLicences(root, out);
+    await copyInto(join(root, LAUNCHER_NOTICES), join(out, THIRD_PARTY_FILE));
 }
 
 /** What a package of `track` must hold on `platform`-`arch`. */
