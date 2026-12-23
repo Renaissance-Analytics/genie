@@ -151,7 +151,7 @@ export const OBLIGATIONS: readonly Obligation[] = [
             { who: 'Controller', trigger: 'A person asks for their data, its correction, its erasure or another right', notify: 'The person who asked', within: 'Without undue delay and within one month; up to two further months for hard cases, said within the first month', source_ids: ['SRC-GDPR'] },
         ],
         answers: [
-            { ask: 'Is the breach deadline now 96 hours?', answer: 'No. That is a proposal (the Digital Omnibus), and it was still with the Parliament in December 2026. The law still says 72 hours.', source_ids: ['SRC-EU-OMNIBUS', 'SRC-EU-OMNIBUS-STATUS', 'SRC-GDPR'] },
+            { ask: 'Is the breach deadline 96 hours?', answer: 'No. That is a proposal (the Digital Omnibus), and it was still with the Parliament in December 2026. The law still says 72 hours.', source_ids: ['SRC-EU-OMNIBUS', 'SRC-EU-OMNIBUS-STATUS', 'SRC-GDPR'] },
             { ask: 'We are under 1,000 people. Do we still need records of processing?', answer: 'Today yes, in nearly every case. A relief for under 1,000 was signed on 16 December 2026 and counts from the twentieth day after its publication, which was still to come when we looked. It leaves out processing that is likely to be a high risk.', source_ids: ['SRC-EU-SMALL-MIDCAP', 'SRC-EU-SMALL-MIDCAP-STATUS', 'SRC-GDPR'] },
             { ask: 'When are we "aware" of a breach?', answer: 'When you have a reasonable degree of certainty that personal data was compromised. A controller is aware once its processor has told it.', source_ids: ['SRC-EDPB-BREACH'] },
         ],

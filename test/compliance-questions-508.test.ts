@@ -192,10 +192,12 @@ describe('a ninth question', () => {
     };
 
     it('is answered as soon as a record has an answer to it, with no code for it', () => {
-        const question = 'Can a startup do without a DORA register?';
+        const question = 'Must a startup have a DORA register?';
         expect(ask(question).state).toBe('no_answer');
         const more: ComplianceContent = { ...SHIPPED, obligations: SHIPPED.obligations.map((o) => (o.id === 'OBL-DORA' ? { ...o, answers: [...(o.answers ?? []), { ask: 'Do startups need a register under DORA?', answer: 'An invented answer.', source_ids: ['SRC-DORA'] }] } : o)) };
         expect(answered(question, more)).toMatchObject({ answer: 'An invented answer.', record: { id: 'OBL-DORA' }, sources: [{ id: 'SRC-DORA' }] });
+        // Asked the other way round, its yes would be a no.
+        expect(ask('Can a startup do without a DORA register?', more).state).toBe('no_answer');
     });
 
     it('every answer in the content is found by the question it has', () => {
@@ -218,6 +220,11 @@ describe('a ninth question', () => {
         // All an answer is about is in these, and they still ask something else.
         ['How do we record consent under the GDPR?', 'OBL-GDPR'],
         ['Must we record consent under the GDPR for each newsletter?', 'OBL-GDPR'],
+        // Each of these is kept from an answer by one rule and no other.
+        ['Must everybody under DORA have a penetration test every year?', 'OBL-DORA'],
+        ['Why do we always need consent under the GDPR?', 'OBL-GDPR'],
+        ['Does HIPAA require HITRUST in a contract, with a risk analysis and an evaluation?', 'OBL-HITRUST'],
+        ['Is SOC 2 certification free?', 'OBL-SOC2'],
     ])('nobody wrote an answer to is not given another one\'s: %s', (question, id) => {
         const got = shows(question);
         expect(got.says).toMatch(/nobody has written an answer/i);
@@ -234,6 +241,78 @@ describe('a ninth question', () => {
         expect(got.records).toEqual([]);
         expect(got.says).toMatch(/nothing about this.*not a no/i);
     });
+});
+
+/**
+ * NEAR MISSES: every word an answer is about is in these, and they ask something else: how strongly (can, must, should), how
+ * often (only, always, ever, some), when (already, still), the other way round (not, without, instead of), or of whom. Each is
+ * what somebody would ask, and each names the record whose yes or no it must not get.
+ */
+const NEAR: readonly (readonly [string, RecordId])[] = [
+    ['Do we need a SOC 2 certification?', 'OBL-SOC2'],
+    ['Should we get SOC 2 certified?', 'OBL-SOC2'],
+    ['Is SOC 2 certification a requirement?', 'OBL-SOC2'],
+    ['Isn\'t SOC 2 a certification?', 'OBL-SOC2'],
+    ['Must we publish our SOC 2 report?', 'OBL-SOC2'],
+
+    ['Can we use HITRUST for HIPAA?', 'OBL-HITRUST'],
+    ['Does HITRUST require HIPAA?', 'OBL-HITRUST'],
+    ['Do we need HITRUST instead of HIPAA?', 'OBL-HITRUST'],
+    ['Does HIPAA not require HITRUST?', 'OBL-HITRUST'],
+    ['May we go without HITRUST under HIPAA?', 'OBL-HITRUST'],
+
+    ['Is a cloud provider without encrypted health information a business associate?', 'OBL-HIPAA'],
+    ['Must a cloud provider encrypt the health information of a business associate?', 'OBL-HIPAA'],
+    ['Can a business associate store encrypted health information in the cloud?', 'OBL-HIPAA'],
+    ['Is a cloud provider only a business associate with encrypted health information?', 'OBL-HIPAA'],
+
+    ['Does a payment provider remove any PCI obligations?', 'OBL-PCI-DSS'],
+    ['Do we need a payment provider to be exempt from PCI?', 'OBL-PCI-DSS'],
+    ['Are we free of PCI DSS without a hosted payment page?', 'OBL-PCI-DSS'],
+
+    ['Can we do a penetration test every year?', 'CTRL-APP-04'],
+    ['Did we have a penetration test this year?', 'CTRL-APP-04'],
+    ['Should everybody have a penetration test every year?', 'CTRL-APP-04'],
+    ['Must some companies have a penetration test every year?', 'CTRL-APP-04'],
+
+    ['Can we use consent under the GDPR?', 'REQ-GDPR-BASIS'],
+    ['Do we only need consent under the GDPR?', 'REQ-GDPR-BASIS'],
+    ['Is consent ever enough under the GDPR?', 'REQ-GDPR-BASIS'],
+    ['Do we need consent under the GDPR?', 'REQ-GDPR-BASIS'],
+
+    ['Is there a draft law?', 'CTRL-GOV-04'],
+    ['Is there already a draft law?', 'CTRL-GOV-04'],
+    ['Is the law still a draft?', 'CTRL-GOV-04'],
+    ['Is a draft not yet the law?', 'CTRL-GOV-04'],
+    ['Has a draft law already been published?', 'CTRL-GOV-04'],
+
+    ['Does our certificate cover our app in the cloud?', 'CTRL-VENDOR-02'],
+    ['Must our cloud provider\'s certificate cover our product?', 'CTRL-VENDOR-02'],
+    ['Does our cloud provider\'s certificate cover our product instead of theirs?', 'CTRL-VENDOR-02'],
+
+    ['Do we have every control in Annex A?', 'OBL-ISO27001'],
+    ['Must we have a control in Annex A?', 'OBL-ISO27001'],
+];
+
+describe('a question that is nearly one of them', () => {
+    it.each(NEAR)('%s: not the answer of %s, but the records it touches', (question, not) => {
+        const got = ask(question);
+        expect(got.state === 'answered' ? got.answers.map((a) => `${a.record.id}: ${a.answer.slice(0, 60)}`) : [], `it got the yes or no of ${not}`).toEqual([]);
+        expect(got.state === 'no_answer' ? got.records.length : 0).toBeGreaterThan(0);
+    });
+
+    // The rules must not cost the questions that do ask the same.
+    it.each([
+        ['Is a SOC 2 report a certification?', 'OBL-SOC2'],
+        ['Is HITRUST mandatory under HIPAA?', 'OBL-HITRUST'],
+        ['Does HIPAA require a HITRUST certificate?', 'OBL-HITRUST'],
+        ['Is our app covered by our cloud provider\'s certificate?', 'CTRL-VENDOR-02'],
+        ['Must we have a penetration test every year?', 'CTRL-APP-04'],
+        ['Do we always need consent under the GDPR?', 'REQ-GDPR-BASIS'],
+        ['Is a proposal already in force?', 'CTRL-GOV-04'],
+        ['Is the breach deadline 96 hours?', 'OBL-GDPR'],
+        ['Has the HIPAA Security Rule already changed?', 'OBL-HIPAA'],
+    ] as const)('one that asks the same gets the answer: %s', (question, id) => { expect(answered(question).record.id).toBe(id); });
 });
 
 describe('the records behind it', () => {
