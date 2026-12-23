@@ -167,7 +167,8 @@ async function click(cdp, selector) {
 // THE VERSIONS ON DISK, as Genie lists them: a folder with the language's program in it. PHP lines php.net no longer keeps, so
 // Genie's own patch pass installs nothing beside them.
 const toolchain = join(home, '.genie', 'genie2-toolchain');
-const SLOW = '10.0.402', PHP = '7.4.33', USED = '7.3.33', KEPT = '7.2.34';
+// Genie makes the highest PHP the default, and a default cannot be removed: that one is KEPT.
+const SLOW = '10.0.402', PHP = '7.3.33', USED = '7.2.34', KEPT = '7.4.33';
 const slowDir = join(toolchain, 'dotnet-versions', SLOW);
 const phpRoot = join(toolchain, 'php-versions');
 const php = (v) => join(phpRoot, v, WIN ? 'php-cgi.exe' : 'php-cgi');
