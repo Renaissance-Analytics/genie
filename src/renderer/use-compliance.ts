@@ -32,6 +32,8 @@ export interface Compliance {
     readonly answer: (what: Answering) => void;
     readonly putAway: () => void;
     readonly readAgain: () => void;
+    /** What was held is held no more: it is not shown as unsaved, and the host is asked what holds now. */
+    readonly settled: () => void;
     readonly record: (id: string) => Promise<RecordReply>;
 }
 
@@ -88,5 +90,6 @@ export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId:
         ? bridge.record(workspaceId, id).catch((error: unknown) => ({ ok: false as const, reason: wordsOf(error) }))
         : Promise.resolve({ ok: false as const, reason: NOT_THERE })), [bridge, workspaceId]);
 
-    return { reading, saving, unsaved, answer, putAway: useCallback(() => setUnsaved(null), []), readAgain: useCallback(() => { if (!busy.current) void read(); }, [read]), record };
+    return { reading, saving, unsaved, answer, putAway: useCallback(() => setUnsaved(null), []), readAgain: useCallback(() => { if (!busy.current) void read(); }, [read]),
+        settled: useCallback(() => { setUnsaved((now) => (now?.held ? null : now)); if (!busy.current) void read(); }, [read]), record };
 }
