@@ -60,6 +60,8 @@ export async function startFakeGithub({ dir, token, publicRepos, slow = () => 0 
     await new Promise((r) => github.listen(0, '127.0.0.1', r));
     const proxy = createHttpServer();
     proxy.on('connect', (req, client, head) => {
+        // First: also one that is refused can be reset, when a Genie stops, and that must not end the row's script.
+        client.on('error', () => client.destroy());
         if (req.url !== 'api.github.com:443') { client.end('HTTP/1.1 502 Only GitHub Here\r\n\r\n'); return; }
         const up = netConnect(github.address().port, '127.0.0.1', () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up); });
         up.on('error', () => client.destroy());
