@@ -89,7 +89,7 @@ export function locateProviderProgram(provider: string, ports: ProviderHealthPor
     // THE SAME RESOLUTION AN AGENT'S START USES (session-host.ts providerBinary), so what is measured is what runs.
     const program = resolveProviderProgram(provider, ports);
     const first = providerOnPath(provider, ports);
-    if (program.kind === 'found' && program.using !== 'path') {
+    if (program.kind === 'found' && (program.using !== 'path' || ports.platform !== 'win32')) {
         return { ...file(ports.platform === 'win32' ? program.path : ports.realpath(program.path), ports, program.path), using: program.using };
     }
     if (ports.platform === 'win32') {

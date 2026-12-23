@@ -4,8 +4,9 @@
  * (a customer's Claude Code "keeps showing as not installed", 2026-12-23), with real clicks on a test machine:
  *
  *   1. No `claude` anywhere, and a `codex` that ends with an error: the list at the top and each card say the same of both.
- *   2. `claude` is then installed: on Windows into a folder only the machine's saved PATH names (as npm does), elsewhere into
- *      ~/.local/bin (as its installer does). "Check for updates" finds it, with no restart of Genie.
+ *   2. `claude` is then installed: on Windows into a folder only the machine's saved PATH names (as npm does), elsewhere as a
+ *      script of the person's in ~/.local/bin, which Genie's PATH lacks. "Check for updates" finds it, with no restart of Genie.
+ *   3. Not on Windows: its own installer then puts its copy there, a link to a version folder, and that one is found.
  *
  *   node scripts/toolchain-cli-found-cdp.mjs [out-dir]
  *
@@ -16,7 +17,7 @@ import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -65,7 +66,8 @@ function program(dir, name, js) {
     writeFileSync(join(dir, `${name}.cmd`), shim(`${name}-program.js`));
 }
 const VERSION = '2.1.300';
-const CLAUDE = `if (process.argv.includes('--version')) console.log('${VERSION} (Claude Code)'); else console.log(JSON.stringify({ loggedIn: true }));`;
+const INSTALLED = '2.1.301';
+const claudeOf = (version) => `if (process.argv.includes('--version')) console.log('${version} (Claude Code)'); else console.log(JSON.stringify({ loggedIn: true }));`;
 const broken = join(root, 'broken');
 program(broken, 'codex', `console.error('codex: this copy is damaged'); process.exit(1);`);
 // The machine's own PATH without a folder that has either CLI, and the damaged Codex.
@@ -223,7 +225,7 @@ try {
 
     // 2. INSTALLED WHILE GENIE RUNS
     const bin = WIN ? join(root, 'npm') : join(home, '.local', 'bin');
-    program(bin, 'claude', CLAUDE);
+    program(bin, 'claude', claudeOf(VERSION));
     if (WIN) {
         saved = powershell("[Environment]::GetEnvironmentVariable('Path','User')");
         powershell("[Environment]::SetEnvironmentVariable('Path', ([Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:ADD), 'User')", { ADD: bin });
@@ -238,6 +240,19 @@ try {
     await cdp.evaluate(() => { document.querySelector('[data-tool-card="claude-code"]')?.scrollIntoView({ block: 'center' }); return true; });
     await sleep(400);
     await shot('3-found');
+
+    // 3. AS ITS OWN INSTALLER PUTS IT THERE
+    if (!WIN) {
+        const versions = join(home, '.local', 'share', 'claude', 'versions');
+        program(versions, INSTALLED, claudeOf(INSTALLED));
+        rmSync(join(bin, 'claude'));
+        symlinkSync(join(versions, INSTALLED), join(bin, 'claude'));
+        check(await click(cdp, '[data-action="toolchain-check-updates"]'), '3a-check-for-updates-clicked');
+        const own = await waitFor(cdp, [(version) => document.querySelector('[data-tool-card="claude-code"]')?.textContent.includes(version) === true, INSTALLED], 120_000);
+        const now = await says('claude-code');
+        check(own && !/isn't installed/.test(now.list ?? '') && !/Not installed/.test(now.card ?? ''), '3b-the-installers-copy-is-found', JSON.stringify(now));
+        await shot('4-installers-copy');
+    }
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.message : String(error));
     try { if (cdp) await shot('error'); } catch { /* gone */ }
