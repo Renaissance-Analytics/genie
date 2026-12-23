@@ -31,11 +31,11 @@ describe('writeWorkspaceConfig', () => {
         expect(results.every((r) => r.ok), JSON.stringify(results)).toBe(true);
     });
 
-    it('a config it cannot read writes nothing, and says it was the cleanup', async () => {
+    it('a config it cannot read is left and named, and the others are written (Tynn #1230)', async () => {
         await writeFile(join(dir, '.mcp.json'), '{ not json');
         const results = await writeWorkspaceConfig(request());
-        expect(results).toHaveLength(1);
-        expect(results[0]).toMatchObject({ id: 'tynn', label: 'Tynn (legacy config cleanup)', ok: false });
+        expect(results.map((r) => [r.id, r.ok])).toEqual([['claude', false], ['cursor', true], ['codex', true], ['hooks', true]]);
+        expect(await readFile(join(dir, '.codex', 'config.toml'), 'utf8')).toContain(endpoint.url);
         expect(await readFile(join(dir, '.mcp.json'), 'utf8')).toBe('{ not json');
     });
 });

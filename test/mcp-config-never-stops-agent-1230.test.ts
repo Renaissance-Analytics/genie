@@ -1,0 +1,247 @@
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import type { McpServer } from '@particle-academy/prism-acp';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
+import { hostAgentKeys } from '../src/main/host-agent-keys.js';
+import { mcpPolicyOptions } from '../src/main/session-host.js';
+import { TYNN_TOML_BEGIN, TYNN_TOML_END } from '../src/main/tynn-agent-token.js';
+import { writeWorkspaceConfig } from '../src/main/workspace-config-sync.js';
+
+/**
+ * NOTHING IN A WORKSPACE'S MCP FILES STOPS AN AGENT (Tynn #1230). A `tynn` entry Genie did not write, or a file it cannot read,
+ * used to refuse every agent of the workspace and to leave every one of Genie's files unwritten. Now each file stands alone:
+ *
+ * - Claude Code starts with its own Tynn key, whatever the files hold;
+ * - Codex merges what Genie hands it into its own file's entry of the same name, so with a `tynn` there that is not Genie's (or
+ *   a file Genie cannot tell) it starts WITHOUT Tynn's tools, that entry off, no key made or handed out, and the chat says so;
+ * - no file that is not understood is changed.
+ */
+const SHARED = 'synthetic-shared-credential';
+const GENIE = { url: 'http://127.0.0.1:1/mcp', token: 'synthetic-genie' };
+const BOM = String.fromCharCode(0xfeff);
+const managed = { type: 'http', url: 'https://tynn.ai/mcp/tynn', headers: { Authorization: `Bearer ${SHARED}` } };
+const json = (tynn: unknown) => JSON.stringify({ mcpServers: { tynn, keep: { command: 'user-server' } } });
+const all = { mcp_sync_claude: true, mcp_sync_cursor: true, mcp_sync_codex: true, mcp_sync_hooks: true };
+const CLAUDE = '.mcp.json', CURSOR = '.cursor/mcp.json', CODEX = '.codex/config.toml', HOOKS = '.claude/settings.local.json';
+
+let dir: string;
+let ws: string;
+beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'mcp-config-1230-')); ws = join(dir, 'ws'); await mkdir(ws); });
+afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+
+const put = async (file: string, text: string) => { await mkdir(dirname(join(ws, file)), { recursive: true }); await writeFile(join(ws, file), text); };
+const read = (file: string) => readFile(join(ws, file), 'utf8');
+/** The file's folder is a link to one outside the workspace; Windows makes a junction, which needs no right of its own. */
+const linkFolder = async (file: string, text: string): Promise<string> => {
+    const outside = join(dir, 'outside'); await mkdir(outside);
+    const target = join(outside, file.slice(file.lastIndexOf('/') + 1)); await writeFile(target, text);
+    await symlink(outside, dirname(join(ws, file)), process.platform === 'win32' ? 'junction' : 'dir');
+    return target;
+};
+
+function keys() {
+    const state = { minted: 0, requests: 0 };
+    const rows: Array<{ id: string; name: string; external_id: string; status: string; tokens: Array<{ public_id: string; active: boolean }> }> = [];
+    const held = new Map<string, string>();
+    const account = { status: () => ({ signedIn: true }), userId: () => 'user-7', savedUserId: () => null,
+        request: async (path: string, init: { method: string; body?: any }) => {
+            state.requests += 1;
+            const answer = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
+            if (init.method === 'GET') return answer({ project_id: 'project-42', agents: rows });
+            if (path.endsWith('/agents')) {
+                const row = { id: `remote-${rows.length}`, name: init.body.name, external_id: init.body.external_id, status: 'active', tokens: [] };
+                rows.push(row); return answer({ agent: row });
+            }
+            state.minted += 1;
+            const row = rows.find((r) => r.name === init.body.agent_name)!;
+            const publicId = String(state.minted).padStart(26, '0'); row.tokens.push({ public_id: publicId, active: true });
+            return answer({ token: `rpk_${publicId}.${'a'.repeat(64)}`, mcp_url: managed.url, agent: { id: row.id } });
+        } };
+    const read = hostAgentKeys({ vaultFile: join(dir, 'home', 'agents.json'), tynn: () => account as never, workspaces: () => [{ id: 'workspace', path: ws }],
+        keychain: { probe: async () => ({ ok: true as const }),
+            get: async (name: string) => { const value = held.get(name); return value === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value }; },
+            set: async (name: string, value: string) => { held.set(name, value); return { ok: true as const }; } } });
+    return { state, start: (agent: AgentRecord) => read(agent, ws) };
+}
+const agentOf = (provider: 'claude' | 'codex') => agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider, name: `agent-${provider}` });
+const bearer = (servers: readonly McpServer[]) => servers.map((s) => ('headers' in s ? s.headers.find((h) => h.name === 'Authorization')?.value : undefined));
+
+/** What a person or another tool left in `.mcp.json`: none of it is Genie's to change. */
+const JSON_KINDS: ReadonlyArray<readonly [string, string]> = [
+    ['a tynn entry with another URL', json({ ...managed, url: 'https://custom.example/mcp' })],
+    ['a stdio tynn entry', json({ command: 'custom-tynn' })],
+    ['a tynn entry with an extra header', json({ ...managed, headers: { ...managed.headers, 'X-Custom': 'keep' } })],
+    ['invalid JSON', '{not json'],
+    ['a list where the servers belong', JSON.stringify({ mcpServers: [] })],
+    ['a byte-order mark', `${BOM}${JSON.stringify({ mcpServers: { keep: { command: 'user-server' } } })}`],
+];
+/** The same in `.codex/config.toml`, in every way TOML can write it. */
+const TOML_KINDS: ReadonlyArray<readonly [string, string, RegExp]> = [
+    ['a tynn entry with another URL', '[mcp_servers.tynn]\nurl = "https://custom.example/mcp"\n', /tynn entry of its own/],
+    ['a stdio tynn entry', '[mcp_servers.tynn]\ncommand = "custom-tynn"\n', /tynn entry of its own/],
+    ['a tynn entry with an extra header', `[mcp_servers.tynn]\nurl = "${managed.url}"\nhttp_headers = { X-Custom = "keep" }\n`, /tynn entry of its own/],
+    ['a tynn entry in dotted keys', 'mcp_servers.tynn.url = "https://custom.example/mcp"\n', /tynn entry of its own/],
+    ['a tynn entry in an inline table', 'mcp_servers = { tynn = { url = "https://custom.example/mcp" } }\n', /tynn entry of its own/],
+    ['a tynn entry under a key written with an escape', '[mcp_servers."\\u0074ynn"]\ncommand = "custom-tynn"\n', /tynn entry of its own/],
+    ['invalid TOML', 'model = \n[mcp_servers.keep\n', /not valid TOML/],
+];
+
+describe('Claude Code starts with its own Tynn key', () => {
+    for (const [kind, text] of JSON_KINDS) it(`with ${kind} in .mcp.json, which is left as it was`, async () => {
+        const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } })); await put(CLAUDE, text);
+        const got = await t.start(agentOf('claude'));
+        expect(got.servers.map((s) => s.name)).toEqual(['tynn']);
+        expect(bearer(got.servers)[0]).toMatch(/^Bearer rpk_/);
+        expect(got.note).toBeNull();
+        expect(await read(CLAUDE)).toBe(text);
+        // The denial by name is for a start with no key: it would take Genie's own server away too.
+        expect(mcpPolicyOptions({}, got.servers).disabledMcpServers ?? []).not.toContain('tynn');
+    });
+
+    it('with .mcp.json a link, which is neither followed nor replaced', async () => {
+        const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } }));
+        const outside = join(dir, 'outside'); await mkdir(outside); await writeFile(join(outside, 'mcp.json'), json(managed));
+        const win = process.platform === 'win32';
+        await symlink(win ? outside : join(outside, 'mcp.json'), join(ws, CLAUDE), win ? 'junction' : 'file');
+        expect((await t.start(agentOf('claude'))).servers.map((s) => s.name)).toEqual(['tynn']);
+        expect(await readFile(join(outside, 'mcp.json'), 'utf8')).toBe(json(managed));
+    });
+
+    for (const [kind, text] of TOML_KINDS) it(`with ${kind} in Codex’s file`, async () => {
+        const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } })); await put(CODEX, text);
+        const got = await t.start(agentOf('claude'));
+        expect(got.servers.map((s) => s.name)).toEqual(['tynn']); expect(got.note).toBeNull();
+    });
+});
+
+describe('Codex never gets Genie’s Tynn key beside a tynn entry that is not Genie’s', () => {
+    for (const [kind, text, why] of TOML_KINDS) it(`with ${kind}: it starts, that entry off, no key made, and the chat says so`, async () => {
+        const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } })); await put(CODEX, text);
+        const got = await t.start(agentOf('codex'));
+        expect(got.servers).toEqual([]);
+        expect(t.state, 'Tynn is not even asked').toEqual({ minted: 0, requests: 0 });
+        expect(mcpPolicyOptions({}, got.servers).disabledMcpServers).toEqual(['tynn']);
+        expect(got.note).toContain(CODEX); expect(got.note).toMatch(why);
+        expect(got.note, 'one sentence').toMatch(/^[^!?]*[^.!?]\.$/);
+        expect(got.note, 'nothing for the person to edit').not.toMatch(/\b(edit|remove|rename|delete|check|fix)\b/i);
+        expect(got.note).not.toMatch(/custom\.example|custom-tynn/);
+        expect(await read(CODEX)).toBe(text);
+    });
+
+    it('with .codex a link: the same, and the file behind it is not changed', async () => {
+        const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } }));
+        const target = await linkFolder(CODEX, '[mcp_servers.tynn]\ncommand = "custom-tynn"\n');
+        const got = await t.start(agentOf('codex'));
+        expect(got.servers).toEqual([]); expect(t.state.minted).toBe(0); expect(got.note).toMatch(/is a link/);
+        expect(await readFile(target, 'utf8')).toBe('[mcp_servers.tynn]\ncommand = "custom-tynn"\n');
+    });
+
+    it('a byte-order mark is no reason to go without: it starts with its key', async () => {
+        const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } })); await put(CODEX, `${BOM}model = "user-model"\n`);
+        const got = await t.start(agentOf('codex'));
+        expect(got.servers.map((s) => s.name)).toEqual(['tynn']); expect(got.note).toBeNull();
+        expect(await read(CODEX)).toBe(`${BOM}model = "user-model"\n`);
+    });
+
+    for (const [kind, text] of JSON_KINDS) it(`${kind} in Claude Code’s and Cursor’s files is nothing to Codex`, async () => {
+        const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } })); await put(CLAUDE, text); await put(CURSOR, text);
+        const got = await t.start(agentOf('codex'));
+        expect(got.servers.map((s) => s.name)).toEqual(['tynn']); expect(got.note).toBeNull();
+    });
+
+    it('the sentence is there only while it is true: with the entry gone, the next start has the key and says nothing', async () => {
+        const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } })); await put(CODEX, '[mcp_servers.tynn]\ncommand = "custom-tynn"\n');
+        const agent = agentOf('codex');
+        expect((await t.start(agent)).note).not.toBeNull();
+        await put(CODEX, 'model = "user-model"\n');
+        const got = await t.start(agent);
+        expect(got.servers.map((s) => s.name)).toEqual(['tynn']); expect(got.note).toBeNull();
+    });
+
+    it('nor after the workspace is no longer linked to Tynn', async () => {
+        const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } })); await put(CODEX, '[mcp_servers.tynn]\ncommand = "custom-tynn"\n');
+        const agent = agentOf('codex'); await t.start(agent);
+        await put('project.json', '{}');
+        expect(await t.start(agent)).toEqual({ servers: [], note: null });
+    });
+});
+
+describe('the old shared credential still goes, from each file Genie understands', () => {
+    it('from the good files while another cannot be read', async () => {
+        const t = keys(); await put('project.json', JSON.stringify({ tynn: { projectId: 'project-42' } }));
+        await put(CLAUDE, json(managed)); await put(CURSOR, '{not json');
+        await put(CODEX, `model = "user-model"\n${TYNN_TOML_BEGIN}\n[mcp_servers.tynn]\nurl = "${managed.url}"\nhttp_headers = { Authorization = "Bearer ${SHARED}" }\n${TYNN_TOML_END}\n`);
+        expect((await t.start(agentOf('codex'))).servers.map((s) => s.name)).toEqual(['tynn']);
+        expect(await read(CLAUDE)).not.toContain(SHARED); expect(await read(CODEX)).toBe('model = "user-model"\n');
+        expect(await read(CURSOR)).toBe('{not json');
+    });
+});
+
+describe('the sync: each file stands alone', () => {
+    const run = async () => Object.fromEntries((await writeWorkspaceConfig({ workspacePath: ws, flags: all, endpoint: GENIE })).map((r) => [r.id, r]));
+    const files = { claude: CLAUDE, cursor: CURSOR, codex: CODEX, hooks: HOOKS } as const;
+    const LABELS = { claude: 'Claude Code (.mcp.json)', cursor: 'Cursor (.cursor/mcp.json)', codex: 'Codex (.codex/config.toml)', hooks: 'Claude Code Stop hook (.claude/settings.local.json)' };
+
+    const bad: ReadonlyArray<readonly [keyof typeof files, string, string]> = [
+        ['claude', 'invalid JSON', '{not json secret-of-the-file'], ['claude', 'a list instead of an object', '["secret-of-the-file"]'],
+        ['claude', 'a list where the servers belong', '{"mcpServers":["secret-of-the-file"]}'],
+        ['cursor', 'invalid JSON', '{not json secret-of-the-file'],
+        ['codex', 'invalid TOML', 'model = secret-of-the-file\n[mcp_servers.keep\n'],
+        ['codex', 'half of Genie’s own block', '# >>> genie — managed by Genie; edits between the markers are replaced on sync\n[mcp_servers.genie]\nurl = "http://127.0.0.1:2/secret-of-the-file"\n'],
+        ['codex', 'a genie entry of its own', '[mcp_servers.genie]\ncommand = "secret-of-the-file"\n'],
+        ['hooks', 'invalid JSON', '{not json secret-of-the-file'], ['hooks', 'hooks that are no object', '{"hooks":"secret-of-the-file"}'],
+    ];
+    for (const [id, kind, text] of bad) it(`${kind} in ${files[id]}: left byte for byte and named; the other three and .gitignore are written`, async () => {
+        await put(files[id], text);
+        const got = await run();
+        expect(Object.keys(got).sort()).toEqual(['claude', 'codex', 'cursor', 'hooks']);
+        for (const other of ['claude', 'cursor', 'codex', 'hooks'] as const) {
+            expect(got[other], other).toMatchObject({ label: LABELS[other], ok: other !== id });
+            if (other !== id) expect(await read(files[other]), other).toContain(GENIE.url);
+        }
+        expect(await read(files[id])).toBe(text);
+        expect(got[id]!.error, 'said without what is in it, and with nothing to edit').not.toMatch(/secret-of-the-file|\b(edit|remove|rename|check|fix)\b/i);
+        expect(await read('.gitignore')).toContain(CLAUDE);
+    });
+
+    it('a tynn entry of the person’s stays beside Genie’s own entry', async () => {
+        const mine = { command: 'custom-tynn' };
+        await put(CLAUDE, json(mine)); await put(CODEX, '[mcp_servers.tynn]\ncommand = "custom-tynn"\n');
+        const got = await run();
+        expect(Object.values(got).every((r) => r.ok), JSON.stringify(got)).toBe(true);
+        const servers = JSON.parse(await read(CLAUDE)).mcpServers;
+        expect(servers.tynn).toEqual(mine); expect(servers.genie.url).toBe(GENIE.url);
+        expect((await read(CODEX)).startsWith('[mcp_servers.tynn]\ncommand = "custom-tynn"\n')).toBe(true); expect(await read(CODEX)).toContain(GENIE.url);
+    });
+
+    it('a byte-order mark is read, and stays', async () => {
+        await put(CLAUDE, `${BOM}${JSON.stringify({ mcpServers: { keep: { command: 'user-server' } } })}`); await put(CODEX, `${BOM}model = "user-model"\n`);
+        const got = await run();
+        expect(Object.values(got).every((r) => r.ok), JSON.stringify(got)).toBe(true);
+        const text = await read(CLAUDE); expect(text.startsWith(BOM)).toBe(true);
+        expect(Object.keys(JSON.parse(text.slice(1)).mcpServers).sort()).toEqual(['genie', 'keep']);
+        const toml = await read(CODEX); expect(toml.startsWith(`${BOM}model`)).toBe(true); expect(toml).toContain(GENIE.url);
+    });
+
+    it('a link is not written through, and the rest is written', async () => {
+        const target = await linkFolder(CODEX, 'model = "outside"\n');
+        const got = await run();
+        expect(got.codex).toMatchObject({ ok: false }); expect(await readFile(target, 'utf8')).toBe('model = "outside"\n');
+        for (const other of ['claude', 'cursor', 'hooks'] as const) { expect(got[other]!.ok, other).toBe(true); expect(await read(files[other])).toContain(GENIE.url); }
+    });
+
+    it('a .gitignore that cannot be written is named, and the four are written', async () => {
+        await mkdir(join(ws, '.gitignore'));
+        const got = await run();
+        expect(got.gitignore).toMatchObject({ label: '.gitignore', ok: false });
+        for (const id of ['claude', 'cursor', 'codex', 'hooks'] as const) expect(got[id]!.ok, id).toBe(true);
+    });
+});
+
+it('no words tell a person to edit an MCP file', async () => {
+    const words = await readFile('src/main/mcp-preparation-error.ts', 'utf8');
+    expect(words).toMatch(/Tynn could not be reached/);
+    expect(words).not.toMatch(/\.mcp\.json|config\.toml|conflicting custom tynn entry/);
+});
