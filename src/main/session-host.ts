@@ -1271,6 +1271,8 @@ export class SessionHost {
          * conversation. The leftovers are looked at again now — gone since, and the start goes ahead.
          */
         if (this.#ending.has(record.id)) {
+            // Changing accounts (Tynn #1190): the move starts it by itself, and a message sent meanwhile is kept for that run.
+            if (this.#moving.has(record.id)) return { ok: true };
             const reason = `"${record.name}" is still stopping; it starts once its previous run has ended.`;
             this.refusals.set(record.id, reason);
             this.#emit(record.id);
@@ -2348,7 +2350,7 @@ export class SessionHost {
         const write = async (): Promise<void> => {
             const id = randomUUID(), run = randomUUID();
             await openAgentThread(this.#store(), agentId).record([
-                { kind: 'message', speaker: 'you', peerName: null, text, ...(sent ? { attachments: sent.attachments } : {}), pending: { id, content: sent?.content ?? null }, [RUN_FIELD]: run },
+                { kind: 'message', speaker: 'you', peerName: null, text, ...(sent ? { attachments: [...sent.attachments] } : {}), pending: { id, content: sent ? JSON.parse(JSON.stringify(sent.content)) : null }, [RUN_FIELD]: run },
                 { kind: 'prompt_delivery', id, status: 'carried', [RUN_FIELD]: run },
             ]);
             this.#histories.delete(agentId);
