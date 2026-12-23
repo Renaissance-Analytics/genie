@@ -69,6 +69,15 @@ export function required({ platform = 'win32', arch = 'x64' } = {}) {
         'Genie.exe',
         'resources/app.asar',
         'resources/bin/genie-launch.exe',
+        // Genie's licence and what others' parts ask to be kept (Tynn #1202).
+        'resources/LICENSE',
+        'resources/NOTICE',
+        // What others made, listed by the build: the app's, and the launcher's beside it; Electron's and Caddy's own licences.
+        'resources/THIRD-PARTY-NOTICES',
+        'resources/bin/THIRD-PARTY-NOTICES',
+        'resources/runtime/LICENSE.caddy.txt',
+        'LICENSE.electron.txt',
+        'LICENSES.chromium.html',
         ...['pty.node', 'conpty.node', 'conpty_console_list.node', 'winpty.dll', 'winpty-agent.exe', 'conpty/conpty.dll', 'conpty/OpenConsole.exe']
             .map((f) => `${NODE_PTY}prebuilds/${own}/${f}`),
         `${NODE_PTY}build/Release/conpty/conpty.dll`,

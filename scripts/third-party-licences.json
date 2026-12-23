@@ -1,0 +1,177 @@
+{
+  "allowed": [
+    "MIT",
+    "ISC",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Apache-2.0"
+  ],
+  "accepted": {
+    "crate:dlopen2@0.8.2": {
+      "licence": "MIT",
+      "reason": "Its licence text is the file of its own repository at this version.",
+      "upstream": {
+        "file": "dlopen2.txt",
+        "from": "https://github.com/OpenByteDev/dlopen2/blob/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE",
+        "sha256": "39fa265207450e77c62e90c5594a06c085b655d8374c7ced4bf7894b6bd95dd2"
+      }
+    },
+    "crate:dunce@1.0.5": {
+      "licence": "CC0-1.0",
+      "reason": "Genie takes it under CC0-1.0, whose text is below."
+    },
+    "crate:icu_collections@2.4.0": {
+      "licence": "Unicode-3.0",
+      "reason": "Its text is below."
+    },
+    "crate:icu_locale_core@2.4.0": {
+      "licence": "Unicode-3.0",
+      "reason": "Its text is below."
+    },
+    "crate:icu_normalizer@2.4.0": {
+      "licence": "Unicode-3.0",
+      "reason": "Its text is below."
+    },
+    "crate:icu_normalizer_data@2.4.0": {
+      "licence": "Unicode-3.0",
+      "reason": "Its text is below."
+    },
+    "crate:icu_properties@2.4.0": {
+      "licence": "Unicode-3.0",
+      "reason": "Its text is below."
+    },
+    "crate:icu_properties_data@2.4.0": {
+      "licence": "Unicode-3.0",
+      "reason": "Its text is below."
+    },
+    "crate:icu_provider@2.4.0": {
+      "licence": "Unicode-3.0",
+      "reason": "Its text is below."
+    },
+    "crate:ksni@0.3.8": {
+      "licence": "Unlicense",
+      "reason": "Its text is below."
+    },
+    "crate:litemap@0.8.3": {
+      "licence": "Unicode-3.0",
+      "reason": "Its text is below."
+    },
+    "crate:option-ext@0.2.0": {
+      "licence": "MPL-2.0",
+      "reason": "Its source is at https://crates.io/crates/option-ext/0.2.0, and Genie ships it unchanged."
+    },
+    "crate:potential_utf@0.1.6": {
+      "licence": "Unicode-3.0",
+      "reason": "Its text is below."
+    },
+    "crate:tinystr@0.8.5": {
+      "licence": "Unicode-3.0",
+      "reason": "Its text is below."
+    },
+    "crate:unicode-ident@1.0.27": {
+      "licence": "Unicode-3.0",
+      "reason": "The texts are below."
+    },
+    "crate:webpki-roots@0.26.11": {
+      "licence": "CDLA-Permissive-2.0",
+      "reason": "Its text is below."
+    },
+    "crate:webpki-roots@1.0.12": {
+      "licence": "CDLA-Permissive-2.0",
+      "reason": "Its text is below."
+    },
+    "crate:webview2-com-sys@0.39.1": {
+      "licence": "MIT",
+      "reason": "Its licence text is the file of its own repository at this version.",
+      "upstream": {
+        "file": "webview2-com.txt",
+        "from": "https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE",
+        "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+      }
+    },
+    "crate:webview2-com@0.39.1": {
+      "licence": "MIT",
+      "reason": "Its licence text is the file of its own repository at this version.",
+      "upstream": {
+        "file": "webview2-com.txt",
+        "from": "https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE",
+        "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+      }
+    },
+    "crate:writeable@0.6.4": {
+      "licence": "Unicode-3.0",
+      "reason": "Its text is below."
+    },
+    "crate:yoke@0.8.4": {
+      "licence": "Unicode-3.0",
+      "reason": "Its text is below."
+    },
+    "crate:zerofrom@0.1.8": {
+      "licence": "Unicode-3.0",
+      "reason": "Its text is below."
+    },
+    "crate:zerotrie@0.2.5": {
+      "licence": "Unicode-3.0",
+      "reason": "Its text is below."
+    },
+    "crate:zerovec@0.11.9": {
+      "licence": "Unicode-3.0",
+      "reason": "Its text is below."
+    },
+    "npm:@particle-academy/fancy-auto-common@0.2.0": {
+      "licence": "MIT",
+      "reason": "This version came without its licence text; it is below as its publisher put it in its repository, added after version 0.2.0.",
+      "upstream": {
+        "file": "fancy-auto-common.txt",
+        "from": "https://github.com/Particle-Academy/fancy-auto-common/blob/9896def487011fa3f2563dd9ac78fa134a207adf/LICENSE",
+        "sha256": "9c194b64f52c76e677eb84a3e30f369c82727ea58abe50670d5de3f9ccd23270"
+      }
+    },
+    "npm:@particle-academy/fancy-diff@0.5.1": {
+      "licence": "MIT",
+      "reason": "This version came without its licence text; it is below as its publisher put it in version 0.7.0.",
+      "upstream": {
+        "file": "fancy-diff.txt",
+        "from": "https://registry.npmjs.org/@particle-academy/fancy-diff/-/fancy-diff-0.7.0.tgz",
+        "sha256": "9c194b64f52c76e677eb84a3e30f369c82727ea58abe50670d5de3f9ccd23270"
+      }
+    },
+    "npm:@particle-academy/fancy-git-ui@0.5.0": {
+      "licence": "MIT",
+      "reason": "Its publisher shortened the MIT text; it is below as the publisher wrote it.",
+      "upstream": {
+        "file": "fancy-git-ui.txt",
+        "from": "https://github.com/Particle-Academy/fancy-git-ui/blob/0488ea0f39a0730efd5c947a9b70c238dbd4f1e7/LICENSE",
+        "sha256": "ee791cf17fb23c2784908b11f94e62d23087403c4e34bf77ac9aa62e8ac11516"
+      }
+    },
+    "npm:@particle-academy/fancy-git@0.3.3": {
+      "licence": "MIT",
+      "reason": "Its publisher shortened the MIT text; it is below as the publisher wrote it.",
+      "upstream": {
+        "file": "fancy-git.txt",
+        "from": "https://github.com/Particle-Academy/fancy-git-js/blob/7da23b209a904172dd35a916695603d32c07adbd/LICENSE",
+        "sha256": "d13d3a7753a4c30a160ed50d536c2090a6981da70822622754ef1733b48af43b"
+      }
+    },
+    "npm:argparse@2.0.1": {
+      "licence": "Python-2.0",
+      "reason": "Its text is below."
+    },
+    "npm:lazy-val@1.0.5": {
+      "licence": "MIT",
+      "declared": {
+        "packageJson": "a5096f95098452cf6fe5c8ac9be8f13f59ab7c9f605ba5ef92c91b2c505744f0",
+        "standard": {
+          "file": "spdx-MIT.txt",
+          "from": "https://raw.githubusercontent.com/spdx/license-list-data/31ba1a50e5397e00a304dbadc76531740e89ee48/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+        }
+      }
+    },
+    "npm:sax@1.6.1": {
+      "licence": "BlueOak-1.0.0",
+      "reason": "Its text is below."
+    }
+  }
+}
