@@ -1238,7 +1238,12 @@ export interface ChatEarlierProps {
 /** ABOVE THE FIRST MESSAGE, on the desktop and the phone: show more, loading, why it did not come, or the beginning. */
 export function ChatEarlier({ thread, undrawn, behind, onShow, onRetry, touch = false }: ChatEarlierProps) {
     const size = touch ? 'min-h-11 text-[13px]' : 'text-[11px]';
-    if (undrawn === 0 && thread?.earlierProblem !== undefined) return (
+    if (undrawn === 0 && thread?.earlierProblem !== undefined) return thread.earlierTooOld ? (
+        <div data-chat-earlier="too-old" role="status" className={`flex items-center gap-2 self-center font-mono text-[var(--fg-3)] ${size}`}>
+            <Icon name="circle-alert" size="xs" />
+            <span>{thread.earlierProblem}</span>
+        </div>
+    ) : (
         <div data-chat-earlier="problem" role="alert" className={`flex items-center gap-2 self-center font-mono text-[var(--danger)] ${size}`}>
             <Icon name="circle-alert" size="xs" />
             <span>Earlier messages could not be loaded: {thread.earlierProblem}</span>

@@ -60,7 +60,7 @@ function entryOf(line: Buffer, run: string | undefined): Entry | null {
 }
 
 /** What was cut from a message too large for a page. */
-const CUT = '…';
+const CUT = '\n\n… The rest of this message is too long to show here.';
 
 /** The row as a page carries it: without the content kept for sending a draft again, and never larger than the page. */
 function slim<R extends PageRow>(row: R, maxBytes: number): R {
@@ -79,7 +79,7 @@ function slim<R extends PageRow>(row: R, maxBytes: number): R {
 
 type PageRow = { readonly event: StreamEvent; readonly at: number | null };
 /** A row's id and the JSON around it, counted beside what it says. */
-const ROW_BYTES = 0;
+const ROW_BYTES = 96;
 
 /** A PAGE BEING READ, newest row first: what it keeps, what it left out, and when it is full. */
 class Page<R extends PageRow> {
@@ -93,7 +93,7 @@ class Page<R extends PageRow> {
     #out = { rows: 0, debug: 0 };
 
     constructor(ask: OlderAsk, leftOut: (count: number, near: R | null) => R) {
-        this.#most = { lines: Math.max(1, Math.min(OLDER_PAGE_LINES, ask.lines ?? OLDER_PAGE_LINES)), bytes: Math.max(OLDER_LEAST_BYTES, OLDER_PAGE_BYTES) };
+        this.#most = { lines: Math.max(1, Math.min(OLDER_PAGE_LINES, ask.lines ?? OLDER_PAGE_LINES)), bytes: Math.max(OLDER_LEAST_BYTES, Math.min(OLDER_PAGE_BYTES, ask.bytes ?? OLDER_PAGE_BYTES)) };
         this.#leftOut = leftOut;
     }
 
@@ -219,12 +219,31 @@ export function pageRows(agentId: AgentId, page: MessagesPage): TimedEvent[] {
     return page.rows.map((r) => ({ id: `${agentId}:h${r.position}`, event: r.event, at: r.at }));
 }
 
+/** `<agent>:h<position>`: a row of the log. Any other id is a row of a run, whose position its host does not keep. */
+const positionOf = (id: string): number | null => { const at = /:h(\d+)$/.exec(id); return at === null ? null : Number(at[1]); };
+
 /**
  * THE PAGE BEFORE A ROW OF THE LEDGER ITSELF (Tynn #1254): a phone is sent only the newest rows of the ledger, so what comes
  * before its first one may be rows of the run now going, which the log's pages leave out. Read from the ledger the host
  * holds, back to its recorded rows; from there on the log answers (`before` is a position). `null` = no such row now.
  */
 export function readLedgerBefore(ledger: readonly TimedEvent[], ask: OlderAsk): { rows: TimedEvent[]; before: number | string | null } | null {
-    void ledger; void ask;
-    return null;
+    const at = ledger.findIndex((r) => r.id === ask.before);
+    if (at < 0) return null;
+    let last = ledger[at]!.id;
+    const kept = new Page<TimedEvent>(ask, (count, near) => ({ id: `${near?.id ?? last}~before`, event: { kind: 'earlier', count, turns: 0 }, at: null }));
+    const page = (before: number | string | null) => ({ rows: kept.close(before !== null), before });
+    for (let i = at - 1; i >= 0; i -= 1) {
+        const row = ledger[i]!;
+        const position = positionOf(row.id);
+        if (position !== null) return page(position + 1);
+        // The ledger's own first row says it was cut, with no recorded row after it: the log, from its end.
+        if (i === 0 && row.event.kind === 'earlier') return page(Number.MAX_SAFE_INTEGER);
+        const taken = shownInChat(row.event) ? kept.add(row) : 'more';
+        if (taken === 'no-room') return page(last);
+        last = row.id;
+        if (!shownInChat(row.event)) kept.skip(row.event.kind === 'notice' && row.event.level === 'debug');
+        if (taken === 'full') return page(last);
+    }
+    return page(null);
 }

@@ -25,7 +25,7 @@ import { timeLeftWords } from '../../core/pair-confirm.js';
 import { useNow } from '../use-now.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { MobileKeep, type MobileKeepProps } from './MobileKeep.js';
-import { ChatMessages, ComposerSendError } from './ChatFlyout.js';
+import { ChatEarlier, ChatMessages, ComposerSendError } from './ChatFlyout.js';
 import { messagesInView, movedBy, type Place } from '../reader-place.js';
 import type { PhoneOlder } from '../older-chat.js';
 import { ChatProse } from './ChatProse.js';
@@ -436,7 +436,7 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onResumeLimit, needs = [], answering = null, onAnswer, onAnswerForm, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, draft = '', onDraftTaken }: MobileAgentProps) {
+export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onResumeLimit, needs = [], answering = null, onAnswer, onAnswerForm, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, older, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
     // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
     // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
@@ -460,7 +460,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     // whenever any agent's status changes (genie#1340) — as the desktop chat keys it.
     const agentsKey = chatAgentsKey(agentRows ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    const thread = useMemo(() => (detail ? chatThreadFrom(detail, detail.agent.id, agentRows ?? [], Date.now) : null), [detail, agentsKey]);
+    const thread = useMemo(() => (detail ? chatThreadFrom(detail, detail.agent.id, agentRows ?? [], Date.now, undefined, null, older?.pages) : null), [detail, agentsKey, older?.pages]);
     // A plan's limit reading in the ledger: its costs read as API prices, in the plan (Tynn #747).
     const detailOnPlan = useMemo(() => (detail ? headroomOf(detail.rows) !== null : false), [detail]);
     const followKey = chatFollowKey(thread?.agentId ?? null, thread?.messages ?? []);
@@ -577,6 +577,8 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                         const el = e.currentTarget;
                         following.current = atThreadEnd(el.scrollTop, el.scrollHeight, el.clientHeight);
                         place.current = following.current ? [] : messagesInView(el);
+                        // At the top (or pulled past it, where a phone bounces): the page before comes in.
+                        if (!following.current && el.scrollTop <= 0) older?.showEarlier();
                     }}
                     // A BLOCK scroller, as the desktop chat's (Tynn #862; the owner, 2026-11-18: "the chat can't be scrolled
                     // on mobile"). It was a flex column: its one child, the log, shrank to the scroller's height (its
@@ -593,6 +595,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                         <p className="py-4 text-center text-[13px] text-[var(--fg-3)]">Nothing yet.</p>
                     ) : (
                         <div data-chat-log="" className="flex min-h-full min-w-0 flex-col justify-end gap-3 px-3 py-3 text-[14px] [overflow-wrap:anywhere]">
+                            <ChatEarlier thread={thread} undrawn={0} behind={thread.earlier} onShow={() => older?.showEarlier()} onRetry={older?.retry} touch />
                             <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} />
                         </div>
                     )}

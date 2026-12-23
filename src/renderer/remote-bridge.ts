@@ -713,7 +713,13 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             // Inline when it fits a frame; this machine's own window takes a larger image as a blob (below, Tynn #642).
             attachment: (agentId, attachmentId) => answer('agents.attachment', agentId, attachmentId),
             // Inline always: a page is bounded well under every frame (core/older-chat.ts OLDER_PAGE_BYTES).
-            olderMessages: (agentId, ask) => answer<OlderReply>('agents.olderMessages', agentId, ask),
+            olderMessages: async (agentId, ask) => {
+                const r = await call('agents.olderMessages', agentId, ask);
+                if (r.ok) return r.value as OlderReply;
+                // A Genie from before it could be asked (Tynn #1254): said as that, in either form an older host answers in.
+                if (refusalSkew(r.reason) === null && !r.reason.endsWith(OLDER_GENIE)) return { ok: false, reason: r.reason };
+                return { ok: false, tooOld: true, reason: `${state.host ?? 'That machine'} runs an older Genie, which cannot send earlier messages. Update Genie there to see them.` };
+            },
             // What this window's composer holds (Tynn #730), and what another window on an agent is typing.
             typing: (agentId, text, source) => answer('agents.typing', agentId, text, source),
             onTyping: (listener) => on(local ? LOCAL_EVENTS.typing : TYPING_EVENT, (p) => { const event = readTypingEvent(p); if (event) listener(event); }),

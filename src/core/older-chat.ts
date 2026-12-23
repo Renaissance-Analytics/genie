@@ -46,11 +46,11 @@ const position = (v: unknown): v is number => typeof v === 'number' && Number.is
 export function olderAsk(value: unknown): OlderAsk | null {
     if (typeof value !== 'object' || value === null) return null;
     const { before, from, lines, bytes } = value as Record<string, unknown>;
-    if (before !== null && !position(before)) return null;
+    if (before !== null && !position(before) && !(typeof before === 'string' && before !== '' && before.length <= 200)) return null;
     if (from !== undefined && !position(from)) return null;
     if (lines !== undefined && !position(lines)) return null;
     if (bytes !== undefined && !position(bytes)) return null;
-    return { before, ...(from !== undefined ? { from } : {}), ...(lines !== undefined ? { lines } : {}) };
+    return { before, ...(from !== undefined ? { from } : {}), ...(lines !== undefined ? { lines } : {}), ...(bytes !== undefined ? { bytes } : {}) };
 }
 
 /**
@@ -89,7 +89,7 @@ export function holdsLines(rows: readonly TimedEvent[], lines: number): boolean 
 export function ledgerCut(rows: readonly TimedEvent[], tail?: number): { readonly before: number | string | null } | null {
     const place = (row: TimedEvent | undefined): number | null => { const at = /:h(\d+)$/.exec(row?.id ?? ''); return at === null ? null : Number(at[1]); };
     if (rows[0]?.event.kind === 'earlier') return { before: place(rows[1]) };
-    void tail;
+    if (tail !== undefined && rows.length >= tail && rows[0]) return { before: place(rows[0]) ?? rows[0].id };
     return null;
 }
 

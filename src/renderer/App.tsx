@@ -999,6 +999,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 onAnswerForm={answerForm}
                 loadToolOutput={toolOutput}
                 loadAttachment={attachment}
+                older={older}
                 sending={sending}
                 reconnecting={reconnecting}
                 draft={councilAsk.draftFor(agentId)}
