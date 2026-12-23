@@ -84,7 +84,7 @@ import { ReadingAttribution } from '../core/reading-attribution.js';
 import { LIMIT_ALERTS_SETTING, LimitAlertService, LimitNoticeBook, parseLimitAlerts } from '../core/limit-alerts.js';
 import { StalledTurnBook } from '../core/hung-call.js';
 import { notSavedDeckItem } from '../core/not-saved.js';
-import { AccountStaysNotices } from '../core/account-stays.js';
+import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
 import { SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService } from '../core/switch-offer.js';
 import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, type AccountRoom, type ActiveOutView } from '../core/active-out.js';
 import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
@@ -2271,8 +2271,8 @@ async function main(): Promise<void> {
         later: (run, ms) => { const timer = setTimeout(run, ms); timer.unref?.(); return () => clearTimeout(timer); },
     });
     // Who stays after a switch that did not take (Tynn #1248): one card, however many.
-    const accountStays: AccountStaysNotices = new AccountStaysNotices(() => host.failedMoves());
-    const host: SessionHost = new SessionHost({
+    const accountStays = new AccountStaysNotices((): readonly FailedMove[] => host.failedMoves());
+    const host = new SessionHost({
         // The active account: the same lookup doctor mode's loaded agent gets (session-accounts.ts, Tynn #1142).
         ...sessionAccountsOf(accounts),
         // Nothing launches in a folder a sign-in is running in (prism-acp: one process per folder; Tynn #1011).
