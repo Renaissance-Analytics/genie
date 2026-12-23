@@ -61,7 +61,7 @@ export interface AttachmentRef {
 }
 
 export type StreamEvent =
-    | { kind: 'message'; speaker: 'agent' | 'you' | 'peer'; peerName: string | null; text: string; attachments?: readonly string[]; attachmentRefs?: readonly AttachmentRef[]; mail?: readonly NoticeMail[]; pending?: { id: string; content: readonly PromptBlock[] | null }; /** Stub (Tynn #1251). */ recoveredFrom?: 'claude' | 'codex' }
+    | { kind: 'message'; speaker: 'agent' | 'you' | 'peer'; peerName: string | null; text: string; attachments?: readonly string[]; attachmentRefs?: readonly AttachmentRef[]; mail?: readonly NoticeMail[]; pending?: { id: string; content: readonly PromptBlock[] | null }; /** Put back from that provider's own file of the conversation (core/put-back.ts, Tynn #1251). */ recoveredFrom?: 'claude' | 'codex' }
     /**
      * A queued message's receipt. Separate rows preserve the original message, time and append-only wire. `unconfirmed`:
      * steered into a running turn with an uncertain outcome (Codex, Tynn #440) — maybe delivered, so never sent again.

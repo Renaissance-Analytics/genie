@@ -1,5 +1,6 @@
 import { renameOver } from './atomic-rename.js';
 import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { lstat, mkdir, open, readFile, rename, stat, truncate, unlink, writeFile, type FileHandle } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { FileSessionStore, Thread, type JsonObject, type SessionStore } from '@particle-academy/prism-harness';
@@ -490,6 +491,111 @@ export class ThreadStore extends FileSessionStore {
         }
     }
 
+    /** How far this agent's record has been compared with the provider's file of that conversation (core/put-back.ts); `null` = never. */
+    async comparedUpTo(key: string, threadId: string): Promise<number | null> {
+        try {
+            const kept = JSON.parse(await readFile(this.#comparedFile(key), 'utf8')) as { thread?: unknown; at?: unknown };
+            return kept.thread === threadId && typeof kept.at === 'number' ? kept.at : null;
+        } catch { return null; }
+    }
+
+    async setComparedUpTo(key: string, threadId: string, at: number): Promise<void> {
+        const file = this.#comparedFile(key), temp = `${file}.${process.pid}.tmp`;
+        await writeFile(temp, JSON.stringify({ v: 1, thread: threadId, at }), 'utf8');
+        await renameOver(temp, file);
+    }
+
+    #comparedFile(key: string): string { return join(this.#directory, `${ledgerName(key)}.compared.json`); }
+
+    /**
+     * ROWS PUT IN BETWEEN TWO THAT ARE THERE (Tynn #1251): `rows` by the position they follow. No stored row is changed, moved or
+     * numbered again: every line of the file is written again as it is, with the new ones between, beside it, and the whole takes its
+     * place at once. Their positions are fractions between their neighbours', so positions still only grow. After the last row they are
+     * ordinary rows. Under the chat's lock, so no write lands meanwhile; a position that is nowhere puts nothing in.
+     */
+    async putIn(key: string, rows: ReadonlyMap<number, readonly PutRow[]>): Promise<void> {
+        await this.indexing(key);
+        await this.withLock(key, async () => {
+            const want = new Map(rows);
+            const active = this.logFile(key), list = await this.#index(key);
+            await this.#repairTail(key, active);
+            let newest = true;
+            for (const [path, segment] of [[active, null] as const, ...[...list].reverse().map((seg) => [join(this.#directory, seg.file), seg] as const)]) {
+                if (want.size === 0) break;
+                const here = new Map<number, readonly PutRow[]>();
+                let last: number | null = null;
+                for await (const lines of linesFromEndOf(path)) {
+                    for (const line of lines) {
+                        const at = recordedLine(line)?.position;
+                        if (at === undefined) continue;
+                        last ??= at;
+                        const mine = want.get(at);
+                        if (mine !== undefined) { here.set(at, mine); want.delete(at); }
+                    }
+                    if (want.size === 0) break;
+                }
+                const after = newest && last !== null ? here.get(last) : undefined;
+                if (after !== undefined) here.delete(last!);
+                if (last !== null) newest = false;
+                if (here.size > 0) await this.#putInFile(key, path, segment, here);
+                if (after !== undefined) {
+                    const length = (await this.logLength(key)) ?? 0;
+                    await this.appendLog(key, after.map((row, n) => ({ position: length + n + 1, message: row.message, run_id: null, recorded_at: row.at })));
+                }
+            }
+        });
+        if ((await this.#index(key)).some((seg) => seg.summary === null)) this.#summarise(key);
+    }
+
+    async #putInFile(key: string, path: string, segment: Segment | null, rows: ReadonlyMap<number, readonly PutRow[]>): Promise<void> {
+        // One name: what a Genie that was killed left half written is written over by the next.
+        const temp = `${path}.put-back.tmp`, { mode } = await stat(path);
+        const between = (from: number, to: number, fresh: readonly PutRow[]): Buffer =>
+            Buffer.from(fresh.map((row, n) => `${JSON.stringify({ position: from + ((to - from) * (n + 1)) / (fresh.length + 1), message: row.message, run_id: null, recorded_at: row.at })}\n`).join(''), 'utf8');
+        const out = await open(temp, 'w', mode);
+        let added = 0, bytes = 0;
+        try {
+            let held: Buffer[] = [], size = 0;
+            const write = async (data: Buffer, now = false): Promise<void> => {
+                held.push(data); size += data.length; bytes += data.length;
+                if (size < CHUNK_BYTES && !now) return;
+                await out.writeFile(Buffer.concat(held));
+                held = []; size = 0;
+            };
+            let waits: { readonly after: number; readonly rows: readonly PutRow[] } | null = null;
+            for await (const line of wholeLines(path)) {
+                const at = recordedLine(line.at(-1) === 0x0a ? line.subarray(0, -1) : line)?.position;
+                if (waits !== null && at !== undefined) { await write(between(waits.after, at > waits.after ? at : Math.floor(waits.after) + 1, waits.rows)); waits = null; }
+                await write(line);
+                const mine = at === undefined ? undefined : rows.get(at);
+                if (mine !== undefined && at !== undefined) { waits = { after: at, rows: mine }; added += mine.length; }
+            }
+            // The last row of an older segment: the next one's first follows it.
+            if (waits !== null) await write(between(waits.after, Math.floor(waits.after) + 1, waits.rows));
+            await write(Buffer.alloc(0), true);
+            await out.sync();
+        } catch (error) {
+            await out.close();
+            await unlink(temp).catch(() => undefined);
+            throw error;
+        }
+        await out.close();
+        const before = segment === null ? null : { ...segment };
+        if (segment !== null) {
+            // Its count first: one that is too high only leaves positions out, one too low would give a position twice.
+            Object.assign(segment, { lines: segment.lines + added, bytes, summary: null });
+            await this.#saveIndex(key, await this.#index(key));
+        }
+        try {
+            await renameOver(temp, path);
+        } catch (error) {
+            if (segment !== null && before !== null) { Object.assign(segment, before); await this.#saveIndex(key, await this.#index(key)).catch(() => undefined); }
+            throw error;
+        }
+        await unlink(`${path}${LOG_SIDECAR}`).catch(() => undefined);
+        if (segment === null) this.#counts.delete(key);
+    }
+
     /** Every line, oldest first, across the segments and the active log: the WHOLE read (`Thread.messages`). */
     override async readLog(key: string): Promise<JsonObject[] | null> {
         const segments = await this.#index(key);
@@ -508,6 +614,7 @@ export class ThreadStore extends FileSessionStore {
             await unlink(join(this.#directory, `${seg.file}${LOG_SIDECAR}`)).catch(() => undefined);
         }
         await unlink(this.#indexFile(key)).catch(() => undefined);
+        await unlink(this.#comparedFile(key)).catch(() => undefined);
         await unlink(`${this.logFile(key)}${LOG_SIDECAR}`).catch(() => undefined);
         await this.#clearAttachments(key);
         this.#segments.set(key, []);
@@ -714,7 +821,39 @@ async function endsLine(handle: FileHandle, size: number): Promise<boolean> {
  * throws nothing, its Conversation tab was empty for four releases while every surface
  * downstream got blamed first.
  */
-/** Stub (Tynn #1251, part 2). */
+/** What a stored line is, read with as little of it as says so: its place, its time and, when it holds something said, that. `null` = not a row. */
+export function recordedLine(line: Buffer): { readonly position: number; readonly at: number; readonly said: StreamEvent | null } | null {
+    const head = /^\{"position":(\d+(?:\.\d+)?),"message":\{"kind":"([a-z_]+)"/.exec(line.toString('latin1', 0, 96));
+    const tail = /"recorded_at":"([^"]+)"\}$/.exec(line.toString('latin1', Math.max(0, line.length - 64)));
+    const says = (kind: unknown): boolean => kind === 'message' || kind === 'divider';
+    const at = tail === null ? NaN : Date.parse(tail[1]!);
+    if (head !== null && Number.isFinite(at) && !says(head[2])) return { position: Number(head[1]), at, said: null };
+    let entry: { position?: unknown; message?: Record<string, unknown> | null; recorded_at?: unknown } | null;
+    try { entry = JSON.parse(line.toString('utf8')) as typeof entry; } catch { return null; }
+    const position = entry?.position, message = entry?.message, when = Date.parse(String(entry?.recorded_at));
+    if (typeof position !== 'number' || !Number.isFinite(when)) return null;
+    return { position, at: when, said: says(message?.['kind']) && message?.['unserialisable'] !== true ? (message as unknown as StreamEvent) : null };
+}
+
+/** A file's lines, oldest first, each with its newline: what is written again is byte for byte what was read. */
+async function* wholeLines(path: string): AsyncGenerator<Buffer> {
+    let carry: Buffer[] = [];
+    for await (const chunk of createReadStream(path, { highWaterMark: CHUNK_BYTES }) as AsyncIterable<Buffer>) {
+        let from = 0;
+        for (let nl = chunk.indexOf(0x0a); nl !== -1; nl = chunk.indexOf(0x0a, from)) {
+            yield Buffer.concat([...carry, chunk.subarray(from, nl + 1)]);
+            carry = [];
+            from = nl + 1;
+        }
+        if (from < chunk.length) carry.push(chunk.subarray(from));
+    }
+    if (carry.length > 0) yield Buffer.concat(carry);
+}
+
+/** A row to put in: what it says, and when that was said. */
+type PutRow = { readonly message: JsonObject; readonly at: string };
+
+/** The field a row put back from the provider's own file names that provider in (core/put-back.ts, Tynn #1251). */
 export const RECOVERED_FIELD = 'recoveredFrom';
 
 /** The field a recorded row names the run that wrote it in (stripped when the row is read back). */

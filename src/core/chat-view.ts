@@ -97,7 +97,7 @@ export interface ChatMessage {
     carried?: string;
     /** The names of the files sent with it (your message only); absent when there were none. */
     attachments?: readonly string[];
-    /** Stub (Tynn #1251, part 2). */
+    /** Put back from that provider's own file, by the provider's name: this chat was not being saved when it was said (Tynn #1251). */
     putBackFrom?: string;
     /** The images among them the host kept (Tynn #642): what a pill asks for to show its image. Absent when none was kept. */
     attachmentRefs?: readonly AttachmentRef[];
@@ -330,6 +330,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             ...(queued ? { silentSince: lastOutputAt } : {}),
             // Waiting for its move (Tynn #1089): the run it waits in is on another account than the active one.
             ...(queued && detail.session?.account?.movesTo && detail.session.account.stays === undefined ? { movingTo: detail.session.account.movesTo.label } : {}),
+            ...(e.recoveredFrom ? { putBackFrom: e.recoveredFrom === 'codex' ? 'Codex' : 'Claude Code' } : {}),
             ...(e.attachments && e.attachments.length > 0 ? { attachments: e.attachments } : {}),
             ...(e.attachmentRefs && e.attachmentRefs.length > 0 ? { attachmentRefs: e.attachmentRefs } : {}), ...(waits ? { waiting: waits } : {}) });
     }
