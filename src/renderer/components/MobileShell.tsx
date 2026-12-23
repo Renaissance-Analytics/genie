@@ -375,6 +375,8 @@ export interface MobileAgentProps {
     onResumeLimit: () => void;
     /** What this agent waits on you for — answerable here. */
     needs?: readonly DeckItem[] | undefined;
+    /** The last answer the host would not take (Tynn #1255): its card is back, and says why. */
+    refusedAnswer?: RefusedAnswer | null | undefined;
     answering?: string | null | undefined;
     onAnswer?: ((item: DeckItem, optionId: string, note?: string) => void) | undefined;
     /** Why the last send did not land, in words (the message and its files are kept to send again). */
@@ -455,7 +457,7 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, hostName, readOnly = false, onResumeLimit, needs = [], answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, draft = '', onDraftTaken }: MobileAgentProps) {
+export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, hostName, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
     // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
     // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
@@ -643,7 +645,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     <h2 className="text-xs font-semibold text-[var(--warning)]">Waiting on you</h2>
                     {needs.map((item) => (
                         <div key={item.id} data-mobile-item={item.id}>
-                            <NeedsYou item={item} host={detail.agent.name} answering={answering} onAnswer={(i, o, n) => onAnswer?.(i, o, n)} onAnswerForm={onAnswerForm} onTell={onTell} label={null} workspace={null} />
+                            <NeedsYou item={item} host={detail.agent.name} answering={answering} refused={refusedAnswer} onAnswer={(i, o, n) => onAnswer?.(i, o, n)} onAnswerForm={onAnswerForm} onTell={onTell} label={null} workspace={null} />
                         </div>
                     ))}
                 </section>
