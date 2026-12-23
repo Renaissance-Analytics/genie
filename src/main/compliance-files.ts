@@ -235,7 +235,7 @@ export class ComplianceFiles {
         const seen = await this.#ports.seen(from);
         if ((await this.#ports.held.agreed(workspaceId, seen)) || seen.visibility === 'private') return null;
         const helps = answer === 'not-ignored' && !(await this.#ports.tracked(from, file).catch(() => true));
-        return { told: seen.visibility, repo: seen.repo, line: helps ? ignoreLine(folder, from)?.line ?? null : null };
+        return { told: seen.visibility, repo: seen.repo, line: helps ? ignoreLine(folder, from)?.line ?? null : null, tracked: false };
     }
 
     /** Adds the line, and asks git whether it did it. Why not, or null. */

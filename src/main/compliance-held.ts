@@ -27,6 +27,8 @@ export interface Hold {
     readonly told: 'public' | 'not_known';
     readonly repo: string;
     readonly line: string | null;
+    /** Git already has the file, and it can be taken out. */
+    readonly tracked: boolean;
 }
 
 interface Asking extends Hold {
@@ -76,7 +78,7 @@ export class ComplianceHeld {
             const waiting = this.#waiting.get(workspaceId) ?? [];
             const workspaceName = this.#ports.workspaceName(workspaceId);
             if (waiting.length === 0 || workspaceName === null) return [];
-            const asked: Asked = { id: idOf(workspaceId, a), workspaceId, workspaceName, told: a.told, line: a.line, at: a.at, failed: a.failed, waiting: [...new Set(waiting.map((w) => w.what))] };
+            const asked: Asked = { id: idOf(workspaceId, a), workspaceId, workspaceName, told: a.told, line: a.line, tracked: a.tracked, at: a.at, failed: a.failed, waiting: [...new Set(waiting.map((w) => w.what))] };
             return [consentItem(asked)];
         });
     }

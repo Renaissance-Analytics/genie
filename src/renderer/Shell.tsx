@@ -271,6 +271,8 @@ export interface ShellProps {
     loadAttachment?: ((agentId: string, attachmentId: string) => Promise<AttachmentReply>) | undefined;
     /** What applies in a workspace (Tynn #518): the host's, in this window or another machine's. */
     compliance?: GenieBridge['compliance'] | undefined;
+    /** What waits before it is saved there, answered on the page (Tynn #519); absent = not this person's to decide. */
+    onAnswerCompliance?: ((item: DeckItem, optionId: string) => Promise<string | null>) | undefined;
     /** The Tynn tab's door to Tynn (genie#1295); absent = no Tynn tab in this window. */
     tynnBoard?: TynnTabHost | undefined;
     /** The Tynn tab's Issues (genie#1295 I1); absent = the tab has no Issues page in this window. */

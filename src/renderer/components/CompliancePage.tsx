@@ -2,6 +2,7 @@ import { Badge, Button, Callout, Card, Icon, Select, Skeleton } from '@particle-
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import { helpFor, PROFILE_PATH, type AnsweredBy, type YesNo } from '../../core/compliance/profile.js';
 import type { AnsweredQuestion, ObligationStanding, RuledOut } from '../../core/compliance/scope.js';
+import type { DeckItem } from '../../core/deck.js';
 import type { Obligation, ObligationNature } from '../../core/compliance/types.js';
 import { complianceView, mendWords, nextQuestion, type AskedQuestion, type ComplianceBridge, type LeftOutGroup, type RecordReply } from '../../core/compliance-view.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
@@ -25,6 +26,10 @@ export interface ComplianceBodyProps {
     readonly onOpenFile?: ((path: string) => void) | undefined;
     /** The workspace's agent, and its chat with these words ready to send. */
     readonly ask?: { readonly name: string; readonly run: (text: string) => void } | undefined;
+    /** What waits for a person before it is saved here (compliance-view.ts `waitingHere`). */
+    readonly waiting?: DeckItem | null | undefined;
+    /** Answers it on the host: null once it is done, else why not. Absent: this person may not (the host's owner decides). */
+    readonly onAnswerWaiting?: ((item: DeckItem, optionId: string) => Promise<string | null>) | undefined;
 }
 
 export interface ComplianceSurfaceProps extends Omit<ComplianceBodyProps, 'workspaceId'> {

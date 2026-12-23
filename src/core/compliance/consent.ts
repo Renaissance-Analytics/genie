@@ -35,6 +35,7 @@ export function choiceOnceSeen(choice: WriteChoice, seen: RepoSeen): WriteChoice
 
 export const COMPLIANCE_DECK_PREFIX = 'genie:compliance:';
 export const COMPLIANCE_IGNORE_OPTION = 'ignore';
+export const COMPLIANCE_UNTRACK_OPTION = 'untrack';
 export const COMPLIANCE_WRITE_OPTION = 'write';
 export const COMPLIANCE_DROP_OPTION = 'drop';
 
@@ -52,6 +53,8 @@ export interface Asked {
     readonly waiting: readonly string[];
     /** The line Genie would add to `.gitignore`, or null when a line there would not help. */
     readonly line: string | null;
+    /** Git already has the files, and Genie can have it leave them out. */
+    readonly tracked: boolean;
     readonly at: number;
     /** Why an answer did not do it. */
     readonly failed: string | null;

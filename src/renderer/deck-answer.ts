@@ -12,3 +12,8 @@ export function answerDeckForm(features: Pick<GenieBridge['features'], 'act'>, i
     // Images pasted into the notes (Tynn #1105) go with it; the bridge stages their bytes.
     return features.act({ kind: 'deck.answerForm', item, selections, notes, note: '', ...(images && images.length > 0 ? { images } : {}) });
 }
+
+/** A person's answer to one of the host's own items: null once it is done, else why not, in words (Tynn #519). */
+export async function answerWaiting(_features: Pick<GenieBridge['features'], 'act'>, _item: DeckItem, _optionId: string, _took?: (data: FeatureData) => void): Promise<string | null> {
+    return 'not built yet';
+}
