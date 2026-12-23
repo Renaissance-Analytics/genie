@@ -183,6 +183,21 @@ describe('what the person chooses, Genie does', () => {
         expect([git('ls-files'), saved()]).toEqual(['', 1]);
     });
 
+    it('taken out where `.ai` is a repository of its own, the page names the folder the warning named', async () => {
+        await mkdir(inShop('.ai/compliance'), { recursive: true });
+        await writeFile(inShop(PROFILE), '{"version":1,"answers":{}}');
+        const inner = (...args: string[]) => execFileSync('git', args, { cwd: inShop('.ai'), stdio: 'pipe' }).toString();
+        inner('init');
+        inner('add', '.');
+        await page();
+        await warned();
+        expect(warning()!.textContent).toContain('the whole compliance/ folder out of git');
+        await click(option('untrack'));
+        await until('it is saved', () => at('[data-compliance-settled="untrack"]') !== null);
+        expect(at('[data-compliance-settled]')!.textContent).toMatch(/^Saved[.] Git leaves out all of compliance[/][.] /);
+        expect([inner('ls-files'), saved()]).toEqual(['', 1]);
+    });
+
     it('"Write anyway" saves it; "Don’t save" does not, says so, and the question is still asked', async () => {
         await page();
         const first = asking();

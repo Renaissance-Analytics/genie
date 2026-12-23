@@ -321,12 +321,18 @@ describe('files git already has (Tynn #519)', () => {
     const named = (item: DeckItem | undefined) => /the whole (.+?) folder out of git/.exec(outOf(item))?.[1] ?? null;
 
     it.each([
-        ['the workspace is the repository', '.ai/compliance/'],
-        ['`.ai` is a repository of its own', 'compliance/'],
-        ['the workspace is inside a larger one', 'packages/my app/.ai/compliance/'],
-    ])('the card names the folder that is given to git, and all of it and nothing else goes: %s (Tynn #1207)', async (_where, expected) => {
+        ['the workspace is the repository', '.ai/compliance/', ''],
+        ['`.ai` is a repository of its own', 'compliance/', ''],
+        // Genie works from the workspace there too: its own `.gitignore` gets the line, and git is given the path from it.
+        ['the workspace is inside a larger one', '.ai/compliance/', 'packages/my app/'],
+    ])('the card names the folder that is given to git, and all of it and nothing else goes: %s (Tynn #1207)', async (_where, expected, inside) => {
         const top = folder;
-        if (expected.startsWith('packages/')) folder = join(top, 'packages', 'my app');
+        if (inside !== '') {
+            // The larger one has a folder of that name too, which is not this workspace's.
+            await mkdir(join(top, '.ai', 'compliance'), { recursive: true });
+            await writeFile(join(top, '.ai', 'compliance', 'theirs.txt'), 'x');
+            folder = join(top, 'packages', 'my app');
+        }
         await mkdir(at('.ai/compliance/reports'), { recursive: true });
         await writeFile(at(PROFILE), OLD);
         for (const beside of ['.ai/compliance/reports/old.md', '.ai/compliance/notes.txt', '.ai/compliance-notes.txt', '.ai/other.txt']) await writeFile(at(beside), 'x');
@@ -349,8 +355,9 @@ describe('files git already has (Tynn #519)', () => {
         await g.host.answer('shop', NO, 'person');
         expect(named(g.held.items()[0])).toBe(expected);
         await g.press('untrack');
-        expect(before.filter((path) => path.startsWith(expected))).toHaveLength(3);
-        expect(has()).toEqual(before.filter((path) => !path.startsWith(expected)));
+        expect(before.filter((path) => path.startsWith(inside + expected))).toHaveLength(3);
+        expect(has()).toEqual(before.filter((path) => !path.startsWith(inside + expected)));
+        expect(has().includes('.ai/compliance/theirs.txt')).toBe(inside !== '');
     });
 
     it('says that reports go too when git has some, and only then (Tynn #1207)', async () => {

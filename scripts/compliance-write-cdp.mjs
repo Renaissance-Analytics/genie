@@ -423,9 +423,9 @@ try {
         const why = c[0].querySelector('[data-approval-why]');
         why?.scrollIntoView({ block: 'center' });
         const r = why?.getBoundingClientRect();
-        return { text: why?.textContent ?? '', buttons: [...c[0].querySelectorAll('button')].map((b) => b.textContent.trim()), whole: Boolean(r && r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth), wide: document.documentElement.scrollWidth > innerWidth };
+        return { text: why?.textContent ?? '', buttons: [...c[0].querySelectorAll('[data-approval-option]')].map((b) => { const own = b.cloneNode(true); own.querySelector('[data-key-hint]')?.remove(); return own.textContent.trim(); }), whole: Boolean(r && r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth), wide: document.documentElement.scrollWidth > innerWidth };
     }), 45_000);
-    check(onPhone?.text.includes(FOLDER) === true && onPhone.text.includes(REPORTS) && onPhone.buttons.includes('Take out of git') && onPhone.whole && !onPhone.wide, '14-the-phone-names-the-folder-and-the-reports-in-full', JSON.stringify(onPhone));
+    check(onPhone?.text.includes(FOLDER) === true && onPhone.text.includes(REPORTS) && onPhone.buttons.join('|') === 'Take out of git|Write anyway|Don’t save' && onPhone.whole && !onPhone.wide, '14-the-phone-names-the-folder-and-the-reports-in-full', JSON.stringify(onPhone));
     await shot('14-phone-git-has-a-report-too');
 } catch (error) {
     check(false, 'the-check-threw', error instanceof Error ? error.stack ?? error.message : String(error));
