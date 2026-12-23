@@ -17,6 +17,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { twoGenies, until } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/remote-long-chat');
@@ -81,6 +82,7 @@ try {
     check(!OLD || g.host.version !== g.viewer.version, '0a-CONTROL-the-host-is-the-older-release', g.host.version);
     check(bytes > 6 * RELAY_FRAME_TEXT, '0b-CONTROL-the-chat-is-many-frames-long', `${Math.round(bytes / 1024)} KB`);
     const remote = await g.connect();
+    await closeWhatsNew((e) => remote.evaluate(e));
     const listed = await until(() => remote.evaluate(() => /atlas/.test(document.body.textContent) && /bolt/.test(document.body.textContent)), 60_000);
     check(listed === true, '1-the-host-lets-them-in-and-its-agents-show');
 
@@ -111,6 +113,8 @@ try {
         check(await remote.evaluate(() => { const b = document.querySelector('[data-chat-loaded] [data-action="agent-read-retry"]'); if (!b) return false; b.click(); return true; }), '4b-retry-is-pressed');
         const back = await until(async () => { const c = await remote.evaluate(CHAT); return c.loaded && /tick \d/.test(c.newest) ? c : null; }, 30_000);
         check(back !== null, '4c-it-is-read-when-it-can-be', back?.newest.slice(-60) ?? JSON.stringify(await remote.evaluate(READ)));
+        const both = await until(async () => { const r = await remote.evaluate(READ); return r.page === null && r.chat === null && (await remote.evaluate(CHAT)).rows > 0 ? r : null; }, 30_000);
+        check(both !== null, '4d-the-agent-view-is-read-with-it', JSON.stringify(both ?? await remote.evaluate(READ)));
         await remote.shot(join(OUT, '4-after-retry.png'));
     } else {
         const c = await until(async () => { const now = await remote.evaluate(CHAT); return now.loaded && now.newest.includes('too large to show here') ? now : null; }, 60_000);

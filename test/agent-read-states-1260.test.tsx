@@ -43,6 +43,24 @@ describe('what a window knows of a read', () => {
         expect([shown.detail?.agent.id, shown.resolved, shown.problem]).toEqual([id, true, undefined]);
     });
 
+    it('Retry in one place reads it in the other too: the chat and the page never say two things of one agent', async () => {
+        const seen: Record<string, ReturnType<typeof useAgentDetail>> = {};
+        function Place({ bridge, name, of }: { bridge: GenieBridge; name: string; of: string }) { seen[name] = useAgentDetail(bridge, of, false); return null; }
+        const other = `${id}_other`;
+        let refused = true;
+        const agentDetail = vi.fn(async (a: string) => { if (refused || a === other) throw new Error(WHY); return detail(); });
+        const bridge = { agentDetail, subscribe: () => () => {}, subscribeAgent: () => () => {} } as unknown as GenieBridge;
+        await draw(<><Place bridge={bridge} name="page" of={id} /><Place bridge={bridge} name="chat" of={id} /><Place bridge={bridge} name="other" of={other} /></>);
+        expect([seen.page?.problem?.reason, seen.chat?.problem?.reason, seen.other?.problem?.reason]).toEqual([WHY, WHY, WHY]);
+        refused = false;
+        await act(async () => { seen.chat!.problem!.retry(); });
+        expect([seen.chat?.detail?.agent.id, seen.chat?.problem]).toEqual([id, undefined]);
+        expect([seen.page?.detail?.agent.id, seen.page?.problem]).toEqual([id, undefined]);
+        // CONTROL: another agent's is left as it is, and nothing is read twice.
+        expect(seen.other?.problem?.reason).toBe(WHY);
+        expect(agentDetail.mock.calls.map(([a]) => a)).toEqual([id, id, other, id, id]);
+    });
+
     it('what is shown stays when it is not kept up any more, with why, until it is again', async () => {
         let say: (reason: string | null) => void = () => {};
         const bridge = { agentDetail: async () => detail(), subscribe: () => () => {}, subscribeAgent: (_a: string, _c: unknown, onProblem: typeof say) => { say = onProblem; return () => {}; } } as unknown as GenieBridge;
