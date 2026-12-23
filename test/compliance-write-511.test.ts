@@ -375,8 +375,13 @@ describe('what waits', () => {
     });
 
     it('given again waits once: the last one of the same person to the same question, and room is made for it', async () => {
-        repo(HUB);
-        const g = run({ 'example/shop': false }), waiting = () => g.held.asked(g.held.items()[0]!.id)!.waiting.length;
+        // No git here: a hundred writes would ask it hundreds of times.
+        await mkdir(at('.git'));
+        const held = new ComplianceHeld({ file: null, workspaceName: () => 'Shop' });
+        const files = new ComplianceFiles({ held, gitIgnored: async () => 'not-ignored', tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) });
+        const host = new ComplianceHost({ folderOf: () => folder, files, today: () => '2026-12-23' });
+        const g = { held, host, write: () => host.writeReport('shop', review()), press: (option: string) => files.answer(held.items()[0]!.id, option) };
+        const waiting = () => held.asked(held.items()[0]!.id)!.waiting.length;
         await g.write();
         for (let i = 0; i < 60; i++) expect(await g.host.answer('shop', { 'Q-CARD-DATA': i % 2 ? 'yes' : 'no' }, 'person')).toMatchObject({ ok: false, held: 'public' });
         expect(waiting()).toBe(2);

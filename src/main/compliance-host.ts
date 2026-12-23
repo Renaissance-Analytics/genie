@@ -195,7 +195,7 @@ export class ComplianceHost {
         const changes = profileChangesOf(given, questionsOf(this.#shown()));
         if (changes === null) return { ok: false, reason: 'Each answer names a question there is, with yes, no, or null to take it back.' };
         return this.#files.change({ workspaceId, folder }, PROFILE_FILE, (found) => withAnswers(profileOf(found), changes, by, this.#today()),
-            agentId === null ? null : { agentId, what: `your answers to ${[...changes.keys()].join(', ')}` });
+            agentId === null ? null : { agentId, what: `your answers to ${[...changes.keys()].join(', ')}` }, JSON.stringify([by, agentId, [...changes.keys()].sort()]));
     }
 
     /**

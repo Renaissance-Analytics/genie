@@ -492,9 +492,10 @@ function NotSaved({ what, host, touch }: { what: Unsaved; host: Compliance; touc
                 <p className="font-medium">{what.held ? 'Not saved yet' : 'Not saved'}</p>
                 <p className="text-[13px]">{`${question.ask} ${answer === null ? 'Taken back' : WORD[answer]}.`}</p>
                 <p className="text-[13px]">{what.reason}</p>
+                {what.held ? <p className="text-[13px]">It keeps waiting when you hide this.</p> : null}
                 <Actions>
                     <Button size={touch ? 'md' : 'xs'} type="button" icon="refresh-cw" data-action="try-again" disabled={busy} loading={busy && host.saving?.question.id === question.id} onClick={() => host.answer({ question, answer })} className={thumb(touch)}>Try again</Button>
-                    <Button size={touch ? 'md' : 'xs'} variant="ghost" type="button" data-action="put-away" disabled={busy} onClick={host.putAway} className={thumb(touch)}>Not now</Button>
+                    <Button size={touch ? 'md' : 'xs'} variant="ghost" type="button" data-action="put-away" disabled={busy} onClick={host.putAway} className={thumb(touch)}>{what.held ? 'Hide' : 'Not now'}</Button>
                 </Actions>
             </Callout>
         </div>
