@@ -24,7 +24,8 @@ export interface SeenReview {
     readonly id: string;
     readonly title: string;
     readonly says: string;
-    readonly running: (RunProgress & { readonly by: AnsweredBy; readonly agent: string; readonly started: string }) | null;
+    /** `id`: the run's own. Another run of the same review has another. */
+    readonly running: (RunProgress & { readonly id: string; readonly by: AnsweredBy; readonly agent: string; readonly started: string }) | null;
     /** How the last one ended. */
     readonly last: HistoryRow | null;
     /** Its last report, whatever came after. */

@@ -41,6 +41,8 @@ const one = findings('gap-review', { id: 'CTRL-GOV-01', state: 'seen', text: 'A 
 const seen = async (g: Reviews, workspace = 'shop') => { const r = await g.host.reviews(workspace); if (!r.ok) throw new Error(r.reason); return r as Extract<ReviewsReply, { ok: true }>; };
 const gap = async (g: Reviews): Promise<SeenReview> => (await seen(g)).reviews.find((r) => r.id === GAP)!;
 const over = async (g: Reviews) => { await until('it is over', async () => (await gap(g)).running === null); return gap(g); };
+/** The run of the gap review that is going now, by its own id: what Stop names (Tynn #1201). */
+const going = async (g: Reviews): Promise<string> => (await gap(g)).running!.id;
 /** A person's run of the gap review, up to where its agent works on it. */
 const run = async (g: Reviews) => { const n = g.prompts.length; expect(await g.host.runAsPerson('shop', GAP, 'person')).toEqual({ ok: true }); await until('the prompt', () => g.prompts.length > n); };
 
@@ -157,7 +159,7 @@ describe('a person stops one', () => {
     it('it says a person stopped it, and it leaves no report whatever comes back; the workspace\'s agent was asked nothing, so it is told nothing', async () => {
         const g = await genie();
         await run(g);
-        expect(await g.host.stop('shop', GAP)).toEqual({ ok: true });
+        expect(await g.host.stop('shop', await going(g))).toEqual({ ok: true });
         const after = await over(g);
         expect(after).toMatchObject({ report: null, last: { by: 'person', end: { kind: 'stopped' } } });
         g.reply('wren', one);
@@ -172,7 +174,7 @@ describe('a person stops one', () => {
         const g = await genie();
         await g.host.run('shop', GAP, { id: 'agent-lark', name: 'lark' });
         await until('the prompt', () => g.prompts.length === 1);
-        await g.host.stop('shop', GAP);
+        await g.host.stop('shop', await going(g));
         expect((await over(g)).last).toMatchObject({ by: 'agent', end: { kind: 'stopped' } });
         await until('the mail', () => g.mails.length > 0);
         await new Promise((r) => setTimeout(r, 50));
@@ -186,10 +188,11 @@ describe('a person stops one', () => {
         await run(g);
         g.reply('wren', one);
         await at;
-        expect(await g.host.stop('shop', GAP)).toEqual({ ok: false, reason: expect.stringMatching(/report is being saved/) });
+        const id = await going(g);
+        expect(await g.host.stop('shop', id)).toEqual({ ok: false, over: true, reason: expect.stringMatching(/report is being saved/) });
         let_go();
         expect((await over(g)).last).toMatchObject({ end: { kind: 'report' } });
-        expect(await g.host.stop('shop', GAP)).toEqual({ ok: false, reason: expect.stringMatching(/not running/) });
+        expect(await g.host.stop('shop', id)).toEqual({ ok: false, over: true, reason: expect.stringMatching(/not running/) });
     });
 
     it('no agent can: the tool has no such action, and only the person\'s own call has the word', () => {
@@ -397,7 +400,7 @@ describe('on the one protocol', () => {
         await until('it is told', () => heard.length > 0);
         expect(heard[0]).toBe('shop');
         expect(await page.reviews('shop')).toMatchObject({ ok: true, reviews: [{ id: GAP, running: { by: 'person' } }, { running: null }] });
-        expect(await page.stop('shop', GAP)).toEqual({ ok: true });
+        expect(await page.stop('shop', await going(g))).toEqual({ ok: true });
         await over(g);
         expect(await page.guides('shop')).toMatchObject({ ok: true });
         expect(await page.report('shop', 'x')).toMatchObject({ ok: false });
@@ -426,8 +429,8 @@ describe('what the host says', () => {
     it('gives no result and asks nobody to edit a file', async () => {
         const g = await genie();
         const said: string[] = [];
-        const end = async (how: () => void) => { await run(g); how(); await over(g); };
-        await end(() => g.reply('wren', 'x')); await end(() => { void g.host.stop('shop', GAP); g.reply('wren', one); }); await end(() => g.quits('wren'));
+        const end = async (how: () => unknown) => { await run(g); await how(); await over(g); };
+        await end(() => g.reply('wren', 'x')); await end(async () => { await g.host.stop('shop', await going(g)); g.reply('wren', one); }); await end(() => g.quits('wren'));
         for (const h of (await seen(g)).history) if ('reason' in h.end) said.push(h.end.reason);
         said.push(...g.mails.map((m) => m.text));
         expect(said.length).toBeGreaterThan(2);

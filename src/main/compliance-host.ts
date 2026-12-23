@@ -142,7 +142,7 @@ export class ComplianceHost {
                 const now = kept.find((r) => r.flow === id && r.end === null), report = found.ok ? found.reports.find((r) => r.review === reviewOf(id)) : undefined;
                 return {
                     id, title, says, last: history.find((h) => h.flow === id) ?? null, report: report ? { id: report.id, on: report.on } : null,
-                    running: now?.progress ? { ...now.progress, by: now.by, agent: now.agent, started: now.started } : null,
+                    running: now?.progress ? { ...now.progress, id: now.id, by: now.by, agent: now.agent, started: now.started } : null,
                 };
             }),
             history: history.slice(0, SHOWN), older: Math.max(0, history.length - SHOWN), unread: found.ok ? null : found.reason, lost: this.#runs.lost(),

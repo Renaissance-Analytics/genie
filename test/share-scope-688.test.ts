@@ -232,7 +232,7 @@ const FAMILIES: Record<string, readonly Row[]> = {
         row('compliance.report', 'allow', ['tynn', '2026-12-23-gap-review'], [['fancy', '2026-12-23-gap-review']]),
         row('compliance.guides', 'allow', ['tynn'], [['fancy']]),
         row('compliance.run', 'allow', ['tynn', 'builtin:gap-review'], [['fancy', 'builtin:gap-review']]),
-        row('compliance.stop', 'allow', ['tynn', 'builtin:gap-review'], [['fancy', 'builtin:gap-review']]),
+        row('compliance.stop', 'allow', ['tynn', 'run-1'], [['fancy', 'run-1']]),
     ],
     inbox: [
         // A file to one of ITS agents, by id; another workspace's agent, or a name the host would resolve anywhere, is not.
