@@ -135,13 +135,17 @@ export function leftBehind(input: { readonly choice: FollowChoice; readonly foun
     return { key: list, words: `${list[0]!.toUpperCase()}${list.slice(1)} stayed with ${input.main}, so agents on ${input.on} run without ${count === 1 ? 'it' : 'them'}.` };
 }
 
+/** How keys start, as parts of a pattern. secret-scan.ts has a rule for each; its test keeps the two together. */
+export const KEY_PREFIXES: readonly string[] = [
+    'sk', 'pk', 'rk', 'whsec', 'ghp', 'gho', 'ghu', 'ghs', 'ghr', 'github_pat', 'glpat', 'xox[abeoprs]', 'npm', 'hf', 'gpk', 'rpk', 'AKIA', 'ASIA', 'AIza', 'ya29\\.', 'eyJ',
+];
+
 /**
  * WHETHER SOME TEXT MAY HOLD A KEY. A permission rule or a hook can be a whole command line, with a token typed into it. This errs
  * towards yes: what it catches stays with the main account, and the person is told.
  */
-export const KEY_PREFIXES: readonly string[] = [];
 const KEYISH: readonly RegExp[] = [
-    /\b(sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abprs]|npm|hf|AKIA|ASIA|AIza|ya29|eyJ)[-_A-Za-z0-9]{8,}/,
+    new RegExp(`\\b(?:${KEY_PREFIXES.join('|')})[-_A-Za-z0-9]{8,}`),
     /\b(bearer|basic)\s+\S{6,}/i,
     /(token|secret|passw(or)?d|pwd|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|credential|authorization)["']?\s*[=:]\s*["']?[^\s"'*)]{3,}/i,
     /--?(token|password|passwd|pass|secret|api-?key|key)[ =]["']?[^\s"'*)-]{3,}/i,
