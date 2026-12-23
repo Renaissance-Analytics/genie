@@ -17,6 +17,7 @@ import { sessionsDir } from '../src/main/paths.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost, type HostApi } from '../src/main/remote-host.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
+import { OlderChat, PHONE_OLDER } from '../src/renderer/older-chat.js';
 import { AgentWindows, connectRemote } from '../src/renderer/remote-bridge.js';
 import { allowEveryPairing } from './support/allow-every-pairing.js';
 
@@ -161,6 +162,30 @@ describe('before the newest rows a phone holds', () => {
         expect(calls).toBeGreaterThan(3);
         // A row its ledger no longer has: said, not answered with some other part of the conversation.
         expect(await host.olderMessages(id, { before: `${id}:9999` })).toEqual({ ok: false, reason: 'the conversation moved on meanwhile' });
+    });
+
+    it.each([
+        ['before it', MOBILE_TAIL + 6],
+        ['at it', MOBILE_TAIL - 1],
+    ])('a row that was put back has a place between two: every message once, with the phone’s window beginning %s (Tynn #1251)', async (_where, live) => {
+        const id = mintAgentId();
+        // Recorded 1 to 12, then one put back at 12.5: the newest recorded row the ledger holds. The run now going follows it.
+        const recorded: [number, string][] = [...Array.from({ length: 12 }, (_, i): [number, string] => [i + 1, `recorded ${i + 1}`]), [12.5, 'put back']];
+        const file = threadLogFile(sessionsDir(dir), id);
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, recorded.map(([position, text]) => `${JSON.stringify({ position, message: { ...said('agent', text), [RUN_FIELD]: 'run-old' }, recorded_at: new Date(Date.UTC(2026, 10, 1) + position * 1000).toISOString() })}\n`).join(''));
+        const ledger = [...recorded.map(([position, text]) => row(`${id}:h${position}`, said('agent', text))), ...Array.from({ length: live }, (_, i) => row(`${id}:${i}`, i < 4 ? said('agent', `live ${i}`) : tool(i)))];
+        const host = new SessionHost({ userData: dir, driverFor, processTree: tree });
+        hosts.push(host);
+        vi.spyOn(host, 'ledgerFor').mockReturnValue(ledger);
+        const window = ledger.slice(-MOBILE_TAIL);
+        // CONTROL: where the window begins is what this run says it is.
+        expect(window[0]!.id).toBe(live > MOBILE_TAIL ? `${id}:6` : `${id}:h12.5`);
+        const pages = new OlderChat((agentId, ask) => host.olderMessages(agentId as AgentId, ask), PHONE_OLDER);
+        pages.sync(id, window);
+        for (let n = 0; n < 20 && pages.pages.more && pages.pages.problem === null; n += 1) { pages.load(); await vi.waitFor(() => { expect(pages.pages.loading).toBe(false); }, { timeout: 10_000 }); }
+        expect(pages.pages).toMatchObject({ more: false, problem: null });
+        expect([...texts(pages.pages.rows), ...texts(window)]).toEqual([...recorded.map(([, text]) => text), 'live 0', 'live 1', 'live 2', 'live 3']);
     });
 
     it('a run of thousands of tool rows holds nothing to show: the log answers in the same request', async () => {
