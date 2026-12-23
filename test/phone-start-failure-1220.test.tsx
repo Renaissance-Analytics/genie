@@ -27,7 +27,7 @@ const session = (over: object): LiveSession => ({ running: true, turnState: 'idl
 const quit = (cause: StartCause) => session({ running: false, turnState: 'failed', failure: { reason: `Words of ${cause}.`, fixes: ['Restart'], start: failure(cause) } });
 const detail = (s: LiveSession | null): AgentDetail => ({ agent: { id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' } as AgentDetail['agent'], session: s, rows: [], turns: 0, cost: null, refusal: null });
 const show = (s: LiveSession | null, over: Partial<Parameters<typeof MobileAgent>[0]> = {}) =>
-    act(() => root.render(<MobileAgent detail={detail(s)} sending={false} onBack={() => {}} onSend={() => {}} onStart={() => {}} onResumeLimit={() => {}} onFixStart={async () => ({ ok: true })} {...over} />));
+    act(() => root.render(<MobileAgent detail={detail(s)} sending={false} onBack={() => {}} onSend={() => {}} onStart={() => {}} onResumeLimit={() => {}} onFixStart={async () => ({ ok: true })} hostName="studio" {...over} />));
 const q = <T extends Element = HTMLElement>(sel: string) => box.querySelector<T>(sel);
 const word = () => q('header [data-running]')!;
 const actions = () => [...box.querySelectorAll('footer [data-action], [data-mobile-start-failure] [data-action]')].map((b) => b.getAttribute('data-action'));
@@ -64,7 +64,7 @@ describe('an agent on the phone is running only while it runs', () => {
 });
 
 describe('the phone’s chat says why Claude Code did not start', () => {
-    for (const cause of ['too-old', 'signed-out', 'no-conversation', 'settings', 'unknown'] as const) {
+    for (const cause of ['too-old', 'no-conversation', 'settings', 'unknown'] as const) {
         it(`${cause}: the reason, Claude Code's line, the exit code and the desktop's one button`, async () => {
             const onFixStart = vi.fn(async () => ({ ok: false as const, reason: 'Not this time.' }));
             show(quit(cause), { onFixStart });
@@ -78,6 +78,21 @@ describe('the phone’s chat says why Claude Code did not start', () => {
             expect(q('[data-start-refused]')?.textContent).toBe('Not this time.');
         });
     }
+
+    it('signed out: the reason and its line, then where to sign in, by the name of the machine; nothing to press', () => {
+        show(quit('signed-out'));
+        const card = q('[data-mobile-start-failure]');
+        for (const words of ['Words of signed-out.', SAID, 'exit code 1', 'Sign in again in Genie on studio.']) expect(card?.textContent).toContain(words);
+        expect(card?.querySelector('button')).toBeNull();
+        // Start could only make it quit again; Genie brings it back once it is signed in.
+        expect(actions()).toEqual([]);
+    });
+
+    it('CONTROL: another cause has its button and names no machine', () => {
+        show(quit('too-old'));
+        expect(actions()).toEqual(['start-fix']);
+        expect(q('[data-mobile-start-failure]')?.textContent).not.toContain('studio');
+    });
 
     it('a phone that only reads: the reason, and nothing to press', () => {
         show(quit('unknown'), { readOnly: true });
@@ -107,15 +122,16 @@ describe('what the phone’s button does', () => {
         expect(did).toEqual(['graceful a1', 'fresh a1', 'toolchain.update', 'graceful a1']);
     });
 
-    it('Sign in again says where to press it, and starts no sign-in nobody can finish', async () => {
+    it('a sign-in is never started from a phone, which could not finish it', async () => {
         const { did, fixes } = phone();
-        expect(await fixStart('a1', 'sign-in', fixes)).toEqual({ ok: false, reason: 'The sign-in page opens on studio. Press Sign in again in Genie there.' });
+        expect(await fixStart('a1', 'sign-in', fixes)).toEqual({ ok: false, reason: 'Sign in again in Genie on studio.' });
         expect(did).toEqual([]);
     });
 
     it('is wired in the phone’s page, with whether it only reads', () => {
         const page = /<MobileAgent\s[^]*?\n {12}\/>/.exec(readFileSync('src/renderer/App.tsx', 'utf8'))?.[0] ?? '';
         expect(page).toContain('onFixStart={(fix) => fixStart(agentId, fix, phoneStartFixes(bridge, host))}');
+        expect(page).toContain('hostName={host}');
         expect(page).toContain('readOnly={remote.state?.readonly === true || remote.state?.viewOnly === true}');
     });
 });

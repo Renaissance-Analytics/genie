@@ -354,6 +354,8 @@ export interface MobileAgentProps {
     onStart: () => void;
     /** Claude Code did not start (Tynn #1220): the one button of its card. */
     onFixStart?: ((fix: StartFix) => Promise<StartFixAnswer>) | undefined;
+    /** The machine Genie runs on, by name: where a signed-out Claude Code is signed in again (Tynn #1220). */
+    hostName?: string | undefined;
     /** This phone only reads: the reason is shown, with nothing to press. */
     readOnly?: boolean | undefined;
     /** Resume now (Tynn #794): open this agent's provider login at once, while its rate limit holds it. */
