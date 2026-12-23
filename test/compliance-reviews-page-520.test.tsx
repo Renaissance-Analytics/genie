@@ -384,6 +384,7 @@ describe('what a review found', () => {
         await page(g);
         await tab('findings');
         await until('the report', () => at('[data-report]') !== null);
+        await click('[data-finding="CTRL-GOV-01"] [data-action="toggle-finding"]');
         expect(all('[data-report] a, [data-report] img, [data-report] b')).toEqual([]);
         expect(at('[data-report]')!.textContent).toMatch(/3 lines.*not shown/);
     });

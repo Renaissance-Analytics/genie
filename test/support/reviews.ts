@@ -10,6 +10,7 @@ import { ComplianceRuns } from '../../src/main/compliance-runs.js';
 import { FlowStore } from '../../src/main/flow-store.js';
 import { startFlowsEngine } from '../../src/main/flows-engine.js';
 import { FlowsService } from '../../src/main/flows-host.js';
+import { repoPlaces } from '../../src/main/repo-places.js';
 import { ReviewSessions } from '../../src/main/review-session.js';
 
 /*
@@ -62,7 +63,7 @@ export async function reviews(dir: string, over: ReviewsOver = {}) {
         resolve: () => ({ kind: 'none' }), agent: () => null,
         supervisor: { start: () => {}, status: () => null, onChange: () => () => {}, readLog: () => null, stop: () => null } as never,
         envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention: {} as never, trust: () => over.trust ?? 'trusted',
-        builtins: { report: (ws, given, agentId, settled) => host.writeReport(ws, given, agentId, settled), answers: { refusal: async () => null, save: async () => { throw new Error('not for a report'); } }, mail, runs, review },
+        builtins: { report: (ws, given, agentId, settled) => host.writeReport(ws, given, agentId, settled), answers: { refusal: async () => null, save: async () => { throw new Error('not for a report'); } }, look: (ws) => repoPlaces(join(dir, ws)), mail, runs, review },
     });
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });
     return {

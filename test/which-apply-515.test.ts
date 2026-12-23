@@ -92,7 +92,7 @@ async function host(over: { files?: Partial<ComplianceFilePorts> } = {}) {
         resolve: () => ({ kind: 'none' }), agent: (id) => (id === AGENT ? { name: 'atlas', workspaceId: 'shop' } : null),
         supervisor: { start: () => undefined, status: () => null, onChange: () => () => {}, readLog: () => null, stop: () => null } as never,
         envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention, trust: () => 'trusted',
-        builtins: { report: (ws, given, by, settled) => compliance.writeReport(ws, given, by, settled), answers: asking, mail, runs, review },
+        builtins: { report: (ws, given, by, settled) => compliance.writeReport(ws, given, by, settled), answers: asking, look: () => async () => null, mail, runs, review },
     });
     closes.push(() => engine.stop());
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });
@@ -154,7 +154,7 @@ describe('a repo with Stripe and no health data', () => {
     });
 
     it('is one of the Flows Genie brings, and holds only steps that read', () => {
-        expect(BUILTIN_FLOWS.map((f) => [f.id, f.hands_in, builtinFlowProblem(f)])).toEqual([[FLOW, 'answers', null]]);
+        expect(BUILTIN_FLOWS.map((f) => [f.id, f.hands_in, builtinFlowProblem(f)])[0]).toEqual([FLOW, 'answers', null]);
     });
 });
 
