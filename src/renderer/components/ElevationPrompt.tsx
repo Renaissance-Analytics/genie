@@ -10,6 +10,9 @@ import type { ElevationBridge, ElevationPromptEvent } from '../../core/elevation
  * THE PASSWORD IS NEVER KEPT HERE: the field is uncontrolled (no React state holds what is typed), it is read once on
  * Allow, emptied at once, and handed to the bridge's answer, which sends it to the host and nowhere else. Cancel says
  * so; a wrong password comes back as a NEW prompt (a new id, an empty field) saying it was not accepted.
+ *
+ * A CHECK OF WHO THE PERSON IS (Tynn #1193) is the same prompt in other words: it runs nothing and needs no administrator.
+ * Two can wait at once, a step and a check: the first is shown until it is over.
  */
 
 type Ask = Extract<ElevationPromptEvent, { kind: 'ask' }>;
@@ -19,7 +22,8 @@ export interface ElevationPromptProps {
 }
 
 export function ElevationPrompt({ elevation }: ElevationPromptProps) {
-    const [ask, setAsk] = useState<Ask | null>(null);
+    const [asks, setAsks] = useState<readonly Ask[]>([]);
+    const ask = asks[0] ?? null, identity = ask?.purpose === 'identity';
     const [sending, setSending] = useState(false);
     const [failed, setFailed] = useState<string | null>(null);
     const field = useRef<HTMLInputElement | null>(null);
@@ -27,13 +31,12 @@ export function ElevationPrompt({ elevation }: ElevationPromptProps) {
     useEffect(() => {
         if (!elevation) return;
         return elevation.onPrompt((event) => {
-            if (event.kind === 'ask') { setAsk(event); setSending(false); setFailed(null); return; }
-            setAsk((current) => (current?.id === event.id ? null : current));
+            setAsks((now) => (event.kind === 'ask' ? [...now.filter((a) => a.id !== event.id), event] : now.filter((a) => a.id !== event.id)));
         });
     }, [elevation]);
 
     // The field takes the keyboard when a prompt appears: the person clicked Install a moment ago and expects to type.
-    useEffect(() => { if (ask) field.current?.focus({ preventScroll: true }); }, [ask?.id]);
+    useEffect(() => { setSending(false); setFailed(null); if (ask) field.current?.focus({ preventScroll: true }); }, [ask?.id]);
 
     if (!ask || !elevation) return null;
 
@@ -41,7 +44,7 @@ export function ElevationPrompt({ elevation }: ElevationPromptProps) {
         setSending(true);
         setFailed(null);
         void elevation.answer(ask.id, password).then((taken) => {
-            if (!taken) { setSending(false); setFailed('Genie did not take the answer: the prompt may have expired. Start the step again.'); }
+            if (!taken) { setSending(false); setFailed('Genie did not take the answer: the prompt may have expired. Start it again.'); }
         }, () => { setSending(false); setFailed('Your answer did not reach Genie; check the connection and try again.'); });
     };
     const submit = (e: FormEvent): void => {
@@ -64,16 +67,16 @@ export function ElevationPrompt({ elevation }: ElevationPromptProps) {
                 onSubmit={submit}
                 className="flex w-[420px] max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-xl border border-[var(--warning)] bg-[var(--bg-1)] p-4 text-sm text-[var(--fg-1)] shadow-xl"
             >
-                <h2 id={`elevation-title-${ask.id}`} className="text-[15px] font-semibold">{`${ask.title}: your password`}</h2>
-                <p>
+                <h2 id={`elevation-title-${ask.id}`} className="text-[15px] font-semibold">{identity ? ask.title : `${ask.title}: your password`}</h2>
+                {identity ? <p>Type the password of this computer, so that Genie knows that it is you.</p> : <><p>
                     {'Genie needs your administrator password to change '}
                     <span data-elevation-items="" className="font-semibold">{ask.items.join(', ')}</span>
                     {' on this computer. It runs, once:'}
                 </p>
                 <ul data-elevation-commands="" className="flex flex-col gap-1 rounded-lg bg-[var(--bg-2)] p-2 font-mono text-xs">
                     {ask.commands.map((c, i) => <li key={i}>{c}</li>)}
-                </ul>
-                {ask.retry ? <p data-elevation-retry="" role="alert" className="text-[var(--danger)]">{`${ask.retry[0]!.toUpperCase()}${ask.retry.slice(1)}. Try again (try ${ask.attempt} of 3).`}</p> : null}
+                </ul></>}
+                {ask.retry ? <p data-elevation-retry="" role="alert" className="text-[var(--danger)]">{`${ask.retry[0]!.toUpperCase()}${ask.retry.slice(1)}.${identity ? '' : ` Try again (try ${ask.attempt} of 3).`}`}</p> : null}
                 <input
                     ref={field}
                     type="password"
@@ -84,14 +87,14 @@ export function ElevationPrompt({ elevation }: ElevationPromptProps) {
                     disabled={sending}
                     className="rounded-lg border border-[var(--border-1)] bg-[var(--bg-0)] px-3 py-2 text-[13px]"
                 />
-                <p className="text-xs text-[var(--fg-3)]">Genie hands it to sudo once and does not keep it.</p>
+                <p className="text-xs text-[var(--fg-3)]">{identity ? 'Genie checks it on this computer and does not keep it.' : 'Genie hands it to sudo once and does not keep it.'}</p>
                 {failed ? <p data-elevation-failed="" role="alert" className="text-xs text-[var(--danger)]">{failed}</p> : null}
                 <div className="flex items-center justify-end gap-2">
                     <Button size="xs" type="button" data-action="elevation-cancel" disabled={sending} onClick={() => { if (field.current) field.current.value = ''; send(null); }} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-[13px] font-medium">
                         Cancel
                     </Button>
                     <Button size="xs" type="submit" data-action="elevation-allow" disabled={sending} className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-[13px] font-medium text-white">
-                        {sending ? 'Checking…' : 'Allow'}
+                        {sending ? 'Checking…' : identity ? 'It is me' : 'Allow'}
                     </Button>
                 </div>
             </form>

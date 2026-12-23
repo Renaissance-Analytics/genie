@@ -85,7 +85,7 @@
           "required": ["by", "decision", "reason_digest", "acknowledged", "step_up_evidence_hash"],
           "properties": {
             "by": { "type": "string", "pattern": "^owner:\\S+$" },
-            "decision": { "enum": ["approve", "reject"] },
+            "decision": { "enum": ["approve", "reject", "revoke"] },
             "reason_digest": { "$ref": "#/$defs/digest" },
             "acknowledged": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/positive" } },
             "step_up_evidence_hash": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/digest" }] }

@@ -81,8 +81,8 @@ export function elevationPromptEvent(payload: unknown): ElevationPromptEvent | n
     if (p.kind === 'close') return { kind: 'close', id: p.id };
     if (p.kind !== 'ask') return null;
     const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
-    if (typeof p.title !== 'string' || !strings(p.items) || !strings(p.commands) || typeof p.attempt !== 'number' || (p.retry !== null && typeof p.retry !== 'string') || typeof p.expiresAt !== 'number') return null;
-    return { kind: 'ask', id: p.id, title: p.title, items: p.items, commands: p.commands, attempt: p.attempt, retry: p.retry as string | null, expiresAt: p.expiresAt };
+    if (typeof p.title !== 'string' || !strings(p.items) || !strings(p.commands) || typeof p.attempt !== 'number' || (p.retry !== null && typeof p.retry !== 'string') || typeof p.expiresAt !== 'number' || (p.purpose !== undefined && p.purpose !== 'identity')) return null;
+    return { kind: 'ask', id: p.id, title: p.title, items: p.items, commands: p.commands, attempt: p.attempt, retry: p.retry as string | null, expiresAt: p.expiresAt, ...(p.purpose === 'identity' ? { purpose: p.purpose } : {}) };
 }
 
 /** What a client offers its page: the host's prompts, and the one way to answer one. */
