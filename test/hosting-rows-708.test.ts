@@ -85,10 +85,10 @@ describe('service rows', () => {
     it('a stopped engine: Start is primary', () => {
         expect(ids(serviceActions(pg, 'exited', o).primary)).toEqual(['start']);
     });
-    it('Genie’s own shared Mailpit: Open inbox is a primary action beside Stop, and it opens the Inbox drawer, never mail.gen (Tynn #1242)', () => {
+    it('Genie’s own shared Mailpit: Open inbox is a primary action beside Stop, and it opens the Inbox page, never mail.gen (Tynn #1242, #1258)', () => {
         const a = serviceActions(mailpit, 'running', o);
         expect(ids(a.primary)).toEqual(['open-inbox', 'stop']);
-        expect(a.primary[0]!.navigate).toBe('genie://dashboard?inbox=you');
+        expect(a.primary[0]!.navigate).toBe('genie://mail');
         expect(a.primary[0]!.acts).toEqual([]);
         lawful(a);
     });

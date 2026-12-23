@@ -164,7 +164,7 @@ try {
         const s = await page.send('Page.captureScreenshot', { format: 'png' });
         writeFileSync(join(OUT, `${name}.png`), Buffer.from(s.data, 'base64')); console.log(`SHOT ${name}.png`);
     };
-    /** The drawer as the person sees it now; null while it is shut. */
+    /** The Inbox as the person sees it now; null on another page. */
     const drawer = () => page.evaluate(() => {
         const d = document.querySelector('[data-person-inbox]');
         if (!d) return null;
@@ -176,10 +176,11 @@ try {
         };
     });
     const go = (route) => page.evaluate((r) => { window.location.hash = `#${r}`; return true; }, route);
+    // By the address it had while it was a panel over the Dashboard: it leads to the page (Tynn #1258).
     const openInbox = async () => { await go('genie://dashboard'); await sleep(500); await go('genie://dashboard?inbox=you'); await until('the Inbox', drawer, 20_000); };
-    /** The drawer, once it is so; else what it was at the end. */
+    /** The Inbox, once it is so; else what it was at the end. */
     const drawn = async (so, ms) => (await wait(async () => { const d = await drawer(); return d && so(d) ? d : null; }, ms, 100)) ?? { never: await drawer() };
-    /** Everything the drawer says from here on, so words that pass quickly are caught too. */
+    /** Everything it says from here on, so words that pass quickly are caught too. */
     await page.evaluate(() => { window.__mailSaid = []; setInterval(() => { const t = document.querySelector('[data-person-inbox]')?.textContent; if (t && window.__mailSaid.at(-1) !== t) window.__mailSaid.push(t); }, 50); return true; });
 
     check('0', (await held(GENIE1_UI)) === 1 && own() === null, "CONTROL: only Genie 1's shared Mailpit is here, with one mail in it", { shared: json(SERVICES).instances.length });
@@ -202,7 +203,7 @@ try {
     await sleep(500); await shot('3-a-mail-arrives');
     check('5', caught.subjects?.length === 1, "mail sent to it shows in the open Inbox by itself, and Genie 1's does not", caught.subjects ?? caught);
 
-    // OPEN INBOX on Genie's own row in Services: this same drawer, and never Genie 1's web inbox at mail.gen.
+    // OPEN INBOX on Genie's own row in Services: this same page, and never Genie 1's web inbox at mail.gen.
     await go('genie://hosting?tab=services');
     const opener = (id) => page.evaluate((s) => document.querySelector(`[data-service="${s}"] [data-open-inbox]`)?.getAttribute('data-open-inbox') ?? null, id);
     await until("Genie's own row in Services", () => opener(mine.id), 20_000);
@@ -210,7 +211,7 @@ try {
     await sleep(500); await shot('4-services-open-inbox');
     await page.evaluate((s) => { document.querySelector(`[data-service="${s}"] [data-open-inbox]`).click(); return true; }, mine.id);
     const fromRow = await drawn((d) => d.subjects.some((s) => s.includes('Your receipt')), 20_000);
-    check('5b', fromRow.subjects?.length === 1 && leads.genie1 === 'https://mail.gen/' && /inbox=you/.test(await page.evaluate(() => window.location.hash)), "Open inbox on Genie's own opens the Inbox with its mail; Genie 1's still opens its web inbox", { leads, ...fromRow.never });
+    check('5b', fromRow.subjects?.length === 1 && leads.genie1 === 'https://mail.gen/' && /\/mail$/.test(await page.evaluate(() => window.location.hash)), "Open inbox on Genie's own opens the Inbox with its mail; Genie 1's still opens its web inbox", { leads, ...fromRow.never });
 
     // 2. DOCKER STOPPED: one button, which starts it.
     await go('genie://dashboard');

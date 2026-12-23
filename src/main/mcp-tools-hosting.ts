@@ -10,7 +10,7 @@ import { validateServiceForm, type ServiceForm, type SiteForm, type SiteMode } f
 import { normalizeSiteName } from '../core/gen-name.js';
 import { pinWords } from '../core/php-versions.js';
 import type { Stack } from '../core/serve-config.js';
-import { mailpitInboxUrl, mailpitNameLeadsTo, opensInDrawer } from '../core/mailpit-name.js';
+import { mailpitInboxUrl, mailpitNameLeadsTo, opensInInbox } from '../core/mailpit-name.js';
 import { CUSTOM_KINDS, DEFAULT_CUSTOM_NAME, engineKindOf, imageFor, SERVICE_CATALOG, sliceIsDroppable, variantExtensions, type ServiceInstance } from '../core/services.js';
 import {
     createService, createSite, detachService, detectSite, openSite, removeService, removeSite, restartSite, serviceLogs, siteDefaultsIn, siteEditProblems, siteEditTarget, siteLogs, siteStatus, startService, startSite, stopService, stopSite, updateService, updateSite, useService,
@@ -186,7 +186,7 @@ function serviceView(s: HostingServices, i: ServiceInstance, workspaceId: string
         // The surfaces beside the primary port, by name — and Mailpit's web inbox as the address to open.
         ...(i.publishedPorts && Object.keys(i.publishedPorts).length > 0 ? { surfaces: { ...i.publishedPorts } } : {}),
         // Genie's own while `mail.gen` is Genie 1's: that address is somebody else's mail, so what does read it is named (Tynn #1242).
-        ...(mailpitInboxUrl(i) === null ? {} : opensInDrawer(i) && !mailpitNameLeadsTo(i, s.engines.list()) ? { readMail: 'its mail is read with the `mail` tool' } : { inbox: mailpitInboxUrl(i) }),
+        ...(mailpitInboxUrl(i) === null ? {} : opensInInbox(i) && !mailpitNameLeadsTo(i, s.engines.list()) ? { readMail: 'its mail is read with the `mail` tool' } : { inbox: mailpitInboxUrl(i) }),
         ...(i.engine === 'custom' && i.image ? { image: i.image } : {}),
         ...(i.adopted ? { takenOverFromGenie1: true } : {}),
         ...(status ? { status: status.status, ...(status.note ? { note: status.note } : {}) } : {}),

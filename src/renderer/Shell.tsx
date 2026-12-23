@@ -69,8 +69,8 @@ import { ComplianceSurface, type ComplianceBodyProps } from './components/Compli
 import { complianceWorkspace, waitingHere } from '../core/compliance-view.js';
 import { BrowserSurface, FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface, type RemoteConnectProps } from './components/FeatureSurfaces.js';
 import { InboxFlyout } from './components/InboxFlyout.js';
-import { GenieMailInbox } from './components/PersonInbox.js';
-import { isPersonInbox, PERSON_INBOX } from '../core/person-inbox.js';
+import { GenieMailPage } from './components/PersonInbox.js';
+import { mailRoute } from '../core/person-inbox.js';
 import { EMPTY_FEATURES, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { pressMailSetup } from './mail-setup.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
@@ -716,9 +716,7 @@ export function Shell({
     const agentArtboardWaiting = useArtboardWaiting(agentWorkspace?.id ?? null, panelHost.artboard, panelHost.files);
     const canServe = servable.includes(parsed.surface);
     /** The AgentInbox flyout rides the route (`inbox=`, core/route.ts): open on the threads (`''`), a thread, a message; or closed. */
-    // `inbox=you` is the sidebar Inbox (Tynn #742's row; Genie Mail since #1135), not the AgentInbox: the flyout stays closed under it.
-    const personOpen = isPersonInbox(parsed.inbox);
-    const inboxOpen = parsed.inbox !== undefined && parsed.inbox !== null && !personOpen;
+    const inboxOpen = parsed.inbox !== undefined && parsed.inbox !== null;
     const openInbox = (value: string | null): void => onNavigate(formatRoute({ ...parsed, inbox: value }));
 
     /*
@@ -951,7 +949,8 @@ export function Shell({
                 {scoped ? null : <>
                 <ErrorBoundary surface="Sidebar">
                 <Sidebar
-                    route={route}
+                    // An old address still names the page the Inbox was a panel over (Tynn #1258): the Inbox's row is the lit one.
+                    route={parsed.surface === 'mail' ? formatRoute(parsed) : route}
                     // The badge is what is WAITING on you (§4.5) — a finished agent's handoff is read, not resolved.
                     deckCount={snapshot.deckItems === null ? null : needsYouCount(snapshot.deckItems)}
                     deckStaleCount={snapshot.deckItems === null ? null : earlierRuns(snapshot.deckItems).length}
@@ -983,8 +982,8 @@ export function Shell({
                     // diagnostics tool in the agent's Settings) — and the workspace's popped-out Files panel.
                     onOpenWorkspaceTerminal={onOpenScratchTerminal && !readOnly ? onOpenScratchTerminal : undefined}
                     onOpenWorkspaceFiles={onPopOutFiles}
-                    // THE PERSON'S INBOX (Tynn #742): one click from the rail, its unread count on the row.
-                    {...(featureAsk && !scoped ? { personInbox: { unread: features.mail?.unread ?? null, open: personOpen, onToggle: () => openInbox(personOpen ? null : PERSON_INBOX) } } : {})}
+                    // Genie Mail's unread count, on the Inbox row (Tynn #742).
+                    unreadMail={features.mail?.unread ?? null}
                 />
                 </ErrorBoundary>
                 {/* "Pair this device?" — on every page, never focused (q_8c07b142). A remote window's snapshot carries none. */}
@@ -1108,6 +1107,20 @@ export function Shell({
                         </ErrorBoundary>
                     ) : null}
 
+                    {/* THE INBOX IS GENIE MAIL (Tynn #1135), and a page (Tynn #1258): what the hosted Mailpit caught, read through the host. */}
+                    {canServe && parsed.surface === 'mail' && featureAsk ? (
+                        <ErrorBoundary surface="Inbox" resetKeys={[parsed.message]}>
+                            <GenieMailPage
+                                changed={features.mail?.changed ?? 0}
+                                openId={parsed.message}
+                                onOpen={(id) => onNavigate(mailRoute(id))}
+                                list={() => featureAsk({ kind: 'mail.list' }).then((d) => d.mail?.list ?? { items: [], total: 0, problem: 'Genie Mail is not running here.' })}
+                                read={(id) => featureAsk({ kind: 'mail.read', id }).then((d) => { if (!d.mail?.message) throw new Error('Genie Mail did not answer with that message'); return d.mail.message; })}
+                                setup={features.mail?.setup ?? null}
+                                onSetup={(setup) => pressMailSetup(setup, featureAsk, onNavigate)}
+                            />
+                        </ErrorBoundary>
+                    ) : null}
                     {canServe && parsed.surface === 'knowledge' ? <ErrorBoundary surface="Knowledge"><KnowledgeSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'flows' ? <ErrorBoundary surface="Flows"><FlowsSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'hosting' ? <ErrorBoundary surface="Hosting" resetKeys={[parsed.tab]}><HostingSurface tab={parsed.tab} commandRun={parsed.commandRun} data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} adding={features.hosting?.adding ? { kind: 'site', ...features.hosting.adding } : features.services?.adding ? { kind: 'service', ...features.services.adding } : undefined} onCloseForm={() => onFeature({ kind: features.hosting?.adding ? 'hosting.cancelForm' : 'services.cancelForm' })} /></ErrorBoundary> : null}
@@ -1347,7 +1360,7 @@ export function Shell({
                     ) : null}
                 </main>
                 </OnPageContext.Provider>
-                <ToastColumn leaveRoom={parsed.surface === 'councils' || toasts.view.total > 0}>
+                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0}>
                 {scoped ? null : <ErrorBoundary surface="Approvals">
                 <ApprovalToastStack
                     view={toasts.view}
@@ -1396,22 +1409,6 @@ export function Shell({
                         markAllRead={() => onFeature({ kind: 'inbox.markAllRead' })}
                         deleteThread={(key) => onFeature({ kind: 'inbox.deleteThread', key })}
                         onNavigate={openInbox}
-                    />
-                    </ErrorBoundary>
-                ) : null}
-
-                {/* THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135): what the hosted Mailpit caught, read through the host. From the left,
-                    beside the rail row that opened it (Tynn #742); over the page, which stays. No agent mail is in it. */}
-                {featureAsk && !scoped ? (
-                    <ErrorBoundary surface="Inbox" resetKeys={[personOpen]}>
-                    <GenieMailInbox
-                        open={personOpen}
-                        changed={features.mail?.changed ?? 0}
-                        list={() => featureAsk({ kind: 'mail.list' }).then((d) => d.mail?.list ?? { items: [], total: 0, problem: 'Genie Mail is not running here.' })}
-                        setup={features.mail?.setup ?? null}
-                        onSetup={(setup) => pressMailSetup(setup, featureAsk, onNavigate)}
-                        read={(id) => featureAsk({ kind: 'mail.read', id }).then((d) => { if (!d.mail?.message) throw new Error('Genie Mail did not answer with that message'); return d.mail.message; })}
-                        onClose={() => openInbox(null)}
                     />
                     </ErrorBoundary>
                 ) : null}

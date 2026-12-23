@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { RateLimitAlert } from '../../core/headroom.js';
 import { dashboardRows, shownState, statusOf, type AgentRow } from '../../core/dashboard-view.js';
 import { useDashboardFilter, type DashboardFilter } from '../dashboard-filter.js';
+import { mailRoute } from '../../core/person-inbox.js';
 import { deckBadge, filterRail, type RailItem, type RailSurface } from '../../core/rail-view.js';
 import { folderName } from '../../core/workspace-name.js';
 import { WorkspaceSwatch, wsStyle } from '../workspace-colors.js';
@@ -111,11 +112,8 @@ export interface SidebarProps {
     onOpenWorkspaceTerminal?: ((workspaceId: string) => Promise<{ ok: true } | { ok: false; reason: string }>) | undefined;
     /** An agent row's folder button (Tynn #733): that workspace's Files in a NEW window, never a navigation. Absent = the button is disabled. */
     onOpenWorkspaceFiles?: ((workspaceId: string) => void) | undefined;
-    /**
-     * THE PERSON'S INBOX (Tynn #742): a row under the Dashboard that opens only the mail addressed to the person, with its
-     * unread count (`null` = not read yet: no count, never a 0). Absent = this window has no inbox to open.
-     */
-    personInbox?: { unread: number | null; open: boolean; onToggle: () => void } | undefined;
+    /** Genie Mail's unread count, on the Inbox row (Tynn #742); `null` = not read yet: no count, never a 0. */
+    unreadMail?: number | null | undefined;
 }
 
 
@@ -227,28 +225,19 @@ function BrowserDoor({ onOpen, compact = false }: { onOpen: () => void; compact?
 }
 
 /**
- * THE INBOX ROW (Tynn #742; Genie Mail since Tynn #1135): opens what Genie's hosted Mailpit caught, over the page (never a
- * navigation away from it). Mailpit's unread count beside the label, and as Sidebar's dot with its words when collapsed. Not a route the rail
- * highlights: the page under it is still the current one.
+ * THE INBOX ROW (Tynn #742; Genie Mail since Tynn #1135, a page since Tynn #1258). Mailpit's unread count beside the label, and as
+ * Sidebar's dot with its words.
  */
-function InboxRow({ inbox, compact = false }: { inbox: NonNullable<SidebarProps['personInbox']>; compact?: boolean }) {
-    const count = inbox.unread !== null && inbox.unread > 0 ? inbox.unread : null;
-    const words = count === null ? 'Inbox' : `Inbox · ${count} unread`;
+function InboxRow({ unread, current, onNavigate, compact = false }: { unread: number | null; current: string; onNavigate: (route: string) => void; compact?: boolean }) {
+    const count = unread !== null && unread > 0 ? unread : null;
     return (
-        <FancySidebar.Item
-            data-person-inbox-row={inbox.open ? 'open' : 'closed'}
-            onClick={inbox.onToggle}
-            icon={<Icon name="inbox" size="sm" className="shrink-0 text-[var(--fg-4)]" />}
-            badge={!compact && count !== null ? (
+        <NavRow route={mailRoute()} current={current} icon="inbox" label="Inbox" within onNavigate={onNavigate} compact={compact} {...(count !== null ? { dot: 'amber' as const, dotLabel: `${count} unread`, dotTooltip: compact } : {})}>
+            {!compact && count !== null ? (
                 <span data-person-inbox-badge={count} aria-hidden="true" className="ml-auto rounded-sm bg-[var(--warning)]/15 px-1.5 font-mono text-[11px] tabular-nums text-[var(--warning)]">
                     {count > 99 ? '99+' : count}
                 </span>
-            ) : undefined}
-            {...(count !== null ? { dot: 'amber' as const, dotLabel: `${count} unread`, dotTooltip: compact } : compact ? { 'aria-label': words } : {})}
-            className={`${compact ? RAIL_ITEM_COMPACT : RAIL_ITEM}${inbox.open ? ' bg-[var(--bg-2)] text-[var(--fg-1)]' : ''}`}
-        >
-            Inbox
-        </FancySidebar.Item>
+            ) : null}
+        </NavRow>
     );
 }
 
@@ -385,7 +374,7 @@ function readShowAsleep(): boolean {
     try { return typeof window !== 'undefined' && window.localStorage.getItem(SHOW_ASLEEP_KEY) === '1'; } catch { return false; }
 }
 
-export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, available, onNavigate, onWakeWorkspace, onAddWorkspace, railStorage, currentWorkspaceId = null, onOpenProcesses, onOpenSites, onOpenBrowser, pulsing, rateLimitAlert = null, settingsAlert = null, agents, onChatAgent, onOpenWorkspaceTerminal, onOpenWorkspaceFiles, personInbox }: SidebarProps) {
+export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, available, onNavigate, onWakeWorkspace, onAddWorkspace, railStorage, currentWorkspaceId = null, onOpenProcesses, onOpenSites, onOpenBrowser, pulsing, rateLimitAlert = null, settingsAlert = null, agents, onChatAgent, onOpenWorkspaceTerminal, onOpenWorkspaceFiles, unreadMail = null }: SidebarProps) {
     countRender('Sidebar');
     // WHAT SOUNDED AND IS NOT SEEN (Tynn #1057): on the row it belongs to — its workspace's, its agent's, Genie's own agent's,
     // or the Dashboard's for what belongs to no workspace.
@@ -486,7 +475,7 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                 {has('dashboard') ? (
                     <NavRow route="genie://dashboard" current={route} icon="layout-list" label="Dashboard" onNavigate={onNavigate} compact cue={machineCue} {...(rateLimitAlert ? { dot: limitDot(rateLimitAlert), dotLabel: rateLimitAlert.label, dotTooltip: true } : badge !== null ? { dot: 'amber' as const, dotLabel: `${badge} waiting`, dotTooltip: true } : {})} />
                 ) : null}
-                {personInbox ? <InboxRow inbox={personInbox} compact /> : null}
+                {has('mail') ? <InboxRow unread={unreadMail} current={route} onNavigate={onNavigate} compact /> : null}
                 {has('genie') ? <NavRow route="genie://agent/genie" current={route} icon="sparkles" label="genie" onNavigate={onNavigate} compact cue={genieCue} /> : null}
                 {has('councils') ? <NavRow route="genie://councils" current={route} icon="vote" label="Councils" within onNavigate={onNavigate} compact /> : null}
                 {has('hosting') ? <NavRow route="genie://hosting" current={route} icon="server" label="Hosting" onNavigate={onNavigate} compact /> : null}
@@ -597,7 +586,7 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                 </NavRow>
             ) : null}
             {/* The person's inbox (Tynn #742): right under the Dashboard, where the owner lives. */}
-            {personInbox ? <InboxRow inbox={personInbox} /> : null}
+            {has('mail') ? <InboxRow unread={unreadMail} current={route} onNavigate={onNavigate} /> : null}
 
             {/*
              * The OS agent — the one agent that is not in a workspace, and present on every
