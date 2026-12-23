@@ -280,7 +280,11 @@ describe('the active Codex account changes under a running agent', () => {
         const w = world({ failOn: 'Second' });
         w.start();
         w.switchTo(second());
-        await vi.waitFor(() => expect(w.runs).toHaveLength(3));
+        w.host.promptWith(w.record.id, 'on the way', [], 'you');
+        // What was on its way there goes to the run that came back, and does not send it off again.
+        await vi.waitFor(() => expect(JSON.stringify(w.runs[2]?.prompts ?? [])).toContain('on the way'), { timeout: 5_000 });
+        await w.quiet();
+        expect(w.runs).toHaveLength(3);
         expect(w.runs[2]).toMatchObject({ account: 'Main', resume: THREAD });
         await vi.waitFor(() => expect(w.notices().some((m) => m.includes('keeps running on Main'))).toBe(true));
     });
