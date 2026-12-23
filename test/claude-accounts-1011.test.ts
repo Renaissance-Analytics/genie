@@ -54,7 +54,7 @@ describe('the book: one configuration directory per added Claude account', () =>
         expect(resolve(await readlink(link))).toBe(resolve(options.sharedSessionStore!));
     });
 
-    it('refuses a book row whose directory is relative, or a directory on a Codex account', async () => {
+    it('refuses a book row whose directory is relative, or a Claude sign-in method on a Codex account', async () => {
         await mkdir(join(options.root, 'runtime'), { recursive: true });
         const legacy = (p: string) => ({ id: `account_legacy_${p}`, provider: p, label: 'Account 1', labelEdited: false, home: join(dir, p), legacy: true, identity: { name: null, email: null, plan: null }, createdAt: NOW });
         const bad = (row: Record<string, unknown>) => writeFile(join(options.root, 'runtime', 'accounts.json'), JSON.stringify({ version: 1, accounts: [legacy('claude'), legacy('codex'), row] }));

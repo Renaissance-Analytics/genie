@@ -22,6 +22,7 @@ import type { UpdateChannel } from './update-channel.js';
  *   client    every other built file (dist/, the renderer, the preload, the window's main and the chunks it shares with
  *             the host), package-lock.json, electron-builder.yml, build/ and the scripts that lay it out
  *   browser   its browser.json (scripts/track-packages.mjs): it runs on the client build its manifest names
+ *   each      LICENSE and NOTICE, which every package carries (Tynn #1202)
  *
  * The built files are read, not the sources, for the client and the host: what separates them is the bundler's import
  * graph, and the host's own identity (genieHostHash, Tynn #413) is already its built bundle. A file a build makes

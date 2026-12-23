@@ -1,6 +1,6 @@
 import { ALERT_KINDS, alertWaitsOnYou, legacySoundChoice, type AlertKind } from './alerts.js';
 import { parseRoute } from './route.js';
-import type { SecurityAbout } from './security-notices.js';
+import { severityWords, type SecurityAbout } from './security-notices.js';
 
 /**
  * EVERY SOUND HAS A SIGHT (Tynn #1057; the owner, 2026-11-24: "genie event that makes a sound should have a visual
@@ -267,9 +267,12 @@ export function cueOfAction(action: CueAction, agents: readonly CueAgent[], at: 
         ...(action.alerts?.length ? { about: action.alerts } : {}),
         // What the host said it was (a flow's name and result), else what the agent's row says now (Tynn #1134).
         ...(typeof action.title === 'string' && action.title !== '' ? { what: action.title } : {}),
-        ...(typeof action.context === 'string' && action.context !== '' ? { context: action.context } : action.kind === 'outsidemail' && action.from ? { context: `From ${action.from}` } : agentContext(action.kind, agent)),
+        ...(typeof action.context === 'string' && action.context !== '' ? { context: action.context } : action.kind === 'outsidemail' && action.from ? { context: `From ${action.from}` } : action.alerts?.length === 1 ? { context: aboutLine(action.alerts[0]!) } : agentContext(action.kind, agent)),
     };
 }
+
+/** One alert on its row (Tynn #1195): its repo and number, and how severe (its title is the row's own text). */
+const aboutLine = (a: CueAbout): string => `${a.ref} · ${severityWords(a.severity)}`;
 
 /** The workspace an alert names, when it names one: `—` is none, and so is the toolchain's. */
 const NO_WORKSPACE = new Set(['—', '']);

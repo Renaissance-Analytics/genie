@@ -106,15 +106,15 @@ export function syncCleanupPeriod(configDir: string, defaultHome: string): void 
 }
 
 /** A directory Genie made for an account: `<accounts root>/<account id>`, nothing else. */
-const ACCOUNT_DIR = /^account_[0-9a-f]{32}$/;
+export const ACCOUNT_DIR = /^account_[0-9a-f]{32}$/;
 
 /** Remove a link as a link (a junction on Windows is removed with rmdir), never what it points to. */
-function removeLink(path: string): void {
+export function removeLink(path: string): void {
     try { unlinkSync(path); } catch { rmdirSync(path); }
 }
 
 /** Remove a tree by lstat alone: a link is removed as a link and never followed; no file's contents are read. */
-function removeTree(path: string): void {
+export function removeTree(path: string): void {
     for (const name of readdirSync(path)) {
         const entry = join(path, name);
         const st = lstatSync(entry);
