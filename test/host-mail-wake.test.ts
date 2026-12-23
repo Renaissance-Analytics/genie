@@ -68,6 +68,20 @@ async function rig(options: { asleep?: boolean; cap?: string; sessionEvents?: bo
 }
 
 describe('mail wakes an agent in genie-host', () => {
+    it('Tynn #866: a council’s mail starts a stopped agent and reaches it whole, with its own note (CONTROL: a site’s mail starts none)', async () => {
+        const r = await rig();
+        const app = (kind: 'genie' | 'site', id: string) => ({ source: { kind, id, name: id, workspaceId: 'ws' }, label: `${kind}:${id}@ws`, subject: 'Your vote is needed', level: 'info' as const });
+        await r.inbox.send({ from: 'app:site:shop' as AgentId, to: r.atlas.id, text: 'an order', app: app('site', 'shop') });
+        await settle();
+        expect(r.host.runOf(r.atlas.id)).toBeNull();
+        await r.inbox.send({ from: 'app:genie:councils' as AgentId, to: r.atlas.id, text: '{"event":"round_opened"}', app: app('genie', 'councils') });
+        await vi.waitFor(() => { expect(fakes.get(r.atlas.id)?.prompts.join('\n') ?? '').toContain('round_opened'); }, { timeout: 5_000 });
+        const said = fakes.get(r.atlas.id)!.prompts.join('\n');
+        expect(said).toContain('Answer with the `council` tool');
+        expect(said).toContain('Sent by site:shop@ws');
+        expect(said).not.toContain('Sent by genie:councils@ws');
+    });
+
     it('Tynn #672 (A) RETRY: IDLE, one refused handoff, then timers alone deliver that message id within 5 s exactly once', async () => {
         const r = await rig({ sessionEvents: false });
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });

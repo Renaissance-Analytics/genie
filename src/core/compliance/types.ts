@@ -47,8 +47,13 @@ export interface NotAClaim {
 /** A question people really ask, with its answer ("Is this report a certification?"). */
 export interface Answer {
     readonly ask: string;
+    /** It stands alone: whoever reads it may have asked in other words, or the other way round. */
     readonly answer: string;
     readonly source_ids: readonly SourceId[];
+    /** The records that hold what the answer distinguishes: which form, which clock, which change is on the way. */
+    readonly see?: readonly (ObligationId | RequirementId | ControlId)[];
+    /** What the answer rests on thinly, or does not cover: a page that would not open, a law nobody looked at. */
+    readonly limits?: string;
 }
 
 interface Common {
@@ -88,6 +93,8 @@ export type ObligationNature = 'law' | 'contract' | 'attestation' | 'certificati
 export type Obligation = Sourced & {
     readonly id: ObligationId;
     readonly nature: ObligationNature;
+    /** Other names people use for it, besides the title ("ISO 27001"): a question is understood by them (ask.ts). */
+    readonly also_called?: readonly string[];
     readonly summary: string;
     readonly applies_to: string;
     readonly questions: readonly DecidingQuestion[];

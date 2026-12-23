@@ -22,6 +22,8 @@ export interface AlertToast {
     readonly action?: { readonly label: string; readonly run: () => void } | undefined;
     /** What it is about (a failed sign-in's key, Tynn #1165): a later one about the same takes its place (alert-list.ts). */
     readonly about?: string | undefined;
+    /** The Deck item it is about: it goes when that no longer waits (use-alerts.ts). */
+    readonly deckId?: string | undefined;
 }
 
 export function AlertToasts({ toasts, onDismiss }: { toasts: readonly AlertToast[]; onDismiss: (id: string) => void }) {
