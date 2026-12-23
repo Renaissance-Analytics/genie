@@ -190,9 +190,9 @@ describe('the host after a restart', { timeout: 60_000 }, () => {
         expect(cut).toEqual({ before: 621 });
         const direct = await host.olderMessages(record.id, cut);
         expect(direct).toMatchObject({ ok: true, before: null });
-        expect(texts((direct as { rows: TimedEvent[] }).rows)).toHaveLength(80);
+        expect(texts((direct as { rows: readonly TimedEvent[] }).rows)).toHaveLength(80);
         // The ids are the ledger's own, so a row is the same row in both.
-        expect((direct as { rows: TimedEvent[] }).rows[0]!.id).toBe(`${record.id}:h1`);
+        expect((direct as { rows: readonly TimedEvent[] }).rows[0]!.id).toBe(`${record.id}:h1`);
 
         const server = new SessionEngineServer({ token: 'pages-token', build: 't' });
         server.attach(host);
@@ -217,6 +217,6 @@ describe('the host after a restart', { timeout: 60_000 }, () => {
         const cut = ledgerCut(host.ledgerFor(record.id));
         expect(cut).toEqual({ before: null });
         const page = await host.olderMessages(record.id, cut);
-        expect(texts((page as { rows: TimedEvent[] }).rows)).toEqual(['still here']);
+        expect(texts((page as { rows: readonly TimedEvent[] }).rows)).toEqual(['still here']);
     });
 });

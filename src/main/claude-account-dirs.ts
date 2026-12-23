@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { claudeAccounts, ClaudeSharedSessionsError, type ClaudeSharedSessionsRefusal } from '@particle-academy/prism-acp';
 import { removeTreeNoFollow } from './workspace-move-copy.js';

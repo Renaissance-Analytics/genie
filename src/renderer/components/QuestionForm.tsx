@@ -7,7 +7,8 @@ import type { DeckItem } from '../../core/deck.js';
 import { toggleChoice, unansweredCount } from '../../core/deck-resolve.js';
 import { carryDraft, draftMessage, questionChanged, questionRead, writeDraft, type QuestionDraft } from '../../core/question-drafts.js';
 import { isRemoteQuestionId } from '../../core/remote-question-id.js';
-import { copyText, copyWords, type CopyState } from './CopyText.js';
+import type { CopyState } from './ChatProse.js';
+import { copyText, copyWords } from './CopyText.js';
 import { imageTypeOf } from '../../core/prompt-content.js';
 import { QUESTION_IMAGE_COUNT_REFUSAL, QUESTION_IMAGE_LIMITS, questionImageRefusal, type QuestionImageDraft } from '../../core/question-images.js';
 
