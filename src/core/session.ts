@@ -1,7 +1,7 @@
 import type { SessionModelState } from '@particle-academy/prism-acp';
 import type { JsonObject, SessionStore } from '@particle-academy/prism-harness';
 import type { CommandRunRef } from './command-run.js';
-import { openAgentThread, readHistory, RUN_FIELD, ThreadStore } from './thread-store.js';
+import { BEGAN_FIELD, openAgentThread, readHistory, RUN_FIELD, ThreadStore } from './thread-store.js';
 import { lostWords, type NotSaved } from './not-saved.js';
 import { unsavedRowsOf, type UnsavedRows } from './unsaved-chat.js';
 import { boundToolEvent, utf8Bytes } from './tool-row-bound.js';
@@ -740,7 +740,7 @@ export class AgentSession {
      * written once when it closes rather than once per chunk. `messageId`: the provider's own id for it, when it gives one
      * (Codex's item id): a chunk with another id is another message.
      */
-    #openMessage: { event: Extract<StreamEvent, { kind: 'message' | 'think' }>; persisted: boolean; messageId?: string | null } | null = null;
+    #openMessage: { event: Extract<StreamEvent, { kind: 'message' | 'think' }>; began: number; persisted: boolean; messageId?: string | null } | null = null;
     /**
      * ROWS THAT ARRIVED BESIDE THE OPEN MESSAGE (genie#1456): emitted and written right after it closes (`#besideTheOpen`).
      * Holding them keeps the two rules everything downstream relies on: the growing message is the NEWEST row (the host's
@@ -2756,10 +2756,10 @@ export class AgentSession {
      * recorded from then on — it is counted instead, so a surface can say this conversation is
      * not being saved.
      */
-    #enqueue(open: { event: Extract<StreamEvent, { kind: 'message' | 'think' }>; persisted: boolean } | null): void {
+    #enqueue(open: { event: Extract<StreamEvent, { kind: 'message' | 'think' }>; began: number; persisted: boolean } | null): void {
         if (!open || open.persisted || open.event.text.length === 0) return;
         open.persisted = true;
-        void this.#record(open.event);
+        void this.#record(open.event, null, [], open.began);
     }
 
     /**
@@ -2777,8 +2777,8 @@ export class AgentSession {
      * being saved, why, and offers the one button (`notSaved`); the ledger says it once per run (`#sayNotSaved`).
      */
     /** `whole`: a tool's output that did not fit its row's preview, kept beside the ledger first (Tynn story #386). */
-    #record(event: StreamEvent, whole: string | null = null, images: readonly KeptImage[] = []): Promise<void> {
-        this.#pendingRows.push({ event, whole, images, at: new Date().toISOString() });
+    #record(event: StreamEvent, whole: string | null = null, images: readonly KeptImage[] = [], began?: number): Promise<void> {
+        this.#pendingRows.push({ event, whole, images, began, at: new Date().toISOString() });
         // A write already waiting on the chain takes this row too; otherwise one is chained for it.
         if (this.#pendingWrite !== null) return this.#pendingWrite;
         const write = async (): Promise<void> => {
@@ -2819,7 +2819,7 @@ export class AgentSession {
                 try { await store.writeToolOutput(threadKeyFor(this.agentId), event.toolCallId, whole); } catch { /* the preview stands */ }
             }
         }
-        const messages = rows.map(({ event }) => persistable(event, this.#options.runId));
+        const messages = rows.map(({ event, began }) => persistable(event, this.#options.runId, began));
         const late = messages.map((message, n) => ({ message, at: rows[n]!.at }));
         // Rows from before still wait: these go behind them, never past them.
         if (this.#unsaved.waiting) return this.#unsaved.add(late);
@@ -3245,7 +3245,7 @@ export class AgentSession {
                 return; // Written to the thread once, when it closes.
             }
             this.#closeMessage();
-            this.#openMessage = { event, persisted: false };
+            this.#openMessage = { event, began: Date.now(), persisted: false };
             this.#options.onEvent?.(event, { replacesLast: false });
             return;
         }
@@ -3269,7 +3269,7 @@ export class AgentSession {
                 if (event.text.length === 0) return;
                 const whole = { ...cut.event, text: cut.event.text + event.text, continues: true as const };
                 this.#closeMessage();
-                this.#openMessage = { event: whole, persisted: false, messageId: cut.messageId ?? messageId };
+                this.#openMessage = { event: whole, began: Date.now(), persisted: false, messageId: cut.messageId ?? messageId };
                 this.#options.onEvent?.(whole, { replacesLast: false });
                 return;
             }
@@ -3277,7 +3277,7 @@ export class AgentSession {
             // A different speaker: the previous message is finished, and must reach the thread
             // before this one does.
             this.#closeMessage();
-            this.#openMessage = { event, persisted: false, messageId };
+            this.#openMessage = { event, began: Date.now(), persisted: false, messageId };
             this.#options.onEvent?.(event, { replacesLast: false });
             return;
         }
@@ -3445,7 +3445,7 @@ function promptRow(text: string, by: string | null, sent: { attachments: readonl
  */
 const WRITE_RETRY_MS: readonly number[] = [250, 1000, 2000];
 /** A row on its way to the thread, with what is kept beside it and when it was said. */
-type PendingRow = { readonly event: StreamEvent; readonly whole: string | null; readonly images: readonly KeptImage[]; readonly at: string };
+type PendingRow = { readonly event: StreamEvent; readonly whole: string | null; readonly images: readonly KeptImage[]; readonly began: number | undefined; readonly at: string };
 /** The most rows, and about the most bytes, one thread write takes at once (Tynn #550). */
 const WRITE_BATCH_ROWS = 256;
 const WRITE_BATCH_BYTES = 2 * 1024 * 1024;
@@ -3474,8 +3474,8 @@ function clearsOnItsOwn(error: unknown): boolean {
  * shape of defect as an identity split: nothing throws, and the damage is only visible
  * much later.
  */
-function persistable(event: StreamEvent, runId: string | undefined): JsonObject {
-    const run = runId !== undefined ? { [RUN_FIELD]: runId } : {};
+function persistable(event: StreamEvent, runId: string | undefined, began?: number): JsonObject {
+    const run = { ...(runId !== undefined ? { [RUN_FIELD]: runId } : {}), ...(began !== undefined ? { [BEGAN_FIELD]: began } : {}) };
     try {
         return { ...(JSON.parse(JSON.stringify(event)) as JsonObject), ...run };
     } catch {
