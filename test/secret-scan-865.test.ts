@@ -66,6 +66,11 @@ describe('secretIn', () => {
     it.each(['GIT_AUTHOR_NAME', 'AUTHOR', 'KEYBOARD', 'KEYBOARD_LAYOUT', 'PASSENGER_APP', 'COMPASS_HOST', 'MONKEY_NAME', 'COMPASS', 'MONGOCOMPASS', 'BYPASS', 'BYPASS2', 'MONKEY', 'MONKEYS', 'HOTKEY', 'HOTKEYS', 'TURKEY', 'KEYSTROKE'])('AN ENV NAME IS READ BY ITS WORDS: %s is no secret', (name) => {
         expect(secretIn('for Ada Example', [[name, 'Ada Example']])).toBeNull();
     });
+    // Without the split each is one word that no rule knows: HASHSALT, SENTRYDSN, AUTHHEADER, TOKENVALUE.
+    it.each(['hashSalt', 'sentryDsn', 'authHeader', 'tokenValue'])('A NAME IN CAMEL CASE is read by its words too: %s is one', (name) => {
+        expect(secretIn('for Ada Example', [[name, 'Ada Example']])).toBe(`the value of ${name} in your workspace’s env`);
+        expect(secretIn('for Ada Example', [[name.toUpperCase(), 'Ada Example']])).toBeNull();
+    });
     it.each(['API_KEY', 'AUTH_TOKEN', 'KEY', 'DB_PASS', 'MYSQL_PWD', 'PGPASSWORD', 'APIKEY', 'apiKey', 'mapsKey', 'dbPassword', 'ACCESSTOKEN', 'SECRET2', 'SIGNING_KEYS', 'BASIC_AUTH', 'MAIL-PASS', 'SENTRY_DSN', 'HASH_SALT', 'AWS_CREDENTIALS', 'PROXY_AUTHORIZATION', 'DBPASS', 'SMTPPASS', 'SMTPPASS2', 'SSHKEY', 'DEPLOYKEY', 'DEPLOYKEYS', 'CI_SSHKEY'])('and %s is one', (name) => {
         expect(secretIn('for Ada Example', [[name, 'Ada Example']])).toBe(`the value of ${name} in your workspace’s env`);
     });
