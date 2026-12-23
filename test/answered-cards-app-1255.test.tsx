@@ -6,6 +6,7 @@ import type { AgentRow } from '../src/core/dashboard-view.js';
 import type { DeckItem } from '../src/core/deck.js';
 import { App } from '../src/renderer/App.js';
 import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, type AgentDetail, type GenieBridge, type GenieSnapshot } from '../src/renderer/bridge.js';
+import { EMPTY_FEATURES } from '../src/renderer/features.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 
 /**
@@ -51,7 +52,7 @@ function hostWith(items: DeckItem[]): GenieBridge {
         snapshot: async () => estate(items), subscribe: (listener: typeof push) => { push = listener; return () => {}; },
         agentDetail: async () => detail, subscribeAgent: () => () => {}, workspaces: quiet(), agents: quiet(), files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES,
         answerApproval: (_agent: string, option: string) => asked<{ ok: true } | { ok: false; reason: string }>('provider', option, { ok: true }, (reason) => ({ ok: false, reason })),
-        features: { ...NO_FEATURES, act: (action: { kind: string; optionId?: string }) => (action.kind === 'deck.answer' ? asked('deck', action.optionId!, {}, (why) => new Error(why)) : new Promise(() => {})) },
+        features: { ...NO_FEATURES, act: (action: { kind: string; optionId?: string }) => (action.kind === 'deck.answer' ? asked<unknown>('deck', action.optionId!, EMPTY_FEATURES, (why) => new Error(why)) : new Promise(() => {})) },
     } as unknown as GenieBridge;
 }
 
