@@ -13,7 +13,7 @@ import { MIRRORED_TERMINAL_ID, type Caller, type Registration } from './mcp-tool
  *
  * THE WORKSPACE IS THE SESSION'S. No argument names one, and an argument an action does not have is refused, so one
  * workspace's agent has no way to ask for another's. What is written goes through ComplianceHost as an AGENT's: an answer
- * a person gave stays, and a file git would commit waits for a person, whom only the Deck asks.
+ * a person or a guest gave stays, and a file git would commit waits for a person, whom only the Deck asks.
  *
  * NO ANSWER CLAIMS. Whatever is about to be said is read once more for the words Genie never claims with (claims.ts),
  * wherever it came from; if one is there, the agent gets none of it.
@@ -131,7 +131,7 @@ export const COMPLIANCE_TOOL: BuiltinTool = declareBuiltinTool(
     'Which laws, standards and controls concern your workspace, how to go about them, and what reviews found. The workspace is your session\'s. '
         + 'Actions: `applies` — what applies, what does not and why, what is open. '
         + '`guides` {search?}, `guide` {id} — a task, step by step. `control` {id}, `obligation` {id} — one record. `ask` {question} — in your own words. '
-        + '`answer` {answers: {question_id: yes | no | null}} — answer open questions from what you read in the repo; it is marked as an agent\'s, and never replaces a person\'s. '
+        + '`answer` {answers: {question_id: yes | no | null}} — answer open questions from what you read in the repo; it is marked as an agent\'s, and never replaces a person\'s or a guest\'s. `by` is what was written down, not proof of who answered. '
         + '`runs`, `result` {id, control?} — reports. '
         + 'RULES. Never say that anything is compliant, certified, audited, exempt or secure, and give no score: a thing applies, does not apply (say why) or is unresolved. '
         + 'A control is not assessed until there is evidence; a repo shows only a part. Never invent evidence or hide a gap. '
