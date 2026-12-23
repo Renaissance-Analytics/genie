@@ -64,9 +64,11 @@ import { HangWatchdog } from './hang-watchdog.js';
 import { CrashStateHost } from './crash-state-host.js';
 import { crashHeader, exitRecordOf, previousRunCause, previousRunRecord, readLifecycleTail, writeCrashRecord } from './crash-records.js';
 import { runningAgentNote } from '../core/crash-record.js';
-import { claudeLaunchConfigDir, providerBinary, realClaudeCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
+import { claudeLaunchConfigDir, providerBinary, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
 import { ClaudeAccountsLive, claudeSignedInByView, claudeSignedInNow } from './claude-accounts-live.js';
-import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, realClaudeLogin } from './claude-sign-ins.js';
+import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
+import { accountStartRefusal, removeCodexAccountDir } from './codex-account-dirs.js';
+import { describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexAccount } from './codex-accounts.js';
 import { removeAccountDir, signInFolderRefusal } from './claude-account-dirs.js';
 import { HostRegistryStore } from './agent-stores-replica.js';
 import { ProviderModelCache } from '../core/provider-models.js';
@@ -556,6 +558,8 @@ async function main(): Promise<void> {
     const accounts = await AccountsHost.open({ root: home, legacyHomes: legacyProviderHomes() });
     // Every Claude account directory Genie made, kept in step: its history shared, its cleanupPeriodDays the default's (Tynn #1011).
     accounts.syncClaudeDirs();
+    // Every Codex one too: its conversations still the main account's (Tynn #1190).
+    for (const line of accounts.syncCodexDirs()) say(`accounts: ${line}`);
     // The person's settings that follow a switch (Tynn #1182): each account's folder matched to the choice, now and before each launch.
     const settingsFollow = new SettingsFollow({
         main: (provider) => (isAcpProvider(provider) ? legacyProviderHomes()[provider] : null),
@@ -1674,10 +1678,12 @@ async function main(): Promise<void> {
      */
     const usageProbes = new UsageProbes({
         turn: (account, read) => cliReadings.run(account.provider, read),
-        read: (account, reading) => readClaudeUsage({ configDir: claudeLaunchConfigDir(account), cwd: join(home, 'usage-probe'), ...realClaudeCliOptions(), ...(reading ? { signal: reading.signal, gone: (left) => { reading.gone(left); } } : {}) }),
+        read: (account, reading) => account.provider === 'codex' ? readCodexUsage(account.configDir!, realCodexCliOptions(), reading?.signal) : readClaudeUsage({ configDir: claudeLaunchConfigDir(account), cwd: join(home, 'usage-probe'), ...realClaudeCliOptions(), ...(reading ? { signal: reading.signal, gone: (left) => { reading.gone(left); } } : {}) }),
         // Asked of Claude Code afresh (`claude auth status`, credentials withheld), as a Switch asks: the default home holds ONE
         // sign-in, and is read for a default-home account only while it is that account's.
         canRead: async (account) => {
+            // A Codex account is asked in its own folder, and says itself when it is signed out (Tynn #1190).
+            if (account.provider === 'codex') return null;
             const signedIn = await claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => realDescribeClaude(dir), defaultDir: () => claudeLaunchConfigDir({}) });
             if (signedIn === true) return null;
             if (signedIn === null) return { code: USAGE_FAILURE.whoUnknown, detail: 'Claude Code could not be asked who is signed in' };
@@ -1685,7 +1691,7 @@ async function main(): Promise<void> {
                 ? { code: USAGE_FAILURE.homeOtherAccount, detail: "Claude Code's default home is signed in to another account now" }
                 : { code: USAGE_FAILURE.signedOut, detail: 'Claude Code says this account is not signed in' };
         },
-        lastReadingAt: (id) => headroomFeedNow?.readingAt('claude', id) ?? null,
+        lastReadingAt: (id) => headroomFeedNow?.readingAt(accounts.get(id)?.provider ?? 'claude', id) ?? null,
         offer: (account, room) => { offerReadingNow?.(account.provider, room, { accountId: account.id, runId: 'usage-probe', fresh: true }); },
         changed: () => { accountsChangedNow?.(); },
         now: () => Date.now(),
@@ -1702,11 +1708,11 @@ async function main(): Promise<void> {
     };
     // EVERY CLAUDE SIGN-IN IN THE BROWSER (Tynn #1011; the owner: "I should not see any terminals nor do we store login keys"):
     // prism-acp's hidden login(), Anthropic's page opened on the screen of the window that asked; sign out is its logout().
-    const claudeSignIns = new ClaudeSignIns({
+    /** What a sign-in does around the provider's own CLI: the same for a Claude account and a Codex one (Tynn #1190). */
+    const signInPorts = (own: AcpProvider) => ({
         get: (id) => accounts.get(id),
-        activeId: () => accounts.activeFor('claude').id,
-        addClaude: (input) => accounts.addClaude(input),
-        setActive: (id) => accounts.setActive('claude', id),
+        activeId: () => accounts.activeFor(own).id,
+        setActive: (id) => accounts.setActive(own, id),
         activated: (provider, id) => {
             readingAttribution.signedIn(provider);
             announceSwitch(provider, id);
@@ -1716,7 +1722,6 @@ async function main(): Promise<void> {
         },
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
         forget: async (id) => { await accounts.forget(id); headroomFeedNow?.forget(id); designAuthNow?.forget(id); saveBoardNow?.(); },
-        removeDir: (configDir) => removeAccountDir(configDir, join(home, 'accounts', 'claude')),
         open: async (url, context) => {
             const ui = context ? featureCallers.presentation(context) : null;
             if (!ui?.openExternal) throw new Error('Open Genie on this machine to sign in: the sign-in page opens in this machine\'s browser.');
@@ -1725,16 +1730,10 @@ async function main(): Promise<void> {
         changed: () => { void claudeLive.refresh(); accountsChangedNow?.(); },
         tell: (words, retry, about) => { say(`[accounts] ${words}`); engine.callback({ name: 'toolSignal', signal: { kind: 'account-notice', title: 'Accounts', body: words, ...(retry ? { retry } : {}), ...(about !== undefined ? { about } : {}) } }); },
         platform: process.platform,
-        ...realClaudeLogin(() => realClaudeCliOptions()),
-        describe: (configDir) => cliReadings.run('claude', () => realDescribeClaude(configDir)),
         // "Sign out and remove" never takes a folder a run is still in (after a switch an agent stays there until its turn ends).
         inUse: (configDir) => host.runningIn(configDir),
         takeOversIn: (configDir) => takeOverHost.openIn(configDir),
         designSignInsIn: (configDir) => logins?.openIn(configDir) ?? 0,
-        // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not.
-        signedInNow: (account) => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => cliReadings.run('claude', () => realDescribeClaude(dir)), defaultDir: () => claudeLaunchConfigDir({}) }),
-        // Its history is the shared one again before the CLI runs in it (a removal that stopped half-way).
-        prepare: (configDir) => { const refusal = signInFolderRefusal(accounts.prepareClaudeDir(configDir)); if (refusal !== null) throw new Error(refusal); },
         // The folder is free: the launches the sign-in refused start, and a move that waited on it is asked again.
         ended: () => { host.launchUnblocked(); },
         // What its last usage read said ("This account isn't signed in…") is over: asked again at once (Tynn #1181).
@@ -1748,7 +1747,35 @@ async function main(): Promise<void> {
             restart: (id) => { void trustRestart(id as AgentId, 'signed-in').then((r) => { if (r.ok) host.prompt(id as AgentId, SIGNED_IN_AGAIN, 'genie'); }); },
             resumeLimit: (provider, id) => { host.resumeLimit(provider, id); },
         }),
+    } satisfies Partial<ClaudeSignInPorts>);
+    const claudeSignIns = new ClaudeSignIns({
+        ...signInPorts('claude'),
+        addClaude: (input) => accounts.addClaude(input),
+        removeDir: (configDir) => removeAccountDir(configDir, join(home, 'accounts', 'claude')),
+        ...realClaudeLogin(() => realClaudeCliOptions()),
+        describe: (configDir) => cliReadings.run('claude', () => realDescribeClaude(configDir)),
+        // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not.
+        signedInNow: (account) => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => cliReadings.run('claude', () => realDescribeClaude(dir)), defaultDir: () => claudeLaunchConfigDir({}) }),
+        // Its history is the shared one again before the CLI runs in it (a removal that stopped half-way).
+        prepare: (configDir) => { const refusal = signInFolderRefusal(accounts.prepareClaudeDir(configDir)); if (refusal !== null) throw new Error(refusal); },
     });
+    // A CODEX ACCOUNT WITH A FOLDER OF ITS OWN (Tynn #1190): the same steps, Codex's own sign-in in that folder. The main
+    // account is asked in the main home, so switching back to it needs no sign-in.
+    const describeCodex = (configDir: string) => cliReadings.run('codex', (reading) => describeCodexAccount(configDir, realCodexCliOptions(), reading.signal));
+    const codexSignIns = new ClaudeSignIns({
+        ...signInPorts('codex'),
+        cli: CODEX_SIGN_IN,
+        addClaude: ({ label }) => accounts.addCodex(label !== undefined ? { label } : {}),
+        removeDir: (configDir) => removeCodexAccountDir(configDir, join(home, 'accounts', 'codex')),
+        login: (configDir, options) => signInCodexAccount(configDir, options, realCodexCliOptions()),
+        logout: (configDir) => signOutCodexAccount(configDir, realCodexCliOptions()),
+        describe: describeCodex,
+        signedInNow: (account) => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => describeCodex(dir ?? legacyProviderHomes().codex), defaultDir: () => legacyProviderHomes().codex }),
+        // Stricter than Claude's: with only one of its two links, archiving would take the main account's conversations away.
+        prepare: (configDir) => { const prepared = accounts.prepareCodexDir(configDir); if (!prepared.ok) throw new Error(prepared.reason); },
+    });
+    /** The sign-ins an account's own actions go to. */
+    const signInsOf = (id: string): ClaudeSignIns => (accounts.get(id)?.provider === 'codex' ? codexSignIns : claudeSignIns);
     // The sign-ins that used to open a terminal (Tynn #1011): `choose` undefined from an agent's Log in signs the ACTIVE account
     // in; from a switch it is Use another account. A named one (its email, else its label: a caller with no id; the windows
     // send the id, `accounts.act` switch) is switched to as by id, and words that name more than one account are said so,
@@ -1765,12 +1792,12 @@ async function main(): Promise<void> {
     const accountsAct = async (action: AccountsAction, context?: CallContext): Promise<AccountsActResult> => {
         try {
             if (action.kind === 'rename') await accounts.rename(action.id, action.label);
-            else if (action.kind === 'sign-in') return await claudeSignIns.signIn(action.id, context);
-            else if (action.kind === 'switch') { const switched = await claudeSignIns.switchTo(action.id, context); accountsChangedNow?.(); return switched; }
-            else if (action.kind === 'use-another') return await claudeSignIns.useAnother(action.method, context, { label: action.label, activate: action.activate });
-            else if (action.kind === 'cancel-sign-in') { claudeSignIns.cancel(action.id); }
+            else if (action.kind === 'sign-in') return await signInsOf(action.id).signIn(action.id, context);
+            else if (action.kind === 'switch') { const switched = await signInsOf(action.id).switchTo(action.id, context); accountsChangedNow?.(); return switched; }
+            else if (action.kind === 'use-another') return await (action.provider === 'codex' ? codexSignIns : claudeSignIns).useAnother(action.method, context, { label: action.label, activate: action.activate });
+            else if (action.kind === 'cancel-sign-in') { if (!claudeSignIns.cancel(action.id)) codexSignIns.cancel(action.id); }
             else if (action.kind === 'submit-code') { if (!claudeSignIns.submitCode(action.requestId, action.code)) return { ok: false, reason: 'That sign-in is no longer waiting for a code.' }; }
-            else if (action.kind === 'sign-out') return await claudeSignIns.signOut(action.id);
+            else if (action.kind === 'sign-out') return await signInsOf(action.id).signOut(action.id);
             else if (action.kind === 'follow') { await settingsFollow.choose(action.provider, action.mode, action.parts); accountsChangedNow?.(); }
             else if (action.kind === 'dismiss-left') { await settingsFollow.dismiss(action.provider, action.key); accountsChangedNow?.(); }
             else if (action.kind === 'set-active') {
@@ -1812,7 +1839,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), claudeLive.current(20_000), { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], design: designAuthNow?.view(accounts.activeFor('claude').id), signIns: claudeSignIns.view(), signInFailures: claudeSignIns.failures() });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), claudeLive.current(20_000), { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], design: designAuthNow?.view(accounts.activeFor('claude').id), signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()] });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
@@ -2176,11 +2203,17 @@ async function main(): Promise<void> {
         // The active account, and where a start looks for a conversation the active account's history lacks (Tynn #1131): the
         // same lookup doctor mode's loaded agent gets (session-accounts.ts, Tynn #1142).
         ...sessionAccountsOf(accounts),
-        // Nothing launches in a folder a Claude sign-in is running in (prism-acp: one process per folder; Tynn #1011).
-        launchBlocked: (account) => (account.configDir !== undefined && claudeSignIns.busy(account.configDir) ? 'That account is signing in; it starts once the sign-in is over.' : null),
+        // Nothing launches in a folder a sign-in is running in (prism-acp: one process per folder; Tynn #1011).
+        launchBlocked: (account) => (account.configDir !== undefined && (claudeSignIns.busy(account.configDir) || codexSignIns.busy(account.configDir)) ? 'That account is signing in; it starts once the sign-in is over.' : null),
         // Nor on a CLI this start may be replacing (Tynn #1153): held, and shown as progress (Tynn #1159).
         launchHeld: (provider) => providerHold.words(provider),
         prepareAccount: (account) => { settingsFollow.prepare(account); },
+        accountReady: (account) => accountStartRefusal(account, (dir) => accounts.prepareCodexDir(dir)),
+        // Trust is given once (Tynn #1190): a workspace trusted in Genie is trusted in the Codex account it starts on.
+        trustedLaunch: (account, cwd) => {
+            if (account.provider !== 'codex' || account.configDir === undefined) return;
+            try { if (accounts.trustInCodexDir(account.configDir, cwd) === 'left') say(`accounts: ${account.label}: its config.toml was left as it is, so the workspace's trust was not added to it`); } catch (error) { say(`accounts: ${account.label}: the workspace's trust could not be added: ${error instanceof Error ? error.message : String(error)}`); }
+        },
         // An account's first use (Tynn #1084): its usage is read when it has none of its own, and the panel's "still on" count moves.
         onAccountUsed: (account) => { void usageProbes.request(account); accountsChangedNow?.(); },
         // An agent turned out to stay on its account (or stopped): the Accounts panel's count changes (Tynn #1084).
