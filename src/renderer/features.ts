@@ -570,8 +570,8 @@ export type FeatureAction =
     | { kind: 'services.logs'; serviceId: string; tail?: number }
     | { kind: 'services.hideLogs' }
     | { kind: 'toolchain.check'; force?: boolean }
-    /** Tynn #714: re-check every installed tool one at a time (installs nothing); and stop it after the tool in flight. */
-    | { kind: 'toolchain.checkUpdates' }
+    /** Tynn #714: re-check every installed tool one at a time (installs nothing), or only `tool` (Tynn #1241, a row's Check now); and stop it after the tool in flight. */
+    | { kind: 'toolchain.checkUpdates'; tool?: string }
     | { kind: 'toolchain.stopCheck' }
     /**
      * `confirmed`: the person read the warning (Docker's restart, what runs on the old PHP) and chose to go ahead. A

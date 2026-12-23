@@ -2,7 +2,7 @@ import { pacmanCheck, type PacmanPending, type PacmanSync } from './pacman.js';
 import { kernelRestartNote, systemUpdateItem, type SystemUpdateOffer } from '../core/pacman.js';
 import { HOST_TOOLS, pacmanInstalls, pacmanSystemUpdateSteps, parseVersionOutput, planUpdate, platformArgv, repairOutcome, toolStatus, type PackageManager, type Platform, type RepairOutcome, type ToolStatus } from '../core/toolchain.js';
 import { LANGUAGE_LABEL, genieUpdates, installableVersions, isLineBound, languageLine, updateChoices, type LanguageTool } from '../core/toolchain-update.js';
-import { latestFromBrewOutdated, latestFromNodeIndex, latestFromNpmOutdated, latestFromWingetUpgrade, phpLatestFromLine, phpLatestFromReleases } from '../core/toolchain-indexes.js';
+import { aptRow, brewRow, COMPOSER_VERSIONS, composerLatest, dnfRow, GO_CURRENT, goLatest, latestFromNodeIndex, npmLatest, npmLatestUrl, phpLatestFromLine, phpLatestFromReleases, PYTHON_RELEASES, pythonLatest, RUST_STABLE_CHANNEL, rustLatest, wingetRow, type Latest, type PackageRow } from '../core/toolchain-indexes.js';
 import { phpNetLineJson } from '../core/php-releases.js';
 import type { Elevate } from '../core/elevation.js';
 
@@ -11,10 +11,9 @@ import type { Elevate } from '../core/elevation.js';
  *
  * `probeTools` asks every managed tool for its version and the index for the latest, and never
  * throws: a tool that is absent, unreadable or broken is `not-installed`; an index that is offline
- * leaves the tool `unknown` with its installed version intact. `shouldCheckUpdates` is the
- * six-hour cache window — a scan shells out to `winget upgrade` / `brew outdated` / `npm outdated -g`,
- * so a panel open or a finished install decides whether THAT moment scans; nothing ticks. A future
- * timestamp counts as stale so a bad clock cannot freeze the badge. `runUpdate` performs the planned
+ * leaves the tool `unknown` with its installed version intact. `shouldCheckUpdates`
+ * (core/toolchain-indexes.ts) is the six-hour window: a panel open or a finished install decides whether THAT moment scans; nothing
+ * ticks. `runUpdate` performs the planned
  * command as a binary + arguments (never through a shell) and judges the result by the version
  * measured AFTER — the core's honest-repair rule, applied.
  */
@@ -29,7 +28,7 @@ export type CommandRunner = (binary: string, args: readonly string[], options?: 
  * lines are separate products (core/toolchain-update.ts LINE_BOUND_TOOLS) is read for THAT line — PHP 8.4's newest patch,
  * not php.net's newest 8.6.
  */
-export type LatestIndex = (tool: string, installed?: string | null) => Promise<{ version: string; source: string } | null>;
+export type LatestIndex = (tool: string, installed?: string | null) => Promise<Latest | null>;
 
 /** The version one tool reports here, or `null` (absent, broken, or silent). Windows `.cmd` shims go through `cmd.exe`. */
 export async function probeInstalled(tool: (typeof HOST_TOOLS)[number], run: CommandRunner, platform: Platform = process.platform as Platform): Promise<string | null> {
@@ -57,7 +56,7 @@ export async function probeToolNamed(name: string, run: CommandRunner, latest: L
 
 async function probeOneTool(tool: (typeof HOST_TOOLS)[number], run: CommandRunner, latest: LatestIndex, platform: Platform): Promise<ToolStatus> {
     const installed = await probeInstalled(tool, run, platform);
-    let idx: { version: string; source: string } | null = null;
+    let idx: Latest | null = null;
     try {
         idx = await latest(tool.name, installed);
     } catch {
@@ -65,53 +64,72 @@ async function probeOneTool(tool: (typeof HOST_TOOLS)[number], run: CommandRunne
     }
     // A language Genie installs itself here (genie#1306): which versions it can move to — the patch first.
     const choices = installed !== null && genieUpdates(tool.name, platform) ? updateChoices(tool.name, installed) : undefined;
-    return toolStatus({ tool: tool.name, installed, latest: idx?.version ?? null, source: idx?.source ?? null, ...(choices ? { choices } : {}) });
+    return toolStatus({ tool: tool.name, installed, latest: idx?.version ?? null, source: idx?.source ?? null, ...(choices ? { choices } : {}), ...(idx?.installed ? { measured: { installed: idx.installed, ...(idx.product ? { product: idx.product } : {}) } } : {}) });
 }
 
-/** What the "latest" lookup needs: the runner, a JSON fetch for the two web indexes, and the platform it runs on. */
+/** What the "latest" lookup needs: the runner, the two fetches for the vendors' lists, the platform, and its package manager. */
 export interface LatestIndexPorts {
     readonly run: CommandRunner;
     readonly fetchJson: (url: string) => Promise<unknown>;
+    readonly fetchText: (url: string) => Promise<string>;
     readonly platform: Platform;
+    readonly packageManager: () => Promise<PackageManager | null>;
 }
+
+/**
+ * A package manager's own row for one package: installed, and the newest it would update to. `null`: it does not have it installed
+ * (a Git from somewhere else), or could not say. Only read: `--source winget` leaves the Store out, whose terms it would stop to ask about.
+ */
+async function packageRow(manager: PackageManager, pkg: string, run: CommandRunner): Promise<PackageRow | null> {
+    switch (manager) {
+        case 'winget': return wingetRow((await run('winget', ['list', '--id', pkg, '--exact', '--source', 'winget', '--accept-source-agreements'])).stdout, pkg);
+        case 'brew': return brewRow((await run('brew', ['info', '--json=v2', pkg])).stdout);
+        case 'apt': return aptRow((await run('apt-cache', ['policy', pkg], { env: { LC_ALL: 'C' } })).stdout);
+        case 'dnf': {
+            const here = await run('rpm', ['-q', '--qf', '%{VERSION}\n', pkg]);
+            return here.exitCode === 0 ? dnfRow(here.stdout, (await run('dnf', ['-q', 'repoquery', '--latest-limit=1', '--qf', '%{version}\n', pkg])).stdout) : null;
+        }
+        // pacman's is Genie's fresh copy of the repositories (main/pacman.ts withPacmanLatest).
+        case 'pacman': return null;
+    }
+}
+
+/** Docker Desktop is the package on Windows and macOS: its number is 4.x, the engine's (`docker --version`) 29.x. */
+const DOCKER_DESKTOP = 'Docker Desktop';
+const isDockerDesktop = (tool: string, manager: PackageManager | null): manager is 'winget' | 'brew' => tool === 'docker' && (manager === 'winget' || manager === 'brew');
 
 /**
  * Where "latest" comes from, per tool. An unreachable or unreadable source yields null — the honest `unknown`.
  *
- * Every command goes through `platformArgv`, the same routing the probe and the update use: on Windows npm is
- * `npm.cmd`, which `execFile` cannot start, so a bare `npm outdated -g` rejected, the catch below turned it into null,
- * and claude-code and codex read `unknown` forever and never offered Update.
+ * Each source names the newest for a CURRENT tool as well (Tynn #1241, core/toolchain-indexes.ts), and is the one that tool's update
+ * uses: the vendor's list for what Genie or the vendor's own updater updates, the package manager's row for the rest.
  */
 export function latestIndex(ports: LatestIndexPorts): LatestIndex {
-    const run = (binary: string, args: readonly string[]) => {
-        const [b, a] = platformArgv(binary, args, ports.platform);
-        return ports.run(b, a);
-    };
+    // rustc and cargo are one release and are asked for at the same moment: one download answers both.
+    let rust: Promise<Latest | null> | null = null;
+    const rustNow = () => (rust ??= ports.fetchText(RUST_STABLE_CHANNEL).then(rustLatest).finally(() => { rust = null; }));
     return async (tool, installed) => {
         try {
             // Tynn #1130: an installed Node is read for its LTS major, an installed PHP for its line (php.net's per-line list).
             if (tool === 'node') return latestFromNodeIndex(await ports.fetchJson('https://nodejs.org/dist/index.json'), installed ? { major: Number(languageLine('node', installed)) } : {});
             if (tool === 'php' && installed) return phpLatestFromLine(await ports.fetchJson(phpNetLineJson(languageLine('php', installed))), languageLine('php', installed));
             if (tool === 'php') return phpLatestFromReleases(await ports.fetchJson('https://www.php.net/releases/index.php?json'));
+            if (tool === 'go' && genieUpdates('go', ports.platform)) return goLatest(await ports.fetchJson(GO_CURRENT));
+            if (tool === 'python' && genieUpdates('python', ports.platform)) return pythonLatest(await ports.fetchJson(PYTHON_RELEASES), installed ? languageLine('python', installed) : null);
+            if (tool === 'composer') return composerLatest(await ports.fetchJson(COMPOSER_VERSIONS));
+            if (tool === 'rustc' || tool === 'cargo') return await rustNow();
             const def = HOST_TOOLS.find((t) => t.name === tool);
             if (!def) return null;
-            // npm-distributed tools (claude-code, codex): `npm outdated -g` names them by the registry's own package.
-            if (def.npmPackage) return latestFromNpmOutdated((await run('npm', ['outdated', '-g', '--json'])).stdout, def.npmPackage);
-            if (ports.platform === 'win32' && def.packages.winget) return latestFromWingetUpgrade((await run('winget', ['upgrade', '--id', def.packages.winget])).stdout, def.packages.winget);
-            if (ports.platform === 'darwin' && def.packages.brew) return latestFromBrewOutdated((await run('brew', ['outdated', '--json'])).stdout, def.packages.brew);
-            return null;
+            const npmUrl = tool === 'npm' ? npmLatestUrl('npm') : def.npmPackage ? npmLatestUrl(def.npmPackage) : null;
+            if (npmUrl !== null) return npmLatest(await ports.fetchJson(npmUrl));
+            const manager = await ports.packageManager();
+            const pkg = manager === null ? undefined : def.packages[manager];
+            const row = manager !== null && pkg ? await packageRow(manager, pkg, ports.run) : null;
+            return row && { version: row.latest, installed: row.installed, source: manager!, ...(isDockerDesktop(tool, manager) ? { product: DOCKER_DESKTOP } : {}) };
         } catch {
             return null;
         }
     };
-}
-
-const WINDOW_MS = 6 * 3_600_000;
-
-export function shouldCheckUpdates(lastCheckedAt: number | null, now: number, force = false): boolean {
-    if (force || lastCheckedAt === null) return true;
-    if (lastCheckedAt > now) return true;
-    return now - lastCheckedAt >= WINDOW_MS;
 }
 
 /**
@@ -169,7 +187,11 @@ export async function runUpdate(
         if ('refused' in checked) return { kind: 'refused', reason: checked.refused, ...(checked.offer ? { systemUpdate: checked.offer } : {}) };
         behind = checked.behind;
     }
-    const before = await probeInstalled(def, run, where.platform);
+    // Docker Desktop is judged by Docker Desktop's number (Tynn #1241): an update that ships the same engine did change something.
+    const desktop = where.packageManager;
+    const desktopNow = async () => (isDockerDesktop(tool, desktop) ? (await packageRow(desktop, def.packages[desktop]!, run).catch(() => null))?.installed ?? null : null);
+    const desktopBefore = await desktopNow();
+    const before = desktopBefore ?? await probeInstalled(def, run, where.platform);
     if ('elevated' in plan) {
         const whole = behind.length > 0 ? pacmanSystemUpdateSteps(pacmanInstalls(plan.steps)) : null;
         if (whole && 'refused' in whole) return { kind: 'refused', reason: whole.refused };
@@ -196,7 +218,7 @@ export async function runUpdate(
         exitCode = -1;
         void error;
     }
-    const after = await probeInstalled(def, run, where.platform);
+    const after = desktopBefore !== null ? await desktopNow() : await probeInstalled(def, run, where.platform);
     return repairOutcome({ tool, wanted, before, after, exitCode });
 }
 

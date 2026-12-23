@@ -18,8 +18,9 @@ import { acceleratorFromPress, hotkeyLabel, hotkeyProblem, newPromptId, parsePro
 import { browserRoute, classifyNavigation } from '../../core/browser-policy.js';
 import { mobilePageUrl } from '../../core/mobile.js';
 import { PairGuide } from './PairGuide.js';
-import { toneLabel, type ToolStatus } from '../../core/toolchain.js';
-import { isLineBound, type LineBoundTool } from '../../core/toolchain-update.js';
+import { toneLabel, updateTarget, type ToolStatus } from '../../core/toolchain.js';
+import { shouldCheckUpdates } from '../../core/toolchain-indexes.js';
+import { isLineBound, notBelow, type LineBoundTool } from '../../core/toolchain-update.js';
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
 import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, copiesWords, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
 import { ToolLogo } from './ToolLogo.js';
@@ -1164,6 +1165,11 @@ export function CliRepairAction({ t, busy, updating, onAction }: { t: ToolStatus
     );
 }
 
+/** "Up to date", in words: what an up-to-date tool's card says where a button would be (Tynn #1241). */
+function UpToDate({ tool }: { tool: string }) {
+    return <span data-up-to-date={tool} className="text-xs text-[var(--fg-3)]">Up to date</span>;
+}
+
 /** Tynn #1130: another line of a line-bound language is installed side by side by its own Install, never by an update. */
 const INSTALL_LINE: Readonly<Record<LineBoundTool, (version: string) => FeatureAction>> = {
     php: (version) => ({ kind: 'toolchain.installPhp', version, consent: true }),
@@ -1186,21 +1192,27 @@ export function ToolUpdateActions({ t, busy, updating, updated, refusal, onActio
     // beside it (8.4 and 8.6 side by side), so `php` and every site and worker on it never move line by an Update.
     const language = t.patch !== undefined || t.upgrade !== undefined;
     const lineBound = isLineBound(t.tool);
-    const primary = language ? (lineBound ? t.patch : t.patch ?? t.upgrade) : (t.tone === 'update-available' || t.tone === 'security-update') && t.latest ? t.latest : undefined;
+    const primary = updateTarget(t);
     const secondary = language && (lineBound || t.patch !== undefined) ? t.upgrade : undefined;
     const installLine = lineBound && secondary !== undefined ? INSTALL_LINE[t.tool as LineBoundTool](secondary) : null;
-    const bare = !language && primary === undefined && t.tone === 'unknown' && t.installed !== null;
+    // Tynn #1241: nothing newer to go to is never an Update. It is said: current, not known (with Check now), or out but not Genie's to install yet.
+    const ahead = primary === null && t.tone === 'update-available' && t.installer === 'genie' ? t.latest : null;
     return (
         <>
             {updated && updated.tool === t.tool ? (
                 <span data-tool-updated={t.tool} className="rounded-md bg-[var(--success,#16a34a)] px-1.5 py-0.5 text-xs font-medium text-white">✓ {updated.version}</span>
             ) : null}
-            {primary !== undefined ? (
+            {primary !== null ? (
                 <Button type="button" size="sm" color={t.tone === 'security-update' ? 'red' : 'blue'} className="ml-auto" disabled={off} data-action="toolchain-update" data-version={primary} onClick={() => update(primary)}>
-                    Update to {primary}
+                    {t.product ? `Update ${t.product.name} to ${primary}` : `Update to ${primary}`}
                 </Button>
-            ) : bare ? (
-                <Button type="button" size="sm" color="blue" className="ml-auto" disabled={off} data-action="toolchain-update" onClick={() => update()}>Update</Button>
+            ) : t.tone === 'up-to-date' ? <UpToDate tool={t.tool} /> : ahead !== null ? (
+                <span data-newest-ahead={t.tool} className="ml-auto text-xs text-[var(--fg-3)]">{`${ahead} is out; Genie cannot install it yet`}</span>
+            ) : t.tone === 'unknown' && t.installed !== null ? (
+                <span data-newest-unknown={t.tool} className="ml-auto flex flex-wrap items-center gap-1.5 text-xs text-[var(--fg-3)]">
+                    <span>Newest version not known</span>
+                    <Button type="button" size="xs" variant="ghost" disabled={off} data-action="toolchain-check-tool" onClick={() => onAction({ kind: 'toolchain.checkUpdates', tool: t.tool })}>Check now</Button>
+                </span>
             ) : null}
             {installLine && secondary !== undefined ? (
                 <Button type="button" size="sm" variant="ghost" disabled={off} data-action="toolchain-install-line" data-version={secondary} onClick={() => onAction(installLine)}>
@@ -1329,7 +1341,8 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     // First run: the surface has never been scanned — scan once on open instead of drawing skeletons until a click.
     const asked = useRef(false);
     useEffect(() => {
-        if (tc === null && !asked.current) {
+        // Open with a scan six hours old and it reads the newest versions again by itself (Tynn #1241); the host has the last word.
+        if (!asked.current && shouldCheckUpdates(tc?.checkedAt ?? null, Date.now())) {
             asked.current = true;
             onAction({ kind: 'toolchain.check' });
         }
@@ -1682,7 +1695,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
             </>
         );
     } else if (t && t.installed !== null) {
-        const offered = t.patch !== undefined || t.upgrade !== undefined || ((t.tone === 'update-available' || t.tone === 'security-update') && t.latest) || t.tone === 'unknown';
+        const offered = updateTarget(t) !== null || t.upgrade !== undefined || t.tone === 'unknown';
         actions = (
             <>
                 <span data-card-primary="update" className="contents"><ToolUpdateActions t={t} busy={busy} updating={updating} updated={updated} refusal={refusal} onAction={onAction} /></span>
@@ -1722,7 +1735,8 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
     } else if (systemInstall) {
         actions = systemInstall;
     } else {
-        actions = versionsButton;
+        // The system's copy, and nothing newer of Genie's on its line (Tynn #1239): it is up to date.
+        actions = <>{card.inUse === 'system' && card.state === 'ok' ? <UpToDate tool={card.key} /> : null}{versionsButton}</>;
     }
     return (
         <li
@@ -1838,7 +1852,8 @@ function ToolPanel({ card, tc, busy, check, onAction, onClose }: { card: ToolCar
                 <section data-tool-panel={card.key} className="flex flex-col gap-1 px-5 py-3.5 text-sm">
                     <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-3)]">On this machine</h4>
                     <p className="text-[var(--fg-2)]">{card.tool?.installed ? `${card.title} ${card.tool.installed}` : `${card.title} is not on this machine.`}</p>
-                    {card.tool?.latest && card.tool.latest !== card.tool.installed ? <p className="text-xs text-[var(--fg-3)]">Newest: {card.tool.latest}</p> : null}
+                    {card.tool?.product ? <p className="text-xs text-[var(--fg-3)]">{`${card.tool.product.name} ${card.tool.product.installed}`}</p> : null}
+                    {card.tool?.latest && card.tool.latest !== (card.tool.product?.installed ?? card.tool.installed) ? <p className="text-xs text-[var(--fg-3)]">Newest: {card.tool.latest}</p> : null}
                     {card.tool?.source ? <p className="text-xs text-[var(--fg-3)]">Updates from {card.tool.source}.</p> : null}
                     {card.tool?.signedOut ? <p className="text-xs text-[var(--warning)]">Signed out: its agents start once you log in.</p> : null}
                 </section>
@@ -1855,7 +1870,8 @@ function ToolPanel({ card, tc, busy, check, onAction, onClose }: { card: ToolCar
  */
 function LanguagePanel({ lang, view, current, busy, check, onAction, refusals }: { lang: LangKey; view: NonNullable<ReturnType<typeof langView>>; current: string | null; busy: boolean; check: ToolCheckState | undefined; onAction: SurfaceProps['onAction']; refusals: readonly ToolchainRefusal[] }) {
     const copy = LANG_COPY[lang];
-    const addable = view.available.filter((a) => !a.installed);
+    // Genie's own copy for whoever wants it, and never one below the version in use (Tynn #1239).
+    const addable = view.available.filter((a) => !a.installed && notBelow(lang, current ?? view.system?.version ?? null, a.version));
     const attr = (suffix: string, value: string | number) => ({ [`data-${lang}-${suffix}`]: String(value) });
     return (
         <section {...attr('versions', view.managed.length)} className="flex flex-col gap-1.5 px-5 py-3.5">

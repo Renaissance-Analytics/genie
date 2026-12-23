@@ -135,7 +135,7 @@ describe('#1130 — "latest" is read for the installed line', () => {
             [phpNetLineJson('8.4')]: { '8.4.29': { tags: [] }, '8.4.28': { tags: ['security'] } },
             'https://www.php.net/releases/index.php?json': { 8: { version: '8.6.0' } },
         });
-        const latest = await latestIndex({ run: noRun, fetchJson: f.fetchJson, platform: 'win32' })('php', '8.4.28');
+        const latest = await latestIndex({ run: noRun, fetchJson: f.fetchJson, fetchText: async () => '', platform: 'win32', packageManager: async () => null })('php', '8.4.28');
         expect(latest).toEqual({ version: '8.4.29', source: 'php.net releases' });
         expect(f.asked).toEqual([phpNetLineJson('8.4')]);
     });
@@ -146,7 +146,7 @@ describe('#1130 — "latest" is read for the installed line', () => {
                 { version: 'v24.12.0', lts: 'Krypton' }, { version: 'v22.21.1', lts: 'Jod' }, { version: 'v22.20.0', lts: 'Jod' },
             ],
         });
-        const latest = await latestIndex({ run: noRun, fetchJson: f.fetchJson, platform: 'linux' })('node', '22.20.0');
+        const latest = await latestIndex({ run: noRun, fetchJson: f.fetchJson, fetchText: async () => '', platform: 'linux', packageManager: async () => null })('node', '22.20.0');
         expect(latest).toEqual({ version: '22.21.1', source: 'nodejs.org index (LTS)' });
     });
 
