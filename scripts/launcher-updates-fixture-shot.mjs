@@ -74,6 +74,7 @@ const LABELS = ['launcher', 'host', 'client', 'browser'];
 const firstView = (atWork, over = {}) => ({ ...VIEW, ready: 4, atWork, tools: { ...VIEW.tools, rows: VIEW.tools.rows.slice(0, 1) },
     tracks: LABELS.map((track) => ({ track, current: '2026.12.18-1', channel: 'stable', state: 'ready', offer: { build: '2026.12.19-1', notes: null, prerelease: false }, ...(track === 'host' ? { restartsHost: true } : {}), ...over[track] })) });
 const waits = { step: 'waiting' };
+const NO_FIXES = 'PHP 8.1 is no longer supported and gets no security fixes; move to 8.4.27, 8.5.12';
 const KEPT = 'The new launcher 2026.12.19-1 did not take over within 30 s, so it was ended and this one kept.';
 const pageOf = (view) => ui('updates.html')
     .replace('/*GENIE_CSS*/', `${ui('base.css')}\n${ui('theme-c.css')}`)
@@ -94,6 +95,7 @@ const SHOTS = [
     { name: 'launcher-first-updating', width: 520, height: 640, open: false, first: ['Updating…', 'Waiting…', 'Waiting…', 'Waiting…', 'Updating…'], view: firstView(true, { launcher: { step: 'updating' }, host: waits, client: waits, browser: waits }) },
     { name: 'launcher-first-kept', width: 520, height: 640, open: false, first: ['Retry', 'Waiting…', 'Updating…', 'Waiting…', 'Updating…'], why: KEPT, view: firstView(true, { launcher: { applyFailed: { why: KEPT, at: 1, build: '2026.12.19-1' } }, host: waits, client: { step: 'updating' }, browser: waits }) },
     { name: 'launcher-first-up-to-date', width: 520, height: 640, open: false, current: true, view: { ...firstView(false, Object.fromEntries(LABELS.map((t) => [t, { state: 'up-to-date', offer: null }]))), ready: 0, tools: { host: true, checkedAt: 1, checking: false, rows: [] } } },
+    { name: 'tool-notice-nowhere-to-go', width: 520, height: 640, open: false, notice: NO_FIXES, view: { ...VIEW, tools: { ...VIEW.tools, rows: [{ tool: 'php', label: 'PHP', installed: '8.1.33', to: null, tone: 'security-update', advisory: NO_FIXES }] } } },
     ...[14, 15, 30].flatMap((n) => [640, 569].flatMap((height) => [
         { name: `host-updating-${n}-agents-${height}`, width: 520, height, agents: n, list: 'host-agents', view: hostView('draining', n) },
         { name: `host-went-back-${n}-agents-${height}`, width: 520, height, agents: n, list: 'back-agents', view: hostView('rolled-back', n) },
@@ -157,7 +159,7 @@ app.whenReady().then(async () => {
             const tracks = [...document.querySelectorAll('#ulist [data-track]')].map((r) => { const b = r.querySelector('button'), y = r.querySelector('.why'); return { track: r.getAttribute('data-track'), button: b && b.textContent, off: b && b.disabled, fits: !b || b.scrollWidth <= b.clientWidth, why: y && y.textContent }; });
             const pill = document.getElementById('ready-pill');
             return { tracks, pill: pill.closest('[hidden]') ? null : pill.textContent, all: { text: all.textContent, off: all.disabled, shown: all.getClientRects().length > 0 }, screen: ['s-list', 's-host', 's-error', 's-back'].filter((i) => !document.getElementById(i).hidden), hostRow: host && { ...box(host), button: host.querySelector('button').textContent, why: host.querySelector('.why') ? host.querySelector('.why').textContent : null, earlier: earlier && { text: earlier.textContent, fits: earlier.scrollWidth <= earlier.clientWidth, height: box(earlier).bottom - box(earlier).top } },
-                vw: innerWidth, vh: innerHeight, docHeight: document.documentElement.scrollHeight, foot: box(all), list: { client: list.clientHeight, scroll: list.scrollHeight }, phpRow: box(php), phpText: php ? php.textContent : null,
+                vw: innerWidth, vh: innerHeight, docHeight: document.documentElement.scrollHeight, foot: box(all), list: { client: list.clientHeight, scroll: list.scrollHeight }, phpRow: box(php), phpText: php ? php.textContent : null, phpButton: Boolean(php && php.querySelector('button')),
                 names: names ? { count: names.children.length, client: names.clientHeight, scroll: names.scrollHeight } : null };
         })()\`);
         const img = await w.webContents.capturePage();
@@ -199,6 +201,10 @@ for (const m of measured) {
         continue;
     }
     check(Boolean(m.foot) && m.foot.bottom <= m.vh && m.foot.top >= 0, `${m.name}: Update all is inside the window`, m.foot);
+    if (m.notice) {
+        check(!m.phpButton && (m.phpText ?? '').includes(m.notice) && !/newer|→/.test(m.phpText ?? ''), `${m.name}: a notice with no version to go to is its words, with no button`, { text: m.phpText, button: m.phpButton });
+        continue;
+    }
     if (m.first) {
         check(m.tracks.map((t) => t.track).join() === LABELS.join(), `${m.name}: the launcher is at the top`, m.tracks.map((t) => t.track));
         const working = m.all.text === 'Updating…';
