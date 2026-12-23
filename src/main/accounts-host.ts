@@ -167,7 +167,7 @@ export class AccountsHost {
                 return detached(account);
             } catch (error) {
                 // A folder that belongs to no account would keep its link to the main account's conversations: taken back.
-                const removed = removeCodexAccountDir(configDir, dirname(configDir));
+                const removed = await removeCodexAccountDir(configDir, dirname(configDir));
                 if (removed.ok) throw error;
                 throw new Error(`${error instanceof Error ? error.message : String(error)} The folder made for it is still there: ${removed.reason}`);
             }

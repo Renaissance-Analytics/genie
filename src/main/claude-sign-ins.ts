@@ -61,7 +61,7 @@ export interface ClaudeSignInPorts {
     readonly activated: (provider: string, id: string) => void;
     readonly recordIdentity: (id: string, identity: AccountIdentity) => Promise<void>;
     readonly forget: (id: string) => Promise<void>;
-    readonly removeDir: (configDir: string) => RemovedDir;
+    readonly removeDir: (configDir: string) => RemovedDir | Promise<RemovedDir>;
     /** Open a URL in the person's browser, on the machine of the window that asked (or this machine's). */
     readonly open: (url: string, context: CallContext | undefined) => Promise<void>;
     readonly changed: () => void;
@@ -170,6 +170,8 @@ export class ClaudeSignIns {
     readonly #failures = new Map<string, ClaudeSignInFailure>();
     /** The account each intent under way is for, as a person knows it. */
     readonly #labels = new Map<string, string>();
+    /** The folders being removed (Tynn #1240: that takes a while, and the host goes on meanwhile). */
+    readonly #going = new Set<string>();
 
     constructor(ports: ClaudeSignInPorts) { this.#p = ports; this.#cli = ports.cli ?? CLAUDE_SIGN_IN; }
 
@@ -194,9 +196,9 @@ export class ClaudeSignIns {
         return (this.#p.designSignInsIn?.(configDir) ?? 0) > 0 ? 'A Design sign-in window is open on this account. Close it first.' : null;
     }
 
-    /** A folder a sign-in is running in: nothing is launched there meanwhile. */
+    /** A folder a sign-in is running in, or that is being removed: nothing is launched there meanwhile. */
     busy(configDir: string): boolean {
-        return [...this.#running.values()].some((r) => r.configDir === configDir);
+        return this.#going.has(configDir) || [...this.#running.values()].some((r) => r.configDir === configDir);
     }
 
     /**
@@ -207,6 +209,7 @@ export class ClaudeSignIns {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         const account = this.#p.get(id);
         if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
+        if (this.#leaving(account)) return { ok: false, reason: `${account.label} is being removed.` };
         // A click that asks for it to become active, on one already signing in, is heard.
         const flying = this.#running.get(id);
         if (flying && how.activate === true) flying.activate = true;
@@ -250,6 +253,7 @@ export class ClaudeSignIns {
         const account = this.#p.get(id);
         if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
         if (this.#p.activeId() === id) return { ok: true };
+        if (this.#leaving(account)) return { ok: false, reason: `${account.label} is being removed.` };
         // Already signing in: this click joins it, and it is active once it is in.
         const signingIn = this.#running.has(id) || this.#intents.has(`account:${id}`);
         if (signingIn && how.signIn === false) return { ok: false, reason: `${account.label} is still being signed in.` };
@@ -261,6 +265,13 @@ export class ClaudeSignIns {
         try { await this.#p.setActive(id); } catch (error) { return { ok: false, reason: words(error) }; }
         this.#p.activated(this.#cli.provider, id);
         return { ok: true };
+    }
+
+    #leaving(account: AccountRecord): boolean { return account.configDir !== undefined && this.#going.has(account.configDir); }
+    /** The folder removed; until that has ended nothing may start or sign in in it. */
+    async #takeAway(configDir: string): Promise<RemovedDir> {
+        this.#going.add(configDir);
+        try { return await this.#p.removeDir(configDir); } finally { this.#going.delete(configDir); }
     }
 
     async #signedInNow(account: AccountRecord): Promise<boolean | null> { try { return await this.#p.signedInNow(account); } catch { return null; } }
@@ -403,7 +414,7 @@ export class ClaudeSignIns {
     async #discard(account: AccountRecord): Promise<string | null> {
         if (account.configDir === undefined) return null;
         let removed: RemovedDir;
-        try { removed = this.#p.removeDir(account.configDir); } catch (error) { removed = { ok: false, reason: words(error), partial: true }; }
+        try { removed = await this.#takeAway(account.configDir); } catch (error) { removed = { ok: false, reason: words(error), partial: true }; }
         if (!removed.ok) return `The account made for it is still listed: ${removed.reason}`;
         try { await this.#p.forget(account.id); } catch (error) { return `The account made for it is still listed: ${words(error)}`; }
         return null;
@@ -433,6 +444,7 @@ export class ClaudeSignIns {
         const configDir = account.configDir;
         const refused = forgetRefusal({ label: account.label, active: this.#p.activeId() === id });
         if (refused) return { ok: false, reason: refused };
+        if (this.#leaving(account)) return { ok: false, reason: `${account.label} is being removed.` };
         if (this.busy(configDir)) return { ok: false, reason: `${account.label} is signing in right now. Cancel that first.` };
         const using = this.#stillUsed(configDir);
         if (using !== null) return { ok: false, reason: using };
@@ -453,7 +465,7 @@ export class ClaudeSignIns {
         // Asked again after the waits above: a run that came into the folder meanwhile keeps it.
         const now = this.#stillUsed(configDir);
         if (now !== null) return { ok: false, reason: now };
-        const removed = this.#p.removeDir(configDir);
+        const removed = await this.#takeAway(configDir);
         if (!removed.ok && removed.partial === true) {
             this.#p.changed();
             this.#p.tell(`${account.label} is signed out, but its folder is not gone yet. ${removed.reason} Use Sign out and remove again to finish.`);

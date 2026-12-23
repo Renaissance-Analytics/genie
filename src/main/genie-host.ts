@@ -259,6 +259,7 @@ import { PLAYWRIGHT_AUTO_INSTALL_ENV, autoInstallEnabled } from '../core/playwri
 import { applyPlaywrightEnv, nodeToolchainFs, processEnv } from './toolchain-ops.js';
 import { playwrightServerPort } from './playwright-server.js';
 import { nodePhpVersionsFs } from './php-versions.js';
+import { toolchainTrash } from './tree-trash.js';
 import { checkProviderHealth, ProviderHealthBook, realProviderHealthPorts } from './provider-health.js';
 import { AccountIdentityReader } from './account-identity.js';
 import { headroomArrival, IdentityWatch, identityReadHooks } from './identity-watch.js';
@@ -2097,6 +2098,10 @@ async function main(): Promise<void> {
     // After the host is up, not during it: a download competes with nothing the person is waiting for.
     const playwrightAtLaunch = setTimeout(() => { void playwrightInstaller.ensureAtLaunch(); }, 20_000);
     playwrightAtLaunch.unref();
+    // What a removed version left on disk (a crash, a file held) goes now (Tynn #1240), in the background as every removal's files do.
+    toolchainTrash.log = (line) => { say(line); lifecycleLog(line); };
+    const trashAtLaunch = setTimeout(() => { void toolchainTrash.sweep(join(home, 'genie2-toolchain')).then((found) => { if (found > 0) say(`toolchain: ${found} removed folder${found === 1 ? '' : 's'} from an earlier run deleted in the background`); }); }, 30_000);
+    trashAtLaunch.unref();
     // GENIE'S PLAYWRIGHT (Tynn #604): the browsers path is Genie's own environment; the server and a workspace's endpoint are made here, on demand.
     const playwrightHost = new PlaywrightHost({
         toolchainDir: join(home, 'genie2-toolchain'),

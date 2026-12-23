@@ -41,7 +41,7 @@ SETUP="$OUT/setup"
 ROWS=(
     deps electron-binary
     typecheck unit build bundles sounds
-    seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart
+    seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart
     trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
     flows zip64 host-plain-node mailpit launcher-unit
     package package-fuse
@@ -544,6 +544,8 @@ row_ui-lag() { need_app && timeout 420 node scripts/ui-lag-cdp.mjs --budget; }
 row_plan-popover() { need_build && need_display && on_display timeout 420 node scripts/plan-popover-cdp.mjs; }
 # The Dashboard table at 1130 px: twenty stub agents, every name whole, no empty column, no zero count, tooltips where cut (Tynn #769).
 row_dashboard-table() { need_build && need_display && on_display timeout 600 node scripts/dashboard-table-cdp.mjs; }
+# Tynn #1240, #1238: a version removed with the mouse; the host answers while 40,000 files go.
+row_toolchain-remove() { need_build && need_display && on_display timeout 1080 node scripts/toolchain-remove-cdp.mjs; }
 # Tynn issue #770: the Genie row above the table, open; a notice leaves at its window's reset; Dismiss clears it.
 # Its Reach ACTION toast needs Genie's front door, so the pinned Caddy is fetched first (build/runtime/); the script puts it
 # beside Electron and makes :443 bindable, and takes it out again (Tynn #1068).
@@ -884,6 +886,7 @@ ceiling() {
         accounts-popover) echo 540 ;;
         plan-popover|ftq-survives-restart) echo 480 ;;
         dashboard-table) echo 720 ;;
+        toolchain-remove) echo 1200 ;;
         dashboard-notices) echo 600 ;;
         connect-roles|compliance-write|council-notices) echo 540 ;;
         tynn-approvals) echo 720 ;;
@@ -1112,7 +1115,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove dashboard-notices connect-roles tynn-approvals compliance-write council-notices councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"
