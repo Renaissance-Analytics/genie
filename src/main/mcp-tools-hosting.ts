@@ -8,6 +8,7 @@ import { builtinToolDefinition, declareBuiltinTool, type BuiltinTool } from './b
 import type { EngineStatusView } from '../core/engine-reconcile.js';
 import { validateServiceForm, type ServiceForm, type SiteForm, type SiteMode } from '../core/forms.js';
 import { normalizeSiteName } from '../core/gen-name.js';
+import { pinWords } from '../core/php-versions.js';
 import type { Stack } from '../core/serve-config.js';
 import { mailpitInboxUrl } from '../core/mailpit-name.js';
 import { CUSTOM_KINDS, DEFAULT_CUSTOM_NAME, engineKindOf, imageFor, SERVICE_CATALOG, sliceIsDroppable, variantExtensions, type ServiceInstance } from '../core/services.js';
@@ -520,7 +521,7 @@ export function hostingTools(deps: HostingToolsDeps): Registration[] {
         if (after.spa !== before.spa) out.push(`spa ${before.spa} → ${after.spa}`);
         if (after.hostPort !== before.hostPort) out.push(`port ${show(before.hostPort)} → ${show(after.hostPort)}`);
         if ((after.devServer?.command ?? null) !== (before.devServer?.command ?? null)) out.push(`command ${show(before.devServer?.command)} → ${show(after.devServer?.command)}`);
-        const pin = (v: string | null | undefined) => (v ? `PHP ${v}` : 'the PHP on PATH');
+        const pin = (v: string | null | undefined) => (v ? `PHP ${pinWords(v)}` : 'the PHP on PATH');
         if ((after.phpVersion || null) !== (before.phpVersion || null)) out.push(`PHP version ${pin(before.phpVersion)} → ${pin(after.phpVersion)}`);
         return out;
     };
@@ -713,7 +714,7 @@ export const SITES_TOOL: BuiltinTool = declareBuiltinTool(
             hostPort: { type: 'number', description: 'add / update (proxy): a port a server you already run listens on; Genie starts nothing. On update, a devCommand replaces it.' },
             root: { type: 'string', description: 'add / update (static / php): the folder to serve, relative to repoPath (dist, public…).' },
             spa: { type: 'boolean', description: 'add / update (static): serve index.html for unknown paths.' },
-            phpVersion: { type: 'string', description: 'add / update (php): the PHP version the site runs — one Genie manages (8.4, or exactly 8.4.26); a version it does not manage is refused, nothing asked. Absent on add = the PHP on PATH; on update = kept; "" = back to the PHP on PATH.' },
+            phpVersion: { type: 'string', description: 'add / update (php): the PHP version the site runs — one Genie manages (8.4 or 8.4.26: the newest patch of that line; =8.4.26: that patch alone, without later security fixes); a version it does not manage is refused, nothing asked. Absent on add = the PHP on PATH; on update = kept; "" = back to the PHP on PATH.' },
             lines: { type: 'number', description: 'logs: how many lines from the end of each process’s output (default 200).' },
         },
         required: ['action'],

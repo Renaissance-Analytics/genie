@@ -260,10 +260,10 @@ export function toolchainProblems(tc: ToolchainSection, servicesWaiting = 0): To
             if (!m.advisory) continue;
             const patch = patchFor(c.lang, m.version, view);
             const sites = m.usedBy?.length ?? 0;
-            const why = [m.advisory.replace(/\.?$/, '.'), sites > 0 ? `${plural(sites, 'site runs', 'sites run')} on it.` : null, patch ? `${patch} installs beside it, on the same line.` : null].filter(Boolean).join(' ');
+            const why = [m.advisory.replace(/\.?$/, '.'), sites > 0 ? `${plural(sites, 'site runs', 'sites run')} on it.` : null, patch ? `${patch} takes its place, and sites on it move over.` : null].filter(Boolean).join(' ');
             out.push({
                 key: `${c.lang}:${m.version}`, card: c.key, title: `${c.title} ${m.version} has a security fix`, why,
-                label: patch ? `Install ${patch}` : 'Versions',
+                label: patch ? `Update to ${patch}` : 'Versions',
                 action: patch ? ({ kind: INSTALL_KIND[c.lang], version: patch, consent: true } as FeatureAction) : null,
             });
         }

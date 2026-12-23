@@ -88,7 +88,7 @@ describe('#713 — the section: chips, the default, a patch per installed versio
         expect(html).not.toContain('data-patch-update="php:8.4.24"');
     });
 
-    it('the patch is an Install beside the old one — it never switches the default: the click is installPhp for that version', () => {
+    it('the patch updates that version’s line (Tynn #1237): the click is installPhp for the newer patch', () => {
         const sent: FeatureAction[] = [];
         const card = toolchainCards(full!).flatMap((g) => g.cards).find((c) => c.key === 'php')!;
         const view = ToolCardView({ card, selected: false, busy: false, updating: null, updated: null, refusal: null, check: undefined, install: undefined, progress: null, onSelect: () => {}, onAction: (a: FeatureAction) => { sent.push(a); } });

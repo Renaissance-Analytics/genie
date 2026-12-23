@@ -253,6 +253,8 @@ import { execFileRunner, execFileText } from './toolchain-runner.js';
 import { PlaywrightHost, osConnections } from './playwright-host.js';
 import { PlaywrightInstaller, playwrightToolPort } from './playwright-auto.js';
 import { PhpPatchNotices } from './php-patch-keeper.js';
+import { keptProcessesUnder, programsUnder } from './patch-replace.js';
+import { langsOf } from './feature-toolchain.js';
 import { appSenderId, appSenderLabel, type AppMessageMeta, type AppSource } from '../core/app-inbox.js';
 import { installPlaywrightBrowsers, nodePlaywrightFs, readyOnDisk } from './playwright-browsers.js';
 import { PLAYWRIGHT_AUTO_INSTALL_ENV, autoInstallEnabled } from '../core/playwright-managed.js';
@@ -2701,7 +2703,6 @@ async function main(): Promise<void> {
                 pin: site.serve?.mode === 'php' && site.serve.version ? site.serve.version : null,
                 running: site.state === 'running' || site.state === 'starting' || site.state === 'restarting',
             })),
-            ...(hostingStack ? { restartSite: async (siteId: string) => { await hostingStack.envelopeSites.restart(siteId); } } : {}),
             notices: phpPatchNotices,
             tellAgents: async (workspaceId, subject, text) => {
                 const source: AppSource = { kind: 'genie', id: 'php-updates', name: 'PHP updates', workspaceId };
@@ -2713,6 +2714,27 @@ async function main(): Promise<void> {
             log: (line) => { say(line); lifecycleLog(line); },
             changed: (view) => { hostFeatures?.setToolchainPhp(view); },
         },
+        // A NEW PATCH TAKES THE OLDER ONE'S PLACE (Tynn #1237, main/patch-replace.ts). With no hosting here the sites are not
+        // known, and nothing is removed.
+        ...(hostingStack ? { patches: {
+            sites: () => hostingStack.sites.list().flatMap((site) => (site.serve?.mode === 'php' ? [{ id: site.id, host: site.host, pin: site.serve.version || null, running: site.state === 'running' || site.state === 'starting' || site.state === 'restarting' }] : [])),
+            moveSite: (id: string, to: string, back: string) => hostingStack.sites.movePhp(id, to, back),
+            inUse: async (dir: string) => programsUnder(dir, await listProcessesAsync()),
+            restartUsers: async (dirs: readonly string[]) => {
+                const kept = processSupervisor.list().filter((p) => p.commandRun !== true && p.state === 'running');
+                const names: string[] = [];
+                const sitesDone = new Set<string>();
+                for (const id of keptProcessesUnder(dirs, await listProcessesAsync(), kept)) {
+                    const site = hostingStack.sites.list().find((s) => s.processIds.includes(id));
+                    // A php site's workers were moved one by one (movePhp); one that could not be moved keeps running as it is.
+                    if (site?.serve?.mode === 'php' || (site && sitesDone.has(site.id))) continue;
+                    if (site) { sitesDone.add(site.id); hostingStack.sites.restart(site.id); names.push(site.host); }
+                    else if (processSupervisor.restart(id)) names.push(kept.find((p) => p.id === id)?.name ?? id);
+                }
+                return names;
+            },
+            log: (line: string) => { say(line); lifecycleLog(line); },
+        } } : {}),
         activity: async () => ({
             sessions: hostRegistry.listAgents().filter(a => host.probe(a.id)?.running === true).map(a => ({ label: a.name, provider: a.provider })),
             processes: processSupervisor.list().filter(p => p.state === 'running' || p.state === 'restarting').map(p => ({ id: p.id, label: p.name, command: processSupervisor.command(p.id) ?? '' })),
@@ -2732,7 +2754,13 @@ async function main(): Promise<void> {
     };
     // PHP STAYS ON THE NEWEST PATCH OF ITS LINE (Tynn #1066): php.net read and the security patches due applied a minute
     // after start (the sites are up by then, so they are restarted onto it), then every six hours. Never rejects.
-    const phpPatchPass = () => { void featureNative.php?.applyDue?.(() => {}); };
+    // Then every language's older patches that earlier updates left behind (Tynn #1237).
+    const phpPatchPass = () => {
+        void (async () => {
+            await featureNative.php?.applyDue?.(() => {});
+            await hostFeatures?.refreshToolchain(langsOf(await featureNative.older?.tidy() ?? []));
+        })().catch((error: unknown) => { say(`toolchain pass: ${error instanceof Error ? error.message : String(error)}`); });
+    };
     // GENIE_PHP_PATCH_FIRST_MS: a test row photographs the panel BEFORE the pass (php-live-shots); default a minute.
     const phpPatchFirst = setTimeout(phpPatchPass, Number(process.env.GENIE_PHP_PATCH_FIRST_MS) > 0 ? Number(process.env.GENIE_PHP_PATCH_FIRST_MS) : 60_000);
     phpPatchFirst.unref();

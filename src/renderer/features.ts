@@ -335,6 +335,8 @@ export interface ToolchainSection {
     readonly checkRun?: ToolchainCheckRun;
     /** Each refused or failed action, one per row, until that row's next action. Absent when there is none. */
     readonly refusals?: readonly ToolchainRefusal[];
+    /** Why an older patch of a line is still installed beside the newer one, by `<lang>:<version>` (Tynn #1237). */
+    readonly kept?: Readonly<Record<string, string>>;
     /** T4: Genie-managed PHP versions (with the sites pinned to each), the PATH PHP, and what can be installed. */
     readonly php?: PhpVersionsView;
     /** Genie's own Node versions, the PATH node, and what can be installed. */

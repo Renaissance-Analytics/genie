@@ -1705,8 +1705,8 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         const lang = card.lang!;
         actions = (
             <>
-                <Button type="button" size="sm" color="blue" data-card-primary="patch" data-version={card.primary.version} disabled={busy} title={`Install ${card.title} ${card.primary.version}, beside ${card.primary.from}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version: (card.primary as { version: string }).version, consent: true } as FeatureAction)}>
-                    Install {card.primary.version}
+                <Button type="button" size="sm" color="blue" data-card-primary="patch" data-version={card.primary.version} disabled={busy} title={`${card.title} ${card.primary.version} takes the place of ${card.primary.from}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version: (card.primary as { version: string }).version, consent: true } as FeatureAction)}>
+                    {`Update to ${card.primary.version}`}
                 </Button>
                 {versionsButton}
             </>
@@ -1834,7 +1834,7 @@ function ToolPanel({ card, tc, busy, check, working, onAction, onClose }: { card
                 </p>
             ) : null}
             {card.lang && view ? (
-                <LanguagePanel lang={card.lang} view={view} current={current} busy={busy} check={check} working={working} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined)} />
+                <LanguagePanel lang={card.lang} view={view} kept={tc.kept ?? {}} current={current} busy={busy} check={check} working={working} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined)} />
             ) : card.key === 'playwright' && tc.playwright ? (
                 <PlaywrightBrowsers playwright={tc.playwright} busy={busy} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === 'playwright')} />
             ) : (
@@ -1853,10 +1853,10 @@ function ToolPanel({ card, tc, busy, check, working, onAction, onClose }: { card
 /**
  * ONE LANGUAGE'S VERSIONS, in the panel: "what `php` means everywhere" as a radio per version and one for the system's
  * copy; each version's sites (a pinned version's Remove is refused, and says why before it is pressed), its advisory and
- * its patch (installed BESIDE it, never switching anything); and Install another version — or, where Genie installs none
+ * its patch (which takes its place, Tynn #1237); and Install another version — or, where Genie installs none
  * here, why. Every handle is the one its section had before #962 (`data-<lang>-version`, `-install`, `-refusal`…).
  */
-function LanguagePanel({ lang, view, current, busy, check, working, onAction, refusals }: { lang: LangKey; view: NonNullable<ReturnType<typeof langView>>; current: string | null; busy: boolean; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; refusals: readonly ToolchainRefusal[] }) {
+function LanguagePanel({ lang, view, kept, current, busy, check, working, onAction, refusals }: { lang: LangKey; view: NonNullable<ReturnType<typeof langView>>; kept: Readonly<Record<string, string>>; current: string | null; busy: boolean; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; refusals: readonly ToolchainRefusal[] }) {
     const copy = LANG_COPY[lang];
     const addable = view.available.filter((a) => !a.installed);
     const attr = (suffix: string, value: string | number) => ({ [`data-${lang}-${suffix}`]: String(value) });
@@ -1885,14 +1885,15 @@ function LanguagePanel({ lang, view, current, busy, check, working, onAction, re
                             {/* "Used by 2 sites" (Tynn #1062: "2 sites · Remove" read as one thing). */}
                             {pinned ? <span data-used-by={usedBy!.length} title={usedBy!.join(', ')} className="rounded bg-[var(--bg-3)] px-1.5 text-[11px] text-[var(--fg-2)]">{`Used by ${usedBy!.length === 1 ? usedBy![0] : `${usedBy!.length} sites`}`}</span> : null}
                             {patch !== null ? (
-                                <Button size="xs" type="button" color={advisory ? 'red' : 'blue'} data-patch-update={`${lang}:${m.version}`} data-version={patch} disabled={busy} title={`Installs ${copy.name} ${patch} beside ${m.version}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version: patch, consent: true } as FeatureAction)}>
-                                    {`Install ${patch}`}
+                                <Button size="xs" type="button" color={advisory ? 'red' : 'blue'} data-patch-update={`${lang}:${m.version}`} data-version={patch} disabled={busy} title={`${copy.name} ${patch} takes the place of ${m.version}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version: patch, consent: true } as FeatureAction)}>
+                                    {`Update to ${patch}`}
                                 </Button>
                             ) : null}
                             <RemoveVersion name={copy.name} version={m.version} working={working} what={`${lang}:${m.version}`}
                                 held={pinned ? `Used by ${usedBy!.join(', ')}: move them to another version first` : isDefault ? `${copy.name} ${m.version} is the default: make another version the default first` : null}
                                 busy={busy} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
                             {advisory ? <span {...attr('advisory', m.version)} className="basis-full text-xs text-[var(--danger)]">{advisory}</span> : null}
+                            {kept[`${lang}:${m.version}`] ? <span data-patch-kept={`${lang}:${m.version}`} className="basis-full text-xs text-[var(--fg-3)]">{`Still here: ${kept[`${lang}:${m.version}`]}.`}</span> : null}
                         </li>
                     );
                 })}

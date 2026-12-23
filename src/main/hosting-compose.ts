@@ -130,6 +130,8 @@ export interface HostingOptions {
      * (port-probe.ts `siteAnswers`); absent = no wait, a site is running when its process is (most composition tests).
      */
     readonly siteProbe?: (port: number, options: { behindCaddy: boolean }) => Promise<boolean>;
+    /** Whether a PHP worker's port answers FastCGI (Tynn #1237): what a move to another patch waits for. */
+    readonly phpWorkerAnswers?: (port: number) => Promise<boolean>;
     /** How long an engine started at Genie start is waited for, and how often it is asked. */
     readonly engineReadiness?: ReadinessBound;
     /** Does git ignore a `.env` in a folder (`git check-ignore` by default)? Asked before a service password is written into one. */
@@ -705,6 +707,7 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
         ...(input.phpWorkers !== undefined ? { phpWorkers: input.phpWorkers } : {}),
         serviceEnv: (workspaceId) => engines.envFor(workspaceId),
         ...(input.siteProbe ? { probeReady: input.siteProbe } : {}),
+        ...(input.phpWorkerAnswers ? { phpWorkerAnswers: input.phpWorkerAnswers } : {}),
         appEnv: (site) => appEnvOf(site),
     });
     // An engine change reaches the running sites it changed the env of, with no restart asked of anyone.
