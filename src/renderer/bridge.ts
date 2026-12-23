@@ -293,7 +293,8 @@ export interface GenieBridge {
     /** One agent's detail, or `null` for an id that is not registered. */
     agentDetail(agentId: string): Promise<AgentDetail | null>;
     /** Changes to one agent. Separate from `subscribe` so a ledger is not broadcast. */
-    subscribeAgent(agentId: string, onChange: (detail: AgentDetail | null) => void): () => void;
+    /** `onProblem`: why what is shown is not kept up any more, and `null` once it is again (Tynn #1260: another machine's). */
+    subscribeAgent(agentId: string, onChange: (detail: AgentDetail | null) => void, onProblem?: (reason: string | null) => void): () => void;
 
     /** The host asking the window to go somewhere (the tray's Settings…). Absent on a remote bridge: a remote window is not this host's tray. */
     onNavigate?(onRoute: (route: string) => void): () => void;

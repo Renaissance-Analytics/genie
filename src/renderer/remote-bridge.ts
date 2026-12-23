@@ -12,11 +12,14 @@ import { ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COUNCILS_EVENT, LOCAL
 import { NO_FILES, type AgentDetail, type CloneOffersReply, type GenieBridge, type GenieSnapshot, type SignInResult, type UpdateState } from './bridge.js';
 import type { FeatureAction, FeatureData } from './features.js';
 import { isFeaturesRevision } from '../core/remote-frame.js';
+import { joinParts, partsRef } from '../core/answer-parts.js';
+import type { OlderReply } from '../core/older-chat.js';
+import { RemoteAgents } from './remote-agents.js';
 import { deckActionForWire } from '../core/deck-answer-wire.js';
 import { bytesToBase64 } from '../core/mobile.js';
 import { BATON_REFUSAL } from '../core/remote.js';
 import { refusalSkew, shownBuild, welcomeSkew, type HostSkew } from '../core/host-version.js';
-import { capability, hostUpdate, negotiate, offerOf, remoteOffer, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
+import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, capability, hostUpdate, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_ELEVATION_PROMPT, ELEVATION_ANSWER_METHOD, ELEVATION_EVENT, elevationPromptEvent } from '../core/elevation.js';
 import { UPLOAD_CHUNK_BYTES, WindowReceiver, type WindowCursor, type WindowRows } from '../core/mobile-wire.js';
 import type { TimedEvent } from '../core/stream-view.js';
@@ -318,7 +321,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
 
     /** A refusal for the person to see; one for lack of the baton says Take control is what it needs. */
     const refused = (reason: string): void => setState({ lastRefusal: reason, needsBaton: reason.endsWith(BATON_REFUSAL) });
-    const call = (method: RemoteMethod | ControlMethod, ...args: unknown[]): Promise<Result> =>
+    const callOnce = (method: RemoteMethod | ControlMethod, ...args: unknown[]): Promise<Result> =>
         new Promise<Result>((resolve) => {
             // A closed transport may silently drop writes. Never leave a new call waiting on it (#636).
             if (closed) { resolve({ ok: false, reason: 'the connection closed' }); return; }
@@ -334,7 +337,21 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 try { console.error(`[remote] Could not send ${method}.`, error); } catch { /* Reporting must not reject the call. */ }
                 resolve({ ok: false, reason: 'the connection closed' });
             }
-        }).then((r) => {
+        });
+    /** An answer larger than a frame comes as its parts (Tynn #1260), read here: whoever called has the answer. */
+    const whole = async (r: Result): Promise<Result> => {
+        const parts = r.ok && supports(state.protocol, CAP_ANSWER_PARTS) ? partsRef(r.value) : null;
+        if (parts === null) return r;
+        try {
+            return { ok: true, value: await joinParts(parts.count, async (index) => {
+                const part = await callOnce('answer.part', parts.id, index);
+                if (!part.ok) throw new Error(part.reason);
+                return String(part.value);
+            }) };
+        } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
+    };
+    const call = (method: RemoteMethod | ControlMethod, ...args: unknown[]): Promise<Result> =>
+        callOnce(method, ...args).then(whole).then((r) => {
             // Every write refused for lack of the baton is kept, whatever path asked: no dead click (Tynn #529).
             if (!r.ok && r.reason.endsWith(BATON_REFUSAL)) refused(r.reason);
             return r;
@@ -447,6 +464,39 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         return applyPush(agentId, fresh.value as PhonePush) ?? null;
     };
     const watchers = new Map<string, number>();
+    // A desktop window driving another machine (Tynn #1260): each agent in pieces that fit a frame, from an older host too.
+    const remoteAgents = phone || local ? null : new RemoteAgents({
+        call: (method, ...args) => call(method, ...args),
+        older: async (agentId, ask) => {
+            const r = await call('agents.olderMessages', agentId, ask);
+            if (r.ok) return r.value as OlderReply;
+            return { ok: false, reason: supports(state.protocol, CAP_AGENT_WINDOW) ? r.reason : 'the Genie on that machine is too old to be asked for them; update it there' };
+        },
+        on,
+        patches: () => supports(state.protocol, CAP_AGENT_WINDOW),
+    });
+    /** Every push of the agents and workspaces; one too large for the wire says only that they changed (Tynn #1260), and is read: one at a time, the latest last. */
+    const onRemoteSnapshot = (onChange: (snapshot: GenieSnapshot) => void): (() => void) => {
+        let live = true, reading = false, again = false, came = 0;
+        const reread = async (): Promise<void> => {
+            if (reading) { again = true; return; }
+            reading = true;
+            do {
+                again = false;
+                const since = came;
+                const r = await call('snapshot');
+                if (live && r.ok && since === came) onChange(r.value as GenieSnapshot);
+                else if (!r.ok) console.warn(`[genie] the agents of that machine could not be read: ${r.reason}`);
+            } while (live && again);
+            reading = false;
+        };
+        const off = on('snapshot', (p) => {
+            if (isFeaturesRevision(p)) { void reread(); return; }
+            came += 1;
+            onChange(p as GenieSnapshot);
+        });
+        return () => { live = false; off(); };
+    };
 
     // Native type guards can see bigint or cyclic objects. Keep their refusal order on the host,
     // and send only string slots (or null), without serializing an invalid object's contents.
@@ -491,7 +541,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
     } : undefined;
     const bridge: GenieBridge = {
         snapshot: () => read<GenieSnapshot>('snapshot'),
-        subscribe: (onChange) => on('snapshot', (p) => onChange(p as GenieSnapshot)),
+        subscribe: onRemoteSnapshot,
         // The Dashboard's lanes (beta.33 item 10): the host's feeds, read once and pushed after (a guest: its workspace's).
         activity: {
             feeds: (workspaceId) => read<Record<string, ActivityFeed>>('activity', workspaceId),
@@ -558,8 +608,9 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 return () => { live = false; off(); };
             },
         } : {}),
-        agentDetail: (agentId) => (phone ? watch(agentId) : read<AgentDetail | null>('agentDetail', agentId)),
-        subscribeAgent: (agentId, onChange) => {
+        agentDetail: (agentId) => (remoteAgents ? remoteAgents.detail(agentId) : phone ? watch(agentId) : read<AgentDetail | null>('agentDetail', agentId)),
+        subscribeAgent: (agentId, onChange, onProblem) => {
+            if (remoteAgents) return remoteAgents.subscribe(agentId, onChange, onProblem);
             if (!phone) return on(`agent:${agentId}`, (p) => onChange(p as AgentDetail | null));
             // The phone's window: patches applied to what it holds; one it cannot place re-opens the window.
             const off = on(`agent:${agentId}`, (p) => {
@@ -709,7 +760,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             // Inline when it fits a frame; this machine's own window takes a larger image as a blob (below, Tynn #642).
             attachment: (agentId, attachmentId) => answer('agents.attachment', agentId, attachmentId),
             // Inline always: a page is bounded well under every frame (core/older-chat.ts OLDER_PAGE_BYTES).
-            olderMessages: (agentId, ask) => answer('agents.olderMessages', agentId, ask),
+            olderMessages: (agentId, ask) => (remoteAgents ? remoteAgents.older(agentId, ask) : answer('agents.olderMessages', agentId, ask)),
             // What this window's composer holds (Tynn #730), and what another window on an agent is typing.
             typing: (agentId, text, source) => answer('agents.typing', agentId, text, source),
             onTyping: (listener) => on(local ? LOCAL_EVENTS.typing : TYPING_EVENT, (p) => { const event = readTypingEvent(p); if (event) listener(event); }),

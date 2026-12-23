@@ -1,3 +1,4 @@
+import { AgentReadLine, AgentReadState, type AgentReadProblem } from './components/AgentReadState.js';
 import { readOnlyTerminals } from './read-only-terminals.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { chatSubjectInScope, routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
@@ -178,6 +179,9 @@ export interface ShellProps {
     agentDetail: AgentDetail | null;
     /** Whether `agentDetail` has been looked up yet — `null` alone cannot say. */
     agentResolved: boolean;
+    /** Why the agent on the page, and the one in the chat, could not be read, or are not kept up (Tynn #1260). */
+    agentProblem?: AgentReadProblem | undefined;
+    chatProblem?: AgentReadProblem | undefined;
     selectedRowId: string | null;
     /** The chat thread the route names, when it names one. */
     chatThread: ChatThread | null;
@@ -471,6 +475,8 @@ export function Shell({
     onBrowserBounds,
     agentDetail: suppliedAgentDetail,
     agentResolved,
+    agentProblem,
+    chatProblem,
     selectedRowId,
     chatThread,
     onChatWindowLines,
@@ -1226,6 +1232,7 @@ export function Shell({
                                 terminalsReadOnly={readOnly}
                             />
                             </ErrorBoundary>
+                            {agentProblem || agentDetail.rowsPending === true ? <AgentReadLine key={`${parsed.agentId}:${agentProblem ? 'problem' : 'reading'}`} name={agentDetail.agent.name} problem={agentProblem} /> : null}
                         </div>
                     ) : null}
 
@@ -1323,6 +1330,12 @@ export function Shell({
                      * stale address is the one state a person cannot recover from without
                      * knowing a shortcut.
                      */}
+                    {/* STILL READ, OR NOT READABLE (Tynn #1260): never a blank page. */}
+                    {canServe && parsed.surface === 'agent' && !agentResolved && !agentDetail ? (
+                        <div data-surface="agent-reading" className="flex h-full flex-col items-center justify-center">
+                            <AgentReadState key={parsed.agentId} name={snapshot.agents.find((a) => a.id === parsed.agentId)?.name ?? 'This agent'} problem={agentProblem} />
+                        </div>
+                    ) : null}
                     {canServe && parsed.surface === 'agent' && agentResolved && !agentDetail ? (
                         <div data-surface="agent-unknown" className="flex h-full flex-col items-center justify-center gap-3 text-[13px] text-[var(--fg-3)]">
                             <p>
@@ -1427,6 +1440,7 @@ export function Shell({
                         onInserted={onInserted}
                         onWindowLines={onChatWindowLines}
                         onRetryEarlier={onChatRetryEarlier}
+                        readProblem={chatProblem}
                         dockWidth={chatDockDrawn}
                         onDockWidth={setChatDockWidth}
                         contextUsage={chatThread ? composerMeter(chatSession) : null}

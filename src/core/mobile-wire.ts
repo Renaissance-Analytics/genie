@@ -1,4 +1,6 @@
 import { isExecutableName } from './inbox.js';
+import { utf8Bytes } from './tool-row-bound.js';
+import { fitRow } from './window-fit.js';
 
 /**
  * THE PHONE'S WIRE (2026-10-30, genie#1346) — the pure half of what crosses the tailnet to a phone, and why it is small.
@@ -10,6 +12,10 @@ import { isExecutableName } from './inbox.js';
  *    the phone holds (`keep` rows, then `append`), by row IDENTITY like `agent-push-wire.ts`. A phone that slept resumes
  *    from a CURSOR — its first row and the last row it trusts — and receives only what came after (`base: 'resume'`).
  *    A cursor the host cannot place is answered with a fresh tail, never a guess.
+ *  - AND NEVER MORE THAN A FRAME (Tynn #1260). A row can be large and 200 of them megabytes, and a push over the connection's
+ *    frame cap is not sent at all: every window is bounded in BYTES too (`maxBytes`), and a row too large by itself stays,
+ *    saying so (core/window-fit.ts). A window driving another machine watches this same way, and reads the rows before its
+ *    window a frame at a time (`widenWindow`).
  *  - UPLOADS IN CHUNKS. fancy-ws closes any frame over 1 MiB, and a phone photo is 2–5 MB: bytes cross as chunks of
  *    `UPLOAD_CHUNK_BYTES`, staged PER CONNECTION, in order, against a declared size no larger than `UPLOAD_MAX_BYTES`,
  *    and are taken ONCE by the call (an upload into the workspace, a prompt's attachment) that passed its gates.
@@ -39,6 +45,8 @@ export interface WatchOptions {
     readonly tail?: number;
     /** The rows the phone already holds: its first, and the last it trusts. */
     readonly resume?: WindowCursor | null;
+    /** Tynn #1260: the watch goes on, and its window takes in the rows before it, as many as fit one answer. */
+    readonly older?: true;
 }
 
 export interface WindowCursor {
@@ -51,6 +59,10 @@ export interface WindowRows<R> {
     readonly base: number | null | 'resume';
     readonly keep: number;
     readonly append: readonly R[];
+    /** Rows from before the window's first, put in front of it (Tynn #1260, `widenWindow`). */
+    readonly prepend?: readonly R[];
+    /** How many of the ledger's rows are before the window. Absent on a patch that does not move it, and from a host from before Tynn #1260: not known. */
+    readonly earlier?: number;
 }
 
 /** What the host holds of one phone's window on one agent: where it starts in the ledger, and what was last sent. */
@@ -59,41 +71,87 @@ export interface WindowState<R> {
     readonly offset: number;
     readonly rows: readonly R[];
     readonly tail: number;
+    /** The most the rows of one push may come to, in bytes of JSON. */
+    readonly maxBytes: number;
 }
 
 const tailOf = (options: WatchOptions): number => Math.max(1, Math.min(5000, Math.floor(options.tail ?? MOBILE_TAIL)));
 
-function fresh<R extends WireRow>(rows: readonly R[], tail: number, seq: number): { state: WindowState<R>; rows: WindowRows<R> } {
-    const offset = Math.max(0, rows.length - tail);
-    const window = rows.slice(offset);
-    return { state: { seq, offset, rows: window, tail }, rows: { base: null, keep: 0, append: window } };
+const rowBytes = (row: unknown): number => utf8Bytes(JSON.stringify(row) ?? '') + 1;
+
+/** The rows as they are sent, or `null` when together they are over `maxBytes`. */
+function fitting<R extends WireRow>(rows: readonly R[], maxBytes: number): { rows: R[]; bytes: number } | null {
+    const out: R[] = [];
+    let bytes = 0;
+    for (const r of rows) {
+        const row = fitRow(r, maxBytes);
+        bytes += rowBytes(row);
+        if (bytes > maxBytes) return null;
+        out.push(row);
+    }
+    return { rows: out, bytes };
 }
 
-/** The first push to a phone that watches an agent: a tail, or — given a cursor the host can place — only what is new. */
-export function openWindow<R extends WireRow>(rows: readonly R[], options: WatchOptions = {}): { state: WindowState<R>; rows: WindowRows<R> } {
+/** The newest rows before `end`, back to `start`, as many as `maxBytes` holds; at least one unless `none` may be. */
+function newest<R extends WireRow>(rows: readonly R[], start: number, end: number, maxBytes: number, none = false): { from: number; rows: R[] } {
+    const out: R[] = [];
+    let bytes = 0, from = end;
+    while (from > start) {
+        const row = fitRow(rows[from - 1]!, maxBytes);
+        bytes += rowBytes(row);
+        if (bytes > maxBytes && (none || out.length > 0)) break;
+        out.push(row);
+        from -= 1;
+    }
+    return { from, rows: out.reverse() };
+}
+
+function fresh<R extends WireRow>(rows: readonly R[], tail: number, seq: number, maxBytes: number): { state: WindowState<R>; rows: WindowRows<R> } {
+    const { from, rows: append } = newest(rows, Math.max(0, rows.length - tail), rows.length, maxBytes);
+    return { state: { seq, offset: from, rows: rows.slice(from), tail, maxBytes }, rows: { base: null, keep: 0, append, earlier: from } };
+}
+
+/** The first push to a watcher of an agent: a tail, or — given a cursor the host can place — only what is new. */
+export function openWindow<R extends WireRow>(rows: readonly R[], options: WatchOptions = {}, maxBytes = Number.POSITIVE_INFINITY): { state: WindowState<R>; rows: WindowRows<R> } {
     const tail = tailOf(options);
     const cursor = options.resume ?? null;
     if (cursor) {
         const from = rows.findIndex((r) => r.id === cursor.from);
         const after = from < 0 ? -1 : rows.findIndex((r, i) => i >= from && r.id === cursor.after);
-        if (from >= 0 && after >= from) {
-            const window = rows.slice(from);
-            return { state: { seq: 1, offset: from, rows: window, tail }, rows: { base: 'resume', keep: after - from + 1, append: rows.slice(after + 1) } };
-        }
+        const append = from >= 0 && after >= from ? fitting(rows.slice(after + 1), maxBytes) : null;
+        if (append !== null) return { state: { seq: 1, offset: from, rows: rows.slice(from), tail, maxBytes }, rows: { base: 'resume', keep: after - from + 1, append: append.rows, earlier: from } };
     }
-    return fresh(rows, tail, 1);
+    return fresh(rows, tail, 1, maxBytes);
 }
 
-/** Every later push: the patch from what was sent to what the window holds now; a ledger that moved under it starts over. */
-export function nextWindow<R extends WireRow>(state: WindowState<R>, rows: readonly R[]): { state: WindowState<R>; rows: WindowRows<R> } {
-    const seq = state.seq + 1;
+/** What the window holds now against what was sent: the rows kept, and the rest as sent; `null` = it starts over. */
+function changed<R extends WireRow>(state: WindowState<R>, rows: readonly R[]): { window: readonly R[]; keep: number; append: { rows: R[]; bytes: number } } | null {
     // The window no longer starts where it did (the ledger was replaced or trimmed below it): a fresh tail.
-    if (rows.length < state.offset || (state.rows.length > 0 && rows[state.offset] !== state.rows[0])) return fresh(rows, state.tail, seq);
+    if (rows.length < state.offset || (state.rows.length > 0 && rows[state.offset] !== state.rows[0])) return null;
     const window = rows.slice(state.offset);
     const max = Math.min(state.rows.length, window.length);
     let keep = 0;
     while (keep < max && state.rows[keep] === window[keep]) keep += 1;
-    return { state: { ...state, seq, rows: window }, rows: { base: state.seq, keep, append: window.slice(keep) } };
+    const append = fitting(window.slice(keep), state.maxBytes);
+    // More than one push holds (a history that landed): the newest of them, and the rest is read back from there.
+    return append === null ? null : { window, keep, append };
+}
+
+/** Every later push: the patch from what was sent to what the window holds now; a ledger that moved under it starts over. */
+export function nextWindow<R extends WireRow>(state: WindowState<R>, rows: readonly R[], maxBytes = state.maxBytes): { state: WindowState<R>; rows: WindowRows<R> } {
+    const at = { ...state, maxBytes }, seq = state.seq + 1;
+    const now = changed(at, rows);
+    if (now === null) return fresh(rows, state.tail, seq, maxBytes);
+    return { state: { ...at, seq, rows: now.window }, rows: { base: state.seq, keep: now.keep, append: now.append.rows } };
+}
+
+/** The window takes in rows from before it (Tynn #1260): what changed since the last push, and what still fits beside it. */
+export function widenWindow<R extends WireRow>(state: WindowState<R>, rows: readonly R[], maxBytes = state.maxBytes): { state: WindowState<R>; rows: WindowRows<R> } {
+    const at = { ...state, maxBytes }, seq = state.seq + 1;
+    const now = changed(at, rows);
+    if (now === null) return fresh(rows, state.tail, seq, maxBytes);
+    const older = newest(rows, 0, state.offset, maxBytes - now.append.bytes, now.append.rows.length > 0);
+    return { state: { ...at, seq, offset: older.from, rows: rows.slice(older.from) }, rows: { base: state.seq, keep: now.keep, append: now.append.rows, prepend: older.rows, earlier: older.from } };
 }
 
 /** The phone's end: what it holds of one agent's window, rebuilt from pushes; `undefined` = a patch it cannot apply. */
