@@ -123,6 +123,9 @@ export type AgentStartPhase = 'preparing' | 'handshake' | 'ready' | 'failed' | '
 /** How long the end of a process that failed as it started is waited for: its last lines say why (Tynn #1248). */
 const START_EXIT_MS = 5_000;
 
+/** How long the provider's first answer is waited for on the account an agent moved to; then a process that runs counts as up. */
+const MOVE_ANSWER_MS = 30_000;
+
 /** The most recent recorded rows the Agent view loads; older ones are counted, not shown. */
 export const HISTORY_LIMIT = 3000;
 /** The most one `historyRows` reply carries, in bytes of JSON, whatever the caller asks (Tynn story #380). */
@@ -1548,9 +1551,10 @@ export class SessionHost {
                 },
                 askWhy: () => askedWhy(this.#approvalWhere(record)),
             } : {}),
+            // Nor does a run that moved and has not answered yet (Tynn #1248): it may still quit, and what it was given would go with it.
             // THE ONE PLACE THAT DECIDES IT: a run launched in a trusted workspace takes no work once it no longer is. It goes to the next run.
             // And READ NOW (Tynn #364): work for a run launched trusted waits for a fresh read unless the person's own yes stands.
-            mayTakeWork: () => !this.#shutdownPending && !(this.#running.get(record.id)?.launchedUntrusted === false && this.#untrustedNow?.(record) === true) && this.#readNow(record) && this.#running.get(record.id)?.readingRecord !== true && !this.#waitsForMove(record.id),
+            mayTakeWork: () => !this.#shutdownPending && !(this.#running.get(record.id)?.launchedUntrusted === false && this.#untrustedNow?.(record) === true) && this.#readNow(record) && this.#running.get(record.id)?.readingRecord !== true && this.#running.get(record.id)?.sayRunning !== true && !this.#waitsForMove(record.id),
             onLimitBreach: (reason) => this.#limitBreach(record.id, this.#runLogin(entry), reason),
             /*
              * A change the UI renders — a parked approval, an answered one, a turn ending.
@@ -2138,10 +2142,18 @@ export class SessionHost {
      * A chat it does not have is not the account's doing: that one keeps its own card.
      */
     async #answers(session: AgentSession): Promise<boolean> {
-        await session.modelState()?.catch(() => undefined);
+        const models = session.modelState();
+        if (models !== null) {
+            // Not every provider's answer has an end of its own, and nothing the agent is owed may wait for ever.
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, MOVE_ANSWER_MS); timer.unref?.(); });
+            await Promise.race([models.then(() => undefined, () => undefined), late]);
+            clearTimeout(timer);
+        }
+        if (session.turnState !== 'failed') return true;
         // Its last lines, which say why, are read a moment after it has quit.
-        if (session.turnState === 'failed') await session.exitedWithin(START_EXIT_MS);
-        return session.startFailure === null || session.startFailure.cause === 'no-conversation';
+        await session.exitedWithin(START_EXIT_MS);
+        return session.startFailure?.cause === 'no-conversation';
     }
 
     /** The new run is up: its chat says so, and it is told what the move ended, so that it carries on by itself. */
@@ -2151,20 +2163,24 @@ export class SessionHost {
         if (this.#running.get(agentId) !== entry) return;
         entry.sayRunning = false;
         if (!up && startRecord && cwd !== undefined && movedFrom) {
-            const failed = session.startFailure!;
-            this.#moveBack(startRecord, cwd, movedFrom, entry.account, failed.cause === 'unknown' && failed.said.length > 0 ? failed.said.join(' ') : failed.words);
+            const failed = session.startFailure;
+            this.#moveBack(startRecord, cwd, movedFrom, entry.account, failed === null ? session.failure : failed.cause === 'unknown' && failed.said.length > 0 ? failed.said.join(' ') : failed.words);
             return;
         }
         const cut = this.#cutByMove.get(agentId);
         this.#cutByMove.delete(agentId);
-        if (entry.account) entry.session.notice(runningWords(entry.account.label), { level: 'info', chat: true });
+        if (entry.account && session.running) entry.session.notice(runningWords(entry.account.label), { level: 'info', chat: true });
         this.#emit(agentId);
         await this.#carryOn(agentId, entry, cut ? cutWorkWords(cut.cut, cut.of) : null, cut?.paused === true);
+        // Switched again while it came up: it is looked at now.
+        if (this.#running.get(agentId) === entry && this.#elsewhere(entry) !== null) this.#scheduleMove(agentId);
     }
 
     /** What the agent is owed goes to this run, and then what its move ended: with its next message when the person had stopped it. */
     async #carryOn(agentId: AgentId, entry: Running, words: string | null, paused: boolean): Promise<void> {
         if (paused && words !== null) entry.session.holdForNextWork(words, null, 'Genie told it what the move ended.');
+        // What was sent while it came up waits in this run already.
+        entry.session.releaseWork();
         await this.deliverOwed(agentId, words !== null && !paused ? { text: words, by: 'genie' } : undefined, paused ? (by) => by === 'you' : undefined);
     }
 
