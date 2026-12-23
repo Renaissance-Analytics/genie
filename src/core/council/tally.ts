@@ -199,6 +199,12 @@ export function tally(input: TallyInput): TallyResult {
     }
 }
 
+/** The required weight this workflow's quorum asks for; null when it has none. */
+export function quorumWeight(q: Workflow['quorum'], required: readonly { readonly weight: number }[]): number | null {
+    const weight = required.reduce((total, r) => total + r.weight, 0);
+    return q === 'none' ? null : q === 'all_required' ? weight : 'count' in q ? q.count : required.length ? Math.max(1, share(q, weight)) : 0;
+}
+
 function weigh(rows: readonly Row[], required: readonly Row[], workflow: TallyInput['workflow']) {
     const voted = rows.filter((r) => r.vote);
     const objections = voted.filter((r) => r.vote!.ballot.verdict === 'object');
@@ -232,8 +238,7 @@ function weigh(rows: readonly Row[], required: readonly Row[], workflow: TallyIn
     const below = workflow.decision_method === 'consent' && !stopped ? against.filter((r) => r.weight > 0) : [];
     const advisory = (workflow.decision_method === 'consent' ? against : notes).filter((r) => r.weight === 0);
 
-    const q = workflow.quorum;
-    const quorum = q === 'none' ? null : q === 'all_required' ? requiredWeight : 'count' in q ? q.count : required.length ? Math.max(1, share(q, requiredWeight)) : 0;
+    const quorum = quorumWeight(workflow.quorum, required);
     const weighing: Weighing = {
         method: workflow.decision_method, blocking_weight: workflow.decision_method === 'consent' ? sum(against) : sum(blocking), threshold,
         below_threshold: below.length, advisory: advisory.length, approve_weight: approve, counted: sum(required.filter((r) => r.vote)), quorum,

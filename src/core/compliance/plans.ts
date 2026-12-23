@@ -36,8 +36,18 @@ export const needsAGo = (method: string): boolean => ACT.test(method);
 /** The same acts, said to somebody ("send it"), as a guide's step says them; telling somebody outside is one too. */
 const ACT_TOLD = /\b(?:block|cut off|delete|deploy|destroy|disable|erase|hand (?:it|them|over)|install|isolate|notify|publish\w*|remove|restore|revoke|rotate|send|share|shut|signs?|submit|switch off|take away|tell (?:it|them)|turn off|upload|wipe)\b/i;
 
+/**
+ * Said to somebody, a question to anybody outside is a contact too ("ask them which", "call your insurer"). To ask yourself or
+ * the person who uses Genie is none, and neither is what others ask ("which report they ask for"). In doubt it is one.
+ */
+const CONTACT = new RegExp(
+    String.raw`(?:^|[.:;!?,]\s+|\b(?:then|and|or|also|first|next|now|please|to|may|can|could|should|must)\s+)`
+    + String.raw`(?:ask\s+(?!you\b|yourself\b|yourselves\b|the person\b(?!\s+(?:who|at|from|in)\b))|(?:contact|call|phone|email|request)\s+(?!it\b|details\b|persons?\b|lists?\b)|get (?:legal )?advice\b)`,
+    'i',
+);
+
 /** Whether a step of a guide has to wait for the person's yes. */
-export const stepNeedsAGo = (text: string): boolean => ACT.test(text) || ACT_TOLD.test(text);
+export const stepNeedsAGo = (text: string): boolean => ACT.test(text) || ACT_TOLD.test(text) || CONTACT.test(text);
 
 const FIGURE = new RegExp(
     [
