@@ -207,7 +207,8 @@ const SCRIPT = /\.(mjs|cjs|js)$/i;
  * binary is passed as it always was; nothing configured is the provider's default. The workspace's service variables
  * ride along in every case (`serviceEnvDriverOptions`).
  *
- * ONE HOME PER PROVIDER (Tynn #753): `account` changes nothing about the environment. A launch uses the provider's normal
+ * ONE HOME PER PROVIDER (Tynn #753): `account` changes nothing about the environment here (an account with a folder of its own:
+ * `claudeDriverAccountOptions`, `codexDriverAccountOptions`). A launch uses the provider's normal
  * home exactly as it did before accounts existed, so every agent's session files stay in it and a thread carries on across a
  * re-login. It is accepted only so a caller can name the account it launches for.
  */
@@ -438,8 +439,9 @@ export function listModelsOptionsFor(
 ): ListModelsOptions {
     if (account && account.provider !== provider) throw new Error('The model probe needs an account of its provider');
     // The models the ACTIVE account offers (Tynn #1011): a Claude account's own directory, as its launches use it.
-    const dir = provider === 'claude' && account ? claudeDriverAccountOptions(account, env) : {};
-    return { ...providerLaunchOptions(providerBinary(provider, env, ports), {}, runtime, account), cwd: userHome(), timeoutMs: MODEL_LIST_TIMEOUT_MS, ...dir };
+    const launch = providerLaunchOptions(providerBinary(provider, env, ports), {}, runtime, account);
+    const dir = provider === 'claude' && account ? claudeDriverAccountOptions(account, env) : provider === 'codex' ? codexDriverAccountOptions(account, launch) : {};
+    return { ...launch, cwd: userHome(), timeoutMs: MODEL_LIST_TIMEOUT_MS, ...dir };
 }
 
 /**
@@ -451,8 +453,12 @@ export function realDescribeClaude(configDir: string | null): ReturnType<typeof 
 }
 
 /** The Claude CLI Genie runs (a configured binary included), for prism-acp's describe, login and logout (Tynn #1011). */
-export function realClaudeCliOptions(): { binary?: string; binaryArgs?: readonly string[]; parentEnv?: Readonly<Record<string, string | undefined>>; allowEnv?: readonly string[] } {
-    const o = listModelsOptionsFor('claude', process.env, { execPath: process.execPath, electron: Boolean(process.versions.electron) });
+export const realClaudeCliOptions = (): ReturnType<typeof realCliOptions> => realCliOptions('claude');
+/** The Codex CLI Genie runs, for what is asked in one account's folder (Tynn #1190, codex-accounts.ts). */
+export const realCodexCliOptions = (): ReturnType<typeof realCliOptions> => realCliOptions('codex');
+
+function realCliOptions(provider: string): { binary?: string; binaryArgs?: readonly string[]; parentEnv?: Readonly<Record<string, string | undefined>>; allowEnv?: readonly string[] } {
+    const o = listModelsOptionsFor(provider, process.env, { execPath: process.execPath, electron: Boolean(process.versions.electron) });
     return { ...(o.binary ? { binary: o.binary } : {}), ...(o.binaryArgs ? { binaryArgs: o.binaryArgs } : {}), ...(o.parentEnv ? { parentEnv: o.parentEnv } : {}), ...(o.allowEnv ? { allowEnv: o.allowEnv } : {}) };
 }
 
@@ -539,8 +545,15 @@ export function claudeDriverAccountOptions(account: { readonly legacy: boolean; 
     return { configDir: claudeLaunchConfigDir(account, env) };
 }
 
-/** Stub (red): every Codex launch uses the one main home. */
-export function codexDriverAccountOptions(_account: { readonly configDir?: string } | undefined, _launch: { readonly parentEnv?: Readonly<Record<string, string | undefined>> }): { parentEnv?: Readonly<Record<string, string | undefined>> } { return {}; }
+/**
+ * WHICH CODEX ACCOUNT A LAUNCH USES (Tynn #1190): one with a folder of its own runs with CODEX_HOME set to it, over whatever the
+ * host's environment says in any spelling. Any other runs in the provider's normal home, its environment untouched.
+ */
+export function codexDriverAccountOptions(account: { readonly configDir?: string } | undefined, launch: { readonly parentEnv?: Readonly<Record<string, string | undefined>> }): { parentEnv?: Readonly<Record<string, string | undefined>> } {
+    if (account?.configDir === undefined) return {};
+    const env = Object.fromEntries(Object.entries(launch.parentEnv ?? process.env).filter(([name]) => name.toUpperCase() !== 'CODEX_HOME'));
+    return { parentEnv: { ...env, CODEX_HOME: account.configDir } };
+}
 
 /** The directory a launch on that account is in: its own, or the default's (see `claudeDriverAccountOptions`). */
 export function claudeLaunchConfigDir(account: { readonly configDir?: string }, env: Readonly<Record<string, string | undefined>> = process.env): string | null {
@@ -571,7 +584,7 @@ export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) =
             return (options) => new ClaudeDriver({ ...claudeOptionsFor(record, cwd, resumeSessionId), ...launch, ...claudeDriverAccountOptions(extras?.account),...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(options.events));
 
         case 'codex':
-            return (options) => new CodexDriver({ ...codexOptionsFor(codexRecordFor(record, extras?.untrusted ?? null), cwd, resumeSessionId, extras?.mcpServers ?? []), ...launch, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...codexConfigOptions(extras?.untrusted ?? null, record) }, driverEvents(options.events));
+            return (options) => new CodexDriver({ ...codexOptionsFor(codexRecordFor(record, extras?.untrusted ?? null), cwd, resumeSessionId, extras?.mcpServers ?? []), ...launch, ...codexDriverAccountOptions(extras?.account, launch), ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...codexConfigOptions(extras?.untrusted ?? null, record) }, driverEvents(options.events));
 
         default:
             return null;
@@ -694,6 +707,7 @@ export class SessionHost {
     /** The workspace's managed-service variables now, for a session starting (serviceEnvDriverOptions). Absent = none. */
     readonly #serviceEnvFor: ((workspaceId: string) => Readonly<Record<string, string>>) | undefined;
     readonly #prepareAccount: ((account: AccountRecord) => void) | undefined;
+    readonly #trustedLaunch: ((account: AccountRecord, cwd: string) => void) | undefined;
     readonly #clock: () => number;
     readonly #running = new Map<AgentId, Running>();
     /** Sessions stopped whose writes may still be in flight — what `settled()` waits for besides the running ones. */
@@ -860,6 +874,7 @@ export class SessionHost {
         serviceEnvFor?: (workspaceId: string) => Readonly<Record<string, string>>;
         /** Make that account's folder ready for a launch in it (Tynn #1182). Never throws. */
         prepareAccount?: (account: AccountRecord) => void;
+        /** Just before a start on that account in a workspace READ as trusted (Tynn #1190); never for one that is not, or was not asked about. */
         trustedLaunch?: (account: AccountRecord, cwd: string) => void;
         /**
          * Who this agent exchanged AgentInbox mail with since `since` (its session start) — the Dashboard's comms
@@ -931,6 +946,7 @@ export class SessionHost {
         this.#onMcpServers = options.onMcpServers;
         this.#serviceEnvFor = options.serviceEnvFor;
         this.#prepareAccount = options.prepareAccount;
+        this.#trustedLaunch = options.trustedLaunch;
         this.#clock = options.clock ?? (() => Date.now());
         this.#processTree = options.processTree;
         this.#stopGraceMs = options.stopGraceMs ?? STOP_GRACE_MS;
@@ -1324,6 +1340,7 @@ export class SessionHost {
             // the person's Untrust can land meanwhile. A start read as trusted that is not trusted now starts nothing. The
             // other way (read as not trusted, trusted now) starts restricted, which runs nothing of the folder's.
             if (untrusted === null && this.#untrustedNow?.(record) === true) throw new McpPreparationError('trustMoved');
+            if (account && untrusted === null && this.#untrustedFilesFor !== undefined) this.#trustedLaunch?.(account, cwd);
             const factory = this.#driverFor(record, cwd, record.threadId, { ...(account ? { account } : {}), mcpServers: prepared, serviceEnv, workspaceMcpOff: this.#workspaceMcpOffFor?.(record) ?? [], ...(untrusted ? { untrusted } : {}) });
             if (!factory) throw new Error('The provider is unsupported.');
             const current = this.#running.get(record.id);

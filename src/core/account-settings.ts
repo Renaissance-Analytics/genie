@@ -29,7 +29,7 @@ export type AccountsAction =
      * Tynn #1011: a new account, signed in in the browser. Add account (Tynn #1181) names it (`label`), and leaves the active
      * account as it is with `activate: false`; without that it becomes the active one once it is signed in.
      */
-    | { readonly kind: 'use-another'; readonly method: 'subscription' | 'console'; readonly label?: string; readonly activate?: false }
+    | { readonly kind: 'use-another'; readonly method: 'subscription' | 'console'; /** Absent: Claude (Tynn #1190). */ readonly provider?: 'codex'; readonly label?: string; readonly activate?: false }
     /**
      * Tynn #1084: read the provider's accounts' usage. From the panel opening (and every 5 min while open): each account under
      * the probe's 15-min rules. With an id and `manual` ("Check usage now"): that account, at once.
@@ -63,7 +63,7 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
     if (v['kind'] === 'use-another') {
         // Only these fields are kept: anything else a window sent (a key, a token) never reaches the host.
         const label = typeof v['label'] === 'string' ? v['label'].trim() : '';
-        return { kind: 'use-another', method: v['method'] === 'console' ? 'console' : 'subscription', ...(label !== '' ? { label } : {}), ...(v['activate'] === false ? { activate: false as const } : {}) };
+        return { kind: 'use-another', method: v['method'] === 'console' ? 'console' : 'subscription', ...(v['provider'] === 'codex' ? { provider: 'codex' as const } : {}), ...(label !== '' ? { label } : {}), ...(v['activate'] === false ? { activate: false as const } : {}) };
     }
     if (v['kind'] === 'submit-code') {
         // A code is one short line: anything else is not a code, and is never handed on.
