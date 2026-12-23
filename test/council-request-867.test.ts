@@ -291,8 +291,55 @@ describe('the person’s answer', () => {
     it('a note that holds a secret is refused, and the card stays', async () => {
         const r = await rig();
         await r.ask();
-        await expect(r.press(r.items()[0]!, 'decline', ['AKIA', 'QWERTYUIOPASDFGH'].join(''))).rejects.toThrow('Nothing was done');
+        await expect(r.press(r.items()[0]!, 'decline', ['AKIA', 'QWERTYUIOPASDFGH'].join(''))).rejects.toThrow('take it out and answer again');
         expect(r.items()).toHaveLength(1);
+    });
+
+    // The note is mailed to the agent that asked, so it is held against that agent's own env too (Tynn #1199).
+    const VALUE = ['plain', 'words', 'of', 'an', 'env'].join('-');
+    it.each(['approve', 'decline'])('%s: a note with a value of the asker’s env is refused by its name, and goes through without it', async (option) => {
+        const r = await rig();
+        await r.ask();
+        r.world.env = async (workspace) => (workspace === 'ws-a' ? [['API_KEY', VALUE]] : []);
+        const error = await r.press(r.items()[0]!, option, `Use ${VALUE} for it.`).then(() => null, (e: Error) => e.message);
+        expect(error).toContain('API_KEY in the env of name-a’s workspace');
+        expect(error).not.toContain(VALUE);
+        expect(r.sent).toEqual([]);
+        expect(r.councils.existing()).toBeNull();
+        expect(r.items()).toHaveLength(1);
+        await r.press(r.items()[0]!, option, 'Use the key you have.');
+        expect(r.sent).toHaveLength(1);
+        expect(r.sent[0]!.body).toMatchObject({ owner_says: 'Use the key you have.' });
+        expect(r.items()).toEqual([]);
+    });
+
+    it('while the asker’s env cannot be read a note is refused, and an answer without one is taken', async () => {
+        const r = await rig();
+        await r.ask();
+        r.world.env = async () => { throw new Error(VALUE); };
+        const error = await r.press(r.items()[0]!, 'decline', 'Not now.').then(() => null, (e: Error) => e.message);
+        expect(error).toContain('could not be read');
+        expect(error).toContain('answer without a note');
+        expect(error).not.toContain(VALUE);
+        expect(r.items()).toHaveLength(1);
+        await r.press(r.items()[0]!, 'decline');
+        expect(r.sent).toHaveLength(1);
+        expect(r.sent[0]!.body).not.toHaveProperty('owner_says');
+    });
+
+    it('two answers while the env is being read: the first one counts, and the other is told so', async () => {
+        const r = await rig();
+        await r.ask();
+        const [item] = r.items(), ends: (() => void)[] = [];
+        r.world.env = () => new Promise((resolve) => { ends.push(() => resolve([])); });
+        const both = [r.press(item!, 'decline', 'Not now.'), r.press(item!, 'decline', 'Not ever.')];
+        const settled = Promise.allSettled(both);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(ends).toHaveLength(2);
+        for (const end of ends) end();
+        expect((await settled).map((x) => x.status)).toEqual(['fulfilled', 'rejected']);
+        expect(r.sent).toHaveLength(1);
+        expect(r.sent[0]!.body).toMatchObject({ owner_says: 'Not now.' });
     });
 });
 type Rig = Awaited<ReturnType<typeof rig>>;
