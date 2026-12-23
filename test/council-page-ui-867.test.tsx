@@ -13,7 +13,7 @@ const face = (id: string, provider = 'claude') => ({ id: `agent_${id}`, name: id
 const member = (id: string, over: Partial<MemberFace> = {}): MemberFace => ({ ...face(id), weight: 1, own: false, steward: false, suspended: null, blocks: null, waiting: [], ...over });
 const card = (over: Partial<CouncilCard> = {}): CouncilCard => ({
     id: 'c1', slug: 'ui-kit', name: 'UI kit', domain: 'How the kit looks', subjects: ['style'], members: [member('atlas'), member('birch', { provider: 'codex' }), member('cedar')], cannot: null,
-    proposals: [{ ref: 'ui-kit-0002', title: 'Use tabs', state: 'escalated', by: face('atlas'), yours: true, deadline: null }, { ref: 'ui-kit-0001', title: 'Round corners', state: 'approved', by: face('atlas'), yours: false, deadline: null }], earlier: 0,
+    proposals: [{ ref: 'ui-kit-0002', title: 'Use tabs', held: null, state: 'escalated', by: face('atlas'), yours: true, deadline: null }, { ref: 'ui-kit-0001', title: 'Round corners', held: null, state: 'approved', by: face('atlas'), yours: false, deadline: null }], earlier: 0,
     settings: { cannot: null, version: 1, charter: { default_weight: 1, default_silence_policy: 'escalate', ballot_visibility: 'members' }, lines: [], workflows: [] }, ...over,
 });
 const all = (over: Partial<CouncilsView> = {}): CouncilsView => ({ stopped: null, cannot: null, councils: [card()], agents: [{ ...face('atlas'), workspace: 'ui' }, { ...face('birch', 'codex'), workspace: 'api' }, { ...face('delta'), workspace: 'docs' }], projects: ['ui', 'api'], ...over });

@@ -28,8 +28,9 @@ export interface MemberFace extends Face {
 
 export interface ProposalRow {
     readonly ref: string;
-    /** What its agent called it; null when that is held back. */
+    /** What its agent called it; null when that is held back, and `held` says why. */
     readonly title: string | null;
+    readonly held: string | null;
     readonly state: ProposalState;
     readonly by: Face;
     /** It waits for this person. */
