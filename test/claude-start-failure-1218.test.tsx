@@ -172,7 +172,7 @@ describe('the words', () => {
 const agent = { id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared' as const };
 const failureOf = (cause: StartFailure['cause']): StartFailure => ({ cause, words: `Words of ${cause}.`, said: [LINES[cause]], ended: 'exit code 1' });
 const live = (start: StartFailure | undefined, more: object = {}): LiveSession => ({
-    failure: { reason: start?.words ?? 'the provider broke', fixes: ['Restart'], ...(start ? { start } : {}) }, pendingApproval: null, limit: null, running: false, turnState: 'failed', plan: null, contextUsed: null, contextSize: null, startedAt: 1, ...more,
+    failure: { reason: start?.words ?? 'the provider broke', fixes: ['Restart'], ...(start ? { start } : {}) }, pendingApproval: null, running: false, turnState: 'failed', plan: null, contextUsed: null, contextSize: null, startedAt: 1, ...more,
 } as unknown as LiveSession);
 const chatOf = (session: LiveSession, may = true) => {
     const thread: ChatThread = { agentId: 'a1', name: 'atlas', fidelity: 'declared', unread: null, context: chatContext({ agent, session, rows: [] }), messages: [] };
