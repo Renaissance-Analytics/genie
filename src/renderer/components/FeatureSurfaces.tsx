@@ -459,7 +459,7 @@ function siteStep(s: HostedSite, pending: SitePending | null): SiteRowStep | nul
  * starting (slow) past the first window, with Retry. It ends green (running) or red (failed or exited: the reason, and
  * Retry). A refused click says why on the row, with Retry. Icons, not words: each control is an icon named by its label.
  */
-export function SiteRow({ site: s, editing, onAction, pending = null, refusal = null, workspace, reach = null, guest }: { site: HostedSite; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; pending?: SitePending | null; refusal?: SiteRefusal | null; workspace?: string; /** Tynn #1103: the host's real trust + hosts state for this site. */ reach?: SiteReach | null  guest?: SiteGuest | undefined }) {
+export function SiteRow({ site: s, editing, onAction, pending = null, refusal = null, workspace, reach = null, guest }: { site: HostedSite; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; pending?: SitePending | null; refusal?: SiteRefusal | null; workspace?: string; /** Tynn #1103: the host's real trust + hosts state for this site. */ reach?: SiteReach | null; guest?: SiteGuest | undefined }) {
     const step = siteStep(s, pending);
     const busy = pending !== null;
     const up = s.state === 'running' || s.state === 'restarting' || s.state === 'external';
