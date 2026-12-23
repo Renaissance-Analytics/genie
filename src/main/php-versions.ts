@@ -102,6 +102,8 @@ export interface PhpVersionsPorts {
     readonly cpus?: number;
     /** The CA bundle the new version's php.ini names (genie#1334). Absent = none is named. */
     readonly ca?: PhpCaPort;
+    /** The version is gone: its cache files go too (main/php-cache.ts, Tynn #1245). Absent = it has none. */
+    readonly dropCache?: (version: string) => void;
     /**
      * Windows (Tynn #1066): this machine's VCRUNTIME140 version, or `null` unread. A line whose build needs a newer one
      * (8.6, vs18: 14.50) is offered after every line that runs here, so the card's Install is one that works.
@@ -530,7 +532,7 @@ async function buildPhpOnLinux(version: string, ports: PhpVersionsPorts): Promis
 }
 
 /** REMOVE a managed version — refused, naming them, while any site is pinned to it; refused for anything Genie did not install. */
-export function removePhpVersion(version: string, pins: readonly SitePin[], ports: Pick<PhpVersionsPorts, 'platform' | 'root' | 'fs'>): PhpRemoveOutcome {
+export function removePhpVersion(version: string, pins: readonly SitePin[], ports: Pick<PhpVersionsPorts, 'platform' | 'root' | 'fs' | 'dropCache'>): PhpRemoveOutcome {
     const managed = managedPhp(ports);
     const target = managed.find((m) => m.version === version);
     if (!target) return { kind: 'refused', reason: `PHP ${version} is not a version Genie manages here; Genie removes only what it installed` };
