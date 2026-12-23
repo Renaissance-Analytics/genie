@@ -304,6 +304,9 @@ try {
         return { words: why.textContent, off: b.disabled, inside: w.left >= l.left && w.right <= l.right && at.right <= l.right, beside: Math.abs((w.top + w.bottom) / 2 - (at.top + at.bottom) / 2) < 8 };
     }, row('php', KEPT), button('php', KEPT));
     check(held !== null && held.words === 'Default: choose another first' && held.off && held.inside && held.beside, '5a-the-default-says-why-beside-its-button', JSON.stringify(held));
+    // PHP 7.4 gets no fixes: its row and its problem name none (Tynn #1237).
+    const words = await cdp.evaluate((itsRow, problem) => ({ row: document.querySelector(itsRow)?.textContent ?? '', problem: document.querySelector(problem)?.textContent ?? '' }), row('php', KEPT), `[data-problem="php:${KEPT}"]`);
+    check(/no fixes/.test(words.row) && /gets no security fixes/.test(words.problem) && !/security fix(?!es)/.test(words.row + words.problem), '5b-a-line-without-fixes-promises-none', JSON.stringify(words));
     await shot('6-default-says-why');
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await sleep(400);
