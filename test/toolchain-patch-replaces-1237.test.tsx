@@ -102,7 +102,7 @@ describe('after an update of a line, only the new patch is left', () => {
         const [o] = await replacer.replace('node');
         expect(o!.kept).toEqual([{ version: '24.22.1', why: 'node still runs from it' }]);
         expect(w.did).toEqual(['default 24.23.0']);
-        expect(replacer.why('node', '24.22.1')).toBe('node still runs from it');
+        expect(replacer.why('node', '24.22.1')).toEqual({ why: 'node still runs from it' });
         expect(patchWords('Node', [o!])).toBe('Node 24.22.1 is still here: node still runs from it.');
     });
 
@@ -385,6 +385,15 @@ describe('a running site moves to the new patch while it serves', () => {
         const h = hosted(() => false);
         expect(await h.sites.movePhp(h.id, '8.4.29', '8.4.28')).toEqual({ ok: false, fault: 'site', reason: 'it is busy with a request' });
         expect(h.opened).toEqual([]);
+    });
+
+    it('a site already on it is left as it is: a check that comes again swaps no worker', async () => {
+        const h = hosted();
+        await h.sites.movePhp(h.id, '8.4.29', '8.4.28');
+        h.opened.length = 0;
+        expect(await h.sites.movePhp(h.id, '8.4.29', '8.4.28')).toEqual({ ok: true });
+        expect(h.opened).toEqual([]);
+        expect(h.workers()).toEqual(on('8.4.29'));
     });
 
     it('a stopped site has nothing to move', async () => {
