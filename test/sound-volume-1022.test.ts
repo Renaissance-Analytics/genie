@@ -95,7 +95,8 @@ describe('what plays: master × event', () => {
 describe('every alert plays at its volume (the call sites)', () => {
     it('each sound in App passes alertVolume for the same kind; COUNTED: four, so a new one without it fails here', async () => {
         const { readFileSync } = await import('node:fs');
-        const src = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8');
+        // The board's alerts are in useAlerts, which App calls (Tynn #866).
+        const src = ['App.tsx', 'use-alerts.ts'].map((file) => readFileSync(new URL(`../src/renderer/${file}`, import.meta.url), 'utf8')).join('\n');
         const calls = src.split('\n').filter((l) => l.includes('playAlertSound(') && !l.trim().startsWith('import') && !l.trim().startsWith('//') && !l.trim().startsWith('*'));
         expect(calls).toHaveLength(4);
         // The levels are this CLIENT's: read from its own store at play time, never from the host's settings. Since Tynn #1139

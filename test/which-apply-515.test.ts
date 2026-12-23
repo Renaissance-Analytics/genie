@@ -19,6 +19,7 @@ import { builtinFlowProblem } from '../src/main/builtin-flows.js';
 import { ComplianceAsking } from '../src/main/compliance-asking.js';
 import { ComplianceFiles, type ComplianceFilePorts } from '../src/main/compliance-files.js';
 import { ComplianceHeld } from '../src/main/compliance-held.js';
+import { ComplianceRuns } from '../src/main/compliance-runs.js';
 import { ComplianceHost } from '../src/main/compliance-host.js';
 import { HeldMail } from '../src/main/compliance-mail.js';
 import { HostFeatures } from '../src/main/features-host.js';
@@ -74,7 +75,8 @@ async function host(over: { files?: Partial<ComplianceFilePorts> } = {}) {
     const door = new ComplianceFiles({ held, mail, gitIgnored: async () => 'ignored', ...over.files });
     const service = new FlowsService();
     const folderOf = (id: string) => (id === 'shop' ? shop() : null);
-    const compliance = new ComplianceHost({ folderOf, files: door, today: () => TODAY, flows: () => service.builtins() });
+    const runs = new ComplianceRuns({ file: join(home, 'runs.json') });
+    const compliance = new ComplianceHost({ folderOf, files: door, today: () => TODAY, flows: () => service.builtins(), runs, agentFor: () => ({ id: AGENT, name: 'atlas' }) });
     const asking = new ComplianceAsking({ compliance, folderOf, attention, tell: async (_, text) => { mails.push(text); }, file: join(home, 'questions.json') });
     const agent = agentRecord({ id: AGENT, workspaceId: 'shop', provider: 'claude', name: 'atlas' });
     const prompts: string[] = [];
@@ -90,7 +92,7 @@ async function host(over: { files?: Partial<ComplianceFilePorts> } = {}) {
         resolve: () => ({ kind: 'none' }), agent: (id) => (id === AGENT ? { name: 'atlas', workspaceId: 'shop' } : null),
         supervisor: { start: () => undefined, status: () => null, onChange: () => () => {}, readLog: () => null, stop: () => null } as never,
         envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention, trust: () => 'trusted',
-        builtins: { report: (ws, given, by) => compliance.writeReport(ws, given, by), answers: asking, mail, review },
+        builtins: { report: (ws, given, by, settled) => compliance.writeReport(ws, given, by, settled), answers: asking, mail, runs, review },
     });
     closes.push(() => engine.stop());
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });
@@ -115,7 +117,7 @@ async function host(over: { files?: Partial<ComplianceFilePorts> } = {}) {
         await until('the next card, or its end', async () => !attention.pending().some((p) => p.id === q.id)); await settled();
         return ids;
     };
-    return { attention, inbox, asking, compliance, held, door, mails, prompts, ask, look, reply, card, idsOn, answer, home };
+    return { runs, attention, inbox, asking, compliance, held, door, mails, prompts, ask, look, reply, card, idsOn, answer, home };
 }
 const askOf = (id: string): string => OBLIGATIONS.flatMap((o) => o.questions).find((q) => q.id === id)!.ask;
 const standingIn = async (g: Awaited<ReturnType<typeof host>>, id: string) => { const s = await g.compliance.scope('shop'); if (!s.ok) throw new Error(s.reason); return s.scope.obligations.find((o) => o.id === id)!; };
@@ -335,6 +337,49 @@ describe('the person is asked the rest', () => {
         expect(next.attention.pending().every((q) => q.questions.length === rest)).toBe(true);
         await next.asking.resume();
         expect(next.attention.pending()).toHaveLength(1);
+    });
+});
+
+describe('in the history of the reviews (Tynn #520)', () => {
+    const last = async (g: Awaited<ReturnType<typeof host>>) => { const r = await g.compliance.reviews('shop'); if (!r.ok) throw new Error(r.reason); return r.reviews[0]!; };
+
+    it('a run says how many questions the repo answered and how many the person is asked, also at the next start', async () => {
+        const g = await host();
+        await g.look([STRIPE, NO_HEALTH]);
+        const end = { kind: 'answers', found: 1, asked: ALL.length - 1 };
+        expect(await last(g)).toMatchObject({ id: FLOW, running: null, report: null, last: { by: 'agent', end } });
+        await g.runs.flushed();
+        expect((await last(await host())).last).toMatchObject({ by: 'agent', end });
+    });
+
+    it('what came back and is no list of findings is told as that', async () => {
+        const g = await host();
+        await g.look('{"found": "all of them"}');
+        expect((await last(g)).last!.end).toEqual({ kind: 'no_report', reason: expect.stringMatching(/not a list of findings. Nothing was saved, and nobody was asked/) });
+    });
+
+    it('a person runs it from the page: they are asked, and no agent is told, not even of what waited for them', async () => {
+        const g = await host({ files: PUBLIC });
+        expect(await g.compliance.runAsPerson('shop', FLOW, 'person')).toEqual({ ok: true });
+        await until('the prompt', () => g.prompts.length === 1);
+        g.reply(JSON.stringify({ found: [STRIPE] }));
+        await until('its end', async () => (await last(g)).last !== null);
+        expect((await last(g)).last).toMatchObject({ by: 'person', end: { kind: 'answers', found: 1, asked: ALL.length - 1 } });
+        expect(g.card()).toMatchObject({ agentId: AGENT, workspaceId: 'shop' });
+        await g.door.answer(g.held.items()[0]!.id, 'write');
+        expect(Object.keys(await saved())).toEqual([CARD]);
+        await settled();
+        expect(g.mails).toEqual([]);
+    });
+
+    it('a person stops it: nothing is saved, and nobody is asked', async () => {
+        const g = await host();
+        await g.compliance.runAsPerson('shop', FLOW, 'person');
+        await until('the prompt', () => g.prompts.length === 1);
+        expect(await g.compliance.stop('shop', FLOW)).toEqual({ ok: true });
+        await until('its end', async () => (await last(g)).last !== null);
+        expect((await last(g)).last!.end).toEqual({ kind: 'stopped' });
+        expect([await saved(), g.attention.pending(), g.mails]).toEqual([{}, [], []]);
     });
 });
 

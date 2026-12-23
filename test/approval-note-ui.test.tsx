@@ -33,7 +33,7 @@ describe('the approval card', () => {
     it('has a note field, and each option sends the note typed with it', () => {
         const html = renderToStaticMarkup(<ApprovalCardView approval={approval as never} answering={null} onAnswer={() => {}} agentName="compass" note="" onNote={() => {}} />);
         expect(html).toContain('data-approval-note');
-        expect(html).toContain('Note for compass (optional)');
+        expect(html).toContain('placeholder="Note for compass (optional)"');
         const answered: string[][] = [];
         const tree = ApprovalCardView({ approval: approval as never, answering: null, onAnswer: (id, note) => answered.push([id, note]), agentName: 'compass', note: 'use the .env instead', onNote: () => {} });
         for (const b of findAll(tree, (p) => p['data-approval-option'] !== undefined)) (b.onClick as () => void)();

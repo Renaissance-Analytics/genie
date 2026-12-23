@@ -1,18 +1,27 @@
-import { Badge, Button, Callout, Card, Icon, Select, Skeleton } from '@particle-academy/react-fancy';
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
-import { helpFor, PROFILE_PATH, type AnsweredBy, type YesNo } from '../../core/compliance/profile.js';
+import { Badge, Button, Callout, Card, Icon, Select, Skeleton, Tabs } from '@particle-academy/react-fancy';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { COMPLIANCE_DROP_OPTION, COMPLIANCE_IGNORE_OPTION, COMPLIANCE_UNTRACK_OPTION, COMPLIANCE_WRITE_OPTION } from '../../core/compliance/consent.js';
+import { helpFor, PROFILE_PATH, type YesNo } from '../../core/compliance/profile.js';
 import type { AnsweredQuestion, ObligationStanding, RuledOut } from '../../core/compliance/scope.js';
+import type { DeckItem } from '../../core/deck.js';
 import type { Obligation, ObligationNature } from '../../core/compliance/types.js';
 import { complianceView, mendWords, nextQuestion, type AskedQuestion, type ComplianceBridge, type LeftOutGroup, type RecordReply } from '../../core/compliance-view.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
+import { ComplianceFindingsTab, ComplianceGuidesTab, ComplianceRunsTab } from './ComplianceReviews.js';
+import { Actions, Failed, MUTED, ReadAgainButton, Reading, ROW, STALE, thumb, WHO, WHO_ICON } from './compliance-parts.js';
+import type { WaitingAnswered } from '../deck-answer.js';
 import { useCompliance, type Answering, type Compliance, type Unsaved } from '../use-compliance.js';
 
 /**
  * THE COMPLIANCE PAGE (Tynn #518): what applies in one workspace, what does not and why, and what is still open, answered
- * right there. A client of the host on every machine (use-compliance.ts): it reads no file and decides nothing.
+ * right there; its reviews, what they found, and the guides are the other tabs (Tynn #520, ComplianceReviews.tsx). A client of the
+ * host on every machine (use-compliance.ts): it reads no file and decides nothing.
  *
  * IT NEVER JUDGES. "Applies" is not "met", so nothing here is green or ticked, there is no score and no percentage, and no
  * word says that a workspace is in order. A workspace nobody answered for is asked one question, not shown a wall of them.
+ *
+ * WHAT GIT WOULD COMMIT WAITS HERE TOO (Tynn #519): the host's own Deck item, drawn where the person gave the answer. The host
+ * does what they choose; nothing on this page asks them to edit a file.
  */
 export interface ComplianceBodyProps {
     readonly bridge: ComplianceBridge | undefined;
@@ -25,6 +34,10 @@ export interface ComplianceBodyProps {
     readonly onOpenFile?: ((path: string) => void) | undefined;
     /** The workspace's agent, and its chat with these words ready to send. */
     readonly ask?: { readonly name: string; readonly run: (text: string) => void } | undefined;
+    /** What waits for a person before it is saved here (compliance-view.ts `waitingHere`). */
+    readonly waiting?: DeckItem | null | undefined;
+    /** Answers it on the host, and says what became of that. Absent: this person may not (the host's owner decides). */
+    readonly onAnswerWaiting?: ((item: DeckItem, optionId: string) => Promise<WaitingAnswered>) | undefined;
 }
 
 export interface ComplianceSurfaceProps extends Omit<ComplianceBodyProps, 'workspaceId'> {
@@ -35,15 +48,8 @@ export interface ComplianceSurfaceProps extends Omit<ComplianceBodyProps, 'works
 }
 
 const NATURE: Readonly<Record<ObligationNature, string>> = { law: 'Law', contract: 'By contract', attestation: 'Report', certification: 'Certificate', voluntary: 'By choice' };
-const BY_GUEST = 'Answered by a guest';
-const WHO: Readonly<Record<AnsweredBy, string>> = { person: 'a person', guest: BY_GUEST, agent: 'an agent' };
-const WHO_ICON: Readonly<Record<AnsweredBy, string>> = { person: 'user', guest: 'user-plus', agent: 'bot' };
+const BY_GUEST = `Answered by ${WHO.guest}`;
 const WORD: Readonly<Record<YesNo, string>> = { yes: 'Yes', no: 'No' };
-const STALE = 'May be out of date';
-const MUTED = 'text-xs text-[var(--fg-3)]';
-/** A row that opens: the whole width is the target. */
-const ROW = 'flex w-full items-center justify-start gap-2 rounded-md px-1 py-1 text-left hover:bg-[var(--bg-2)]';
-
 /** What every part of the page needs to offer an answer; `null` where nothing can be answered. */
 interface Offer {
     readonly saving: Answering | null;
@@ -74,32 +80,46 @@ export function ComplianceSurface({ workspaceId, workspaces, onPickWorkspace, ..
     );
 }
 
-/** One workspace's, whole: another one starts from nothing, so no answer is ever drawn under the wrong name. */
+/** What applies comes first, always. The guides are one click down, never what the page opens on. */
+const TABS = [['workspace', 'This workspace'], ['runs', 'Runs'], ['findings', 'Findings'], ['guides', 'Guides']] as const;
+type Tab = (typeof TABS)[number][0];
+
+/** One workspace's, whole: another one starts from nothing, so no answer is ever drawn under the wrong name. The tab stays. */
 export function ComplianceBody(props: ComplianceBodyProps) {
-    return <Workspace key={props.workspaceId} {...props} />;
+    const [tab, setTab] = useState<Tab>('workspace');
+    return <Workspace key={props.workspaceId} {...props} tab={tab} onTab={setTab} />;
 }
 
-const Reading = () => <div data-skeleton="" className="flex max-w-3xl flex-col gap-2">{[70, 60, 50].map((w) => <Skeleton key={w} shape="text" width={`${w}%`} />)}</div>;
-
-function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpenFile, ask }: ComplianceBodyProps) {
+function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpenFile, ask, waiting = null, onAnswerWaiting, tab, onTab }: ComplianceBodyProps & { readonly tab: Tab; readonly onTab: (tab: Tab) => void }) {
     const host = useCompliance(bridge, workspaceId);
+    const asked = useWaiting(waiting, readOnly === null ? onAnswerWaiting : undefined, host);
+    const [report, setReport] = useState<string | null>(null);
+    const open = (id: string): void => { setReport(id); onTab('findings'); };
     const { reading } = host;
-    if (reading.state === 'reading') {
-        return <Reading />;
-    }
-    if (reading.state === 'failed') {
-        return (
-            <Callout color="amber" icon={<Icon name="circle-alert" size="sm" />} role="alert" data-compliance-failed="" className="max-w-3xl">
-                <p>{reading.reason}</p>
-                <Actions><ReadAgain host={host} touch={touch} /></Actions>
-            </Callout>
-        );
-    }
-    const { scope } = reading;
+    const shared = { bridge, workspaceId, touch };
     return (
-        <div data-compliance-ready={workspaceId} className="flex max-w-3xl flex-col gap-4">
-            {host.unsaved ? <NotSaved what={host.unsaved} host={host} touch={touch} /> : null}
-            {scope.profile.state === 'not_known' ? <NotKnown reason={scope.profile.reason} host={host} touch={touch} onOpenFile={onOpenFile} ask={readOnly === null ? ask : undefined} /> : <Scoped host={host} scope={scope} readOnly={readOnly} touch={touch} />}
+        <div {...(reading.state === 'ready' ? { 'data-compliance-ready': workspaceId } : {})} className="flex max-w-3xl flex-col gap-4">
+            <Tabs activeTab={tab} onTabChange={(t) => onTab(t as Tab)} variant="underline">
+                <Tabs.List className="overflow-x-auto border-[var(--border-1)] dark:border-[var(--border-1)]">
+                    {TABS.map(([id, name]) => (
+                        <Tabs.Tab key={id} value={id} data-compliance-tab={id} className={`shrink-0 whitespace-nowrap ${touch ? 'min-h-11 px-3' : 'px-3 py-1.5'} ${id === tab ? 'border-[var(--fg-1)] text-[var(--fg-1)] dark:border-[var(--fg-1)] dark:text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:text-[var(--fg-1)] dark:text-[var(--fg-3)]'}`}>{name}</Tabs.Tab>
+                    ))}
+                </Tabs.List>
+            </Tabs>
+            {/* What waits for a person is above every tab: a report waits as an answer does. */}
+            <Waits asked={asked} unsaved={host.unsaved} touch={touch} />
+            {tab === 'workspace' ? (
+                reading.state === 'reading' ? <Reading />
+                : reading.state === 'failed' ? <Failed data-compliance-failed="" reason={reading.reason} onAgain={host.readAgain} touch={touch} />
+                : (
+                    <div data-compliance-panel="workspace" role="tabpanel" className="flex flex-col gap-4">
+                        {host.unsaved && !(host.unsaved.held && asked.item) ? <NotSaved what={host.unsaved} host={host} touch={touch} /> : null}
+                        {reading.scope.profile.state === 'not_known' ? <NotKnown reason={reading.scope.profile.reason} host={host} touch={touch} onOpenFile={onOpenFile} ask={readOnly === null ? ask : undefined} /> : <Scoped host={host} scope={reading.scope} readOnly={readOnly} touch={touch} />}
+                    </div>
+                )
+            ) : tab === 'runs' ? <ComplianceRunsTab {...shared} after={asked.after} readOnly={readOnly !== null} onReport={open} />
+            : tab === 'findings' ? <ComplianceFindingsTab {...shared} after={asked.after} asked={report} onReport={setReport} onRuns={() => onTab('runs')} onOpenFile={onOpenFile} />
+            : <ComplianceGuidesTab {...shared} />}
         </div>
     );
 }
@@ -160,8 +180,6 @@ function Next({ question, offer, answered, left, onSkip }: { question: AskedQues
         </Card>
     );
 }
-
-const thumb = (touch: boolean): string => (touch ? 'min-h-11 min-w-11' : '');
 
 function YesOrNo({ question, offer, large = false }: { question: { readonly id: string; readonly ask: string }; offer: Offer; large?: boolean }) {
     const { saving } = offer;
@@ -287,7 +305,7 @@ function Details({ id, given, offer, record }: { id: string; given: ReadonlyMap<
                             <p className="flex items-center gap-1.5">
                                 <span className="font-medium">{WORD[a.answer]}</span>
                                 <Icon name={WHO_ICON[a.by]} size="xs" className="text-[var(--fg-3)]" />
-                                <span className={MUTED}>{`${WHO[a.by]}, ${a.on}`}</span>
+                                <span className={MUTED}>{`${a.by === 'guest' ? BY_GUEST : WHO[a.by]}, ${a.on}`}</span>
                             </p>
                             {a.seen_in ? <p data-seen-in="" className={`flex items-start gap-1.5 break-all ${MUTED}`}><Icon name="file-text" size="xs" className="mt-0.5 shrink-0" />{a.seen_in.join(', ')}</p> : null}
                         </div>
@@ -319,9 +337,6 @@ function LeftOut({ group }: { group: LeftOutGroup }) {
     );
 }
 
-const Actions = ({ children }: { children: ReactNode }) => <div className="mt-2 flex flex-wrap items-center gap-2">{children}</div>;
-const ReadAgain = ({ host, touch }: { host: Compliance; touch: boolean }) => <Button size={touch ? 'md' : 'xs'} type="button" icon="refresh-cw" data-action="read-again" onClick={host.readAgain} className={thumb(touch)}>Read again</Button>;
-
 /** The file is there and cannot be read: what applies is not known, so nothing is listed as if it were. */
 function NotKnown({ reason, host, touch, onOpenFile, ask }: { reason: string; host: Compliance; touch: boolean } & Pick<ComplianceBodyProps, 'onOpenFile' | 'ask'>) {
     const help = helpFor(reason);
@@ -335,13 +350,134 @@ function NotKnown({ reason, host, touch, onOpenFile, ask }: { reason: string; ho
             <Actions>
                 {ask && help !== 'none' ? <Button size={size} type="button" icon="bot" data-action="ask-agent" title="Puts the request in its chat. You send it." onClick={() => ask.run(mendWords(reason))} className={thumb(touch)}>{`Ask ${ask.name}`}</Button> : null}
                 {onOpenFile && help !== 'none' ? <Button size={size} type="button" icon="file-text" data-action="open-file" onClick={() => onOpenFile(PROFILE_PATH)} className={thumb(touch)}>Open the file</Button> : null}
-                <ReadAgain host={host} touch={touch} />
+                <ReadAgainButton onClick={host.readAgain} touch={touch} />
             </Actions>
         </Callout>
     );
 }
 
-/** An answer the host did not save, kept in view above the list. The person's choice to write anyway (#511) goes beside Try again. */
+interface Asked {
+    /** What waits, until the host did what was chosen. */
+    readonly item: DeckItem | null;
+    /** Absent: this person may not choose. */
+    readonly give: ((optionId: string) => void) | undefined;
+    readonly busy: string | null;
+    readonly failed: { readonly itemId: string; readonly optionId: string; readonly why: string } | null;
+    /** What became of the last choice. */
+    readonly done: Settled | null;
+    /** The same, also while something else waits: what holds is read again for it. */
+    readonly after: Settled | null;
+    readonly putAway: () => void;
+}
+
+/** `carriedOut`: the host did it for this press. If not, the item was answered already; `retried`: maybe by this page's own first try. */
+interface Settled {
+    readonly itemId: string;
+    readonly optionId: string;
+    readonly carriedOut: boolean;
+    readonly retried: boolean;
+}
+
+/** The person's choice, from the press until the host did it or said why not. */
+function useWaiting(item: DeckItem | null, onAnswer: ComplianceBodyProps['onAnswerWaiting'], host: Compliance): Asked {
+    const [busy, setBusy] = useState<string | null>(null);
+    const [failed, setFailed] = useState<Asked['failed']>(null);
+    const [done, setDone] = useState<Settled | null>(null);
+    const live = useRef(true);
+    useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+    const { settled, saving } = host;
+    // Gone from the host's Deck: chosen here or on the Dashboard, on any machine. The host says so once it is written.
+    const had = useRef<string | null>(null);
+    const id = item?.id ?? null;
+    useEffect(() => {
+        const last = had.current;
+        had.current = id;
+        if (last === null || id !== null) return;
+        // It waited on after that failure, as another item, and is answered now.
+        setFailed((now) => (now !== null && now.itemId !== last ? null : now));
+        settled();
+    }, [id, settled]);
+    // Another item took its place: what became of the old one is not said of it.
+    useEffect(() => { if (id !== null) setDone((now) => (now !== null && now.itemId !== id ? null : now)); }, [id, done]);
+    // The next answer is the next thing to say something about.
+    useEffect(() => { if (saving !== null) { setDone(null); setFailed(null); } }, [saving]);
+    const give = item === null || !onAnswer ? undefined : (optionId: string): void => {
+        if (busy !== null) return;
+        const retried = failed?.itemId === item.id;
+        setBusy(optionId);
+        setFailed(null);
+        setDone(null);
+        void onAnswer(item, optionId).then((got) => {
+            if (!live.current) return;
+            setBusy(null);
+            if (got.state === 'failed') { setFailed({ itemId: item.id, optionId, why: got.why }); return; }
+            setDone({ itemId: item.id, optionId, carriedOut: got.state === 'done', retried });
+            settled();
+        });
+    };
+    // Answered, and the host's word that it is gone is on its way.
+    const shown = done !== null && done.itemId === id ? null : item;
+    return { item: shown, give, busy, failed, done: shown === null && failed === null ? done : null, after: done, putAway: () => { setFailed(null); setDone(null); } };
+}
+
+const OPTION_ICON: Readonly<Record<string, string>> = { [COMPLIANCE_IGNORE_OPTION]: 'eye-off', [COMPLIANCE_UNTRACK_OPTION]: 'git-branch', [COMPLIANCE_WRITE_OPTION]: 'git-commit-horizontal', [COMPLIANCE_DROP_OPTION]: 'x' };
+const DONE: Readonly<Record<string, string>> = {
+    [COMPLIANCE_IGNORE_OPTION]: 'Saved. Git leaves these files out.',
+    [COMPLIANCE_UNTRACK_OPTION]: 'Saved. The files stay on this machine; the next commit is yours to make, pulling it deletes them from other people\'s copies, and earlier commits still have them.',
+    [COMPLIANCE_WRITE_OPTION]: 'Saved. Git will commit these files.',
+    [COMPLIANCE_DROP_OPTION]: 'Nothing was saved.',
+};
+/** For an item that waited no longer. Which way it was answered is not known here, so it is not said. */
+const ELSEWHERE = 'This was already answered somewhere else, so your choice changed nothing. The page shows what holds now.';
+const ALREADY = 'This was already answered. The page shows what holds now.';
+
+/** The host's warning, in its words and with its options. */
+function Waits({ asked, unsaved, touch }: { asked: Asked; unsaved: Unsaved | null; touch: boolean }) {
+    const { item, give, busy, failed, done } = asked;
+    const size = touch ? 'md' : 'xs';
+    if (item === null) {
+        if (failed !== null) {
+            return (
+                <Callout color="amber" icon={<Icon name="circle-alert" size="sm" />} role="alert" data-waiting-failed="">
+                    <p className="font-medium">Not saved</p>
+                    <p className="text-[13px]">{failed.why}</p>
+                    <Actions><Button size={size} variant="ghost" type="button" data-action="put-away-waiting" onClick={asked.putAway} className={thumb(touch)}>OK</Button></Actions>
+                </Callout>
+            );
+        }
+        if (done === null) return null;
+        return (
+            <p role="status" {...(done.carriedOut ? { 'data-compliance-settled': done.optionId } : { 'data-compliance-elsewhere': '' })} className="flex items-center gap-2 text-[13px] text-[var(--fg-2)]">
+                <Icon name="info" size="sm" /><span>{done.carriedOut ? DONE[done.optionId] ?? 'Done.' : done.retried ? ALREADY : ELSEWHERE}</span>
+            </p>
+        );
+    }
+    // The host's item starts with why the last answer did not do it. That is said once, in its own line.
+    const why = failed !== null && item.why?.startsWith(failed.why) ? item.why.slice(failed.why.length).trim() : item.why;
+    const options = item.answer.kind === 'inline' ? item.answer.options : [];
+    return (
+        <div className="sticky top-0 z-10 rounded-lg bg-[var(--bg-0)]">
+            <Callout color="amber" icon={<Icon name="pause" size="sm" />} role="alert" data-compliance-waiting={item.id} aria-busy={busy !== null}>
+                <p className="font-medium">{item.title}</p>
+                {unsaved?.held ? <p className="text-[13px]">{`${unsaved.question.ask} ${unsaved.answer === null ? 'Taken back' : WORD[unsaved.answer]}.`}</p> : null}
+                {failed !== null ? <p data-waiting-failed="" className="text-[13px] text-[var(--danger)]">{failed.why}</p> : null}
+                {give ? (
+                    <>
+                        <p className="text-[13px]">{why}</p>
+                        <Actions>
+                            {options.map((o) => (
+                                <Button key={o.id} size={size} type="button" icon={failed?.optionId === o.id ? 'refresh-cw' : OPTION_ICON[o.id]} data-waiting-option={o.id} aria-label={failed?.optionId === o.id ? `Retry: ${o.label}` : undefined}
+                                    disabled={busy !== null} loading={busy === o.id} aria-busy={busy === o.id} onClick={() => give(o.id)} className={thumb(touch)}>{failed?.optionId === o.id ? 'Retry' : o.label}</Button>
+                            ))}
+                        </Actions>
+                    </>
+                ) : <p className="text-[13px]">Not saved yet. The owner of this Genie chooses what happens.</p>}
+            </Callout>
+        </div>
+    );
+}
+
+/** An answer the host did not save, kept in view above the list. Held, it is in {@link Waits} once the host's item is here. */
 function NotSaved({ what, host, touch }: { what: Unsaved; host: Compliance; touch: boolean }) {
     const { question, answer } = what;
     const busy = host.saving !== null;

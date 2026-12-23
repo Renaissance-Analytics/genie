@@ -24,6 +24,7 @@ import {
     CONTROL_METHODS as CONTROL_METHOD_LIST,
     ACCOUNTS_METHODS,
     ACTIVITY_LOG_EVENT,
+    COMPLIANCE_EVENT,
     SIGN_IN_METHODS,
     type BatonEvent,
     type CallContext,
@@ -1456,7 +1457,8 @@ export class RemoteHost {
 
     /** A phone hears `snapshot`, and `agent:<id>` for an agent it watches as a patch on its window; nothing else. */
     #forPhone(connection: Connection, channel: string, payload: unknown): unknown {
-        if (channel === 'snapshot') return payload;
+        // It has the Compliance page too (Tynn #520): a signal, no more than a workspace's id.
+        if (channel === 'snapshot' || channel === COMPLIANCE_EVENT) return payload;
         if (!channel.startsWith('agent:')) return NOT_SENT;
         const agentId = channel.slice('agent:'.length);
         const state = connection.watching.get(agentId);
@@ -1652,6 +1654,8 @@ export class RemoteHost {
         if (channel === 'snapshot' || channel === 'activity' || channel === 'terminal-data' || channel === 'terminal-exit' || channel === TYPING_EVENT || channel.startsWith('agent:')) return payload;
         // That the activity history changed (Tynn #1139): a signal with no rows; its read answers this guest its own.
         if (channel === ACTIVITY_LOG_EVENT) return payload;
+        // That a review went on (Tynn #520): of which workspace, and no more.
+        if (channel === COMPLIANCE_EVENT) return payload;
         return NOT_SENT;
     }
 
@@ -1676,6 +1680,8 @@ export class RemoteHost {
         }
         // That the activity history changed (Tynn #1139): a signal with no rows; its read answers only this workspace's.
         if (channel === ACTIVITY_LOG_EVENT) return payload;
+        // A review of its own workspace went on (Tynn #520).
+        if (channel === COMPLIANCE_EVENT) return (payload as { workspaceId?: unknown } | null)?.workspaceId === workspaceId ? payload : NOT_SENT;
         return NOT_SENT;
     }
 }

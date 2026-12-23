@@ -35,6 +35,7 @@ export function choiceOnceSeen(choice: WriteChoice, seen: RepoSeen): WriteChoice
 
 export const COMPLIANCE_DECK_PREFIX = 'genie:compliance:';
 export const COMPLIANCE_IGNORE_OPTION = 'ignore';
+export const COMPLIANCE_UNTRACK_OPTION = 'untrack';
 export const COMPLIANCE_WRITE_OPTION = 'write';
 export const COMPLIANCE_DROP_OPTION = 'drop';
 
@@ -52,6 +53,8 @@ export interface Asked {
     readonly waiting: readonly string[];
     /** The line Genie would add to `.gitignore`, or null when a line there would not help. */
     readonly line: string | null;
+    /** Git already has the files, and Genie can have it leave them out. */
+    readonly tracked: boolean;
     readonly at: number;
     /** Why an answer did not do it. */
     readonly failed: string | null;
@@ -65,12 +68,15 @@ export function consentItem(a: Asked): DeckItem {
             ...(a.failed === null ? [] : [a.failed]),
             `${a.workspaceName}: not saved yet: ${a.waiting.join(', ')}.`,
             ...(a.told === 'not_known' ? ['Genie knows a repo is private when GitHub says so on your GitHub sign-in.'] : []),
-            a.line === null ? 'Git already has these files, or does not answer here, so a line in .gitignore would not keep them out.' : `Add to .gitignore: Genie adds ${a.line} and saves; git leaves it out.`,
+            ...(a.line === null ? [] : [`Add to .gitignore: Genie adds ${a.line} and saves; git leaves it out.`]),
+            ...(a.tracked ? ['Take out of git: git has these files already. They stay on this machine. After the next commit, pulling it deletes them from other people\'s copies. Earlier commits still have them.'] : []),
+            ...(a.line === null && !a.tracked ? ['Git already has these files, or does not answer here, so a line in .gitignore would not keep them out.'] : []),
             'Write anyway: Genie saves it where git will commit it, and remembers that for this workspace.',
         ].join(' '),
         blocking: false, priority: 'high', at: a.at,
         answer: { kind: 'inline', options: [
             ...(a.line === null ? [] : [{ id: COMPLIANCE_IGNORE_OPTION, label: 'Add to .gitignore', tone: 'ok' as const }]),
+            ...(a.tracked ? [{ id: COMPLIANCE_UNTRACK_OPTION, label: 'Take out of git', tone: 'ok' as const }] : []),
             { id: COMPLIANCE_WRITE_OPTION, label: 'Write anyway', tone: 'bad' as const },
             { id: COMPLIANCE_DROP_OPTION, label: 'Don’t save', tone: 'neutral' as const },
         ] },

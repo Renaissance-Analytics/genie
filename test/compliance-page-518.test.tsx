@@ -33,6 +33,7 @@ import { registerAppIcons } from '../src/renderer/icons.js';
 import { connectRemote } from '../src/renderer/remote-bridge.js';
 import { Shell } from '../src/renderer/Shell.js';
 import { allowEveryPairing } from './support/allow-every-pairing.js';
+import { complianceBridge } from './support/compliance-bridge.js';
 import { protocolContractDeps } from './support/protocol-contract-deps.js';
 
 /*
@@ -51,7 +52,7 @@ const put = async (text: string) => { await mkdir(join(folder, '.ai', 'complianc
 const answered = (answers: Record<string, 'yes' | 'no'>, by = 'person') => JSON.stringify({ version: 1, answers: Object.fromEntries(Object.entries(answers).map(([id, answer]) => [id, { answer, by, on: '2026-12-20' }])) });
 const saved = async (id: string) => (JSON.parse(await readFile(file(), 'utf8')) as { answers: Record<string, { answer: string; by: string }> }).answers[id];
 const real = () => new ComplianceHost({ folderOf: (id) => (id === 'shop' ? folder : id === 'other' ? join(dir, 'other') : null), today: () => today, files: new ComplianceFiles({ gitIgnored: async () => git, tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) }) });
-const bridgeTo = (host = real()): ComplianceBridge => ({ scope: (id) => host.scope(id), record: (id, what) => host.record(id, what), answer: (id, given) => host.answer(id, given, 'person') });
+const bridgeTo = (host = real()): ComplianceBridge => complianceBridge(host);
 
 beforeEach(async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

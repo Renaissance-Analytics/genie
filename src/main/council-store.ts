@@ -3,10 +3,11 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
-    CouncilError, approachDigest, canonicalize, digest, keyIdOf, recordDigest, signRecord, signText, tally, validateRecord, verifyRecord, verifyText,
-    type Ballot, type Charter, type Proposal, type RoundResult, type Ruling, type SignedBallot, type SilencePolicy, type TallyInput, type TallyResult, type Verdict, type Workflow,
+    CouncilError, approachDigest, canonicalize, digest, keyIdOf, quorumWeight, recordDigest, signRecord, signText, tally, validateRecord, verifyRecord, verifyText,
+    type Ballot, type Charter, type Impact, type Proposal, type RoundResult, type Ruling, type SignedBallot, type SilencePolicy, type TallyInput, type TallyReason, type TallyResult, type Verdict, type Workflow,
 } from '../core/council/index.js';
 import { CouncilLog, RecordedRefusal, type CouncilEvent, type LogCheck, type LogTables, type LogWrite } from './council-log.js';
+import type { MailRole } from '../core/council-mail.js';
 import type { Keychain } from './keychain.js';
 
 /**
@@ -30,7 +31,10 @@ import type { Keychain } from './keychain.js';
  * check of a ruling, asks again whether the ballot is this council's and this member's, signed by a key an admission this
  * workstation signed binds to them. Each admission is kept, so a ballot outlives the key's member.
  *
- * Not here: telling anyone (#866), an owner's ballot and decision (#867).
+ * WHAT IS TOLD (Tynn #866) is read from the log, event by event (`newsAfter`), and what an owner has to decide from how
+ * things stand (`owed`). Sending either is council-notices.ts.
+ *
+ * Not here: an owner's own ballot, revoking, step-up (#867).
  */
 
 export type CouncilOwner = { readonly kind: 'person'; readonly id: string } | { readonly kind: 'none' } | { readonly kind: 'unknown' };
@@ -38,12 +42,14 @@ export type CouncilOwner = { readonly kind: 'person'; readonly id: string } | { 
 export interface CouncilPorts {
     readonly file: string;
     readonly keychain: Pick<Keychain, 'get' | 'set'>;
-    /** Whether Genie has this agent. */
-    registered(agent: string): boolean;
+    /** Whether Genie has this agent; null while it cannot tell (its entry cannot be read), which proves nothing either way. */
+    registered(agent: string): boolean | null;
     /** The person signed in to Genie, whose agents these are. */
     owner(): CouncilOwner;
     now?(): number;
     log?(line: string): void;
+    /** Told after every change that is kept. */
+    changed?(): void;
 }
 
 export type NewCharter = Omit<Charter, 'schema' | 'protocol' | 'council' | 'version' | 'key_id' | 'signature'>;
@@ -129,6 +135,7 @@ const SCHEMA = `
         state TEXT NOT NULL CHECK (state IN ('active', 'suspended', 'removed')), admission TEXT NOT NULL, PRIMARY KEY (council, member));
     CREATE TABLE IF NOT EXISTS admissions (council TEXT NOT NULL, member TEXT NOT NULL, hash TEXT NOT NULL, record TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS rulings (council TEXT NOT NULL, ref TEXT NOT NULL, record TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS noted (council TEXT NOT NULL, about TEXT NOT NULL, by TEXT NOT NULL, PRIMARY KEY (council, about));
     CREATE TABLE IF NOT EXISTS proposals (council TEXT NOT NULL, ref TEXT NOT NULL, project TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY (council, ref));
     CREATE TABLE IF NOT EXISTS rounds (council TEXT NOT NULL, ref TEXT NOT NULL, number INTEGER NOT NULL, digest TEXT NOT NULL, approach TEXT NOT NULL, opened_at TEXT NOT NULL, closes_at TEXT NOT NULL,
         extended_until TEXT, charter_version INTEGER NOT NULL, workflow_version INTEGER NOT NULL, result TEXT, PRIMARY KEY (council, ref, number));
@@ -139,7 +146,7 @@ const SCHEMA = `
 `;
 
 interface RoundRow {
-    readonly number: number; readonly digest: string; readonly closes_at: string; readonly extended_until: string | null;
+    readonly number: number; readonly digest: string; readonly approach: string; readonly closes_at: string; readonly extended_until: string | null;
     readonly charter_version: number; readonly workflow_version: number; readonly result: string | null;
 }
 interface SeatRow { readonly nonce: string; readonly member: string; readonly tier: 'required' | 'informed'; readonly weight: number; readonly silence_policy: SilencePolicy }
@@ -203,6 +210,12 @@ function apply(db: DatabaseSync, event: CouncilEvent): void {
             run('INSERT INTO rulings VALUES (?, ?, ?)', council, record.proposal.ref, json(record));
             break;
         }
+        case 'proposal.decided':
+            proposal({ state: b.state });
+            break;
+        case 'owner.noted':
+            run('INSERT OR REPLACE INTO noted VALUES (?, ?, ?)', council, b.about!, b.by!);
+            break;
         case 'round.opened':
             run('INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL)', council, b.ref!, b.number!, b.digest!, b.approach!, at, b.closes_at!, b.charter_version!, b.workflow_version!);
             for (const s of b.seats! as SeatRow[]) run('INSERT INTO petitions VALUES (?, ?, ?, ?, ?, ?, ?, ?)', council, s.nonce, b.ref!, b.number!, s.member, s.tier, s.weight, s.silence_policy);
@@ -226,7 +239,7 @@ function apply(db: DatabaseSync, event: CouncilEvent): void {
     }
 }
 
-const TABLES: LogTables = { schema: SCHEMA, names: ['councils', 'charters', 'workflows', 'members', 'proposals', 'rounds', 'petitions', 'ballots', 'admissions', 'rulings'], apply };
+const TABLES: LogTables = { schema: SCHEMA, names: ['councils', 'charters', 'workflows', 'members', 'proposals', 'rounds', 'petitions', 'ballots', 'admissions', 'rulings', 'noted'], apply };
 
 const HOUR = 3_600_000;
 const BASE32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -246,6 +259,40 @@ export type Vote = Omit<Ballot, 'schema' | 'proposal' | 'nonce'>;
 export interface PutTo { readonly must_vote: readonly string[]; readonly asked: readonly string[] }
 export interface RoundView { readonly number: number; readonly digest: string; readonly deadline: string }
 
+const NO_FLAGS = { approved_unopposed: false, approved_with_notes: false, blocking_below_threshold: false };
+const STEP_UP = 'This council’s charter asks for a second check of who you are before an owner decides over it, and Genie cannot do that yet';
+
+/** What a member said in a ballot: who, what and in which words. Not its nonce, nor the signed ballot, which holds it. */
+export interface SaidVote { readonly ballot_id: number; readonly member: string; readonly verdict: Verdict; readonly impacts: readonly Impact[]; readonly reason: string | null; readonly alternative: string | null }
+const voteOf = ({ ballot_id, member, signed: { ballot: b } }: StoredBallot): SaidVote => ({ ballot_id, member, verdict: b.verdict, impacts: b.impacts ?? [], reason: b.reason ?? null, alternative: b.alternative ?? null });
+
+interface NewsOf { readonly at: string; readonly council: Council; readonly to: readonly { readonly agent: string; readonly role: MailRole }[] }
+interface NewsRound { readonly number: number; readonly digest: string; readonly approach: string; readonly deadline?: string }
+interface OnProposal extends NewsOf { readonly proposal: Proposal }
+interface Closed extends OnProposal {
+    readonly round: NewsRound; readonly reason: TallyReason;
+    /** The objections, when `open`; how many there are in any case. */
+    readonly votes: readonly SaidVote[]; readonly against: number; readonly open: boolean; readonly silent: readonly string[];
+}
+/** One event, for those it is told to (spec §6). */
+export type News =
+    | (OnProposal & { readonly kind: 'waits' })
+    | (OnProposal & { readonly kind: 'noted'; readonly note: string })
+    | (OnProposal & { readonly kind: 'opened'; readonly round: NewsRound; readonly because: Readonly<Record<string, readonly string[]>> })
+    | (OnProposal & { readonly kind: 'silent'; readonly round: NewsRound })
+    | (OnProposal & { readonly kind: 'voted'; readonly round: NewsRound; readonly voted: number; readonly asked: number; readonly vote: SaidVote | null })
+    | (Closed & { readonly kind: 'revise' | 'escalated' | 'below' })
+    | (OnProposal & { readonly kind: 'ruled'; readonly state: Ruling['state']; readonly by: 'council' | 'owner'; readonly reason: string | null })
+    | (NewsOf & { readonly kind: 'lapsed'; readonly member: string; readonly because: string });
+
+interface OwedOf { readonly about: string; readonly council: Council; /** Why this person cannot decide it here, or null. */ readonly cannot: string | null; readonly at: string }
+/** One thing a person has to decide or read. `about` names it for as long as it is the same thing. */
+export type Owed =
+    | (OwedOf & { readonly kind: 'start'; readonly proposal: Proposal })
+    | (OwedOf & { readonly kind: 'escalated' | 'below'; readonly proposal: Proposal; readonly round: number; readonly reason: TallyReason; readonly silent: readonly string[]; readonly blocking: readonly number[]; readonly votes: readonly SaidVote[] })
+    | (OwedOf & { readonly kind: 'quorum'; readonly proposal: Proposal; readonly round: number; readonly lapsed: readonly string[]; readonly deadline: string })
+    | (OwedOf & { readonly kind: 'member'; readonly member: string; readonly because: string; readonly subjects: readonly (readonly [project: string, subjects: readonly string[]])[]; readonly waiting: readonly string[] });
+
 export class CouncilStore {
     readonly #db: DatabaseSync;
     readonly #log: CouncilLog;
@@ -254,7 +301,7 @@ export class CouncilStore {
     private constructor(db: DatabaseSync, ports: CouncilPorts) {
         this.#db = db;
         this.#ports = ports;
-        this.#log = new CouncilLog(db, { keychain: ports.keychain, tables: TABLES, now: () => (ports.now ?? Date.now)(), log: ports.log ?? (() => {}) });
+        this.#log = new CouncilLog(db, { keychain: ports.keychain, tables: TABLES, now: () => (ports.now ?? Date.now)(), log: ports.log ?? (() => {}), changed: () => ports.changed?.() });
     }
 
     static open(ports: CouncilPorts): CouncilStore {
@@ -271,6 +318,7 @@ export class CouncilStore {
 
     close(): void { this.#db.close(); }
     verify(): Promise<LogCheck> { return this.#log.verify(); }
+    moved(): boolean { return this.#log.moved(); }
     publicKey(): Promise<string | null> { return this.#log.publicKey(); }
     events(): ReturnType<CouncilLog['headers']> { return this.#log.headers(); }
 
@@ -602,10 +650,10 @@ export class CouncilStore {
             if (!round) throw new CouncilError(`${ref} has had no round`);
             if (round.result === null && proposal.state !== 'round_open') throw new CouncilError(`${ref} is ${proposal.state}`);
             const result = tally(this.#tallyInput(w.publicKey, proposal, council, round, w.at));
-            if (result.status === 'extended') w.emit('round.extended', council, { ref, number: round.number, until: result.until });
+            if (result.status === 'extended') w.emit('round.extended', council, { ref, number: round.number, until: result.until, silent: result.silent });
             if (result.status === 'closed' && round.result === null) {
                 w.emit('round.closed', council, { ref, number: round.number, result: result.result });
-                if (result.result.state === 'approved') w.emit('ruling.recorded', council, { record: this.#ruling(w, council, ref, result.result) });
+                if (result.result.state === 'approved') w.emit('ruling.recorded', council, { record: this.#ruling(w, council, ref, { state: 'approved', flags: result.result.flags, decided_by: 'tally', decided_at: result.result.closed_at, override: null }) });
             }
             return result;
         });
@@ -635,26 +683,31 @@ export class CouncilStore {
 
     // --- The ruling --------------------------------------------------------------------------------------------------
 
-    /** What the tally's approval is signed as (spec §3.3): counts, references and signatures. */
-    #ruling(w: LogWrite, council: string, ref: string, result: RoundResult): Ruling {
+    /**
+     * What a decision is signed as (spec §3.3): counts, references and signatures. An owner's decision on a proposal that
+     * never had a round, or during one, stands on the rules of now or of that round, and lists the rounds that closed.
+     */
+    #ruling(w: LogWrite, council: string, ref: string, decided: Pick<Ruling, 'state' | 'flags' | 'decided_by' | 'decided_at' | 'override'>): Ruling {
         const proposal = this.#proposal(council, ref);
-        const round = this.#round(council, ref)!;
-        const charter = this.charter(council, round.charter_version)!;
-        const ballots = new Map(this.#ballots(council, ref, round.number).map((b) => [b.ballot_id, b]));
+        const round = this.#round(council, ref);
+        const charter = this.charter(council, round?.charter_version)!;
+        const workflow = this.workflow(council, proposal.project, proposal.kind, round?.workflow_version)!;
+        const result = round?.result ? (JSON.parse(round.result) as RoundResult) : null;
+        const ballots = new Map(round ? this.#ballots(council, ref, round.number).map((b) => [b.ballot_id, b]) : []);
         return signRecord('ruling', {
             schema: 'council/ruling.v1',
-            council: { id: council, scope: charter.council.scope, charter_version: charter.version, charter_digest: result.charter.digest },
-            project: proposal.project, workflow: { kind: proposal.kind, ...result.workflow }, proposal: { ref, kind: proposal.kind },
-            state: 'approved', flags: result.flags, decided_by: 'tally', decided_at: result.closed_at,
-            rounds: this.#all<RoundRow>('SELECT * FROM rounds WHERE council = ? AND ref = ? ORDER BY number', council, ref).map((r) => {
+            council: { id: council, scope: charter.council.scope, charter_version: charter.version, charter_digest: recordDigest(charter) },
+            project: proposal.project, workflow: { kind: proposal.kind, version: workflow.version, digest: recordDigest(workflow) }, proposal: { ref, kind: proposal.kind },
+            ...decided,
+            rounds: this.#all<RoundRow>('SELECT * FROM rounds WHERE council = ? AND ref = ? AND result IS NOT NULL ORDER BY number', council, ref).map((r) => {
                 const { outcomes, weighing } = JSON.parse(r.result!) as RoundResult;
                 return { number: r.number, digest: r.digest, outcomes, weighing };
             }),
-            voters: result.seats.flatMap(({ ballot_id }) => {
+            voters: (result?.seats ?? []).flatMap(({ ballot_id }) => {
                 const b = ballot_id === null ? undefined : ballots.get(ballot_id);
                 return b ? [this.#voter(w.publicKey, council, charter, b)!] : [];
             }),
-            override: null, kind_data: proposal.kind_data, ledger_head: w.head(),
+            kind_data: proposal.kind_data, ledger_head: w.head(),
         }, w.secretKey);
     }
 
@@ -686,18 +739,208 @@ export class CouncilStore {
         if (!workflow || !verifyRecord('workflow', workflow, [key]).ok || recordDigest(workflow) !== ruling.workflow.digest) return 'the workflow it was decided under is not the one kept here';
         const round = this.#round(council, ref);
         const decided = ruling.rounds.at(-1);
-        if (!round || !decided || ruling.decided_by !== 'tally') return null;
+        if (ruling.decided_by !== 'tally') {
+            const { override } = ruling;
+            if (!charter.owners.includes(ruling.decided_by.slice('owner:'.length))) return 'who decided it is not an owner its charter names';
+            const closed = this.#all<RoundRow>('SELECT * FROM rounds WHERE council = ? AND ref = ? AND result IS NOT NULL ORDER BY number', council, ref).map((r) => JSON.parse(r.result!) as RoundResult);
+            if (canonicalize(closed.map((r) => [r.outcomes, r.weighing])) !== canonicalize(ruling.rounds.map((r) => [r.outcomes, r.weighing]))) return 'the rounds it lists are not the ones that were held';
+            const last = closed.at(-1);
+            if (ruling.state === 'approved' && last && canonicalize(override?.acknowledged ?? []) !== canonicalize(last.blocking)) return 'it does not acknowledge the objections it was approved over';
+        }
+        if (!round || !decided) return null;
         const kept = new Map(this.#ballots(council, ref, round.number).map((b) => [b.ballot_id, b]));
         for (const voter of ruling.voters) {
             const b = kept.get(voter.ballot_id);
             const again = b ? this.#voter(key, council, charter, b) : null;
             if (!again || canonicalize(again) !== canonicalize(voter)) return `ballot ${voter.ballot_id} is not one its member cast here`;
         }
+        if (ruling.decided_by !== 'tally') return null;
         // The declarations were fresh when it was decided: a ruling that needed them says no more about them.
         const input = { ...this.#tallyInput(key, proposal, council, round, ruling.decided_at), declarations: [{ member: 'any', declared_at: ruling.decided_at }] };
         const result = tally({ ...input, round: { ...input.round, result: null } });
         const says = (r: { state: string; flags: object; outcomes: object; weighing: object }): string => canonicalize([r.state, r.flags, r.outcomes, r.weighing]);
         return result.status === 'closed' && says(result.result) === says({ ...ruling, ...decided }) ? null : 'the tally of its ballots does not come to it';
+    }
+
+    // --- An owner's decisions ----------------------------------------------------------------------------------------
+
+    /** An owner lets a proposal that waits for one go to its members. */
+    letStart(council: string, ref: string, note = ''): Promise<Proposal> {
+        return this.#log.write((w) => {
+            const { person } = this.#asOwner(council);
+            const proposal = this.#proposal(council, ref);
+            if (proposal.state !== 'awaiting_owner') throw new CouncilError(`${ref} is ${proposal.state}, so it does not wait to be started`);
+            this.#open(w, council, ref, { members: this.#asked(w, council, proposal) });
+            if (note) w.emit('owner.noted', council, { about: `${ref}/start`, ref, by: person, note });
+            return this.#proposal(council, ref);
+        });
+    }
+
+    /**
+     * An owner decides over the members (spec §2.6), and the ruling says so. Approving takes the ids of exactly the
+     * objections that stopped it, so nobody approves over one they were not shown.
+     */
+    decide(council: string, ref: string, input: { readonly decision: 'approve' | 'reject'; readonly acknowledged: readonly number[]; readonly reason: string }): Promise<Ruling> {
+        return this.#log.write((w) => {
+            const { person, charter } = this.#asOwner(council);
+            const { state } = this.#proposal(council, ref);
+            const round = this.#round(council, ref);
+            const result = round?.result ? (JSON.parse(round.result) as RoundResult) : null;
+            const { decision, acknowledged } = input;
+            if (!(decision === 'approve' ? ['escalated'] : ['awaiting_owner', 'round_open', 'awaiting_revision', 'escalated']).includes(state)) throw new CouncilError(`${ref} is ${state}, so there is nothing to ${decision}`);
+            if (round && charter.owner_step_up.override === 'required') throw new CouncilError(STEP_UP);
+            if (decision === 'approve' && canonicalize(acknowledged) !== canonicalize(result?.blocking ?? [])) throw new CouncilError(`The objections to ${ref} are not the ones you were shown`);
+            const by = `owner:${person}`, now = decision === 'approve' ? 'approved' : 'rejected';
+            const override = round ? { by, decision, reason_digest: digest(input.reason), acknowledged: [...acknowledged], step_up_evidence_hash: null } : null;
+            w.emit('proposal.decided', council, { ref, state: now, by: person, reason: input.reason });
+            const record = this.#ruling(w, council, ref, { state: now, flags: result?.flags ?? NO_FLAGS, decided_by: by, decided_at: w.at, override });
+            w.emit('ruling.recorded', council, { record, reason: input.reason });
+            return record;
+        });
+    }
+
+    /** The person has read this, or puts it away: `about` is what `owed` named. */
+    note(council: string, about: string, ref: string | null, note = ''): Promise<void> {
+        return this.#log.write((w) => {
+            this.#council(council);
+            const person = this.#person();
+            if (!this.owed(person).some((o) => o.council.id === council && o.about === about)) throw new CouncilError('This is not waiting for you any more');
+            w.emit('owner.noted', council, { about, by: person, ...(ref === null ? {} : { ref }), ...(note ? { note } : {}) });
+        });
+    }
+
+    // --- What is told ------------------------------------------------------------------------------------------------
+
+    told(): number { return this.#log.told(); }
+    tell(seq: number): void { this.#log.tell(seq); }
+
+    /** What a member is called, kept for when Genie no longer has it. */
+    called(agent: string): string | null { return this.#log.kept(`name/${agent}`); }
+    call(agent: string, name: string): void { if (this.called(agent) !== name) this.#log.keep(`name/${agent}`, name); }
+
+    /**
+     * The next event after `seq`, and `news`: who is told of it (spec §6), or null when nobody is. Its texts carry who wrote
+     * them; NO NONCE IS IN IT, and with `owner_only` no other member's vote. Only a member who may read the council now
+     * is told, and the agents its workflow names for an escalation.
+     */
+    newsAfter(seq: number): { readonly seq: number; readonly news: () => News | null } | null {
+        const event = this.#log.after(seq);
+        return event && { seq: event.seq, news: () => this.#news(event) };
+    }
+
+    #news(event: CouncilEvent): News | null {
+        const { type, council: id, at } = event;
+        const b = event.body as Record<string, never>;
+        const council = this.council(id)!;
+        const may = (agent: string | null): agent is string => agent !== null && this.isMember(id, agent);
+        const base = { at, council };
+        const to = (...rows: (readonly [string | null, MailRole])[]): News['to'] => {
+            const out = new Map<string, MailRole>();
+            // Once each, by the first reason given.
+            for (const [agent, role] of rows) if (agent !== null && !out.has(agent) && (role === 'escalate_to' || may(agent))) out.set(agent, role);
+            return [...out].map(([agent, role]) => ({ agent, role }));
+        };
+        if (type === 'member.suspended') {
+            // One that is over before it could be told has nothing left to say.
+            const still = this.#member(id, b.member!)?.state === 'suspended';
+            return still ? { ...base, kind: 'lapsed', member: b.member!, because: b.because!, to: to([council.steward, 'steward']) } : null;
+        }
+        const ref = (b.ref ?? (b.record as Ruling | undefined)?.proposal?.ref) as string | undefined;
+        if (ref === undefined || type === 'proposal.created') return null;
+        const proposal = this.#proposal(id, ref), { initiator } = proposal;
+        const steward = [council.steward, 'steward'] as const, starter = [initiator, 'initiator'] as const;
+        const on = { ...base, proposal };
+        if (type === 'proposal.awaiting_owner') return { ...on, kind: 'waits', to: to(starter) };
+        if (type === 'owner.noted') return b.note ? { ...on, kind: 'noted', note: b.note, to: to(starter) } : null;
+        const row = this.#all<RoundRow>('SELECT * FROM rounds WHERE council = ? AND ref = ? AND number = coalesce(?, (SELECT max(number) FROM rounds WHERE council = ? AND ref = ?))', id, ref, b.number ?? b.round ?? null, id, ref)[0] ?? null;
+        const seats = row ? this.#seats(id, ref, row.number) : [];
+        const all = [starter, ...seats.map((s) => [s.member, s.tier] as const)];
+        if (type === 'ruling.recorded') {
+            const { state, decided_by } = b.record! as Ruling;
+            return { ...on, kind: 'ruled', state, by: decided_by === 'tally' ? 'council' : 'owner', reason: b.reason ?? null, to: to(...all) };
+        }
+        if (!row) return null;
+        const round = { number: row.number, digest: row.digest, approach: row.approach };
+        const open = this.charter(id, row.charter_version)!.ballot_visibility === 'members';
+        switch (type) {
+            case 'round.opened': return {
+                ...on, kind: 'opened', round: { ...round, deadline: row.closes_at }, to: to(...seats.map((s) => [s.member, s.tier] as const), steward),
+                because: Object.fromEntries(seats.map((s) => { const m = this.#member(id, s.member); return [s.member, m ? namedIn(s.tier === 'required' ? m.subjects : m.watches, proposal.project).filter((x) => proposal.subjects.includes(x)) : []]; })),
+            };
+            case 'round.extended': return { ...on, kind: 'silent', round: { ...round, deadline: b.until! }, to: to(...((b.silent ?? []) as string[]).map((m) => [m, 'required'] as const)) };
+            case 'ballot.recorded': {
+                if (!b.verified) return null;
+                const cast = this.#ballots(id, ref, row.number), now = cast.find((c) => c.ballot_id === b.ballot_id)!;
+                const voted = new Set(cast.filter((c) => c.verified && c.ballot_id <= now.ballot_id).map((c) => c.member)).size;
+                return { ...on, kind: 'voted', round, voted, asked: seats.length, vote: open ? voteOf(now) : null, to: to(starter, steward) };
+            }
+            case 'round.closed': {
+                const result = b.result! as RoundResult;
+                const against = [...new Set([...result.blocking, ...result.notes])];
+                const votes = open ? this.#ballots(id, ref, row.number).filter((c) => against.includes(c.ballot_id)).map(voteOf) : [];
+                const closed = { ...on, round, votes, against: against.length, open, reason: result.reason, silent: open ? result.escalate : [] };
+                if (result.state === 'awaiting_revision') return { ...closed, kind: 'revise', to: to(starter, steward) };
+                if (result.state !== 'escalated' && !result.flags.blocking_below_threshold) return null;
+                const named = this.workflow(id, proposal.project, proposal.kind, row.workflow_version)!.escalate_to.agents ?? [];
+                return { ...closed, kind: result.state === 'escalated' ? 'escalated' : 'below', to: to(...all, ...named.map((a) => [a, 'escalate_to'] as const)) };
+            }
+            default: return null;
+        }
+    }
+
+    // --- What a person has to decide ---------------------------------------------------------------------------------
+
+    /** What waits for this person, from how things stand now: decided anywhere, it is no longer here. */
+    owed(person: string): readonly Owed[] {
+        return this.councils().flatMap((council) => {
+            const charter = this.charter(council.id)!;
+            const owner = charter.owners.includes(person);
+            const noted = new Set(this.#all<{ about: string }>('SELECT about FROM noted WHERE council = ?', council.id).map((r) => r.about));
+            const cannot = !owner ? 'Only an owner its charter names can decide it, and you are not one.' : charter.owner_step_up.override === 'required' ? `${STEP_UP}.` : null;
+            const members = this.members(council.id);
+            const down = new Map(members.filter((m) => m.state === 'suspended').map((m) => [m.member, m]));
+            const at = (type: string, body: Record<string, string | number>): CouncilEvent | null => this.#log.lastAt(type, council.id, body);
+            const waits = this.proposals(council.id).filter((p) => !FINAL.includes(p.state));
+            const lapses = owner ? [...down.values()].flatMap((m): Owed[] => {
+                const subjects = Object.entries(m.subjects).filter(([, names]) => names.length);
+                if (!subjects.length) return [];
+                const event = at('member.suspended', { member: m.member });
+                const about = `member/${m.member}/${event?.seq ?? 0}`;
+                const waiting = waits.filter((p) => p.state !== 'round_open' && namedIn(m.subjects, p.project).some((s) => p.subjects.includes(s))).map((p) => p.ref);
+                return [{ kind: 'member', about, council, member: m.member, because: String(event?.body.because ?? 'its proof no longer holds'), subjects, waiting, cannot: charter.owner_step_up.member_change === 'required' ? `${STEP_UP}.` : null, at: event?.at ?? council.created_at }];
+            }) : [];
+            const asks = this.proposals(council.id).flatMap((proposal): Owed[] => {
+                const { ref, state } = proposal, on = { council, proposal };
+                if (state === 'awaiting_owner') return owner ? [{ ...on, kind: 'start', about: `${ref}/start`, cannot: null, at: at('proposal.awaiting_owner', { ref })!.at }] : [];
+                const round = this.#round(council.id, ref);
+                if (!round) return [];
+                const workflow = this.workflow(council.id, proposal.project, proposal.kind, round.workflow_version)!;
+                if (!workflow.escalate_to.persons.includes(person)) return [];
+                const result = round.result ? (JSON.parse(round.result) as RoundResult) : null;
+                const votes = (ids: readonly number[]) => this.#ballots(council.id, ref, round.number).filter((b) => ids.includes(b.ballot_id)).map(voteOf);
+                const about = (what: string): string => `${ref}/${round.number}/${what}`;
+                if (result && (state === 'escalated' || (result.state === 'approved' && state === 'approved' && result.flags.blocking_below_threshold))) {
+                    const kind = state === 'escalated' ? 'escalated' : 'below';
+                    return noted.has(about(kind)) ? [] : [{ ...on, kind, about: about(kind), round: round.number, reason: result.reason, silent: result.escalate, blocking: result.blocking, votes: votes([...new Set([...result.blocking, ...result.notes])]), cannot: kind === 'below' ? null : cannot, at: result.closed_at }];
+                }
+                if (state !== 'round_open' || noted.has(about('quorum'))) return [];
+                const required = this.#seats(council.id, ref, round.number).filter((s) => s.tier === 'required');
+                const nonces = new Map(required.map((s) => [s.member, s.nonce]));
+                const voted = new Set(this.#ballots(council.id, ref, round.number).filter((b) => b.verified && b.signed.ballot.nonce === nonces.get(b.member)).map((b) => b.member));
+                const active = new Set(members.filter((m) => m.state === 'active').map((m) => m.member));
+                const lapsed = required.filter((s) => down.has(s.member) && !voted.has(s.member)).map((s) => s.member);
+                const quorum = quorumWeight(workflow.quorum, required);
+                const left = required.filter((s) => voted.has(s.member) || active.has(s.member));
+                if (!lapsed.length || quorum === null || (left.reduce((n, s) => n + s.weight, 0) >= quorum && (workflow.quorum !== 'all_required' || left.length === required.length))) return [];
+                return [{ ...on, kind: 'quorum', about: about('quorum'), round: round.number, lapsed, deadline: round.extended_until ?? round.closes_at, cannot, at: lapsed.map((member) => at('member.suspended', { member })?.at ?? '').sort().at(-1)! }];
+            });
+            return [...asks, ...lapses].filter((o) => !noted.has(o.about));
+        });
+    }
+
+    /** The open rounds. */
+    open(): readonly { readonly council: string; readonly ref: string }[] {
+        return this.#all<{ council: string; ref: string }>("SELECT council, ref FROM proposals WHERE state = 'round_open' ORDER BY rowid");
     }
 
     // --- Who may ------------------------------------------------------------------------------------------------------
@@ -719,7 +962,10 @@ export class CouncilStore {
     /** Why this member's proof no longer holds, or null. Only when Genie knows who is signed in. */
     #lapse(member: Member): string | null {
         const owner = this.#ports.owner();
-        if (!this.#ports.registered(member.member)) return 'it is no longer registered in Genie';
+        const here = this.#ports.registered(member.member);
+        // It stays what it is until Genie can tell.
+        if (here === null) return member.state === 'suspended' ? 'Genie cannot read its entry' : null;
+        if (!here) return 'it is no longer registered in Genie';
         return owner.kind === 'person' && owner.id === member.owner ? null : 'its owner is not signed in to Genie';
     }
 

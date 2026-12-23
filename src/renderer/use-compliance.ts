@@ -33,13 +33,15 @@ export interface Compliance {
     readonly answer: (what: Answering) => void;
     readonly putAway: () => void;
     readonly readAgain: () => void;
+    /** What was held is held no more: it is not shown as unsaved, and the host is asked what holds now. */
+    readonly settled: () => void;
     readonly record: (id: string) => Promise<RecordReply>;
 }
 
-const NOT_THERE = 'Compliance is not here yet. Update Genie on that machine.';
+export const NOT_THERE = 'Compliance is not here yet. Update Genie on that machine.';
 /** An older Genie's own words for a method it does not have (remote-protocol.ts), which name no way forward. */
-const saidOf = (reason: string): string => (/is not a bridge method/.test(reason) ? NOT_THERE : reason);
-const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+export const saidOf = (reason: string): string => (/is not a bridge method/.test(reason) ? NOT_THERE : reason);
+export const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId: string): Compliance {
     const [reading, setReading] = useState<ComplianceReading>(bridge ? { state: 'reading' } : { state: 'failed', reason: NOT_THERE });
@@ -89,5 +91,6 @@ export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId:
         ? bridge.record(workspaceId, id).catch((error: unknown) => ({ ok: false as const, reason: wordsOf(error) }))
         : Promise.resolve({ ok: false as const, reason: NOT_THERE })), [bridge, workspaceId]);
 
-    return { reading, saving, unsaved, answer, putAway: useCallback(() => setUnsaved(null), []), readAgain: useCallback(() => { if (!busy.current) void read(); }, [read]), record };
+    return { reading, saving, unsaved, answer, putAway: useCallback(() => setUnsaved(null), []), readAgain: useCallback(() => { if (!busy.current) void read(); }, [read]),
+        settled: useCallback(() => { setUnsaved((now) => (now?.held ? null : now)); if (!busy.current) void read(); }, [read]), record };
 }

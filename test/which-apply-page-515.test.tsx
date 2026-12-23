@@ -5,12 +5,10 @@ import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import type { ComplianceBridge } from '../src/core/compliance-view.js';
-import type { CallContext } from '../src/core/remote-protocol.js';
 import { ComplianceFiles } from '../src/main/compliance-files.js';
 import { ComplianceHost } from '../src/main/compliance-host.js';
-import { complianceOwnAnswers } from '../src/main/compliance-protocol.js';
 import { ComplianceBody } from '../src/renderer/components/CompliancePage.js';
+import { complianceBridge } from './support/compliance-bridge.js';
 
 /* TYNN #515, ON THE PAGE: an answer Genie found in the repo says in which file, and a person's says no such thing. */
 let dir: string, box: HTMLDivElement, root: Root;
@@ -28,9 +26,7 @@ afterEach(async () => { await act(async () => { root.unmount(); }); box.remove()
 
 it.each([['agent', 'src/pay.ts:2'], ['person', undefined]] as const)('an answer by: %s', async (by, where) => {
     await writeFile(join(dir, '.ai', 'compliance', 'profile.json'), JSON.stringify({ version: 1, answers: { 'Q-CARD-DATA': { answer: 'yes', by, on: '2026-12-20', seen_in: ['src/pay.ts:2'] } } }));
-    const own = complianceOwnAnswers(new ComplianceHost({ folderOf: () => dir, today: () => '2026-12-23', files: new ComplianceFiles({ gitIgnored: async () => 'ignored' }) })) as Record<string, (args: unknown[], context?: CallContext) => Promise<never>>;
-    const owner: CallContext = { connectionId: 'c', origin: 'relay', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: 'x' };
-    const bridge: ComplianceBridge = { scope: (id) => own['compliance.scope']!([id], owner), record: (id, what) => own['compliance.record']!([id, what], owner), answer: (id, given) => own['compliance.answer']!([id, given], owner) };
+    const bridge = complianceBridge(new ComplianceHost({ folderOf: () => dir, today: () => '2026-12-23', files: new ComplianceFiles({ gitIgnored: async () => 'ignored' }) }));
     await act(async () => { root.render(<ComplianceBody bridge={bridge} workspaceId="shop" readOnly={null} />); });
     await until('the page is read', () => at('[data-compliance-ready]') !== null);
     await act(async () => { at('[data-obligation="OBL-PCI-DSS"] [data-action="toggle-obligation"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); });

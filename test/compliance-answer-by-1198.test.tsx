@@ -17,6 +17,7 @@ import { ComplianceHost } from '../src/main/compliance-host.js';
 import { complianceOwnAnswers } from '../src/main/compliance-protocol.js';
 import { COMPLIANCE_TOOL, complianceTools } from '../src/main/mcp-tools-compliance.js';
 import { ComplianceBody } from '../src/renderer/components/CompliancePage.js';
+import { complianceBridge } from './support/compliance-bridge.js';
 
 /* TYNN #1198: AN ANSWER SAYS WHETHER THE OWNER, A GUEST OR AN AGENT GAVE IT, and that is what was written down, never proof. */
 
@@ -32,10 +33,7 @@ const host = (ports: Partial<ComplianceFilePorts> = {}) => new ComplianceHost({ 
 const caller = (isOwner: boolean, over: Partial<CallContext> = {}): CallContext => ({ connectionId: 'c', origin: 'relay', profile: 'desktop', isOwner, workspaceId: isOwner ? null : 'shop', readonly: false, label: 'pat at example.com', ...over });
 const OWNER = caller(true), GUEST = caller(false);
 /** The page's bridge, through the protocol's own answers: who it is comes from the context and nowhere else. */
-const bridgeAs = (context: CallContext, h = host()): ComplianceBridge => {
-    const own = complianceOwnAnswers(h) as Record<string, (args: unknown[], context?: CallContext) => Promise<never>>;
-    return { scope: (id) => own['compliance.scope']!([id], context), record: (id, what) => own['compliance.record']!([id, what], context), answer: (id, given) => own['compliance.answer']!([id, given], context) };
-};
+const bridgeAs = (context: CallContext, h = host()): ComplianceBridge => complianceBridge(h, undefined, context);
 
 beforeEach(async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

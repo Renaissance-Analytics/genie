@@ -1,5 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import type { Question } from '../core/attention.js';
+import type { AnsweredBy } from '../core/compliance/profile.js';
+import type { RunEnd } from '../core/compliance/runs.js';
 import type { ComplianceScope } from '../core/compliance/scope.js';
 import { answersOn, cardOf, fileOf, foundIn, ON_A_CARD, toAsk, type ToAsk } from '../core/compliance/which-apply.js';
 import type { AgentId } from '../core/identity.js';
@@ -34,6 +36,13 @@ export interface ComplianceAskingPorts {
     readonly file: string | null;
     readonly log?: (line: string) => void;
 }
+
+/** How the saving went: for the history (Tynn #520), and in words for the agent that ran it. */
+export interface Handed {
+    readonly end: RunEnd;
+    readonly told: string;
+}
+const nothing = (reason: string): Handed => ({ end: { kind: 'no_report', reason }, told: reason });
 
 /** A card that waits, by the question's id. */
 interface Waiting {
@@ -70,13 +79,13 @@ export class ComplianceAsking {
         return now.open.size === 0 ? 'Every question about what applies here is answered. A person can change an answer on the Compliance page.' : null;
     }
 
-    /** What a run found: saved, and the rest asked. How that went, in words for the agent that ran it. */
-    save(workspaceId: string, given: unknown, agent: AskingFor): Promise<string> {
+    /** What a run found: saved, and the rest asked. The agent hears how a write that waited ended only if it ran it (`by`). */
+    save(workspaceId: string, given: unknown, agent: AskingFor, by: AnsweredBy): Promise<Handed> {
         return this.#inTurn(async () => {
             const read = foundIn(given);
-            if (read === null) return 'What came back is not a list of findings. Nothing was saved, and nobody was asked.';
+            if (read === null) return nothing('What came back is not a list of findings. Nothing was saved, and nobody was asked.');
             const now = await this.#open(workspaceId);
-            if (!now.ok) return now.reason;
+            if (!now.ok) return nothing(now.reason);
             const found = new Map<string, readonly string[]>();
             for (const { id, rests_on } of read.about) {
                 if (!now.open.has(id)) continue;
@@ -86,8 +95,8 @@ export class ComplianceAsking {
             }
             const says: string[] = [];
             if (found.size > 0) {
-                const saved = await this.#ports.compliance.fill(workspaceId, found, agent.id);
-                if (!saved.ok && saved.held === undefined) return saved.reason;
+                const saved = await this.#ports.compliance.fill(workspaceId, found, by === 'agent' ? agent.id : null);
+                if (!saved.ok && saved.held === undefined) return nothing(saved.reason);
                 says.push(`The repo's code shows a yes to ${[...found.keys()].join(', ')}. ${saved.ok ? `That is saved in ${saved.path}, as an agent's answer.` : saved.reason}`);
             } else says.push('The repo alone answers none of the questions.');
             await this.#putAway(workspaceId);
@@ -96,7 +105,7 @@ export class ComplianceAsking {
             if (rest.length > 0) says.push(`${rest.length} ${rest.length === 1 ? 'question is' : 'questions are'} for the person. Genie asks them, ${ON_A_CARD} at a time: do not ask or answer them yourself.`);
             if (read.unused > 0) says.push(`${read.unused} of the findings could not be used.`);
             says.push('`applies` of the `compliance` tool says what concerns this workspace, as far as it is answered.');
-            return says.join(' ');
+            return { end: { kind: 'answers', found: found.size, asked: rest.length }, told: says.join(' ') };
         });
     }
 
