@@ -43,9 +43,9 @@ export type NoticeEvent =
     | { kind: 'expand'; on: boolean }
     | { kind: 'expire'; id: string };
 
-/** A notice toast: Genie's own, or with no agent row to sit on; never an approval (it has its own toast). */
+/** A notice toast: Genie's own, or with no agent row to sit on; never an approval (it has its own toast), nor what is only listed. */
 export function isNoticeToast(item: DeckItem, onBoard: ReadonlySet<string>): boolean {
-    if (isApprovalToast(item)) return false;
+    if (isApprovalToast(item) || item.listed !== undefined) return false;
     return item.source === 'genie' || item.agentId === null || !onBoard.has(item.agentId);
 }
 

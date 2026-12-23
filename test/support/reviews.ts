@@ -62,7 +62,7 @@ export async function reviews(dir: string, over: ReviewsOver = {}) {
         resolve: () => ({ kind: 'none' }), agent: () => null,
         supervisor: { start: () => {}, status: () => null, onChange: () => () => {}, readLog: () => null, stop: () => null } as never,
         envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention: {} as never, trust: () => over.trust ?? 'trusted',
-        builtins: { report: (ws, given, agentId, settled) => host.writeReport(ws, given, agentId, settled), mail, runs, review },
+        builtins: { report: (ws, given, agentId, settled) => host.writeReport(ws, given, agentId, settled), mail, runs, review, trust: () => over.trust ?? 'trusted' },
     });
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });
     return {

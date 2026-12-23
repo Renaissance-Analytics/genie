@@ -1,3 +1,5 @@
+import { LICENSOR } from '../../licensor.js';
+
 /**
  * WHAT IS SAID WITH THE COMPLIANCE CONTENT (Tynn #509): where it comes from, on what terms, and what it is not. Whoever
  * shows the content shows these too. The NOTICE file beside this one is the same text, for whoever reads the repository;
@@ -10,7 +12,8 @@ export interface Notice {
 }
 
 /** The person approved this line: it is used as it is, and nothing is added to it. */
-export const CREDIT = "produced with OpenAI Codex for Wishborn, revised by Genie's maintainers";
+const creditFor = (licensor: string) => `produced with OpenAI Codex for ${licensor}, revised by Genie's maintainers`;
+export const CREDIT = creditFor(LICENSOR);
 
 export const NOTICES: readonly Notice[] = [
     { title: 'What this is about', text: 'The compliance content: the obligations, requirements, controls, guides, forms and sources in this folder. The code that loads, checks and shows them is not part of it.' },
@@ -25,6 +28,6 @@ export const NOTICES: readonly Notice[] = [
 ];
 
 /** The NOTICE file beside this one. */
-export function noticeFile(): string {
-    return `${["Genie's compliance content", CREDIT, ...NOTICES.map((n) => `${n.title}\n${n.text}`)].join('\n\n')}\n`;
+export function noticeFile(licensor = LICENSOR): string {
+    return `${["Genie's compliance content", creditFor(licensor), ...NOTICES.map((n) => `${n.title}\n${n.text}`)].join('\n\n')}\n`;
 }

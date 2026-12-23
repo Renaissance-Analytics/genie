@@ -13,6 +13,8 @@ const MESSAGES = {
     // THE WORKSPACE VERDICT AT LAUNCH (Tynn #364). Not Tynn's: the start reads the verdict again just before it spawns, and Codex is not started in a workspace not trusted.
     trustMoved: 'This workspace’s trust changed while the agent was starting, so nothing was started. Start it again.',
     codexUntrusted: 'Codex agents start only in a trusted workspace: Codex reads the folder’s own .codex settings (MCP servers, hooks) and Genie cannot switch them off. Trust this workspace on its page, then start the agent.',
+    // A Codex account whose folder changed while its start was prepared (Tynn #1190): asked again just before the spawn.
+    accountFolder: 'This agent’s Codex account no longer shares your conversations, so nothing was started. Switch to another Codex account, then start this agent again.',
 } as const;
 
 /** Only these fixed, main-process failure codes may cross the preparation boundary. */
