@@ -241,7 +241,7 @@ export class CouncilPage {
         const reason = action.reason.trim();
         if (needsReason(action.kind, toAcknowledge(view).length) && !reason) return no('Say why.');
         // The members read these words, as they read a note on the Deck: the same check (Tynn #1199).
-        const refusal = await noteRefusal(reason, store.members(council.id).flatMap((m) => (m.state === 'removed' ? [] : this.#p.agent(m.member) ?? [])), (workspace) => this.#p.env(workspace));
+        const refusal = await noteRefusal(reason, store.members(council.id).flatMap((m) => (m.state === 'removed' ? [] : this.#p.agent(m.member) ?? [])), (workspace) => this.#p.env(workspace), false);
         if (refusal !== null) return no(refusal);
         const { shown } = action;
         if (shown.round !== (view.round?.round ?? null) || shown.digest !== (view.round?.digest ?? null)) return no(`${p.ref} has changed since you opened it. Read it again, then decide.`);

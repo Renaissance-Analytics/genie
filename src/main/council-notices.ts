@@ -66,10 +66,11 @@ interface Stop { readonly why: string; readonly at: number; readonly away: boole
 
 /**
  * WHY THE OWNER'S NOTE CANNOT BE TAKEN, or null (Tynn #1199): it goes to agents, in their own workspaces, so it may hold no
- * secret of any of them. `readers`: the agents it may reach. The value is named and never said, and nor is what a failed
+ * secret of any of them. `readers`: the agents it may reach. `optional`: whether it can be left out, so nobody is told to
+ * answer without words that are needed. The value is named and never said, and nor is what a failed
  * reading said, which can hold it.
  */
-export async function noteRefusal(note: string, readers: readonly { readonly name: string; readonly workspaceId: string }[], env: CouncilNoticePorts['env']): Promise<string | null> {
+export async function noteRefusal(note: string, readers: readonly { readonly name: string; readonly workspaceId: string }[], env: CouncilNoticePorts['env'], optional: boolean): Promise<string | null> {
     if (!note) return null;
     const says = (rule: string): string => `Your note holds what looks like ${rule}, and agents would read it. Nothing was recorded: take it out and answer again.`;
     const shape = secretIn(note);
@@ -79,7 +80,7 @@ export async function noteRefusal(note: string, readers: readonly { readonly nam
         if (looked.has(workspaceId)) continue;
         looked.add(workspaceId);
         let values: EnvValues;
-        try { values = await env(workspaceId); } catch { return `The env of ${name}’s workspace could not be read, so Genie cannot tell whether your note holds a secret. Nothing was recorded: try again, or answer without a note.`; }
+        try { values = await env(workspaceId); } catch { return `The env of ${name}’s workspace could not be read, so Genie cannot tell whether your note holds a secret. Nothing was recorded: try again${optional ? ', or answer without a note' : ''}.`; }
         const rule = secretIn(note, values);
         if (rule !== null) return says(rule.replace('in your workspace’s env', `in the env of ${name}’s workspace`));
     }
@@ -340,7 +341,7 @@ export class CouncilNotices {
         this.#answering.add(key);
         try {
             const members = this.#p.store()?.members(asked.owed.council.id) ?? [];
-            const refusal = await noteRefusal(note, members.flatMap((m) => (m.state === 'removed' ? [] : this.#p.agent(m.member) ?? [])), (workspace) => this.#p.env(workspace));
+            const refusal = await noteRefusal(note, members.flatMap((m) => (m.state === 'removed' ? [] : this.#p.agent(m.member) ?? [])), (workspace) => this.#p.env(workspace), true);
             if (refusal !== null) throw new Error(refusal);
             await this.#do(asked.owed, optionId, note);
             this.#failed.delete(key);
