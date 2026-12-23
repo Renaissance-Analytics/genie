@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -18,8 +18,10 @@ beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'removed-1189-')); main = j
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 type Permissions = Record<string, unknown>;
 const set = (folder: string, permissions: Permissions) => writeFileSync(join(folder, 'settings.json'), JSON.stringify({ permissions }));
-const mine = (): Permissions => (JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')) as { permissions?: Permissions }).permissions ?? {};
-const note = () => readFileSync(join(dir, '.genie-follow.json'), 'utf8');
+/** Neither file is written while there is nothing to say in it. */
+const text = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : '{}');
+const mine = (): Permissions => (JSON.parse(text('settings.json')) as { permissions?: Permissions }).permissions ?? {};
+const note = () => text('.genie-follow.json');
 /** What main has now reaches the account; twice, as two launches do it: the second changes nothing. */
 const follow = (permissions: Permissions, parts = SAME) => { set(main, permissions); applyClaudeFollow({ main, dir, parts }); const once = [mine(), note()]; applyClaudeFollow({ main, dir, parts }); expect([mine(), note()]).toEqual(once); };
 
