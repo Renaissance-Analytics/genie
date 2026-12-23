@@ -297,6 +297,8 @@ export class Store {
     #accountsReady: Promise<void> | undefined;
     /** Records that failed to parse, kept so a boot fault is reportable rather than silent. */
     readonly dropped: string[] = [];
+    /** The ids of those among them that have one: agents Genie has and cannot read, which are not gone (Tynn #866). */
+    unreadAgents: readonly string[] = [];
 
     constructor(userData: string) {
         this.#dir = runtimeDir(userData);
@@ -421,11 +423,16 @@ export class Store {
         await (this.#inboxAccessReady ??= migrateAgentInboxAccess(this.#dir));
         const raw = await readJson<unknown[]>(this.agentsFile, []);
         this.dropped.length = 0;
+        const unread: string[] = [];
 
-        return raw.flatMap((value, i) => {
+        const records = raw.flatMap((value, i) => {
             const record = parseRecord(value, (why) => this.dropped.push(`agents.json[${i}]: ${why}`));
+            const id = record ? null : idOf(value);
+            if (id !== null) unread.push(id);
             return record ? [record] : [];
         });
+        this.unreadAgents = unread;
+        return records;
     }
 
     /** The whole list, for a first seed (genie-host's own boot, tests). Every registry write is `changeAgents`. */

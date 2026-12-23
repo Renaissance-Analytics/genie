@@ -130,6 +130,8 @@ describe('the wiring: App keeps no cue list of its own', () => {
     });
     it('the test VMs\' probe doors hand their events to genie-host\'s recorder, as a real event reaches it', () => {
         expect(app).toMatch(/activityLog\?\.probe\?\.\(\{ action \}\)/);
-        expect(app).toMatch(/activityLog\?\.probe\?\.\(\{ alert \}\)/);
+        // The alerts' own door moved with them (Tynn #866), and App still hands it the host's log.
+        expect(app).toMatch(/useAlerts\([^;]*resolvedBridge\?\.activityLog\)/);
+        expect(readFileSync('src/renderer/use-alerts.ts', 'utf8')).toMatch(/activityLog\?\.probe\?\.\(\{ alert \}\)/);
     });
 });

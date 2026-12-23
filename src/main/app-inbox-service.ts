@@ -7,7 +7,7 @@ import {
     appSenderId,
     appSenderLabel,
     appTarget,
-    isAppSender,
+    isAppCaused,
     parseAppMessage,
     type AppSource,
 } from '../core/app-inbox.js';
@@ -167,7 +167,7 @@ export class AppInboxService {
             const seen = this.#dedupe.get(key);
             if (seen && now - seen.at < APP_LIMITS.dedupeMs) return { status: 200, body: { ok: true, messageId: seen.messageId, to: seen.to, deduplicated: true } };
         }
-        const backlog = this.#deps.inbox.unread(record.id).filter((m) => isAppSender(m.from)).length;
+        const backlog = this.#deps.inbox.unread(record.id).filter((m) => isAppCaused(m.from)).length;
         if (backlog >= APP_LIMITS.backlog) {
             return refuse(429, `${record.name} has ${backlog} uncollected app messages; nothing more is taken until it collects them`, { retryAfterMs: APP_LIMITS.refillMs }, { 'retry-after': String(Math.ceil(APP_LIMITS.refillMs / 1000)) });
         }

@@ -41,7 +41,7 @@ export interface AddressContext {
 
 const OS_WORKSPACE = '__genie__';
 /** The words after the workstation that are pages, not workspaces. */
-const PAGES = ['dashboard', 'deck', 'hosting', 'settings', 'knowledge', 'flows', 'toolchain', 'inbox', 'browser', 'takeover', 'genie'] as const;
+const PAGES = ['dashboard', 'deck', 'hosting', 'compliance', 'settings', 'knowledge', 'flows', 'toolchain', 'inbox', 'browser', 'takeover', 'genie'] as const;
 /**
  * A workspace's named views as address words: every view route.ts knows (`home` is written `dashboard`). Taken from
  * route.ts, never listed twice: a list kept here missed ArtBoard and Storage, and their tabs landed on the Dashboard.
@@ -54,7 +54,7 @@ const TABS: readonly string[] = ['dashboard', ...VIEW_WORDS, 'files'];
  * window's own route (`genie://flow/<id>`, genie#1204): without it here the window read its route as "not a route" and
  * rendered the main shell — a second copy of the app instead of the canvas (genie#1302).
  */
-const OLD_HEADS = ['dashboard', 'deck', 'agent', 'workspace', 'takeover', 'files', 'flow', 'settings', 'browser', 'hosting', 'knowledge', 'flows', 'toolchain', 'inbox'];
+const OLD_HEADS = ['dashboard', 'deck', 'agent', 'workspace', 'takeover', 'files', 'flow', 'settings', 'browser', 'hosting', 'compliance', 'knowledge', 'flows', 'toolchain', 'inbox'];
 const AGENT_TABS = ['stream', 'files', 'changes', 'shells', 'terminal', 'activity', 'settings'];
 
 /** Whether a string is an INTERNAL route (the old address form): `genie://workspace/<id>…`, `genie://dashboard`… */
@@ -175,6 +175,9 @@ function addressOfPage(r: Route, internal: string, ctx: AddressContext): string 
                 params.set('workspace', r.commandRun.workspaceId);
             }
             return withQuery(`${ws}/hosting`, params);
+        case 'compliance':
+            if (r.workspaceId !== null) params.set('workspace', r.workspaceId);
+            return withQuery(`${ws}/compliance`, params);
         case 'settings':
             return `genie://${ws}/settings${r.section ? `/${r.section}` : ''}`;
         case 'browser':
@@ -236,6 +239,7 @@ function routeOfPage(address: string, ctx: AddressContext): string | null {
         // The Deck merged into the Dashboard (Tynn #730): its address is the Dashboard's, on the item it named.
         case 'deck': return `genie://dashboard${q(keep(['item']))}`;
         case 'hosting': return `genie://hosting${q(keep(['tab', 'process', 'workspace']))}`;
+        case 'compliance': return `genie://compliance${q(keep(['workspace']))}`;
         case 'settings': return third ? `genie://settings/${third}` : 'genie://settings';
         case 'browser': return `genie://browser${q(keep(['url']))}`;
         case 'takeover': return third ? `genie://takeover/${third}${q(keep(['login', 'switch', 'choose', 'account']))}` : null;
