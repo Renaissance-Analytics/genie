@@ -23,6 +23,7 @@ import { IssueWatchService, type HostTynn, type IssueWatchHostEvent } from '../s
 import { genieTools, type Caller } from '../src/main/mcp-tools.js';
 import { SECURITY_RECHECK_MS, SECURITY_TICK_MS, SecurityAlertsHost } from '../src/main/security-alerts-host.js';
 import { ActivityTab } from '../src/renderer/components/ActivityTab.js';
+import { MobileShell } from '../src/renderer/components/MobileShell.js';
 import { cueHandledOf, SoundCuesContext } from '../src/renderer/sound-cues-context.js';
 import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
 
@@ -285,6 +286,47 @@ describe('several asking are one notice with a list', () => {
         const html = drawNoticeToasts(three().book.items(), T0);
         const list = /<ul data-deck-lines="[^"]*" class="([^"]*)"/.exec(html)?.[1]?.split(' ');
         expect(list).toEqual(expect.arrayContaining(['[overflow-wrap:anywhere]', 'max-h-[50vh]', 'overflow-y-auto']));
+    });
+});
+
+describe('the notice on the phone', () => {
+    const phone = (items: DeckItem[]): Document => new DOMParser().parseFromString(renderToStaticMarkup(<MobileShell host="test" locked={false} refusal={null} items={items} answering={null} onAnswer={() => {}} onDisconnect={() => {}} />), 'text/html');
+    const several = (): SecurityNoticeBook => {
+        const { book } = clocked();
+        book.add([alertOf(1, 'secret-scanning'), alertOf(2, 'secret-scanning')]);
+        return book;
+    };
+
+    it('each name opens its alert on GitHub, as on the desktop; a line whose address is not GitHub\'s is read and opens nothing', () => {
+        const items = several().items();
+        const page = phone(items);
+        const links = [...page.querySelectorAll(`[data-mobile-item="${SECURITY_GROUP_DECK_ID}"] a`)];
+        expect(links.map((a) => [a.textContent, a.getAttribute('href'), a.getAttribute('target')])).toEqual([
+            ['Unsafe parser 1', 'https://github.com/acme/app/security/secret-scanning/1', '_blank'],
+            ['Unsafe parser 2', 'https://github.com/acme/app/security/secret-scanning/2', '_blank'],
+        ]);
+        // The same pages as the desktop's toast.
+        const desktop = new DOMParser().parseFromString(drawNoticeToasts(items, T0), 'text/html');
+        expect(links.map((a) => a.getAttribute('href'))).toEqual([...desktop.querySelectorAll('[data-deck-line] a')].map((a) => a.getAttribute('href')));
+        const group = items.find((i) => i.id === SECURITY_GROUP_DECK_ID)!;
+        for (const link of ['javascript:alert(1)', 'http://github.com/acme/app', 'https://github.com.example.test/acme/app']) {
+            const other = phone([{ ...group, lines: [{ label: 'Unsafe parser 1', text: 'why', link }] }]);
+            expect(other.querySelector('[data-approval-lines]')?.textContent, link).toContain('Unsafe parser 1');
+            expect(other.querySelectorAll('[data-approval-lines] a'), link).toHaveLength(0);
+        }
+    });
+
+    it('offers no note, on the notice of several nor on one alert: nobody would read it', () => {
+        const { book } = clocked();
+        book.add([alertOf(1, 'secret-scanning')]);
+        for (const items of [several().items(), book.items()]) {
+            const page = phone(items);
+            expect(page.querySelectorAll('[data-approval-option="dismiss"]')).toHaveLength(1);
+            expect(page.querySelectorAll('[data-approval-note]')).toHaveLength(0);
+        }
+        // CONTROL: an ask whose answer an agent reads still takes one.
+        const asked: DeckItem = { ...toasts(book)[0]!, id: 'appr_1', source: 'agent-question', noNote: undefined };
+        expect(phone([asked]).querySelectorAll('[data-approval-note]')).toHaveLength(1);
     });
 });
 

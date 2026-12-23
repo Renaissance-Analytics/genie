@@ -38,11 +38,20 @@ const raw = (n: number, extra: Record<string, unknown> = {}) => ({ kind: 'code-s
 const ENTRY = parseIssueWatchEntry({ projectId: 'proj_1', items: [raw(7), raw(8, { severity: 'medium' }), { ...raw(9), kind: 'issue', key: 'acme/app:issue:9' }], feedbackItems: [] })!;
 const [SEC7, SEC8, ISSUE9] = ENTRY.items as [IwItem, IwItem, IwItem];
 const NOW = 1_800_000_000_000;
-/** Alerts no agent was handed, once the minute one may take to be handed is over (Tynn #1195). */
-function unhanded(): SecurityNoticeBook {
+/**
+ * Alerts as genie-host hears them: added the moment they arrive (`at` is that moment). `later` is that much time passing, by
+ * default the minute an agent may take to be handed one (Tynn #1195), then the host's look at what time alone changes.
+ */
+function heard(...alerts: ReturnType<typeof securityAlertOf>[]) {
     let now = NOW;
     const book = new SecurityNoticeBook({ now: () => now });
-    now = NOW + SECURITY_NOBODY_MS;
+    if (alerts.length > 0) book.add(alerts);
+    return { book, later: (ms: number = SECURITY_NOBODY_MS) => { now += ms; book.tick(); } };
+}
+/** ...no agent was handed any, and the minute is over. */
+function unhanded(...alerts: ReturnType<typeof securityAlertOf>[]): SecurityNoticeBook {
+    const { book, later } = heard(...alerts);
+    later();
     return book;
 }
 
@@ -56,8 +65,13 @@ describe('the alerts a batch raised', () => {
 
 describe('a security alert no agent was handed is ACTION NEEDED until GitHub says it is closed', () => {
     it('ACTION: a persistent toast of Genie\'s with Open on GitHub and Dismiss, counted in Needs you', () => {
-        const book = unhanded();
+        const { book, later } = heard();
         expect(book.add([securityAlertOf(SEC7, NOW)])).toBe(true);
+        // Until the minute is over an agent may still take it (Tynn #1195): listed, and nobody is asked.
+        later(SECURITY_NOBODY_MS - 1);
+        expect(book.items().map((i) => [noticeClass(i), i.listed])).toEqual([['info', 'quiet']]);
+        expect(needsYouCount(book.items())).toBe(0);
+        later(1);
         const item = book.items()[0]!;
         expect(item.id).toBe(`${SECURITY_DECK_PREFIX}${SEC7.key}`);
         expect(item.source).toBe('genie');
@@ -72,20 +86,22 @@ describe('a security alert no agent was handed is ACTION NEEDED until GitHub say
     });
 
     it('one alert is one notice, however often it is heard', () => {
-        const book = unhanded();
-        book.add([securityAlertOf(SEC7, NOW)]);
+        const book = unhanded(securityAlertOf(SEC7, NOW));
         expect(book.add([securityAlertOf(SEC7, NOW + 1)])).toBe(false);
         expect(book.items()).toHaveLength(1);
     });
 
     it('AN AGENT\'S WORD IS NOT ENOUGH: open on GitHub + a handled mark still ASKS, and says "tynn says: … (still open on GitHub)"', () => {
-        const book = unhanded();
+        const { book, later } = heard();
         const changed = vi.fn();
         book.onChange(changed);
         book.add([securityAlertOf(SEC7, NOW)]);
         expect(book.handled('acme/app#7', { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: NOW + 5 })).toEqual({ key: SEC7.key });
         expect(book.handled('acme/app#99', { by: 'tynn', verb: 'dismissed', note: 'x', at: NOW })).toBeNull();
         expect(changed).toHaveBeenCalledTimes(2);
+        // The minute is over and no agent was handed it: that is told too.
+        later();
+        expect(changed).toHaveBeenCalledTimes(3);
         // GitHub read it back as OPEN: still ACTION, still counted, the agent's word beside it.
         expect(book.githubSays(`${SECURITY_DECK_PREFIX}${SEC7.key}`, { state: 'open', reason: null })).toBe(true);
         const seven = book.items().find((i) => i.id.endsWith(SEC7.key))!;
@@ -95,8 +111,7 @@ describe('a security alert no agent was handed is ACTION NEEDED until GitHub say
         expect(seven.why).toContain('tynn says: test-only false positive (still open on GitHub)');
         expect(needsYouCount(book.items())).toBe(1);
         // Not read back yet: the same — an agent's mark alone never turns it INFO.
-        const fresh = unhanded();
-        fresh.add([securityAlertOf(SEC7, NOW)]);
+        const fresh = unhanded(securityAlertOf(SEC7, NOW));
         fresh.handled('acme/app#7', { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: NOW });
         expect(noticeClass(fresh.items()[0]!)).toBe('action');
         expect(needsYouCount(fresh.items())).toBe(1);
@@ -104,8 +119,10 @@ describe('a security alert no agent was handed is ACTION NEEDED until GitHub say
     });
 
     it('CLOSED ON GITHUB (fixed or dismissed there): INFO, not counted, the agent\'s note beside it', () => {
-        const book = unhanded();
-        book.add([securityAlertOf(SEC7, NOW), securityAlertOf(SEC8, NOW)]);
+        const { book, later } = heard(securityAlertOf(SEC7, NOW), securityAlertOf(SEC8, NOW));
+        later();
+        // CONTROL: open, they ask (one notice for the two, Tynn #1195).
+        expect(needsYouCount(book.items())).toBe(1);
         book.handled('acme/app#7', { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: NOW });
         expect(book.githubSays(`${SECURITY_DECK_PREFIX}${SEC7.key}`, { state: 'closed', reason: 'dismissed' })).toBe(true);
         expect(book.githubSays(`${SECURITY_DECK_PREFIX}${SEC8.key}`, { state: 'closed', reason: 'fixed' })).toBe(true);
@@ -115,9 +132,13 @@ describe('a security alert no agent was handed is ACTION NEEDED until GitHub say
         expect(seven!.handled).toBe('Closed on GitHub (dismissed) · tynn: test-only false positive');
         expect(eight!.handled).toBe('Closed on GitHub (fixed)');
         expect(needsYouCount(book.items())).toBe(0);
-        // Reopened on GitHub: it asks again.
+        // Reopened on GitHub it is a new alert (Tynn #1195): an agent has its minute again, then the person is asked.
         book.githubSays(`${SECURITY_DECK_PREFIX}${SEC8.key}`, { state: 'open', reason: null });
+        later(SECURITY_NOBODY_MS - 1);
+        expect(needsYouCount(book.items())).toBe(0);
+        later(1);
         expect(needsYouCount(book.items())).toBe(1);
+        expect(waitsOnPerson(book.items().find((i) => i.id.endsWith(SEC8.key))!)).toBe(true);
     });
 
     it('GitHub\'s own alert, re-read: the path per kind, its state read strictly, a failed read changes nothing', async () => {
@@ -136,8 +157,7 @@ describe('a security alert no agent was handed is ACTION NEEDED until GitHub say
         expect(readGithubAlertState('dependabot', { nope: 1 })).toBeNull();
         expect(readGithubAlertState('dependabot', null)).toBeNull();
 
-        const book = unhanded();
-        book.add([securityAlertOf(SEC7, NOW), dep, sec]);
+        const book = unhanded(securityAlertOf(SEC7, NOW), dep, sec);
         book.handled('acme/app#7', { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: NOW });
         const asked: string[] = [];
         const read = async (path: string): Promise<unknown> => {
@@ -163,8 +183,7 @@ describe('a security alert no agent was handed is ACTION NEEDED until GitHub say
     });
 
     it('Open on GitHub opens the alert\'s own page; Dismiss puts it away', async () => {
-        const book = unhanded();
-        book.add([securityAlertOf(SEC7, NOW)]);
+        const book = unhanded(securityAlertOf(SEC7, NOW));
         const item = book.items()[0]!;
         expect(resolveDeckAnswer(item, 'open', '')).toEqual({ kind: 'open-security-alert', id: item.id, url: SEC7.url });
         expect(resolveDeckAnswer(item, 'dismiss', '')).toEqual({ kind: 'dismiss-security-alert', id: item.id });
@@ -205,8 +224,7 @@ describe('kept across a restart (IssueWatch says an alert once)', () => {
 
 describe('the notice, as the person sees it: a toast (Tynn #1068)', () => {
     it('ACTION: its toast says Needs you, the alert, its severity and repo, with Open on GitHub and Dismiss', () => {
-        const book = unhanded();
-        book.add([securityAlertOf(SEC7, NOW)]);
+        const book = unhanded(securityAlertOf(SEC7, NOW));
         const html = drawNoticeToasts(book.items(), NOW);
         const toast = html.slice(html.indexOf(`data-notice-toast="${SECURITY_DECK_PREFIX}${SEC7.key}"`));
         expect(toast).toMatch(/^data-notice-toast="[^"]+" data-notice-class="action"/);
@@ -217,8 +235,7 @@ describe('the notice, as the person sees it: a toast (Tynn #1068)', () => {
     });
 
     it('OPEN ON GITHUB, an agent says it handled it: the toast STILL asks (Needs you), with the agent\'s word', () => {
-        const book = unhanded();
-        book.add([securityAlertOf(SEC7, NOW)]);
+        const book = unhanded(securityAlertOf(SEC7, NOW));
         book.handled('acme/app#7', { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: NOW });
         book.githubSays(`${SECURITY_DECK_PREFIX}${SEC7.key}`, { state: 'open', reason: null });
         const html = drawNoticeToasts(book.items(), NOW);
@@ -228,8 +245,7 @@ describe('the notice, as the person sees it: a toast (Tynn #1068)', () => {
     });
 
     it('CLOSED ON GITHUB: no toast (Tynn #1195), and its own item says so with the agent\'s note', () => {
-        const book = unhanded();
-        book.add([securityAlertOf(SEC7, NOW)]);
+        const book = unhanded(securityAlertOf(SEC7, NOW));
         book.handled('acme/app#7', { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: NOW });
         book.githubSays(`${SECURITY_DECK_PREFIX}${SEC7.key}`, { state: 'closed', reason: 'dismissed' });
         expect(drawNoticeToasts(book.items(), NOW)).not.toContain('data-notice-toast=');
