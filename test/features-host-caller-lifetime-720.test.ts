@@ -59,9 +59,8 @@ describe('host feature caller state has an owned lifetime and bounded retention 
         await vi.waitFor(() => { expect(aSeen.at(-1)).toBe('private A'); expect(bSeen.at(-1)).toBe('private B'); });
         expect(aSeen).not.toContain('private B'); expect(bSeen).not.toContain('private A');
     });
-    it('an oversized owned feature push uses a revision, keeps the remote frame bound, and leaves the connection usable', async () => {
+    it('an oversized owned feature push uses a revision, is read in parts within the remote frame bound, and leaves the connection usable', async () => {
         const d = await door(), a = await d.connect('private bounded view');
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         const original = f.service.snapshot.bind(f.service);
         vi.spyOn(f.service, 'snapshot').mockImplementation(async context => {
             const data = await original(context);
@@ -72,10 +71,11 @@ describe('host feature caller state has an owned lifetime and bounded retention 
         await vi.waitFor(() => {
             expect(a.frames.map(text => JSON.parse(text)).some(frame => frame.kind === 'event' && frame.channel === 'features'
                 && typeof frame.payload?.revision === 'number' && Object.keys(frame.payload).length === 1)).toBe(true);
-            expect(warn).toHaveBeenCalledWith(expect.stringMatching(/too large/));
+            // Read in parts since Tynn #1260: it was refused as too large, and the window kept what it had.
+            expect(seen).toHaveBeenCalled();
         });
         expect(a.frames.every(text => Buffer.byteLength(text) <= REMOTE_FRAME_MAX_BYTES)).toBe(true);
-        expect(seen).not.toHaveBeenCalled();
+        expect(seen.mock.calls.at(-1)![0].knowledge.query).toHaveLength(REMOTE_FRAME_MAX_BYTES);
         await expect(a.client.bridge.snapshot()).resolves.toMatchObject({ workspaces: expect.any(Array) });
     });
     it('release clears only that caller query and form, leaving the other caller intact', async () => {

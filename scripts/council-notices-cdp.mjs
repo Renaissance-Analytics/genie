@@ -345,14 +345,17 @@ async function smallEnough(step, what, total) {
     await say('narrow');
     await sized(WIDTH, HEIGHT);
 }
-/** Pressed, and how long its card is still drawn, and the item still on the host's Deck, in ms (-1: over 25 s). */
+/**
+ * Pressed: whether its card went with the press itself (`atOnce`: before anything a host says can have been heard; this host
+ * answers in some 20 ms, so a card that waited for it looked as quick), how long the card is still drawn, and the item still on the host's Deck, in ms (-1: over 25 s). */
 const pressed = (id, option) => ev((want, opt) => {
     const mine = () => [...document.querySelectorAll('[data-approval-toast]')].find((t) => t.getAttribute('data-approval-toast') === want);
     const button = mine()?.querySelector(`[data-approval-option="${opt}"]`);
-    if (!button) return { card: null, host: null };
+    if (!button) return { atOnce: false, card: null, host: null };
     const start = performance.now(), took = async (over) => { while (performance.now() - start < 25_000) { if (await over()) return Math.round(performance.now() - start); await new Promise((r) => setTimeout(r, 15)); } return -1; };
     button.click();
-    return Promise.all([took(() => !mine()), took(() => window.genieTest.snapshot().then((s) => !(s.deckItems ?? []).some((i) => i.id === want)))]).then(([card, host]) => ({ card, host }));
+    const atOnce = (async () => { for (let i = 0; i < 10; i += 1) await null; return !mine(); })();
+    return Promise.all([atOnce, took(() => !mine()), took(() => window.genieTest.snapshot().then((s) => !(s.deckItems ?? []).some((i) => i.id === want)))]).then(([atOnce, card, host]) => ({ atOnce, card, host }));
 }, id, option);
 const first = () => ev(() => { const t = document.querySelector('[data-approval-toast]'); return t ? { id: t.getAttribute('data-approval-toast'), text: t.textContent, options: [...t.querySelectorAll('[data-approval-option]')].map((b) => ({ id: b.getAttribute('data-approval-option'), tone: b.getAttribute('data-tone') })) } : null; });
 const click = (selector) => ev((s) => { const e = document.querySelector(s); if (!e) return false; e.click(); return true; }, selector);
@@ -386,6 +389,7 @@ async function cards() {
     await smallEnough('1b', 'a-command-and-three-proposals', 4);
     check(await click('[data-toast-more]') && Boolean(await until('the command in the list', () => there(`[data-approval-toast="${folded.id}"]`), 5_000)), '1b-the-command-is-in-the-list');
     const ran = await pressed(folded.id, folded.options.find((o) => o.tone === 'ok')?.id ?? '');
+    check(ran.atOnce, '1e-the-command-s-card-goes-with-the-press-not-with-the-host-s-answer', JSON.stringify(ran));
     check(ran.card !== null && ran.card >= 0 && ran.card <= 1_000, '1e-the-command-s-card-is-gone-within-a-second', JSON.stringify(ran));
     await click('[data-toast-fewer]');
 
@@ -412,6 +416,7 @@ async function cards() {
         await until('the next proposal', async () => (await first())?.id.startsWith('council_'), 10_000);
         const { id } = await first();
         const went = await pressed(id, 'approve');
+        check(went.atOnce, `3-${n}-its-card-goes-with-the-press`, JSON.stringify(went));
         check(went.card !== null && went.card >= 0 && went.card <= 1_000, `3-${n}-its-card-is-gone-within-a-second`, JSON.stringify(went));
         check(went.host !== null && went.host >= 0 && went.host <= 3_000, `3-${n}-and-the-host-does-not-wait-for-its-mail`, JSON.stringify(went));
         if (n === 1) await shot('3-after-approve');
