@@ -15,7 +15,7 @@ export const OBLIGATIONS: readonly Obligation[] = [
         questions: [{ id: 'Q-SOC2-ASKED', ask: 'Do customers, or a contract, ask you for a SOC 2 report?', no_means: 'SOC 2 is done because somebody asks for it.' }],
         deadlines: [],
         answers: [
-            { ask: 'Is SOC 2 a certification?', also_with: ['report'], answer: 'No. It is an attestation report: a CPA firm gives its opinion on your description and your controls. Nobody issues a certificate.', see: ['REQ-SOC2-DESCRIPTION', 'REQ-SOC2-PERIOD', 'OBL-ISO27001'], limits: 'Drafts for 2027 would change the criteria a report is held to. The drafts themselves were not read.', source_ids: ['SRC-SOC2-GUIDE', 'SRC-SOC2-DRAFT'] },
+            { ask: 'Is SOC 2 a certification?', also_with: ['report'], answer: 'SOC 2 is a report by an auditor, and not a certification. In this attestation report a CPA firm gives its opinion on your description and your controls. Nobody issues a certificate.', see: ['REQ-SOC2-DESCRIPTION', 'REQ-SOC2-PERIOD', 'OBL-ISO27001'], limits: 'Drafts for 2027 would change the criteria a report is held to. The drafts themselves were not read.', source_ids: ['SRC-SOC2-GUIDE', 'SRC-SOC2-DRAFT'] },
             { ask: 'May we publish our SOC 2 report?', answer: 'Its use is restricted to readers who know the service, such as customers and their auditors. A SOC 3 report is the one for everybody.', source_ids: ['SRC-SOC2-GUIDE', 'SRC-SOC3'] },
             { ask: 'What is the difference between Type 1 and Type 2?', answer: 'Type 1 looks at the design of the controls on one day. Type 2 also looks at whether they worked over a period.', source_ids: ['SRC-SOC2-GUIDE'] },
         ],
