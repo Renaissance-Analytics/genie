@@ -47,6 +47,17 @@ describe('what is open on the page', () => {
         expect(cards(window_('genie://councils/ui-kit/settings', [MEMBER, START])).sort()).toEqual(ids([MEMBER, START]));
     });
 
+    it('BOTH PAGES keep their own item out of the stacks, and no other: a council’s proposal, and compliance files that wait', () => {
+        const files: DeckItem = {
+            id: 'genie:compliance:ws_shop:1', source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId: 'ws_shop', title: 'Compliance files wait', blocking: false, priority: 'high', at: 1,
+            answer: { kind: 'inline', options: [{ id: 'write', label: 'Write anyway', tone: 'bad' }] }, forwardedFrom: null,
+        };
+        const both = (route: string) => { const html = window_(route, [START, files], [START, files]); return [cards(html), [...html.matchAll(/data-notice-toast="([^"]+)"/g)].map((m) => m[1]), alerts(html).sort()]; };
+        expect(both('genie://dashboard')).toEqual([[START.id], [files.id], ids([START, files])]);
+        expect(both(`genie://councils/ui-kit/${REF}`)).toEqual([[], [files.id], [files.id]]);
+        expect(both('genie://compliance?workspace=ws_shop')).toEqual([[START.id], [], [START.id]]);
+    });
+
     it('nor an alert that says the same', () => {
         expect(alerts(window_('genie://dashboard', all, [START, OTHER])).sort()).toEqual(ids([START, OTHER]));
         expect(alerts(window_(`genie://councils/ui-kit/${REF}`, all, [START, OTHER]))).toEqual([OTHER.id]);

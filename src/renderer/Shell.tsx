@@ -62,8 +62,8 @@ import { WorkspaceRuntimeModal } from './components/WorkspaceRuntimeModal.js';
 import { CouncilsSurface } from './components/CouncilsPage.js';
 import { councilWaitingHere } from '../core/council-deck.js';
 import { ASK_FOR_COUNCIL, isCouncilRoute } from '../core/council-page.js';
-import { ComplianceSurface } from './components/CompliancePage.js';
-import { complianceWorkspace } from '../core/compliance-view.js';
+import { ComplianceSurface, type ComplianceBodyProps } from './components/CompliancePage.js';
+import { complianceWorkspace, waitingHere } from '../core/compliance-view.js';
 import { BrowserSurface, FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface, type RemoteConnectProps } from './components/FeatureSurfaces.js';
 import { InboxFlyout } from './components/InboxFlyout.js';
 import { GenieMailInbox } from './components/PersonInbox.js';
@@ -276,6 +276,8 @@ export interface ShellProps {
     loadAttachment?: ((agentId: string, attachmentId: string) => Promise<AttachmentReply>) | undefined;
     /** What applies in a workspace (Tynn #518): the host's, in this window or another machine's. */
     compliance?: GenieBridge['compliance'] | undefined;
+    /** What waits before it is saved there, answered on the page (Tynn #519); absent = not this person's to decide. */
+    onAnswerCompliance?: ComplianceBodyProps['onAnswerWaiting'];
     /** The Tynn tab's door to Tynn (genie#1295); absent = no Tynn tab in this window. */
     tynnBoard?: TynnTabHost | undefined;
     /** The Tynn tab's Issues (genie#1295 I1); absent = the tab has no Issues page in this window. */
@@ -484,6 +486,7 @@ export function Shell({
     loadToolOutput,
     loadAttachment,
     compliance,
+    onAnswerCompliance,
     tynnBoard,
     tynnIssues,
     onPopOutFiles,
@@ -598,7 +601,9 @@ export function Shell({
     const councilWaiting = useMemo(() => (servable.includes('councils') && parsed.surface === 'councils' ? councilWaitingHere(snapshot.deckItems, parsed.council, parsed.ref) : NO_DECK_ITEMS),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [snapshot.deckItems, servable, route]);
-    const onPage = useMemo(() => new Set(councilWaiting.map((i) => i.id)), [councilWaiting]);
+    // What waits before it is saved there is answered on the compliance page (Tynn #519).
+    const complianceWaiting = servable.includes('compliance') ? waitingHere(snapshot.deckItems, complianceId) : null;
+    const onPage = useMemo(() => new Set([...councilWaiting, ...(complianceWaiting === null ? [] : [complianceWaiting])].map((i) => i.id)), [councilWaiting, complianceWaiting]);
     const cardItems = useMemo(() => (onPage.size === 0 ? snapshot.deckItems ?? NO_DECK_ITEMS : (snapshot.deckItems ?? NO_DECK_ITEMS).filter((i) => !onPage.has(i.id))), [snapshot.deckItems, onPage]);
     const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !onPage.has(t.deckId));
     // THE APPROVAL TOASTS' STATE (Tynn #730), held here because the agent's page and the chat need to know which approvals a
@@ -1090,6 +1095,8 @@ export function Shell({
                                 workspaceId={complianceId}
                                 ask={complianceAgent ? { name: complianceAgent.name, run: (text) => askAgent(complianceAgent.id, text, 'Mend the compliance profile') } : undefined}
                                 onOpenFile={complianceId === null ? undefined : (path) => onNavigate(openFileRoute(complianceId, path))}
+                                waiting={complianceWaiting}
+                                onAnswerWaiting={onAnswerCompliance}
                                 readOnly={readOnly ? 'This link only reads.' : remote?.viewOnly === true ? 'This window only watches.' : null}
                                 onPickWorkspace={(workspaceId) => onNavigate(formatRoute({ ...parsed, workspaceId }))}
                             />
