@@ -92,7 +92,7 @@ async function host(over: { files?: Partial<ComplianceFilePorts> } = {}) {
         resolve: () => ({ kind: 'none' }), agent: (id) => (id === AGENT ? { name: 'atlas', workspaceId: 'shop' } : null),
         supervisor: { start: () => undefined, status: () => null, onChange: () => () => {}, readLog: () => null, stop: () => null } as never,
         envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention, trust: () => 'trusted',
-        builtins: { report: (ws, given, by, settled) => compliance.writeReport(ws, given, by, settled), answers: asking, mail, runs, review },
+        builtins: { report: (ws, given, by, settled) => compliance.writeReport(ws, given, by, settled), answers: asking, mail, runs, review, trust: () => 'trusted' },
     });
     closes.push(() => engine.stop());
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });

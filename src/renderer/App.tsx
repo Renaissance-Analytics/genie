@@ -63,7 +63,7 @@ import { playAlertSound, setCustomSoundLoader } from './alert-sound.js';
 import type { SoundCue } from '../core/sound-cues.js';
 import { useActivityLog } from './use-activity-log.js';
 import { isAlertUrl } from '../core/security-notices.js';
-import { SoundCuesContext, type SoundCuesView } from './sound-cues-context.js';
+import { cueHandledOf, SoundCuesContext, type CueHandled, type SoundCuesView } from './sound-cues-context.js';
 import { alertVolume } from '../core/sound-volume.js';
 import { clientSoundValues } from './client-sound-settings.js';
 import { limitAlertSound } from '../core/limit-alerts.js';
@@ -1270,8 +1270,8 @@ function DesktopApp({ bridge }: AppProps) {
      * This window only reads it and tells the host what the person has seen; it keeps no list of its own.
      */
     const activityLog = useActivityLog(resolvedBridge?.activityLog);
-    /** Who handled a security alert, by its notice's id, as this window saw it (Tynn #1118): kept after the notice is put away. */
-    const handledSeen = useRef(new Map<string, { line: string; closed: boolean }>());
+    /** What was said of a security alert, by its item's id, as this window saw it (Tynn #1118): kept after the item is gone. */
+    const handledSeen = useRef(new Map<string, CueHandled>());
     // Going to it sees it: a workspace's page what happened there, an agent's page that agent's (the pulse's rule).
     // (On a route change only: what happens while the person stays on the page is new, as it was when it lived here.)
     const seeActivity = activityLog.see;
@@ -2382,7 +2382,7 @@ function DesktopApp({ bridge }: AppProps) {
      * would: an agent's opens its chat beside the page (the Dashboard row's click), a workspace's opens the workspace; either
      * sees it. One of the whole machine has nowhere to go, and is seen where it is.
      */
-    for (const i of snapshot.deckItems ?? []) if (i.handled) handledSeen.current.set(i.id, { line: i.handled, closed: i.closedOnGitHub === true });
+    for (const i of snapshot.deckItems ?? []) { const said = cueHandledOf(i); if (said) handledSeen.current.set(i.id, said); }
     const soundCuesView: SoundCuesView = {
         cues: activityLog.cues,
         osAgentId: snapshot.osAgent?.id ?? null,
@@ -2399,9 +2399,9 @@ function DesktopApp({ bridge }: AppProps) {
         },
         // A security alert's GitHub page, in the person's browser (the window opens https links outside, as a terminal's do).
         onOpenLink: (url: string) => { if (isAlertUrl(url) && typeof window !== 'undefined') window.open(url, '_blank', 'noopener'); },
-        // Who handled it, as its notice says (core/security-notices.ts): an agent's `checkIssues` handled. Remembered by the
-        // window once seen, so the chip still says it after the INFO notice timed out and was put away (Tynn #1068).
-        handledOf: (deckId: string) => { const item = (snapshot.deckItems ?? []).find((i) => i.id === deckId); return item?.handled ? { line: item.handled, closed: item.closedOnGitHub === true } : handledSeen.current.get(deckId) ?? null; },
+        // Who has it, or what an agent said of it (core/security-notices.ts). Remembered by the window once seen, so the
+        // row still says it after the alert left the host's list.
+        handledOf: (deckId: string) => { const item = (snapshot.deckItems ?? []).find((i) => i.id === deckId); return item ? cueHandledOf(item) : handledSeen.current.get(deckId) ?? null; },
         onSee: (ids: readonly string[]) => activityLog.see({ ids }),
         onSeeAll: () => activityLog.see({ all: true }),
     };

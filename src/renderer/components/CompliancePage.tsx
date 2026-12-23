@@ -145,8 +145,8 @@ function Scoped({ host, scope, readOnly, touch }: { host: Compliance; scope: Ext
             ) : null}
             <Group id="applies" icon="circle-dot" name="Applies" count={view.applies.length} starts="open">{standing(view.applies)}</Group>
             <Group id="does_not_apply" icon="circle-slash" name="Doesn't apply" count={view.doesNotApply.length} starts="open">{standing(view.doesNotApply)}</Group>
-            {/* Before the first answer this is only the list of questions: nothing to be behind on. */}
-            <Group id="unresolved" icon="circle-help" name={view.answered === 0 ? 'All questions' : 'Unresolved'} count={view.unresolved.length} starts="closed">{standing(view.unresolved)}</Group>
+            {/* Before the first answer this is only the list of questions, and says how many there are: nothing to be behind on. */}
+            <Group id="unresolved" icon="circle-help" name={view.answered === 0 ? 'All questions' : 'Unresolved'} count={view.answered === 0 ? view.questions.length : view.unresolved.length} starts="closed">{standing(view.unresolved)}</Group>
             <Group id="left_out" icon="eye-off" name="Left out" count={scope.left_out.length} starts="closed">{view.leftOut.map((g) => <LeftOut key={g.work[0]!.id} group={g} />)}</Group>
             {profile && profile.not_asked.length > 0 ? (
                 <p data-compliance-not-asked="" className={MUTED}>{`${profile.not_asked.length} ${profile.not_asked.length === 1 ? 'answer is' : 'answers are'} to a question this Genie does not ask. Kept as it is.`}</p>
