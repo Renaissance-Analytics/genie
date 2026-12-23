@@ -708,6 +708,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             toolOutput: (agentId, toolCallId) => answer('agents.toolOutput', agentId, toolCallId),
             // Inline when it fits a frame; this machine's own window takes a larger image as a blob (below, Tynn #642).
             attachment: (agentId, attachmentId) => answer('agents.attachment', agentId, attachmentId),
+            // Inline always: a page is bounded well under every frame (core/older-chat.ts OLDER_PAGE_BYTES).
+            olderMessages: (agentId, ask) => answer('agents.olderMessages', agentId, ask),
             // What this window's composer holds (Tynn #730), and what another window on an agent is typing.
             typing: (agentId, text, source) => answer('agents.typing', agentId, text, source),
             onTyping: (listener) => on(local ? LOCAL_EVENTS.typing : TYPING_EVENT, (p) => { const event = readTypingEvent(p); if (event) listener(event); }),

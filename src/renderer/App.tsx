@@ -25,6 +25,7 @@ import { mailSignals, type MailSignal } from '../core/mail-signals.js';
 import { addExchange, firstTold, liveExchanges, nextExchangeEnd, type OutsideExchange } from '../core/outside-comms.js';
 import { arrive, NO_PULSES, pulse, pulsingIds, type Pulses } from '../core/view-requests.js';
 import { CHAT_LIVE_LINES } from '../core/chat-window.js';
+import { useOlderChat } from './older-chat.js';
 import { DEFAULT_ROUTE, canonicalAgentRoute, carryChat, formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
 import { takeOverTerminalOf } from '../core/take-over-route.js';
 import { chatPickAfter, chatSubjectFor, resolveChatAgent } from '../core/chat-scope.js';
@@ -2188,6 +2189,8 @@ function DesktopApp({ bridge }: AppProps) {
     // FOLLOWING LIVE (the owner, 2026-10-22): an update derives only the lines the chat shows (core/chat-view.ts
     // chatTailStart) — the flyout says how many, and asks for more when the person pages into earlier history.
     const [chatLines, setChatLines] = useState(CHAT_LIVE_LINES);
+    // And the messages from before the ledger, read from the log as the chat needs them (Tynn #1252).
+    const olderChat = useOlderChat(resolvedBridge, chatDetail, chatLines);
     // NOT ON EVERY ESTATE SNAPSHOT (genie#1340): the thread reads only the agents' ids, names and fidelity, and the
     // snapshot changes whenever any agent's status does — twenty times a second with eleven at work. Keyed on what it
     // reads, the list it is given changes only when one of those does.
@@ -2198,7 +2201,7 @@ function DesktopApp({ bridge }: AppProps) {
     // Keyed on what it says, not on the object, which is new with every snapshot (Tynn #1164).
     const chatComing = chatDetail === null ? null : comingOf(snapshot, chatDetail.agent.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    const chatBase = useMemo(() => (chatSubject === null ? null : chatThreadFrom(chatDetail, chatSubject, chatAgents, Date.now, chatLines, chatComing)), [chatDetail, chatSubject, chatAgents, chatLines, chatComing?.phase, chatComing?.words]);
+    const chatBase = useMemo(() => (chatSubject === null ? null : chatThreadFrom(chatDetail, chatSubject, chatAgents, Date.now, chatLines, chatComing, olderChat.pages)), [chatDetail, chatSubject, chatAgents, chatLines, chatComing?.phase, chatComing?.words, olderChat.pages]);
     const chatRunning = chatDetail !== null && chatBase !== null && chatDetail.agent.id === chatBase.agentId && chatDetail.session?.running === true;
     const inboxRecent = features.inbox?.recent ?? null;
     const observedRecent = chatBase?.loaded ? chatDetail?.comms ?? inboxRecent : inboxRecent;
@@ -2493,6 +2496,7 @@ function DesktopApp({ bridge }: AppProps) {
             selectedRowId={selectedRowId}
             chatThread={chatThread}
             onChatWindowLines={setChatLines}
+            onChatRetryEarlier={olderChat.retry}
             openedThreads={openedThreads}
             chatSession={chatDetail?.session ?? null}
             chatRefusal={chatDetail?.refusalHeld === true ? null : chatDetail?.refusal ?? null}

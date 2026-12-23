@@ -152,6 +152,7 @@ import { randomUUID } from 'node:crypto';
 import { openAgentThread, openDurableStore, readHistory, readPromptRows, RUN_FIELD, ThreadStore } from '../core/thread-store.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { AttachmentReply } from '../core/thread-store.js';
+import type { OlderReply } from '../core/older-chat.js';
 import { promptDeliveries, type PromptAction, type PromptDelivery } from '../core/prompt-delivery.js';
 import { isProviderCommand, slashCommandOf, unsupportedSlashCommand } from '../core/provider-commands.js';
 import { lastNumberedTurn, numberRow, numberTurns } from '../core/turn-numbers.js';
@@ -2879,6 +2880,11 @@ export class SessionHost {
         } catch (error) {
             return { ok: false, reason: `the image could not be read (${error instanceof Error ? error.message : String(error)})` };
         }
+    }
+
+    /** Nothing before the ledger is read yet (Tynn #1252, the red commit). */
+    olderMessages(_agentId: AgentId, _asked: unknown): Promise<OlderReply> {
+        return Promise.resolve({ ok: true, rows: [], before: null });
     }
 
     /**

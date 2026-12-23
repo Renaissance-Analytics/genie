@@ -262,6 +262,7 @@ export interface ChatFlyoutProps {
     thread: ChatThread | null;
     /** How many lines the chat shows now (core/chat-window.ts): the caller derives only those from the ledger. */
     onWindowLines?: ((lines: number) => void) | undefined;
+    onRetryEarlier?: (() => void) | undefined;
     /**
      * The chat agent's REAL context usage and window (`core/composer.ts` `composerMeter`), for the composer's meter.
      * `null` or absent = not reported, and then there is no meter — never a made-up window.

@@ -181,6 +181,8 @@ export interface ShellProps {
     chatThread: ChatThread | null;
     /** How many lines of the thread the chat shows (core/chat-window.ts), so only those are derived. */
     onChatWindowLines?: ((lines: number) => void) | undefined;
+    /** Ask again for the older messages that could not be read (Tynn #1252). */
+    onChatRetryEarlier?: (() => void) | undefined;
     /** The agents you last chatted with, newest first (`rememberThread`): a workspace's chat opens on the latest there. */
     openedThreads?: readonly string[] | undefined;
     /** The chat subject's session (§4.4): its approval is answered where the composer is; its running turn gets `[Stop]`. */
@@ -468,6 +470,7 @@ export function Shell({
     selectedRowId,
     chatThread,
     onChatWindowLines,
+    onChatRetryEarlier,
     openedThreads,
     chatSession = null, chatRefusal = null,
     onNavigate,
@@ -1404,6 +1407,7 @@ export function Shell({
                         insert={chatInsert}
                         onInserted={onInserted}
                         onWindowLines={onChatWindowLines}
+                        onRetryEarlier={onChatRetryEarlier}
                         dockWidth={chatDockDrawn}
                         onDockWidth={setChatDockWidth}
                         contextUsage={chatThread ? composerMeter(chatSession) : null}

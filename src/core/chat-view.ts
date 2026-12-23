@@ -13,6 +13,7 @@ import type { AttachmentRef, StreamEvent, ToolKind } from './stream-event.js';
 import type { Attachment } from './prompt-content.js';
 import { promptDeliveries } from './prompt-delivery.js';
 import { messageLines } from './chat-window.js';
+import type { OlderPages } from './older-chat.js';
 import { UNNAMED_AGENT } from './inbox.js';
 
 /**
@@ -183,6 +184,9 @@ export interface ChatThreadView {
     loaded: boolean;
     /** Rows of the ledger lie before these messages ({@link chatTailStart}): earlier history, which pages in on request. */
     earlier: boolean;
+    earlierLoading?: boolean;
+    earlierProblem?: string;
+    beginning?: boolean;
     /** The message still arriving ({@link arrivingMessageId}), drawn progressively; `null` = every message is finished. */
     arriving: string | null;
     /** Tynn #1084: the account the agent is really on, and the active one it moves to at its next idle. Absent = not known. */
@@ -431,7 +435,7 @@ export function chatTailStart(ledger: readonly TimedEvent[], lines: number): num
  * The chat thread for a subject. `lines`: derive only the last `lines` lines' worth of the ledger (from
  * {@link chatTailStart}) — what an update while Following Live needs; absent = the whole history. `coming`: {@link chatContext}.
  */
-export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, rows: readonly AgentRow[], _now: () => number, lines?: number, coming?: ComingAgent | null): ChatThreadView {
+export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, rows: readonly AgentRow[], _now: () => number, lines?: number, coming?: ComingAgent | null, _older?: OlderPages): ChatThreadView {
     const row = rows.find((r) => r.id === subjectId || r.name === subjectId) ?? null;
     // Only the SUBJECT's detail is its conversation (a route may name it by id or, for genie, by name). A detail still
     // loaded for another agent is never drawn under this one's name.

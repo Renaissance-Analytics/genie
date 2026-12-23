@@ -25,7 +25,7 @@ export function messageLines(m: { readonly text: string }): number {
  * least `lines` lines — or everything, when the thread holds fewer. Walks back from the end only as far as it needs,
  * so its cost is the window's, not the history's.
  */
-export function chatWindowStart(messages: readonly { readonly text: string }[], lines: number): number {
+export function chatWindowStart(messages: readonly { readonly text: string; readonly who?: string | undefined }[], lines: number): number {
     let seen = 0;
     for (let i = messages.length - 1; i >= 0; i -= 1) {
         seen += messageLines(messages[i]!);
