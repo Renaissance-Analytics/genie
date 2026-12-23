@@ -34,10 +34,10 @@ const KEYED = run('curl -u me:pw https://host'), DENY = 'Bash(curl -u me:pw *)';
 const STORED = (choice: unknown) => JSON.stringify({ claude: choice });
 
 /** The host as it runs: the main account is active, then the person switches to Weekly and an agent starts there. */
-function switched(choice?: string) {
+function switched(choice?: string, other?: string) {
     const stored: Record<string, unknown> = choice === undefined ? {} : { [ACCOUNT_SETTINGS_FOLLOW_SETTING]: choice };
     const account = (id: string, over: Partial<AccountRecord>): AccountRecord => ({ id, provider: 'claude', label: 'Main', labelEdited: true, home: main, legacy: false, identity: { name: null, email: 'main@example.invalid', plan: null }, createdAt: '2026-12-01T00:00:00Z', ...over });
-    const accounts = [account('account_main', {}), account(ID, { label: 'Weekly', configDir: dir, method: 'subscription' })];
+    const accounts = [account('account_main', {}), account(ID, { label: 'Weekly', configDir: dir, method: 'subscription' }), ...(other !== undefined ? [account(`account_${'d'.repeat(32)}`, { label: 'Lab', configDir: other, method: 'subscription' })] : [])];
     let active = 'account_main';
     const host = new SettingsFollow({ main: () => main, accounts: () => accounts, activeId: () => active, setting: (k) => stored[k], save: async (k, v) => { stored[k] = v; }, log: () => {} });
     host.prepareAll();
@@ -55,6 +55,7 @@ async function notice(follow: AccountSettingsFollowView): Promise<string | null>
 }
 const settings = (view: AccountSettingsFollowView) => { act(() => tree.render(<AccountSettingsFollow provider="claude" view={view} onAct={async () => ({ ok: true })} />)); return place.querySelector('[data-account-settings-follow="claude"]')!; };
 const stayed = (view: AccountSettingsFollowView) => settings(view).querySelector('[data-follow-stayed]')?.textContent ?? null;
+const ownKept = (view: AccountSettingsFollowView) => settings(view).querySelector('[data-follow-own]')?.textContent ?? null;
 
 describe('nobody chose', () => {
     it.each([['nothing is stored', undefined], ['Same is stored', STORED({ mode: 'same' })]])('%s: a hook and a status line work on the other account after a switch, and no notice shows', async (_when, choice) => {
@@ -73,12 +74,45 @@ describe('nobody chose', () => {
         expect(says).toContain('Environment variables and your own MCP servers stay with Main.');
         expect(says).not.toContain('Your own hooks');
     });
-    it('hooks and a status line the account has of its own are left as they are', () => {
-        const own = { hooks: stop(run('mine')), statusLine: run('my line') };
+    it.each<[string, Record<string, unknown>, string]>([
+        ['hooks and a status line', { hooks: stop(run('mine')), statusLine: run('my line') }, 'Weekly keeps its own hooks and status line, so those from Main do not follow there.'],
+        ['hooks', { hooks: stop(run('mine')) }, 'Weekly keeps its own hooks, so those from Main do not follow there.'],
+        ['a status line', { statusLine: run('my line') }, 'Weekly keeps its own status line, so the one from Main does not follow there.'],
+    ])('%s the account has of its own are left as they are, and Settings says so', (_name, own, words) => {
         writeFileSync(join(dir, 'settings.json'), JSON.stringify(own));
+        const from = { hooks: stop(run('say done')), statusLine: run('line') };
+        setMain(from);
+        const { view } = switched();
+        expect(mine()).toEqual({ ...from, ...own });
+        expect(ownKept(view())).toBe(words);
+        expect(view().left).toBeUndefined();
+    });
+    it('nothing is said of an account whose hooks are the ones Genie passed on, the same ones, or kept apart by choice', async () => {
+        const from = { hooks: stop(run('say done')) };
+        setMain(from);
+        expect(ownKept(switched().view())).toBeNull();
+        // Changed in the main account and not yet passed on: still Genie's, not the account's own.
+        const { host, view } = switched();
+        setMain({ hooks: stop(run('say more')) });
+        expect(ownKept(view())).toBeNull();
+        await host.choose('claude', 'separate');
+        writeFileSync(join(dir, 'settings.json'), JSON.stringify(from));
+        setMain(from);
+        expect(ownKept(switched().view())).toBeNull();
+        writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: stop(run('mine')) }));
+        expect(ownKept(switched(STORED({ mode: 'separate' })).view())).toBeNull();
+        expect(ownKept(switched().view())).toBe('Weekly keeps its own hooks, so those from Main do not follow there.');
+        // The main one has none that would follow: nothing is missing there.
+        setMain({ theme: 'dark' });
+        expect(ownKept(switched().view())).toBeNull();
+    });
+    it('several accounts with their own are said in one line', () => {
+        const other = join(root, 'accounts', 'other');
+        mkdirSync(other, { recursive: true });
+        writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: stop(run('mine')) }));
+        writeFileSync(join(other, 'settings.json'), JSON.stringify({ statusLine: run('my line') }));
         setMain({ hooks: stop(run('say done')), statusLine: run('line') });
-        switched();
-        expect(mine()).toEqual(own);
+        expect(ownKept(switched(undefined, other).view())).toBe('Weekly and Lab keep hooks or a status line of their own, so those from Main do not follow there.');
     });
 });
 
@@ -122,6 +156,24 @@ describe('what may hold a key stays, and Settings says so', () => {
         const { view } = switched();
         expect(mine()).toEqual({ hooks: stop(run('say', { args: ['done'] })) });
         expect(stayed(view())).toContain('2 hooks may hold a key');
+    });
+});
+
+describe('what Genie cannot pass on whole stays, and is not called a key', () => {
+    const HTTP = { type: 'http', url: 'https://example.invalid' };
+    it.each<[string, Record<string, unknown>, Record<string, unknown>, string]>([
+        ['a hook with a setting Genie does not know', { hooks: stop(run('a', { onlyWhen: 'x' }), run('b')) }, { hooks: stop(run('b')) }, '1 hook is of a kind Genie does not pass on, so it stays with Main. Agents on your other accounts run without it.'],
+        ['a group with a setting Genie does not know', { hooks: { Stop: [{ onlyWhen: 'x', hooks: [run('a'), run('c')] }, { hooks: [run('b')] }] } }, { hooks: stop(run('b')) }, '2 hooks are of a kind Genie does not pass on, so they stay with Main. Agents on your other accounts run without them.'],
+        ['a status line with a setting Genie does not know', { hooks: stop(run('b')), statusLine: run('line', { onlyWhen: 'x' }) }, { hooks: stop(run('b')) }, 'The status line is of a kind Genie does not pass on, so it stays with Main. Agents on your other accounts run without it.'],
+        ['an HTTP hook', { hooks: stop(HTTP, run('b')) }, { hooks: stop(run('b')) }, '1 hook is of a kind Genie does not pass on, so it stays with Main. Agents on your other accounts run without it.'],
+        ['one of each', { hooks: stop(HTTP, KEYED, run('b')), statusLine: run('line', { onlyWhen: 'x' }) }, { hooks: stop(run('b')) }, '1 hook may hold a key, so it stays with Main. 1 hook and the status line are of a kind Genie does not pass on, so they stay too. Agents on your other accounts run without them.'],
+        ['an HTTP hook with a key in its headers', { hooks: stop({ ...HTTP, headers: { Authorization: 'Bearer abcdefgh' } }, run('b')) }, { hooks: stop(run('b')) }, '1 hook may hold a key, so it stays with Main. Agents on your other accounts run without it.'],
+    ])('%s', async (_name, from, expected, words) => {
+        setMain(from);
+        const { view } = switched();
+        expect(mine()).toEqual(expected);
+        expect(stayed(view())).toBe(words);
+        expect(await notice(view())).toBeNull();
     });
 });
 
