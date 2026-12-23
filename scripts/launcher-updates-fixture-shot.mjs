@@ -20,7 +20,8 @@
  * clicked as a person does, opens the list with the reason and Retry on the row.
  *
  * THE LAUNCHER FIRST (Tynn #1234): everything ready, the launcher at the top; Update all at work, the launcher updating and the
- * rest waiting; and a launcher that was kept, why and Retry on its row, while the host goes on.
+ * rest waiting; and a launcher that was kept, why and Retry on its row, while the host goes on. With nothing to update there
+ * is no update button, and it says Up to date.
  *
  * Out: <out>/<name>.png and measure.json. Exit 0 every check passed, 1 one failed, 2 cannot run.
  */
@@ -92,6 +93,7 @@ const SHOTS = [
     { name: 'launcher-first-all-ready', width: 520, height: 640, open: false, first: ['Update', 'Update', 'Update', 'Update', 'Update all'], view: firstView(false) },
     { name: 'launcher-first-updating', width: 520, height: 640, open: false, first: ['Updating…', 'Waiting…', 'Waiting…', 'Waiting…', 'Updating…'], view: firstView(true, { launcher: { step: 'updating' }, host: waits, client: waits, browser: waits }) },
     { name: 'launcher-first-kept', width: 520, height: 640, open: false, first: ['Retry', 'Waiting…', 'Updating…', 'Waiting…', 'Updating…'], why: KEPT, view: firstView(true, { launcher: { applyFailed: { why: KEPT, at: 1, build: '2026.12.19-1' } }, host: waits, client: { step: 'updating' }, browser: waits }) },
+    { name: 'launcher-first-up-to-date', width: 520, height: 640, open: false, current: true, view: { ...firstView(false, Object.fromEntries(LABELS.map((t) => [t, { state: 'up-to-date', offer: null }]))), ready: 0, tools: { host: true, checkedAt: 1, checking: false, rows: [] } } },
     ...[14, 15, 30].flatMap((n) => [640, 569].flatMap((height) => [
         { name: `host-updating-${n}-agents-${height}`, width: 520, height, agents: n, list: 'host-agents', view: hostView('draining', n) },
         { name: `host-went-back-${n}-agents-${height}`, width: 520, height, agents: n, list: 'back-agents', view: hostView('rolled-back', n) },
@@ -153,7 +155,8 @@ app.whenReady().then(async () => {
             const names = php && php.querySelector('[data-affected]');
             const host = document.querySelector('#ulist [data-track="host"]'), earlier = host && host.querySelector('.earlier');
             const tracks = [...document.querySelectorAll('#ulist [data-track]')].map((r) => { const b = r.querySelector('button'), y = r.querySelector('.why'); return { track: r.getAttribute('data-track'), button: b && b.textContent, off: b && b.disabled, fits: !b || b.scrollWidth <= b.clientWidth, why: y && y.textContent }; });
-            return { tracks, all: { text: all.textContent, off: all.disabled }, screen: ['s-list', 's-host', 's-error', 's-back'].filter((i) => !document.getElementById(i).hidden), hostRow: host && { ...box(host), button: host.querySelector('button').textContent, why: host.querySelector('.why') ? host.querySelector('.why').textContent : null, earlier: earlier && { text: earlier.textContent, fits: earlier.scrollWidth <= earlier.clientWidth, height: box(earlier).bottom - box(earlier).top } },
+            const pill = document.getElementById('ready-pill');
+            return { tracks, pill: pill.closest('[hidden]') ? null : pill.textContent, all: { text: all.textContent, off: all.disabled, shown: all.getClientRects().length > 0 }, screen: ['s-list', 's-host', 's-error', 's-back'].filter((i) => !document.getElementById(i).hidden), hostRow: host && { ...box(host), button: host.querySelector('button').textContent, why: host.querySelector('.why') ? host.querySelector('.why').textContent : null, earlier: earlier && { text: earlier.textContent, fits: earlier.scrollWidth <= earlier.clientWidth, height: box(earlier).bottom - box(earlier).top } },
                 vw: innerWidth, vh: innerHeight, docHeight: document.documentElement.scrollHeight, foot: box(all), list: { client: list.clientHeight, scroll: list.scrollHeight }, phpRow: box(php), phpText: php ? php.textContent : null,
                 names: names ? { count: names.children.length, client: names.clientHeight, scroll: names.scrollHeight } : null };
         })()\`);
@@ -191,6 +194,10 @@ for (const m of measured) {
         continue;
     }
     check(m.docHeight <= m.vh, `${m.name}: the page is no taller than its window (${m.vh})`, { docHeight: m.docHeight });
+    if (m.current) {
+        check(!m.all.shown && m.pill === 'Up to date' && m.tracks.length === 4 && m.tracks.every((t) => t.button === null), `${m.name}: nothing to update: no update button anywhere, and it says Up to date`, { pill: m.pill, all: m.all, tracks: m.tracks });
+        continue;
+    }
     check(Boolean(m.foot) && m.foot.bottom <= m.vh && m.foot.top >= 0, `${m.name}: Update all is inside the window`, m.foot);
     if (m.first) {
         check(m.tracks.map((t) => t.track).join() === LABELS.join(), `${m.name}: the launcher is at the top`, m.tracks.map((t) => t.track));
