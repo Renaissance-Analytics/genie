@@ -201,15 +201,15 @@ describe('the first visit', () => {
     });
 
     it('the second click of a double click answers nothing', async () => {
-        await page();
+        const real = bridgeTo(), asked: unknown[] = [];
+        await page({ bridge: { ...real, answer: (workspaceId, answers) => { asked.push(answers); return real.answer(workspaceId, answers); } } });
         await click(at('[data-compliance-next] [data-answer="yes"]'));
         await until('the next question', () => asking() !== FIRST.id);
         await click(at('[data-compliance-next] [data-answer="yes"]'), 2);
-        await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
-        expect(asking()).toBe('Q-ISO27001-ASKED');
-        expect(await saved('Q-ISO27001-ASKED')).toBeUndefined();
+        expect([asked, asking()]).toEqual([[{ [FIRST.id]: 'yes' }], 'Q-ISO27001-ASKED']);
         await click(at('[data-compliance-next] [data-answer="yes"]'));
-        await until('CONTROL: one click answers', () => asking() === 'Q-ISO27701-ASKED');
+        expect(asked, 'CONTROL: one click answers').toEqual([{ [FIRST.id]: 'yes' }, { 'Q-ISO27001-ASKED': 'yes' }]);
+        await until('the one after', () => asking() === 'Q-ISO27701-ASKED');
     });
 
     it('Skip asks the next one and saves nothing', async () => {
