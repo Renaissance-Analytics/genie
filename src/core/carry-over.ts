@@ -93,15 +93,27 @@ function turnsOf(input: CarryOverInput): string[][] {
         if (current === null) { current = []; turns.push(current); tools = new Map(); }
         return current;
     };
+    /** Messages Genie held, by their id, until the agent got them: their row comes before the turn they opened. */
+    const held = new Map<string, string>();
     const since = input.since;
+    const said = (e: Extract<StreamEvent, { kind: 'message' }>): string => `${e.speaker === 'you' ? 'Person' : e.speaker === 'peer' ? (e.peerName ?? 'A peer') : input.agentName}: ${e.text.trim()}`;
+    const inScope = ({ at }: { readonly at: number | null }): boolean => since === null || (at !== null && at > since);
+    // One that waited while the agent left is said after `since`, and written before it.
+    for (const row of input.rows) if (!inScope(row) && row.event.kind === 'message' && row.event.pending && row.event.text.trim() !== '') held.set(row.event.pending.id, said(row.event));
     // A reply mail arrived in the middle of is said once, whole (Tynn #1235).
-    for (const { event: e } of wholeReplies(since === null ? input.rows : input.rows.filter(({ at }) => at !== null && at > since))) {
+    for (const { event: e } of wholeReplies(input.rows.filter(inScope))) {
         if (e.kind === 'turn') { current = []; turns.push(current); tools = new Map(); continue; }
         if (e.kind === 'message') {
-            const text = e.text.trim();
-            if (text === '') continue;
-            const who = e.speaker === 'you' ? 'Person' : e.speaker === 'peer' ? (e.peerName ?? 'A peer') : input.agentName;
-            open().push(`${who}: ${text}`);
+            if (e.text.trim() === '') continue;
+            if (e.pending) held.set(e.pending.id, said(e));
+            else open().push(said(e));
+            continue;
+        }
+        // Said to the agent now. One that never was (it still waits, or was taken back) is no part of the conversation: what waits
+        // goes to the new chat as a message of its own (Tynn #1244).
+        if (e.kind === 'prompt_delivery') {
+            const line = held.get(e.id);
+            if (line !== undefined && (e.status === 'sent' || e.status === 'unconfirmed')) { held.delete(e.id); open().push(line); }
             continue;
         }
         if (e.kind === 'tool') {
