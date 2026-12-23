@@ -288,7 +288,8 @@ export interface GenieBridge {
     /** The current snapshot. Resolves once; changes arrive through `subscribe`. */
     snapshot(): Promise<GenieSnapshot>;
     /** Called whenever the main process's view of the world changes. Returns an unsubscribe. */
-    subscribe(onChange: (snapshot: GenieSnapshot) => void): () => void;
+    /** `onProblem`: why the agents and workspaces shown are not kept up any more, and `null` once they are again (Tynn #1260: another machine's). */
+    subscribe(onChange: (snapshot: GenieSnapshot) => void, onProblem?: (reason: string | null) => void): () => void;
 
     /** One agent's detail, or `null` for an id that is not registered. */
     agentDetail(agentId: string): Promise<AgentDetail | null>;

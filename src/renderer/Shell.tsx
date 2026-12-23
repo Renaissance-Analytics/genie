@@ -183,6 +183,8 @@ export interface ShellProps {
     /** Why the agent on the page, and the one in the chat, could not be read, or are not kept up (Tynn #1260). */
     agentProblem?: AgentReadProblem | undefined;
     chatProblem?: AgentReadProblem | undefined;
+    /** Why the agents and workspaces themselves could not be read, or are not kept up (Tynn #1260). */
+    listProblem?: AgentReadProblem | undefined;
     selectedRowId: string | null;
     /** The chat thread the route names, when it names one. */
     chatThread: ChatThread | null;
@@ -480,6 +482,7 @@ export function Shell({
     agentResolved,
     agentProblem,
     chatProblem,
+    listProblem,
     selectedRowId,
     chatThread,
     onChatWindowLines,
@@ -1007,6 +1010,12 @@ export function Shell({
                 <OnPageContext.Provider value={tell}>
                 {/* What is typed in, focused or scrolled to comes to above the cards at the page's foot (ToastColumn.tsx; Tynn #1250). */}
                 <main className="min-w-0 flex-1 overflow-auto scroll-pb-[var(--toast-clear,0px)]">
+                    {/* THE LIST ITSELF COULD NOT BE READ (Tynn #1260): said, in place of loading for good; over a list that stands still, one line. */}
+                    {listProblem ? (snapshot.workspaces === null ? (
+                        <div data-surface="agents-unread" className="flex h-full flex-col items-center justify-center">
+                            <AgentReadState name={remoteShown?.host ?? 'This machine'} what="agents" problem={listProblem} />
+                        </div>
+                    ) : <div data-surface="agents-stale" className="sticky top-0 z-10 bg-[var(--bg-1)]"><AgentReadLine name={remoteShown?.host ?? 'This machine'} problem={listProblem} /></div>) : null}
                     {/*
                      * A route this build cannot serve renders NOTHING here, and `App` redirects
                      * it. The alternative — a surface frame with an empty body — is the one
@@ -1040,7 +1049,7 @@ export function Shell({
                      * steps); the Dashboard's own invitation would stack a second one under it — measured on the
                      * board audit. The skeleton (`workspaces === null`) still belongs to the Dashboard.
                      */}
-                    {canServe && parsed.surface === 'dashboard' && (snapshot.workspaces === null || snapshot.workspaces.length > 0 || !!snapshot.hibernatedWorkspaces?.length) ? (
+                    {canServe && parsed.surface === 'dashboard' && ((snapshot.workspaces === null && !listProblem) || (snapshot.workspaces?.length ?? 0) > 0 || !!snapshot.hibernatedWorkspaces?.length) ? (
                         <ErrorBoundary surface="Dashboard">
                         <Dashboard
                             pulsing={pulsingWorkspaces}

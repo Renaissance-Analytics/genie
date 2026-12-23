@@ -1233,7 +1233,8 @@ function DesktopApp({ bridge }: AppProps) {
     const restartOne = (agentId: string): Promise<{ ok: true } | StartRefused> =>
         resolvedBridge ? resolvedBridge.agents.restart(agentId, 'graceful') : Promise.resolve({ ok: false, reason: 'Genie is not connected.' });
     // As this window draws it: without the approvals the person has just answered (Tynn #1255). The alerts hear the host's own.
-    const hostSnapshot = useSnapshot(resolvedBridge);
+    const [listProblem, setListProblem] = useState<AgentReadProblem | null>(null);
+    const hostSnapshot = useSnapshot(resolvedBridge, setListProblem);
     const { snapshot, refused: refusedAnswer, send: sendAnswer } = useSentAnswers(hostSnapshot);
     // THE CONNECTED MACHINE'S QUESTIONS (Tynn #726): driving another machine, its live questions reach THIS machine's
     // question window; an answer from there is put to the host's own features.act, through this window, while connected.
@@ -2539,6 +2540,7 @@ function DesktopApp({ bridge }: AppProps) {
             agentDetail={detail}
             agentResolved={resolved}
             agentProblem={detailProblem}
+            listProblem={listProblem ?? undefined}
             chatProblem={chatProblem}
             selectedRowId={selectedRowId}
             chatThread={chatThread}

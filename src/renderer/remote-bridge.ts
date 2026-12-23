@@ -11,10 +11,10 @@ import type { AgentPushPayload } from '../core/agent-push-wire.js';
 import { ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, TYPING_EVENT, parseMessage, type BatonEvent, type CompanionEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
 import { NO_FILES, type AgentDetail, type CloneOffersReply, type GenieBridge, type GenieSnapshot, type SignInResult, type UpdateState } from './bridge.js';
 import type { FeatureAction, FeatureData } from './features.js';
-import { isFeaturesRevision } from '../core/remote-frame.js';
+import { FRAME_TOO_LARGE, isFeaturesRevision } from '../core/remote-frame.js';
 import { joinParts, partsRef } from '../core/answer-parts.js';
 import type { OlderReply } from '../core/older-chat.js';
-import { RemoteAgents } from './remote-agents.js';
+import { RemoteAgents, TOO_LARGE_FROM_THERE } from './remote-agents.js';
 import { deckActionForWire } from '../core/deck-answer-wire.js';
 import { bytesToBase64 } from '../core/mobile.js';
 import { BATON_REFUSAL } from '../core/remote.js';
@@ -51,6 +51,9 @@ import type { SoundCues } from '../core/sound-cues.js';
  * LAST REFUSAL — the bridge's void methods (openAgent, prompt…) have nowhere else to put a host's
  * "take the baton". Events from the host are the bridge's subscriptions; nothing is polled.
  */
+
+/** How long an older host may say its agents work without a word of the list, before the list is asked for (Tynn #1260). */
+const LIST_QUIET_MS = 30_000;
 
 export interface RemoteState {
     readonly connected: boolean;
@@ -475,9 +478,10 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         on,
         patches: () => supports(state.protocol, CAP_AGENT_WINDOW),
     });
+    const listRefusal = (reason: string): string => (reason === FRAME_TOO_LARGE && !supports(state.protocol, CAP_ANSWER_PARTS) ? TOO_LARGE_FROM_THERE : reason);
     /** Every push of the agents and workspaces; one too large for the wire says only that they changed (Tynn #1260), and is read: one at a time, the latest last. */
-    const onRemoteSnapshot = (onChange: (snapshot: GenieSnapshot) => void): (() => void) => {
-        let live = true, reading = false, again = false, came = 0;
+    const onRemoteSnapshot = (onChange: (snapshot: GenieSnapshot) => void, onProblem?: (reason: string | null) => void): (() => void) => {
+        let live = true, reading = false, again = false, came = 0, heardAt = Date.now();
         const reread = async (): Promise<void> => {
             if (reading) { again = true; return; }
             reading = true;
@@ -485,17 +489,25 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 again = false;
                 const since = came;
                 const r = await call('snapshot');
+                heardAt = Date.now();
                 if (live && r.ok && since === came) onChange(r.value as GenieSnapshot);
-                else if (!r.ok) console.warn(`[genie] the agents of that machine could not be read: ${r.reason}`);
+                if (live) onProblem?.(r.ok || since !== came ? null : listRefusal(r.reason));
             } while (live && again);
             reading = false;
         };
         const off = on('snapshot', (p) => {
             if (isFeaturesRevision(p)) { void reread(); return; }
             came += 1;
+            heardAt = Date.now();
             onChange(p as GenieSnapshot);
+            onProblem?.(null);
         });
-        return () => { live = false; off(); };
+        // An older host drops a list too large to send and says nothing: when its agents work and no list came for a while, it
+        // is asked for, so the window has it or says why not.
+        const quiet = local ? () => {} : on('activity', () => {
+            if (!supports(state.protocol, CAP_ANSWER_PARTS) && !reading && Date.now() - heardAt >= LIST_QUIET_MS) { heardAt = Date.now(); void reread(); }
+        });
+        return () => { live = false; off(); quiet(); };
     };
 
     // Native type guards can see bigint or cyclic objects. Keep their refusal order on the host,
@@ -540,7 +552,11 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         },
     } : undefined;
     const bridge: GenieBridge = {
-        snapshot: () => read<GenieSnapshot>('snapshot'),
+        snapshot: async () => {
+            const r = await call('snapshot');
+            if (!r.ok) throw new Error(listRefusal(r.reason));
+            return r.value as GenieSnapshot;
+        },
         subscribe: onRemoteSnapshot,
         // The Dashboard's lanes (beta.33 item 10): the host's feeds, read once and pushed after (a guest: its workspace's).
         activity: {

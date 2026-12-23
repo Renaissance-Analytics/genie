@@ -44,7 +44,8 @@ const LIVE = Number.MAX_SAFE_INTEGER;
 const RECORDED = /:h\d+(?:\.\d+)?$/;
 
 const tooLarge = (reason: string): boolean => reason === FRAME_TOO_LARGE;
-export const NEWEST_TOO_LARGE = 'its newest message is too large to send to another machine; it can be read once Genie is updated there';
+/** What an older host cannot send even in its smallest piece. */
+export const TOO_LARGE_FROM_THERE = 'It is too large for the older Genie on that machine to send. Update Genie there.';
 
 class Watched {
     readonly views = new Set<View>();
@@ -166,7 +167,7 @@ export class RemoteAgents {
             reason = r.reason;
             if (!tooLarge(reason)) break;
         }
-        throw new Error(tooLarge(reason) ? NEWEST_TOO_LARGE : reason);
+        throw new Error(tooLarge(reason) ? TOO_LARGE_FROM_THERE : reason);
     }
 
     /** What an answer or a patch makes of the rows; `false` = it is on rows this window does not hold. */

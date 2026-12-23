@@ -7,6 +7,7 @@ import type { ProtocolOffer } from '../../src/core/protocol-version.js';
 import { Baton, PairingPins } from '../../src/core/remote.js';
 import type { ClientTransport } from '../../src/core/remote-protocol.js';
 import type { TimedEvent } from '../../src/core/stream-view.js';
+import { TYNN_ROLE_PRIMARY } from '../../src/core/tynn-role.js';
 import { DeviceStore } from '../../src/main/remote-devices.js';
 import { RemoteHost, type HostApi } from '../../src/main/remote-host.js';
 import { verifyMemberGrant, type TynnJwk } from '../../src/main/relay-grant.js';
@@ -43,8 +44,8 @@ const verifyHost = (hello: Record<string, unknown>): string | null => {
 };
 
 /** A share link to one workspace, and the owner from another of their machines. */
-export const GUEST_OF_TYNN = { sub: 'guest_1', aud_role: 'pilot', src: 'share', share_origin: 'link', cap: 'control', scope: ['workspace:tynn'] };
-export const OWNER = { sub: 'user_1', aud_role: 'primary', src: 'owner', cap: 'control', scope: ['host:all'] };
+export const GUEST_OF_TYNN = { sub: 'guest_1', aud_role: TYNN_ROLE_PRIMARY, src: 'share', share_origin: 'link', cap: 'control', scope: ['workspace:tynn'] };
+export const OWNER = { sub: 'user_1', aud_role: TYNN_ROLE_PRIMARY, src: 'owner', cap: 'control', scope: ['host:all'] };
 
 export interface FakeAgent { readonly id: string; readonly name: string; readonly workspaceId: string; rows: TimedEvent[]; pending?: boolean; working?: boolean; comms?: readonly unknown[] }
 

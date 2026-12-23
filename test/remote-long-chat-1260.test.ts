@@ -24,7 +24,7 @@ const beta69 = () => { const o = remoteOffer('host'); return { ...o, capabilitie
 
 let g: Genies;
 beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] }); vi.spyOn(console, 'warn').mockImplementation(() => {}); });
-afterEach(() => { g.end(); vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { (g as Genies | undefined)?.end(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 const textOf = (r: TimedEvent | undefined): string => (r?.event as { text?: string } | undefined)?.text ?? '';
 const newest = (d: AgentDetail | null | undefined): string => textOf(d?.rows.at(-1)).slice(0, 14).trim();
@@ -96,7 +96,7 @@ describe('a host of this release', () => {
         g = await genies({ agents: [agent({ comms: Array.from({ length: 200 }, (_, n) => ({ id: `m${n}`, body: 'x'.repeat(4_000) })) })] });
         const view = await open(await g.connect(GUEST_OF_TYNN));
         expect(newest(view.shown)).toBe(`message ${LONG - 1}`);
-        expect((view.shown?.comms as { id: string }[]).at(-1)?.id).toBe('m199');
+        expect(view.shown?.comms?.at(-1)?.id).toBe('m199');
     });
 
     it('a phone is sent no more than fits either', async () => {
@@ -238,6 +238,35 @@ describe('the list of agents, when it is larger than a frame', () => {
         await settle(200);
         expect(heard.at(-1)?.agents).toEqual(mine);
         expect(Math.max(...g.received.map((t) => Buffer.byteLength(t)))).toBeLessThanOrEqual(E2E_REST_TEXT_MAX_BYTES);
+    });
+});
+
+describe('the list of agents larger than a frame, on a host that still runs beta.69', () => {
+    const list = (size: number) => ({ agents: Array.from({ length: 200 }, (_, n) => ({ id: `a${n}`, name: `agent ${n}`, workspaceId: 'tynn', task: 'y'.repeat(size) })), workspaces: [{ id: 'tynn' }], deckItems: [], signals: {} });
+    it('the first read says that Genie there needs the update', async () => {
+        g = await genies({ agents: [], protocol: beta69() });
+        g.snapshot = () => list(5_000);
+        const client = await g.connect(GUEST_OF_TYNN);
+        await expect((async () => { const read = client.bridge.snapshot(); read.catch(() => {}); await settle(); return read; })()).rejects.toThrow(/too large for the older Genie[^]*Update Genie there/);
+    });
+    it('a list that grew past the frame is said as standing still, and as kept up again once it fits', async () => {
+        g = await genies({ agents: [], protocol: beta69() });
+        g.snapshot = () => list(10);
+        const client = await g.connect(GUEST_OF_TYNN);
+        const said: (string | null)[] = [], heard: unknown[] = [];
+        client.bridge.subscribe((s) => heard.push(s), (reason) => said.push(reason));
+        g.snapshot = () => list(5_000);
+        g.emit('snapshot', list(5_000));
+        g.emit('activity', { agentId: 'a1', running: true });
+        await pass(31_000);
+        const before = g.reads.length;
+        for (let i = 0; i < 20; i += 1) { g.emit('activity', { agentId: 'a1', running: true }); await pass(100); }
+        expect(said.at(-1)).toMatch(/Update Genie there/);
+        expect(g.reads.length - before).toBe(1);
+        expect(heard).toEqual([]);
+        g.emit('snapshot', list(10));
+        await settle();
+        expect([said.at(-1), heard.length]).toEqual([null, 1]);
     });
 });
 

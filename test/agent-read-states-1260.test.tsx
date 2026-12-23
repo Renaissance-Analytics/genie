@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentRow } from '../src/core/dashboard-view.js';
 import type { ChatThread } from '../src/core/chat-view.js';
 import { useAgentDetail } from '../src/renderer/App.js';
-import { EMPTY_SNAPSHOT, type AgentDetail, type GenieBridge } from '../src/renderer/bridge.js';
+import { useSnapshot, type SnapshotProblem } from '../src/renderer/use-snapshot.js';
+import { EMPTY_SNAPSHOT, type AgentDetail, type GenieBridge, type GenieSnapshot } from '../src/renderer/bridge.js';
 import type { AgentReadProblem } from '../src/renderer/components/AgentReadState.js';
 import { ChatMessages } from '../src/renderer/components/ChatFlyout.js';
 import { MobileAgent } from '../src/renderer/components/MobileShell.js';
@@ -54,13 +55,27 @@ describe('what a window knows of a read', () => {
     });
 });
 
+describe('what a window knows of the list of agents', () => {
+    let problem: SnapshotProblem | null = null;
+    function List({ bridge }: { bridge: Pick<GenieBridge, 'snapshot' | 'subscribe'> }) { const s = useSnapshot(bridge, (p) => { problem = p; }); return <output>{s.workspaces?.length ?? 'none'}</output>; }
+    it('a refused read is said, and Retry reads again; a closed link is not said, as before', async () => {
+        const snapshot = vi.fn<() => Promise<GenieSnapshot>>().mockRejectedValueOnce(new Error(WHY)).mockResolvedValue({ ...EMPTY_SNAPSHOT, workspaces: [] });
+        await draw(<List bridge={{ snapshot, subscribe: () => () => {} }} />);
+        expect([problem?.reason, host.textContent]).toEqual([WHY, 'none']);
+        await act(async () => { problem!.retry(); });
+        expect([problem, host.textContent]).toEqual([null, '0']);
+        await draw(<List bridge={{ snapshot: async () => { throw new Error('the connection closed'); }, subscribe: () => () => {} }} />);
+        expect(problem).toBeNull();
+    });
+});
+
 describe('the agent’s page', () => {
     const row = (): AgentRow => ({
         id, name: 'atlas', provider: 'claude', workspaceId: 'docs', fidelity: 'declared', state: 'working', duration: null, ask: null, reason: null, fixes: [],
         step: null, target: null, activity: null, delivery: null, collaborators: null, commsAgeSeconds: null, contextUsed: null, contextSize: null,
     });
-    const page = (over: { detail?: AgentDetail; problem?: AgentReadProblem }) => (
-        <Shell route={`genie://agent/${id}?tab=stream`} snapshot={{ ...EMPTY_SNAPSHOT, agents: [row()], workspaces: [{ id: 'docs', path: '/w', agentsKnown: true }] }} servable={['dashboard', 'agent']}
+    const page = (over: { detail?: AgentDetail; problem?: AgentReadProblem; list?: AgentReadProblem; unread?: true }) => (
+        <Shell route={over.unread ? 'genie://dashboard' : `genie://agent/${id}?tab=stream`} listProblem={over.list} snapshot={over.unread ? EMPTY_SNAPSHOT : { ...EMPTY_SNAPSHOT, agents: [row()], workspaces: [{ id: 'docs', path: '/w', agentsKnown: true }] }} servable={['dashboard', 'agent']}
             agentDetail={over.detail ?? null} agentResolved={over.detail !== undefined} agentProblem={over.problem} selectedRowId={null} chatThread={null} pinned={null} onNavigate={() => {}} onOpenAgent={() => {}} onAddAgent={() => {}}
             onAddWorkspace={() => {}} onOpenPalette={() => {}} onSelectRow={() => {}} onSend={() => {}} onCloseChat={() => {}} answeringApproval={null} onAnswerApproval={() => {}} onAnswerDeckItem={() => {}} />);
 
@@ -84,6 +99,20 @@ describe('the agent’s page', () => {
         await draw(page({ detail: detail(), problem: { reason: WHY, retry: () => {} } }));
         expect(at('[data-agent-read="stale"]')?.textContent).toContain(WHY);
         expect(at('[data-surface="agent-reading"]')).toBeNull();
+    });
+
+    it('a list of agents that could not be read is said in place of loading, with Retry; one that stands still, over it', async () => {
+        const retry = vi.fn();
+        await draw(page({ unread: true, list: { reason: WHY, retry } }));
+        expect(at('[data-dashboard="loading"]')).toBeNull();
+        expect(at('[data-surface="agents-unread"]')?.textContent).toContain(WHY);
+        await act(async () => { at('[data-surface="agents-unread"] [data-action="agent-read-retry"]')!.click(); });
+        expect(retry).toHaveBeenCalledTimes(1);
+        await draw(page({ detail: detail(), list: { reason: WHY, retry } }));
+        expect(at('[data-surface="agents-stale"]')?.textContent).toContain(WHY);
+        // CONTROL: with nothing wrong it is loading, as before.
+        await draw(page({ unread: true }));
+        expect(at('[data-dashboard="loading"]')).not.toBeNull();
     });
 
     it('says its earlier work is still read; CONTROL: nothing once it is there', async () => {
