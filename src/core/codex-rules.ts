@@ -21,6 +21,19 @@ const KNOWN: Readonly<Record<string, readonly string[]>> = {
 /** Examples Codex checks the rule against when it reads the file: they change nothing it does. */
 const EXAMPLES: readonly string[] = ['match', 'not_match'];
 
+/** Whether Codex takes the call. One it refuses keeps it from loading any rule, and then no turn starts at all (measured, 0.180.0). */
+function loads({ name, args }: Call): boolean {
+    const text = (v: Value | undefined): v is string => typeof v === 'string' && v.trim() !== '', list = (v: Value | undefined): v is readonly Value[] => Array.isArray(v) && v.length > 0;
+    const decision = args.get('decision');
+    if (name === 'prefix_rule') {
+        const pattern = args.get('pattern');
+        return list(pattern) && pattern.every((p) => text(p) || (list(p) && p.every(text))) && (decision === undefined || ['allow', 'prompt', 'forbidden'].includes(decision as string));
+    }
+    if (name === 'network_rule') return text(args.get('host')) && !(args.get('host') as string).includes('*') && ['http', 'https', 'socks5_tcp', 'socks5_udp'].includes(args.get('protocol') as string) && ['allow', 'prompt', 'deny'].includes(decision as string);
+    const program = args.get('name'), paths = args.get('paths');
+    return text(program) && !/[\\/]/.test(program) && list(paths) && paths.every((p) => text(p) && /^(\/|[A-Za-z]:[\\/])/.test(p) && p.split(/[\\/]/).at(-1)!.replace(/\.exe$/i, '') === program.replace(/\.exe$/i, ''));
+}
+
 /** Every call in the file, or `null` when there is anything in it Genie does not read. */
 function callsOf(text: string): Call[] | null {
     let i = 0;
@@ -70,6 +83,7 @@ function callsOf(text: string): Call[] | null {
         while (/[ \t\r]/.test(text[i] ?? '')) i += 1;
         if (i < text.length && !'\n#;'.includes(text[i]!)) return null;
         if (text[i] === ';') i += 1;
+        if (!loads({ name, args })) return null;
         calls.push({ name, args });
     }
     return calls;
@@ -99,8 +113,11 @@ export interface CodexRules {
     readonly heldAllow: number;
 }
 
-/** What of the main account's rules follows. `null` for a file whose text could not be read at all. */
-export function codexRulesOf(files: ReadonlyArray<string | null>): CodexRules {
+/**
+ * What of the main account's rules follows. `null` for a file whose text could not be read at all. `before`: what Genie wrote last time.
+ * While a file cannot be read, the rules in it that stop something go on: a file that breaks must not make the account freer.
+ */
+export function codexRulesOf(files: ReadonlyArray<string | null>, before = ''): CodexRules {
     const calls: Call[] = [];
     let unread = 0;
     for (const file of files) { const read = file === null ? null : callsOf(file); if (read === null) unread += 1; else calls.push(...read); }
@@ -113,7 +130,8 @@ export function codexRulesOf(files: ReadonlyArray<string | null>): CodexRules {
     const stops = stay.filter((c) => !allows(c)), wide = unread > 0 || stops.some((c) => c.name !== 'prefix_rule' || placesOf(c) === null);
     const held = clean.filter((c) => allows(c) && (wide || stops.some((s) => { const a = placesOf(c); return a === null || rulesMeet(a, placesOf(s)!); })));
     const follow = clean.filter((c) => !held.includes(c));
-    const line = (c: Call): string => `${c.name}(${KNOWN[c.name]!.filter((k) => c.args.has(k) && !(k === 'justification' && texts(c.args.get(k)!).some(mayHoldKey))).map((k) => `${k}=${JSON.stringify(c.args.get(k))}`).join(', ')})\n`;
+    const line = (c: Call): string => `${c.name}(${KNOWN[c.name]!.filter((k) => c.args.has(k) && !(k === 'justification' && texts(c.args.get(k)!).some((t) => t.trim() === '' || mayHoldKey(t)))).map((k) => `${k}=${JSON.stringify(c.args.get(k))}`).join(', ')})\n`;
     const ask = stops.filter((c) => says(c) === 'prompt').length;
-    return { text: follow.map(line).join(''), count: calls.length + unread, keyedRules: stay.length - stops.length, keyedDeny: stops.length - ask, keyedAsk: ask, unread, heldAllow: held.length };
+    const lines = follow.map(line), kept = unread === 0 ? [] : (callsOf(before) ?? []).filter((c) => !allows(c) && !keyed(c)).map(line).filter((l) => !lines.includes(l));
+    return { text: [...lines, ...kept].join(''), count: calls.length + unread, keyedRules: stay.length - stops.length, keyedDeny: stops.length - ask, keyedAsk: ask, unread, heldAllow: held.length };
 }

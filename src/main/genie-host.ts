@@ -1691,6 +1691,8 @@ async function main(): Promise<void> {
     const announceSwitch = (provider: string, accountId: string): void => {
         const account = accounts.get(accountId);
         if (!account) return;
+        // Its folder has the person's settings with the switch (Tynn #1187): what the Accounts panel says of it is so by then.
+        settingsFollow.prepare(account);
         const reading = headroomFeedNow?.accounts().find((r) => r.provider === provider && r.accountId === accountId);
         host.accountSwitched(provider, { account, headroom: reading?.room ?? null });
         // Its own reading, at once when it has none of its own in 15 min (Tynn #1084).

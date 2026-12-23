@@ -58,7 +58,7 @@ const FOLLOW: Readonly<Record<string, FollowProvider>> = {
             { id: 'look', label: 'Model and effort', detail: 'Default model and reasoning effort', on: true },
         ],
         stays: 'Your hooks, the notify command, environment variables and your own MCP servers',
-        brings: { with: ['plugins'], words: 'Hooks are off on your other accounts, a plugin\'s too, and a plugin\'s MCP server is off there until you turn it on.' },
+        brings: { with: ['instructions', 'skills', 'plugins', 'permissions', 'look'], words: 'Hooks are off on your other accounts, a project\'s and a plugin\'s too, and a plugin\'s MCP server is off there until you turn it on.' },
         never: 'Sign-ins, hooks, the notify command, model providers and which folders you trust. Environment variables and your own MCP servers can hold keys too, so they stay with the account they were set up in.',
     },
 };
@@ -147,6 +147,10 @@ export interface FollowFound {
     readonly unreadRules?: number;
     /** What stays with a missing stop, beside allow rules and a permission mode, in words (`the sandbox setting`). */
     readonly heldSettings?: readonly string[];
+    /** What is set in a way Genie does not know, so it is not passed on (`an approval setting Genie does not know`), by the part it is of. */
+    readonly unknownSettings?: ReadonlyArray<{ readonly part: FollowPartId; readonly words: string }>;
+    /** No hook runs on another account at all, whoever's it is. */
+    readonly hooksOff?: boolean;
     /** The MCP servers its plugins bring. */
     readonly servers?: ReadonlyArray<{ readonly plugin: string; readonly server: string }>;
 }
@@ -187,7 +191,7 @@ export function missingStops(input: { readonly choice: FollowChoice; readonly fo
     const why = (n: number) => (found.longStops === 0 ? 'that may hold a key' : found.longStops === deny + ask ? 'too long to check' : `that may hold a key or ${n === 1 ? 'is' : 'are'} too long to check`);
     if (deny > 0) said.push(`${some(deny, 'deny rule')} ${why(deny)} stayed with ${main}: nothing on ${on} stops what ${deny === 1 ? 'it denies' : 'they deny'}.`);
     if (ask > 0) said.push(`${some(ask, 'ask rule')} ${why(ask)} stayed with ${main}: nothing on ${on} asks first about what ${ask === 1 ? 'it names' : 'they name'}.`);
-    if (unread > 0) said.push(`${some(unread, 'rules file')} Genie cannot read stayed with ${main}: nothing on ${on} stops what ${unread === 1 ? 'it stops' : 'they stop'}.`);
+    if (unread > 0) said.push(`${some(unread, 'rules file')} Genie cannot read stayed with ${main}: what ${unread === 1 ? 'it stops' : 'they stop'} may run on ${on}.`);
     const held = listed([...(heldAllow > 0 ? [some(heldAllow, 'allow rule')] : []), ...(heldMode ? ['the permission mode'] : []), ...(found.heldSettings ?? [])]);
     if (held) said.push(`${capital(held)} that would run ${stops === 1 ? 'it' : 'them'} unasked stayed too.`);
     return said.join(' ');
@@ -196,7 +200,8 @@ export function missingStops(input: { readonly choice: FollowChoice; readonly fo
 /** What Genie could not pass on although its part follows, with how many it is; nothing for a provider that says none of it. */
 function uncheckedOf(choice: FollowChoice, found: FollowFound): { readonly things: readonly string[]; readonly count: number } {
     const instructions = choice.parts.includes('instructions') && found.keyedInstructions === true, plugins = choice.parts.includes('plugins') ? found.uncheckedPlugins ?? 0 : 0;
-    return { things: [...(instructions ? ['the instructions that may hold a key'] : []), ...(plugins > 0 ? [`${some(plugins, 'plugin')} Genie could not check for keys`] : [])], count: (instructions ? 2 : 0) + plugins };
+    const unknown = (found.unknownSettings ?? []).filter((s) => choice.parts.includes(s.part)).map((s) => s.words);
+    return { things: [...(instructions ? ['the instructions that may hold a key'] : []), ...(plugins > 0 ? [`${some(plugins, 'plugin')} Genie could not check for keys`] : []), ...unknown], count: (instructions ? 2 : 0) + plugins + unknown.length };
 }
 
 /** The same in Settings, for as long as it is so. */
@@ -222,7 +227,7 @@ export function leftBehind(input: { readonly choice: FollowChoice; readonly foun
     if (choice.parts.includes('permissions') && found.keyedRules > 0) { things.push(`${some(found.keyedRules, 'permission rule')} that may hold a key`); count += found.keyedRules; }
     const list = listed(things), stops = missingStops(input);
     if (things.length === 0 && stops === null) return null;
-    const lacks = things.length > 0 ? `${capital(list)} stayed with ${input.main}, so agents on ${input.on} run without ${count === 1 ? 'it' : 'them'}.` : '';
+    const lacks = things.length > 0 ? `${capital(list)} stayed with ${input.main}, so agents on ${input.on} run without ${count === 1 ? 'it' : 'them'}.${found.hooks > 0 && found.hooksOff === true ? ' Hooks are off there, a project\'s too.' : ''}` : '';
     // By what stayed, not by the accounts' names: put away once is put away on every account, until something else stays.
     const key = [...(list ? [list] : []), ...(stops === null ? [] : [`${found.keyedDeny} deny, ${found.keyedAsk} ask, ${found.heldAllow} allow${found.heldMode ? ', mode' : ''}${found.unreadRules ? `, ${found.unreadRules} unread` : ''}${(found.heldSettings ?? []).map((x) => `, ${x}`).join('')}`])].join('; ');
     return { key, words: [lacks, stops].filter(Boolean).join(' ') };

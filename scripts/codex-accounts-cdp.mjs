@@ -226,7 +226,7 @@ try {
     const inStudio = (name) => { try { return readFileSync(join(studio.configDir, name), 'utf8'); } catch { return null; } };
     const holdsPlanted = (dir) => readdirSync(dir, { withFileTypes: true }).some((e) => (e.isDirectory() ? holdsPlanted(join(dir, e.name)) : e.isFile() && readFileSync(join(dir, e.name)).includes(PLANTED)));
     const notice = await maybe('the notice', () => text(`${POP} [data-settings-left="codex"]`), 15_000);
-    check('C9a', /1 hook, the notify command and 1 MCP server stayed with Main/.test(notice ?? '') && /1 deny rule that may hold a key stayed with Main: nothing on Studio stops what it denies\. The approval setting/.test(notice ?? ''), 'after the switch: what stayed with Main, and that a rule which stops something is not there', notice);
+    check('C9a', /Hooks are off there, a project's too\./.test(notice ?? '') && /1 hook, the notify command and 1 MCP server stayed with Main/.test(notice ?? '') && /1 deny rule that may hold a key stayed with Main: nothing on Studio stops what it denies\. The approval setting/.test(notice ?? ''), 'after the switch: what stayed with Main, that no hook runs there, and that a rule which stops something is not there', notice);
     await page.shot('04a-notice-after-switch');
     check('C9b', await press(`${POP} [data-action="settings-left-dismiss"]`) && await maybe('the notice away', async () => !(await has(`${POP} [data-settings-left]`)), 15_000), 'Dismiss puts it away');
     const settled = inStudio('config.toml') ?? '';

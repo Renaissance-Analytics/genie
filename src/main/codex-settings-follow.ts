@@ -68,10 +68,10 @@ function instructionsOf(main: string): { readonly text: string | null; readonly 
     return { text: null, keyed: false };
 }
 
-function rulesIn(main: string): CodexRules {
+function rulesIn(main: string, before = ''): CodexRules {
     let names: string[] = [];
     try { names = readdirSync(join(main, 'rules')).filter((n) => n.endsWith('.rules')).sort(); } catch { /* none */ }
-    return codexRulesOf(names.map((n) => readText(join(main, 'rules', n)) ?? null));
+    return codexRulesOf(names.map((n) => readText(join(main, 'rules', n)) ?? null), before);
 }
 
 const skillsIn = (main: string): string[] => { try { return readdirSync(join(main, 'skills')).filter((n) => !n.startsWith('.') && isFolder(join(main, 'skills', n))).sort(); } catch { return []; } };
@@ -139,28 +139,36 @@ function configOf(main: string): { readonly text: string; readonly read: Reader 
     return read === null ? null : { text: text ?? '', read };
 }
 
-/** THE ALLOW-LIST of config.toml, but for the plugins. `freer`: a rule that stops something is not there. */
-function valuesOf(read: Reader, parts: readonly FollowPartId[], freer: boolean): { readonly units: Units; readonly held: string[] } {
-    const units: Units = new Map(), held: string[] = [];
+/**
+ * THE ALLOW-LIST of config.toml, but for the plugins. `freer`: a rule that stops something is not there. `unknown`: what is set in a way
+ * Genie does not pass on. An approval value Codex does not know keeps it from starting (measured, 0.180.0), so only known ones go.
+ */
+function valuesOf(read: Reader, parts: readonly FollowPartId[], freer: boolean): { readonly units: Units; readonly held: string[]; readonly unknown: NonNullable<FollowFound['unknownSettings']> } {
+    const units: Units = new Map(), held: string[] = [], unknown: Array<{ part: FollowPartId; words: string }> = [];
     const short = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= 200 && !mayHoldKey(v);
     if (parts.includes('look')) {
         const model = inUse(read, 'model'), effort = inUse(read, 'model_reasoning_effort'), provider = inUse(read, 'model_provider');
         // A model of a provider the person set up is not one the account's own sign-in has.
-        if (short(model) && (provider === undefined || provider === 'openai')) units.set(keyOf(['model']), model);
+        const own = provider !== undefined && provider !== 'openai';
+        if (short(model) && !own) units.set(keyOf(['model']), model);
+        else if (model !== undefined) unknown.push({ part: 'look', words: own ? 'the default model of your own model provider' : 'a default model Genie does not know' });
         if (short(effort)) units.set(keyOf(['model_reasoning_effort']), effort);
     }
     // With permission profiles in use these two are not what holds there.
-    if (parts.includes('permissions') && read(['default_permissions']) === undefined) {
-        for (const [name, known, words] of [['approval_policy', APPROVALS, 'the approval setting'], ['sandbox_mode', SANDBOXES, 'the sandbox setting']] as const) {
+    const profile = read(['default_permissions']) !== undefined;
+    if (parts.includes('permissions') && profile) unknown.push({ part: 'permissions', words: 'your permission profile' });
+    if (parts.includes('permissions') && !profile) {
+        for (const [name, known, words] of [['approval_policy', APPROVALS, 'approval setting'], ['sandbox_mode', SANDBOXES, 'sandbox setting']] as const) {
             const v = inUse(read, name);
-            if (typeof v !== 'string' || !known.includes(v)) continue;
-            if (freer && LOOSE.includes(v)) held.push(words); else units.set(keyOf([name]), v);
+            if (v === undefined) continue;
+            if (!known.includes(v)) unknown.push({ part: 'permissions', words: `${words.startsWith('a') ? 'an' : 'a'} ${words} Genie does not know` });
+            else if (freer && LOOSE.includes(v)) held.push(`the ${words}`); else units.set(keyOf([name]), v!);
         }
         for (const name of ['network_access', 'exclude_tmpdir_env_var', 'exclude_slash_tmp']) { const v = read(['sandbox_workspace_write', name]); if (typeof v === 'boolean') units.set(keyOf(['sandbox_workspace_write', name]), v); }
         const roots = read(['sandbox_workspace_write', 'writable_roots']);
         if (Array.isArray(roots) && roots.length > 0 && (roots as readonly string[]).every(short)) units.set(keyOf(['sandbox_workspace_write', 'writable_roots']), roots);
     }
-    return { units, held };
+    return { units, held, unknown };
 }
 
 // ---- the account's folder
@@ -288,7 +296,7 @@ export function applyCodexFollow(input: { readonly main: string; readonly dir: s
     });
     file('AGENTS.md', parts.includes('instructions') ? instructionsOf(main).text : null);
     const skills = step('skills', [...last.skills], () => followSkills(main, dir, parts.includes('skills') ? skillsIn(main) : [], last.skills));
-    const rules = parts.includes('permissions') ? rulesIn(main) : null;
+    const rules = parts.includes('permissions') ? rulesIn(main, readText(join(dir, RULES_FILE)) ?? '') : null;
     // The rules before what they hold back: were they not written, nothing would stop what they stop.
     const ruled = file(RULES_FILE, rules === null || rules.text === '' ? null : rules.text);
     const freer = rules !== null && (!ruled || rules.keyedDeny + rules.keyedAsk + rules.unread > 0);
@@ -331,12 +339,13 @@ export function findCodexSettings(main: string): FollowFound {
         for (const groups of Object.values(isObject(v) && isObject(v['hooks']) ? v['hooks'] : {})) if (Array.isArray(groups)) for (const g of groups) if (isObject(g) && Array.isArray(g['hooks'])) hooks += g['hooks'].length;
     } catch { /* none, or not one Codex reads either */ }
     const { keyedRules, keyedDeny, keyedAsk, unread, heldAllow } = rules;
+    const settings = valuesOf(config.read, ['look', 'permissions'], keyedDeny + keyedAsk + unread > 0);
     return {
         counts: { instructions: instructions.text !== null || instructions.keyed ? 1 : 0, skills: skillsIn(main).length, plugins: plugins.length, permissions: rules.count },
         hooks, statusLine: false, keyedHooks: 0, keyedRules, keyedDeny, keyedAsk, longStops: 0, heldAllow, heldMode: false,
         notify: config.read(['notify']) !== undefined, ownServers: tomlNames(config.text, ['mcp_servers']).length,
         keyedInstructions: instructions.keyed, uncheckedPlugins: plugins.filter((p) => p.it === null).length, unreadRules: unread,
-        heldSettings: valuesOf(config.read, ['permissions'], keyedDeny + keyedAsk + unread > 0).held,
+        heldSettings: settings.held, unknownSettings: settings.unknown, hooksOff: true,
         servers: plugins.flatMap((p) => (p.it?.servers ?? []).map((server) => ({ plugin: p.id, server }))),
     };
 }
