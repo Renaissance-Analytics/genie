@@ -133,6 +133,9 @@ one (`timeout *`, `src/main/claude-wrappers.ts`) stays behind too when it may ru
 provider without a follower has none.
 
 A plugin or a skill that follows brings its own hooks and MCP servers, whatever is chosen for hooks. Claude Code's only switch for
-them, `disableAllHooks`, would also turn off the project's hooks, Genie's Stop hook among them, so it is not used and Settings says
-so. What a plugin keeps for itself (`plugins/data`), the options set for it and its
+them, `disableAllHooks`, never follows, and Genie does not set it to true. In Genie's sessions it switches nothing off wherever the
+person, a project or a local file has it: every launch says `disableAllHooks: false` (prism-acp 0.50.1), because Genie works through
+hooks of its own. So the hooks of a trusted workspace, of the person's settings and of the plugins that are on run there. An untrusted
+workspace is launched with `settingSources: ['user']`: its own hooks do not run, the person's do. Someone whose own settings hold the switch
+is told once per account (`src/core/hooks-notice.ts`). Claude Code outside Genie keeps to it. What a plugin keeps for itself (`plugins/data`), the options set for it and its
 MCP sign-ins stay per account, so a plugin that needs them asks again. A plugin installed for one project only does not follow. The text of `CLAUDE.md` and skills is not scanned.

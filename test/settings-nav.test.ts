@@ -29,7 +29,7 @@ describe('every setting has one place, or is deliberately not drawn', () => {
     });
 
     it('not drawn: bookkeeping, one workspace’s own layout, and the remote-access switch (drawn by Remote access itself, Tynn #820)', () => {
-        expect([...NOT_DRAWN].sort()).toEqual(['account_settings_left_seen', 'panel_layout', 'panel_splits', 'remote_access', 'tray_notice_shown', 'whats_new_seen_version', 'workspace_tabs']);
+        expect([...NOT_DRAWN].sort()).toEqual(['account_settings_left_seen', 'hooks_notice_seen', 'panel_layout', 'panel_splits', 'remote_access', 'tray_notice_shown', 'whats_new_seen_version', 'workspace_tabs']);
         for (const k of NOT_DRAWN) expect(sectionOf(k), k).toBeNull();
     });
 

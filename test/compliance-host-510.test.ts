@@ -262,14 +262,14 @@ describe('answering', () => {
     });
 });
 
-describe('what a write needs (until #511)', () => {
+describe('what a write needs (who is asked: compliance-write-511)', () => {
     const NO = { 'Q-CARD-DATA': 'no' };
 
-    it('a repo that would commit it: held, with what to do; ignored: it goes through', async () => {
+    it('a repo that would commit it, not known to be private: held, and a person is asked; ignored: it goes through', async () => {
         git('init');
         const held = await host().answer('shop', NO, 'person');
-        expect(held).toMatchObject({ ok: false, held: 'git_would_commit_it' });
-        expect(held.ok ? '' : held.reason).toContain('.gitignore');
+        expect(held).toMatchObject({ ok: false, held: 'not_known' });
+        expect(held.ok ? '' : held.reason).toContain('only a person can answer');
         expect(claimsIn(held.ok ? '' : held.reason)).toEqual([]);
         expect(existsSync(join(folder, '.ai'))).toBe(false);
         await writeFile(join(folder, '.gitignore'), '.ai/compliance/\n');
@@ -282,7 +282,7 @@ describe('what a write needs (until #511)', () => {
         await put(answered({ 'Q-CARD-DATA': 'yes' }));
         git('add', PROFILE);
         await writeFile(join(folder, '.gitignore'), '.ai/compliance/\n');
-        expect(await host().answer('shop', NO, 'person')).toMatchObject({ ok: false, held: 'git_would_commit_it' });
+        expect(await host().answer('shop', NO, 'person')).toMatchObject({ ok: false, held: 'not_known' });
         expect(await readFile(file(), 'utf8')).toBe(answered({ 'Q-CARD-DATA': 'yes' }));
     });
 
@@ -291,13 +291,13 @@ describe('what a write needs (until #511)', () => {
         await writeFile(join(folder, '.gitignore'), '.ai/\n');
         await mkdir(join(folder, '.ai'));
         execFileSync('git', ['init'], { cwd: join(folder, '.ai'), stdio: 'pipe' });
-        expect(await host().answer('shop', NO, 'person')).toMatchObject({ ok: false, held: 'git_would_commit_it' });
+        expect(await host().answer('shop', NO, 'person')).toMatchObject({ ok: false, held: 'not_known' });
     });
 
     it('where git may not run, it is held (control: with no repository there, it is written)', async () => {
         setGitReadPolicy(async () => false);
         await mkdir(join(folder, '.git'));
-        expect(await host().answer('shop', NO, 'person')).toMatchObject({ ok: false, held: 'git_does_not_say' });
+        expect(await host().answer('shop', NO, 'person')).toMatchObject({ ok: false, held: 'not_known' });
         await rm(join(folder, '.git'), { recursive: true });
         expect(await host().answer('shop', NO, 'person')).toMatchObject({ ok: true });
     });

@@ -40,7 +40,9 @@ export type AccountsAction =
     /** Tynn #1182: which of the person's settings follow a switch, for every account of the provider; `parts` with `choose`. */
     | { readonly kind: 'follow'; readonly provider: string; readonly mode: FollowMode; readonly parts?: readonly FollowPartId[] }
     /** Tynn #1182: the notice about what stayed behind, put away until something else stays. */
-    | { readonly kind: 'dismiss-left'; readonly provider: string; readonly key: string };
+    | { readonly kind: 'dismiss-left'; readonly provider: string; readonly key: string }
+    /** Tynn #1192: the notice that hooks run in Genie's sessions, put away for that account. */
+    | { readonly kind: 'dismiss-hooks-notice'; readonly id: string };
 
 export type AccountsActResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
@@ -91,6 +93,7 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
     if (typeof v['id'] !== 'string' || v['id'] === '') return null;
     if (v['kind'] === 'sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out') return { kind: v['kind'], id: v['id'] };
     if (v['kind'] === 'set-active' || v['kind'] === 'switch') return { kind: v['kind'], id: v['id'] };
+    if (v['kind'] === 'dismiss-hooks-notice') return { kind: 'dismiss-hooks-notice', id: v['id'] };
     if (v['kind'] === 'forget') return { kind: 'forget', id: v['id'] };
     if (v['kind'] === 'rename' && typeof v['label'] === 'string') return { kind: 'rename', id: v['id'], label: v['label'] };
     return null;

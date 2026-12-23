@@ -58,6 +58,8 @@ export interface ProviderAccountsView {
     readonly stillOn?: readonly StillOnAccount[];
     /** Tynn #1182: which settings follow a switch, for a provider that has the choice and more than one place to follow to. */
     readonly follow?: import('./account-settings-follow.js').AccountSettingsFollowView;
+    /** Tynn #1192: the active account's own settings switch hooks off, and the person was not told yet that Genie's sessions run them. */
+    readonly hooksNotice?: import('./hooks-notice.js').HooksNoticeView;
 }
 
 /** What the host adds to the book (Tynn #1084): each account's usage read, and the agents not yet on the active account. */

@@ -17,6 +17,7 @@
  *   → Sign in runs prism-acp's hidden login, the CLI's code is pasted back; no terminal, no window.
  *   Design sign-in opens Claude Code in the ACTIVE account's folder, and its window names that account (Tynn #1161).
  *   Settings: a signed-out account is signed in again from its row; its other actions are in the row's menu (Tynn #1181).
+ *   Work's own settings switch hooks off: a notice says they run in Genie's sessions, until it is put away (Tynn #1192).
  *   The person's own Claude Code settings follow into every account's folder, but not a key planted in them (Tynn #1182, #1186).
  */
 import { callFunction } from './cdp-call.mjs';
@@ -66,6 +67,8 @@ writeFileSync(join(home, '.genie', 'runtime', 'accounts.json'), JSON.stringify(b
 // the one state an older Genie kept for the whole machine: no account may be shown it.
 writeFileSync(join(home, '.genie', 'claude-design-state.json'), JSON.stringify({ state: 'authorized', operation: 'DesignSync', accounts: { [WORK]: { state: 'authorized', operation: 'DesignSync' } } }));
 for (const id of [WORK, LAB, TEAM]) mkdirSync(dirOf(id), { recursive: true });
+// Work's own settings switch hooks off (Tynn #1192); Lab's and Team API's do not.
+writeFileSync(join(dirOf(WORK), 'settings.json'), JSON.stringify({ disableAllHooks: true }));
 // A fresh home opens What's new: seeded as seen, as every clicking row's is (Tynn #1009).
 seedWhatsNewSeen(join(home, '.genie'));
 
@@ -312,6 +315,23 @@ try {
     check(await waitFor(cdp, `Boolean(document.querySelector('[data-route]'))`, 60_000), '0. the app is up, on a seeded home of its own');
     check(await waitFor(cdp, [has, CHIP], 30_000), '1. the title bar has the Claude account chip');
     check((await cdp.evaluate(textOf, CHIP)).includes('Work'), '2. the chip names the active account, Work');
+    // HOOKS RUN IN GENIE'S SESSIONS (Tynn #1192): Work's own settings switch them off, so it is said once, and stays until put away.
+    {
+        const NOTICE = '[data-toast-column] [data-hooks-notice]';
+        await closeWhatsNew((expression) => cdp.evaluate(expression));
+        check(await waitFor(cdp, [has, NOTICE], 20_000) && await cdp.evaluate((sel) => document.querySelector(sel)?.getAttribute('data-hooks-notice'), NOTICE) === WORK, '2b. a notice for Work says hooks run in Genie', (await cdp.evaluate(textOf, NOTICE)) || 'nothing');
+        const whole = await cdp.evaluate((sel) => { const el = document.querySelector(sel), r = el?.getBoundingClientRect(), b = el?.querySelector('button')?.getBoundingClientRect(); return Boolean(r && b && r.top >= 0 && r.left >= 0 && b.bottom <= r.bottom && r.bottom <= window.innerHeight && r.right <= window.innerWidth && el.scrollWidth <= el.clientWidth); }, NOTICE);
+        check(whole === true, '2c. all of it is on screen, its button too');
+        // An INFO notice leaves by itself after twelve seconds; this one waits for the person.
+        await sleep(13_000);
+        check(await cdp.evaluate(has, NOTICE), '2d. it does not leave by itself');
+        await cdp.shot('claude-accounts-1192-hooks-notice.png');
+        check(await press(cdp, `${NOTICE} [data-action="hooks-notice-dismiss"]`) && await waitFor(cdp, [gone, NOTICE], 15_000), '2e. Got it puts it away');
+        await cdp.evaluate(`setTimeout(() => window.location.reload(), 50); true`);
+        await sleep(2_000);
+        check(await waitFor(cdp, [has, CHIP], 60_000) && (await sleep(5_000), !(await cdp.evaluate(has, NOTICE))), '2f. and it is not there again when the window is loaded again');
+        check(JSON.parse(readFileSync(join(dirOf(WORK), 'settings.json'), 'utf8')).disableAllHooks === true, '2g. the switch in the settings of Work is as it was');
+    }
     check(await openPopover(cdp), '3. a click on the chip opens the popover (What\'s new closed first)');
     // The live state is asked of the stand-in CLI by the host; it arrives with a re-read of the accounts.
     let seen = null;
@@ -340,6 +360,7 @@ try {
     check(await press(cdp, `${POP} [data-account="${LAB}"] [data-action="account-switch"]`), '10. Switch on Lab takes a click');
     const switched = await waitFor(cdp, [(sel) => (document.querySelector(sel)?.textContent ?? '').includes('Lab'), CHIP], 15_000);
     check(switched, '11. the chip names Lab now', await cdp.evaluate(textOf, CHIP));
+    check(!(await cdp.evaluate(has, '[data-hooks-notice]')), '11b. and nothing is said of hooks for Lab, whose settings do not switch them off');
     const stored = JSON.parse(readFileSync(join(home, '.genie', 'runtime', 'accounts.json'), 'utf8'));
     check(stored.active?.claude === LAB, '12. the host\'s book has Lab as the active Claude account', JSON.stringify(stored.active));
     check((await targets()).filter((t) => t.type === 'page').length === pagesBefore, '13. no login window opened for the switch (no terminal, no TUI)');
