@@ -1,4 +1,4 @@
-import type { FindingState, ReportId } from './report.js';
+import { controlOf, type FindingState, type ReportId } from './report.js';
 import type { ComplianceContent, ControlId, IsoDate } from './types.js';
 
 /**
@@ -40,7 +40,25 @@ export interface ReportView {
     readonly others: number;
 }
 
-/** `before`: the last report of the same review; `'not_known'` when it is there and cannot be read. */
-export function reportView(now: SeenReport & { readonly path: string }, _before: SeenReport | { readonly report: ReportId; readonly bodies: null } | null, _content: ComplianceContent, _today: IsoDate): ReportView {
-    return { report: now.report, path: now.path, since: { state: 'first' }, controls: [], gone: [], others: 0 };
+const ORDER: readonly ReportControl['change'][] = ['changed', 'new', 'same', null];
+
+/** `before`: the last report of the same review; its `bodies` null when it is there and cannot be read. */
+export function reportView(now: SeenReport & { readonly path: string }, before: { readonly report: ReportId; readonly bodies: SeenReport['bodies'] | null } | null, content: ComplianceContent, today: IsoDate): ReportView {
+    const last = before?.bodies ?? null;
+    const controls = content.controls.flatMap((c): ReportControl[] => {
+        const body = now.bodies.get(c.id);
+        const read = body === undefined ? null : controlOf(body);
+        if (read === null) return [];
+        const was = last?.get(c.id);
+        const change = last === null ? null : was === undefined ? 'new' : was === body ? 'same' : 'changed';
+        const state = change === 'changed' ? controlOf(was!)?.state ?? null : null;
+        return [{ id: c.id, title: c.title, change, was: state === read.state ? null : state, ...read, may_be_out_of_date: c.volatile && c.recheck_by < today }];
+    });
+    return {
+        report: now.report, path: now.path,
+        since: before === null ? { state: 'first' } : { state: last === null ? 'not_known' : 'known', on: before.report.on, id: before.report.id },
+        controls: controls.map((c, i) => ({ c, i })).sort((a, b) => ORDER.indexOf(a.c.change) - ORDER.indexOf(b.c.change) || a.i - b.i).map(({ c }) => c),
+        gone: last === null ? [] : content.controls.filter((c) => last.has(c.id) && !now.bodies.has(c.id)).map((c) => ({ id: c.id, title: c.title })),
+        others: [...now.bodies.keys()].filter((id) => !content.controls.some((c) => c.id === id)).length,
+    };
 }

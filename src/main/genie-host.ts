@@ -1526,7 +1526,9 @@ async function main(): Promise<void> {
     const complianceMail = new HeldMail({ file: join(home, 'compliance-waiting.json'), send: async (agentId, text) => { if (hostRegistry.registered(agentId)) await own.inbox.send({ from: HUMAN, to: agentId as AgentId, text }); }, log: say });
     const complianceDoor = new ComplianceFiles({ held: complianceHeld, mail: complianceMail, isPrivate: async (owner, repo) => githubAccountNow?.repoIsPrivate(owner, repo) ?? null });
     const complianceRuns = new ComplianceRuns({ file: join(home, 'compliance-runs.json'), log: say });
-    const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, files: complianceDoor, flows: () => flowsService.builtins() });
+    const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, files: complianceDoor, flows: () => flowsService.builtins(), runs: complianceRuns,
+        // A review a person starts goes to the workspace's agent: its default, else its first.
+        agentFor: (workspaceId) => { const id = hostRegistry.defaultAgentOf(workspaceId); const agent = id === null ? undefined : hostRegistry.find(id); return agent ? { id: agent.id, name: agent.name } : null; } });
     const remoteAccessHost = await RemoteAccessHost.open({
         home,
         hostName: hostname(),
@@ -1555,6 +1557,8 @@ async function main(): Promise<void> {
                 ...complianceOwnAnswers(compliance) },
             // ...and the word to every client that it changed (activity-log, signal only), so each reads it again.
             activityLog,
+            // ...and that a review of a workspace started, went on or ended (Tynn #520), the same way.
+            complianceRuns,
             // Another machine's Take Over window closed: its TUI ends, or its sign-in is cancelled (Tynn #896).
             takeOverEnded: (terminalId) => { takeOverService.ended(terminalId); logins?.cancel(terminalId); hostScratchTerminals.windowClosed(terminalId); },
             // Every remote method and event, window or not (host-alone-api.ts; Tynn #898: none is sent to a window).

@@ -387,8 +387,8 @@ describe('what the host says', () => {
     it('genie-host gives the runs to the page, the engine and the wire: one book of them', () => {
         const src = readFileSync('src/main/genie-host.ts', 'utf8');
         expect(src.match(/new ComplianceRuns\(/g)).toHaveLength(1);
-        expect(src).toMatch(/new ComplianceHost\(\{[^\n]*runs: complianceRuns[^\n]*defaultAgentOf/);
+        expect(src).toMatch(/new ComplianceHost\(\{[^\n]*runs: complianceRuns[\s\S]{0,250}defaultAgentOf/);
         expect(src).toMatch(/builtins: \{ report: [^\n]*runs: complianceRuns/);
-        expect(src).toMatch(/complianceRuns,\n|complianceRuns: complianceRuns/);
+        expect(src).toMatch(/\n {12}complianceRuns,\n/);
     });
 });

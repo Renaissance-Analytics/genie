@@ -8,6 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claimsIn } from '../src/core/compliance/claims.js';
 import { SHIPPED } from '../src/core/compliance/content/index.js';
+import type { NotAClaim } from '../src/core/compliance/types.js';
 import { waitingHere, type ComplianceBridge } from '../src/core/compliance-view.js';
 import { ComplianceBody, ComplianceSurface } from '../src/renderer/components/CompliancePage.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
@@ -23,6 +24,9 @@ vi.mock('../src/core/builtin-flows.js', async (original) => {
     const real = await original<typeof import('../src/core/builtin-flows.js')>();
     return { ...real, BUILTIN_FLOWS: (await import('./support/review-flows.js')).reviewFlows(real.RUN_AGENT) };
 });
+
+/** Words the records themselves declare to be no claim. */
+const NOT_CLAIMS = (Object.values(SHIPPED).flat() as { not_claims?: readonly NotAClaim[] }[]).flatMap((r) => r.not_claims ?? []);
 
 let dir: string, box: HTMLDivElement, root: Root | null;
 const started: Reviews[] = [];
@@ -371,6 +375,6 @@ describe('the page and the host', () => {
         const g = await genie();
         await reports([LIST])(g);
         await page(g);
-        for (const t of ['runs', 'findings', 'guides'] as const) { await tab(t); expect(claimsIn(box.textContent!), t).toEqual([]); expect(box.innerHTML).not.toMatch(/icon-check|circle-check|color="green"|bg-green/); }
+        for (const t of ['runs', 'findings', 'guides'] as const) { await tab(t); expect(claimsIn(box.textContent!, NOT_CLAIMS), t).toEqual([]); expect(box.innerHTML).toContain('lucide-'); expect(box.innerHTML).not.toMatch(/--success|bg-green|lucide-(?:circle-|square-|badge-|shield-)?check/); }
     });
 });

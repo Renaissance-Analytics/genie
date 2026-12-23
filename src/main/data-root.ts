@@ -109,6 +109,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/gen-ca/', false, 'the .gen certificate authority, with its private key', { names: ['ca.crt', 'ca.key', 'leaf.crt', 'leaf.key', 'adopted.json', 'trust-prompt.json'] }),
     state('runtime/workspace-trust.json', false, 'which workspaces the person trusted, on this machine'),
     state('compliance-waiting.json', false, 'which agents Genie owes a mail about a compliance file that waits for the person'),
+    state('compliance-runs.json', false, 'the reviews this Genie ran, and how each ended, also those that left no report'),
     state('compliance-choices.json', false, 'where the person let Genie save compliance files that git commits, on this machine'),
     state('runtime/accounts.json', false, 'the provider accounts and which is active', { atStart: true }),
     // `.genie-follow.json` is what Genie last put in that folder from the main one (Tynn #1182): kept WITH the settings beside

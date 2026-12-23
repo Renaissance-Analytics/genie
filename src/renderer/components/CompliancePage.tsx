@@ -1,17 +1,20 @@
-import { Badge, Button, Callout, Card, Icon, Select, Skeleton } from '@particle-academy/react-fancy';
+import { Badge, Button, Callout, Card, Icon, Select, Skeleton, Tabs } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { COMPLIANCE_DROP_OPTION, COMPLIANCE_IGNORE_OPTION, COMPLIANCE_UNTRACK_OPTION, COMPLIANCE_WRITE_OPTION } from '../../core/compliance/consent.js';
-import { helpFor, PROFILE_PATH, type AnsweredBy, type YesNo } from '../../core/compliance/profile.js';
+import { helpFor, PROFILE_PATH, type YesNo } from '../../core/compliance/profile.js';
 import type { AnsweredQuestion, ObligationStanding, RuledOut } from '../../core/compliance/scope.js';
 import type { DeckItem } from '../../core/deck.js';
 import type { Obligation, ObligationNature } from '../../core/compliance/types.js';
 import { complianceView, mendWords, nextQuestion, type AskedQuestion, type ComplianceBridge, type LeftOutGroup, type RecordReply } from '../../core/compliance-view.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
+import { ComplianceFindingsTab, ComplianceGuidesTab, ComplianceRunsTab } from './ComplianceReviews.js';
+import { Actions, Failed, MUTED, ReadAgainButton, Reading, ROW, STALE, thumb, WHO } from './compliance-parts.js';
 import { useCompliance, type Answering, type Compliance, type Unsaved } from '../use-compliance.js';
 
 /**
  * THE COMPLIANCE PAGE (Tynn #518): what applies in one workspace, what does not and why, and what is still open, answered
- * right there. A client of the host on every machine (use-compliance.ts): it reads no file and decides nothing.
+ * right there; its reviews, what they found, and the guides are the other tabs (Tynn #520, ComplianceReviews.tsx). A client of the
+ * host on every machine (use-compliance.ts): it reads no file and decides nothing.
  *
  * IT NEVER JUDGES. "Applies" is not "met", so nothing here is green or ticked, there is no score and no percentage, and no
  * word says that a workspace is in order. A workspace nobody answered for is asked one question, not shown a wall of them.
@@ -44,13 +47,7 @@ export interface ComplianceSurfaceProps extends Omit<ComplianceBodyProps, 'works
 }
 
 const NATURE: Readonly<Record<ObligationNature, string>> = { law: 'Law', contract: 'By contract', attestation: 'Report', certification: 'Certificate', voluntary: 'By choice' };
-const WHO: Readonly<Record<AnsweredBy, string>> = { person: 'a person', agent: 'an agent' };
 const WORD: Readonly<Record<YesNo, string>> = { yes: 'Yes', no: 'No' };
-const STALE = 'May be out of date';
-const MUTED = 'text-xs text-[var(--fg-3)]';
-/** A row that opens: the whole width is the target. */
-const ROW = 'flex w-full items-center justify-start gap-2 rounded-md px-1 py-1 text-left hover:bg-[var(--bg-2)]';
-
 /** What every part of the page needs to offer an answer; `null` where nothing can be answered. */
 interface Offer {
     readonly saving: Answering | null;
@@ -79,34 +76,46 @@ export function ComplianceSurface({ workspaceId, workspaces, onPickWorkspace, ..
     );
 }
 
-/** One workspace's, whole: another one starts from nothing, so no answer is ever drawn under the wrong name. */
+/** What applies comes first, always. The guides are one click down, never what the page opens on. */
+const TABS = [['workspace', 'This workspace'], ['runs', 'Runs'], ['findings', 'Findings'], ['guides', 'Guides']] as const;
+type Tab = (typeof TABS)[number][0];
+
+/** One workspace's, whole: another one starts from nothing, so no answer is ever drawn under the wrong name. The tab stays. */
 export function ComplianceBody(props: ComplianceBodyProps) {
-    return <Workspace key={props.workspaceId} {...props} />;
+    const [tab, setTab] = useState<Tab>('workspace');
+    return <Workspace key={props.workspaceId} {...props} tab={tab} onTab={setTab} />;
 }
 
-const Reading = () => <div data-skeleton="" className="flex max-w-3xl flex-col gap-2">{[70, 60, 50].map((w) => <Skeleton key={w} shape="text" width={`${w}%`} />)}</div>;
-
-function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpenFile, ask, waiting = null, onAnswerWaiting }: ComplianceBodyProps) {
+function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpenFile, ask, waiting = null, onAnswerWaiting, tab, onTab }: ComplianceBodyProps & { readonly tab: Tab; readonly onTab: (tab: Tab) => void }) {
     const host = useCompliance(bridge, workspaceId);
     const asked = useWaiting(waiting, readOnly === null ? onAnswerWaiting : undefined, host);
+    const [report, setReport] = useState<string | null>(null);
+    const open = (id: string): void => { setReport(id); onTab('findings'); };
     const { reading } = host;
-    if (reading.state === 'reading') {
-        return <Reading />;
-    }
-    if (reading.state === 'failed') {
-        return (
-            <Callout color="amber" icon={<Icon name="circle-alert" size="sm" />} role="alert" data-compliance-failed="" className="max-w-3xl">
-                <p>{reading.reason}</p>
-                <Actions><ReadAgain host={host} touch={touch} /></Actions>
-            </Callout>
-        );
-    }
-    const { scope } = reading;
+    const shared = { bridge, workspaceId, touch };
     return (
-        <div data-compliance-ready={workspaceId} className="flex max-w-3xl flex-col gap-4">
+        <div {...(reading.state === 'ready' ? { 'data-compliance-ready': workspaceId } : {})} className="flex max-w-3xl flex-col gap-4">
+            <Tabs activeTab={tab} onTabChange={(t) => onTab(t as Tab)} variant="underline">
+                <Tabs.List className="overflow-x-auto border-[var(--border-1)] dark:border-[var(--border-1)]">
+                    {TABS.map(([id, name]) => (
+                        <Tabs.Tab key={id} value={id} data-compliance-tab={id} className={`shrink-0 whitespace-nowrap ${touch ? 'min-h-11 px-3' : 'px-3 py-1.5'} ${id === tab ? 'border-[var(--fg-1)] text-[var(--fg-1)] dark:border-[var(--fg-1)] dark:text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:text-[var(--fg-1)] dark:text-[var(--fg-3)]'}`}>{name}</Tabs.Tab>
+                    ))}
+                </Tabs.List>
+            </Tabs>
+            {/* What waits for a person is above every tab: a report waits as an answer does. */}
             <Waits asked={asked} unsaved={host.unsaved} touch={touch} />
-            {host.unsaved && !(host.unsaved.held && asked.item) ? <NotSaved what={host.unsaved} host={host} touch={touch} /> : null}
-            {scope.profile.state === 'not_known' ? <NotKnown reason={scope.profile.reason} host={host} touch={touch} onOpenFile={onOpenFile} ask={readOnly === null ? ask : undefined} /> : <Scoped host={host} scope={scope} readOnly={readOnly} touch={touch} />}
+            {tab === 'workspace' ? (
+                reading.state === 'reading' ? <Reading />
+                : reading.state === 'failed' ? <Failed data-compliance-failed="" reason={reading.reason} onAgain={host.readAgain} touch={touch} />
+                : (
+                    <div data-compliance-panel="workspace" role="tabpanel" className="flex flex-col gap-4">
+                        {host.unsaved && !(host.unsaved.held && asked.item) ? <NotSaved what={host.unsaved} host={host} touch={touch} /> : null}
+                        {reading.scope.profile.state === 'not_known' ? <NotKnown reason={reading.scope.profile.reason} host={host} touch={touch} onOpenFile={onOpenFile} ask={readOnly === null ? ask : undefined} /> : <Scoped host={host} scope={reading.scope} readOnly={readOnly} touch={touch} />}
+                    </div>
+                )
+            ) : tab === 'runs' ? <ComplianceRunsTab {...shared} readOnly={readOnly !== null} onReport={open} />
+            : tab === 'findings' ? <ComplianceFindingsTab {...shared} asked={report} onReport={setReport} onRuns={() => onTab('runs')} onOpenFile={onOpenFile} />
+            : <ComplianceGuidesTab {...shared} />}
         </div>
     );
 }
@@ -167,8 +176,6 @@ function Next({ question, offer, answered, left, onSkip }: { question: AskedQues
         </Card>
     );
 }
-
-const thumb = (touch: boolean): string => (touch ? 'min-h-11 min-w-11' : '');
 
 function YesOrNo({ question, offer, large = false }: { question: { readonly id: string; readonly ask: string }; offer: Offer; large?: boolean }) {
     const { saving } = offer;
@@ -291,9 +298,6 @@ function LeftOut({ group }: { group: LeftOutGroup }) {
     );
 }
 
-const Actions = ({ children }: { children: ReactNode }) => <div className="mt-2 flex flex-wrap items-center gap-2">{children}</div>;
-const ReadAgain = ({ host, touch }: { host: Compliance; touch: boolean }) => <Button size={touch ? 'md' : 'xs'} type="button" icon="refresh-cw" data-action="read-again" onClick={host.readAgain} className={thumb(touch)}>Read again</Button>;
-
 /** The file is there and cannot be read: what applies is not known, so nothing is listed as if it were. */
 function NotKnown({ reason, host, touch, onOpenFile, ask }: { reason: string; host: Compliance; touch: boolean } & Pick<ComplianceBodyProps, 'onOpenFile' | 'ask'>) {
     const help = helpFor(reason);
@@ -307,7 +311,7 @@ function NotKnown({ reason, host, touch, onOpenFile, ask }: { reason: string; ho
             <Actions>
                 {ask && help !== 'none' ? <Button size={size} type="button" icon="bot" data-action="ask-agent" title="Puts the request in its chat. You send it." onClick={() => ask.run(mendWords(reason))} className={thumb(touch)}>{`Ask ${ask.name}`}</Button> : null}
                 {onOpenFile && help !== 'none' ? <Button size={size} type="button" icon="file-text" data-action="open-file" onClick={() => onOpenFile(PROFILE_PATH)} className={thumb(touch)}>Open the file</Button> : null}
-                <ReadAgain host={host} touch={touch} />
+                <ReadAgainButton onClick={host.readAgain} touch={touch} />
             </Actions>
         </Callout>
     );

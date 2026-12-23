@@ -57,12 +57,60 @@ export const reviewOf = (flow: string): string => flow.replace(/^builtin:/, '');
 /** What is kept of each workspace. */
 export const KEPT_RUNS = 50;
 
-/** The file as it is kept, read back: what is not a run is no run. Null: not a file of ours. */
-export function keptRunsOf(_raw: unknown): Map<string, ReviewRun[]> | null {
-    return new Map();
+const isText = (v: unknown, most: number): v is string => typeof v === 'string' && v !== '' && v.length <= most;
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** `undefined`: not an end. */
+function endOf(given: unknown): RunEnd | null | undefined {
+    if (given === null) return null;
+    if (!isObject(given)) return undefined;
+    switch (given.kind) {
+        case 'waits': case 'stopped': return { kind: given.kind };
+        case 'report': return isText(given.report, 200) ? { kind: 'report', report: given.report } : undefined;
+        case 'no_report': case 'interrupted': return isText(given.reason, 20_000) ? { kind: given.kind, reason: given.reason } : undefined;
+        default: return undefined;
+    }
 }
 
-/** The runs that ended and the reports there are, the newest first. `reports` null: they cannot be listed now. */
-export function historyOf(_runs: readonly ReviewRun[], _reports: readonly ReportId[] | null, _titles: ReadonlyMap<string, string>): readonly HistoryRow[] {
-    return [];
+function runOf(given: unknown): readonly ReviewRun[] {
+    if (!isObject(given)) return [];
+    const { id, flow, title, by, agent, started } = given, end = endOf(given.end);
+    return isText(id, 100) && isText(flow, 200) && isText(title, 200) && (by === 'person' || by === 'agent') && isText(agent, 200) && isText(started, 40) && !Number.isNaN(Date.parse(started)) && end !== undefined
+        ? [{ id, flow, title, by, agent, started, end }] : [];
+}
+
+const VERSION = 1;
+export const keptRuns = (runs: ReadonlyMap<string, readonly ReviewRun[]>): unknown => ({ version: VERSION, runs: Object.fromEntries(runs) });
+
+/** The file as it is kept, read back: what is not a run is no run. Null: not a file of ours. */
+export function keptRunsOf(raw: unknown): Map<string, ReviewRun[]> | null {
+    if (!isObject(raw) || raw.version !== VERSION || !isObject(raw.runs)) return null;
+    return new Map(Object.entries(raw.runs).map(([workspaceId, runs]) => [workspaceId, Array.isArray(runs) ? runs.flatMap(runOf) : []]));
+}
+
+/**
+ * The runs that ended and the reports there are, the newest first. `reports` null: they cannot be listed now. `titles`: the
+ * Flows this Genie knows, by their id.
+ */
+export function historyOf(runs: readonly ReviewRun[], reports: readonly ReportId[] | null, titles: ReadonlyMap<string, string>): readonly HistoryRow[] {
+    const there = new Map(reports?.map((r) => [r.id, r]) ?? []);
+    const flowOf = new Map([...titles.keys()].map((flow) => [reviewOf(flow), flow]));
+    const rows: { readonly row: HistoryRow; readonly n: number }[] = [];
+    const told = new Set<string>();
+    // The newest first, so that a report's name that was used twice is the later run's.
+    [...runs].forEach((run, i) => {
+        if (run.end === null) return;
+        const id = run.end.kind === 'report' ? run.end.report : null;
+        const mine = id !== null && !told.has(id) && (reports === null || there.has(id));
+        if (id !== null && mine) told.add(id);
+        const end: RunEnd = id === null || mine ? run.end : { kind: 'no_report', reason: 'Its report is not in the repo any more.' };
+        rows.push({ row: { key: mine ? id! : run.id, on: there.get(id ?? '')?.on ?? run.started.slice(0, 10), flow: run.flow, title: run.title, by: run.by, end }, n: runs.length - i });
+    });
+    for (const r of reports ?? []) {
+        if (told.has(r.id)) continue;
+        const flow = flowOf.get(r.review) ?? null;
+        rows.push({ row: { key: r.id, on: r.on, flow, title: flow === null ? r.review : titles.get(flow)!, by: null, end: { kind: 'report', report: r.id } }, n: 0 });
+    }
+    // Of one day, the runs of this Genie in their order, then what came from elsewhere.
+    return rows.sort((a, b) => (a.row.on === b.row.on ? b.n - a.n : a.row.on < b.row.on ? 1 : -1)).map(({ row }) => row);
 }
