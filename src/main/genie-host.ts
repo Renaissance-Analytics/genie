@@ -174,6 +174,7 @@ import { limitOf } from '../core/shell-limits.js';
 import { resolveAddress as resolveOnRoster } from '../core/inbox.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { createThroughAddAgent } from './mcp-tools-agents.js';
+import { CouncilNotices, councilMailer, startCouncilNotices } from './council-notices.js';
 import { startTynnApprovals, TynnApprovals } from './tynn-approvals.js';
 import { tynnApprovedAgent } from './tynn-approved-agent.js';
 import { pidAlive } from './engine-launch.js';
@@ -2401,10 +2402,24 @@ async function main(): Promise<void> {
         },
         log: say,
     });
+    /*
+     * THE COUNCILS' MAIL AND THE PERSON'S DECISIONS (Tynn #866). Its `answer` is handed to the features' deck alone, as
+     * tynnApprovals' is. The mail is Genie's own and wakes its agent as another agent's mail does.
+     */
+    const councilNotices = new CouncilNotices({
+        store: () => councils.existing(),
+        owner: () => councilOwner(tynnAccountNow),
+        // Asleep ones too: their mail waits for them.
+        agent: (id) => { const a = hostRegistry.anyAgent(id); return a ? { name: a.name, workspaceId: a.workspaceId } : null; },
+        env: (workspaceId) => councils.env(workspaceId),
+        send: councilMailer(own.inbox, (id) => hostRegistry.anyAgent(id)?.workspaceId ?? '', (id) => hostRegistry.workspaceSlugs().get(id) ?? id),
+        remove: (council, member) => councils.desk.remove(council, member),
+        log: say,
+    });
     const featureDeckItems = () => assembleDeckItems({
         workspaces: hostRegistry.listWorkspaces(),
         workspaceName: workspaceNameFor,
-        approvals: [...approvals.deckItems(), ...tynnApprovals.items()],
+        approvals: [...approvals.deckItems(), ...tynnApprovals.items(), ...councilNotices.items()],
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
@@ -2420,6 +2435,7 @@ async function main(): Promise<void> {
     // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.
     securityNotices.onChange(() => phoneRegistry.touch());
     tynnApprovals.onChange(() => phoneRegistry.touch());
+    councilNotices.onChange(() => phoneRegistry.touch());
     // What this host can measure itself: mail agents have not collected, the OS agent working, and GitHub blocking (its own
     // GitHub account, Tynn #959). Flows in flight are the window's to say (Tynn #551 notes it); with no window they read none.
     phoneRegistry.setSignals(() => ({
@@ -2649,7 +2665,7 @@ async function main(): Promise<void> {
         featureChanges.add(listener);
         const offs = [featureTynn.onEvent(listener), featureGithub.onEvent(listener), featureKeyring.onEvent(listener),
             pluginsService.onEvent(listener), catalogService.onEvent(listener), remoteAccessHost.onChange(listener),
-            own.attention.onChange(listener), limitNotices.onChange(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
+            own.attention.onChange(listener), limitNotices.onChange(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), councilNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
         return () => { featureChanges.delete(listener); for (const off of offs) off(); };
     };
     hostFeatures = new HostFeatures({ lifecycleLog, signIn: (provider, context) => signIns.loginFor(provider, context), elevation: hostElevation, slowPart: { ms: 1_000, log: (part, ms) => lifecycleLog(`features slow part=${part} ms=${ms}`) }, settings, knowledge: own.knowledge, inbox: own.inbox, attention: own.attention, flows: hostFlows,
@@ -2682,7 +2698,7 @@ async function main(): Promise<void> {
         } : null; },
         system: { safeMode: { leave: async () => { safeMode.leave(); return { ok: true }; } }, hangNotice: {
             dismiss: async () => { crashState.dismiss(); return { ok: true }; }, stopAll: async () => { await host.stopAll(); return { ok: true }; } } },
-        deck: { attention: own.attention, approvals, inbox: own.inbox, deckItems: featureDeckItems, tynnApprovals,
+        deck: { attention: own.attention, approvals, inbox: own.inbox, deckItems: featureDeckItems, tynnApprovals, councilNotices,
             limitNotices,
             attach: attachHost,
             playwrightNotices: { retry: (id) => playwrightInstaller.retry(id), dismiss: (id) => playwrightInstaller.dismiss(id) },
@@ -3314,6 +3330,8 @@ async function main(): Promise<void> {
         stalledTurns, restart: (id) => (phoneApi ? phoneApi.invoke('agents.restart', [id, 'graceful', 'keepalive']) : Promise.reject(new Error('Genie’s agents are still starting'))) });
     clocks.push(planKeepalive);
     wireHostMailWake({ inbox: own.inbox, host, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow });
+    // After the wake, which hears only mail sent once it is wired. A member's proof and whose councils these are both follow the sign-in and the registry, so each is looked at again too.
+    clocks.push(startCouncilNotices(councilNotices, (listener) => { workspacesListeners.add(listener); void tynnOpening.then((account) => { account.onChange(listener); listener(); }, () => {}); const off = councils.onChange(listener); return () => { workspacesListeners.delete(listener); off(); }; }));
     bootStep('sessions', stepAt);
     // Its queue is picked up once the sessions are up (the host itself was built before the remote host, below).
     crossStation.start();

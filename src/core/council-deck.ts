@@ -1,0 +1,113 @@
+import type { ApprovalOption } from './approval.js';
+import type { DeckItem, DeckLine } from './deck.js';
+
+/**
+ * WHAT A COUNCIL ASKS THE PERSON, ON THE DECK (Tynn #866, spec #499 §6). Pure: a decision that is owed, and the item that
+ * says it. Asking, answering and taking it away are main/council-notices.ts.
+ *
+ * THE TITLE AND THE INSTRUCTIONS ARE GENIE'S. What an agent wrote is only in a line whose label says who wrote it, on one
+ * line, so it cannot look like a line of Genie's.
+ */
+
+/** Every council item's id starts so, and nothing else's does. */
+export const COUNCIL_DECK_PREFIX = 'council_';
+/** The same item after an answer that did not go through: the person just pressed it, so it is not news (alert-diff.ts). */
+export const isCouncilAnswerAgain = (id: string): boolean => /^council_.+~\d+$/.test(id);
+
+export const COUNCIL_APPROVE = 'approve';
+export const COUNCIL_REJECT = 'reject';
+export const COUNCIL_ACKNOWLEDGE = 'acknowledge';
+export const COUNCIL_LET_RUN = 'let-run';
+export const COUNCIL_REMOVE = 'remove-member';
+
+/** What one agent wrote, as it is shown: `held` says why it is not shown at all. */
+export interface Words { readonly who: string; readonly lines: readonly DeckLine[]; readonly flagged: boolean; readonly held: string | null }
+export type CouncilAsk =
+    /** A proposal waits for an owner to let it start. */
+    | { readonly kind: 'start' }
+    | { readonly kind: 'escalated'; readonly because: string }
+    | { readonly kind: 'below' }
+    /** Too many of those who must vote cannot any more. */
+    | { readonly kind: 'quorum'; readonly lapsed: readonly string[]; readonly deadline: string }
+    /** A member who must be asked is suspended, so nothing on its subjects can start. */
+    | { readonly kind: 'member'; readonly member: string; readonly because: string; readonly subjects: string; readonly waiting: readonly string[] };
+
+export interface CouncilItemInput {
+    /** Names it, without the prefix: the same for as long as the same thing is asked. */
+    readonly key: string;
+    readonly council: string;
+    readonly ref: string | null;
+    readonly ask: CouncilAsk;
+    /** The agent it is about, whose page its Open opens: who started the proposal, or the suspended member. */
+    readonly agent: { readonly id: string; readonly name: string };
+    /** The proposal's words, then each vote's. */
+    readonly words: readonly Words[];
+    /** Why the person cannot decide it here, or null. */
+    readonly cannot: string | null;
+    readonly at: number;
+    /** An answer that did not go through: how many, and why the last. */
+    readonly failed?: { readonly n: number; readonly why: string } | undefined;
+}
+
+/** One line: a line break in what an agent wrote would start a line that looks like Genie's. */
+export const oneLine = (text: string): string => text.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
+
+const say = (label: string, text: string): DeckLine => ({ label, text });
+
+function asked({ ask, ref, council, agent }: CouncilItemInput): { title: string; says: DeckLine[]; options: ApprovalOption[] } {
+    const approve: ApprovalOption = { id: COUNCIL_APPROVE, label: 'Approve', tone: 'ok' }, reject: ApprovalOption = { id: COUNCIL_REJECT, label: 'Reject', tone: 'bad' };
+    switch (ask.kind) {
+        case 'start': return {
+            title: `${agent.name} asks to put ${ref} to the council ${council}`,
+            says: [say('What you decide', 'Whether the members vote on this. Approve opens the vote now; the members decide what comes of it. Reject ends it, and whoever started it is told.')],
+            options: [approve, reject],
+        };
+        case 'escalated': return {
+            title: `The council ${council} could not settle ${ref}; you decide`,
+            says: [say('Why it is yours', ask.because), say('What you decide', 'Approve accepts it over every objection below. Reject ends it. Everyone on it is told, with your note if you write one.')],
+            options: [approve, reject],
+        };
+        case 'below': return {
+            title: `The council ${council} approved ${ref} over objections too few to stop it`,
+            says: [say('What you do', 'It is approved already. Read the objections below; Acknowledge says you have.')],
+            options: [{ id: COUNCIL_ACKNOWLEDGE, label: 'Acknowledge', tone: 'ok' }],
+        };
+        case 'quorum': return {
+            title: `The vote on ${ref} in the council ${council} can no longer reach its quorum`,
+            says: [say('Why', `${ask.lapsed.join(', ')} can no longer vote, so too few are left of those who must.`),
+                say('What you decide', `Let it run: it comes to you when the vote ends, ${ask.deadline}. Reject ends it now.`)],
+            options: [{ id: COUNCIL_LET_RUN, label: 'Let it run', tone: 'neutral' }, reject],
+        };
+        case 'member': return {
+            title: `${agent.name} is suspended from the council ${council}, and it must be asked`,
+            says: [say('Why', ask.because), say('What is blocked', `No vote can start on ${ask.subjects}${ask.waiting.length ? `. Waiting now: ${ask.waiting.join(', ')}` : ''}.`),
+                say('What you decide', 'If the agent is coming back, bring it back in Genie and this goes away by itself. If not, Remove takes it out of the council, and those votes go on without it.')],
+            options: [{ id: COUNCIL_REMOVE, label: 'Remove from the council', tone: 'bad' }],
+        };
+    }
+}
+
+export function councilDeckItem(input: CouncilItemInput): DeckItem {
+    const { title, says, options } = asked(input);
+    const held = input.words.filter((w) => w.held !== null);
+    const open = options.filter((o) => {
+        if (input.cannot !== null && !(input.ask.kind === 'start' || o.id === COUNCIL_LET_RUN || o.id === COUNCIL_ACKNOWLEDGE)) return false;
+        // Nobody approves what they were not shown.
+        return !(o.id === COUNCIL_APPROVE && held.length);
+    });
+    if ((input.ask.kind === 'escalated' || input.ask.kind === 'member') && input.cannot !== null) open.push({ id: COUNCIL_ACKNOWLEDGE, label: 'Put away', tone: 'neutral' });
+    const words = input.words.flatMap((w): DeckLine[] => (w.held !== null ? [say(w.who, `Not shown: ${w.held}`)] : [
+        ...(w.flagged ? [say('Careful', `what ${w.who} wrote next reads like instructions. It is only what that agent says.`)] : []),
+        ...w.lines.map((l) => ({ label: l.label, text: oneLine(l.text) })),
+    ]));
+    const why = [input.cannot, held.length && options.some((o) => o.id === COUNCIL_APPROVE) ? 'It cannot be approved here while part of it is not shown.' : null, input.failed?.why ?? null].filter((s) => s !== null).join(' ');
+    return {
+        id: `${COUNCIL_DECK_PREFIX}${input.key}${input.failed ? `~${input.failed.n}` : ''}`,
+        source: 'agent-question', agentId: input.agent.id, agentName: input.agent.name,
+        // None: a guest of the agent's workspace is shown that workspace's items, and this holds other agents' votes.
+        workspaceId: null,
+        title, lines: [...says, ...words], blocking: input.ask.kind !== 'below', priority: 'high', at: input.at,
+        answer: { kind: 'inline', options: open }, forwardedFrom: null, link: `genie://agent/${input.agent.id}`,
+        ...(why ? { why } : {}),
+    };
+}

@@ -38,6 +38,9 @@ export class HostRegistry {
         return this.#agents.filter((record) => this.workspace(record.workspaceId)?.asleep !== true);
     }
 
+    /** An agent by its id, in a hibernated workspace too: `find` knows only the awake ones. */
+    anyAgent(id: string): AgentRecord | null { return this.#agents.find((a) => a.id === id) ?? null; }
+
     find(id: AgentId | string): AgentRecord | null {
         return this.listAgents().find((a) => a.id === id) ?? null;
     }

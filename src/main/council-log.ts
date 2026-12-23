@@ -59,6 +59,8 @@ export interface CouncilLogOptions {
     readonly tables: LogTables;
     readonly now: () => number;
     readonly log: (line: string) => void;
+    /** Told once a change is kept. */
+    readonly changed?: (() => void) | undefined;
 }
 
 interface Row { readonly seq: number; readonly text: string; readonly hash: string; readonly signature: string }
@@ -135,6 +137,7 @@ export class CouncilLog {
                 const kept = await this.#o.keychain.set(`council/head/${this.#id}`, JSON.stringify(last));
                 if (!kept.ok) this.#o.log(`councils: the end of the log could not be kept in the keychain: ${kept.reason}`);
             }
+            if (last !== before) this.#o.changed?.();
             if (refusal) throw refusal;
             return result;
         });
@@ -163,6 +166,33 @@ export class CouncilLog {
     headers(): readonly Pick<CouncilEvent, 'seq' | 'at' | 'type' | 'council'>[] {
         return this.#rows().map((row) => { const { seq, at, type, council } = JSON.parse(row.text) as CouncilEvent; return { seq, at, type, council }; });
     }
+
+    /** The event after `seq`, whole: for the store alone, since a body can hold a nonce. */
+    after(seq: number): CouncilEvent | null {
+        const row = this.#db.prepare('SELECT text FROM events WHERE seq > ? ORDER BY seq LIMIT 1').get(seq) as { text: string } | undefined;
+        return row ? (JSON.parse(row.text) as CouncilEvent) : null;
+    }
+
+    /** When the last event of this type was recorded whose body says all of `body`; null when there is none. */
+    lastAt(type: string, council: string, body: Readonly<Record<string, string | number>>): CouncilEvent | null {
+        const rows = this.#db.prepare("SELECT text FROM events WHERE json_extract(text, '$.type') = ? AND json_extract(text, '$.council') = ? ORDER BY seq DESC").all(type, council) as { text: string }[];
+        for (const { text } of rows) {
+            const event = JSON.parse(text) as CouncilEvent;
+            if (Object.entries(body).every(([key, value]) => event.body[key] === value)) return event;
+        }
+        return null;
+    }
+
+    /**
+     * HOW FAR THE AGENTS HAVE BEEN TOLD (Tynn #866), beside the log and no part of it: the last event whose mail was sent.
+     * It is the program's own bookmark, so nothing signs it; a wrong one could only repeat mail or leave it out.
+     */
+    told(): number { return Number(this.kept('told') ?? 0); }
+    tell(seq: number): void { this.keep('told', String(seq)); }
+
+    /** What is kept beside the log, unsigned: the bookmark, and what to call an agent that is gone. */
+    kept(key: string): string | null { return (this.#db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? null; }
+    keep(key: `told` | `name/${string}`, value: string): void { this.#db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(key, value); }
 
     #next<T>(run: () => Promise<T>): Promise<T> {
         const turn = this.#queue.then(run);
