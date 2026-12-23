@@ -378,6 +378,18 @@ export class SecurityNoticeBook {
         return new Set([...this.#alerts.values()].filter((a) => a.github?.state !== 'closed' && a.handled?.verb !== NEEDS_PERSON && (a.hands ?? []).length === 0).map((a) => a.key));
     }
 
+    /** Tynn's list came and its agents were offered what is on it: only now can it be said that no agent here was asked. */
+    offered(_keys: readonly string[]): void {}
+
+    /** What Tynn lists as open: the alerts among it that are closed here, to be read from GitHub again. */
+    listed(_keys: readonly string[]): readonly string[] { return []; }
+
+    /** They left Tynn's list. */
+    unlisted(_keys: readonly string[]): void {}
+
+    /** GitHub says an alert it had closed is open again. */
+    onReopened(_listener: (key: string) => void): () => void { return () => {}; }
+
     /** What GitHub said of the alert `id`; `false` when it is not one here. */
     githubSays(id: string, state: GithubAlertState): boolean {
         const alert = this.#alerts.get(id);
