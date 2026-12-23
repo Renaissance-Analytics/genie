@@ -411,7 +411,7 @@ describe('a write that waits', () => {
 
     it('that cannot be kept is told at once, and promises no mail', async () => {
         const g = run({ gitIgnored: async () => 'not-ignored', tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) });
-        for (let i = 0; i < 50; i++) await g.a('answer', NO);
+        for (let i = 0; i < 50; i++) await g.host.writeReport('shop', review(), 'agent-a');
         const said = await g.a('answer', NO);
         expect(said.says).toMatch(/this was not kept/);
         expect(said.says).not.toMatch(/mail/);
