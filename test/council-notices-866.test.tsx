@@ -1150,7 +1150,8 @@ describe('the person’s note (Tynn #1199)', () => {
         renderToStaticMarkup(<MobileShell host="test" locked={false} refusal={null} items={[item]} answering={null} onAnswer={() => {}} onDisconnect={() => {}} />),
         renderToStaticMarkup(<DeckRow item={item} answering={null} onAnswer={() => {}} onOpenItem={() => {}} formRefusal={null} focusId={null} focusRef={createRef<HTMLDivElement>()} now={START} />),
     ];
-    const EVERYONE = 'placeholder="Note for everyone on this proposal (optional)"';
+    // The field opens on a press (Tynn #1255): who would read the note is said on the button already, before one is written.
+    const EVERYONE = 'title="Note for everyone on this proposal (optional)"';
 
     it('HOLDING A VALUE OF THE ENV of a member’s workspace it is refused, by the name of the value and never the value (CONTROL: before it was one)', async () => {
         const r = await rig({ workflow: ONE_ROUND });
@@ -1168,6 +1169,7 @@ describe('the person’s note (Tynn #1199)', () => {
         expect(r.mail()).toHaveLength(mails);
         r.world.env = async () => [];
         await r.press(again!, 'reject', `Set it to ${VALUE} first`);
+        await r.genie.notices.tick();
         expect(r.mail().filter((m) => m.body.event === 'ruling').map((m) => m.body.owner_says)).toEqual(Array(3).fill(`Set it to ${VALUE} first`));
     });
 
@@ -1207,7 +1209,7 @@ describe('the person’s note (Tynn #1199)', () => {
         await gate.propose();
         await gate.told();
         const [start] = gate.items();
-        expect(drawn(start!)[0]).toContain('placeholder="Note for name-a (optional)"');
+        expect(drawn(start!)[0]).toContain('title="Note for name-a (optional)"');
         for (const html of drawn(start!)) expect(html).not.toContain('everyone on this proposal');
         await gate.press(start!, 'approve', 'Go ahead');
         await gate.genie.notices.tick();
@@ -1231,7 +1233,7 @@ describe('the person’s note (Tynn #1199)', () => {
         r.world.agents.delete('agent-b');
         await r.told();
         const item = r.items().find((i) => i.id.includes('quorum'))!;
-        for (const html of drawn(item)) expect(html).toContain('placeholder="Note (optional). If you reject, everyone reads it"');
+        for (const html of drawn(item)) expect(html).toContain('title="Note (optional). If you reject, everyone reads it"');
         await r.press(item, 'reject', 'Too few');
         await r.genie.notices.tick();
         expect(r.mail().filter((m) => m.body.owner_says === 'Too few').map((m) => m.to).sort()).toEqual(['agent-a', 'agent-c']);

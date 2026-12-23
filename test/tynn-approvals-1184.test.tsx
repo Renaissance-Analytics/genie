@@ -8,6 +8,7 @@ import { needsYouCount, type DeckItem } from '../src/core/deck.js';
 import { ApprovalQueue } from '../src/main/approval-queue.js';
 import { answerDeck, type DeckAnswerAction, type DeckAnswerPorts } from '../src/main/deck-answer.js';
 import { startTynnApprovals, TynnApprovals, type TynnApprovalPorts } from '../src/main/tynn-approvals.js';
+import { ApprovalCardView } from '../src/renderer/components/ApprovalCard.js';
 import { MobileShell } from '../src/renderer/components/MobileShell.js';
 import { presentationFixture } from './helpers/features-host-presentation.js';
 import { CALLER_A } from './helpers/features-host-workspace-caller.js';
@@ -73,7 +74,11 @@ describe('the request in the Deck', () => {
         await g.approvals.tick();
         const items = g.approvals.items();
         const html = renderToStaticMarkup(<ApprovalToastStack view={toastView(toastReducer(EMPTY_TOASTS, { kind: 'items', items, dnd: false }), items)} onAnswer={() => {}} onExpand={() => {}} />);
-        const text = markupText(html);
+        // Long, so it is folded (Tynn #1255): what is asked and what the role may do are there, and that there is more is said.
+        for (const words of ['planner asks for a new agent: reviewer (Reviewer)', 'Reviews finished Slices.', 'May: reading the project, recording a review', 'Show all (']) expect(markupText(html)).toContain(words);
+        // Show all: every word, on the card.
+        const [item] = items;
+        const text = markupText(renderToStaticMarkup(<ApprovalCardView compact whole onWhole={() => {}} approval={{ question: item!.title, options: [], why: null }} lines={item!.lines} answering={null} onAnswer={() => {}} note="" onNote={() => {}} />));
         for (const words of ['planner asks for a new agent: reviewer (Reviewer)', 'Reviews finished Slices.', 'May: reading the project, recording a review', 'May not: accepting or rejecting work, managing releases',
             'It never builds.', 'planner says: Two Slices wait for a review.', 'Genie starts it with its own key']) expect(text).toContain(words);
         expect(html).toContain('data-approval-option="approve"');
@@ -85,7 +90,7 @@ describe('the request in the Deck', () => {
         await g.approvals.tick();
         const html = renderToStaticMarkup(<MobileShell host="test" locked={false} refusal={null} items={g.approvals.items()} answering={null} onAnswer={() => {}} onDisconnect={() => {}} />);
         const text = markupText(html);
-        for (const words of ['planner asks for a new agent: reviewer (Reviewer)', 'May not: accepting or rejecting work', 'Two Slices wait for a review.']) expect(text).toContain(words);
+        for (const words of ['planner asks for a new agent: reviewer (Reviewer)', 'Reviews finished Slices.', 'May: reading the project, recording a review', 'Show all (']) expect(text).toContain(words);
         expect(html).toContain('data-approval-option="approve"');
     });
 
