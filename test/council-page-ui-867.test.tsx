@@ -10,7 +10,7 @@ import { MobileCouncils, MobileShell } from '../src/renderer/components/MobileSh
 
 /** THE COUNCILS PAGE, DRAWN AND PRESSED (Tynn #867): on a desktop and on a phone, over a host that answers. */
 const face = (id: string, provider = 'claude') => ({ id: `agent_${id}`, name: id, provider, here: true });
-const member = (id: string, over: Partial<MemberFace> = {}): MemberFace => ({ ...face(id), weight: 1, steward: false, suspended: null, blocks: null, waiting: [], ...over });
+const member = (id: string, over: Partial<MemberFace> = {}): MemberFace => ({ ...face(id), weight: 1, own: false, steward: false, suspended: null, blocks: null, waiting: [], ...over });
 const card = (over: Partial<CouncilCard> = {}): CouncilCard => ({
     id: 'c1', slug: 'ui-kit', name: 'UI kit', domain: 'How the kit looks', subjects: ['style'], members: [member('atlas'), member('birch', { provider: 'codex' }), member('cedar')], cannot: null,
     proposals: [{ ref: 'ui-kit-0002', title: 'Use tabs', state: 'escalated', by: face('atlas'), yours: true, deadline: null }, { ref: 'ui-kit-0001', title: 'Round corners', state: 'approved', by: face('atlas'), yours: false, deadline: null }], earlier: 0,

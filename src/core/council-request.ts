@@ -100,6 +100,8 @@ export function unusualIn(ask: CouncilAsk, asker: string, { charter, workflow: w
 export const COUNCIL_ASK_PREFIX = `${COUNCIL_DECK_PREFIX}ask:`;
 export const isCouncilAsk = (id: string): boolean => id.startsWith(COUNCIL_ASK_PREFIX);
 export const COUNCIL_DECLINE = 'decline';
+/** Genie stopped while it was making this one: the card is put away, and nothing is decided. */
+export const COUNCIL_CLOSE = 'close';
 
 export interface AskItemInput {
     readonly id: string;

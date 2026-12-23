@@ -184,7 +184,7 @@ export class CouncilPage {
         const down = m.state === 'suspended';
         const blocked = Object.entries(m.subjects).filter(([, names]) => names.length).map(([project, names]) => `${names.join(', ')} in ${project}`).join('; ');
         return {
-            ...this.#face(store, m.member), weight: m.weight ?? weight, steward: council.steward === m.member,
+            ...this.#face(store, m.member), weight: m.weight ?? weight, own: true, steward: council.steward === m.member,
             suspended: down ? (lapse?.kind === 'member' ? lapse.because : 'its proof does not hold') : null, blocks: down && blocked ? blocked : null, waiting: lapse?.kind === 'member' ? lapse.waiting : [],
         };
     }

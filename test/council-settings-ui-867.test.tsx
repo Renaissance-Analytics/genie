@@ -7,10 +7,11 @@ import type { CouncilSettings } from '../src/core/council-settings.js';
 import type { CouncilsBridge } from '../src/renderer/bridge.js';
 import { CouncilsSurface } from '../src/renderer/components/CouncilsPage.js';
 import { MobileAgent, MobileCouncils } from '../src/renderer/components/MobileShell.js';
+import { useAskOnce } from '../src/renderer/use-councils.js';
 
 /** A COUNCIL'S SETTINGS, ASKING AN AGENT FOR ONE, AND COUNCILS THAT STOPPED (Tynn #867 part 2), drawn and pressed. */
 const face = (id: string, provider = 'claude') => ({ id: `agent_${id}`, name: id, provider, here: true });
-const member = (id: string, over: Partial<MemberFace> = {}): MemberFace => ({ ...face(id), weight: 1, steward: false, suspended: null, blocks: null, waiting: [], ...over });
+const member = (id: string, over: Partial<MemberFace> = {}): MemberFace => ({ ...face(id), weight: 1, own: false, steward: false, suspended: null, blocks: null, waiting: [], ...over });
 const RULES = rulesFor({ preset: 'consent', start: 'owner_gate', project: 'ui', kind: 'convention' }, 'person-1')!;
 const { escalate_to: _e, after: _a, ...rules } = RULES.workflow;
 const settings = (over: Partial<CouncilSettings> = {}): CouncilSettings => ({
@@ -18,7 +19,7 @@ const settings = (over: Partial<CouncilSettings> = {}): CouncilSettings => ({
     workflows: [{ version: 2, rules, lines: workflowLines(RULES.workflow) }], ...over,
 });
 const card = (over: Partial<CouncilCard> = {}): CouncilCard => ({
-    id: 'c1', slug: 'ui-kit', name: 'UI kit', domain: 'How the kit looks', subjects: ['style'], members: [member('atlas'), member('birch', { provider: 'codex', weight: 2 })], proposals: [], earlier: 0, cannot: null, settings: settings(), ...over,
+    id: 'c1', slug: 'ui-kit', name: 'UI kit', domain: 'How the kit looks', subjects: ['style'], members: [member('atlas'), member('birch', { provider: 'codex', weight: 2, own: true })], proposals: [], earlier: 0, cannot: null, settings: settings(), ...over,
 });
 const all = (over: Partial<CouncilsView> = {}): CouncilsView => ({ stopped: null, cannot: null, councils: [card()], agents: [{ ...face('atlas'), workspace: 'ui' }, { ...face('birch', 'codex'), workspace: 'api' }], projects: ['ui'], ...over });
 
@@ -72,6 +73,26 @@ describe('a council’s settings', () => {
         await type('input[name="council-weight"]', '3');
         await press('[data-council-save="charter"]');
         expect(s.sent).toEqual([{ kind: 'set-charter', council: 'c1', version: 4, charter: { default_silence_policy: 'escalate', ballot_visibility: 'owner_only', default_weight: 3 } }]);
+    });
+
+    it('THE COUNCIL’S WEIGHT names who votes with it, and what each one’s becomes, before it is saved', async () => {
+        const s = served(all({ councils: [card({ members: [member('atlas'), member('birch', { weight: 2, own: true }), member('cedar', { suspended: 'its key is gone' })] })] }));
+        await show(s);
+        expect(at('[data-council-part="charter"]').textContent).toContain('Weight of a member without its own');
+        expect(has('[data-council-says="weights"]')).toBe(false);
+        await type('input[name="council-weight"]', '3');
+        const said = at('[data-council-says="weights"]').textContent!;
+        expect(said).toContain('atlas 1 → 3, cedar 1 → 3');
+        expect(said).not.toContain('birch');
+        expect(s.sent).toEqual([]);
+        // Not a number, or as it was: nothing changes, so nobody is named.
+        for (const same of ['x', '1']) { await type('input[name="council-weight"]', same); expect(has('[data-council-says="weights"]'), same).toBe(false); }
+    });
+
+    it('CONTROL: with a weight of its own for each member, nobody’s changes', async () => {
+        await show(served(all({ councils: [card({ members: [member('birch', { weight: 1, own: true })] })] })));
+        await type('input[name="council-weight"]', '3');
+        expect(at('[data-council-says="weights"]').textContent).toContain('Nobody’s weight changes');
     });
 
     it('weights and the steward, each in its row', async () => {
@@ -166,6 +187,32 @@ describe('asking an agent for one', () => {
         expect(onSend).not.toHaveBeenCalled();
         await press('[data-action="send-prompt"]');
         expect(onSend).toHaveBeenCalledWith(ASK_FOR_COUNCIL.text, []);
+    });
+});
+
+describe('the ask on a phone', () => {
+    it('IS THERE ONCE: opened, left unsent and opened again, that agent’s box is empty', async () => {
+        const detail = { agent: { id: 'agent_atlas', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w/ui' }, session: { running: true }, rows: [], turns: 0, cost: null, refusal: null } as never;
+        let asks!: ReturnType<typeof useAskOnce>;
+        function Phone({ open }: { open: boolean }) {
+            asks = useAskOnce();
+            return open ? <MobileAgent detail={detail} draft={asks.draftFor('agent_atlas')} onDraftTaken={asks.taken} sending={false} onBack={() => {}} onSend={() => {}} onStart={() => {}} onResumeLimit={() => {}} /> : null;
+        }
+        const phone = (open: boolean) => act(async () => { root.render(<Phone open={open} />); });
+        const box = () => at<HTMLTextAreaElement>('[data-mobile-composer] textarea').value;
+        await phone(false);
+        await act(async () => { asks.ask('agent_atlas'); });
+        await phone(true);
+        await phone(true);
+        expect(box()).toBe(ASK_FOR_COUNCIL.text);
+        await phone(false);
+        await phone(true);
+        expect(box()).toBe('');
+        // Asked again, it is there again.
+        await phone(false);
+        await act(async () => { asks.ask('agent_atlas'); });
+        await phone(true);
+        expect(box()).toBe(ASK_FOR_COUNCIL.text);
     });
 });
 

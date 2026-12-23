@@ -16,6 +16,8 @@ export interface Face { readonly id: string; readonly name: string; readonly pro
 
 export interface MemberFace extends Face {
     readonly weight: number;
+    /** That weight is its own; else it is the council's, and changes with it. */
+    readonly own: boolean;
     readonly steward: boolean;
     /** Why it is suspended, or null. */
     readonly suspended: string | null;

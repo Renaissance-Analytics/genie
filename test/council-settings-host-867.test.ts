@@ -1,10 +1,13 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CouncilCard } from '../src/core/council-page.js';
+import { PRESETS, verifyRecord } from '../src/core/council/index.js';
 import { SETTINGS, type WorkflowEdit } from '../src/core/council-settings.js';
 import { classifyDataPath } from '../src/main/data-root.js';
-import { MADE, PERSON, caller, councilPageRig, endCouncilRigs } from './helpers/council-page-rig.js';
+import { BLOCKER, MADE, PERSON, caller, councilPageRig, endCouncilRigs } from './helpers/council-page-rig.js';
 
 /** CHANGING A COUNCIL'S RULES, AND COUNCILS THAT STOPPED (Tynn #867 part 2), over the real store and desk. */
 afterEach(endCouncilRigs);
@@ -88,6 +91,48 @@ describe('its own rules', () => {
     });
 });
 
+describe('a weight that changes', () => {
+    it('THE COUNCIL’S WEIGHT is that of each member without its own, and the page knows whose that is', async () => {
+        const r = await councilPageRig();
+        expect(await r.act({ kind: 'set-weight', council: r.council.id, member: 'agent-b', was: 1, weight: 3 })).toEqual({ ok: true });
+        const weights = async () => (await card(r)).members.map((m) => [m.name, m.weight, m.own]);
+        expect(await weights()).toEqual([['name-a', 1, false], ['name-b', 3, true], ['name-c', 1, false]]);
+        expect(await r.act({ kind: 'set-charter', council: r.council.id, version: 1, charter: CHARTER })).toEqual({ ok: true });
+        expect(await weights()).toEqual([['name-a', 2, false], ['name-b', 3, true], ['name-c', 2, false]]);
+        expect((await card(r)).settings.lines.find((l) => l.label === 'Weight')!.text).toBe('2, for each member without its own');
+    });
+
+    /** a, with 3, is for it and b, with 1, against: approved, unless the weights of now were counted. */
+    const decided = async (between: (r: Rig) => Promise<unknown>) => {
+        const r = await councilPageRig({ workflow: PRESETS.find((p) => p.id === 'majority')!.workflow });
+        await r.store().updateMember(r.council.id, 'agent-a', { weight: 3 });
+        const ref = await r.propose();
+        await r.vote('a', ref);
+        await between(r);
+        await r.vote('c', ref);
+        await r.vote('b', ref, { verdict: 'object', impacts: BLOCKER, reason: 'The diff tool cannot read tabs.' });
+        const { ruling, fault } = (await r.store().ruling(r.council.id, ref))!;
+        return { r, ref, ruling, fault, key: (await r.store().publicKey())! };
+    };
+
+    it('IN AN OPEN ROUND it changes neither its tally nor the check of its ruling', async () => {
+        const as = await decided(async () => {});
+        const { r, ref, ruling, fault, key } = await decided(async (x) => {
+            expect(await x.act({ kind: 'set-weight', council: x.council.id, member: 'agent-a', was: 3, weight: 1 })).toEqual({ ok: true });
+            expect(await x.act({ kind: 'set-charter', council: x.council.id, version: 1, charter: { ...CHARTER, default_weight: 9 } })).toEqual({ ok: true });
+        });
+        expect((await card(r)).members.map((m) => m.weight)).toEqual([1, 9, 9]);
+        expect([ruling.state, ruling.decided_by, fault]).toEqual(['approved', 'tally', null]);
+        expect(ruling.rounds.map((x) => [x.outcomes, x.weighing])).toEqual(as.ruling.rounds.map((x) => [x.outcomes, x.weighing]));
+        expect(ruling.council.charter_version).toBe(1);
+        // With the ruling and the public key and nothing else, and after one more change.
+        expect(verifyRecord('ruling', JSON.parse(JSON.stringify(ruling)), [key])).toMatchObject({ ok: true });
+        await r.store().updateMember(r.council.id, 'agent-b', { weight: 20 });
+        expect((await r.store().ruling(r.council.id, ref))!.fault).toBeNull();
+        expect(await r.store().verify()).toEqual({ ok: true });
+    });
+});
+
 describe('who may change them', () => {
     it.each([['a guest', GUEST, null], ['one who only reads', READER, null], ['nobody signed in', caller(), { kind: 'none' }], ['another person', caller(), { kind: 'person', id: 'person-2' }]] as const)('%s reads every rule and changes none', async (_who, who, owner) => {
         const r = await councilPageRig();
@@ -138,6 +183,25 @@ describe('councils that have stopped', () => {
         expect(r.world.stopped).not.toBeNull();
         expect(await r.act({ kind: 'save-copy' })).toMatchObject({ ok: true });
         expect(inside(r)).toHaveLength(2);
+    });
+
+    it('A COPY MADE WHILE THE STORE IS OPEN holds what is only in its log yet, and opens', async () => {
+        const r = await councilPageRig();
+        const events = (file: string): number => { const db = new DatabaseSync(file); try { return (db.prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n; } catch { return 0; } finally { db.close(); } };
+        const at = join(r.home, 'runtime', 'councils.db'), here = r.store().events().length, alone = mkdtempSync(join(tmpdir(), 'genie-council-alone-'));
+        try {
+            // CONTROL: the store is open, and the database file by itself does not have them all.
+            copyFileSync(at, join(alone, 'councils.db'));
+            expect(events(join(alone, 'councils.db'))).toBeLessThan(here);
+        } finally { rmSync(alone, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
+        r.world.stopped = 'its record does not check out';
+        expect(await r.act({ kind: 'save-copy' })).toMatchObject({ ok: true });
+        const folder = inside(r)[0]!;
+        // The third file is SQLite's own index of the log, shared by who has it open: not copied, made again from the log.
+        expect(readdirSync(folder).sort()).toEqual(['councils.db', 'councils.db-wal']);
+        expect(events(join(folder, 'councils.db'))).toBe(here);
+        expect(await r.store().verify()).toEqual({ ok: true });
+        expect(r.store().events()).toHaveLength(here);
     });
 
     it('SET ASIDE: all of it leaves, it is looked at again, and a new one can be made with a key of its own', async () => {

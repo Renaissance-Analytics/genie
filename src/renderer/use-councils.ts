@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FINISHED, councilRoute, councilSettingsRoute, type CouncilAction, type CouncilAnswer, type CouncilsView, type MoreFinished, type ProposalView } from '../core/council-page.js';
+import { ASK_FOR_COUNCIL, FINISHED, councilRoute, councilSettingsRoute, type CouncilAction, type CouncilAnswer, type CouncilsView, type MoreFinished, type ProposalView } from '../core/council-page.js';
 import type { CouncilsBridge } from './bridge.js';
 
 /**
@@ -86,4 +86,10 @@ export function useCouncils(bridge: CouncilsBridge | undefined, council: string 
     return { view, proposal: read !== null && read.key === key ? read.proposal : undefined, failed, busy, said: said?.page === page ? said.text : null, refused: refused?.page === page ? refused.reason : null, act, again: () => { void reader.current(); },
         reading: finished !== null && finished !== shownBack && failed === null, older: () => { if (council !== null) setMore({ council, finished: (finished ?? FINISHED) + FINISHED }); },
         forget: () => setRefused(null) };
+}
+
+/** THE ASK FROM THE PHONE'S COUNCILS PAGE: in that agent's box when it opens, once. Opened again later, its box is its own. */
+export function useAskOnce(): { ask(agentId: string): void; draftFor(agentId: string): string | undefined; taken(): void } {
+    const [askedFor, setAskedFor] = useState<string | null>(null);
+    return { ask: setAskedFor, draftFor: (agentId) => (askedFor === agentId ? ASK_FOR_COUNCIL.text : undefined), taken: () => {} };
 }

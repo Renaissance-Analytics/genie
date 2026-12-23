@@ -242,8 +242,37 @@ describe('the person’s answer', () => {
         r.restart();
         await r.genie().notices.tick();
         const [item] = r.items();
-        expect(r.options(item!)).toEqual(['decline']);
+        expect(r.options(item!)).toEqual(['close']);
         expect(item!.why).toContain('stopped while it was making this');
+        expect(r.line(item!, 'What you decide')[0]).not.toContain('Approve makes');
+        for (const old of ['approve', 'decline']) await expect(r.press(item!, old)).rejects.toThrow();
+        expect(r.sent).toEqual([]);
+
+        // PUT AWAY: nobody decided against it, and the agent hears that nobody knows how far it came.
+        await r.press(item!, 'close');
+        expect(r.items()).toEqual([]);
+        expect(r.store().councils()).toEqual([]);
+        expect(r.sent).toMatchObject([{ to: 'agent-a', level: 'info', body: { event: 'council_unfinished', name: 'API design' } }]);
+        const { subject, body } = r.sent[0]!, says = JSON.stringify({ subject, body });
+        expect(says).toContain('stopped while');
+        expect(says).toContain('`council` `list`');
+        expect(says).not.toMatch(/was not made|decided against|Do not ask/);
+        expect(await r.ask()).toMatchObject({ ok: true });
+    });
+
+    it('WHILE IT IS BEING MADE nothing else can be answered, so nobody is told that it was not made', async () => {
+        const r = await rig();
+        await r.ask();
+        const [item] = r.items();
+        let go!: () => void;
+        r.now.before = () => new Promise((resolve) => { go = resolve; });
+        const first = r.press(item!, 'approve');
+        await expect.poll(() => typeof go).toBe('function');
+        expect(r.options(r.items()[0]!)).toEqual([]);
+        await expect(r.press(item!, 'decline')).rejects.toThrow();
+        go();
+        await first;
+        expect(r.sent.map((m) => m.body.event)).toEqual(['council_made']);
     });
 
     it('mail that could not go is sent at the next look, once', async () => {
