@@ -4,11 +4,12 @@ import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountRecord } from '../src/core/accounts.js';
+import { alertsBetween, type Alert, type AlertSnapshot } from '../src/core/alert-diff.js';
 import { accountWords } from '../src/core/dashboard-view.js';
 import { chatThreadFrom } from '../src/core/chat-view.js';
 import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
-import type { LiveSession } from '../src/core/roster.js';
+import { agentRowFor, type LiveSession } from '../src/core/roster.js';
 import type { DriverEvents, SessionDriver, TurnOutcomeLike } from '../src/core/session.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import type { AgentDetail } from '../src/renderer/bridge.js';
@@ -73,7 +74,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
-    function world(options: { provider?: Provider; failOn?: string; deferred?: boolean; initializes?: boolean; keepsRunning?: boolean; blocked?: () => string | null } = {}) {
+    function world(options: { provider?: Provider; failOn?: string | ((account: string | undefined, run: number) => boolean); deferred?: boolean; initializes?: boolean; keepsRunning?: boolean; blocked?: () => string | null } = {}) {
         const provider = options.provider ?? 'claude';
         const acct = (n: string): AccountRecord => ({
             id: `account_${n.repeat(32)}`, provider, label: `Account ${n}`, labelEdited: true, home: `/home/.${provider}`, legacy: false,
@@ -103,7 +104,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             runs.push(run);
             const driver: SessionDriver = {
                 start: () => {
-                    if (options.failOn === run.account) throw new Error('its command was not found');
+                    if (typeof options.failOn === 'function' ? options.failOn(run.account, runs.length) : options.failOn === run.account) throw new Error('its command was not found');
                     running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'cli-fixture' });
                 },
                 prompt: (content) => { run.prompts.push(content); }, cancel: () => Promise.resolve(),
@@ -131,7 +132,23 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         const account = (id: AgentId) => host.probe(id)?.account as Record<string, unknown> | undefined;
         const thread = (id: AgentId) => chatThreadFrom({ agent: { id, name: 'atlas', provider, fidelity: 'declared', cwd: dir }, session: host.probe(id), turns: 1, cost: null, refusal: null, rows: host.ledgerFor(id) } as unknown as AgentDetail, id, [], () => Date.now());
         const chat = (id: AgentId) => thread(id).messages.map((m) => m.text);
-        return { A, B, host, runs, start, switchTo, of, said, account, thread, chat };
+        /** What every window is shown of these agents at each change, as the alerts and the red marks read it. */
+        const watch = (...ids: AgentId[]) => {
+            const seen = { states: [] as string[], reasons: [] as (string | null)[], alerts: [] as Alert[], refused: 0 };
+            let before: AlertSnapshot | null = null;
+            const look = () => {
+                const agents = ids.map((id) => agentRowFor({ ...agentRecord({ id, workspaceId: 'workspace', provider, name: 'atlas' }), permissions: 'ask' }, host.probe(id), () => Date.now()));
+                const now = { deckItems: [], agents } as unknown as AlertSnapshot;
+                seen.alerts.push(...alertsBetween(before, now));
+                before = now;
+                for (const a of agents) { seen.states.push(a.state); seen.reasons.push(a.reason); }
+                seen.refused += ids.filter((id) => host.refusals.has(id)).length;
+            };
+            host.subscribe(look);
+            look();
+            return { seen, look };
+        };
+        return { A, B, host, runs, start, switchTo, of, said, account, thread, chat, watch };
     }
 
     const fake = () => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); };
@@ -543,6 +560,77 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             expect(w.runs.map((r) => r.account)).toEqual(['Account 1', 'Account 2', 'Account 1']);
             await arrives(() => w.said(w.runs[2]), 'typed while it waits');
             expect(w.said(w.runs[1])).not.toContain('typed while it waits');
+        });
+
+        it.each([['refused at once', 'spawn'], ['ended while starting', 'start'], ['quit before it answered', 'answer']] as const)('%s, and it went back: at no moment is it Broken, nothing is alerted, and the host says one agent stayed', async (_how, at) => {
+            fake();
+            const w = world(at === 'spawn' ? { failOn: 'Account 2' } : { deferred: true, initializes: at === 'answer' }), id = w.start();
+            const { seen, look } = w.watch(id);
+            w.switchTo(w.B);
+            await comes(() => w.runs.length >= 2);
+            if (at !== 'spawn') {
+                const run = w.runs[1]!;
+                if (at === 'answer') { run.ready(true); await step(1_000); }
+                run.events.onStderr?.('This account may not be used here');
+                run.events.onProtocolError?.('Claude exited before it answered', { recoverable: false });
+                look();
+                run.events.onExit?.(1, null);
+                look();
+                if (at === 'answer') run.up(false); else run.ready(false);
+            }
+            await comes(() => w.runs.length === 3);
+            await arrives(() => w.chat(id).join('\n'), 'could not start on Account 2');
+            look();
+            expect(w.runs.map((r) => r.account)).toEqual(['Account 1', 'Account 2', 'Account 1']);
+            expect(seen.states).not.toContain('broken');
+            expect(seen.states).not.toContain('stopped');
+            expect([seen.alerts, seen.refused]).toEqual([[], 0]);
+            expect(w.host.failedMoves()).toMatchObject([{ provider: 'claude', to: { id: w.B.id, label: 'Account 2' }, from: ['Account 1'], count: 1 }]);
+        });
+
+        it('three agents went back: one entry for the switch, with how many and why; the next switch clears it', async () => {
+            fake();
+            const w = world({ failOn: 'Account 2' }), ids = [w.start('atlas'), w.start('vega'), w.start('lyra')];
+            const { seen } = w.watch(...ids);
+            w.switchTo(w.B);
+            await comes(() => w.host.failedMoves()[0]?.count === 3);
+            const [one, ...more] = w.host.failedMoves();
+            expect([one!.count, one!.from, one!.said.length, more]).toEqual([3, ['Account 1'], 1, []]);
+            expect(one!.said[0]).toContain('its command was not found');
+            expect(seen.alerts).toEqual([]);
+            w.switchTo(w.A);
+            await step(500);
+            expect(w.host.failedMoves()).toEqual([]);
+            await step(500);
+            w.switchTo(w.B);
+            await comes(() => w.host.failedMoves()[0]?.count === 3);
+            expect(w.host.failedMoves()[0]!.at).toBeGreaterThan(one!.at);
+        });
+
+        it('CONTROL: it cannot start where it came from either: that one is Broken, once, with why, and is no agent that stays', async () => {
+            fake();
+            const w = world({ failOn: (_account, run) => run > 1 }), id = w.start();
+            const { seen, look } = w.watch(id);
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 3);
+            await comes(() => { look(); return seen.states.at(-1) === 'broken'; });
+            expect(seen.states.at(-1)).toBe('broken');
+            expect(seen.reasons.at(-1)).toContain('its command was not found');
+            expect(seen.alerts.map((a) => [a.kind, a.agentId])).toEqual([['broken', id]]);
+            expect(w.host.failedMoves()).toEqual([]);
+            // Started again by the person, nothing is left of it.
+            expect(w.host.probe(id)?.running).toBe(false);
+        });
+
+        it('CONTROL: an agent that breaks with no move under way is Broken as before', async () => {
+            fake();
+            const w = world(), id = w.start();
+            const { seen, look } = w.watch(id);
+            w.runs[0]!.events.onProtocolError?.('it broke', { recoverable: false });
+            w.runs[0]!.events.onExit?.(1, null);
+            look();
+            expect(seen.states.at(-1)).toBe('broken');
+            expect(seen.alerts.map((a) => a.kind)).toEqual(['broken']);
         });
 
         it('a turn cut for a move that failed carries on where it came back', async () => {

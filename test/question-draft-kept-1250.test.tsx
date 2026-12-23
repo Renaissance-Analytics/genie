@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { DeckItem, SignalState } from '../src/core/deck.js';
 import type { QuestionDraft } from '../src/core/question-drafts.js';
 import { MobileShell } from '../src/renderer/components/MobileShell.js';
@@ -69,6 +69,13 @@ function writesAnew(field: HTMLTextAreaElement): void {
     expect(document.activeElement).toBe(field);
     typeKeys(field, 'no, the other');
     expect(note().value).toBe('no, the other');
+}
+
+/** happy-dom lays nothing out: its row of tabs is 0 wide and holds one tab, the rest behind "+N". Here it has a window's width. */
+function roomForTabs(): void {
+    const was = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 900 });
+    onTestFinished(() => { if (was) Object.defineProperty(HTMLElement.prototype, 'clientWidth', was); else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth; });
 }
 
 /** The question window's own page. `show` is main's push. */
@@ -167,6 +174,7 @@ describe('the question window, while its agent updates the question', () => {
     it('a pasted image stays through an update and through looking at another question; main hears of it once', async () => {
         const PNG = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
         const other = q('q_2', V0, { at: 20 });
+        roomForTabs();
         const w = await page(view([q('q_1', V0), other]));
         const e = new Event('paste', { bubbles: true, cancelable: true });
         Object.defineProperty(e, 'clipboardData', { value: { files: [new File([PNG], 'shot.png', { type: 'image/png' })], items: [] } });
