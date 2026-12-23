@@ -151,7 +151,9 @@ describe('the build stops', () => {
     it('a part is accepted under one licence, for itself alone', () => {
         const rules = { ...RULES, accepted: { 'npm:alpha@1.0.0': { licence: 'Unicode-3.0', reason: 'Its text is below.' } } };
         // Another part under the same licence still stops the build, and so does the same part under another one.
-        expect(problemsOf([part({ ...MPL, licence: 'Unicode-3.0', name: 'beta' })], rules)).toHaveLength(1);
+        const other = problemsOf([part({ ...MPL, licence: 'Unicode-3.0', name: 'beta' })], rules);
+        expect(other).toHaveLength(1);
+        expect(other.join()).toMatch(/npm:beta@1[.]0[.]0.*Unicode-3[.]0, is not on the allowed list/);
         expect(problemsOf([part(MPL)], rules).join()).toMatch(/MPL-2[.]0.*accepted under Unicode-3[.]0/);
         expect(problemsOf([part({ ...MPL, licence: '(MIT OR Apache-2.0) AND Unicode-3.0' })], rules)).toEqual([]);
     });
