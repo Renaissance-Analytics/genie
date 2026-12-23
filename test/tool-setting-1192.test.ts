@@ -139,7 +139,7 @@ describe('the files Claude Code runs something from by itself', () => {
     it('its settings, agents, plugins, schedule and server lists: the project’s, one above it, a worktree’s, the person’s, the account’s', async () => {
         const claude = [project(), join(root, '.claude'), join(project(), 'worktrees', 'w1', '.claude'), join(ws, 'apps', 'web', '.claude'), join(own.home, '.claude'), configDir];
         const files = claude.flatMap((c) => ['settings.json', 'settings.local.json', 'agents/a.md', 'agents/deep/a.md', 'plugins/installed_plugins.json', 'plugins/cache/kit/hooks/hooks.json', 'scheduled_tasks.json'].map((f) => join(c, ...f.split('/'))));
-        files.push(join(ws, '.mcp.json'), join(ws, 'apps', '.mcp.json'), join(own.home, '.claude.json'), join(configDir, '.claude.json'), join(ws, 'kit', '.claude-plugin', 'plugin.json'), join(root, 'managed', 'managed-settings.json'));
+        files.push(join(ws, '.lsp.json'), join(project(), '.lsp.json'), join(ws, '.mcp.json'), join(ws, 'apps', '.mcp.json'), join(own.home, '.claude.json'), join(configDir, '.claude.json'), join(ws, 'kit', '.claude-plugin', 'plugin.json'), join(root, 'managed', 'managed-settings.json'));
         // Also as they can be written: from the folder, with a way round, in other letters, from the home folder.
         files.push('.claude/settings.json', join(ws, 'src') + '/../.claude/settings.json', join(ws, '.Claude', 'Settings.JSON'), '~/.claude/settings.json');
         expect(await taken(files)).toEqual(files);

@@ -1,14 +1,14 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { DATA_ROOT_RULES, isGeniesOwn } from './data-root.js';
-import { GitFiles } from './git-files.js';
+import { GitFiles, wordsOf } from './git-files.js';
 import { osTempFolder } from './paths.js';
 import { absent, foldersAbove, partsOf, realPlace, statOf, under } from './real-place.js';
 import { frontmatter, installedPlugins, managedFolder, type SkillPlaces } from './skill-steps.js';
 
 /**
  * THE FILES CLAUDE CODE RUNS SOMETHING FROM BY ITSELF (Tynn #1192): its settings, its agents, its plugins, the lists of MCP
- * servers, a script one of those names, and what Genie passed at the launch. And THE FILES GENIE KEEPS FOR ITSELF
+ * and language servers, a script one of those names, and what Genie passed at the launch. And THE FILES GENIE KEEPS FOR ITSELF
  * (data-root.ts lists them), and those git runs something from (git-files.ts). A write to one follows the agent's tool setting; any other write goes through at once. What such
  * a script loads in turn is project code, and is none of them.
  *
@@ -42,7 +42,7 @@ const isBelow = ([first = '', ...more]: readonly string[], skills: boolean): boo
 
 /** By its names alone, wherever it is. */
 function isNamed(parts: readonly string[], skills: boolean): boolean {
-    return ['.mcp.json', '.claude.json'].includes(parts.at(-1) ?? '')
+    return ['.mcp.json', '.lsp.json', '.claude.json'].includes(parts.at(-1) ?? '')
         || parts.some((p, i) => p === '.claude-plugin' || (p === '.claude' && isBelow(parts.slice(i + 1), skills)));
 }
 
@@ -56,9 +56,6 @@ async function inSkillPlugin(path: string): Promise<boolean> {
 
 type Fields = Readonly<Record<string, unknown>>;
 const fieldsOf = (v: unknown): Fields => (typeof v === 'object' && v !== null ? v as Fields : {});
-
-/** A command line's words, without their quotes: `"$DIR"/a.sh` is one, and `--x=a.sh` is also `a.sh`. */
-const wordsOf = (line: string): string[] => [...line.matchAll(/(?:"[^"]*"|'[^']*'|[^\s"';&|()<>])+/g)].map(([w]) => w.replace(/["']/g, '')).flatMap((w) => [w, w.slice(w.indexOf('=') + 1)]);
 
 /** What a settings file can name beside its hooks: a command line, or an entry with one. */
 const PROGRAMS = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh', 'otelHeadersHelper', 'statusLine', 'subagentStatusLine', 'fileSuggestion'];

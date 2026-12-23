@@ -311,7 +311,7 @@ import { readV1Inbox } from './v1-inbox.js';
 import { SettingsStore } from './settings-store.js';
 import { ChatDraftStore } from './chat-draft-store.js';
 import { readV1Settings } from './v1-settings.js';
-import { Store } from './store.js';
+import { PRIVATE_FILE, Store, writeJsonAtomic } from './store.js';
 import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
 import { workspaceEnv } from './workspace-env.js';
@@ -2397,8 +2397,9 @@ async function main(): Promise<void> {
      * WHAT AGENTS ASKED TYNN FOR, DECIDED IN THE DECK (Tynn #1184). Its `answer` is handed to the features' deck alone (the
      * person's click), never to the MCP server below. Making and starting the agent are the person's own Add agent and Start.
      */
+    const tynnApprovesFile = join(home, 'tynn-approves.json');
     const tynnApprovals = new TynnApprovals({
-        tynn: { signedIn: () => tynnAccountNow?.status().signedIn === true, credentialId: () => tynnAccountNow?.credentialId() ?? null, request: (path, init) => tynnRequest(path, init) },
+        tynn: { signedIn: () => tynnAccountNow?.status().signedIn === true, credentialId: () => tynnAccountNow?.credentialId() ?? null, person: () => tynnAccountNow?.savedUserId() ?? null, request: (path, init) => tynnRequest(path, init) },
         workspaceOf: (projectId) => hostRegistry.listWorkspaces().find((w) => w.asleep !== true && tynnProjectOf(w.path) === projectId)?.id ?? null,
         agentNamed: (workspaceId, name) => hostRegistry.listAgents().find((a) => a.workspaceId === workspaceId && a.name === name) ?? null,
         create: async (workspaceId, agent) => {
@@ -2409,9 +2410,13 @@ async function main(): Promise<void> {
         start: async (agentId) => {
             if (host.probe(agentId as AgentId)?.running === true) { tynnRecovery?.kick(); return { ok: true }; }
             if (!phoneApi) return { ok: false, reason: 'Genie’s agents are still starting' };
-            const started = await phoneApi.invoke('agents.restart', [agentId, 'graceful']) as { ok: boolean; reason?: string } | null;
+            const started = await phoneApi.invoke('agents.restart', [agentId, 'graceful']) as { ok: boolean; reason?: string; held?: true } | null;
+            if (started?.held) return { ok: true, held: true };
             return started?.ok === false ? { ok: false, reason: started.reason ?? 'it could not be started' } : { ok: true };
         },
+        // An Approve is on disk until its agent runs (Tynn #1196): its request, never a key or a token (KeptApprove).
+        kept: { load: () => { try { return JSON.parse(readFileSync(tynnApprovesFile, 'utf8')); } catch { return []; } }, save: (rows) => writeJsonAtomic(tynnApprovesFile, rows, PRIVATE_FILE) },
+        held: safeNow,
         log: say,
     });
     /*
