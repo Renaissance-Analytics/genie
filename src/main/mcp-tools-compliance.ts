@@ -1,6 +1,6 @@
 import type { JsonObject, McpToolResult } from '@particle-academy/prism-mcp';
 import { appliesAnswer, askAnswer, flowsAnswer, guidesAnswer, recordAnswer, resultAnswer, runsAnswer, tableAnswer } from '../core/compliance/agent-answers.js';
-import { claimsIn } from '../core/compliance/claims.js';
+import { claimsIn, reasonForAgent } from '../core/compliance/claims.js';
 import { complianceFile, PROFILE_FILE } from '../core/compliance/profile.js';
 import { COMPLIANCE_KINDS, type ComplianceContent, type ComplianceRecord, type NotAClaim } from '../core/compliance/types.js';
 import { builtinToolDefinition, declareBuiltinTool, type BuiltinTool } from './builtin-tool.js';
@@ -90,7 +90,7 @@ async function act(compliance: ComplianceForAgents, caller: Caller, action: Acti
         return { text: JSON.stringify({ ok: true, ...answer }), isError: false };
     };
     // A reason can name what somebody wrote in the file.
-    const no = (reason: string): McpToolResult => err(claimsIn(reason).length > 0 ? 'What is in the file cannot be read. Nothing was done, and it is left as it is.' : reason);
+    const no = (reason: string): McpToolResult => err(reasonForAgent(reason));
     switch (action) {
         case 'applies': return say(appliesAnswer(view));
         case 'guides': return say(guidesAnswer(view, args.search));

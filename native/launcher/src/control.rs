@@ -818,7 +818,7 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Roots
     publish(&ctx)?;
     if let Some(old) = handover {
         eprintln!("genie: took over from the launcher {old}");
-        clear_old_program(old);
+        clear_old_program(&ctx.roots, old);
     }
     // The logon entry follows this launcher (it may have moved or been updated), as the inputs on disk say.
     crate::logon::apply_here(&ctx.roots);
@@ -883,12 +883,20 @@ fn serve_listener(ctx: Arc<Context>, listener: LocalListener) {
 }
 
 /// On Windows the old launcher's program was renamed `Genie.exe.old` by its self-update: deleted once that process has gone.
-fn clear_old_program(old: u32) {
+/// Then this launcher's licence and notices are put beside it (src/notices.rs).
+fn clear_old_program(roots: &Roots, old: u32) {
     #[cfg(windows)]
     if let Ok(me) = std::env::current_exe() {
         let stale = me.with_file_name("Genie.exe.old");
+        // The build the update pointed at: this one, and its folder was verified before it was started.
+        let own = state::read(&roots.state_file()).ok().and_then(|st| st.track(Track::Launcher.as_str()).and_then(|t| t.current.clone())).and_then(|build| roots.build_dir(Track::Launcher, &build));
         std::thread::spawn(move || {
-            crate::spawn::wait_gone(old, std::time::Duration::from_secs(120));
+            let gone = crate::spawn::wait_gone(old, std::time::Duration::from_secs(120));
+            if let (true, Some(own), Some(beside)) = (gone, own, me.parent()) {
+                for why in crate::notices::refresh(&own, beside) {
+                    eprintln!("genie: {why}");
+                }
+            }
             for _ in 0..50 {
                 if !stale.exists() || std::fs::remove_file(&stale).is_ok() {
                     return;
@@ -898,7 +906,7 @@ fn clear_old_program(old: u32) {
         });
     }
     #[cfg(unix)]
-    let _ = old;
+    let _ = (roots, old);
 }
 
 /// The launcher's own checks (the spec: every 4 hours, and when asked; GENIE_LAUNCHER_AUTO_CHECK=0 turns them off for a

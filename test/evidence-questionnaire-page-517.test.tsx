@@ -78,6 +78,19 @@ describe('the customer questionnaire', () => {
         expect(page.innerHTML).not.toMatch(/--success|bg-green|lucide-(?:circle-|square-|badge-|shield-)?check/);
     });
 
+    it('a customer\'s words are text on the page: a tag or a link in them is shown, and is none', async () => {
+        const evil = 'Do you log? <script>alert(1)</script> <img src=x onerror=alert(1)> [x](http://example.com) <b>now</b>';
+        await draw();
+        await click(`${card(ASKED)} [data-action="fill-review"]`);
+        await fill(`${card(ASKED)} textarea`, evil);
+        await click(`${card(ASKED)} [data-action="run-review"]`);
+        await replies({ answers: [] });
+        await click(`${card(ASKED)} [data-action="open-report"]`);
+        await until('the report', () => at('[data-table-row="1"]') !== null);
+        expect(at('[data-table-row="1"]')!.textContent).toContain(evil);
+        expect(box.querySelector('script, img, b, a[href*="example.com"]')).toBeNull();
+    });
+
     it('what was typed stays: after a refusal, on another tab, and for the next run', async () => {
         const words = 'Do you log?';
         await draw({ ...complianceBridge(g.host, g.runs), run: async () => ({ ok: false, reason: 'Another review is running.' }) });
