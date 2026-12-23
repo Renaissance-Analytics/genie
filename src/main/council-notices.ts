@@ -69,7 +69,9 @@ export class CouncilNotices {
     readonly #failed = new Map<string, { readonly n: number; readonly why: string }>();
     readonly #answering = new Set<string>();
     readonly #listeners = new Set<() => void>();
-    #said = '[[],[]]';
+    #said = '[[],[],null]';
+    /** Whose decisions `#asked` is all of; null while it is nobody's or not all. */
+    #readFor: string | null = null;
     #stop: Stop | null = null;
     /** What failed in this pass, and in the one before. */
     #faults = new Set<string>();
@@ -83,6 +85,11 @@ export class CouncilNotices {
 
     onChange(listener: () => void): () => void { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; }
     items(): DeckItem[] { return this.#asked.map(({ owed, input }) => councilDeckItem({ ...input, failed: this.#failed.get(this.#keyOf(owed)) })); }
+    /** Whether what is not in `items` is known not to wait (activity-log-host.ts): all of it was read, for who is signed in now. */
+    isRead(): boolean {
+        const owner = this.#p.owner();
+        return owner.kind === 'person' && owner.id === this.#readFor;
+    }
     stop(): void { this.#stopped = true; }
 
     /** One pass, and one more when something changed during it. */
@@ -120,7 +127,8 @@ export class CouncilNotices {
         if (owner.kind === 'none') return this.#show([], null);
         let store: CouncilStore | null;
         try { store = this.#p.store(); } catch (error) { return this.#halt(words(error)); }
-        if (!store) return;
+        // No council here, so nothing is owed.
+        if (!store) return this.#show([], null, owner.id);
         if (!this.#checked || store.moved()) {
             const check = await store.verify();
             this.#checked = check.ok;
@@ -135,9 +143,10 @@ export class CouncilNotices {
         if (this.#stopped) return;
         await this.#try('what waits for the owner could not be read', async () => {
             const asked: Asked[] = [];
-            for (const owed of store.owed(owner.id)) await this.#try(`${owed.about} could not be shown`, async () => { asked.push({ owed, input: await this.#input(owed) }); });
-            this.#show(asked, null);
-        });
+            const all = store.owed(owner.id);
+            for (const owed of all) await this.#try(`${owed.about} could not be shown`, async () => { asked.push({ owed, input: await this.#input(owed) }); });
+            this.#show(asked, null, asked.length === all.length ? owner.id : null);
+        }) || (this.#readFor = null);
     }
 
     /**
@@ -162,12 +171,14 @@ export class CouncilNotices {
     /** Genie's own notice that the councils stopped, until they run again or the person puts it away. */
     notices(): DeckItem[] { return this.#stop && !this.#stop.away ? [councilsStoppedItem(this.#stop)] : []; }
 
-    #show(asked: readonly Asked[], stop: Stop | null): void {
+    /** `readFor`: whose decisions these are, when they are all of them. */
+    #show(asked: readonly Asked[], stop: Stop | null, readFor: string | null = null): void {
+        this.#readFor = readFor;
         this.#asked = asked;
         this.#stop = stop;
         const keys = new Set(asked.map((a) => this.#keyOf(a.owed)));
         for (const key of this.#failed.keys()) if (!keys.has(key)) this.#failed.delete(key);
-        const now = JSON.stringify([this.items(), this.notices()]);
+        const now = JSON.stringify([this.items(), this.notices(), readFor]);
         if (now === this.#said) return;
         this.#said = now;
         for (const listener of [...this.#listeners]) { try { listener(); } catch { /* the next change says it again */ } }
@@ -299,7 +310,7 @@ export class CouncilNotices {
         if (itemId === COUNCILS_STOPPED_ID) {
             if (!this.notices().length) throw new Error(DECK_ITEM_GONE);
             if (optionId !== COUNCILS_STOPPED_DISMISS) throw new Error(`${optionId} is not an answer to this`);
-            return this.#show(this.#asked, { ...this.#stop!, away: true });
+            return this.#show(this.#asked, { ...this.#stop!, away: true }, this.#readFor);
         }
         const item = this.items().find((i) => i.id === itemId);
         const asked = this.#asked.find(({ owed }) => itemId === `${COUNCIL_DECK_PREFIX}${this.#keyOf(owed)}` || itemId.startsWith(`${COUNCIL_DECK_PREFIX}${this.#keyOf(owed)}~`));
@@ -315,7 +326,7 @@ export class CouncilNotices {
             this.#failed.delete(key);
         } catch (error) {
             this.#failed.set(key, { n: (this.#failed.get(key)?.n ?? 0) + 1, why: words(error) });
-            this.#show(this.#asked, this.#stop);
+            this.#show(this.#asked, this.#stop, this.#readFor);
             throw error;
         } finally { this.#answering.delete(key); }
         await this.tick();

@@ -15,6 +15,7 @@ import {
     type ActivityScope,
     type ActivitySee,
 } from '../core/activity-log.js';
+import { COUNCIL_DECK_PREFIX, firstCouncilDeckId } from '../core/council-deck.js';
 import { readIssueWatchSignal } from '../core/issue-watch-signal.js';
 import { readMailSignal } from '../core/mail-actions.js';
 import { ACTIVITY_LOG_METHODS, RESTRICTED_CALL_CONTEXT, type ActivityLogMethod, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
@@ -240,6 +241,13 @@ export function actionOfToolSignal(raw: unknown): CueAction | null {
 }
 
 /**
+ * Deck items whose source is on disk or ends with its host, so once this host's Deck is whole, one of an EARLIER run that
+ * is not on it has left: questions, mail, and the approvals and permission requests whose waiting call is gone. A request
+ * to Tynn is one too, once Tynn's list is read, and what a council asks, once the councils are. Any other (a notice of Genie's own) is judged only after this run had it.
+ */
+const KNOWN_AFTER_RESTART = ['q_', 'msg_', 'appr_', 'approval:', TYNN_APPROVAL_DECK_PREFIX, COUNCIL_DECK_PREFIX];
+
+/**
  * GENIE-HOST'S RECORDER: every event of the history, heard where it happens, with its context then. The rules for which
  * events and what they say are the window's (core/sound-cues.ts `cueWanted`, `cueOfAction`, `cueOfAlert`; core/alert-diff.ts
  * for the Deck's and the board's; core/toolchain-alerts.ts), so a row says what its chip said; only where they are heard
@@ -255,13 +263,6 @@ export function actionOfToolSignal(raw: unknown): CueAction | null {
  *   A Deck that cannot be read, or whose sources are not all there yet, says nothing about what left.
  * - The toolchain under its security floor: the probe's statuses, one row per alert (its id is the alert's).
  */
-/**
- * Deck items whose source is on disk or ends with its host, so once this host's Deck is whole, one of an EARLIER run that
- * is not on it has left: questions, mail, and the approvals and permission requests whose waiting call is gone. A request
- * to Tynn is one too, once Tynn's list is read. Any other (a notice of Genie's own) is judged only after this run had it.
- */
-const KNOWN_AFTER_RESTART = ['q_', 'msg_', 'appr_', 'approval:', TYNN_APPROVAL_DECK_PREFIX];
-
 export class ActivityRecorder {
     readonly #ports: ActivityRecorderPorts;
     #prev: AlertSnapshot | null = null;
@@ -285,7 +286,7 @@ export class ActivityRecorder {
     #deckLeft(items: readonly { readonly id: string }[]): void {
         const readable = this.#readable;
         if (readable === null) return;
-        const present = new Set(items.map((i) => firstTynnDeckId(i.id)));
+        const present = new Set(items.map((i) => firstCouncilDeckId(firstTynnDeckId(i.id))));
         for (const id of present) this.#had.add(id);
         this.#ports.store.deck?.(present, ({ deckId, at }) => deckId !== undefined && readable(deckId)
             && (this.#had.has(deckId) || (at < this.#startedAt && KNOWN_AFTER_RESTART.some((prefix) => deckId.startsWith(prefix)))));

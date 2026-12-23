@@ -176,6 +176,7 @@ import type { AgentId, AgentRecord } from '../core/identity.js';
 import { createThroughAddAgent } from './mcp-tools-agents.js';
 import { CouncilNotices, councilMailer, startCouncilNotices } from './council-notices.js';
 import { startTynnApprovals, TynnApprovals } from './tynn-approvals.js';
+import { COUNCIL_DECK_PREFIX } from '../core/council-deck.js';
 import { TYNN_APPROVAL_DECK_PREFIX } from '../core/tynn-approvals.js';
 import { tynnApprovedAgent } from './tynn-approved-agent.js';
 import { pidAlive } from './engine-launch.js';
@@ -2432,8 +2433,8 @@ async function main(): Promise<void> {
         asker: askerLiveFrom({ known: () => true, engine: () => host, takeOvers: () => takeOverHost }),
     });
     phoneRegistry.setDeckSource(featureDeckItems);
-    // From here what is not on the Deck has left it (Tynn #1188), except a request to Tynn whose list is not read yet.
-    activityRecorder.deckReadable((id) => !id.startsWith(TYNN_APPROVAL_DECK_PREFIX) || tynnApprovals.isRead());
+    // From here what is not on the Deck has left it (Tynn #1188), except a request to Tynn whose list is not read yet, and what a council asks before the councils are.
+    activityRecorder.deckReadable((id) => (id.startsWith(TYNN_APPROVAL_DECK_PREFIX) ? tynnApprovals.isRead() : id.startsWith(COUNCIL_DECK_PREFIX) ? councilNotices.isRead() : true));
     // A PHP security patch Genie installed by itself (Tynn #1066) is on the Deck at once, not at the next estate change.
     phpPatchNotices.onChange(() => phoneRegistry.touch());
     // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.

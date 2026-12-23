@@ -13,6 +13,8 @@ import type { DeckItem, DeckLine } from './deck.js';
 export const COUNCIL_DECK_PREFIX = 'council_';
 /** The same item after an answer that did not go through: the person just pressed it, so it is not news (alert-diff.ts). */
 export const isCouncilAnswerAgain = (id: string): boolean => /^council_.+~\d+$/.test(id);
+/** The id it was first shown under: an answer that did not go through does not make it another item. */
+export const firstCouncilDeckId = (id: string): string => (isCouncilAnswerAgain(id) ? id.slice(0, id.lastIndexOf('~')) : id);
 
 export const COUNCIL_APPROVE = 'approve';
 export const COUNCIL_REJECT = 'reject';
