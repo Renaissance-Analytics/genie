@@ -110,6 +110,7 @@ import type { ClaimingEditor } from '../core/plugin-editors.js';
 const NO_PLUGIN_EDITORS: readonly ClaimingEditor[] = [];
 import { ConnectRemote } from './components/FeatureSurfaces.js';
 import { upgradeHost as runHostUpgrade, type HostUpgradeStep } from '../core/host-upgrade.js';
+import { hasFullControl } from '../core/full-control.js';
 import { hostBehind, hostUpdateOffered, hostUpdateRunning, runHostUpdate, type HostUpdateStep } from '../core/host-update-offer.js';
 import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
 import { openedHere } from './opened-here.js';
@@ -1065,7 +1066,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
             <MobileCompliance workspaceName={ws?.name ?? view.workspaceId} reconnecting={reconnecting} onBack={() => { window.history.back(); }}>
                 <ComplianceBody bridge={bridge.compliance} workspaceId={view.workspaceId} readOnly={only} touch onOpenFile={(path) => go({ kind: 'files', workspaceId: view.workspaceId, path, file: true })}
                     waiting={waitingHere(snapshot.deckItems, view.workspaceId)}
-                    onAnswerWaiting={remote.state?.isOwner === true ? (item, optionId) => answerWaiting(bridge.features, item, optionId) : undefined} />
+                    onAnswerWaiting={remote.state && hasFullControl(remote.state) ? (item, optionId) => answerWaiting(bridge.features, item, optionId) : undefined} />
             </MobileCompliance>
         );
     }
@@ -2502,8 +2503,8 @@ function DesktopApp({ bridge }: AppProps) {
                 lostTo: remote.state.batonLostTo ?? null, onTakeControl: () => { void remote.takeControl(); },
                 // Disconnect is the host badge's (Tynn #640), no longer Settings → Remote access.
                 onDisconnect: remote.disconnect,
-                // The host's menu and the prompt (Tynn #1108): its owner only; the host refuses `host.update` to anyone else.
-                ...(remote.state.isOwner ? {
+                // The host's menu and the prompt (Tynn #1108): with full control only; the host refuses its update to anyone else.
+                ...(hasFullControl(remote.state) ? {
                     update: { behind: remote.hostUpdate.behind, hostBuild: remote.state.hostBuild ?? null, step: remote.hostUpdate.step, onUpdate: remote.hostUpdate.start },
                     updatePrompt: remote.hostUpdate.offered ? { hostBuild: remote.state.hostBuild ?? null, clientBuild: remote.hostUpdate.ownBuild, step: remote.hostUpdate.step, onUpdate: remote.hostUpdate.start, onDismiss: remote.hostUpdate.dismiss } : null,
                 } : {}),
@@ -2686,7 +2687,7 @@ function DesktopApp({ bridge }: AppProps) {
                 () => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error: refusalReason(error) })) : undefined}
             activity={resolvedBridge?.activity}
             compliance={resolvedBridge?.compliance}
-            onAnswerCompliance={remote.state?.connected === true && !remote.state.isOwner ? undefined : (item, optionId) => answerWaiting(resolvedBridge?.features ?? NO_FEATURES, item, optionId, setFeatures)}
+            onAnswerCompliance={remote.state?.connected === true && !hasFullControl(remote.state) ? undefined : (item, optionId) => answerWaiting(resolvedBridge?.features ?? NO_FEATURES, item, optionId, setFeatures)}
             tynnBoard={tynnBoardHost}
             tynnIssues={tynnIssuesHost}
             readCommits={resolvedBridge ? (workspaceId, since) => resolvedBridge.workspaces.commitsSince(workspaceId, since).then((r) => {

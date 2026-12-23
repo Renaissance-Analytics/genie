@@ -102,6 +102,8 @@ export function launcherToolchain(features: () => LauncherToolchainFeatures | nu
                     const f = own();
                     const row = launcherRows((await f.snapshot(LAUNCHER_CONTEXT)).toolchain).rows.find((r) => r.tool === a.tool);
                     if (!row) throw new Error(`${a.tool} has no update to install.`);
+                    // A security notice with nowhere to go (its words say what to do) is never an update (Tynn #1241).
+                    if (row.to === null) throw new Error(`${a.tool} has no newer version to install.`);
                     const version = typeof a.version === 'string' && a.version !== '' ? a.version : row.to;
                     const action: FeatureAction = { kind: 'toolchain.update', tool: a.tool, ...(version ? { version } : {}), ...(a.confirmed === true ? { confirmed: true } : {}) };
                     // Answered once it has started: an install takes minutes, and its step is read back with `state`. What

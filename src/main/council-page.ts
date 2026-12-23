@@ -5,6 +5,7 @@ import {
 import { oneLine } from '../core/council-deck.js';
 import { editOf, type CouncilSettings } from '../core/council-settings.js';
 import type { Charter, Proposal } from '../core/council/index.js';
+import { hasFullControl } from '../core/full-control.js';
 import { COUNCILS_METHODS, type CallContext, type CouncilsMethod, type RemoteMethod } from '../core/remote-protocol.js';
 import { secretIn } from '../core/secret-scan.js';
 import { flagsIn, heldBack, wordsIn, wordsOf, type CouncilDesk, type DeskPorts } from './council-desk.js';
@@ -61,7 +62,7 @@ function readOnce(env: DeskPorts['env']): DeskPorts['env'] {
 }
 
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-const NOT_YOURS = 'Only the owner of this Genie decides here; you can read.';
+const NOT_YOURS = 'Only someone with full control of this Genie decides here; you can read.';
 const SIGN_IN = 'Sign in to Tynn first: a council belongs to a person.';
 const UNSURE = 'Genie cannot confirm who is signed in to Tynn right now.';
 const NOT_NAMED = 'Only an owner its charter names decides here, and you are not one.';
@@ -97,7 +98,7 @@ export class CouncilPage {
         const no = (reason: string): CouncilAnswer => ({ ok: false, reason });
         const action = councilActionOf(asked);
         if (!action) return no('Genie does not know that action.');
-        if (!context.isOwner || context.readonly) return no(NOT_YOURS);
+        if (!hasFullControl(context)) return no(NOT_YOURS);
         try {
             if (action.kind === 'check') { await this.#p.check(); return { ok: true }; }
             const cannot = this.#mayNot(context);
@@ -128,7 +129,7 @@ export class CouncilPage {
 
     /** Why this caller may not start a council, or null. */
     #mayNot(context: CallContext): string | null {
-        if (!context.isOwner || context.readonly) return NOT_YOURS;
+        if (!hasFullControl(context)) return NOT_YOURS;
         const owner = this.#p.owner();
         return owner.kind === 'person' ? null : owner.kind === 'none' ? SIGN_IN : UNSURE;
     }
@@ -142,7 +143,7 @@ export class CouncilPage {
     /** Whether this caller may see each member's vote. */
     #mayRead(store: CouncilStore, council: string, visibility: 'members' | 'owner_only', context: CallContext): boolean {
         const owner = this.#p.owner();
-        return visibility === 'members' || (context.isOwner && owner.kind === 'person' && store.charter(council)!.owners.includes(owner.id));
+        return visibility === 'members' || ((context.isOwner || hasFullControl(context)) && owner.kind === 'person' && store.charter(council)!.owners.includes(owner.id));
     }
 
     #face(store: CouncilStore | null, id: string): Face {

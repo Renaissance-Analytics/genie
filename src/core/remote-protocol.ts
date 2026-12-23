@@ -619,6 +619,8 @@ export interface CallContext {
     readonly label: string;
     /** This machine's own Genie client itself (PreAuth `own`), never a page in its window; absent for everyone else. */
     readonly own?: true;
+    /** The person at the host has set them to watch only (Tynn #732); absent = they have what the link gives. */
+    readonly viewOnly?: true;
 }
 
 /** A call nobody vouched for: no owner, reads only, and a workspace id no workspace has (`null` would be the whole host). */
@@ -632,12 +634,14 @@ export function forwardedCallContext(value: unknown): CallContext {
     if (value === null || typeof value !== 'object') return RESTRICTED_CALL_CONTEXT;
     const v = value as Record<string, unknown>;
     const keys = ['connectionId', 'origin', 'profile', 'isOwner', 'workspaceId', 'readonly', 'label'];
-    if (Object.keys(v).length !== keys.length || !keys.every((k) => k in v)) return RESTRICTED_CALL_CONTEXT;
+    const viewOnly = 'viewOnly' in v;
+    if (Object.keys(v).length !== keys.length + (viewOnly ? 1 : 0) || !keys.every((k) => k in v)) return RESTRICTED_CALL_CONTEXT;
+    if (viewOnly && v.viewOnly !== true) return RESTRICTED_CALL_CONTEXT;
     if (v.origin !== 'remote-window' && v.origin !== 'device' && v.origin !== 'relay') return RESTRICTED_CALL_CONTEXT;
     if (v.profile !== 'mobile' && v.profile !== 'desktop') return RESTRICTED_CALL_CONTEXT;
     if (typeof v.connectionId !== 'string' || typeof v.label !== 'string' || typeof v.isOwner !== 'boolean' || typeof v.readonly !== 'boolean') return RESTRICTED_CALL_CONTEXT;
     if (v.workspaceId !== null && typeof v.workspaceId !== 'string') return RESTRICTED_CALL_CONTEXT;
-    return { connectionId: v.connectionId, origin: v.origin, profile: v.profile, isOwner: v.isOwner, workspaceId: v.workspaceId as string | null, readonly: v.readonly, label: v.label };
+    return { connectionId: v.connectionId, origin: v.origin, profile: v.profile, isOwner: v.isOwner, workspaceId: v.workspaceId as string | null, readonly: v.readonly, label: v.label, ...(viewOnly ? { viewOnly: true as const } : {}) };
 }
 
 /**

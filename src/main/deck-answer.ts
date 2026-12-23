@@ -146,7 +146,7 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
         }
         case 'answer-tynn-approval': {
             // THE PERSON DECIDES IT IN TYNN FROM HERE (Tynn #1184), and this is the only way Genie does.
-            if (!ports.tynnApprovals) throw new Error('only the owner of this Genie, signed in to Tynn here, can answer this');
+            if (!ports.tynnApprovals) throw new Error('only someone with full control of this Genie, signed in to Tynn here, can answer this');
             const approve = command.optionId === TYNN_APPROVE;
             const text = ports.tynnApprovals.isWaiting(command.id) && item.agentId
                 ? approvalNoteText({ what: `“${item.title}”`, outcome: approve ? 'allowed' : 'denied', option: command.optionId, note: command.note }) : null;
@@ -158,7 +158,7 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
         }
         // THE PERSON DECIDES WHAT A COUNCIL COULD NOT, from here (Tynn #866), and this is the only way Genie does.
         case 'answer-council':
-            if (!ports.councilNotices) throw new Error('only the owner of this Genie can answer this');
+            if (!ports.councilNotices) throw new Error('only someone with full control of this Genie can answer this');
             await ports.councilNotices.answer(command.id, command.optionId, command.note);
             break;
         // An approval nobody answered in time (Tynn #1006): its notice goes; there is no verdict to give any more.
@@ -236,7 +236,7 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (!ports.phpPatchNotices?.dismiss(command.id)) throw new Error(`no PHP update item ${command.id}`);
             break;
         case 'answer-compliance':
-            if (!ports.complianceDoor) throw new Error('only the owner of this Genie can answer this');
+            if (!ports.complianceDoor) throw new Error('only someone with full control of this Genie can answer this');
             await ports.complianceDoor.answer(command.id, command.optionId);
             break;
         case 'attach':

@@ -7,6 +7,7 @@ import { LOCAL_FRAME_LIMIT_BYTES } from '../core/local-frame.js';
 import { REMOTE_FRAME_MAX_BYTES, fitRemoteFrame } from '../core/remote-frame.js';
 import { deferLargeVisuals } from '../core/question-visual-parts.js';
 import { AgentPush } from './agent-push.js';
+import { hasFullControl, needsFullControl, ownersAlone } from '../core/full-control.js';
 import { BATON_REFUSAL, type Baton, type PairingPins, type PinEnded } from '../core/remote.js';
 import { isLocalTerminalMethod } from '../core/local-terminals.js';
 import { LocalTerminalServer } from './local-terminal-server.js';
@@ -162,21 +163,27 @@ const COMPANION_DOES_NOT_DRIVE = 'a Take Over window does not drive; the window 
 const COMPANION_TERMINAL_METHODS: readonly string[] = ['terminals.write', 'terminals.resize', 'terminals.close'];
 
 // 'workspaces.create' too: New can create a repository under the host owner's GitHub and declare it on their Tynn (Add workspace parity 11).
-/** What only the host's OWNER may do, whoever the guest is: it adds to the host itself (Tynn #835). */
-const OWNER_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create', 'workspaces.previewAddFromGit', 'workspaces.confirmAddFromGit', 'workspaces.readSource', 'workspaces.stageFromGit', 'workspaces.registerExisting', 'workspaces.buildEnvelope', 'workspaces.discardStaged', 'workspaces.githubRepos', 'workspaces.tynnProjects', 'workspaces.tynnOwnerOptions', 'workspaces.createTynnProject', 'workspaces.importedAgents', 'workspaces.adoptAgent', 'workspaces.previewAddFromTynn', 'workspaces.confirmAddFromTynn', 'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'host.mkdir', 'tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke', 'crashReport.draft', 'crashReport.send', 'providers.chooseProgram',
-    // Something opened on the host's own screen (Tynn #912, 2f-1): its owner's; a share-link guest never puts anything there.
+/**
+ * The host's OWNER alone, whatever a guest was given: who else its links let in. The lock is the other one (host.lock,
+ * and the same two asked through the settings).
+ */
+const HOST_OWNER_ONLY: readonly string[] = ['tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke'];
+const isLock = (args: unknown[]): boolean => { const kind = (args[0] as { kind?: unknown } | null | undefined)?.kind; return kind === 'remote.lock' || kind === 'remote.unlock'; };
+/** What takes FULL CONTROL of the host (core/full-control.ts): it adds to or changes the host itself (Tynn #835). */
+const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create', 'workspaces.previewAddFromGit', 'workspaces.confirmAddFromGit', 'workspaces.readSource', 'workspaces.stageFromGit', 'workspaces.registerExisting', 'workspaces.buildEnvelope', 'workspaces.discardStaged', 'workspaces.githubRepos', 'workspaces.tynnProjects', 'workspaces.tynnOwnerOptions', 'workspaces.createTynnProject', 'workspaces.importedAgents', 'workspaces.adoptAgent', 'workspaces.previewAddFromTynn', 'workspaces.confirmAddFromTynn', 'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'host.mkdir', 'crashReport.draft', 'crashReport.send', 'providers.chooseProgram',
+    // Something opened on the host's own screen (Tynn #912, 2f-1).
     'files.openExternal', 'files.reveal', ...ACCOUNTS_METHODS,
-    // The answer to an elevation's password prompt (Tynn #973): only the owner is ever asked.
+    // The answer to an elevation's password prompt (Tynn #973): only the connection that was asked may answer (its broker).
     'elevation.answer',
     // A council's decisions, members and rules (Tynn #867).
     'councils.act',
-    // Where a workspace's folder is (host split P7): it points the workspace at any folder of the host's disk, so it is the
-    // owner's alone, as adding a folder is. Never a share link's, the shared workspace's own included.
+    // Where a workspace's folder is (host split P7): it points the workspace at any folder of the host's disk, as
+    // adding a folder does. Never a one-workspace link's, the shared workspace's own included.
     'workspaces.relocate',
-    // Moving a workspace (Tynn #1133) copies its folder across the host's disk and trashes the original: the owner's alone,
+    // Moving a workspace (Tynn #1133) copies its folder across the host's disk and trashes the original,
     // its preview (the host's free space) and its progress too.
     'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel',
-    // An agent's app wake cap (Tynn #1053): how often an app may spend the owner's turns; only the owner's own devices set it.
+    // An agent's app wake cap (Tynn #1053): how often an app may spend the owner's turns.
     'agents.setAppWakeCap'];
 /** One of the sign-ins (Tynn #896), checked in one place: #signInRefusal. */
 const isSignIn = (method: string): boolean => (SIGN_IN_METHODS as readonly string[]).includes(method);
@@ -720,6 +727,12 @@ export class RemoteHost {
         return `${this.#hostName} set ${auth.label} to view only`;
     }
 
+    /** Full control of this host (core/full-control.ts), as it stands NOW: a person put on View loses it at once. */
+    #fullControl(connection: Connection): boolean {
+        const auth = connection.auth;
+        return auth !== null && hasFullControl({ ...auth, viewOnly: !connection.local && this.#viewOnly.has(auth.label) });
+    }
+
     /** The owner's kill-switch: every write refused for everyone until unlocked; reads still answer. */
     lock(except: string | null = null): void {
         this.#locked = true;
@@ -760,13 +773,25 @@ export class RemoteHost {
         return ticket;
     }
 
+    /**
+     * A guest's OWN Take Over window: its live ticket was handed to a connection of the same person that has full control
+     * and was let in at this machine, so the person here is not asked a second time. Any other ticket says nothing.
+     */
+    #ownWindow(ticket: string | undefined, pre: PreAuth): boolean {
+        const t = ticket === undefined ? undefined : this.#tickets.get(ticket);
+        if (!t || this.#now() > t.expiresAt) return false;
+        const parent = this.#connections.get(t.parentId);
+        return parent?.auth != null && parent.deviceId === null && !parent.auth.isOwner && this.#fullControl(parent)
+            && parent.auth.label === pre.label && pre.workspaceId === null && !pre.readonly;
+    }
+
     /** A Take Over window's hello: the ticket must be live, its window's, and from the same device or Tynn identity. */
     #redeem(connection: Connection, ticket: string): string | null {
         const t = this.#tickets.get(ticket);
         if (!t || this.#now() > t.expiresAt) return TICKET_SPENT;
         const parent = this.#connections.get(t.parentId);
         const auth = connection.auth!;
-        const same = parent?.auth != null && auth.isOwner && parent.auth.isOwner && !auth.readonly && auth.workspaceId === null
+        const same = parent?.auth != null && auth.isOwner === parent.auth.isOwner && this.#fullControl(parent) && this.#fullControl(connection) && auth.workspaceId === null
             && (parent.deviceId !== null ? connection.deviceId === parent.deviceId : connection.deviceId === null && parent.auth.label === auth.label);
         if (!same) return TICKET_FOREIGN;
         this.#tickets.delete(ticket);
@@ -959,8 +984,9 @@ export class RemoteHost {
              * call is refused ("say hello first"), no event is sent, and the connection is not listed. Deny, no answer
              * within the prompt's life, or the guest hanging up ends it. The answer is given on this machine's own screen
              * only: the request is stripped from what any remote connection sees, and answering it from one is refused.
+             * The Take Over window of a guest already let in is not another guest (#ownWindow).
              */
-            if (!pre.isOwner) {
+            if (!pre.isOwner && !this.#ownWindow(message.companion, pre)) {
                 const asked = this.#confirm.ask({ label: pre.label, from: connection.socket.remoteAddress, guest: { workspace: this.#workspaceName(pre.workspaceId), readonly: pre.readonly } });
                 connection.pendingPair = asked.id;
                 this.#send(connection, { kind: 'pairing', host: this.#hostName, expiresAt: asked.expiresAt, guest: true });
@@ -1020,7 +1046,7 @@ export class RemoteHost {
         const updating = method === 'host.version' || method === 'host.update' || (!(CONTROL_METHOD_LIST as readonly string[]).includes(method) && capabilityOf(method as RemoteMethod) === 'upgrade');
         if (connection.outside !== null && !updating) return { kind: 'result', id, ok: false, reason: connection.outside, code: 'version' };
 
-        if (connection.local && (method === 'baton.take' || method === 'host.lock' || method === 'host.unlock')) return refuse(`${method} is a remote connection control; local windows do not use it`);
+        if (connection.local && (method === 'baton.take' || method === 'host.lock' || method === 'host.unlock')) return refuse(`this Genie window already has control of ${this.#hostName}`);
 
         // A TAKE OVER WINDOW (Tynn #529 part A): reads as any window; types into its one terminal while its window drives.
         const companion = connection.companion;
@@ -1046,7 +1072,7 @@ export class RemoteHost {
          */
         if (isCrossStationMethod(method)) {
             const station = connection.socket.preAuth?.station ?? null;
-            const refusal = connection.local ? `${method} is said by another workstation's host, not by a window` : deliveryAdmission({ isOwner: auth.isOwner, readonly: auth.readonly, station });
+            const refusal = connection.local ? "agent mail between workstations comes from another workstation's host, not from a window" : deliveryAdmission({ isOwner: auth.isOwner, readonly: auth.readonly, station });
             if (refusal) return refuse(refusal);
             // Locked (the owner's kill-switch): mail and receipts are writes, refused like every other; not definite, so
             // the sender keeps them until this host is unlocked (the review of #2180).
@@ -1059,13 +1085,13 @@ export class RemoteHost {
                 return refuse(error instanceof Error ? error.message : String(error));
             }
         }
-        if (connection.stationLink && method !== 'host.version') return refuse(`a link from another workstation's host carries agent mail only; ${method} is not taken from it`);
+        if (connection.stationLink && method !== 'host.version') return refuse(`a link from another workstation's host carries agent mail only; nothing else is taken from it`);
         if (method !== 'host.version') this.#persons.add(connection);
 
         switch (method) {
             // FOLLOWING THE TYNN TAB (P4 family 12, Tynn #561): the local window's own, by subscription.
             case 'tynn.watch': {
-                if (!connection.local) return refuse(`${method} is available only in ${this.#hostName}'s own Genie window`);
+                if (!connection.local) return refuse(this.#ownWindowOnly());
                 const port = this.#api.tynnWatch;
                 const [kind, workspaceId] = args;
                 if (!port) return ok(null);
@@ -1079,7 +1105,7 @@ export class RemoteHost {
                 return ok(id);
             }
             case 'tynn.unwatch': {
-                if (!connection.local) return refuse(`${method} is available only in ${this.#hostName}'s own Genie window`);
+                if (!connection.local) return refuse(this.#ownWindowOnly());
                 const watch = typeof args[0] === 'number' ? connection.tynnWatches.get(args[0]) : undefined;
                 if (!watch) return ok({ unwatched: false });
                 connection.tynnWatches.delete(args[0] as number);
@@ -1097,7 +1123,7 @@ export class RemoteHost {
             case 'files.watch':
             case 'files.unwatch':
             case 'files.watchState': {
-                if (!connection.local) return refuse(`${method} is available only in ${this.#hostName}'s own Genie window`);
+                if (!connection.local) return refuse(this.#ownWindowOnly());
                 if (!this.#connections.has(connection.id)) return refuse('the Files watch connection closed');
                 const views = connection.filesViews ??= new LocalFilesWatches(this.#api.filesWatch);
                 try {
@@ -1107,13 +1133,13 @@ export class RemoteHost {
                 } catch (error) { return refuse(error instanceof Error ? error.message : String(error)); }
             }
             case 'content.release': {
-                if (!connection.local) return refuse(`${method} is available only in ${this.#hostName}'s own Genie window`);
+                if (!connection.local) return refuse(this.#ownWindowOnly());
                 return ok(await connection.content?.releaseAndWait(args[0]) ?? { released: false });
             }
             case 'localUpload.begin':
             case 'localUpload.chunk':
             case 'localUpload.abort': {
-                if (!connection.local) return refuse(`${method} is available only in ${this.#hostName}'s own Genie window`);
+                if (!connection.local) return refuse(this.#ownWindowOnly());
                 if (!this.#connections.has(connection.id)) return refuse('the local upload connection closed');
                 if (!this.#createLocalUploads) return refuse('local staging is not configured on this host');
                 try {
@@ -1126,7 +1152,7 @@ export class RemoteHost {
             case 'page.open':
             case 'page.next':
             case 'page.close': {
-                if (!connection.local) return refuse(`${method} is available only in ${this.#hostName}'s own Genie window`);
+                if (!connection.local) return refuse(this.#ownWindowOnly());
                 if (!this.#connections.has(connection.id)) return refuse('the list connection closed');
                 const pages = connection.pages ??= this.#content(connection).pages;
                 try {
@@ -1138,7 +1164,7 @@ export class RemoteHost {
             case 'blob.open':
             case 'blob.read':
             case 'blob.close': {
-                if (!connection.local) return refuse(`${method} is available only in ${this.#hostName}'s own Genie window`);
+                if (!connection.local) return refuse(this.#ownWindowOnly());
                 if (!this.#connections.has(connection.id)) return refuse('the blob connection closed');
                 const blobs = connection.blobs ??= this.#content(connection).blobs;
                 try {
@@ -1152,11 +1178,11 @@ export class RemoteHost {
                 if (auth.readonly) return refuse(`${auth.label} has read-only access to ${this.#hostName}`);
                 const view = this.#viewOnlyRefusal(connection);
                 if (view) return refuse(view);
-                // `{ force: true }` is Take control (Tynn #529): the owner from anyone; anyone else from anyone but the owner.
+                // `{ force: true }` is Take control (Tynn #529): full control takes it from anyone; anyone else, from anyone without it.
                 const force = (args[0] as { force?: unknown } | undefined)?.force === true;
                 const before = this.#baton.holder()?.connectionId ?? null;
-                const r = this.#baton.take(connection.id, auth.label, { force, isOwner: auth.isOwner });
-                if (!r.ok) return refuse(r.ownerHolds ? `${r.driverLabel} is driving ${this.#hostName}, and only the owner can take control from the owner` : `${r.driverLabel} is driving ${this.#hostName}`);
+                const r = this.#baton.take(connection.id, auth.label, { force, fullControl: this.#fullControl(connection) });
+                if (!r.ok) return refuse(r.fullControlHolds ? `${r.driverLabel} is driving ${this.#hostName}, and only someone with full control of it can take control from them` : `${r.driverLabel} is driving ${this.#hostName}`);
                 if (before !== connection.id) this.#batonChanged(connection.id, auth.label);
                 return ok({ driver: auth.label, mine: true });
             }
@@ -1216,11 +1242,11 @@ export class RemoteHost {
                 return ok({ driver: holder?.label ?? null, mine: holder?.connectionId === connection.id, locked: this.#locked });
             }
             case 'host.lock':
-                if (!auth.isOwner) return refuse(`only the host owner may lock ${this.#hostName}`);
+                if (!auth.isOwner) return refuse(ownersAlone(this.#hostName));
                 this.lock(connection.id);
                 return ok({ locked: true });
             case 'host.unlock':
-                if (!auth.isOwner) return refuse(`only the host owner may unlock ${this.#hostName}`);
+                if (!auth.isOwner) return refuse(ownersAlone(this.#hostName));
                 this.unlock(connection.id);
                 return ok({ locked: false });
             // THE HOST'S VERSION AND WINDOW (Tynn #894), read at any time, so a client sees a host to update while connected.
@@ -1229,12 +1255,13 @@ export class RemoteHost {
                 return ok({ track: offer.track, build: offer.build ?? this.#build, schema: offer.schema, minSchema: offer.minSchema, capabilities: offer.capabilities, windowDays: SUPPORT_WINDOW_DAYS });
             }
             /*
-             * A CLIENT TRIGGERS THE HOST'S UPDATE (Tynn #894; the owner, 2026-11-18). The owner's, from any of their devices;
-             * never a share-link guest's. Not a write on the baton: in conference mode anyone's owner device may ask while
-             * someone else drives, and several asking at once start one update, each told its answer.
+             * A CLIENT TRIGGERS THE HOST'S UPDATE (Tynn #894; the owner, 2026-11-18). Anyone's with full
+             * control. Not a write on the baton: in conference mode they may ask while someone else drives, and several asking at once start one update, each told its answer.
              */
             case 'host.update': {
-                if (!auth.isOwner) return refuse(`only ${this.#hostName}'s owner may update it`);
+                if (!this.#fullControl(connection)) return refuse(needsFullControl(this.#hostName));
+                // The lock stops everybody but the owner, who set it.
+                if (this.#locked && !auth.isOwner) return refuse('this Genie is locked');
                 const running = this.#updating ?? (this.#updating = this.#requestUpdate({ label: auth.label, connectionId: connection.id }).finally(() => { this.#updating = null; }));
                 try { return ok(await running); } catch (error) { return refuse(error instanceof Error ? error.message : String(error)); }
             }
@@ -1250,7 +1277,7 @@ export class RemoteHost {
             }
             case 'activity.watch':
             case 'activity.unwatch': {
-                if (!connection.local) return refuse(`${method} is available only in ${this.#hostName}'s own Genie window`);
+                if (!connection.local) return refuse(this.#ownWindowOnly());
                 const viewId = args[0];
                 if (typeof viewId !== 'string' || viewId.length === 0) return refuse('An activity view id is required.');
                 if (method === 'activity.unwatch') return ok({ unwatched: connection.activityViews.delete(viewId) });
@@ -1274,7 +1301,7 @@ export class RemoteHost {
         }
 
         const capability = capabilityOf(method);
-        if (capability === 'local' && !connection.local) return refuse(`${method} is available only in ${this.#hostName}'s own Genie window`);
+        if (capability === 'local' && !connection.local) return refuse(this.#ownWindowOnly());
 
         // Allow is pressed on THIS machine's screen, never sent from another device — not even the owner's (q_8c07b142).
         if (method === 'features.act' && isAnswerPair(args) && this.#callContext(connection).origin !== 'local-window') return refuse(`a device is allowed on ${this.#hostName}’s own screen, never from another device`);
@@ -1282,7 +1309,7 @@ export class RemoteHost {
         if (method === 'features.act' && isSetMode(args) && this.#callContext(connection).origin !== 'local-window') return refuse(`who may change things on ${this.#hostName} is set on its own screen, never from another device`);
 
         // A phone has no terminals (genie#1346): refused here, before anything on the host is asked.
-        if (connection.profile === 'mobile' && PHONE_REFUSES(method)) return refuse(`${method}: a phone has no terminals; open one on ${this.#hostName}`);
+        if (connection.profile === 'mobile' && PHONE_REFUSES(method)) return refuse(`a phone has no terminals; open one on ${this.#hostName}`);
 
         // A read-only grant (Tynn #838): reads, nothing else.
         if (auth.readonly && capability !== 'read') return refuse(`${auth.label} has read-only access to ${this.#hostName}`);
@@ -1291,39 +1318,44 @@ export class RemoteHost {
             const view = this.#viewOnlyRefusal(connection);
             if (view) return refuse(view);
         }
-        // Only the owner changes the host itself — a guest of the whole host included.
-        if (!auth.isOwner && auth.workspaceId === null && (method === 'features.act' || method.startsWith('updates.'))) return refuse(`${method} changes ${this.#hostName} itself; only its owner can`);
-        if (!auth.isOwner && OWNER_ONLY.includes(method)) return refuse(`${method} changes ${this.#hostName} itself; only its owner can`);
-        // Genie's own scratch terminal (null: the home folder, the tray's) is the host owner's (Tynn #897, 2c-4).
-        if (!auth.isOwner && method === 'terminals.scratch' && isGenieOwnScratch(typeof args[0] === 'string' ? args[0] : null)) return refuse(`Genie’s own terminal on ${this.#hostName} is its owner’s; open the workspace’s`);
+        // The host itself is changed by whoever has FULL CONTROL of it (the owner, 2026-12-23): its owner, or a guest of the
+        // whole workstation with Control. A guest of one workspace answers its own agents' questions (#guestScope), no more.
+        // READING what belongs to it needs no more than being its owner, read-only and on View too; writes were settled above.
+        const full = this.#fullControl(connection);
+        const sees = full || auth.isOwner;
+        if (!auth.isOwner && (HOST_OWNER_ONLY.includes(method) || (full && method === 'features.act' && isLock(args)))) return refuse(ownersAlone(this.#hostName));
+        if (!sees && auth.workspaceId === null && (method === 'features.act' || method.startsWith('updates.'))) return refuse(needsFullControl(this.#hostName));
+        if (!(capability === 'read' ? sees : full) && FULL_CONTROL_ONLY.includes(method)) return refuse(needsFullControl(this.#hostName));
+        // Genie's own scratch terminal (null: the home folder, the tray's) is in no workspace (Tynn #897, 2c-4).
+        if (!full && method === 'terminals.scratch' && isGenieOwnScratch(typeof args[0] === 'string' ? args[0] : null)) return refuse(`Genie’s own terminal on ${this.#hostName} takes full control of the workstation; open the workspace’s`);
         const signIn = this.#signInRefusal(connection, method);
         if (signIn) return refuse(signIn);
-        // A guest browses inside what it was given; the owner, the whole disk (Genie 1's approved scope, Tynn #835).
-        // A guest's picker opens in what it was given, never at the host's home (Tynn #527): the host is not asked.
-        if (!auth.isOwner && method === 'host.home') {
+        // Full control browses the whole disk; anyone else, what they were given (Genie 1's approved scope, Tynn #835).
+        // Their picker opens there too, never at the host's home (Tynn #527): the host is not asked.
+        if (!sees && method === 'host.home') {
             const paths = this.#api.workspacePaths?.() ?? {};
             const given = auth.workspaceId !== null ? paths[auth.workspaceId] : Object.values(paths)[0];
             return ok(typeof given === 'string' ? given : '/');
         }
-        if (!auth.isOwner && method === 'host.listDir') {
+        if (!sees && method === 'host.listDir') {
             const paths = this.#api.workspacePaths?.() ?? {};
             const roots = auth.workspaceId !== null ? [paths[auth.workspaceId]].filter((p): p is string => typeof p === 'string') : Object.values(paths);
             const target = String(args[0] ?? '');
             if (!roots.some((r) => within(target, r))) return refuse(`${target} is outside what this link shares`);
         }
         if (capability === 'host-only') {
-            if (method === 'takeOver') return refuse(`takeOver opens a window on ${this.#hostName}; do it there`);
-            return refuse(`${method} places a view on ${this.#hostName}'s own window; there is nothing to do remotely`);
+            if (method === 'takeOver') return refuse(`Take over opens a window on ${this.#hostName}; do it there`);
+            return refuse(`that places a view in ${this.#hostName}'s own window; there is nothing to do from another machine`);
         }
         if (!connection.local && (capability === 'write' || capability === 'upgrade')) {
-            const may = this.#baton.may(connection.id, capability, { isOwner: auth.isOwner });
+            const may = this.#baton.may(connection.id, capability, { fullControl: full });
             if (!may.ok) return refuse(may.reason);
             if (capability === 'write' && this.#baton.holder() === null) return refuse(`nobody is driving ${this.#hostName}; ${BATON_REFUSAL}`);
         }
-        // Take over from another machine is the OWNER's: its window opens there, on the TUI started here (Tynn #529 A).
-        if (method === 'takeOver' && !auth.isOwner) return refuse(`only the owner of ${this.#hostName} can take over its agents from another machine`);
+        // Take over from another machine takes full control: its window opens there, on the TUI started here (Tynn #529 A).
+        if (method === 'takeOver' && !full) return refuse(needsFullControl(this.#hostName));
         if (auth.workspaceId !== null) {
-            const scoped = this.#guestScope(auth.workspaceId, method, args);
+            const scoped = this.#guestScope(auth.workspaceId, method, args) ?? (method === 'features.act' ? await this.#guestAnswer(connection, auth.workspaceId, args[0]) : null);
             if (scoped) return refuse(scoped);
         }
 
@@ -1356,9 +1388,9 @@ export class RemoteHost {
         let files: Awaited<ReturnType<typeof localFilesArguments>> | null = null, drafts: Awaited<ReturnType<typeof localDraftArguments>> | null = null, artboard: Awaited<ReturnType<typeof localArtboardArguments>> | null = null, response: string | null = null;
         try {
             if (isLocalFilesMethod(method)) { files = await localFilesArguments(method, materialized.args, connection.uploads); response = this.#content(connection).begin(method); }
-            // Tag release (PM G-4, Tynn #937) is the host owner's, as OWNER_ONLY's methods are: its op is repo.call's first
-            // argument, read only once a staged argument array has been taken, so it is checked here and not with OWNER_ONLY.
-            if (!auth.isOwner && repoCallNeedsOwner(method, files?.args ?? materialized.args)) throw new Error(`tagging a release on ${this.#hostName} is its owner's; only its owner can`);
+            // Tag release (PM G-4, Tynn #937) takes full control, as FULL_CONTROL_ONLY's methods do: its op is repo.call's first
+            // argument, read only once a staged argument array has been taken, so it is checked here and not with those.
+            if (!full && repoCallNeedsOwner(method, files?.args ?? materialized.args)) throw new Error(needsFullControl(this.#hostName));
             if (isLocalDraftMethod(method)) {
                 drafts = await localDraftArguments(method, materialized.args, connection.uploads);
                 if (method === 'chatDrafts.load' || method === 'chatDrafts.readFile') response = this.#content(connection).begin(method);
@@ -1423,20 +1455,20 @@ export class RemoteHost {
     /** Who this call came from (Tynn #578): what this host admitted, the door's or the relay's proof, never the hello's say-so. */
     /**
      * THE SIGN-INS' ONE CHECK (Tynn #896): `providerLogin`, `logins.design`, `accounts.switch` and `logins.provider` (the
-     * tray's) start the provider's own login on this host, for its OWNER only (a share-link guest is refused, as Take Over from another machine is). STEP 3
+     * tray's) start the provider's own login on this host, for whoever has full control of it, as Take Over from another machine. STEP 3
      * adds its step-up here (a second factor from a paired device, the owner's choice of which actions need it), and
      * nowhere else.
      */
     #signInRefusal(connection: Connection, method: string): string | null {
         if (!isSignIn(method)) return null;
-        if (!connection.auth?.isOwner) return `only the owner of ${this.#hostName} can sign in to its accounts`;
+        if (!this.#fullControl(connection)) return needsFullControl(this.#hostName);
         return null;
     }
 
     #callContext(connection: Connection): CallContext {
         const auth = connection.auth!, pre = connection.socket.preAuth;
         const origin = connection.local ? (pre?.window === 'main' ? 'local-window' : 'remote-window') : pre ? 'relay' : 'device';
-        return { connectionId: connection.id, origin, profile: connection.profile ?? 'desktop', isOwner: auth.isOwner, workspaceId: auth.workspaceId, readonly: auth.readonly, label: auth.label, ...(connection.local && pre?.own === true ? { own: true as const } : {}) };
+        return { connectionId: connection.id, origin, profile: connection.profile ?? 'desktop', isOwner: auth.isOwner, workspaceId: auth.workspaceId, readonly: auth.readonly, label: auth.label, ...(connection.local && pre?.own === true ? { own: true as const } : {}), ...(!connection.local && this.#viewOnly.has(auth.label) ? { viewOnly: true as const } : {}) };
     }
 
     #content(connection: Connection): LocalFilesContent {
@@ -1521,7 +1553,8 @@ export class RemoteHost {
 
     /** `features.act`'s reply to another device (Tynn #861): a revision for a phone or a snapshot over the cap, else the snapshot as pushed. */
     #actReply(connection: Connection, value: unknown): unknown {
-        if (connection.profile === 'mobile') return { revision: ++this.#featuresRevision };
+        // A guest of one workspace holds none of the workstation's features (#guestScope): told only that it was done.
+        if (connection.profile === 'mobile' || connection.auth?.workspaceId !== null) return { revision: ++this.#featuresRevision };
         let answer = withoutPairRequests(value);
         if (!connection.auth?.isOwner) answer = withoutRemoteSecrets(answer);
         return Buffer.byteLength(JSON.stringify(answer) ?? '') > REMOTE_FRAME_MAX_BYTES - 4 * 1024 ? { revision: ++this.#featuresRevision } : answer;
@@ -1560,14 +1593,14 @@ export class RemoteHost {
             if (this.#api.workspaceOfAgent(agentId) !== workspaceId) return `${agentId} is not in the workspace this link shares`;
         }
         if (WORKSPACE_SCOPED_METHODS.includes(method) && String(args[0] ?? '') !== workspaceId) return `${String(args[0])} is not the workspace this link shares`;
-        if (method === 'features.act' || method.startsWith('updates.')) return `${method} changes ${this.#hostName} itself; a shared workspace cannot`;
+        if (method.startsWith('updates.')) return needsFullControl(this.#hostName);
         // THE WORKSTATION'S OWN (Tynn #688): its features (settings, processes, sites, services, flows, hosting, toolchain)
         // and its update state are the machine's, not the workspace this link shares.
-        if (method === 'features.snapshot') return `${method} is ${this.#hostName}'s own, not part of the workspace this link shares`;
+        if (method === 'features.snapshot') return `the settings and the services of ${this.#hostName} are its own, not part of the workspace this link shares`;
         // The councils (Tynn #867) hold what agents of other workspaces proposed and voted.
         if ((COUNCILS_METHODS as readonly string[]).includes(method)) return `the councils are ${this.#hostName}'s own, not part of the workspace this link shares`;
         // The workstation's roster: hibernating, waking or removing a workspace, or making one govern others.
-        if (GUEST_ROSTER_METHODS.includes(method)) return `${method} changes ${this.#hostName}'s workspaces; the workspace this link shares cannot`;
+        if (GUEST_ROSTER_METHODS.includes(method)) return needsFullControl(this.#hostName);
         // By terminal id: one the host places in this workspace, never another's or one it cannot place.
         if (GUEST_TERMINAL_ID_METHODS.includes(method)) {
             const terminalId = String(args[0] ?? '');
@@ -1585,6 +1618,29 @@ export class RemoteHost {
             if (outside !== undefined) return `${String(outside)} is not in the workspace this link shares`;
         }
         return null;
+    }
+
+    /**
+     * THE ONE THING A GUEST OF ONE WORKSPACE MAY ASK OF `features.act` (the owner, 2026-12-23): answer, put off or dismiss a
+     * question of THAT workspace's agents. Which agent asked is read from this host's own Deck, by the question's id, never
+     * from the copy the window sent. Everything else of it is the workstation's.
+     */
+    async #guestAnswer(connection: Connection, workspaceId: string, asked: unknown): Promise<string | null> {
+        const action = (asked ?? {}) as { kind?: unknown; item?: { id?: unknown } | null; ids?: unknown };
+        const stale = action.kind === 'deck.dismissStale';
+        if (!stale && action.kind !== 'deck.answer' && action.kind !== 'deck.answerForm' && action.kind !== 'deck.dismiss') return needsFullControl(this.#hostName);
+        const ids: readonly unknown[] = stale ? (Array.isArray(action.ids) ? action.ids : []) : [action.item?.id];
+        const items = deckItemsOf(await this.#api.invoke('snapshot', [], this.#callContext(connection))) as ReadonlyArray<{ id?: unknown; source?: unknown; agentId?: unknown }>;
+        const ours = (id: unknown): boolean => {
+            const item = typeof id === 'string' ? items.find((i) => i.id === id) : undefined;
+            return item?.source === 'agent-question' && typeof item.agentId === 'string' && this.#api.workspaceOfAgent(item.agentId) === workspaceId;
+        };
+        return ids.length > 0 && ids.every(ours) ? null : 'that is not a waiting question of an agent in the workspace this link shares';
+    }
+
+    /** What only this machine's own window may do, in words. */
+    #ownWindowOnly(): string {
+        return `that can be done only in ${this.#hostName}'s own Genie window`;
     }
 
     /** Whether the host offers it. Watching starts with the whole ledger; patches follow (core/agent-push-wire.ts). */
@@ -1686,7 +1742,7 @@ export class RemoteHost {
                     push = new LatestPush({ build: () => this.#api.invoke('features.snapshot', [], this.#callContext(c)), deliver: value => {
                         if (this.#connections.get(c.id) !== c || c.auth === null) return;
                         let answer = withoutPairRequests(value);
-                        if (!c.auth.isOwner) answer = this.#forNonOwner('features', answer, c.auth.workspaceId);
+                        if (!c.auth.isOwner) answer = this.#forNonOwner(c, 'features', answer, c.auth.workspaceId);
                         if (answer !== NOT_SENT && c.profile === 'mobile') answer = this.#forPhone(c, 'features', answer);
                         if (answer !== NOT_SENT) {
                             const payload = Buffer.byteLength(JSON.stringify(answer)) > REMOTE_FRAME_MAX_BYTES - 4 * 1024
@@ -1700,7 +1756,7 @@ export class RemoteHost {
             }
             let out: unknown = channel === 'features' ? withoutPairRequests(payload) : payload;
             // Every non-owner, whatever its scope, through ONE deny-by-default filter (pairing vs share link, H2).
-            if (!c.auth.isOwner) out = this.#forNonOwner(channel, out, c.auth.workspaceId);
+            if (!c.auth.isOwner) out = this.#forNonOwner(c, channel, out, c.auth.workspaceId);
             if (out !== NOT_SENT && c.profile === 'mobile') out = this.#forPhone(c, channel, out);
             if (out === NOT_SENT) continue;
             // THE GUARD (P4 family 11): a frame over the door's cap ends a window's whole connection, so a local event that
@@ -1719,12 +1775,13 @@ export class RemoteHost {
      * WHAT A NON-OWNER RECEIVES (SECURITY, pairing vs share link H2). A guest of one workspace: #forGuest. A guest of the
      * whole workstation (a Tynn link with `host:all`) hears every workspace — the snapshot, agents, activity, terminals —
      * and the host's features WITHOUT the remote section's secrets (the live PIN, paired devices, local links,
-     * connections), exactly as its `features.snapshot` call is answered (genie#872). It may not act on updates, so it
-     * does not hear them; any channel not classified here is not sent.
+     * connections), exactly as its `features.snapshot` call is answered (genie#872). With full control it hears the host's
+     * update too, which it may act on; any channel not classified here is not sent.
      */
-    #forNonOwner(channel: string, payload: unknown, workspaceId: string | null): unknown {
+    #forNonOwner(connection: Connection, channel: string, payload: unknown, workspaceId: string | null): unknown {
         if (workspaceId !== null) return this.#forGuest(channel, payload, workspaceId);
         if (channel === 'features') return withoutRemoteSecrets(payload);
+        if (channel === 'updates') return this.#fullControl(connection) ? payload : NOT_SENT;
         if (channel === 'snapshot' || channel === 'activity' || channel === 'terminal-data' || channel === 'terminal-exit' || channel === TYPING_EVENT || channel.startsWith('agent:')) return payload;
         // That the activity history (Tynn #1139) or the councils (Tynn #867) changed: a signal with no rows; the read answers this guest its own.
         if (channel === ACTIVITY_LOG_EVENT || channel === COUNCILS_EVENT) return payload;

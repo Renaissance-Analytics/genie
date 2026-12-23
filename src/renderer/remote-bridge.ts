@@ -11,7 +11,7 @@ import { LOCAL_FRAME_LIMIT_BYTES } from '../core/local-frame.js';
 import type { AgentPushPayload } from '../core/agent-push-wire.js';
 import { ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, TYPING_EVENT, parseMessage, type BatonEvent, type ResultCode, type CompanionEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
 import { NO_FILES, type AgentDetail, type CloneOffersReply, type GenieBridge, type GenieSnapshot, type SignInResult, type UpdateState } from './bridge.js';
-import type { FeatureAction, FeatureData } from './features.js';
+import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from './features.js';
 import { isFeaturesRevision } from '../core/remote-frame.js';
 import { deckActionForWire } from '../core/deck-answer-wire.js';
 import { bytesToBase64 } from '../core/mobile.js';
@@ -248,7 +248,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 const view = hostUpdate(offer, hostOffer);
                 if (!agreed.ok || m.compatible === false) {
                     const reason = !agreed.ok ? `${m.host}: ${agreed.reason}` : typeof m.reason === 'string' ? m.reason : `${m.host} is outside this Genie's support window`;
-                    setState({ host: m.host, isOwner: m.isOwner, hostBuild, lastRefusal: reason, protocol: null, compatible: false, hostUpdate: { ...view, compatible: false } });
+                    setState({ host: m.host, isOwner: m.isOwner, workspaceId: m.workspaceId, readonly: m.readonly === true, viewOnly: m.viewOnly === true, hostBuild, lastRefusal: reason, protocol: null, compatible: false, hostUpdate: { ...view, compatible: false } });
                     resolveReady({ ok: false, reason });
                     return;
                 }
@@ -281,7 +281,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                         const waiter = pending.get(id);
                         pending.delete(id);
                         pendingMethods.delete(id);
-                        waiter?.({ ok: false, reason: `${state.host ?? 'the host'} does not have ${method}: it runs an older Genie`, code: 'unsupported' });
+                        waiter?.({ ok: false, reason: `${state.host ?? 'the host'} runs an older Genie that cannot do this yet; update it`, code: 'unsupported' });
                     }
                     return;
                 }
@@ -769,6 +769,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             act: async (action) => {
                 const result = await actWithImages(deckActionForWire(action), (wire) => read<unknown>('features.act', wire));
                 if (!isFeaturesRevision(result)) return result as FeatureData;
+                // A link to one workspace holds none of the host's features and may not read them: its answer was taken.
+                if (state.workspaceId !== null) return EMPTY_FEATURES;
                 return phone ? (result as unknown as FeatureData) : read<FeatureData>('features.snapshot');
             },
             // Nothing to place on a screen that is not the host's.
