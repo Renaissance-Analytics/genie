@@ -617,8 +617,8 @@ export const CONTROLS: readonly Control[] = [
         repo_signals: ['A log target in infrastructure code with a lock and a time to keep', 'The app\'s role with the right to delete logs', 'An alert for a source that sends nothing'],
         not_in_a_repo: ['The settings of the store as they are now', 'Whether every source is connected'],
         verification: {
-            method: 'On a synthetic stream with production\'s rules, a person tries to change and to delete records as an administrator and as the app. Each try is refused or noticed, and is itself logged elsewhere. The lock on the real store is only read from its settings. One source is silenced in a planned window, and the alert comes in the time you say.',
-            synthetic_target: 'A synthetic log stream. Never the real logs: they may be evidence.',
+            method: 'On a synthetic stream with production\'s rules, a person tries to change and to delete records as an administrator and as the app. Each try is refused or noticed, and is itself logged elsewhere. The lock on the real store is only read from its settings. A synthetic sender, made for this test, stops sending, and the alert for a silent source comes in the time you say; no real collector is turned off.',
+            synthetic_target: 'A synthetic log stream and a synthetic sender. Never the real logs or their collectors: they may be evidence.',
             positive_control: 'A new record is written to the same stream and can be read by those who may.',
             needs_your_go: true,
         },

@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { agentRecord, type AgentId } from '../../src/core/identity.js';
 import type { DriverEvents } from '../../src/core/session.js';
+import type { BuiltinFlowsDeps } from '../../src/main/builtin-flows.js';
 import { ComplianceFiles, type ComplianceFilePorts } from '../../src/main/compliance-files.js';
 import { ComplianceHeld } from '../../src/main/compliance-held.js';
 import { ComplianceHost } from '../../src/main/compliance-host.js';
@@ -30,6 +31,8 @@ export interface ReviewsOver {
     /** Who a person's review goes to. */
     readonly agent?: string | null;
     readonly today?: () => string;
+    /** In place of the look at the files. */
+    readonly look?: BuiltinFlowsDeps['look'];
 }
 
 /** Workspaces `shop` (agents wren and lark) and `other` (finch), in `dir`; called again on the same `dir`, it is the next start of Genie. */
@@ -63,7 +66,7 @@ export async function reviews(dir: string, over: ReviewsOver = {}) {
         resolve: () => ({ kind: 'none' }), agent: () => null,
         supervisor: { start: () => {}, status: () => null, onChange: () => () => {}, readLog: () => null, stop: () => null } as never,
         envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention: {} as never, trust: () => over.trust ?? 'trusted',
-        builtins: { report: (ws, given, agentId, settled) => host.writeReport(ws, given, agentId, settled), answers: { refusal: async () => null, save: async () => { throw new Error('not for a report'); } }, look: (ws) => repoPlaces(join(dir, ws)), mail, runs, review },
+        builtins: { report: (ws, given, agentId, settled) => host.writeReport(ws, given, agentId, settled), answers: { refusal: async () => null, save: async () => { throw new Error('not for a report'); } }, look: over.look ?? ((ws) => repoPlaces(join(dir, ws))), mail, runs, review },
     });
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });
     return {
