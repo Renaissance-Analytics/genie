@@ -60,6 +60,8 @@ export interface BrowserSnapshot extends BrowserState {
     readonly siteLabels?: Readonly<Record<string, string>>;
     /** The host the last address off the dev sites was handed to the person's own browser for (Tynn #741); null: none. */
     readonly handedOff?: string | null;
+    /** It shows another machine's sites (Tynn #1261): this computer's own browser cannot open them. */
+    readonly elsewhere?: true;
 }
 
 export interface GenieBrowserPorts {

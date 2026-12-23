@@ -136,6 +136,11 @@ describe('the tab shows the reason, not the engine’s code', () => {
         expect(there.b.navigate('localhost:5173')).toMatchObject({ ok: false });
     });
 
+    it('that window says it shows another machine, where Open in your browser has nothing to open', () => {
+        expect(browser([], { loopback: false }).b.snapshot().elsewhere).toBe(true);
+        expect(browser([]).b.snapshot().elsewhere, 'CONTROL: this machine’s own').toBeUndefined();
+    });
+
     it('the failure first, then the reason', () => {
         const t = browser();
         t.b.open('tracker.gen');

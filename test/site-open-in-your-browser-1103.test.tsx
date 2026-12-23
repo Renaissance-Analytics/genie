@@ -123,6 +123,11 @@ describe('Genie’s browser bar on a .gen site offers it too', () => {
         expect(chrome('https://shop.gen/cart')).toMatch(/data-browser-nav="open-in-your-browser"/);
     });
 
+    it('a site of another machine: this machine’s own browser cannot reach it, so no button (Tynn #1261)', () => {
+        const there = { ...snapshot('https://shop.gen/cart'), elsewhere: true as const };
+        expect(renderToStaticMarkup(<GenieBrowserChrome snapshot={there} refusal={null} onNavigate={noop} onOpen={noop} onActivate={noop} onClose={noop} onNewTab={noop} onBack={noop} onForward={noop} onReload={noop} onPreset={noop} onSitesMenu={async () => null} onOpenInYourBrowser={async () => ({ ok: true })} />)).not.toMatch(/open-in-your-browser/);
+    });
+
     it('CONTROL: a localhost tab is not a Genie site → no button', () => {
         expect(chrome('http://localhost:3000/')).not.toMatch(/open-in-your-browser/);
     });
