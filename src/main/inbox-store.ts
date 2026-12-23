@@ -107,6 +107,9 @@ export interface StationArrival {
     readonly sentAt: string;
 }
 
+type DeletedKey = Pick<InboxMessage, 'id' | 'seq' | 'sentAt'> & { readonly key: string };
+const DELETED_KEYS_KEPT = 2_000;
+
 interface MailFile {
     messages: InboxMessage[];
     /** participant → seq of the last acknowledged message. */
@@ -116,6 +119,11 @@ interface MailFile {
      * a told batch that reached a deleted message never swallows the next one. Absent = the newest message's seq.
      */
     lastSeq?: number;
+    /**
+     * Named mail (`SendInput.key`) whose thread was deleted, the newest {@link DELETED_KEYS_KEPT} (Tynn #1199): its sender may
+     * send it again, and what the person deleted must not come back. Which mail it was, and nothing of what it said.
+     */
+    deletedKeys?: DeletedKey[];
     /** Genie 1's history import (core/v1-inbox.ts), once it ran — `sawV1: false` is a blind boot, provisional. */
     v1Import?: V1InboxImportRecord;
 }
@@ -307,6 +315,8 @@ export class InboxStore {
             if (gone) removed.push(m);
             return !gone;
         });
+        const named = removed.flatMap(({ key, id, seq, sentAt }): DeletedKey[] => (key === undefined ? [] : [{ key, id, seq, sentAt }]));
+        if (named.length > 0) this.#mail.deletedKeys = [...(this.#mail.deletedKeys ?? []), ...named].slice(-DELETED_KEYS_KEPT);
         const gone = before - this.#mail.messages.length;
         if (gone > 0) {
             await this.#flush(removed);
@@ -338,6 +348,8 @@ export class InboxStore {
         const attachments = await this.#stageAttachments(input.from, input.attachments ?? [], input.workspaceRoot, input.files ?? []);
         const already = input.key === undefined ? undefined : this.#mail.messages.find((m) => m.key === input.key);
         if (already) return already;
+        const deleted = input.key === undefined ? undefined : this.#mail.deletedKeys?.find((d) => d.key === input.key);
+        if (deleted) return { ...deleted, from: input.from, to: input.to, text: input.text, attachments: [], readAt: null, ...(input.app ? { app: input.app } : {}) };
         const seq = Math.max(this.#mail.lastSeq ?? 0, this.#mail.messages.at(-1)?.seq ?? 0) + 1;
         const message: InboxMessage = {
             seq,
@@ -664,6 +676,8 @@ export class InboxStore {
         }, this.#now());
         notes.push(...done.notes);
         const next: MailFile = {
+            // What else the file keeps stays: the highest seq given, and the named mail that was deleted.
+            ...this.#mail,
             messages: [...done.messages, ...this.#mail.messages],
             cursors: { ...done.cursors, ...this.#mail.cursors },
             v1Import: { at: this.#now(), sawV1: true, imported: done.messages.length, kept: done.kept, notes },

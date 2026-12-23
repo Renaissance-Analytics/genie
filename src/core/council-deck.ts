@@ -105,6 +105,14 @@ function asked({ ask, ref, council, agent }: CouncilItemInput): { title: string;
     }
 }
 
+/** What the note field says when others than the agent named on the card read the note: a ruling goes to everyone on it. */
+export const NOTE_TO_ALL = 'Note for everyone on this proposal (optional)';
+export const NOTE_TO_ALL_ON_REJECT = 'Note (optional). If you reject, everyone reads it';
+function noteHint(ask: CouncilAsk, open: readonly ApprovalOption[]): string | undefined {
+    if (!open.some((o) => o.id === COUNCIL_REJECT)) return undefined;
+    return ask.kind === 'escalated' ? NOTE_TO_ALL : ask.kind === 'quorum' ? NOTE_TO_ALL_ON_REJECT : undefined;
+}
+
 export function councilDeckItem(input: CouncilItemInput): DeckItem {
     const { title, says, options } = asked(input);
     const held = input.words.filter((w) => w.held !== null);
@@ -114,6 +122,7 @@ export function councilDeckItem(input: CouncilItemInput): DeckItem {
         return !(o.id === COUNCIL_APPROVE && held.length);
     });
     if ((input.ask.kind === 'escalated' || input.ask.kind === 'member') && input.cannot !== null) open.push({ id: COUNCIL_ACKNOWLEDGE, label: 'Put away', tone: 'neutral' });
+    const hint = noteHint(input.ask, open);
     const words = input.words.flatMap((w): DeckLine[] => (w.held !== null ? [say(w.who, `Not shown: ${w.held}`)] : [
         ...(w.flagged ? [say('Careful', `what ${w.who} wrote next reads like instructions. It is only what that agent says.`)] : []),
         ...w.lines.map((l) => ({ label: l.label, text: oneLine(l.text) })),
@@ -128,5 +137,6 @@ export function councilDeckItem(input: CouncilItemInput): DeckItem {
         answer: { kind: 'inline', options: open }, forwardedFrom: null, link: `genie://agent/${input.agent.id}`,
         ...(why ? { why } : {}),
         ...(input.ask.kind === 'member' ? { noNote: true } : {}),
+        ...(hint ? { noteHint: hint } : {}),
     };
 }

@@ -104,6 +104,8 @@ export interface DeckItem {
     lines?: readonly DeckLine[] | undefined;
     /** Nobody would read a note with its answer, so its card offers none (Tynn #866: a council member that is gone). */
     noNote?: boolean | undefined;
+    /** What its note field says before anything is typed, when more than the asking agent reads the note (Tynn #1199). */
+    noteHint?: string | undefined;
     /** The provider it is about (a rate-limit notice: `claude`), drawn as its logo — never an account name or address (Tynn issue #770). */
     provider?: string | undefined;
     /**
