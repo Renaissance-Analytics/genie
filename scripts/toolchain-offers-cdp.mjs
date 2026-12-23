@@ -16,6 +16,7 @@
  *
  * One picture of each state. Prints a PASS/FAIL line per check, then `### toolchain-offers=PASS|FAIL`; exits non-zero on FAIL.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { execFileSync, spawn } from 'node:child_process';
@@ -127,17 +128,20 @@ class Cdp {
             this.#ws.send(JSON.stringify({ id, method, params }));
         });
     }
-    async evaluate(expression) {
-        const f = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    /** Fixed code, or a function with its values as arguments (cdp-call.mjs). */
+    async evaluate(code, ...args) {
+        const f = typeof code === 'function' ? await callFunction((method, params) => this.send(method, params), code, args)
+            : await this.send('Runtime.evaluate', { expression: code, returnByValue: true, awaitPromise: true });
         if (f.error) throw new Error(`CDP: ${JSON.stringify(f.error)}`);
         if (f.result.exceptionDetails) throw new Error(`page threw: ${f.result.exceptionDetails.exception?.description ?? '?'}`);
         return f.result.result.value;
     }
     close() { this.#ws.close(); }
 }
-async function waitFor(cdp, expression, ms = 30_000, every = 250) {
+/** Until the page says yes. `asked`: fixed code, or [function, ...its values]. */
+async function waitFor(cdp, asked, ms = 30_000, every = 250) {
     for (const until = Date.now() + ms; Date.now() < until;) {
-        if (await cdp.evaluate(expression)) return true;
+        if (await cdp.evaluate(...[asked].flat())) return true;
         await sleep(every);
     }
     return false;
@@ -145,15 +149,15 @@ async function waitFor(cdp, expression, ms = 30_000, every = 250) {
 /** A real mouse click on what the selector finds, scrolled into view first; false when the mouse would not reach it. */
 async function click(cdp, selector) {
     await closeWhatsNew((expression) => cdp.evaluate(expression));
-    const at = await cdp.evaluate(`(() => {
-        const el = document.querySelector(${JSON.stringify(selector)});
+    const at = await cdp.evaluate((sel) => {
+        const el = document.querySelector(sel);
         if (!el) return null;
         el.scrollIntoView({ block: 'center', inline: 'center' });
         const r = el.getBoundingClientRect();
         const x = r.left + r.width / 2, y = r.top + r.height / 2;
         const hit = document.elementFromPoint(x, y);
         return { x, y, reaches: Boolean(hit && (hit === el || el.contains(hit))), under: hit ? hit.outerHTML.slice(0, 120) : null };
-    })()`);
+    }, selector);
     if (!at) { note(`no ${selector} on the page`); return false; }
     if (!at.reaches) { note(`the mouse at ${selector} would reach: ${at.under}`); return false; }
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
@@ -229,7 +233,7 @@ async function open() {
 }
 /** One card in the middle of the window, then the picture. */
 async function shot(name, key = null) {
-    if (key) { await cdp.evaluate(`document.querySelector('[data-tool-card="${key}"]')?.scrollIntoView({ block: 'center' }); true`); await sleep(300); }
+    if (key) { await cdp.evaluate((of) => { document.querySelector(`[data-tool-card="${of}"]`)?.scrollIntoView({ block: 'center' }); }, key); await sleep(300); }
     const s = await cdp.send('Page.captureScreenshot', { format: 'png' });
     if (!s.result?.data) { check(false, `picture-${name}`); return; }
     mkdirSync(OUT, { recursive: true });
@@ -237,12 +241,12 @@ async function shot(name, key = null) {
     note(`picture: ${join(OUT, `${OS}-${name}.png`)}`);
 }
 /** What a card says, and the words on its buttons (the card's own title button apart). */
-const card = async (key) => JSON.parse(await cdp.evaluate(`(() => {
-    const el = document.querySelector('[data-tool-card="${key}"]');
-    if (!el) return 'null';
+const card = (key) => cdp.evaluate((of) => {
+    const el = document.querySelector(`[data-tool-card="${of}"]`);
+    if (!el) return null;
     const buttons = [...el.querySelectorAll('button:not([data-select-tool])')].map((b) => b.textContent.trim());
-    return JSON.stringify({ state: el.dataset.cardState, words: el.textContent.replace(/\s+/g, ' ').trim(), buttons });
-})()`));
+    return { state: el.dataset.cardState, words: el.textContent.replace(/\s+/g, ' ').trim(), buttons };
+}, key);
 const say = (c) => (c === null ? 'no card' : `${c.state}: ${c.words} [${c.buttons.join(' | ')}]`);
 
 let app = launch();
