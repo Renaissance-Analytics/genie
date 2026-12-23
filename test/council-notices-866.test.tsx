@@ -469,6 +469,29 @@ describe('a record that does not check out', () => {
         expect(r.genie.notices.notices()).toHaveLength(1);
     });
 
+    it('WRITTEN TO WHILE A PASS IS READING IT: the pass ends, each mail goes once, and the next pass stops the councils', async () => {
+        const r = await rig();
+        await r.propose();
+        let sent = 0;
+        const { notices, councils } = r.restart({ send: async () => {
+            sent += 1;
+            if (sent === 1) {
+                const db = new DatabaseSync(join(r.home, 'runtime', 'councils.db'));
+                db.exec("INSERT INTO events (seq, text, hash, signature) SELECT max(seq) + 1, text, hash, signature FROM events");
+                db.close();
+            }
+            // A pass that reads the same event for ever has to end here, or this test never would.
+            if (sent === 50) notices.stop();
+        } });
+        const end = councils.store().events().at(-1)!.seq;
+        await notices.tick();
+        expect(sent).toBe(4);
+        expect(() => councils.store().newsAfter(end)).toThrow('changed outside Genie');
+        await notices.tick();
+        expect(notices.notices()).toHaveLength(1);
+        expect(sent).toBe(4);
+    });
+
     it('a file that cannot be opened at all is said the same way', async () => {
         const r = await rig();
         r.restart({ store: () => { throw new Error('file is not a database'); } });
