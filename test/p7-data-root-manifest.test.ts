@@ -326,7 +326,7 @@ describe('completeness 1: every path genie-host.ts joins onto its root or its ru
 const DATA_NAME = /['"`]((?:[\w.@-]+\/)*[\w.@-]*[\w-]\.(?:json|jsonl|db|log|token|sock|pid|toml|pem|crt|key|ini|lock|secret))['"`]/g;
 const NOT_THE_ROOTS: ReadonlyArray<{ readonly why: string; readonly names: readonly string[] }> = [
     { why: 'a workspace’s own files, in the workspace’s folder (the spec’s exception: handoff notes and harness configs are the workspace’s)',
-        names: ['project.json', 'profile.json', '.mcp.json', 'mcp.json', 'settings.local.json', 'config.toml', 'tabs.json', 'genie-trash.json', 'index.json', 'history.jsonl', 'index.lock'] },
+        names: ['project.json', 'profile.json', '.mcp.json', '.lsp.json', 'mcp.json', 'settings.local.json', 'scheduled_tasks.json', 'config.toml', 'tabs.json', 'genie-trash.json', 'index.json', 'history.jsonl', 'index.lock'] },
     { why: 'a project’s package files, read to learn what it runs', names: ['package.json', 'package-lock.json', 'yarn.lock'] },
     { why: 'inside a plugin or GApp package, or the plugin Genie generates for an agent', names: ['genie-package.json', 'plugin.json'] },
     { why: 'files of a runtime Genie installed (under genie2-toolchain/, machine) or of the OS', names: ['php.ini', 'Thumbs.db'] },
