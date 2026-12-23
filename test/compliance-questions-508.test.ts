@@ -215,6 +215,9 @@ describe('a ninth question', () => {
         ['How long is a HITRUST certificate valid?', 'OBL-HITRUST'],
         ['Is our payment provider PCI DSS compliant?', 'OBL-PCI-DSS'],
         ['Does DORA want a penetration test every year?', 'OBL-DORA'],
+        // All an answer is about is in these, and they still ask something else.
+        ['How do we record consent under the GDPR?', 'OBL-GDPR'],
+        ['Must we record consent under the GDPR for each newsletter?', 'OBL-GDPR'],
     ])('nobody wrote an answer to is not given another one\'s: %s', (question, id) => {
         const got = shows(question);
         expect(got.says).toMatch(/nobody has written an answer/i);
@@ -240,6 +243,7 @@ describe('the records behind it', () => {
         const broken = (see: string[]) => validateCompliance({ ...SHIPPED, obligations: SHIPPED.obligations.map((o) => (o.id === 'OBL-HITRUST' ? { ...o, answers: [{ ask: 'A?', answer: 'B.', source_ids: ['SRC-HITRUST-LEVELS'], see: see as `OBL-${string}`[] }] } : o)) }).map((p) => `${p.code} ${p.id} ${p.path}`);
         expect(broken(['OBL-GONE'])).toEqual(['link OBL-HITRUST answers[0].see[0]']);
         expect(broken(['SRC-HIPAA-RULES'])).toEqual(['link OBL-HITRUST answers[0].see[0]']);
+        expect(broken('OBL-HIPAA' as never)).toEqual(['missing OBL-HITRUST answers[0].see']);
         expect(broken(['OBL-HIPAA'])).toEqual([]);
     });
 
