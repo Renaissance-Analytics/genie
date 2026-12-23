@@ -100,7 +100,8 @@ describe('who is a guest', () => {
         // Control of the whole workstation is full control: the owner's own buttons.
         const whole = { ...one, workspaceId: null };
         expect(siteGuestOf(whole)).toBeUndefined();
-        expect([siteGuestOf({ ...whole, readonly: true }), siteGuestOf({ ...whole, viewOnly: true })]).toEqual(['look', 'look']);
+        expect([siteGuestOf({ ...whole, readonly: true }), siteGuestOf({ ...whole, viewOnly: true }), siteGuestOf({ ...whole, locked: true })]).toEqual(['look', 'look', 'look']);
+        expect(siteGuestOf({ ...whole, isOwner: true, locked: true }), 'the lock is the owner’s own').toBeUndefined();
     });
 });
 

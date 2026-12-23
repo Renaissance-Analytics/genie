@@ -279,10 +279,14 @@ describe('who opens no site at all', () => {
         expect((await v.ask('tracker.gen')).status).toBe(200);
     });
 
-    it('a guest of one workspace while this machine is locked', async () => {
-        const v = await viewer(ONE);
+    it('any guest while this machine is locked, control of the whole workstation too; not the owner', async () => {
+        const [one, whole, owner] = [await viewer(ONE), await viewer({ ...WHOLE, sub: 'user_3', name: 'finch' }), await viewer(OWNER)];
         host.remote.lock();
-        await refused(v, 'tracker.gen', 'studio is locked');
+        await refused(one, 'tracker.gen', 'studio is locked');
+        await refused(whole, 'tracker.gen', 'studio is locked');
+        expect((await owner.ask('tracker.gen')).status, 'CONTROL: the owner').toBe(200);
+        host.remote.unlock();
+        expect((await whole.ask('tracker.gen')).status, 'unlocked').toBe(200);
     });
 
     it('a guest of a machine that serves no sites', async () => {
@@ -320,11 +324,14 @@ describe('an open stream ends with the permission', () => {
         await until(s.ended, 'the stream ended');
     });
 
-    it('this machine is locked', async () => {
-        const v = await viewer(ONE);
-        const s = await v.stream('tracker.gen');
+    it('this machine is locked: every guest’s, control of the whole workstation too; the owner’s runs on', async () => {
+        const viewers = [await viewer(ONE), await viewer({ ...WHOLE, sub: 'user_3', name: 'finch' }), await viewer(OWNER)];
+        const [one, whole, owner] = [await viewers[0]!.stream('tracker.gen'), await viewers[1]!.stream('tracker.gen'), await viewers[2]!.stream('tracker.gen')];
         host.remote.lock();
-        await until(s.ended, 'the stream ended');
+        await until(one.ended, 'the stream of a link to one workspace ended');
+        await until(whole.ended, 'the stream of a link to the whole workstation ended');
+        await settle(100);
+        expect(owner.ended(), 'the owner’s').toBe(false);
     });
 
     it('the person is set to view only; another person’s stream runs on', async () => {
