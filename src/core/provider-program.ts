@@ -124,7 +124,8 @@ function installed(provider: string, ports: ProviderProgramPorts): string | null
 }
 
 /**
- * What to run for a provider: the person's choice, then Genie's copy (provider-copies.ts), then what PATH has.
+ * What to run for a provider: the person's choice, then Genie's copy (provider-copies.ts), then what PATH has, then the
+ * person's own copy in the vendor's place.
  * `default`: leave it to the driver (not Windows, an .exe or npm shim comes first on PATH, or
  * nothing is there, which the driver says in its own words). `wrapper`: a batch file Genie found nothing behind.
  */
@@ -134,8 +135,10 @@ export function resolveProviderProgram(provider: string, ports: ProviderProgramP
     const chosen = win ? ports.chosen(provider) : null;
     if (chosen !== null && WHOLE.test(chosen) && PROGRAM.test(chosen) && ports.isFile(chosen)) return { kind: 'found', path: chosen, using: mine?.file.toLowerCase() === chosen.toLowerCase() ? 'genie' : 'chosen' };
     if (mine?.ours) return { kind: 'found', path: mine.file, using: 'genie' };
-    if (!win) return { kind: 'default' };
     const first = firstOnPath(provider, ports);
+    // The person's own in the vendor's place, and none on PATH: that one, by its whole path, as the driver would not find it.
+    if (mine !== null && first === null) return { kind: 'found', path: mine.file, using: 'path' };
+    if (!win) return { kind: 'default' };
     if (first === null || !/\.(cmd|bat)$/i.test(first)) return { kind: 'default' };
     const text = ports.readText(first);
     if (NPM_SHIM.test(text)) return { kind: 'default' };

@@ -1,3 +1,4 @@
+import { AgentReadLine, AgentReadState, type AgentReadProblem } from './components/AgentReadState.js';
 import { readOnlyTerminals } from './read-only-terminals.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { chatSubjectInScope, routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
@@ -180,6 +181,11 @@ export interface ShellProps {
     agentDetail: AgentDetail | null;
     /** Whether `agentDetail` has been looked up yet — `null` alone cannot say. */
     agentResolved: boolean;
+    /** Why the agent on the page, and the one in the chat, could not be read, or are not kept up (Tynn #1260). */
+    agentProblem?: AgentReadProblem | undefined;
+    chatProblem?: AgentReadProblem | undefined;
+    /** Why the agents and workspaces themselves could not be read, or are not kept up (Tynn #1260). */
+    listProblem?: AgentReadProblem | undefined;
     selectedRowId: string | null;
     /** The chat thread the route names, when it names one. */
     chatThread: ChatThread | null;
@@ -475,6 +481,9 @@ export function Shell({
     onBrowserBounds,
     agentDetail: suppliedAgentDetail,
     agentResolved,
+    agentProblem,
+    chatProblem,
+    listProblem,
     selectedRowId,
     chatThread,
     onChatWindowLines,
@@ -1010,6 +1019,12 @@ export function Shell({
                 <OnPageContext.Provider value={tell}>
                 {/* What is typed in, focused or scrolled to comes to above the cards at the page's foot (ToastColumn.tsx; Tynn #1250). */}
                 <main className="min-w-0 flex-1 overflow-auto scroll-pb-[var(--toast-clear,0px)]">
+                    {/* THE LIST ITSELF COULD NOT BE READ (Tynn #1260): said, in place of loading for good; over a list that stands still, one line. */}
+                    {listProblem ? (snapshot.workspaces === null ? (
+                        <div data-surface="agents-unread" className="flex h-full flex-col items-center justify-center">
+                            <AgentReadState name={remoteShown?.host ?? 'This machine'} what="agents" problem={listProblem} />
+                        </div>
+                    ) : <div data-surface="agents-stale" className="sticky top-0 z-10 bg-[var(--bg-1)]"><AgentReadLine name={remoteShown?.host ?? 'This machine'} problem={listProblem} /></div>) : null}
                     {/*
                      * A route this build cannot serve renders NOTHING here, and `App` redirects
                      * it. The alternative — a surface frame with an empty body — is the one
@@ -1043,7 +1058,7 @@ export function Shell({
                      * steps); the Dashboard's own invitation would stack a second one under it — measured on the
                      * board audit. The skeleton (`workspaces === null`) still belongs to the Dashboard.
                      */}
-                    {canServe && parsed.surface === 'dashboard' && (snapshot.workspaces === null || snapshot.workspaces.length > 0 || !!snapshot.hibernatedWorkspaces?.length) ? (
+                    {canServe && parsed.surface === 'dashboard' && ((snapshot.workspaces === null && !listProblem) || (snapshot.workspaces?.length ?? 0) > 0 || !!snapshot.hibernatedWorkspaces?.length) ? (
                         <ErrorBoundary surface="Dashboard">
                         <Dashboard
                             pulsing={pulsingWorkspaces}
@@ -1255,6 +1270,7 @@ export function Shell({
                                 terminalsReadOnly={readOnly}
                             />
                             </ErrorBoundary>
+                            {agentProblem || agentDetail.rowsPending === true ? <AgentReadLine key={`${parsed.agentId}:${agentProblem ? 'problem' : 'reading'}`} name={agentDetail.agent.name} problem={agentProblem} /> : null}
                         </div>
                     ) : null}
 
@@ -1359,6 +1375,12 @@ export function Shell({
                      * stale address is the one state a person cannot recover from without
                      * knowing a shortcut.
                      */}
+                    {/* STILL READ, OR NOT READABLE (Tynn #1260): never a blank page. */}
+                    {canServe && parsed.surface === 'agent' && !agentResolved && !agentDetail ? (
+                        <div data-surface="agent-reading" className="flex h-full flex-col items-center justify-center">
+                            <AgentReadState key={parsed.agentId} name={snapshot.agents.find((a) => a.id === parsed.agentId)?.name ?? 'This agent'} problem={agentProblem} />
+                        </div>
+                    ) : null}
                     {canServe && parsed.surface === 'agent' && agentResolved && !agentDetail ? (
                         <div data-surface="agent-unknown" className="flex h-full flex-col items-center justify-center gap-3 text-[13px] text-[var(--fg-3)]">
                             <p>
@@ -1448,6 +1470,7 @@ export function Shell({
                         onInserted={onInserted}
                         onWindowLines={onChatWindowLines}
                         onRetryEarlier={onChatRetryEarlier}
+                        readProblem={chatProblem}
                         dockWidth={chatDockDrawn}
                         onDockWidth={setChatDockWidth}
                         contextUsage={chatThread ? composerMeter(chatSession) : null}

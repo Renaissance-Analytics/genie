@@ -86,7 +86,7 @@ describe('what is left after an Approve', () => {
 
 describe('in the window', () => {
     function Window({ snapshot }: { snapshot: GenieSnapshot }) {
-        const { alertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems);
+        const { alertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems, snapshot.agents);
         useAlerts(snapshot, { notification_sounds: true }, showAlert, undefined);
         return <AlertToasts toasts={alertToasts} onDismiss={dismissAlert} />;
     }

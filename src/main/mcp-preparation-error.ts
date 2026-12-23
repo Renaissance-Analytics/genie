@@ -1,3 +1,4 @@
+import { PREPARATION_FAILED } from '../core/claude-start-failure.js';
 import { supervisorFailureWords } from '../core/supervisor-failure.js';
 
 const MESSAGES = {
@@ -26,5 +27,5 @@ export function mcpPreparationMessage(error: unknown): string {
     const supervisor = supervisorFailureWords(error);
     if (supervisor !== null) return `${supervisor}.`;
     return error instanceof McpPreparationError && Object.hasOwn(MESSAGES, error.code) ? MESSAGES[error.code]
-        : 'The agent could not prepare its private MCP connection. Restart to try again.';
+        : PREPARATION_FAILED;
 }

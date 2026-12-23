@@ -71,6 +71,9 @@ describe('the stack: one, then "+N more" (Tynn #1255)', () => {
         const last = items(1);
         const folded = toastReducer(toastReducer(run([{ kind: 'items', items: five, dnd: false }]), { kind: 'expand', on: true }), { kind: 'items', items: last, dnd: false });
         expect(toastView(folded, last).expanded).toBe(false);
+        // And it stays folded: what comes later is one card and a count, not a list nobody opened (Tynn #1255).
+        const later = toastView(toastReducer(folded, { kind: 'items', items: items(4), dnd: false }), items(4));
+        expect([later.expanded, later.shown.length, later.more]).toEqual([false, 1, 3]);
     });
 });
 

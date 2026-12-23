@@ -253,7 +253,8 @@ describe('the card: the button, the confirm, the go-ahead', () => {
         expect(button?.textContent).toBe('Update system, then install PHP');
         expect(q('[data-system-update-confirm]')).toBeNull();
         act(() => button!.click());
-        expect(sent).toEqual([]);
+        // Something is not installed here, so the open page has it looked for again: that one check, and nothing until the confirm.
+        expect(sent).toEqual([{ kind: 'toolchain.check' }]);
         const confirm = q('[data-system-update-confirm="php"]')!;
         expect(confirm.textContent).toContain('Genie updates 2 packages on this computer, then installs PHP. It asks for your password once.');
         // The list behind a disclosure.
@@ -274,10 +275,10 @@ describe('the card: the button, the confirm, the go-ahead', () => {
         act(() => q('[data-action="toolchain-system-update"]')!.click());
         act(() => q('[data-action="toolchain-system-update-cancel"]')!.click());
         expect(q('[data-system-update-confirm]')).toBeNull();
-        expect(sent).toEqual([]);
+        expect(sent).toEqual([{ kind: 'toolchain.check' }]);
         act(() => q('[data-action="toolchain-system-update"]')!.click());
         act(() => q('[data-action="toolchain-system-update-confirm"]')!.click());
-        expect(sent).toEqual([{ kind: 'toolchain.install', tool: 'php', consent: true, systemUpdate: true }]);
+        expect(sent).toEqual([{ kind: 'toolchain.check' }, { kind: 'toolchain.install', tool: 'php', consent: true, systemUpdate: true }]);
     });
 
     it('an Update refused the same way offers "Update system, then update Git"; confirming sends the update with the go-ahead', () => {

@@ -41,9 +41,12 @@ export async function fixStart(agentId: string, fix: StartFix, actions: StartFix
     const told = (r: Answer): StartFixAnswer => (r.ok ? { ok: true } : { ok: false, reason: r.reason });
     if (fix === 'sign-in') return told(await actions.signIn(agentId));
     if (fix === 'new-conversation') return told(await actions.fresh(agentId));
-    if (fix === 'update') {
-        const update: FeatureAction = { kind: 'toolchain.update', tool: 'claude-code' };
-        const refused = toolchainRefusalOf(update, await actions.act(update));
+    // An install is what the Toolchain page's Install does; the press is the go-ahead.
+    const tools: FeatureAction | null = fix === 'update' ? { kind: 'toolchain.update', tool: 'claude-code' }
+        : fix === 'install-claude-code' ? { kind: 'toolchain.install', tool: 'claude-code', consent: true }
+        : fix === 'install-codex' ? { kind: 'toolchain.install', tool: 'codex', consent: true } : null;
+    if (tools !== null) {
+        const refused = toolchainRefusalOf(tools, await actions.act(tools));
         if (refused) return { ok: false, reason: refused.reason };
         // The update restarts the agents it stopped; this one was not running, so it is started here.
     }
