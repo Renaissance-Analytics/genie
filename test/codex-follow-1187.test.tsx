@@ -471,7 +471,7 @@ describe('in Settings', () => {
         const view = { ...accountsView([{ id: ID, provider: 'codex', label: 'Studio', identity: { email: 'studio@example.invalid', plan: null } }], [], { codex: ID })[0]!, follow };
         act(() => tree.render(<AccountsSettings snapshot={{ providers: [view], offers: [] }} offerWindows="both" onSetOfferWindows={() => {}} onAct={onAct} now={0} />));
         const block = place.querySelector('[data-account-settings-follow="codex"]')!;
-        expect(block.textContent).toContain('Your hooks, the notify command, environment variables and your own MCP servers stay with Main.');
+        expect(block.textContent).toContain('Your hooks, the notify command, your saved presets, environment variables and your own MCP servers stay with Main.');
         expect(block.textContent).toContain('Hooks are off on your other accounts, a project\'s and a plugin\'s too, and');
         expect(block.textContent).toContain('a plugin\'s MCP server is off there until you turn it on.');
         const row = block.querySelector('[data-follow-server="pack@m/notes"]')!;
