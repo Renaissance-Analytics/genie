@@ -24,6 +24,8 @@ const key = readFileSync(keyFile, 'utf8').trim();
 const platform = process.platform === 'win32' ? 'win32' : 'linux';
 const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+/** The added permission, in the words the person approved. */
+const FREE_USE = 'Added permission: free use for everyone Anyone, companies included, may install and use Genie for free, also at work and for paid work. This does not allow selling Genie, or offering it or a changed copy as a paid product or service.';
 let failed = 0;
 const say = (ok: boolean, line: string) => { console.log(`### ${ok ? 'OK  ' : 'FAIL'} ${line}`); if (!ok) failed++; };
 
@@ -58,6 +60,9 @@ for (const stem of stems) {
     const packed = (path: string) => entries.find((e) => e.path === path)?.data.toString('utf8') ?? '';
     const [licence, notice, others] = licencePaths(track) as [string, string, string];
     say(packed(licence).includes('# PolyForm Noncommercial License 1.0.0') && packed(licence).includes('Added conditions: no rebranding'), `${stem}: carries Genie's licence (${licence})`);
+    say(packed(licence).replace(/\s+/g, ' ').includes(FREE_USE), `${stem}: its licence lets everyone use Genie for free`);
+    say(packed(licence) === readFileSync('LICENSE', 'utf8') && packed(notice) === readFileSync('NOTICE', 'utf8'), `${stem}: its licence and notices are the repository's`);
+    say(packed(licence).includes('\nCopyright (c) 2026 Renaissance Analytics\n') && !/wish ?born/i.test(packed(licence) + packed(notice)), `${stem}: its licence names Renaissance Analytics`);
     say(packed(notice).includes('MIT License') && packed(notice).includes('SIL OPEN FONT LICENSE') && packed(notice).includes('Creative Commons Zero'), `${stem}: carries the notices of the parts others made (${notice})`);
     // What others made (Tynn #1202): the list this build made, whole, and in it what this package is known to hold.
     const list = packed(others);
