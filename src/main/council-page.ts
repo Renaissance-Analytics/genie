@@ -9,7 +9,7 @@ import { COUNCILS_METHODS, type CallContext, type CouncilsMethod, type RemoteMet
 import { secretIn } from '../core/secret-scan.js';
 import { flagsIn, heldBack, wordsIn, wordsOf, type CouncilDesk, type DeskPorts } from './council-desk.js';
 import { makeCouncil } from './council-maker.js';
-import { REASONS } from './council-notices.js';
+import { noteRefusal, REASONS } from './council-notices.js';
 import type { CannotCheck, OwnerAct, OwnerProof, OwnerProofs } from './owner-proof.js';
 import type { Council, CouncilOwner, CouncilStore, Member, OwnerAsk, SaidVote } from './council-store.js';
 
@@ -306,8 +306,9 @@ export class CouncilPage {
         if (!view.can.includes(action.kind)) return no(view.cannot ?? `${p.ref} has moved on, so there is nothing to ${action.kind} here now.`);
         const reason = action.reason.trim();
         if (needsReason(action.kind, toAcknowledge(view).length) && !reason) return no('Say why.');
-        const rule = secretIn(reason);
-        if (rule !== null) return no(`Your words hold what looks like ${rule}, and agents would read them. Nothing was recorded.`);
+        // The members read these words, as they read a note on the Deck: the same check (Tynn #1199).
+        const refusal = await noteRefusal(reason, store.members(council.id).flatMap((m) => (m.state === 'removed' ? [] : this.#p.agent(m.member) ?? [])), (workspace) => this.#p.env(workspace), false);
+        if (refusal !== null) return no(refusal);
         const { shown } = action;
         if (shown.round !== (view.round?.round ?? null) || shown.digest !== (view.round?.digest ?? null)) return no(`${p.ref} has changed since you opened it. Read it again, then decide.`);
         if (action.kind === 'start') await store.letStart(council.id, p.ref, reason);

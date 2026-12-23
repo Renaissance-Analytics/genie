@@ -123,6 +123,22 @@ describe('an owner approves alone', () => {
         expect(await r.act(action)).toEqual({ ok: true });
     });
 
+    it('a reason with a value of a member’s env is refused by its name, before the person is asked (#1199)', async () => {
+        const p = person();
+        const r = await councilPageRig({ ...GATE, check: p.check });
+        const ref = await r.propose();
+        const action = await r.decision('approve', ref), value = ['plain', 'words', 'of', 'an', 'env'].join('-');
+        r.world.env = async (workspace) => (workspace === 'ws-b' ? [['API_KEY', value]] : []);
+        const before = r.store().events().length;
+        const refused = await r.act({ ...action, reason: `Use ${value} for it.` });
+        expect(refused).toMatchObject({ ok: false, reason: expect.stringContaining('API_KEY in the env of name-b’s workspace') });
+        expect(JSON.stringify(refused)).not.toContain(value);
+        expect(p.asked).toEqual([]);
+        expect(r.store().events()).toHaveLength(before);
+        expect(await r.act(action)).toEqual({ ok: true });
+        expect(p.asked).toHaveLength(1);
+    });
+
     it('what changed while the person was being asked is refused: another person, or a vote that began', async () => {
         let meanwhile = async (): Promise<void> => {};
         const r = await councilPageRig({ ...GATE, charter: { owners: [PERSON, 'person-2'] }, check: person(async () => { await meanwhile(); return true; }).check });

@@ -11,6 +11,7 @@ import { secretIn, type EnvValues } from '../core/secret-scan.js';
 import { flagsIn, heldBack, type Me } from './council-desk.js';
 import { councilSlug, type CouncilOwner } from './council-store.js';
 import type { CouncilPlan } from './council-maker.js';
+import { noteRefusal } from './council-notices.js';
 import { runtimeDir } from './paths.js';
 import { writeJsonAtomic } from './store.js';
 
@@ -151,8 +152,12 @@ export class CouncilRequests {
         if (!k) throw new Error(DECK_ITEM_GONE);
         const offered = (): boolean => { const { answer } = this.#item(k); return answer.kind === 'inline' && answer.options.some((o) => o.id === optionId); };
         if (!offered()) throw new Error(this.#cannot(k) ?? `${optionId} is not an answer to this`);
-        const rule = secretIn(note);
-        if (rule !== null) throw new Error(`Your note holds what looks like ${rule}, and an agent would read it. Nothing was done: take it out and answer again.`);
+        // Only the agent that asked reads the note.
+        const asker = this.#p.agent(k.asker.id);
+        const refusal = await noteRefusal(note, asker ? [asker] : [], (workspace) => this.#p.env(workspace), true);
+        if (refusal !== null) throw new Error(refusal);
+        // It may have been answered while that was read.
+        if (now() !== k || !offered()) throw new Error(now() ? this.#cannot(k) ?? 'This has changed since you read it. Read it again, then answer.' : DECK_ITEM_GONE);
         if (optionId === COUNCIL_CLOSE) return this.#end(k, { council: null, note, failed: [], unfinished: true });
         if (optionId !== COUNCIL_APPROVE) return this.#end(k, { council: null, note, failed: [] });
         await this.#look(k);
