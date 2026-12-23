@@ -98,9 +98,11 @@ const browserStorage = (): Store | null => {
  * The column with its width: read from this device, dragged live, written once when the drag ends (as the chat's edge,
  * ChatFlyout). Dragged well past its floor it collapses (`onCollapse`), the same as its toggle.
  */
-export function PlanColumn({ storage: storageProp, onCollapse, ...view }: Omit<PlanColumnViewProps, 'width' | 'onResizeStart' | 'onResizeKey' | 'onResetWidth'> & { storage?: Store | null | undefined; onCollapse?: (() => void) | undefined }) {
+export function PlanColumn({ storage: storageProp, onCollapse, room = null, ...view }: Omit<PlanColumnViewProps, 'width' | 'onResizeStart' | 'onResizeKey' | 'onResetWidth'> & { storage?: Store | null | undefined; onCollapse?: (() => void) | undefined; /** The widest it may be drawn now (core/agent-columns.ts); the saved width is kept. */ room?: number | null | undefined }) {
     const storage = storageProp === undefined ? browserStorage() : storageProp;
-    const [width, setWidth] = useState(() => readPlanWidth(storage));
+    const [saved, setWidth] = useState(() => readPlanWidth(storage));
+    const fit = (w: number): number => (room === null ? w : Math.min(w, room));
+    const width = fit(saved);
     const onResizeStart = (e: ReactPointerEvent<HTMLDivElement>) => {
         e.preventDefault();
         const startX = e.clientX;
@@ -110,18 +112,18 @@ export function PlanColumn({ storage: storageProp, onCollapse, ...view }: Omit<P
         const onMove = (ev: PointerEvent) => {
             const next = planDragWidth(from, ev.clientX - startX);
             collapse = next === 'collapse';
-            if (next !== 'collapse') { last = next; setWidth(next); }
+            if (next !== 'collapse') { last = fit(next); setWidth(last); }
         };
         const onUp = () => {
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
             if (collapse && onCollapse) {
                 // Collapsed: the width it had before the drag is the one it comes back at.
-                setWidth(from);
+                setWidth(saved);
                 onCollapse();
                 return;
             }
-            writePlanWidth(storage, last);
+            if (last !== from) writePlanWidth(storage, last);
         };
         window.addEventListener('pointermove', onMove);
         window.addEventListener('pointerup', onUp);
@@ -130,7 +132,8 @@ export function PlanColumn({ storage: storageProp, onCollapse, ...view }: Omit<P
         const step = e.key === 'ArrowLeft' ? 16 : e.key === 'ArrowRight' ? -16 : 0;
         if (step === 0) return;
         e.preventDefault();
-        const next = clampPlanWidth(width + step);
+        const next = fit(clampPlanWidth(width + step));
+        if (next === width) return;
         setWidth(next);
         writePlanWidth(storage, next);
     };

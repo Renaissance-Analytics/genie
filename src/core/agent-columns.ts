@@ -20,6 +20,11 @@ export interface AgentColumns {
 }
 
 /** `view`: the view's own width, `null` or 0 before it is measured. `strip`: what the closed right column takes. */
-export function agentColumns(_: { view: number | null; turns: boolean; plan: boolean; strip: number }): AgentColumns {
-    return { turns: 'full', planRoom: null };
+export function agentColumns({ view, turns, plan, strip }: { view: number | null; turns: boolean; plan: boolean; strip: number }): AgentColumns {
+    if (view === null || view <= 0) return { turns: 'full', planRoom: null };
+    const room = view - strip;
+    const planTakes = plan && view >= PLAN_HIDDEN_BELOW ? PLAN_WIDTH_DEFAULT : 0;
+    const full = room - planTakes - INDEX_FULL_WIDTH >= WORK_KEEP;
+    const left = room - (turns ? (full ? INDEX_FULL_WIDTH : INDEX_NUMBERS_WIDTH) : 0);
+    return { turns: full ? 'full' : 'numbers', planRoom: Math.max(PLAN_WIDTH_MIN, left - WORK_KEEP) };
 }
