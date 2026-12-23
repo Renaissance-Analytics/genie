@@ -108,7 +108,7 @@ const PLACE: Readonly<Record<string, SectionId>> = {
     // Beside it (Tynn #1089).
     when_active_account_out: 'providers',
     // Under a provider's accounts (Tynn #1182).
-    account_settings_follow: 'providers',
+    account_settings_follow: 'providers', account_plugin_servers: 'providers',
 };
 
 /** The page a setting is on, or `null` when it is not drawn. Every alert sound (and its custom file) is under Notifications. */

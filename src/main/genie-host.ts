@@ -1807,6 +1807,7 @@ async function main(): Promise<void> {
             else if (action.kind === 'submit-code') { if (!claudeSignIns.submitCode(action.requestId, action.code)) return { ok: false, reason: 'That sign-in is no longer waiting for a code.' }; }
             else if (action.kind === 'sign-out') return await signInsOf(action.id).signOut(action.id);
             else if (action.kind === 'follow') { await settingsFollow.choose(action.provider, action.mode, action.parts); accountsChangedNow?.(); }
+            else if (action.kind === 'plugin-server') { await settingsFollow.pluginServer(action.provider, action.id, action.on); accountsChangedNow?.(); }
             else if (action.kind === 'dismiss-left') { await settingsFollow.dismiss(action.provider, action.key); accountsChangedNow?.(); }
             else if (action.kind === 'set-active') {
                 // SWITCH = CHOOSE (Tynn #1011): the account becomes the active one; every agent draws on it from its next clean idle,

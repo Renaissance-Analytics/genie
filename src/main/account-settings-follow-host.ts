@@ -1,9 +1,11 @@
 import type { AccountRecord } from '../core/accounts.js';
 import {
-    ACCOUNT_SETTINGS_FOLLOW_SETTING, ACCOUNT_SETTINGS_LEFT_SETTING, followChoiceOf, followProvider, foundWords, leftBehind, leftSeen, missingStops, withFollowChoice, withLeftSeen,
+    ACCOUNT_PLUGIN_SERVERS_SETTING, ACCOUNT_SETTINGS_FOLLOW_SETTING, ACCOUNT_SETTINGS_LEFT_SETTING, followChoiceOf, followProvider, foundWords, leftBehind, leftSeen, missingStops, pluginServerId, pluginServersOn,
+    uncheckedWords, withFollowChoice, withLeftSeen, withPluginServer,
     type AccountSettingsFollowView, type FollowFound, type FollowMode, type FollowPartId,
 } from '../core/account-settings-follow.js';
 import { applyClaudeFollow, findClaudeSettings } from './claude-settings-follow.js';
+import { applyCodexFollow, findCodexSettings } from './codex-settings-follow.js';
 
 /**
  * THE PERSON'S SETTINGS, FOLLOWING A SWITCH (Tynn #1182): the choice kept, the accounts' folders made to match it, and what the
@@ -13,10 +15,10 @@ import { applyClaudeFollow, findClaudeSettings } from './claude-settings-follow.
  * added here and in core/account-settings-follow.ts, and nothing else changes.
  */
 export interface SettingsFollower {
-    readonly apply: (input: { readonly main: string; readonly dir: string; readonly parts: readonly FollowPartId[] }) => { problems: string[] };
+    readonly apply: (input: { readonly main: string; readonly dir: string; readonly parts: readonly FollowPartId[]; /** The plugins' MCP servers the person turned on. */ readonly servers: readonly string[] }) => { problems: string[] };
     readonly find: (main: string) => FollowFound;
 }
-export const SETTINGS_FOLLOWERS: Readonly<Record<string, SettingsFollower>> = { claude: { apply: applyClaudeFollow, find: findClaudeSettings } };
+export const SETTINGS_FOLLOWERS: Readonly<Record<string, SettingsFollower>> = { claude: { apply: applyClaudeFollow, find: findClaudeSettings }, codex: { apply: applyCodexFollow, find: findCodexSettings } };
 
 export interface SettingsFollowPorts {
     readonly followers?: Readonly<Record<string, SettingsFollower>>;
@@ -51,7 +53,7 @@ export class SettingsFollow {
         const it = account.configDir !== undefined ? this.#of(account.provider) : null;
         if (it === null) return;
         try {
-            const { problems } = it.follower.apply({ main: it.main, dir: account.configDir!, parts: followChoiceOf(this.#p.setting(ACCOUNT_SETTINGS_FOLLOW_SETTING), account.provider).parts });
+            const { problems } = it.follower.apply({ main: it.main, dir: account.configDir!, parts: followChoiceOf(this.#p.setting(ACCOUNT_SETTINGS_FOLLOW_SETTING), account.provider).parts, servers: pluginServersOn(this.#p.setting(ACCOUNT_PLUGIN_SERVERS_SETTING), account.provider) });
             // Said once for each account until it changes: a launch asks every time.
             const words = problems.join('; ');
             if (words !== (this.#said.get(account.id) ?? '')) { this.#said.set(account.id, words); if (words) this.#p.log(`[accounts] settings that follow ${account.id}: ${words}`); }
@@ -70,7 +72,11 @@ export class SettingsFollow {
         this.prepareAll(provider);
     }
 
-    async pluginServer(_provider: string, _id: string, _on: boolean): Promise<void> { /* stub */ }
+    /** An MCP server that comes with a plugin, on or off on every account but the main one (Tynn #1187). */
+    async pluginServer(provider: string, id: string, on: boolean): Promise<void> {
+        await this.#p.save(ACCOUNT_PLUGIN_SERVERS_SETTING, withPluginServer(this.#p.setting(ACCOUNT_PLUGIN_SERVERS_SETTING), provider, id, on));
+        this.prepareAll(provider);
+    }
 
     async dismiss(provider: string, key: string): Promise<void> {
         await this.#p.save(ACCOUNT_SETTINGS_LEFT_SETTING, withLeftSeen(this.#p.setting(ACCOUNT_SETTINGS_LEFT_SETTING), provider, key));
@@ -87,9 +93,11 @@ export class SettingsFollow {
         const main = home?.label ?? 'the first account';
         const active = accounts.find((a) => a.id === this.#p.activeId(provider));
         const left = active?.configDir !== undefined ? leftBehind({ choice, found, main, on: active.label }) : null;
-        const missing = missingStops({ choice, found, main, on: 'your other accounts' });
+        const missing = [uncheckedWords({ choice, found, main }), missingStops({ choice, found, main, on: 'your other accounts' })].filter((x) => x !== null).join(' ');
+        const on = pluginServersOn(this.#p.setting(ACCOUNT_PLUGIN_SERVERS_SETTING), provider);
+        const servers = choice.parts.includes('plugins') ? (found.servers ?? []).map((s) => ({ id: pluginServerId(s.plugin, s.server), ...s, on: on.includes(pluginServerId(s.plugin, s.server)) })) : [];
         return {
-            mode: choice.mode, main, ...(missing !== null ? { missing } : {}),
+            mode: choice.mode, main, ...(missing !== '' ? { missing } : {}), ...(servers.length > 0 ? { servers } : {}),
             parts: known.parts.map((p) => ({ id: p.id, on: choice.parts.includes(p.id), found: foundWords(p.id, found) })),
             ...(left !== null && left.key !== leftSeen(this.#p.setting(ACCOUNT_SETTINGS_LEFT_SETTING), provider) ? { left } : {}),
         };
