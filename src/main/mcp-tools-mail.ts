@@ -57,6 +57,8 @@ export function mailToolPort(input: {
     service: Pick<MailService, 'inboxes' | 'createInbox' | 'rotateInbox' | 'removeInbox' | 'waiting'>;
     envFor: (workspaceId: string) => Readonly<Record<string, string>>;
     apiUrl: () => string | null;
+    /** `mail.gen` leads to that Mailpit; absent = not. */
+    webInbox?: () => boolean;
     /** Tests: how a websocket is opened. Absent = the runtime's own WebSocket. */
     connect?: SocketFactory;
 }): MailPort {
@@ -78,6 +80,7 @@ export function mailToolPort(input: {
         },
         waiting: () => input.service.waiting(),
         events: () => (input.apiUrl() ? events : null),
+        webInbox: () => input.webInbox?.() === true,
     };
 }
 

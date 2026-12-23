@@ -97,7 +97,7 @@ function MessageBody({ id, message, problem }: { id: string; message: GenieMailM
                 {message.cc.length > 0 ? <span className="break-all">Cc {message.cc.join(', ')}</span> : null}
             </span>
             {message.htmlOnly ? (
-                <p data-mail-html-only="" className="text-[13px] text-[var(--fg-3)]">This message has only HTML. Genie shows mail as text, so it is not drawn here; Genie Mail’s web inbox (mail.gen) shows it.</p>
+                <p data-mail-html-only="" className="text-[13px] text-[var(--fg-3)]">{message.webInbox ? 'This message has only HTML. Genie shows mail as text, so it is not drawn here; Genie Mail’s web inbox (mail.gen) shows it.' : 'This mail has no text version.'}</p>
             ) : (
                 <p className="whitespace-pre-wrap break-words text-[13px] text-[var(--fg-2)]">{message.text}</p>
             )}

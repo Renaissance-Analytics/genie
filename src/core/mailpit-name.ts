@@ -54,6 +54,15 @@ export function opensInDrawer(i: ServiceInstance): boolean {
     return inboxPortOf(i) !== null && i.scope.kind === 'shared' && i.adopted !== 'v1';
 }
 
+/**
+ * Does this Mailpit's name lead to IT? Genie 1's and Genie's own are both `mail.gen`, and the front door serves one of them
+ * (`mailpitRoutes`): the name of the other leads to somebody else's mail, so nobody is sent there (Tynn #1242).
+ */
+export function mailpitNameLeadsTo(i: ServiceInstance, instances: readonly ServiceInstance[]): boolean {
+    const port = inboxPortOf(i);
+    return port !== null && mailpitRoutes(instances).some((r) => r.host === mailpitHostOf(i) && r.target === `127.0.0.1:${port}`);
+}
+
 /** A Mailpit's web inbox — the UI and the agents' tool alike: `https://<name>/`, or `null` with no web inbox. */
 export function mailpitInboxUrl(i: ServiceInstance): string | null {
     const name = mailpitNameOf(i);

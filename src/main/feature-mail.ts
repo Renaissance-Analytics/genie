@@ -40,6 +40,7 @@ export function personMailPort(mail: Pick<MailPort, 'inboxes' | 'reader' | 'even
         inboxes: () => workspaces().flatMap((w) => mail.inboxes(w.id).filter((i) => i.workspaceId === w.id)),
         workspaceName: (id) => workspaces().find((w) => w.id === id)?.name ?? null,
         events: () => mail.events?.() ?? null,
+        webInbox: () => mail.webInbox?.() === true,
         ...(setup ? { setup } : {}),
     };
 }
@@ -218,7 +219,7 @@ export class PersonMail {
         const view = mailMessageOf(message, this.#port!.inboxes(), reader.source, (w) => this.#port!.workspaceName(w));
         await this.refresh();
         this.#tell(true);
-        return view;
+        return view.htmlOnly && this.#port?.webInbox?.() ? { ...view, webInbox: true } : view;
     }
 
     /** Listen to Mailpit's websocket while a window listens: each new message reads the count again and tells the window. */

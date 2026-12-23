@@ -16,7 +16,7 @@ import { PortAllocator } from '../core/port-allocator.js';
 import { commandWord } from '../core/php-versions.js';
 import type { ServiceInstance } from '../core/services.js';
 import { websocketRoutes } from './websocket-front-door.js';
-import { mailpitRoutes } from '../core/mailpit-name.js';
+import { mailpitNameLeadsTo, mailpitRoutes } from '../core/mailpit-name.js';
 import type { DeckItem } from '../core/deck.js';
 import type { GenRoute } from '../core/gen-router.js';
 import { frontDoorCaddyfile, hostsFilePath, type FrontDoorTls } from '../core/front-door-caddy.js';
@@ -860,9 +860,12 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
     };
     let down: Promise<void> | null = null;
 
-    const mailPort = mail ? mailToolPort({ service: mail, envFor: (ws) => engines.envFor(ws), apiUrl: () => engines.mailApiUrl() }) : null;
-    // GENIE'S OWN MAILPIT FOR THE INBOX (Tynn #1242): made and started when the person opens it and there is none to read.
     const ownMail = () => engines.list().find((i) => i.engine === 'mailpit' && i.scope.kind === 'shared' && i.adopted !== 'v1');
+    const mailPort = mail ? mailToolPort({
+        service: mail, envFor: (ws) => engines.envFor(ws), apiUrl: () => engines.mailApiUrl(),
+        webInbox: () => { const own = ownMail(); return own !== undefined && mailpitNameLeadsTo(own, engines.list()); },
+    }) : null;
+    // GENIE'S OWN MAILPIT FOR THE INBOX (Tynn #1242): made and started when the person opens it and there is none to read.
     const mailSetup = mailPort ? new MailSetup({
         personStopped: () => { const own = ownMail(); return own !== undefined && engineStopped.has(own.id); },
         forgetStopped: async () => { const own = ownMail(); if (own && engineStopped.delete(own.id)) await saveEngineStopped(); },
