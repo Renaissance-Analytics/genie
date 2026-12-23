@@ -461,6 +461,90 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             expect([w.runs.length, w.account(id)]).toEqual([2, { id: w.B.id, label: 'Account 2' }]);
         });
 
+        it('a message typed before Claude has answered is held, and goes to the account it came back to when Claude quits', async () => {
+            fake();
+            const w = world({ deferred: true, initializes: true }), id = w.start();
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 2);
+            w.runs[1]!.ready(true);
+            await step(1_000);
+            w.host.prompt(id, 'typed while it waits', 'you');
+            await step(2_000);
+            // It waits in the chat: the process that may quit is not given it.
+            expect(w.chat(id).join('\n')).toContain('typed while it waits');
+            expect(w.said(w.runs[1])).not.toContain('typed while it waits');
+            w.runs[1]!.events.onProtocolError?.('Claude exited before permission-hook initialization completed', { recoverable: false });
+            w.runs[1]!.up(false);
+            w.runs[1]!.events.onExit?.(1, null);
+            await comes(() => w.runs.length === 3);
+            await arrives(() => w.said(w.runs[2]), 'typed while it waits');
+            await step(2_000);
+            expect(w.said(w.runs[2]).split('typed while it waits')).toHaveLength(2);
+        });
+
+        it('a message typed before Claude has answered reaches it once, as soon as it has', async () => {
+            fake();
+            const w = world({ deferred: true, initializes: true }), id = w.start();
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 2);
+            w.runs[1]!.ready(true);
+            await step(1_000);
+            w.host.prompt(id, 'typed while it waits', 'you');
+            await step(2_000);
+            expect(w.said(w.runs[1])).not.toContain('typed while it waits');
+            w.runs[1]!.up(true);
+            await arrives(() => w.said(w.runs[1]), 'typed while it waits');
+            await step(2_000);
+            expect([w.runs.length, w.said(w.runs[1]).split('typed while it waits').length]).toEqual([2, 2]);
+        });
+
+        it('it runs and never answers: waited for 30 seconds, and then it is given what waits', async () => {
+            fake();
+            const w = world({ deferred: true, initializes: true }), id = w.start();
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 2);
+            w.runs[1]!.ready(true);
+            await step(1_000);
+            w.host.prompt(id, 'typed while it waits', 'you');
+            await step(25_000);
+            expect(w.account(id)).toEqual({ id: w.B.id, label: 'Account 2', restarting: true });
+            await step(6_000);
+            await arrives(() => w.said(w.runs[1]), 'typed while it waits');
+            expect(w.account(id)).toEqual({ id: w.B.id, label: 'Account 2' });
+        });
+
+        it('it failed and its process does not end: it goes back all the same', async () => {
+            fake();
+            const w = world({ deferred: true, initializes: true }), id = w.start();
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 2);
+            w.runs[1]!.ready(true);
+            await step(1_000);
+            w.runs[1]!.events.onProtocolError?.('This account may not be used here', { recoverable: false });
+            w.runs[1]!.up(false);
+            await step(6_000);
+            await comes(() => w.runs.length === 3);
+            expect(w.runs.map((r) => r.account)).toEqual(['Account 1', 'Account 2', 'Account 1']);
+            expect(w.chat(id).join('\n')).not.toContain('Running on Account 2');
+        });
+
+        it('switched back while it waits: it moves back once Claude has answered, and the message goes there', async () => {
+            fake();
+            const w = world({ deferred: true, initializes: true }), id = w.start();
+            w.switchTo(w.B);
+            await comes(() => w.runs.length === 2);
+            w.runs[1]!.ready(true);
+            await step(1_000);
+            w.host.prompt(id, 'typed while it waits', 'you');
+            w.switchTo(w.A);
+            await step(1_000);
+            w.runs[1]!.up(true);
+            await comes(() => w.runs.length === 3);
+            expect(w.runs.map((r) => r.account)).toEqual(['Account 1', 'Account 2', 'Account 1']);
+            await arrives(() => w.said(w.runs[2]), 'typed while it waits');
+            expect(w.said(w.runs[1])).not.toContain('typed while it waits');
+        });
+
         it('a turn cut for a move that failed carries on where it came back', async () => {
             fake();
             const w = world({ failOn: 'Account 2' }), id = w.start();
