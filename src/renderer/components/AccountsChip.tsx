@@ -4,6 +4,7 @@ import { activeAccountOf, chooseWords, type AccountView, type AccountWindowRow, 
 import { shortDateTime } from '../../core/clock-words.js';
 import { limitLevel, usedPct, usedWords, resetsIn, windowWords, type LimitLevel, type WindowReading } from '../../core/headroom.js';
 import { offerWords, targetWords, type SwitchOffer } from '../../core/switch-offer.js';
+import { planName } from '../../core/plan-name.js';
 import { rankSwitchNext } from '../../core/switch-next.js';
 import { AccountFailure } from './AccountFailure.js';
 import { SettingsLeftBehind } from './AccountSettingsFollow.js';
@@ -269,8 +270,10 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
 const canSignIn = (a: AccountView): boolean => (a.ownDirectory === true ? a.live?.signedIn !== true : a.provider === 'codex' && a.live?.signedIn === false);
 
 /** The plan chip, only when the plan is known (Tynn #988: a chip reading "unknown" told the person nothing). */
-function PlanChip({ plan }: { plan: string | null }) {
-    return plan ? <Badge size="sm" variant="soft" color="violet" data-account-plan="">{plan}</Badge> : null;
+export function PlanChip({ plan }: { plan: string | null }) {
+    // Named here too (Tynn #1236): a host of an older version sends the raw value.
+    const name = planName(plan);
+    return name ? <Badge size="sm" variant="soft" color="violet" data-account-plan="">{name}</Badge> : null;
 }
 
 /** THE LEFT PANE: the account the chip names, large, with who it is and every window it reported. */

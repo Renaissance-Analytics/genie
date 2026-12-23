@@ -1,5 +1,6 @@
 import type { ClaudeAccountCheck, ClaudeAccountDifference, ClaudeAccountMethod, ClaudeAccountStatus, ClaudeBilling } from '@particle-academy/prism-acp';
 import type { AccountRecord } from './accounts.js';
+import { claudePlanName, type ClaudePlanFacts } from './plan-name.js';
 
 /**
  * CLAUDE ACCOUNTS AS CONFIGURATION DIRECTORIES (Tynn #1011, prism-acp 0.45.0 `claudeAccounts`). Claude Code keeps one sign-in
@@ -38,7 +39,7 @@ export interface ClaudeAccountLive {
     readonly check: { readonly state: 'ready' | 'signedOut' | 'mismatch'; readonly differences: readonly ClaudeAccountDifference[] };
 }
 
-export function claudeLiveOf(status: ClaudeAccountStatus, check: ClaudeAccountCheck | null): ClaudeAccountLive {
+export function claudeLiveOf(status: ClaudeAccountStatus & ClaudePlanFacts, check: ClaudeAccountCheck | null): ClaudeAccountLive {
     const state = check?.state ?? (status.signedIn ? 'ready' : 'signedOut');
     return {
         signedIn: status.signedIn,
@@ -46,7 +47,7 @@ export function claudeLiveOf(status: ClaudeAccountStatus, check: ClaudeAccountCh
         billing: status.billing,
         email: status.email ?? null,
         org: status.organizationName ?? status.organizationId ?? null,
-        plan: status.subscriptionType ?? null,
+        plan: claudePlanName(status),
         loginExpiresAt: status.loginExpiresAt,
         directoryMatched: status.configDirectoryMatches,
         check: { state, differences: check?.state === 'mismatch' ? [...check.differences] : [] },

@@ -107,7 +107,7 @@ describe('claudeLiveOf: what the popover shows of an account, from describe and 
         const s = status();
         expect(claudeLiveOf(s, { state: 'ready', account: s })).toEqual({
             signedIn: true, method: 'subscription', billing: 'subscription', email: 'person@example.test', org: 'Example Org',
-            plan: 'max', loginExpiresAt: '2026-12-01T00:00:00Z', directoryMatched: true, check: { state: 'ready', differences: [] },
+            plan: 'Max or Ultra', loginExpiresAt: '2026-12-01T00:00:00Z', directoryMatched: true, check: { state: 'ready', differences: [] },
         });
     });
 

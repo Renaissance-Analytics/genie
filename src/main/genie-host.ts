@@ -261,6 +261,7 @@ import { playwrightServerPort } from './playwright-server.js';
 import { nodePhpVersionsFs } from './php-versions.js';
 import { checkProviderHealth, ProviderHealthBook, realProviderHealthPorts } from './provider-health.js';
 import { AccountIdentityReader } from './account-identity.js';
+import { claudePlanDisplay, withPlanDisplay } from './claude-plan-display.js';
 import { headroomArrival, IdentityWatch, identityReadHooks } from './identity-watch.js';
 import type { AccountRecord } from '../core/accounts.js';
 import { afterSignedIn, LoginHost, statusCommandFor } from './login-host.js';
@@ -1680,7 +1681,7 @@ async function main(): Promise<void> {
     // Each Claude account's live state, asked of Claude Code in its own directory (Tynn #1011, prism-acp `describe`/`compare`).
     const claudeLive = new ClaudeAccountsLive({
         accounts: () => accounts.list(),
-        describe: (dir) => cliReadings.run('claude', () => realDescribeClaude(dir)),
+        describe: async (dir) => withPlanDisplay(await cliReadings.run('claude', () => realDescribeClaude(dir)), dir, { home: userHome() }),
         defaultDir: () => claudeLaunchConfigDir({}),
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
         // Who is signed in decides which account the active-out rule may switch to (Tynn #1160): it looks again.
@@ -1909,7 +1910,7 @@ async function main(): Promise<void> {
         offer: (provider, room, stamp) => { if (stamp) offerReadingNow?.(provider, room, stamp); },
         changed: () => { accountsChangedNow?.(); },
         read: (provider) => { identityWatch.read(provider); },
-    }));
+    }), (email) => claudePlanDisplay(claudeLaunchConfigDir({}), email, { home: userHome() }));
     const readIdentity = (provider: AcpProvider): Promise<void> => cliReadings.run(provider, () => accountIdentity.refreshProvider(provider));
     for (const provider of ACP_PROVIDERS) void readIdentity(provider);
     // The idle backstop (#854): a provider whose identity was not read for five minutes is read again; checked every minute.

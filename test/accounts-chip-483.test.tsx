@@ -99,7 +99,7 @@ describe('S10: the chip and its popover', () => {
         const sections = popover()!.querySelectorAll('[data-account]');
         expect([...sections].map((s) => s.getAttribute('data-account'))).toEqual([A, B]);
         expect(sections[0]!.textContent).toContain('Work Max');
-        expect(sections[0]!.querySelector('[data-account-plan]')!.textContent).toBe('max');
+        expect(sections[0]!.querySelector('[data-account-plan]')!.textContent).toBe('Max or Ultra');
         // Tynn #988: an unknown plan draws no chip (it used to read "unknown" on every Claude account).
         expect(sections[1]!.querySelector('[data-account-plan]')).toBeNull();
         expect(sections[0]!.querySelectorAll('[data-account-window]')).toHaveLength(2);

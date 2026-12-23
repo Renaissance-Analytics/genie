@@ -77,11 +77,11 @@ describe('rankSwitchNext: which account to switch to next (pure)', () => {
 describe('the Claude plan, as `claude auth status` reports it', () => {
     const status = (extra: Record<string, unknown>) => JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'work@example.invalid', ...extra });
     it('subscriptionType is the plan; planTier names a Max tier', () => {
-        expect(parseClaudeAuthStatus(status({ subscriptionType: 'pro', planTier: 'pro' })).plan).toBe('pro');
-        expect(parseClaudeAuthStatus(status({ subscriptionType: 'max', planTier: 'max_20x' })).plan).toBe('max 20x');
-        expect(parseClaudeAuthStatus(status({ subscriptionType: 'max', planTier: 'max_5x' })).plan).toBe('max 5x');
-        expect(parseClaudeAuthStatus(status({ subscriptionType: 'max', planTier: 'max_other' })).plan).toBe('max');
-        expect(parseClaudeAuthStatus(status({ subscriptionType: 'team', planTier: 'other' })).plan).toBe('team');
+        expect(parseClaudeAuthStatus(status({ subscriptionType: 'pro', planTier: 'pro' })).plan).toBe('Pro');
+        expect(parseClaudeAuthStatus(status({ subscriptionType: 'max', planTier: 'max_20x' })).plan).toBe('Ultra');
+        expect(parseClaudeAuthStatus(status({ subscriptionType: 'max', planTier: 'max_5x' })).plan).toBe('Max');
+        expect(parseClaudeAuthStatus(status({ subscriptionType: 'max', planTier: 'max_other' })).plan).toBe('Max or Ultra');
+        expect(parseClaudeAuthStatus(status({ subscriptionType: 'team', planTier: 'other' })).plan).toBe('Team');
     });
     it('CONTROL: no subscription reported (an API key sign-in) stays unknown', () => {
         expect(parseClaudeAuthStatus(status({ subscriptionType: null })).plan).toBeNull();
@@ -134,7 +134,7 @@ describe('the popover: the active account large on the left, the others in a ran
         const left = open().querySelector('[data-accounts-pane="active"]')!;
         expect([...left.querySelectorAll('[data-account]')].map((s) => s.getAttribute('data-account'))).toEqual([A]);
         expect(left.textContent).toContain('work@example.invalid');
-        expect(left.querySelector('[data-account-plan]')!.textContent).toBe('max 20x');
+        expect(left.querySelector('[data-account-plan]')!.textContent).toBe('Ultra');
         expect(left.querySelector('[data-account-active]')).not.toBeNull();
         expect(left.querySelectorAll('[data-account-window] [role="progressbar"]')).toHaveLength(2);
         expect(left.querySelector('[data-action="account-switch"]')).toBeNull();
@@ -153,7 +153,7 @@ describe('the popover: the active account large on the left, the others in a ran
     it('an unknown plan draws no chip; a known one does', () => {
         const pop = open();
         expect(pop.querySelector(`[data-account="${B}"] [data-account-plan]`)).toBeNull();
-        expect(pop.querySelector(`[data-account="${C}"] [data-account-plan]`)!.textContent).toBe('pro');
+        expect(pop.querySelector(`[data-account="${C}"] [data-account-plan]`)!.textContent).toBe('Pro');
     });
 
     it('Use another account and the Claude Design section stay reachable', () => {
