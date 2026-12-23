@@ -135,6 +135,7 @@ import { comingOf, workspaceFault, type WorkspaceFault } from '../core/dashboard
 import { useFilesPopped } from './use-files-popped.js';
 import { moveFilePanel } from './file-window-action.js';
 import { useAppInboxView } from './use-app-inbox-view.js';
+import { useAgentFiles } from './use-agent-files.js';
 import { useShareView } from './use-share-view.js';
 import { forgetPairedHost } from './forget-paired-host.js';
 import { workspaceLabel } from '../core/workspace-label.js';
@@ -1715,12 +1716,14 @@ function DesktopApp({ bridge }: AppProps) {
         };
         attempt();
     };
+    const agentFiles = useAgentFiles(resolvedBridge?.features, features, setFeatures, workspaceRow);
     const workspaceOps: WorkspaceOpsProps | undefined = resolvedBridge && workspaceId && workspaceRow
         ? {
               asleep: workspaceRow.asleep === true,
               agentCount: snapshot.agents.filter((a) => a.workspaceId === workspaceId).length,
               removePreview: wsView.removePreview,
               lastOutcome: wsView.lastOutcome,
+              agentFiles,
               settings: {
                   values: wsSettings?.values ?? null,
                   overridden: wsSettings?.overridden ?? [],
