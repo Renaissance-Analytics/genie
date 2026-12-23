@@ -442,7 +442,7 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
         await vi.waitFor(() => expect(w.notices()).toContain(SAID));
     });
 
-    it('a switch for an agent nobody has spoken to: it moves, and nothing is said', async () => {
+    it('a switch for an agent nobody has spoken to: it moves, and only its steps are said, nothing of an earlier chat', async () => {
         const w = world();
         w.gone();
         w.host.start(w.record({ threadId: null, lastTurn: 0 }), dir);
@@ -450,7 +450,7 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
         w.host.accountChanged('claude');
         await vi.waitFor(() => expect(w.runs).toHaveLength(2));
         await w.host.moved();
-        expect([w.runs[1]!.account, w.runs[1]!.resume, w.notices()]).toEqual([w.B.id, null, []]);
+        expect([w.runs[1]!.account, w.runs[1]!.resume, w.notices()]).toEqual([w.B.id, null, ['Restarting on Account 2.', 'Running on Account 2 now.']]);
     });
 
     it('a move that did not come up, its chat gone: back where it ran, with the record', async () => {
@@ -465,6 +465,69 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
         w.host.promptWith(w.id, 'Ship it', [], 'you');
         await vi.waitFor(() => expect(w.text(2).some((t) => t.endsWith('Ship it'))).toBe(true));
         carriesTheRecord(w.text(2)[0]);
+    });
+
+    // WHAT A MOVE CUT, AND WHICH CHAT IT GOES ON IN (Tynn #1244 with #1248): the agent and the person are told the chat it really has.
+    const SAME = 'on this same conversation', NEW = 'on a new conversation';
+    const build = { sessionUpdate: 'tool_call', toolCallId: 'build', name: 'Bash', title: 'Bash', kind: 'execute', status: 'in_progress', rawInput: { command: 'npm run build' } };
+    /** Spoken to once, and now in a turn, in a call that does not end. */
+    const inACall = async (provider: 'claude' | 'codex' = 'claude') => {
+        const w = world(provider);
+        await w.talk();
+        w.host.promptWith(w.id, 'Build it', [], 'you');
+        await vi.waitFor(() => expect(w.runs[0]!.prompts).toHaveLength(2));
+        w.runs[0]!.events.onUpdate?.(build);
+        return w;
+    };
+
+    it.each([
+        ['claude', 'gone', null, NEW, 'Restarting on Account 2 with a new chat.'], ['codex', 'gone', null, NEW, 'Restarting on Account 2 with a new chat.'],
+        ['claude', 'there', THREAD, SAME, 'Restarting on Account 2.'], ['codex', 'there', THREAD, SAME, 'Restarting on Account 2.'],
+    ] as const)('%s, its chat %s, a call that does not end: cut after 30 seconds, and told which chat it goes on in', async (provider, chat, resume, on, step) => {
+        const w = await inACall(provider);
+        if (chat === 'gone') w.gone();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const pass = async (ms: number) => { for (let t = 0; t < ms && w.runs.length === 1; t += 50) { await vi.advanceTimersByTimeAsync(50); await new Promise((r) => { setImmediate(r); }); } };
+        w.active = w.B;
+        w.host.accountChanged(provider);
+        await pass(29_000);
+        expect(w.runs).toHaveLength(1);
+        await pass(3_000);
+        expect(w.runs.map((r) => [r.account, r.resume]).slice(1)).toEqual([[w.B.id, resume]]);
+        await vi.waitFor(() => expect(w.text(1).join('\n')).toContain('npm run build'));
+        const told = w.text(1).join('\n');
+        expect(told).toContain(on);
+        expect(told).not.toContain(on === NEW ? SAME : NEW);
+        expect(told.includes(HEAD)).toBe(chat === 'gone');
+        if (chat === 'gone') carriesTheRecord(w.text(1)[0]);
+        expect(w.notices().filter((n) => n.startsWith('Restarting on'))).toEqual([step]);
+    });
+
+    it.each([['gone', null, NEW], ['there', THREAD, SAME]] as const)('a move that did not come up, its chat %s: the run back where it was is told which chat it goes on in', async (chat, resume, on) => {
+        const w = await inACall();
+        if (chat === 'gone') w.gone();
+        w.active = w.B; w.failOn = w.B.id;
+        w.host.moveNow('claude');
+        await vi.waitFor(() => expect(w.runs[2]?.prompts.length).toBeGreaterThan(0));
+        await w.host.moved();
+        expect([w.runs[2]!.account, w.runs[2]!.resume]).toEqual([w.A.id, resume]);
+        await vi.waitFor(() => expect(w.text(2).join('\n')).toContain(on));
+        expect(w.text(2).join('\n')).not.toContain(on === NEW ? SAME : NEW);
+    });
+
+    it('a new chat the person asked for that did not come up: back on its own chat, and told so', async () => {
+        const w = await inACall();
+        w.found[w.B.configDir!] = 'indeterminate';
+        w.active = w.B; w.failOn = w.B.id;
+        w.runs[0]!.events.onUpdate?.({ sessionUpdate: 'tool_call_update', toolCallId: 'build', status: 'completed', rawOutput: 'done' });
+        w.host.accountChanged('claude');
+        await vi.waitFor(() => expect(w.host.stillOn('claude')).toMatchObject([{ stays: 'Genie could not look for its chat on this computer' }]));
+        expect(w.host.moveNow('claude', w.id, { fresh: true })).toBe(1);
+        await vi.waitFor(() => expect(w.runs[2]?.prompts.length).toBeGreaterThan(0));
+        await w.host.moved();
+        expect([w.runs[2]!.account, w.runs[2]!.resume]).toEqual([w.A.id, THREAD]);
+        await vi.waitFor(() => expect(w.text(2).join('\n')).toContain(SAME));
+        expect(w.text(2).join('\n')).not.toContain(NEW);
     });
 
     it('the person\'s own Restart onto a new chat has the record too, in words that do not say the old one is gone', async () => {
