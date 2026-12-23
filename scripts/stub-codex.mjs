@@ -197,7 +197,8 @@ const THREAD_ID = TICKER ? `stub_thread_${process.pid}` : 'stub_thread_0001';
  * thread id"): a ticker's per-process id made every start after a relaunch fail (scripts/safe-mode-cdp.mjs, B2 and E1).
  */
 let threadId = THREAD_ID;
-const TURN_ID = 'stub_turn_0001';
+/** Each turn has its own id, as Codex gives it: the driver takes the end of a turn once per id (Tynn #516). */
+let TURN_ID = 'stub_turn_0001', turnsBegun = 0;
 
 let nextId = 1000;
 
@@ -408,6 +409,8 @@ function handle(frame) {
             return;
 
         case 'turn/start': {
+            turnsBegun += 1;
+            TURN_ID = `stub_turn_${String(turnsBegun).padStart(4, '0')}`;
             respond(id, { turn: { id: TURN_ID } });
 
             if (existsSync(RECORD_SERVERS)) {
