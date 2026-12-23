@@ -1,5 +1,5 @@
 import type { JsonObject, McpToolResult } from '@particle-academy/prism-mcp';
-import { appliesAnswer, askAnswer, guidesAnswer, recordAnswer, resultAnswer, runsAnswer } from '../core/compliance/agent-answers.js';
+import { appliesAnswer, askAnswer, flowsAnswer, guidesAnswer, recordAnswer, resultAnswer, runsAnswer } from '../core/compliance/agent-answers.js';
 import { claimsIn } from '../core/compliance/claims.js';
 import { complianceFile, PROFILE_FILE } from '../core/compliance/profile.js';
 import { COMPLIANCE_KINDS, type ComplianceContent, type ComplianceRecord, type NotAClaim } from '../core/compliance/types.js';
@@ -15,10 +15,13 @@ import { MIRRORED_TERMINAL_ID, type Caller, type Registration } from './mcp-tool
  * workspace's agent has no way to ask for another's. What is written goes through ComplianceHost as an AGENT's: an answer
  * a person gave stays, and a file git would commit waits for a person, whom only the Deck asks.
  *
+ * WHAT IT CAN RUN is a Flow compiled into Genie (Tynn #513), by its id there. A flow in the store, an agent's own or
+ * anybody's, is not reached from here, whatever it calls itself.
+ *
  * NO ANSWER CLAIMS. Whatever is about to be said is read once more for the words Genie never claims with (claims.ts),
  * wherever it came from; if one is there, the agent gets none of it.
  */
-export type ComplianceForAgents = Pick<ComplianceHost, 'view' | 'answer' | 'runs' | 'result'>;
+export type ComplianceForAgents = Pick<ComplianceHost, 'view' | 'answer' | 'flows' | 'run' | 'runs' | 'result'>;
 
 export interface ComplianceToolDeps {
     readonly resolveCaller: (terminalId: string) => Caller | null;
@@ -38,6 +41,8 @@ const TAKES = {
     obligation: ['id!'],
     ask: ['question!'],
     answer: ['answers!'],
+    flows: [],
+    run: ['flow!'],
     runs: [],
     result: ['id!', 'control'],
 } as const;
@@ -93,6 +98,14 @@ async function act(compliance: ComplianceForAgents, caller: Caller, action: Acti
             // Nothing is wrong with the call: an agent that reads an error tries again.
             return done.held === undefined ? no(done.reason) : say({ ...base, saved: false, says: done.reason });
         }
+        case 'flows': {
+            const found = await compliance.flows(workspaceId);
+            return found.ok ? say(flowsAnswer(found)) : no(found.reason);
+        }
+        case 'run': {
+            const started = await compliance.run(workspaceId, args.flow, { id: agentId, name: caller.agentName });
+            return started.ok ? say({ as_of: started.today, source: 'The Flows built into Genie', started: started.title, says: 'It runs now, and prompts you as it goes. Its only write is a report. You get a mail when it has ended: do not ask again.' }) : no(started.reason);
+        }
         case 'runs': {
             const runs = await compliance.runs(workspaceId);
             return runs.ok ? say(runsAnswer(runs)) : no(runs.reason);
@@ -132,6 +145,7 @@ export const COMPLIANCE_TOOL: BuiltinTool = declareBuiltinTool(
         + 'Actions: `applies` — what applies, what does not and why, what is open. '
         + '`guides` {search?}, `guide` {id} — a task, step by step. `control` {id}, `obligation` {id} — one record. `ask` {question} — in your own words. '
         + '`answer` {answers: {question_id: yes | no | null}} — answer open questions from what you read in the repo; it is marked as an agent\'s, and never replaces a person\'s. '
+        + '`flows`, `run` {flow} — Genie\'s own reviews of the repo, one at a time each; a run only reads and writes one report, and a mail says how it ended. '
         + '`runs`, `result` {id, control?} — reports. '
         + 'RULES. Never say that anything is compliant, certified, audited, exempt or secure, and give no score: a thing applies, does not apply (say why) or is unresolved. '
         + 'A control is not assessed until there is evidence; a repo shows only a part. Never invent evidence or hide a gap. '
@@ -146,6 +160,7 @@ export const COMPLIANCE_TOOL: BuiltinTool = declareBuiltinTool(
             search: { type: 'string', description: 'guides: words the guide has.' },
             question: { type: 'string', description: 'ask: one question.' },
             answers: { type: 'object', description: 'answer: by question id, from `applies`. null takes an agent\'s answer back.' },
+            flow: { type: 'string', description: 'run: a Flow\'s id, from `flows`.' },
             control: { type: 'string', description: 'result: only this control.' },
         },
         required: ['action'],

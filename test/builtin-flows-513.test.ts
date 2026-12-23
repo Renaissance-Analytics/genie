@@ -183,6 +183,13 @@ describe('an agent runs a Flow that Genie brings', () => {
         expect(next.prompts).toEqual([]);
     });
 
+    it('does not start when Genie cannot promise the mail that says how it ended', async () => {
+        await mkdir(join(dir, 'home', 'waiting.json'));
+        const g = await run();
+        expect(await g.ask('a', 'run', { flow: G.id })).toMatchObject({ ok: false, error: expect.stringMatching(/hear how it ends.*Nothing was run/) });
+        expect([g.prompts, g.flows.inFlightCount()]).toEqual([[], 0]);
+    });
+
     it('not in a workspace that is not trusted, and not one that Genie does not bring', async () => {
         const g = await run({ trust: 'untrusted' });
         expect(await g.ask('a', 'run', { flow: G.id })).toMatchObject({ ok: false, error: expect.stringMatching(/not trusted.*Nothing was run/) });
@@ -219,6 +226,7 @@ describe('and only one of these', () => {
         const g = await run();
         expect([g.store.list(), g.store.get(G.id), g.store.interrupted(), g.engine.scheduler.nextDue(), g.flows.list()]).toEqual([[], null, [], null, []]);
         for (const action of ['get', 'arm', 'disarm', 'runNow', 'stop', 'remove', 'update']) expect(await g.flowsTool('a', action, { id: G.id, name: 'mine' }), action).toMatchObject({ ok: false, error: expect.stringMatching(/no flow/) });
+        expect(await g.store.remove(G.id)).toBe(false);
         await g.ask('a', 'run', { flow: G.id });
         await until('Genie\'s own prompt', () => g.prompts.length > 0);
         expect([g.prompts[0]!.text, g.commands]).toEqual([G.ask, []]);
