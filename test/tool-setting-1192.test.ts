@@ -145,6 +145,11 @@ describe('the files Claude Code runs something from by itself', () => {
         expect(await taken(files)).toEqual(files);
     });
 
+    it('what is in dev-mods, in the project’s folder and in the account’s', async () => {
+        const files = [project(), configDir].flatMap((c) => ['dev-mods/a.js', 'dev-mods/one/src/index.js'].map((f) => join(c, ...f.split('/'))));
+        expect(await taken([...files, join(ws, 'dev-mods', 'a.js'), join(configDir, 'dev-mods.md')])).toEqual(files);
+    });
+
     it('an ordinary file is none, also in a Claude folder, and also when its folder is still to be made', async () => {
         const files = ['src/a.ts', 'README.md', 'CLAUDE.md', 'settings.json', 'agents/a.md', 'plugins/a.ts', 'hooks/useThing.ts', '.claude/hooks/not-named.sh', '.claude/settings.old.json', 'new/folder/a.ts', '.claude/CLAUDE.md', '.claude/rules/a.md', '.claude/skills/notes/SKILL.md', '.claude/commands/plan.md', '.claude/worktrees/w1/src/a.ts', '.claude/settings-notes.md'].map((f) => join(ws, ...f.split('/')));
         files.push(join(configDir, 'projects', 'x', 'memory', 'MEMORY.md'), join(configDir, 'CLAUDE.md'), join(root, 'elsewhere', 'a.ts'));
