@@ -166,17 +166,20 @@ describe('what the person chooses, Genie does', () => {
         expect([warning(), saved()]).toEqual([null, 1]);
     });
 
-    it('files git already has: "Take out of git" is offered, and what is left is said', async () => {
-        await mkdir(inShop('.ai/compliance'), { recursive: true });
+    it.each([['no report', false], ['a report', true]])('files git already has, %s: "Take out of git" is offered, names the folder, and what is left is said', async (_with, report) => {
+        await mkdir(inShop('.ai/compliance/reports'), { recursive: true });
         await writeFile(inShop(PROFILE), '{"version":1,"answers":{}}');
+        if (report) await writeFile(inShop('.ai/compliance/reports/old.md'), 'old');
         git('add', '.');
         await page();
         await warned();
         expect(options()).toEqual(['Take out of git', 'Write anyway', 'Don’t save']);
+        expect(warning()!.textContent).toContain('the whole .ai/compliance/ folder out of git');
+        expect(warning()!.textContent!.includes('with the reports already in git')).toBe(report);
         expect(warning()!.textContent).toContain('deletes them from other people\'s copies');
         await click(option('untrack'));
         await until('it is saved', () => at('[data-compliance-settled="untrack"]') !== null);
-        for (const said of ['stay on this machine', 'next commit is yours to make', 'deletes them from other people\'s copies', 'earlier commits still have them']) expect(at('[data-compliance-settled]')!.textContent).toContain(said);
+        for (const said of ['all of .ai/compliance/', 'stay on this machine', 'next commit is yours to make', 'deletes them from other people\'s copies', 'earlier commits still have them']) expect(at('[data-compliance-settled]')!.textContent).toContain(said);
         expect([git('ls-files'), saved()]).toEqual(['', 1]);
     });
 
