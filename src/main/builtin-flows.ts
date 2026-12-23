@@ -35,7 +35,8 @@ export interface BuiltinFlowsDeps {
     /** The one write of a run: a report, through the one door (Tynn #511). `agentId` hears if it has to wait. */
     readonly report: (workspaceId: string, given: unknown, agentId: string) => Promise<WriteOutcome>;
     readonly mail: Pick<HeldMail, 'waits' | 'ended'>;
-    readonly trust?: (workspaceId: string) => 'trusted' | 'untrusted' | 'unread';
+    /** The workspace's verdict. An armed flow has a person's yes behind it; these have not, so only `trusted` starts one. */
+    readonly trust: (workspaceId: string) => 'trusted' | 'untrusted' | 'unread';
 }
 
 const refuse = (reason: string): { readonly ok: false; readonly reason: string } => ({ ok: false, reason: `${reason} Nothing was run.` });
@@ -81,7 +82,9 @@ export class BuiltinFlows {
         if (!flow) return refuse('Genie brings no Flow with that id.');
         const problem = builtinFlowProblem(flow);
         if (problem !== null) return refuse(`This Flow cannot be run: ${problem}.`);
-        if (this.#deps.trust?.(workspaceId) === 'untrusted') return refuse('This workspace is not trusted on this computer, so no Flow runs in it.');
+        const trust = this.#deps.trust(workspaceId);
+        if (trust === 'untrusted') return refuse('This workspace is not trusted on this computer, so no Flow runs in it.');
+        if (trust !== 'trusted') return refuse('Genie is still reading whether this workspace is trusted. Try again in a moment.');
         const key = keyOf(workspaceId, id);
         if (this.#running.has(key)) return refuse(`"${flow.title}" is running in this workspace already. Its report will be in \`runs\`.`);
         // Taken before anything is waited for, so that two asked for together are not both started.

@@ -109,7 +109,8 @@ export function startFlowsEngine(deps: FlowsEngineDeps): FlowsEngine {
     // The Flows Genie brings, on the same runner over ports that only prompt the agent a run is for (Tynn #513).
     const builtins = deps.builtins ? new BuiltinFlows({
         ...deps.builtins,
-        ...(deps.trust ? { trust: deps.trust } : {}),
+        // Nobody to say = not known, which starts none of these.
+        trust: deps.trust ?? (() => 'unread'),
         run: createFlowRunner({
             now: deps.now,
             asleep: deps.asleep,
