@@ -20,7 +20,7 @@ import type { Caller } from '../src/main/mcp-tools.js';
 
 const TODAY = '2026-12-23';
 const HUB = 'https://github.com/example/shop.git';
-const ACTIONS = ['applies', 'guides', 'guide', 'control', 'obligation', 'ask', 'answer', 'runs', 'result'];
+const ACTIONS = ['applies', 'guides', 'guide', 'control', 'obligation', 'ask', 'answer', 'flows', 'run', 'runs', 'result'];
 const REPORT = `${TODAY}-gap-review`;
 const PROFILE = '.ai/compliance/profile.json';
 
@@ -39,7 +39,7 @@ function run(ports: Partial<ComplianceFilePorts> = {}) {
     const mail = new HeldMail({ file: join(dir, 'home', 'waiting.json'), send: async (to, text) => { if (!world.inbox) throw new Error('no inbox'); mails.push({ to, text }); } });
     const held = new ComplianceHeld({ file: join(dir, 'home', 'choices.json'), workspaceName: (id) => id });
     const door = new ComplianceFiles({ held, mail, isPrivate: async () => false, ...ports });
-    const host = new ComplianceHost({ folderOf: (id) => (['shop', 'other'].includes(id) ? join(dir, id) : null), files: door, today: () => TODAY });
+    const host = new ComplianceHost({ folderOf: (id) => (['shop', 'other'].includes(id) ? join(dir, id) : null), files: door, today: () => TODAY, flows: () => ({ list: () => [], start: async (_ws, id) => ({ ok: true, title: id }) }) });
     const caller = (name: string, workspaceId: string): Caller => ({ agentId: `agent-${name}` as AgentId, agentName: name, workspaceId, workspacePath: join(dir, workspaceId) });
     const callers: Record<string, Caller> = { a: caller('a', 'shop'), a2: caller('a2', 'shop'), b: caller('b', 'other'), gone: caller('gone', 'nowhere') };
     callers.flow = { ...callers.a!, kind: 'flow' };
@@ -66,7 +66,7 @@ describe('each action', () => {
         await g.host.writeReport('shop', review());
         const args: Record<string, Answer> = {
             guide: { id: 'GUIDE-QUESTIONNAIRE' }, control: { id: 'CTRL-IAM-01' }, obligation: { id: 'OBL-GDPR' }, ask: { question: 'Is a SOC 2 report a certification?' },
-            answer: { answers: { 'Q-CARD-DATA': 'no' } }, result: { id: REPORT },
+            answer: { answers: { 'Q-CARD-DATA': 'no' } }, result: { id: REPORT }, run: { flow: 'builtin:any' },
         };
         for (const action of ACTIONS) {
             const said = await g.a(action, args[action]);
@@ -188,7 +188,7 @@ describe('whose workspace', () => {
             for (const [action, args] of [['runs', {}], ['result', { id: REPORT }], ['applies', {}], ['answer', { answers: { 'Q-CARD-DATA': 'yes' } }]] as const) expect(await g.b(action, { ...args, [name]: 'shop' }), `${action} ${name}`).toMatchObject({ ok: false, isError: true });
         }
         expect(existsSync(at('.ai', 'other'))).toBe(false);
-        expect(Object.keys((COMPLIANCE_TOOL.inputSchema as Answer).properties).sort()).toEqual(['action', 'answers', 'control', 'id', 'question', 'search', 'terminalId']);
+        expect(Object.keys((COMPLIANCE_TOOL.inputSchema as Answer).properties).sort()).toEqual(['action', 'answers', 'control', 'flow', 'id', 'question', 'search', 'terminalId']);
     });
 
     it('nobody\'s session, a workspace that is gone, a flow and an app get nothing', async () => {
@@ -252,7 +252,7 @@ describe('what it never says', () => {
 
     it('whatever else would bring one in: the agent gets none of that answer', async () => {
         const g = run();
-        const compliance = { view: (id: string) => g.host.view(id), answer: g.host.answer.bind(g.host), result: g.host.result.bind(g.host), runs: async () => ({ ok: true as const, today: TODAY, path: 'a folder of a certified shop', reports: [], others: 0 }) };
+        const compliance = { view: (id: string) => g.host.view(id), answer: g.host.answer.bind(g.host), result: g.host.result.bind(g.host), flows: g.host.flows.bind(g.host), run: g.host.run.bind(g.host), runs: async () => ({ ok: true as const, today: TODAY, path: 'a folder of a certified shop', reports: [], others: 0 }) };
         const [tool] = complianceTools({ resolveCaller: () => ({ agentId: 'x' as AgentId, agentName: 'x', workspaceId: 'shop', workspacePath: dir }), compliance });
         const said = await tool!.handler({ action: 'runs' } as never, { server: 'genie', tool: 'compliance', headers: { 'genie-session': 'x' } });
         expect(said.isError).toBe(true);
@@ -282,7 +282,7 @@ describe('what it never says', () => {
 });
 
 describe('the tool itself', () => {
-    it('carries the product rules, in few words, and offers no way to run a review', () => {
+    it('carries the product rules, in few words', () => {
         const { description, inputSchema } = COMPLIANCE_TOOL;
         for (const rule of [
             /Never say that anything is compliant, certified, audited, exempt or secure/, /no score/, /does not apply \(say why\) or is unresolved/, /not assessed until there is evidence/, /a repo shows only a part/i,
@@ -290,7 +290,6 @@ describe('the tool itself', () => {
         ]) expect(description).toMatch(rule);
         expect(description.length).toBeLessThan(1_800);
         expect((inputSchema as Answer).properties.action.enum).toEqual(ACTIONS);
-        expect(description).not.toMatch(/`run`|`flows`/);
     });
 
     it('is this host\'s: genie-host gives it, and tells what an earlier run left', () => {

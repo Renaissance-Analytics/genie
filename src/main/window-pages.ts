@@ -17,7 +17,7 @@ import { format } from 'node:url';
  * What it serves: the built renderer's five pages and its flat `assets/` files, by an ALLOW-LIST — never a walk of the
  * filesystem, never a listing. It listens on 127.0.0.1 only, answers only a request whose Host is its own
  * `genie.localhost:<port>` (anything else could be a page on another name that rebinds to 127.0.0.1), and only GET/HEAD.
- * Nothing secret is served: the files are the open-source build. The window's DATA still moves over the IPC door; HTTP
+ * Nothing secret is served: the files are in every published Genie. The window's DATA still moves over the IPC door; HTTP
  * carries the page and nothing else.
  *
  * The port: one per userData folder (where the window's localStorage lives, keyed by origin, port included), kept in

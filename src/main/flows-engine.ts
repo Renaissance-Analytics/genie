@@ -1,4 +1,5 @@
 import type { Resolution } from '../core/inbox.js';
+import { BuiltinFlows, builtinPorts, type BuiltinFlowsDeps } from './builtin-flows.js';
 import { fileMover } from './flow-file-move.js';
 import { startFileSource, type RawWatchEvent } from './flow-file-source.js';
 import { FileTriggerWatches, nodeWatch } from './flow-file-watch.js';
@@ -35,10 +36,13 @@ export interface FlowsEngineDeps {
      * escaped. The host's own verdict, read where the flows run. Absent = nothing escaped.
      */
     readonly escapesPromptValues?: (address: string) => boolean;
+    /** Where a Flow that Genie brings hands in its report, and by what its agent hears (Tynn #513). Absent = none runs here. */
+    readonly builtins?: Pick<BuiltinFlowsDeps, 'report' | 'mail'>;
 }
 
 export interface FlowsEngine {
     readonly scheduler: FlowScheduler;
+    readonly builtins?: BuiltinFlows;
     /** Genie's tools as flow steps, once they are built; a step that comes first waits for them. */
     setToolCaller(call: FlowToolCall): void;
     stop(): void;
@@ -102,8 +106,22 @@ export function startFlowsEngine(deps: FlowsEngineDeps): FlowsEngine {
         watch: nodeWatch.watch,
         onEvent: (event) => { for (const l of fileListeners) l(event); },
     });
+    // The Flows Genie brings, on the same runner over ports that only prompt the agent a run is for (Tynn #513).
+    const builtins = deps.builtins ? new BuiltinFlows({
+        ...deps.builtins,
+        // Nobody to say = not known, which starts none of these.
+        trust: deps.trust ?? (() => 'unread'),
+        run: createFlowRunner({
+            now: deps.now,
+            asleep: deps.asleep,
+            ports: (flow) => builtinPorts(
+                agentPrompter({ sessions: deps.sessions, resolve: deps.resolve, agent: deps.agent, asleep: deps.asleep, by: flowSender(flow.name) }),
+                flow.createdBy.kind === 'agent' ? flow.createdBy.id : '', deps.escapesPromptValues),
+        }),
+    }) : null;
     return {
         scheduler,
+        ...(builtins ? { builtins } : {}),
         setToolCaller: (call) => { toolCall = call; handTools(call); },
         stop: () => { offKept(); fileWatches.stop(); fileSource.stop(); scheduler.stop(); },
     };

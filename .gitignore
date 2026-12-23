@@ -30,6 +30,8 @@ v1-installers/
 
 # genie-launch.exe, the launcher, built from native/launcher by scripts/build-win-launcher.mjs (never checked in, #1628, Tynn #1058)
 build/win-launcher/
+# What the build finds others made, and the notices it writes from that (scripts/third-party-notices.mjs, Tynn #1202)
+build/third-party/
 
 # What scripts/ci/linux.sh and windows.ps1 write on a run: each row's log, the suite's times (Tynn #692)
 ci-out/

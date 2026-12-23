@@ -11,7 +11,7 @@ import { TOAST_GAP } from '../../core/approval-toasts.js';
  *
  * A PAGE CAN BE SCROLLED CLEAR OF IT (Tynn #867): the column says how much of the page's foot it takes, as `--toast-clear` on
  * the page column, and a page that adds it below its content has nothing left under a card. With `leaveRoom` the column stops at
- * 60% of the height and scrolls in itself, so that there is a place to scroll to.
+ * half the height and scrolls in itself, so that there is a place to scroll to.
  *
  * The column itself takes no pointer events; each toast does, so the empty space around them still clicks through.
  */
@@ -32,7 +32,7 @@ export function ToastColumn({ children, leaveRoom = false }: { children: ReactNo
         <div
             ref={column}
             data-toast-column=""
-            className={`pointer-events-none absolute bottom-4 left-4 z-30 flex ${leaveRoom ? 'max-h-[60%]' : 'max-h-[calc(100%-2rem)]'} w-[372px] max-w-[calc(100%-2rem)] flex-col-reverse gap-2 overflow-y-auto`}
+            className={`pointer-events-none absolute bottom-4 left-4 z-30 flex ${leaveRoom ? 'max-h-[50%]' : 'max-h-[calc(100%-2rem)]'} w-[372px] max-w-[calc(100%-2rem)] flex-col-reverse gap-2 overflow-y-auto`}
         >
             {children}
         </div>

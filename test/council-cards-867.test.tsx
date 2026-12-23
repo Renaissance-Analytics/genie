@@ -268,7 +268,7 @@ describe('the page can be scrolled clear of the cards', () => {
         expect(scroll.firstElementChild!.className).toContain('var(--toast-clear');
         expect(scroll.className).toContain('scroll-pb-[var(--toast-clear');
         const column = (route: string) => window_(route, [START]).match(/<div[^>]*data-toast-column=""[^>]*>/)![0];
-        expect(column('genie://councils/ui-kit')).toContain('max-h-[60%]');
+        expect(column('genie://councils/ui-kit')).toContain('max-h-[50%]');
         expect(column('genie://dashboard')).toContain('max-h-[calc(100%-2rem)]');
     });
 });

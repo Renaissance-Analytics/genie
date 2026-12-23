@@ -9,8 +9,15 @@ export function clientBuilderConfig(base: Record<string, unknown>): Record<strin
 export function launcherInstallerConfig(base: Record<string, unknown>, options: { version: string }): Record<string, unknown>;
 export function bridgeConfig(base: Record<string, unknown>, options: { version: string; os: 'win' | 'linux'; feed?: string }): Record<string, unknown>;
 export const BROWSER_JSON: { runs: string; args: string[] };
-export function layoutBrowser(options: { out: string }): Promise<{ files: number }>;
+export const LICENCE_FILES: string[];
+export const CADDY_LICENCE: string;
+export const ELECTRON_LICENCES: string[];
+export function launcherNotices(options: { from: string; to: string; platform: Platform; arch?: string }): Promise<void>;
+export function licencePaths(track: Track): string[];
+export function copyLicences(from: string, to: string): Promise<void>;
+export function layoutLauncher(options: { program: string; out: string; platform: Platform; root: string }): Promise<void>;
+export function layoutBrowser(options: { out: string; root: string }): Promise<{ files: number }>;
 export function layoutWindowApp(options: { from: string; out: string; track: 'client'; platform: Platform }): Promise<{ files: number }>;
-export function layoutHost(options: { unpackedApp: string; asarDir: string; dist: string; runtimeDir: string; out: string; platform: Platform; arch?: string }): Promise<{ files: number; leftOut: { file: string; why: string }[] }>;
+export function layoutHost(options: { unpackedApp: string; asarDir: string; dist: string; runtimeDir: string; root: string; out: string; platform: Platform; arch?: string }): Promise<{ files: number; leftOut: { file: string; why: string }[] }>;
 export function trackTreeProblems(options: { track: Track; platform: Platform; arch?: string; files: readonly string[]; asarFiles?: readonly string[] }): { file: string; why: string }[];
 export function treeOf(root: string): Promise<string[]>;
