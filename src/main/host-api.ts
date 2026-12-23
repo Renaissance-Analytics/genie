@@ -13,6 +13,7 @@ import type { BudgetDecision, DeletePlan, SwitchDecision } from '../core/agent-o
 import type { AgentPermissions, AgentRecord } from '../core/identity.js';
 import { cancelIntent, type CancelIntent, type CancelOutcome } from '../core/session.js';
 import type { Diagnosis, FolderKind } from '../core/workspace-model.js';
+import { councilsOwnAnswers, isCouncilsMethod } from './council-page.js';
 import { LOCAL_EVENTS, RESTRICTED_CALL_CONTEXT, TYPING_EVENT, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
 import { TYPING_MAX_CHARS, type TypingEvent } from '../core/typing-mirror.js';
 import type { AgentDetail, GenieSnapshot, UpdateState } from '../renderer/bridge.js';
@@ -406,6 +407,8 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
         if (isLocalArtboardMethod(method)) return invokeLocalArtboard(deps.artboard, method, args);
         if (isAccountsMethod(method)) return answerAccounts(deps.accounts, method, args, context);
         // The activity history (Tynn #1139): genie-host's own answers carry it (genie-host.ts); a host without one answers none.
+        // The councils (Tynn #867) are genie-host's own answers too: one without them says so, and never answers for them.
+        if (isCouncilsMethod(method)) return councilsOwnAnswers(() => null)[method]!(args, context);
         if (isActivityLogMethod(method)) return answerActivityLog(deps.activityLog, method, args, context);
         if (isComplianceMethod(method)) return answerCompliance(deps.compliance, method, args, context);
         switch (method) {

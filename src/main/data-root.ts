@@ -57,6 +57,11 @@ export interface DataRootRule {
      * another process's scratch, the copy the host runs from). The attach never moves it away; its owner replaces it.
      */
     readonly live?: true;
+    /**
+     * State only: what in this folder an agent works on itself, so its file tools write there like anywhere else (Tynn
+     * #1192). Patterns (regular expressions) on the path below the folder, in small letters. All else is Genie's own.
+     */
+    readonly agentsWork?: readonly string[];
 }
 
 /** The thread store's lock on a thread (prism-harness: `<log>.json.lock`), and the file it takes one through (`.lock.candidate-<hex>`). */
@@ -64,7 +69,7 @@ const LOCKS = '\\.lock(?:\\.candidate-[0-9a-f]+)?$';
 /** A write on its way to its name: `x.tmp`, `x.<pid>.tmp`, `x.<pid>.<n>.tmp`, `x.<uuid>.tmp`. */
 const TEMPS = '\\.tmp$';
 
-const state = (path: string, travels: boolean, holds: string, more: Pick<DataRootRule, 'names' | 'atStart' | 'transient'> = {}): DataRootRule => ({ path, kind: 'state', travels, holds, ...more });
+const state = (path: string, travels: boolean, holds: string, more: Pick<DataRootRule, 'names' | 'atStart' | 'transient' | 'agentsWork'> = {}): DataRootRule => ({ path, kind: 'state', travels, holds, ...more });
 const machine = (path: string, holds: string, more: Pick<DataRootRule, 'names' | 'atStart' | 'live'> = {}): DataRootRule => ({ path, kind: 'machine', holds, ...more });
 
 export const DATA_ROOT_RULES: readonly DataRootRule[] = [
@@ -91,7 +96,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('gapps/', true, 'the installed GApps, what each was granted and what each stored', { names: ['book.json', 'previews.json'] }),
     state('marketplace-grants.json', true, 'what the person granted to plugins'),
     state('proof-of-done-notes.json', true, 'the proof-of-done notes still owed to a repository'),
-    state('osa/', true, 'the Genie OSA’s home: its instructions, and what it kept'),
+    state('osa/', true, 'the Genie OSA’s home: its instructions, and what it kept', { agentsWork: ['^'] }),
 
     // --- STATE that is this root's alone: logins, secrets in files, pointers to the keychain, trust ---------------------
     state(DATA_ROOT_FILE, false, 'this manifest', { atStart: true }),
@@ -108,10 +113,11 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/services.json', false, 'the service engines and each workspace’s databases, with their passwords'),
     state('runtime/gen-ca/', false, 'the .gen certificate authority, with its private key', { names: ['ca.crt', 'ca.key', 'leaf.crt', 'leaf.key', 'adopted.json', 'trust-prompt.json'] }),
     state('runtime/workspace-trust.json', false, 'which workspaces the person trusted, on this machine'),
+    state('compliance-choices.json', false, 'where the person let Genie save compliance files that git commits, on this machine'),
     state('runtime/accounts.json', false, 'the provider accounts and which is active', { atStart: true }),
     // `.genie-follow.json` is what Genie last put in that folder from the main one (Tynn #1182): kept WITH the settings beside
     // it, or the next pass would take what it passed on for the person's own and never take it away again.
-    state('accounts/', false, 'each provider account’s own folder: the provider keeps its login there, and Genie the settings that follow a switch', { names: ['.claude.json', '.genie-follow.json', 'keybindings.json', 'installed_plugins.json', 'known_marketplaces.json'] }),
+    state('accounts/', false, 'each provider account’s own folder: the provider keeps its login there, and Genie the settings that follow a switch', { names: ['.claude.json', '.genie-follow.json', 'keybindings.json', 'installed_plugins.json', 'known_marketplaces.json'], agentsWork: ['^[^/]+/[^/]+/(?:projects|plans|skills|commands)/', '^[^/]+/[^/]+/claude\\.md$'] }),
     state('browser/', false, 'the Genie browser’s profiles, one per workspace: the sites’ logins'),
     state('secrets/', false, 'the sealed secrets of a host that keeps them in files, having no OS keychain'),
     state('v1-import.json', false, 'that Genie 1’s data was imported here, once'),
@@ -186,7 +192,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('limit-alerts-armed.json', 'which rate-limit alerts already fired'),
     machine('limit-alert-notices.json', 'the rate-limit notices not yet dismissed'),
     machine('activity-log.json', 'the Activity history: what sounded, its context, and what each person has seen (Tynn #1139)'),
-    machine('security-notices.json', 'the GitHub security alerts raised, an agent’s word and GitHub’s state on each, and those dismissed (Tynn #1118)'),
+    machine('security-notices.json', 'the GitHub security alerts kept: which agents have each, an agent’s word and GitHub’s state on it, and those dismissed (Tynn #1118, #1195)'),
     machine('tynn-approves.json', 'the agents the person approved in Genie whose start is not finished: the request, never a key (Tynn #1196)'),
     machine('switch-offers.json', 'the account switches offered'),
     machine('claude-design-state.json', 'what was last seen of each account’s Claude Design authorization'),
@@ -230,6 +236,15 @@ export function classifyDataPath(relative: string): DataRootRule | null {
     const whole = path.replace(LEFT_BEHIND, '');
     if (whole !== path && FILES.has(whole)) return { path, kind: 'machine', holds: `what a write of ${whole} left half-done` };
     return null;
+}
+
+/**
+ * Whether that file is one Genie keeps for itself (Tynn #1192): in a list above, and not what an agent works on there. The
+ * path is relative to the root, in small letters. A folder of the person's own beside them is in no list.
+ */
+export function isGeniesOwn(relative: string): boolean {
+    if (classifyDataPath(relative) === null) return false;
+    return !DATA_ROOT_RULES.some((r) => r.agentsWork !== undefined && relative.startsWith(r.path) && r.agentsWork.some((p) => new RegExp(p).test(relative.slice(r.path.length))));
 }
 
 export interface DataRootManifest {

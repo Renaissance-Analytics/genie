@@ -10,6 +10,9 @@ import { COMPLIANCE_KINDS, type Answer, type ComplianceContent, type ComplianceK
  * nobody wrote an answer to gets none: the records that touch it, and a sentence that says so. A near miss is worse than
  * no answer, for it says "No." to something nobody asked, so ALL of the question has to be covered (`fit`): what it is about,
  * and the small words that turn it (can or must, always or ever, already, not). What is found says which question it answers.
+ *
+ * What the answer's TEXT speaks of covers nothing: "No." is often followed by what is so, and a question about that would get
+ * the no. A word that a question may add and still be the same one is named beside it (`also_with`).
  */
 
 export interface Cited {
@@ -145,8 +148,8 @@ interface WrittenAnswer extends Question {
     readonly at: ComplianceRecord;
     readonly kind: ComplianceKind;
     readonly written: Answer;
-    /** What the answer itself speaks of: a question that adds only that is still its question. */
-    readonly speaksOf: ReadonlySet<string>;
+    /** What a question may add and still be this one, as the record names it (`also_with`). */
+    readonly mayAdd: ReadonlySet<string>;
 }
 
 interface Entry {
@@ -171,7 +174,7 @@ function isOpen(question: string): boolean {
 }
 
 /** Ids, dates and addresses are no words of a record. */
-const NOT_TEXT = new Set(['id', 'as_of', 'recheck_by', 'not_claims', 'source_ids', 'obligation_id', 'requirement_ids', 'form_id', 'refs', 'see', 'about', 'keys', 'key', 'type', 'nature']);
+const NOT_TEXT = new Set(['id', 'as_of', 'recheck_by', 'not_claims', 'source_ids', 'obligation_id', 'requirement_ids', 'form_id', 'refs', 'see', 'also_with', 'about', 'keys', 'key', 'type', 'nature']);
 function textIn(value: unknown): string {
     if (typeof value === 'string') return `${value}\n`;
     if (Array.isArray(value)) return value.map(textIn).join('');
@@ -211,7 +214,7 @@ function indexOf(content: ComplianceContent): Index {
             for (const word of spelled(text).split(' ')) known.add(word);
             const names = 'questions' in record ? [nameOf(record.id)] : 'obligation_id' in record ? [nameOf(record.obligation_id)] : [];
             entries.push({ record, kind, title: termsOf(record.title), terms: new Set([...termsOf(text), ...names]) });
-            for (const written of record.answers ?? []) answers.push({ at: record, kind, written, ...read(written.ask), speaksOf: termsOf(written.answer) });
+            for (const written of record.answers ?? []) answers.push({ at: record, kind, written, ...read(written.ask), mayAdd: new Set((written.also_with ?? []).flatMap((w) => [...termsOf(w)])) });
         }
     }
     return { read, knows: (word) => known.has(stem(word)), answers, entries };
@@ -271,7 +274,7 @@ function sameWayRound(asked: Question, a: Question): boolean {
 /**
  * How well a written answer fits a question, or null when it does not. It fits when both are open questions or neither is,
  * all the answer is about is in the question, and ALL of the question is covered: every framework it names is the answer's,
- * it asks as strongly, the same words turn it, it is the same way round, and what else it speaks of the answer speaks of too.
+ * it asks as strongly, the same words turn it, it is the same way round, and what else it speaks of is named on the answer (`also_with`).
  * More than half of it must be in the question the answer has.
  */
 function fit(asked: Question, a: WrittenAnswer): number | null {
@@ -283,7 +286,7 @@ function fit(asked: Question, a: WrittenAnswer): number | null {
     if ('questions' in a.at) covers.add(nameOf(a.at.id));
     if ('obligation_id' in a.at) covers.add(nameOf(a.at.obligation_id));
     if (![...asked.terms].every((t) => !isName(t) || covers.has(t))) return null;
-    if (![...asked.terms].every((t) => isName(t) || covers.has(t) || LIGHT.includes(t) || SETTING_STEMS.has(t) || a.speaksOf.has(t))) return null;
+    if (![...asked.terms].every((t) => isName(t) || covers.has(t) || LIGHT.includes(t) || SETTING_STEMS.has(t) || a.mayAdd.has(t))) return null;
     if (!sameForce(asked, a) || !sameTurns(asked, a) || !sameWayRound(asked, a)) return null;
     const taken = share(asked.terms, covers);
     return taken > 0.5 ? taken * share(a.terms, asked.terms) : null;

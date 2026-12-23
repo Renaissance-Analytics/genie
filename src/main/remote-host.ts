@@ -24,6 +24,8 @@ import {
     CONTROL_METHODS as CONTROL_METHOD_LIST,
     ACCOUNTS_METHODS,
     ACTIVITY_LOG_EVENT,
+    COUNCILS_EVENT,
+    COUNCILS_METHODS,
     SIGN_IN_METHODS,
     type BatonEvent,
     type CallContext,
@@ -165,6 +167,8 @@ const OWNER_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspaces.conf
     'files.openExternal', 'files.reveal', ...ACCOUNTS_METHODS,
     // The answer to an elevation's password prompt (Tynn #973): only the owner is ever asked.
     'elevation.answer',
+    // A council's decisions, members and rules (Tynn #867).
+    'councils.act',
     // Where a workspace's folder is (host split P7): it points the workspace at any folder of the host's disk, so it is the
     // owner's alone, as adding a folder is. Never a share link's, the shared workspace's own included.
     'workspaces.relocate',
@@ -1456,7 +1460,8 @@ export class RemoteHost {
 
     /** A phone hears `snapshot`, and `agent:<id>` for an agent it watches as a patch on its window; nothing else. */
     #forPhone(connection: Connection, channel: string, payload: unknown): unknown {
-        if (channel === 'snapshot') return payload;
+        // That the councils changed (Tynn #867): a signal; the phone's page reads them again.
+        if (channel === 'snapshot' || channel === COUNCILS_EVENT) return payload;
         if (!channel.startsWith('agent:')) return NOT_SENT;
         const agentId = channel.slice('agent:'.length);
         const state = connection.watching.get(agentId);
@@ -1490,6 +1495,8 @@ export class RemoteHost {
         // THE WORKSTATION'S OWN (Tynn #688): its features (settings, processes, sites, services, flows, hosting, toolchain)
         // and its update state are the machine's, not the workspace this link shares.
         if (method === 'features.snapshot') return `${method} is ${this.#hostName}'s own, not part of the workspace this link shares`;
+        // The councils (Tynn #867) hold what agents of other workspaces proposed and voted.
+        if ((COUNCILS_METHODS as readonly string[]).includes(method)) return `the councils are ${this.#hostName}'s own, not part of the workspace this link shares`;
         // The workstation's roster: hibernating, waking or removing a workspace, or making one govern others.
         if (GUEST_ROSTER_METHODS.includes(method)) return `${method} changes ${this.#hostName}'s workspaces; the workspace this link shares cannot`;
         // By terminal id: one the host places in this workspace, never another's or one it cannot place.
@@ -1650,8 +1657,8 @@ export class RemoteHost {
         if (workspaceId !== null) return this.#forGuest(channel, payload, workspaceId);
         if (channel === 'features') return withoutRemoteSecrets(payload);
         if (channel === 'snapshot' || channel === 'activity' || channel === 'terminal-data' || channel === 'terminal-exit' || channel === TYPING_EVENT || channel.startsWith('agent:')) return payload;
-        // That the activity history changed (Tynn #1139): a signal with no rows; its read answers this guest its own.
-        if (channel === ACTIVITY_LOG_EVENT) return payload;
+        // That the activity history (Tynn #1139) or the councils (Tynn #867) changed: a signal with no rows; the read answers this guest its own.
+        if (channel === ACTIVITY_LOG_EVENT || channel === COUNCILS_EVENT) return payload;
         return NOT_SENT;
     }
 

@@ -50,6 +50,8 @@ export interface Answer {
     /** It stands alone: whoever reads it may have asked in other words, or the other way round. */
     readonly answer: string;
     readonly source_ids: readonly SourceId[];
+    /** What a question may speak of beyond `ask` and still be the same one: "Is a SOC 2 REPORT a certification?" */
+    readonly also_with?: readonly string[];
     /** The records that hold what the answer distinguishes: which form, which clock, which change is on the way. */
     readonly see?: readonly (ObligationId | RequirementId | ControlId)[];
     /** What the answer rests on thinly, or does not cover: a page that would not open, a law nobody looked at. */

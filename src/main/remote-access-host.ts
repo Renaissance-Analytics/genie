@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { PairApprovals, type PairConfirm } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
 import { Baton, PairingPins, type PinEnded } from '../core/remote.js';
-import { ACTIVITY_LOG_EVENT, LOCAL_EVENTS, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
+import { ACTIVITY_LOG_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
 import type { LocalUploads } from './local-uploads.js';
 import { DeviceStore, type Device } from './remote-devices.js';
 import { RemoteHost, type CrossStationPort, type HostApi } from './remote-host.js';
@@ -76,6 +76,8 @@ export interface HostRemoteApiPorts {
      * no rows ride on it, and each caller's read answers its own person's seen state.
      */
     readonly activityLog?: { onChange(listener: () => void): () => void };
+    /** That something of the councils changed (Tynn #867): each client reads them again. */
+    readonly councils?: { onChange(listener: () => void): () => void };
 }
 
 export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
@@ -119,7 +121,8 @@ export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
             // The activity history (Tynn #1139), from the start too: that it changed, to every window, which reads it again.
             let revision = 0;
             const offActivityLog = ports.activityLog?.onChange(() => { revision += 1; listener(ACTIVITY_LOG_EVENT, { revision }); listener(LOCAL_EVENTS.activityLog, { revision }); });
-            return () => { offReady?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
+            const offCouncils = ports.councils?.onChange(() => { revision += 1; listener(COUNCILS_EVENT, { revision }); listener(LOCAL_EVENTS.councils, { revision }); });
+            return () => { offCouncils?.(); offReady?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
         },
         workspaceOfAgent: (agentId) => ports.workspaceOfAgent?.(agentId) ?? null,
         ...(ports.registry ? { registryRead: (method: string) => ports.registry!.read(method as import('./registry-protocol.js').RegistryRead), registryWatch: () => ports.registry!.watch.now() } : {}),

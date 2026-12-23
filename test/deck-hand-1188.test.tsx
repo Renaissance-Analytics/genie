@@ -185,11 +185,22 @@ describe('an item that still waits keeps its hand', () => {
         expect(second.hand()).toEqual(both(null));
     });
 
-    it('a notice of Genie\'s own from before the restart is left alone until this host has had it on its Deck', async () => {
-        const notice = item('genie:security:x', { source: 'genie', agentId: null, workspaceId: 'shop' });
+    it('compliance files that waited end with their host: the next one\'s Deck takes their hand', async () => {
         const first = await host();
         first.deck();
-        first.store.add({ id: 'deck:genie:security:x', kind: 'genieneeds', workspaceId: 'shop', agentId: 'a1', who: null, detail: 'x', at: NOW, deckId: 'genie:security:x' });
+        first.store.add({ id: 'deck:genie:compliance:shop:1', kind: 'genieneeds', workspaceId: 'shop', agentId: 'a1', who: null, detail: 'x', at: NOW, deckId: 'genie:compliance:shop:1' });
+        expect(first.hand()).toEqual(both('genieneeds'));
+        await first.store.flushed();
+        const second = await host({ at: NOW + 60_000 });
+        second.deck();
+        expect(second.hand()).toEqual(both(null));
+    });
+
+    it('a notice of Genie\'s own from before the restart is left alone until this host has had it on its Deck', async () => {
+        const notice = item('genie:cli-update:x', { source: 'genie', agentId: null, workspaceId: 'shop' });
+        const first = await host();
+        first.deck();
+        first.store.add({ id: 'deck:genie:cli-update:x', kind: 'genieneeds', workspaceId: 'shop', agentId: 'a1', who: null, detail: 'x', at: NOW, deckId: 'genie:cli-update:x' });
         await first.store.flushed();
         const second = await host({ at: NOW + 60_000 });
         second.deck();

@@ -59,8 +59,10 @@ import { AddFromGitForm, AddWorkspacePreview, type AddPreviewView, type GithubBr
 import type { RepoListing } from '../core/github.js';
 import { TynnProjectPicker, type TynnProjectsView } from './components/TynnProjectPicker.js';
 import { WorkspaceRuntimeModal } from './components/WorkspaceRuntimeModal.js';
-import { ComplianceSurface } from './components/CompliancePage.js';
-import { complianceWorkspace } from '../core/compliance-view.js';
+import { CouncilsSurface } from './components/CouncilsPage.js';
+import { isCouncilRoute } from '../core/council-page.js';
+import { ComplianceSurface, type ComplianceBodyProps } from './components/CompliancePage.js';
+import { complianceWorkspace, waitingHere } from '../core/compliance-view.js';
 import { BrowserSurface, FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface, type RemoteConnectProps } from './components/FeatureSurfaces.js';
 import { InboxFlyout } from './components/InboxFlyout.js';
 import { GenieMailInbox } from './components/PersonInbox.js';
@@ -240,6 +242,8 @@ export interface ShellProps {
     onDiscardDraft?: ((draftId: string) => void) | undefined;
     /** Withdraw / Edit one of your queued messages in the open chat (Tynn #843): the host's `resolvePrompt`. */
     onResolveQueued?: import('../core/queued-withdraw.js').QueuedResolve | undefined;
+    /** The host's councils (Tynn #867). */
+    councils?: import('./bridge.js').CouncilsBridge | undefined;
     onOpenAgent: (agentId: string) => void;
     /** The Dashboard's row click: that agent's chat, docked beside the Dashboard, which stays (genie#1209). */
     onChatAgent?: ((agentId: string) => void) | undefined;
@@ -271,6 +275,8 @@ export interface ShellProps {
     loadAttachment?: ((agentId: string, attachmentId: string) => Promise<AttachmentReply>) | undefined;
     /** What applies in a workspace (Tynn #518): the host's, in this window or another machine's. */
     compliance?: GenieBridge['compliance'] | undefined;
+    /** What waits before it is saved there, answered on the page (Tynn #519); absent = not this person's to decide. */
+    onAnswerCompliance?: ComplianceBodyProps['onAnswerWaiting'];
     /** The Tynn tab's door to Tynn (genie#1295); absent = no Tynn tab in this window. */
     tynnBoard?: TynnTabHost | undefined;
     /** The Tynn tab's Issues (genie#1295 I1); absent = the tab has no Issues page in this window. */
@@ -460,6 +466,7 @@ export function Shell({
     openedThreads,
     chatSession = null, chatRefusal = null,
     onNavigate,
+    councils,
     onOpenAgent,
     onChatAgent: onChatAgentProp,
     onAddAgent,
@@ -478,6 +485,7 @@ export function Shell({
     loadToolOutput,
     loadAttachment,
     compliance,
+    onAnswerCompliance,
     tynnBoard,
     tynnIssues,
     onPopOutFiles,
@@ -555,6 +563,8 @@ export function Shell({
     const agentDetail = suppliedAgentDetail?.agent.workspaceId && hiddenWorkspaces.has(suppliedAgentDetail.agent.workspaceId) ? null : suppliedAgentDetail;
     // Without the window's pick (a test, a remote window) a Dashboard row opens the agent's page, as before.
     const onChatAgent = onChatAgentProp ?? onOpenAgent;
+    // What a card is about: a council's opens in the councils (Tynn #867), any other its agent's chat.
+    const openItem = (item: DeckItem): void => { if (isCouncilRoute(item.link)) onNavigate(item.link); else if (item.agentId) onChatAgent(item.agentId); };
     // A workspace window shows its workspace's page or one of its agents' and nothing else (Tynn #690): any other route —
     // App redirects it — draws that page here meanwhile, never a surface of the workstation's.
     const scoped = windowScope.kind === 'workspace' ? windowScope : null;
@@ -572,9 +582,6 @@ export function Shell({
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [snapshot.agents, snapshot.osAgent, snapshot.workspaces, snapshot.hibernatedWorkspaces]);
     const noticeFocus = useRef<HTMLDivElement | null>(null);
-    const notices = useNoticeToasts(snapshot.deckItems ?? NO_DECK_ITEMS, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
-        if (item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
-    });
     const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     const route = routeInScope(askedRoute, windowScope, snapshot.agents);
     // Read-only (a share) or view only (the host's person chose it, Tynn #732): nothing offers Take control.
@@ -591,6 +598,12 @@ export function Shell({
     // Whom it can ask: the agent the chat is with when it is of that workspace, else the workspace's default, else its first.
     const complianceAgent = complianceId === null ? undefined
         : snapshot.agents.find((a) => a.id === chatSubjectInScope(chatThread?.agentId ?? null, { kind: 'workspace', workspaceId: complianceId, readonly: false }, snapshot.agents, snapshot.workspaces));
+    // What waits before it is saved there is answered on that page (Tynn #519), so it is no toast over it as well.
+    const complianceWaiting = servable.includes('compliance') ? waitingHere(snapshot.deckItems, complianceId) : null;
+    const noticeItems = useMemo(() => (complianceWaiting === null ? snapshot.deckItems ?? NO_DECK_ITEMS : (snapshot.deckItems ?? NO_DECK_ITEMS).filter((i) => i.id !== complianceWaiting.id)), [snapshot.deckItems, complianceWaiting]);
+    const notices = useNoticeToasts(noticeItems, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
+        if (item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
+    });
     // The open workspace's agents' activity feeds, kept live by the host's pushes — its Dashboard's lanes.
     const activityFeeds = useActivityFeeds(activity, parsed.surface === 'workspace' ? parsed.workspaceId : null);
     const updateState = useUpdateState(updates);
@@ -1046,7 +1059,7 @@ export function Shell({
                                 onDismiss: (item, notes) => deckAct(item.id, { kind: 'deck.dismiss', item, notes }),
                                 onDismissStale: (ids) => deckAct('deck:stale', { kind: 'deck.dismissStale', ids }),
                                 onDismissOlder: (olderThanMs) => deckAct('deck:older', { kind: 'deck.dismissOlder', olderThanMs }),
-                                onOpenItem: (item) => { if (item.agentId) onChatAgent(item.agentId); },
+                                onOpenItem: openItem,
                                 onSignalAction: (action) => {
                                     if (action === 'update-download') void updates.download();
                                     else if (action === 'update-install') askInstall();
@@ -1060,6 +1073,7 @@ export function Shell({
                     {canServe && parsed.surface === 'knowledge' ? <ErrorBoundary surface="Knowledge"><KnowledgeSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'flows' ? <ErrorBoundary surface="Flows"><FlowsSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'hosting' ? <ErrorBoundary surface="Hosting" resetKeys={[parsed.tab]}><HostingSurface tab={parsed.tab} commandRun={parsed.commandRun} data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} adding={features.hosting?.adding ? { kind: 'site', ...features.hosting.adding } : features.services?.adding ? { kind: 'service', ...features.services.adding } : undefined} onCloseForm={() => onFeature({ kind: features.hosting?.adding ? 'hosting.cancelForm' : 'services.cancelForm' })} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'compliance' ? (
                         <ErrorBoundary surface="Compliance" resetKeys={[parsed.workspaceId]}>
                             <ComplianceSurface
@@ -1068,6 +1082,8 @@ export function Shell({
                                 workspaceId={complianceId}
                                 ask={complianceAgent ? { name: complianceAgent.name, run: (text) => askAgent(complianceAgent.id, text, 'Mend the compliance profile') } : undefined}
                                 onOpenFile={complianceId === null ? undefined : (path) => onNavigate(openFileRoute(complianceId, path))}
+                                waiting={complianceWaiting}
+                                onAnswerWaiting={onAnswerCompliance}
                                 readOnly={readOnly ? 'This link only reads.' : remote?.viewOnly === true ? 'This window only watches.' : null}
                                 onPickWorkspace={(workspaceId) => onNavigate(formatRoute({ ...parsed, workspaceId }))}
                             />
@@ -1295,7 +1311,7 @@ export function Shell({
                     view={toasts.view}
                     onAnswer={(item, optionId, note) => { toasts.pressed(item); onAnswerDeckItem(item, optionId, note); }}
                     onExpand={toasts.expand}
-                    onOpenAgent={(item) => { if (item.agentId) onChatAgent(item.agentId); }}
+                    onOpenAgent={openItem}
                     workspaces={snapshot.workspaces}
                     agents={snapshot.agents}
                     onTrustWorkspace={(workspaceId) => trustFromCard(workspaceId)?.() ?? Promise.resolve({ ok: false, reason: 'Genie does not have that workspace here.' })}
@@ -1306,7 +1322,7 @@ export function Shell({
                     view={notices.view}
                     onExpand={notices.expand}
                     row={{
-                        answering: answeringApproval, onAnswer: (item, optionId, note) => onAnswerDeckItem(item, optionId, note), onOpenItem: (item) => { if (item.agentId) onChatAgent(item.agentId); },
+                        answering: answeringApproval, onAnswer: (item, optionId, note) => onAnswerDeckItem(item, optionId, note), onOpenItem: openItem,
                         onAnswerForm: onAnswerDeckForm, formRefusal: deckRefusal ?? deckFormRefusal ?? null,
                         // The door `genie://deck?item=<id>` marks the item it names wherever it is: a notice is in its toast now.
                         focusId: parsed.surface === 'dashboard' ? parsed.item ?? null : null, focusRef: noticeFocus, now: Date.now(), busy: deckBusy,

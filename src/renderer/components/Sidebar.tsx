@@ -165,6 +165,7 @@ function NavRow({
     dotLabel,
     dotTooltip = false,
     compact = false,
+    within = false,
     cue = null,
 }: {
     route: string;
@@ -182,13 +183,16 @@ function NavRow({
     dotTooltip?: boolean | undefined;
     /** Collapsed rail: the icon alone, the label as its tooltip and accessible name. */
     compact?: boolean;
+    /** Its own pages are under its route (a council, a proposal): the row stays the current one on them. */
+    within?: boolean;
     /** What sounded here and is not seen yet (Tynn #1057): its icon beside the label, at the icon's corner collapsed. */
     cue?: SoundCue | null | undefined;
 }) {
     // A route carries query state (`?group=workspace`), so the comparison is on the path.
     // Matching the whole string would un-highlight the Dashboard the moment someone regrouped
     // it, which reads as having navigated away from a surface you are still looking at.
-    const active = current.split('?')[0] === route;
+    const path = current.split('?')[0]!;
+    const active = path === route || (within && path.startsWith(`${route}/`));
 
     return (
         <FancySidebar.Item
@@ -484,6 +488,7 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                 ) : null}
                 {personInbox ? <InboxRow inbox={personInbox} compact /> : null}
                 {has('genie') ? <NavRow route="genie://agent/genie" current={route} icon="sparkles" label="genie" onNavigate={onNavigate} compact cue={genieCue} /> : null}
+                {has('councils') ? <NavRow route="genie://councils" current={route} icon="vote" label="Councils" within onNavigate={onNavigate} compact /> : null}
                 {has('hosting') ? <NavRow route="genie://hosting" current={route} icon="server" label="Hosting" onNavigate={onNavigate} compact /> : null}
                 {has('compliance') ? <NavRow route="genie://compliance" current={route} icon="scale" label="Compliance" onNavigate={onNavigate} compact /> : null}
                 {has('browser') ? (onOpenBrowser ? <BrowserDoor onOpen={onOpenBrowser} compact /> : <NavRow route="genie://browser" current={route} icon="globe" label="Browser" onNavigate={onNavigate} compact />) : null}
@@ -601,6 +606,8 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
             {has('genie') ? (
                 <NavRow route="genie://agent/genie" current={route} icon="sparkles" label="genie" onNavigate={onNavigate} cue={genieCue} />
             ) : null}
+
+            {has('councils') ? <NavRow route="genie://councils" current={route} icon="vote" label="Councils" within onNavigate={onNavigate} /> : null}
 
             {/* Each named as its surface names itself: Sites / Processes / Services live in Hosting. */}
             {has('hosting') ? <NavRow route="genie://hosting" current={route} icon="server" label="Hosting" onNavigate={onNavigate} /> : null}

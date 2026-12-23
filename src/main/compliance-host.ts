@@ -1,5 +1,6 @@
 import { loadCompliance } from '../core/compliance/content/index.js';
 import { PROFILE_FILE, profileChangesOf, readProfile, withAnswers, type AnsweredBy, type Profile } from '../core/compliance/profile.js';
+import { readReport, reportInputOf, reportPlace, reportText, REPORTS_FOLDER } from '../core/compliance/report.js';
 import { questionsOf, scopeCompliance, scopedRecord, type ComplianceScope, type ScopedRecord } from '../core/compliance/scope.js';
 import type { ComplianceContent, IsoDate } from '../core/compliance/types.js';
 import { ComplianceFiles, type FoundText, type WriteOutcome } from './compliance-files.js';
@@ -57,7 +58,25 @@ export class ComplianceHost {
         if (folder === null) return NO_WORKSPACE;
         const changes = profileChangesOf(given, questionsOf(this.#shown()));
         if (changes === null) return { ok: false, reason: 'Each answer names a question there is, with yes, no, or null to take it back.' };
-        return this.#files.change(folder, PROFILE_FILE, (found) => withAnswers(profileOf(found), changes, by, this.#today()));
+        return this.#files.change({ workspaceId, folder }, PROFILE_FILE, (found) => withAnswers(profileOf(found), changes, by, this.#today()));
+    }
+
+    /**
+     * Writes a review of the workspace as a new report, and says where. No client method yet: a review calls it on
+     * the host. What changed is told against the last report of the same review that this repo has.
+     */
+    async writeReport(workspaceId: string, given: unknown): Promise<WriteOutcome> {
+        const folder = this.#folderOf(workspaceId);
+        if (folder === null) return NO_WORKSPACE;
+        const content = this.#shown();
+        const read = reportInputOf(given, content);
+        if (!read.ok) return read;
+        const on = this.#today(), { input } = read;
+        return this.#files.add({ workspaceId, folder }, REPORTS_FOLDER, {
+            what: `the ${input.flow} report of ${on}`,
+            place: (names) => reportPlace(names, input.flow, on),
+            text: (found, last) => reportText(input, on, last === null ? { state: 'none' } : readReport(last, found.state === 'text' ? found.text : null), content),
+        });
     }
 
     async #scope(folder: string): Promise<ComplianceScope> {

@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { RailItem } from '../src/core/rail-view.js';
 import { Sidebar } from '../src/renderer/components/Sidebar.js';
+import { registerAppIcons } from '../src/renderer/icons.js';
 import { control } from './helpers/control-markup.js';
 
 /**
@@ -27,7 +28,7 @@ const rail = (collapsed: boolean, rateLevel: 'warning' | 'danger' = 'warning') =
         route="genie://dashboard"
         deckCount={3}
         workspaces={[ws({}), ws({ id: 'fancy', path: '/w/fancy', name: 'fancy', alert: false })]}
-        available={['dashboard', 'genie', 'hosting', 'browser', 'workspace', 'settings']}
+        available={['dashboard', 'genie', 'councils', 'hosting', 'browser', 'workspace', 'settings']}
         onNavigate={() => {}}
         onOpenBrowser={() => {}}
         onOpenProcesses={() => {}}
@@ -37,7 +38,9 @@ const rail = (collapsed: boolean, rateLevel: 'warning' | 'danger' = 'warning') =
         settingsAlert={{ label: 'Sign in to Tynn' }}
     />,
 );
-const DESTINATIONS = ['data-nav="genie://dashboard"', 'data-nav="genie://agent/genie"', 'data-nav="genie://hosting"', 'data-open-browser-window=""', 'data-nav="genie://settings"', 'data-workspace="tynn"', 'data-workspace="fancy"'];
+/** The drawing beside a row's name. */
+const drawn = (html: string, attr: string) => /<svg[^]*?<[/]svg>/.exec(control(html, attr)!.inner)?.[0];
+const DESTINATIONS = ['data-nav="genie://dashboard"', 'data-nav="genie://agent/genie"', 'data-nav="genie://councils"', 'data-nav="genie://hosting"', 'data-open-browser-window=""', 'data-nav="genie://settings"', 'data-workspace="tynn"', 'data-workspace="fancy"'];
 const classes = (open: string) => (/\sclass="([^"]*)"/.exec(open)?.[1] ?? '').split(/\s+/);
 /** The text a screen reader reads from markup: every aria-hidden element (and what is inside it) left out. */
 const heard = (inner: string): string => {
@@ -70,6 +73,15 @@ for (const collapsed of [false, true]) {
         it('is react-fancy Sidebar’s navigation landmark, labelled Genie', () => {
             expect(html).toContain('data-react-fancy-sidebar=""');
             expect(html).toMatch(/<nav\b[^>]*data-react-fancy-sidebar-nav=""[^>]*aria-label="Genie"|<nav\b[^>]*aria-label="Genie"[^>]*data-react-fancy-sidebar-nav=""/);
+        });
+
+        it('Councils and Compliance are told apart by their icon: the collapsed rail shows nothing else', () => {
+            registerAppIcons();
+            const both = renderToStaticMarkup(<Sidebar route="genie://dashboard" deckCount={0} workspaces={[]} available={['dashboard', 'councils', 'compliance']} onNavigate={() => {}} railStorage={memory(collapsed)} />);
+            const [councils, compliance] = ['data-nav="genie://councils"', 'data-nav="genie://compliance"'].map((attr) => drawn(both, attr));
+            expect(councils).toContain('<svg');
+            expect(compliance).toContain('<svg');
+            expect(councils).not.toBe(compliance);
         });
 
         it('every destination is a Sidebar item, not a Button (COUNTED)', () => {

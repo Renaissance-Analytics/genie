@@ -3,6 +3,7 @@ import './close-inherited-fds.js';
 // ^ FIRST but for process-start, which opens nothing: close inherited handles before a contributor opens its own.
 import { BUILT_IN_MCP_SERVERS } from '../core/agent-mcp.js';
 import { SecurityNoticeBook } from '../core/security-notices.js';
+import { SecurityAlertsHost } from './security-alerts-host.js';
 import { featureDownload } from './feature-download.js';
 import { HostFeatures } from './features-host.js';
 import { personMailPort } from './feature-mail.js';
@@ -214,6 +215,8 @@ import { staticServer } from './static-page.js';
 import { hostRemoteApi, RemoteAccessHost, RemoteAccessService } from './remote-access-host.js';
 import { accountsOwnAnswers, type AccountsPort } from './accounts-protocol.js';
 import { ActivityLogStore, ActivityRecorder, activityLogOwnAnswers, activityLogPortOf } from './activity-log-host.js';
+import { ComplianceFiles } from './compliance-files.js';
+import { ComplianceHeld } from './compliance-held.js';
 import { ComplianceHost } from './compliance-host.js';
 import { complianceOwnAnswers } from './compliance-protocol.js';
 import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
@@ -313,6 +316,7 @@ import { readV1Settings } from './v1-settings.js';
 import { PRIVATE_FILE, Store, writeJsonAtomic } from './store.js';
 import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
+import { CouncilPage, councilsOwnAnswers } from './council-page.js';
 import { workspaceEnv } from './workspace-env.js';
 import { dotEnvTargets } from '../core/dotenv.js';
 import { nodeMissingWorkspaces } from './missing-workspaces.js';
@@ -612,7 +616,7 @@ async function main(): Promise<void> {
     const proxyMemory = ProxyMemory.open(join(runtime, 'host-proxy.json'), say);
     // PHP SECURITY PATCHES (Tynn #1066): what Genie installed by itself, or could not, as the person's Deck items.
     const phpPatchNotices = new PhpPatchNotices(() => Date.now());
-    // A NEW SECURITY ALERT IS A NOTICE TO ACT ON (Tynn #1118): fed by IssueWatch below; an agent's `checkIssues` handled says so.
+    // THE SECURITY ALERTS (Tynn #1118, #1195): fed by IssueWatch below, and by an agent's `checkIssues` handled.
     const securityNoticesFile = join(home, 'security-notices.json');
     const securityNotices = new SecurityNoticeBook({
         load: () => { try { return JSON.parse(readFileSync(securityNoticesFile, 'utf8')); } catch { return null; } },
@@ -969,6 +973,9 @@ async function main(): Promise<void> {
         // What no council may be told: the workspace's variables, and the .env files of its folders and its sites (Tynn #865).
         env: (workspaceId) => workspaceEnv(shellEnv(workspaceId), [...new Set([hostRegistry.workspace(workspaceId)?.path, ...dotEnvTargets(hostingNow?.sites.list() ?? [], workspaceId)].filter((dir) => dir !== undefined))]),
     });
+    /** The councils page (Tynn #867), once what it asks is there; and who hears that something of theirs changed. */
+    let councilPageNow: CouncilPage | null = null;
+    const councilChanges = new Set<() => void>();
     void tynnOpening.then((account) => { account.onChange(() => { void councils.recheck(); }); void councils.recheck(); }, () => {});
     workspacesListeners.add(() => { void councils.recheck(); });
     // GITHUB'S ACCOUNT (P3.4 cut c): its tokens and the authenticated git are here, and never cross to a window.
@@ -1004,7 +1011,14 @@ async function main(): Promise<void> {
         const workspace = hostRegistry.workspace(workspaceId);
         return workspace ? tynnProjectOf(workspace.path) : null;
     };
+    // GITHUB SAYS WHEN AN ALERT IS CLOSED (Tynn #1118), never an agent: read on the GitHub sign-in, once it is
+    // open, so the first pass after a start is a real one. Not read = still open.
+    const securityAlerts = new SecurityAlertsHost({
+        book: securityNotices,
+        read: async (path) => (await githubOpening).securityAlert(path),
+    });
     const issueWatch = new IssueWatchService({
+        security: securityAlerts,
         tynn: () => hostTynn,
         socket: tynnSocket,
         schedule: tynnTimer,
@@ -1518,7 +1532,10 @@ async function main(): Promise<void> {
     // answers, which hostRemoteApi never carried, so settings.watch answered null and the window's boot read the defaults.
     const settingsWatch = settingsWatchFeed({ data: () => settings.data(), onChange: (listener) => settings.onChange(listener) });
     // Compliance (Tynn #510): each workspace's profile and the content scoped to it. The agents' tool (#512) takes this too.
-    const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null });
+    // Its one door to a repo (Tynn #511) asks GitHub on the sign-in there is; what git would commit waits on the Deck, for a person.
+    const complianceHeld = new ComplianceHeld({ file: join(home, 'compliance-choices.json'), workspaceName: (id) => { const w = hostRegistry.workspace(id); return w && w.asleep !== true ? workspaceNameFor(w.path) : null; } });
+    const complianceDoor = new ComplianceFiles({ held: complianceHeld, isPrivate: async (owner, repo) => githubAccountNow?.repoIsPrivate(owner, repo) ?? null });
+    const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, files: complianceDoor });
     const remoteAccessHost = await RemoteAccessHost.open({
         home,
         hostName: hostname(),
@@ -1543,10 +1560,13 @@ async function main(): Promise<void> {
                 ...accountsOwnAnswers(() => accountsPortNow),
                 // The activity history (Tynn #1139): this host's log, for every client, each person's own seen state.
                 ...activityLogOwnAnswers(activityPort),
+                // The councils (Tynn #867), for every client that may see them.
+                ...councilsOwnAnswers(() => councilPageNow),
                 // What concerns each workspace (Tynn #510): this host reads its profile, for every client.
                 ...complianceOwnAnswers(compliance) },
             // ...and the word to every client that it changed (activity-log, signal only), so each reads it again.
             activityLog,
+            councils: { onChange: (listener) => { councilChanges.add(listener); return () => { councilChanges.delete(listener); }; } },
             // Another machine's Take Over window closed: its TUI ends, or its sign-in is cancelled (Tynn #896).
             takeOverEnded: (terminalId) => { takeOverService.ended(terminalId); logins?.cancel(terminalId); hostScratchTerminals.windowClosed(terminalId); },
             // Every remote method and event, window or not (host-alone-api.ts; Tynn #898: none is sent to a window).
@@ -2047,15 +2067,8 @@ async function main(): Promise<void> {
     // A BATCH OF ISSUEWATCH PLAYS ITS SOUNDS IN THE WINDOWS OPEN NOW (Tynn #806; a tool signal since Tynn #934 task #1474): one
     // per kind, agentless, as the mail and the things are said. With no window nothing plays, and nothing is kept for later.
     sayIssueWatchSounds(issueWatch, (signal) => { engine.callback({ name: 'toolSignal', signal }); });
-    // GITHUB SAYS WHEN AN ALERT IS CLOSED (Tynn #1118), never an agent: each alert is re-read from GitHub on the sign-in
-    // when it arrives, when an agent says it handled it, and every ten minutes while it is not closed. Not read = still asks.
-    const readSecurityAlert = (path: string): Promise<unknown> => (githubAccountNow ? githubAccountNow.securityAlert(path) : Promise.reject(new Error('not signed in to GitHub')));
-    let securityRecheck: Promise<void> | null = null;
-    const recheckSecurity = (): void => { securityRecheck ??= securityNotices.recheck(readSecurityAlert).finally(() => { securityRecheck = null; }); };
-    issueWatch.onEvent((event) => { if (event.kind === 'sound' && event.alerts && securityNotices.add(event.alerts)) recheckSecurity(); });
-    const securityTimer = setInterval(recheckSecurity, 10 * 60_000);
-    securityTimer.unref?.();
-    recheckSecurity();
+    // The kept alerts are re-read from GitHub now and every ten minutes, and what time alone changes is said as it comes.
+    securityAlerts.start();
     // EACH ACCOUNT'S LAST READINGS SURVIVE A RESTART (Tynn #485): how an idle account's room is known. Read here, written as they change.
     const headroomBoardFile = join(home, 'headroom-board.json');
     headroomFeed.restore(((): unknown => { try { return JSON.parse(readFileSync(headroomBoardFile, 'utf8')); } catch { return []; } })());
@@ -2437,7 +2450,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...stalledTurns.items(), ...securityNotices.items(), ...councilNotices.notices()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...stalledTurns.items(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
@@ -2451,7 +2464,19 @@ async function main(): Promise<void> {
     // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.
     securityNotices.onChange(() => phoneRegistry.touch());
     tynnApprovals.onChange(() => phoneRegistry.touch());
+    complianceHeld.onChange(() => phoneRegistry.touch());
     councilNotices.onChange(() => phoneRegistry.touch());
+    councilPageNow = new CouncilPage({
+        store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, owner: () => councilOwner(tynnAccountNow),
+        stopped: () => councilNotices.stoppedBy(), check: () => councilNotices.tick(),
+        agent: (id) => hostRegistry.anyAgent(id), agents: () => hostRegistry.listAgents(),
+        workspaces: () => [...hostRegistry.workspaceSlugs()].map(([id, slug]) => ({ id, slug })), env: (workspaceId) => councils.env(workspaceId),
+    });
+    const councilsChanged = (): void => { for (const listener of [...councilChanges]) listener(); };
+    councils.onChange(councilsChanged);
+    // That they stopped or run again, and who is signed in: neither is written in them.
+    councilNotices.onChange(councilsChanged);
+    void tynnOpening.then((account) => { account.onChange(councilsChanged); councilsChanged(); }, () => {});
     // What this host can measure itself: mail agents have not collected, the OS agent working, and GitHub blocking (its own
     // GitHub account, Tynn #959). Flows in flight are the window's to say (Tynn #551 notes it); with no window they read none.
     phoneRegistry.setSignals(() => ({
@@ -2681,7 +2706,7 @@ async function main(): Promise<void> {
         featureChanges.add(listener);
         const offs = [featureTynn.onEvent(listener), featureGithub.onEvent(listener), featureKeyring.onEvent(listener),
             pluginsService.onEvent(listener), catalogService.onEvent(listener), remoteAccessHost.onChange(listener),
-            own.attention.onChange(listener), limitNotices.onChange(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), councilNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
+            own.attention.onChange(listener), limitNotices.onChange(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
         return () => { featureChanges.delete(listener); for (const off of offs) off(); };
     };
     hostFeatures = new HostFeatures({ lifecycleLog, signIn: (provider, context) => signIns.loginFor(provider, context), elevation: hostElevation, slowPart: { ms: 1_000, log: (part, ms) => lifecycleLog(`features slow part=${part} ms=${ms}`) }, settings, knowledge: own.knowledge, inbox: own.inbox, attention: own.attention, flows: hostFlows,
@@ -2714,7 +2739,7 @@ async function main(): Promise<void> {
         } : null; },
         system: { safeMode: { leave: async () => { safeMode.leave(); return { ok: true }; } }, hangNotice: {
             dismiss: async () => { crashState.dismiss(); return { ok: true }; }, stopAll: async () => { await host.stopAll(); return { ok: true }; } } },
-        deck: { attention: own.attention, approvals, inbox: own.inbox, deckItems: featureDeckItems, tynnApprovals, councilNotices,
+        deck: { attention: own.attention, approvals, inbox: own.inbox, deckItems: featureDeckItems, tynnApprovals, complianceDoor, councilNotices,
             limitNotices,
             attach: attachHost,
             playwrightNotices: { retry: (id) => playwrightInstaller.retry(id), dismiss: (id) => playwrightInstaller.dismiss(id) },
@@ -3389,9 +3414,8 @@ async function main(): Promise<void> {
         },
         // `checkIssues` and imDone's count line (Tynn #934 task #1474): this host's own IssueWatch, a window open or not.
         issueWatch: hostIssueWatchTools({ issueWatch, projectFor: workspaceTynnProject, recheckSignIn: () => { void recheckTynn(); } }),
-        // An agent says it handled a security alert (Tynn #1118): its word is shown, GitHub is asked again at once, and
-        // only GitHub closing it stops the asking.
-        securityNotices: { handled: (_workspaceId, ref, mark) => { const known = securityNotices.handled(ref, { ...mark, at: Date.now() }); if (known) recheckSecurity(); return known; } },
+        // An agent's word on a security alert (Tynn #1118, #1195): shown beside it, and GitHub is asked again at once.
+        securityNotices: { handled: (_workspaceId, ref, mark) => securityAlerts.handled(ref, { ...mark, at: Date.now() }) },
         forwardedCalls,
         // THE AGENTS' `playwright` (Tynn #846): what Genie has, and asking it for a version.
         playwright: playwrightToolPort({ toolchainDir: playwrightToolchain, fs: nodePhpVersionsFs(), installer: playwrightInstaller, workspacePath: (id) => hostRegistry.workspace(id)?.path ?? null }),

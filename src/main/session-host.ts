@@ -24,6 +24,8 @@ import { deferredDriverFactory } from './deferred-driver.js';
 import { McpPreparationError } from './mcp-preparation-error.js';
 import { mcpOffFor, sameMcpServer } from '../core/agent-mcp.js';
 import { skillPolicyOptions } from '../core/agent-skill-switches.js';
+import { CLAUDE_COMMAND_TOOLS } from '../core/claude-tools.js';
+import { withToolSetting } from './tool-setting.js';
 import { CLAUDE_DRIVER_CAPABILITIES, CODEX_DRIVER_CAPABILITIES, ClaudeDriver, CodexDriver, claudeAccounts, probeSessionStore } from '@particle-academy/prism-acp';
 import { respawnDecision, stayedWords } from '../core/claude-accounts.js';
 import { staysWhy, switchNoteFor } from '../core/account-switch.js';
@@ -153,7 +155,7 @@ import type { AttachmentReply } from '../core/thread-store.js';
 import { promptDeliveries, type PromptAction, type PromptDelivery } from '../core/prompt-delivery.js';
 import { isProviderCommand, slashCommandOf, unsupportedSlashCommand } from '../core/provider-commands.js';
 import { lastNumberedTurn, numberRow, numberTurns } from '../core/turn-numbers.js';
-import { sessionsDir, userHome } from './paths.js';
+import { genieRoot, sessionsDir, userHome } from './paths.js';
 import type { StartWhy } from '../core/start-why.js';
 
 /**
@@ -355,7 +357,7 @@ export function driverEvents(events: DriverEvents): {
  * THE TOOL SETTING IS NOT ON THE COMMAND LINE (genie#1188; the owner, 2026-10-25: "I should not have to restart an
  * agent when I change its permissions"). It used to be (`acceptEdits` for edits only, prompts for ask), so a change
  * restarted the agent; prism-acp has no live permission-mode switch. Every Claude agent now starts the same way —
- * `bypassPermissions`, with BOTH shell tools routed through prism-acp's `permissionPrompts` hook — and each shell call's
+ * `bypassPermissions`, with every tool that can run a command routed through prism-acp's `permissionPrompts` hook — and each shell call's
  * question is answered from the agent's setting at that moment (`permissionDecisionFor`): all tools → allowed at once,
  * nobody asked; ask → the person answers inline, as before; edits only → refused. The hook's deny holds under bypass
  * (the mechanism `ask` has used since prism-acp 0.10). The agent's chosen MODEL rides along (`--model`).
@@ -365,9 +367,10 @@ export function claudeOptionsFor(record: AgentRecord, cwd: string, resumeSession
         cwd,
         ...(resumeSessionId ? { resumeSessionId } : {}),
         permissionMode: 'bypassPermissions',
-        // BOTH shell tools: Bash, and PowerShell, which Claude Code also has on Windows — gating Bash alone would let a
-        // PowerShell command run unasked. Every setting: what the hook's question gets is decided per call.
-        permissionPrompts: { tools: ['Bash', 'PowerShell'] },
+        // Every tool that can run a command (core/claude-tools.ts), PowerShell included, which Claude Code also has on
+        // Windows. Every setting: what the hook's question gets is decided per call; a skill that is only words is
+        // answered at once, and so is a write to an ordinary file (tool-setting.ts).
+        permissionPrompts: { tools: CLAUDE_COMMAND_TOOLS },
         ...(record.model ? { model: record.model } : {}),
     };
 }
@@ -565,7 +568,14 @@ export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) =
 
     switch (record.provider) {
         case 'claude':
-            return (options) => new ClaudeDriver({ ...claudeOptionsFor(record, cwd, resumeSessionId), ...launch, ...claudeDriverAccountOptions(extras?.account),...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(options.events));
+            return (options) => new ClaudeDriver({ ...claudeOptionsFor(record, cwd, resumeSessionId), ...launch, ...claudeDriverAccountOptions(extras?.account),...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(withToolSetting(options.events, {
+                cwd,
+                home: userHome(),
+                root: genieRoot(),
+                configDir: claudeLaunchConfigDir(extras?.account ?? {}) ?? join(userHome(), '.claude'),
+                pluginDirs: extras?.untrusted ? [extras.untrusted.pluginDir] : [],
+                since: Date.now(),
+            })));
 
         case 'codex':
             return (options) => new CodexDriver({ ...codexOptionsFor(codexRecordFor(record, extras?.untrusted ?? null), cwd, resumeSessionId, extras?.mcpServers ?? []), ...launch, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...codexConfigOptions(extras?.untrusted ?? null, record) }, driverEvents(options.events));

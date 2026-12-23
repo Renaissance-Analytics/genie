@@ -24,6 +24,6 @@ for (const provider of ['claude', 'codex'] as const) {
         const options = captured.at(-1)!.options;
         expect(options.disabledMcpServers ?? []).toEqual([]);
         expect(options.mcpServers === servers).toBe(true);
-        if (provider === 'claude') expect(options.permissionPrompts).toEqual({ tools: ['Bash', 'PowerShell'] });
+        if (provider === 'claude') expect(options.permissionPrompts).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ScheduleWakeup', 'CronCreate'] });
     });
 }

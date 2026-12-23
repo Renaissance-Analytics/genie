@@ -58,7 +58,7 @@ async function oneTurn(hook: 'run' | 'probe', decision: 'allow' | 'deny' = 'allo
 describe('prism-acp runs the approval hook as Node under Electron', () => {
     it('Genie leaves prism-acp to pick the hook runtime (no nodePath), so the Electron default applies', () => {
         const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'claude', name: 'moic' });
-        expect(claudeOptionsFor(record, '/w', null).permissionPrompts).toEqual({ tools: ['Bash', 'PowerShell'] });
+        expect(claudeOptionsFor(record, '/w', null).permissionPrompts).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ScheduleWakeup', 'CronCreate'] });
     });
 
     it('the hook process is started with ELECTRON_RUN_AS_NODE=1 on Genie’s own runtime — never a second Genie', async () => {
