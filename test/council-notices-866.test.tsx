@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { alertsBetween } from '../src/core/alert-diff.js';
@@ -12,8 +13,10 @@ import { CouncilNotices, councilMailer, type CouncilNoticePorts } from '../src/m
 import type { CouncilOwner, NewCharter, NewMember, NewWorkflow } from '../src/main/council-store.js';
 import { answerDeck, type DeckAnswerAction, type DeckAnswerPorts } from '../src/main/deck-answer.js';
 import { HostCouncils } from '../src/main/host-councils.js';
+import { HostRegistry } from '../src/main/host-registry.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import type { KeychainRead, KeychainResult, SecretName } from '../src/main/keychain.js';
+import { Store } from '../src/main/store.js';
 import { ApprovalToastStack } from '../src/renderer/components/ApprovalToasts.js';
 import { MobileShell } from '../src/renderer/components/MobileShell.js';
 import { presentationFixture } from './helpers/features-host-presentation.js';
@@ -58,7 +61,10 @@ async function rig(over: { charter?: Partial<NewCharter>; workflow?: Partial<New
     const world = {
         agents: new Map(names.map((n) => [`agent-${n}`, { name: `name-${n}`, workspaceId: `ws-${n}` }])), owner: { kind: 'person', id: PERSON } as CouncilOwner, now: START,
         env: async (_workspace: string): Promise<readonly (readonly [string, string])[]> => [], logs: [] as string[],
+        /** Agents whose entry Genie has and cannot read. */
+        unread: new Set<string>(),
     };
+    const registered = (id: string): boolean | null => (world.unread.has(id) ? null : world.agents.has(id));
     const keychain = {
         get: async (name: SecretName): Promise<KeychainRead> => (kept.has(name) ? { kind: 'value', value: kept.get(name)! } : { kind: 'missing' }),
         set: async (name: SecretName, value: string): Promise<KeychainResult> => { kept.set(name, value); return { ok: true }; },
@@ -67,9 +73,9 @@ async function rig(over: { charter?: Partial<NewCharter>; workflow?: Partial<New
     const inbox = await InboxStore.open(home);
     /** Genie, started. Nothing runs by itself here: a pass is `tick`. */
     const start = (ports: Partial<CouncilNoticePorts> = {}) => {
-        const councils = new HostCouncils({ home, keychain, registered: (id) => world.agents.has(id), owner: () => world.owner, now: () => world.now, log: (line) => { world.logs.push(line); }, env: (workspace) => world.env(workspace) });
+        const councils = new HostCouncils({ home, keychain, registered, owner: () => world.owner, now: () => world.now, log: (line) => { world.logs.push(line); }, env: (workspace) => world.env(workspace) });
         const notices = new CouncilNotices({
-            store: () => councils.existing(), owner: () => world.owner, agent: (id) => world.agents.get(id) ?? null, env: (workspace) => councils.env(workspace),
+            store: () => councils.existing(), owner: () => world.owner, agent: (id) => (world.unread.has(id) ? null : world.agents.get(id) ?? null), unread: (id) => registered(id) === null, env: (workspace) => councils.env(workspace),
             send: councilMailer(inbox, (id) => world.agents.get(id)?.workspaceId ?? '', (id) => id), remove: (council, member) => councils.desk.remove(council, member), log: (line) => { world.logs.push(line); }, ...ports,
         });
         const me = { councils, notices, stop: () => { notices.stop(); councils.close(); } };
@@ -101,7 +107,7 @@ async function rig(over: { charter?: Partial<NewCharter>; workflow?: Partial<New
     };
     const items = () => genie.notices.items();
     /** The person's press on an item, through the Deck's own answer. */
-    const press = (item: DeckItem, optionId: string, note = '') => answerDeck({ kind: 'deck.answer', item, optionId, note } as DeckAnswerAction, { deckItems: items, councilNotices: genie.notices } as unknown as DeckAnswerPorts);
+    const press = (item: DeckItem, optionId: string, note = '') => answerDeck({ kind: 'deck.answer', item, optionId, note } as DeckAnswerAction, { deckItems: () => [...items(), ...genie.notices.notices()], councilNotices: genie.notices } as unknown as DeckAnswerPorts);
     return {
         world, inbox, council, propose, vote, mail, told, items, press, home, kept, as, store,
         get genie() { return genie; },
@@ -267,14 +273,14 @@ describe('nothing twice, nothing skipped', () => {
         expect(r.store().told()).toBeGreaterThan(0);
     });
 
-    it('stopped between two of its readers: the rest are told, the first is not again', async () => {
+    it('one of its readers cannot be told: the rest are, and the next pass tells only that one', async () => {
         const r = await rig();
         await r.propose();
         const send = councilMailer(r.inbox, () => 'ws', (id) => id);
         let n = 0;
         r.restart({ send: async (m) => { n += 1; if (n === 3) throw new Error('no space'); await send(m); } });
-        expect(await r.told()).toEqual(['round_opened a', 'round_opened b']);
-        expect(await r.told()).toEqual(['round_opened c', 'round_opened s']);
+        expect(await r.told()).toEqual(['round_opened a', 'round_opened b', 'round_opened s']);
+        expect(await r.told()).toEqual(['round_opened c']);
     });
 
     it('mail that could not be kept is not taken for sent', async () => {
@@ -321,6 +327,225 @@ describe('nothing twice, nothing skipped', () => {
         expect(await r.told()).toEqual([]);
         expect(r.items()).toEqual([]);
         expect(r.world.logs.join()).toContain('event 3 is not what was written');
+    });
+});
+
+describe('one failure stops nothing else', () => {
+    const TWO = { workflow: { initiation: 'owner_gate' as const } };
+
+    it('A ROUND THAT CANNOT BE CLOSED: the others are, everyone is told, and the person is asked what they owe', async () => {
+        const r = await rig();
+        const stuck = await r.propose(), other = await r.propose({ title: 'Use spaces' });
+        await r.store().setWorkflow(r.council.id, workflow({ kind: 'gated', initiation: 'owner_gate' }));
+        const gated = await r.propose({ kind: 'gated' });
+        await r.told();
+        r.world.now += 73 * HOUR;
+        const gone = r.restart();
+        const again = gone.councils.store(), real = again.settle.bind(again);
+        vi.spyOn(again, 'settle').mockImplementation(async (council, ref) => { if (ref === stuck) throw new Error('its result cannot be worked out'); return real(council, ref); });
+        expect(await r.told()).toEqual(['vote_missing a', 'vote_missing b']);
+        expect(r.mail().at(-1)!.body.ref).toBe(other);
+        expect(r.items().map((i) => i.id)).toEqual([`council_ui-kit/${gated}/start`]);
+        expect(r.world.logs.filter((l) => l.includes(stuck) && l.includes('its result cannot be worked out'))).toHaveLength(1);
+    });
+
+    it('MAIL THAT CANNOT BE SENT: the person is still asked, later mail goes out, and the failed one is sent once it can be', async () => {
+        const r = await rig(TWO);
+        const send = councilMailer(r.inbox, () => 'ws', (id) => id);
+        let full = true;
+        await r.told();
+        const first = await r.propose();
+        r.restart({ send: async (m) => { if (full && m.key.includes(':agent-a') && String(m.body.ref) === first) throw new Error('no space'); await send(m); } });
+        const kept = r.store().told();
+        expect(await r.told()).toEqual([]);
+        expect(r.items().map((i) => i.title)).toEqual([expect.stringContaining(first)]);
+        const second = await r.propose({ title: 'Use spaces' });
+        expect(await r.told()).toEqual(['waits_for_owner a']);
+        expect(r.mail().at(-1)!.body.ref).toBe(second);
+        expect(r.items()).toHaveLength(2);
+        // CONTROL: the bookmark has not passed the one that failed, so nothing is skipped.
+        expect(r.store().told()).toBeLessThan(kept + 2);
+        full = false;
+        expect(await r.told()).toEqual(['waits_for_owner a']);
+        expect(r.mail().at(-1)!.body.ref).toBe(first);
+        expect(await r.told()).toEqual([]);
+        expect(r.mail().filter((m) => m.body.event === 'waits_for_owner')).toHaveLength(2);
+    });
+
+    it('the members cannot be looked at: the person is still asked', async () => {
+        const r = await rig(TWO);
+        await r.propose();
+        vi.spyOn(r.store(), 'recheck').mockRejectedValue(new Error('the keychain is locked'));
+        expect(await r.told()).toEqual(['waits_for_owner a']);
+        expect(r.items()).toHaveLength(1);
+    });
+
+    it('THE SAME FAILURE IS LOGGED ONCE, again when its reason changes, and again when it comes back', async () => {
+        const r = await rig(TWO);
+        await r.told();
+        await r.propose();
+        let why: string | null = 'no space';
+        const send = councilMailer(r.inbox, () => 'ws', (id) => id);
+        r.restart({ send: async (m) => { if (why !== null) throw new Error(why); await send(m); } });
+        const said = (text: string) => r.world.logs.filter((l) => l.includes(text)).length;
+        for (let i = 0; i < 3; i++) await r.told();
+        expect(said('no space')).toBe(1);
+        why = 'no permission';
+        for (let i = 0; i < 3; i++) await r.told();
+        expect([said('no space'), said('no permission')]).toEqual([1, 1]);
+        why = null;
+        await r.told();
+        why = 'no permission';
+        await r.propose({ title: 'Use spaces' });
+        for (let i = 0; i < 2; i++) await r.told();
+        expect(said('no permission')).toBe(2);
+    });
+
+    it('nor does a change to the registry log the same failure each time', async () => {
+        const r = await rig();
+        vi.spyOn(r.store(), 'recheck').mockRejectedValue(new Error('the keychain is locked'));
+        for (let i = 0; i < 3; i++) await r.genie.councils.recheck();
+        expect(r.world.logs.filter((l) => l.includes('the keychain is locked'))).toHaveLength(1);
+    });
+});
+
+describe('a record that does not check out', () => {
+    const broken = async () => {
+        const r = await rig({ workflow: ONE_ROUND });
+        await escalate(r);
+        const next = r.restart();
+        const verify = vi.spyOn(next.councils.store(), 'verify').mockResolvedValue({ ok: false, reason: 'event 3 is not what was written' });
+        return { r, verify };
+    };
+
+    it('IS SAID TO THE OWNER, once: what stopped, why, and that nothing was decided or sent; and it goes away when it is over', async () => {
+        const { r, verify } = await broken();
+        const heard = vi.fn();
+        r.genie.notices.onChange(heard);
+        expect(await r.told()).toEqual([]);
+        const [notice, ...more] = r.genie.notices.notices();
+        expect(more).toEqual([]);
+        expect(notice).toMatchObject({ id: 'genie:councils-stopped', source: 'genie', notice: 'action', agentId: null, workspaceId: null, title: 'Your councils have stopped' });
+        for (const words of ['event 3 is not what was written', 'no mail has been sent', 'nothing has been decided', 'goes away by itself']) expect(notice!.detail).toContain(words);
+        expect(r.items()).toEqual([]);
+        await r.told();
+        expect(r.genie.notices.notices()).toEqual([notice]);
+        expect(heard).toHaveBeenCalledTimes(1);
+        expect(r.world.logs.filter((l) => l.includes('event 3 is not what was written'))).toHaveLength(1);
+        verify.mockRestore();
+        expect(await r.told()).not.toEqual([]);
+        expect(r.genie.notices.notices()).toEqual([]);
+        expect(r.items()).toHaveLength(1);
+    });
+
+    it('put away, it stays away until it is over; and it is said again if it comes back', async () => {
+        const { r, verify } = await broken();
+        await r.told();
+        const [notice] = r.genie.notices.notices();
+        await r.press(notice!, 'dismiss');
+        await r.told();
+        expect(r.genie.notices.notices()).toEqual([]);
+        verify.mockRestore();
+        await r.told();
+        const next = r.restart();
+        vi.spyOn(next.councils.store(), 'verify').mockResolvedValue({ ok: false, reason: 'event 4 is missing' });
+        await r.told();
+        expect(r.genie.notices.notices()).toHaveLength(1);
+        await expect(answerDeck({ kind: 'deck.answer', item: notice, optionId: 'dismiss' } as DeckAnswerAction, { deckItems: r.genie.notices.notices } as unknown as DeckAnswerPorts)).rejects.toThrow('only the owner');
+    });
+
+    it('is noticed while Genie runs too: another program writes to the log', async () => {
+        const r = await rig();
+        await r.propose();
+        await r.told();
+        const db = new DatabaseSync(join(r.home, 'runtime', 'councils.db'));
+        db.exec("INSERT INTO events (seq, text, hash, signature) SELECT max(seq) + 1, text, hash, signature FROM events");
+        db.close();
+        expect(await r.told()).toEqual([]);
+        expect(r.genie.notices.notices()).toHaveLength(1);
+    });
+
+    it('a file that cannot be opened at all is said the same way', async () => {
+        const r = await rig();
+        r.restart({ store: () => { throw new Error('file is not a database'); } });
+        await r.told();
+        expect(r.genie.notices.notices()[0]!.detail).toContain('file is not a database');
+        r.world.owner = { kind: 'none' };
+        await r.told();
+        expect(r.genie.notices.notices()).toEqual([]);
+    });
+});
+
+describe('a member is suspended only when Genie knows it is gone', () => {
+    const state = (r: Rig, n: string) => r.store().members(r.council.id).find((m) => m.member === `agent-${n}`)!.state;
+
+    it('AN ENTRY GENIE CANNOT READ is no proof: it stays a member, nobody is told, and its mail waits for it', async () => {
+        const r = await rig();
+        await r.told();
+        r.world.unread.add('agent-b');
+        await r.propose();
+        expect(await r.told()).toEqual(['round_opened a', 'round_opened c', 'round_opened s']);
+        expect(state(r, 'b')).toBe('active');
+        expect(r.items()).toEqual([]);
+        r.world.unread.clear();
+        expect(await r.told()).toEqual(['round_opened b']);
+        // CONTROL: one that is gone is.
+        r.world.agents.delete('agent-b');
+        expect(await r.told()).toEqual(['member_lapsed s']);
+        expect(state(r, 'b')).toBe('suspended');
+        expect(r.items().map((i) => i.id)).toEqual([expect.stringContaining('member/agent-b/')]);
+        // And it does not come back on an entry that cannot be read.
+        r.world.unread.add('agent-b');
+        await r.told();
+        expect(state(r, 'b')).toBe('suspended');
+    });
+
+    it.each([['has just started and has not confirmed who is signed in', { kind: 'unknown' }]] as const)('a Genie that %s suspends nobody', async (_when, owner) => {
+        const r = await rig();
+        r.world.owner = owner;
+        r.world.agents.delete('agent-b');
+        await r.told();
+        await r.genie.councils.recheck();
+        expect(state(r, 'b')).toBe('active');
+        expect(r.items()).toEqual([]);
+    });
+
+    it('signed out and in again between two passes: nobody is told, and nothing is asked', async () => {
+        const r = await rig();
+        await r.told();
+        r.world.owner = { kind: 'none' };
+        await r.genie.councils.recheck();
+        expect(state(r, 'b')).toBe('suspended');
+        expect(await r.told()).toEqual([]);
+        expect(r.items()).toEqual([]);
+        r.world.owner = { kind: 'person', id: PERSON };
+        expect(await r.told()).toEqual([]);
+        expect(state(r, 'b')).toBe('active');
+        expect(r.items()).toEqual([]);
+    });
+
+    it('the registry: asleep is there, removed is not, and an entry it cannot read is not known', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'genie-council-registry-'));
+        dirs.push(home);
+        const store = new Store(home), registry = new HostRegistry(store);
+        const row = (n: number) => ({ id: `agent_${String(n).repeat(32)}`, workspaceId: 'w1', provider: 'codex', name: `name-${n}`, instructions: null, threadId: null, createdAt: '2026-12-01T10:00:00.000Z', lastUsedAt: null, mode: 'manual', accessScope: 'none' });
+        const [asleep, bad, gone] = [row(1), row(2), row(3)];
+        await store.writeWorkspaces([{ id: 'w1', path: join(home, 'w1'), asleep: true }] as never);
+        const { name: _name, ...unreadable } = bad;
+        await store.writeAgents([asleep, unreadable] as never);
+        await registry.refresh();
+        expect(registry.listAgents()).toEqual([]);
+        expect([asleep, bad, gone].map((a) => registry.registered(a.id))).toEqual([true, null, false]);
+        await store.writeAgents([asleep, bad] as never);
+        await registry.refresh();
+        expect(registry.registered(bad.id)).toBe(true);
+    });
+
+    it('genie-host has read the registry before there are councils', () => {
+        const host = readFileSync(join(__dirname, '..', 'src/main/genie-host.ts'), 'utf8');
+        expect(host.indexOf('await hostRegistry.refresh();')).toBeGreaterThan(0);
+        expect(host.indexOf('await hostRegistry.refresh();')).toBeLessThan(host.indexOf('new HostCouncils({'));
+        expect(host).toMatch(/notices: \[[^\]]*councilNotices\.notices\(\)\]/);
     });
 });
 
