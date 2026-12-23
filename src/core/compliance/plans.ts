@@ -31,3 +31,7 @@ const ACT = new RegExp(
 
 /** Whether a person has to authorize the plan before it is done. */
 export const needsAGo = (method: string): boolean => ACT.test(method);
+
+/** Stand-ins, so that the tests fail for what is missing and not on an import. */
+export const stepNeedsAGo = (_text: string): boolean => false;
+export const figureIn = (_text: string): string | null => null;

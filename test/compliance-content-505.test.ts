@@ -27,12 +27,12 @@ const clocks = (id: ObligationId, who: RegExp, notify: RegExp) => obligation(id)
 describe('what ships', () => {
     it('is the code and these content files, nothing else', () => {
         expect(readdirSync('src/core/compliance', { recursive: true }).map((f) => String(f).replaceAll('\\', '/')).sort()).toEqual([
-            'claims.ts', 'content', 'content/controls.ts', 'content/index.ts', 'content/obligations.ts', 'content/requirements.ts', 'content/sources.ts', 'graph.ts', 'plans.ts', 'types.ts', 'validate.ts',
+            'claims.ts', 'content', 'content/controls.ts', 'content/forms.ts', 'content/guides.ts', 'content/index.ts', 'content/obligations.ts', 'content/requirements.ts', 'content/sources.ts', 'forms.ts', 'graph.ts', 'plans.ts', 'types.ts', 'validate.ts',
         ]);
     });
 
-    it('is obligations, requirements, controls and sources, with no problem in them; a kind that is not named as shipped is empty', () => {
-        expect(SHIPPED_KINDS).toEqual(['obligations', 'requirements', 'controls', 'sources']);
+    it('is every kind of record, with no problem in them', () => {
+        expect(SHIPPED_KINDS).toEqual(['obligations', 'requirements', 'controls', 'guides', 'forms', 'sources']);
         expect(validateCompliance(SHIPPED, SHIPPED_KINDS)).toEqual([]);
         expect(COMPLIANCE_KINDS.filter((kind) => SHIPPED[kind].length > 0)).toEqual(SHIPPED_KINDS);
     });
