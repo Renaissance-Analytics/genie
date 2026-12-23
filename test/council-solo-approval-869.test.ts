@@ -4,8 +4,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { approachDigest, canonicalize, digest, generateKey, signRecord, verifyRecord, type Ruling } from '../src/core/council/index.js';
 import type { AgentId } from '../src/core/identity.js';
+import { GENIE_SKILLS } from '../src/main/agent-skills.js';
 import type { NewCharter } from '../src/main/council-store.js';
-import { councilTools } from '../src/main/mcp-tools-council.js';
+import { COUNCIL_TOOL, councilTools } from '../src/main/mcp-tools-council.js';
 import type { Caller } from '../src/main/mcp-tools.js';
 import { NO_OWNER_CHECK, OwnerProofs, PROOF_MS, type OwnerAct, type OwnerCheck, type OwnerProof } from '../src/main/owner-proof.js';
 import { PERSON, PROPOSAL, caller, charter, councilPageRig, endCouncilRigs } from './helpers/council-page-rig.js';
@@ -291,6 +292,32 @@ describe('another agent checks it, with nothing but the key Genie has', () => {
         const ask = tool(r);
         expect(await ask('d', { action: 'ruling', record: ruling })).toMatchObject({ verified: true, stands: false, what_now: expect.stringContaining('Do not act on this one') });
         expect(await ask('b', { action: 'ruling', ref })).toMatchObject({ verified: true, stands: true, ruling: { state: 'revoked' } });
+    });
+
+    // Both are signed, both are the last on their proposal, and neither lets anybody do anything.
+    it.each([['revoked', 'ref'], ['revoked', 'record'], ['rejected', 'ref'], ['rejected', 'record']] as const)('ONE THAT %s IT approves nothing, and says so: by its %s', async (state, by) => {
+        const r = await councilPageRig(), ref = await r.propose();
+        const asks = async (): Promise<Answer> => { const { ruling } = (await r.store().ruling(r.council.id, ref))!; return tool(r)('b', { action: 'ruling', ...(by === 'ref' ? { ref } : { record: ruling }) }); };
+        if (state === 'revoked') {
+            for (const n of ['a', 'b', 'c']) await r.vote(n, ref);
+            // CONTROL: while it is approved, nothing of the kind is said.
+            const good = await asks();
+            expect(good).toMatchObject({ verified: true, stands: true, state: 'approved' });
+            expect(good).not.toHaveProperty('what_now');
+        }
+        expect(await r.act(await r.decision(state === 'revoked' ? 'revoke' : 'reject', ref, { reason: 'It broke.' }))).toEqual({ ok: true });
+        expect(await asks()).toMatchObject({ verified: true, stands: true, state, what_now: expect.stringMatching(new RegExp(`${state}.*approves nothing.*Do not act`)) });
+    });
+
+    it('THE GUIDE SAYS ALL THREE: verified, stands, and a state that is approved', () => {
+        const line = GENIE_SKILLS.find((s) => s.name === 'genie-councils')!.body.split('\n').find((l) => l.startsWith('- `ruling`'))!;
+        expect(line).toMatch(/act on it only when the answer says `verified` and `stands`, and its `state` is `approved`/);
+        expect(line).toMatch(/revoked or rejected/);
+    });
+
+    it('THE TOOL’S OWN DESCRIPTION SAYS ALL THREE too, for an agent that never opens the guide', () => {
+        expect(COUNCIL_TOOL.description).toMatch(/Act on one only when it is `verified`, it `stands` and its `state` is `approved`/);
+        expect(COUNCIL_TOOL.description).toMatch(/revoked or rejected/);
     });
 
     it('one of councils the person set aside is not taken any more: their key is not this Genie’s now', async () => {
