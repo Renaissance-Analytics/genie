@@ -566,7 +566,7 @@ row_tynn-approvals() { need_build && need_display && need_keyring && on_display 
 # Tynn #511: compliance files git would commit wait on the Deck for a person, with a fake GitHub saying what is public; screenshots.
 row_compliance-write() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/compliance-write-cdp.mjs; }
 # Tynn #1255: how much of the page the approval cards take, and that one is gone with its press, with 11 to tell and 20 MB of mail.
-row_approval-cards() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/council-notices-cdp.mjs --cards; }
+row_approval-cards() { need_build && need_display && need_keyring && COUNCIL_NOTICES_CDP_PORT=9485 on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/council-notices-cdp.mjs --cards; }
 row_council-notices() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/council-notices-cdp.mjs; }
 # Tynn #1200: the Compliance page opened from the rail, one question answered, its count beside the host's; screenshots.
 row_compliance-page() { need_build && need_display && need_keyring && on_display timeout 420 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/compliance-page-cdp.mjs; }

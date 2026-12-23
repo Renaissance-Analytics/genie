@@ -129,7 +129,7 @@ function Row({ item, open, now, onOpen }: { item: GenieMailItem; open: boolean; 
             variant="ghost"
             data-mail-item={item.id}
             data-unread={item.unread ? 'true' : 'false'}
-            {...(open ? { 'aria-current': 'true' as const } : {})}
+            aria-pressed={open}
             onClick={() => onOpen(item.id)}
             className={`w-full flex-col items-stretch justify-start rounded-none border-b border-[var(--border-1)] px-3 py-2 text-left font-normal hover:bg-[var(--bg-2)] ${open ? 'bg-[var(--bg-2)]' : ''}`}
             labelClassName="flex w-full flex-col gap-0.5 whitespace-normal"
