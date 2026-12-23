@@ -12,9 +12,9 @@ export interface SessionAccounts {
     readonly accountsOf: (provider: string) => readonly AccountRecord[];
 }
 
-export function sessionAccountsOf(accounts: { list(): readonly AccountRecord[]; activeFor(provider: AcpProvider): AccountRecord }): SessionAccounts {
+export function sessionAccountsOf(accounts: { list?(): readonly AccountRecord[]; activeFor(provider: AcpProvider): AccountRecord }): SessionAccounts {
     return {
         activeAccount: (provider) => (isAcpProvider(provider) ? accounts.activeFor(provider) : null),
-        accountsOf: (provider) => accounts.list().filter((a) => a.provider === provider),
+        accountsOf: (provider) => (accounts.list?.() ?? []).filter((a) => a.provider === provider),
     };
 }

@@ -14,7 +14,7 @@ import { WorkspaceTabs } from '../src/renderer/components/WorkspaceTabs.js';
  */
 const agent = { id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared' as const, cwd: '/w/orbit', instructions: null };
 const ops = { mode: 'manual', accessScope: 'self', budgetUsd: null, deletePreview: null, diagnosis: null, lastOutcome: null } as unknown as AgentOpsProps;
-const WHY = "its conversation can't be opened on Account 2";
+const WHY = 'Genie could not look for its chat on this computer';
 const staying = {
     running: true, turnState: 'idle', startedAt: 1, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, plan: null,
     account: { id: 'account_1', label: 'Account 1', stays: { id: 'account_2', label: 'Account 2', why: WHY } },
@@ -68,7 +68,7 @@ describe('the agent header\'s account line (#1131)', () => {
         const words = classOf(/data-agent-runs-on="account_1"/);
         for (const c of ['min-w-0', 'truncate']) expect(words).toContain(c);
         expect(words).not.toContain('shrink-0');
-        expect(plain).toMatch(/data-agent-runs-on="account_1"[^>]*title="It cannot move to Account 2: its conversation can't be opened on Account 2\./);
+        expect(plain).toMatch(/data-agent-runs-on="account_1"[^>]*title="It did not move to Account 2: Genie could not look for its chat on this computer\. Restart on Account 2 now starts a new chat there\./);
     });
 
     it('its buttons never shrink or wrap their words: they move to the next line whole', () => {

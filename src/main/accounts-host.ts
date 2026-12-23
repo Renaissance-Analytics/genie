@@ -6,6 +6,7 @@ import { forgetRefusal } from '../core/account-settings.js';
 import { isClaudeLoginMethod } from '../core/claude-accounts.js';
 import { prepareAccountDir, syncCleanupPeriod, type PreparedAccountDir } from './claude-account-dirs.js';
 import { type LinkFolder, prepareCodexAccountDir, removeCodexAccountDir, trustFolderInCodexAccount } from './codex-account-dirs.js';
+import type { ChatProvider } from './agent-chats.js';
 import { runtimeDir } from './paths.js';
 import { readJson, writeJsonAtomic } from './store.js';
 
@@ -95,6 +96,9 @@ export class AccountsHost {
         return host;
     }
 
+    /** Stub (Tynn #1244). */
+    chatPlaces(_provider: ChatProvider): { readonly store: string; readonly others: readonly string[] } { return { store: '', others: [] }; }
+
     list(): readonly AccountRecord[] { return this.#accounts.map(detached); }
     get(id: string): AccountRecord | null { const a = this.#accounts.find(a => a.id === id); return a ? detached(a) : null; }
     /**
@@ -175,7 +179,7 @@ export class AccountsHost {
     }
 
     /** One Codex account's folder made ready again, before a sign-in runs in it: as `prepareClaudeDir`, and as strict. */
-    prepareCodexDir(configDir: string): PreparedAccountDir {
+    prepareCodexDir(configDir: string, _free = false): PreparedAccountDir {
         if (!this.#accounts.some((a) => a.provider === 'codex' && a.configDir === configDir)) {
             return { ok: false, code: 'unknown', reason: 'That is not the folder of an account Genie knows, so Genie leaves it as it is.' };
         }
@@ -212,7 +216,7 @@ export class AccountsHost {
      * stopped half-way has its shared-history link back and the account never grows a history of its own. Only the directory
      * of an account in this book; anything else is refused and nothing is made. Never throws: a refusal comes back in words.
      */
-    prepareClaudeDir(configDir: string): PreparedAccountDir {
+    prepareClaudeDir(configDir: string, _free = false): PreparedAccountDir {
         if (!this.#accounts.some((a) => a.provider === 'claude' && a.configDir === configDir)) {
             return { ok: false, code: 'unknown', reason: 'That is not the folder of an account Genie knows, so Genie leaves it as it is.' };
         }

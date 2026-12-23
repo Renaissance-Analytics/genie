@@ -876,6 +876,8 @@ export class SessionHost {
         threadInAccount?: (threadId: string, configDir: string | null, provider: string) => 'present' | 'absent' | 'indeterminate';
         /** The provider's accounts in the book (Tynn #1131): where a start looks for the conversation the active one lacks. */
         accountsOf?: (provider: string) => readonly AccountRecord[];
+        /** Stub (Tynn #1244): not asked yet. */
+        chatReady?: (record: AgentRecord, account: AccountRecord, free: boolean) => void;
         /** Why nothing may launch in that account's folder now (a sign-in is running there, Tynn #1011), or `null`. */
         launchBlocked?: (account: AccountRecord) => string | null;
         /** Why that provider's agents wait for now (its CLI may be replaced, Tynn #1153), or `null`: progress, not a failure (Tynn #1159). */

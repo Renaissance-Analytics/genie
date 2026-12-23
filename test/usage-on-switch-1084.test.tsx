@@ -156,17 +156,17 @@ describe('the account an agent and its readings are really on is named', () => {
 });
 
 /**
- * AN AGENT THAT CANNOT MOVE SAYS SO (Tynn #1084, the coordinator's review): its conversation cannot be opened on the active
- * account, so "moves at next idle" would never come true. It says it STAYS, and why; Restart on <active> now starts it fresh
- * there only after the person confirms that the conversation starts new.
+ * AN AGENT THAT DOES NOT MOVE BY ITSELF SAYS SO (Tynn #1084, the coordinator's review): Genie could not look for its chat, so
+ * "moves at next idle" would never come true. It says it STAYS, and why; Restart on <active> now starts it fresh there only
+ * after the person confirms that the chat starts new.
  */
-const WHY = "its conversation can't be opened on wish@";
+const WHY = 'Genie could not look for its chat on this computer';
 /** Static markup escapes the apostrophe ("can&#x27;t"); the words on screen are compared. */
 const plain = (html: string) => html.replace(/&#x27;/g, "'");
 const staying = { id: OLD, label: 'wish+ai@', stays: { id: NEW, label: 'wish@', why: WHY } };
 
-describe('an agent that cannot move says it stays, and why', () => {
-    it('the panel says it stays, with the reason; Restart asks first, saying the conversation starts new', () => {
+describe('an agent that does not move by itself says it stays, and why', () => {
+    it('the panel says it stays, with the reason; Restart asks first, saying the chat starts new, with what Genie recorded', () => {
         const acts = openChip(viewWith({ stillOn: { claude: [{ accountId: OLD, label: 'wish+ai@', count: 1, stays: WHY }] } }));
         const banner = document.querySelector('[data-accounts-still-on]')!;
         expect(banner.textContent).toContain(`1 agent stays on wish+ai@: ${WHY}`);
@@ -174,8 +174,7 @@ describe('an agent that cannot move says it stays, and why', () => {
         click(banner.querySelector('[data-action="move-now"]'));
         expect(acts.filter((a) => a.kind === 'move-now')).toEqual([]);
         const confirm = document.querySelector('[data-move-fresh-confirm]')!;
-        expect(confirm.textContent).toMatch(/starts? a new conversation on wish@/i);
-        expect(confirm.textContent).toMatch(/can't move/i);
+        expect(confirm.textContent).toContain('Restart fresh on wish@? It starts a new chat with what Genie recorded of this one. The rest of this chat is not carried over.');
         click(confirm.querySelector('[data-action="move-fresh-confirm"]'));
         expect(acts.at(-1)).toEqual({ kind: 'move-now', provider: 'claude', fresh: true });
     });

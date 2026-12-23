@@ -37,6 +37,8 @@ export interface TakeOverOptions {
     accountFor?: (record: AgentRecord) => ProviderAccountHome | null;
     /** Make the active account's own folder ready for a launch in it (Tynn #1182), as for its agents; words when it cannot be: nothing opens. */
     prepareAccount?: (record: AgentRecord, cwd: string) => string | null | void;
+    /** Stub (Tynn #1244): not asked yet. */
+    chatReady?: (record: AgentRecord) => void;
     terminals: Pick<TerminalsApi, 'open' | 'close' | 'onData' | 'onExit'>;
     /** Open (or re-open — the opener decides whether that means focus) a window on a route. */
     openWindow: (route: string) => void;

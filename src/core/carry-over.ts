@@ -17,6 +17,11 @@ import type { StreamEvent } from './stream-event.js';
 
 export const CARRY_OVER_TURNS = 40;
 export const CARRY_OVER_CHARS = 24_000;
+/** Stubs (Tynn #1244): a chat that is gone is not carried, and its agent's chat says nothing of it. */
+export const GENIE_RECORD = 'Genie\'s record';
+export const RECORD_TURNS = CARRY_OVER_TURNS;
+export const RECORD_CHARS = CARRY_OVER_CHARS;
+export function newChatWords(_input: { readonly agentName: string; readonly gone: boolean; readonly carried: Pick<CarryOver, 'turns'> | null; readonly spoken: boolean }): string | null { return null; }
 /** What a switch asks the agent host for to build one (`historyRows`): enough rows and bytes for the caps above, never the whole ledger. */
 export const CARRY_OVER_ROWS = 400;
 export const CARRY_OVER_BYTES = 128 * 1024;
@@ -41,6 +46,7 @@ export interface CarryOverInput {
     readonly plan: readonly PlanStepRecord[];
     /** Only rows recorded after this time (epoch ms): switching BACK carries only what happened since the agent left. `null` = all. */
     readonly since: number | null;
+    readonly more?: boolean;
     readonly maxTurns?: number;
     readonly maxChars?: number;
 }
