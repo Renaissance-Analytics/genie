@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { slugsFor } from '../core/address.js';
 import { alertsBetween, finishAlerts, type Alert, type AlertSnapshot } from '../core/alert-diff.js';
 import { alertDelivery, alertSound, toastFor } from '../core/alerts.js';
+import { COUNCIL_DECK_PREFIX } from '../core/council-deck.js';
 import { alertVolume } from '../core/sound-volume.js';
 import { withAlert } from './alert-list.js';
 import { playAlertSound } from './alert-sound.js';
@@ -35,8 +36,10 @@ export function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<str
         playAlertSound(alertSound(alert.kind, settings ?? {}), alertVolume(alert.kind, clientSoundValues()));
         // The agent's workspace colour beside its address (genie#1300).
         const color = snapshot.workspaces?.find((w) => w.id === alert.workspace)?.color;
-        // A notice of Genie's own that needs the person is its own toast already (Tynn #1068): in front, only its sound.
-        show({ ...toastFor(alert, slugsFor(snapshot.workspaces ?? [])), ...(color ? { color } : {}), ...(alert.kind === 'genieneeds' ? { osOnly: true } : {}), ...(alert.deckId ? { deckId: alert.deckId } : {}) });
+        // What needs the person has a toast here that stays, so in front there is only its sound: a notice of Genie's own (Tynn
+        // #1068), and what a council asks (Tynn #1199), whose card is not drawn under Do Not Disturb.
+        const hasCard = alert.kind === 'genieneeds' || (alert.deckId?.startsWith(COUNCIL_DECK_PREFIX) === true && settings?.do_not_disturb !== true);
+        show({ ...toastFor(alert, slugsFor(snapshot.workspaces ?? [])), ...(color ? { color } : {}), ...(hasCard ? { osOnly: true } : {}), ...(alert.deckId ? { deckId: alert.deckId } : {}) });
     };
     useEffect(() => {
         const next: AlertSnapshot = { deckItems: snapshot.deckItems, agents: snapshot.agents.map((a) => ({ id: a.id, name: a.name, workspaceId: a.workspaceId, state: a.state, reason: a.reason, handoff: a.handoff ?? null })) };

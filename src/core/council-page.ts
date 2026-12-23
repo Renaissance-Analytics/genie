@@ -1,4 +1,5 @@
 import { PRESETS, type Preset } from './council/presets.js';
+import { SETTINGS, charterEditOf, workflowEditOf, type CharterEdit, type CouncilSettings, type WorkflowEdit } from './council-settings.js';
 import type { Charter, DecisionMethod, Impact, ProposalState, Quorum, UnopposedRule, Verdict, Workflow } from './council/types.js';
 
 /**
@@ -15,6 +16,8 @@ export interface Face { readonly id: string; readonly name: string; readonly pro
 
 export interface MemberFace extends Face {
     readonly weight: number;
+    /** That weight is its own; else it is the council's, and changes with it. */
+    readonly own: boolean;
     readonly steward: boolean;
     /** Why it is suspended, or null. */
     readonly suspended: string | null;
@@ -25,8 +28,9 @@ export interface MemberFace extends Face {
 
 export interface ProposalRow {
     readonly ref: string;
-    /** What its agent called it; null when that is held back. */
+    /** What its agent called it; null when that is held back, and `held` says why. */
     readonly title: string | null;
+    readonly held: string | null;
     readonly state: ProposalState;
     readonly by: Face;
     /** It waits for this person. */
@@ -48,6 +52,7 @@ export interface CouncilCard {
     readonly earlier: number;
     /** Why this caller cannot change its members here, or null. */
     readonly cannot: string | null;
+    readonly settings: CouncilSettings;
 }
 
 /** How many finished proposals a council is answered with, and how many more each time a person asks. */
@@ -134,15 +139,30 @@ export type CouncilAction =
     | { readonly kind: 'add-member'; readonly council: string; readonly member: string }
     | { readonly kind: 'remove-member'; readonly council: string; readonly member: string }
     | { readonly kind: CouncilDecision; readonly council: string; readonly ref: string; readonly shown: Shown; readonly acknowledged: readonly number[]; readonly reason: string }
-    /** Look at a stopped record again. */
-    | { readonly kind: 'check' };
-/** `council`: the slug of the one that was made. */
-export type CouncilAnswer = { readonly ok: true; readonly council?: string } | { readonly ok: false; readonly reason: string; readonly council?: string };
+    /** `version`: the one on screen, so a change made meanwhile is not written over; 0 for a workflow that is new. */
+    | { readonly kind: 'set-charter'; readonly council: string; readonly version: number; readonly charter: CharterEdit }
+    | { readonly kind: 'set-workflow'; readonly council: string; readonly version: number; readonly workflow: WorkflowEdit }
+    | { readonly kind: 'set-weight'; readonly council: string; readonly member: string; readonly was: number; readonly weight: number }
+    | { readonly kind: 'set-steward'; readonly council: string; readonly member: string | null }
+    /** Of councils that have stopped: look at their record again, keep a copy of it, or put it aside and start with none. */
+    | { readonly kind: 'check' }
+    | { readonly kind: 'save-copy' }
+    | { readonly kind: 'set-aside' };
+/** `council`: the slug of the one that was made. `said`: what there is to say of it. */
+export type CouncilAnswer = { readonly ok: true; readonly council?: string; readonly said?: string } | { readonly ok: false; readonly reason: string; readonly council?: string };
 
 /** The page's address, on a council (by its slug) or one of its proposals. */
 export function councilRoute(council: string | null = null, ref: string | null = null): string {
     return `genie://councils${council === null ? '' : `/${encodeURIComponent(council)}${ref === null ? '' : `/${encodeURIComponent(ref)}`}`}`;
 }
+
+export const councilSettingsRoute = (council: string): string => councilRoute(council, SETTINGS);
+
+/** What the page puts in the box of the agent that is asked for one (Tynn #867): the person adds to it, and sends it. */
+export const ASK_FOR_COUNCIL = {
+    label: 'Set up a council',
+    text: 'Set up a council for me. If you do not know them yet, ask me first what it decides, which agents are in it and how it decides. Then ask for it with the `council` tool, action `request`: I see all of it on my Deck and approve it there.',
+} as const;
 
 /** Whether a link goes to the councils page: such a card's Open leads there, not to an agent's chat. */
 export const isCouncilRoute = (link: string | null | undefined): link is string => link != null && (link === councilRoute() || link.startsWith(`${councilRoute()}/`));
@@ -234,21 +254,32 @@ export function rulesFor(input: Pick<NewCouncil, 'preset' | 'start' | 'project' 
     };
 }
 
-/** The same rules as a person reads them, none left out: nothing is set that was not on screen. */
-export function ruleLines({ charter: c, workflow: w }: { readonly charter: CharterRules; readonly workflow: WorkflowRules }): readonly { readonly label: string; readonly text: string }[] {
-    const row = (label: string, text: string) => ({ label, text });
-    const never = Object.values(c.owner_step_up).every((s) => s === 'not_required');
+export interface RuleLine { readonly label: string; readonly text: string }
+const row = (label: string, text: string): RuleLine => ({ label, text });
+const SILENCE: Readonly<Record<Charter['default_silence_policy'], string>> = { escalate: 'You decide', proceed_and_notify: 'It goes on without that member' };
+/** An agent's id is not a name; the host knows which one is its. */
+type Naming = (id: string) => string;
+
+/** One workflow's rules, none left out. `silent`: what follows, when it is said here. */
+export function workflowLines(w: WorkflowRules, name: Naming = (id) => id, silent = ''): readonly RuleLine[] {
     return [
         row('Decided', ruleOf(w)),
-        row('Starts', w.initiation === 'all_members' ? 'When a member proposes it' : w.initiation === 'owner_gate' ? 'After you allow it' : `When ${w.initiation.members.join(', ')} proposes it`),
+        row('Starts', w.initiation === 'all_members' ? 'When a member proposes it' : w.initiation === 'owner_gate' ? 'After you allow it' : `When ${w.initiation.members.map(name).join(', ')} proposes it`),
         row('Time to vote', `${w.round_hours.map((h) => `${h} h`).join(', then ')}${w.extension_hours ? `; ${w.extension_hours} h more for who is silent` : ''}`),
         row('Rounds', w.rounds === 1 ? '1' : `${w.rounds}: a stopped proposal can be rewritten`),
         row('Quorum', quorumWords(w.quorum)),
-        row('Silent', `${c.default_silence_policy === 'escalate' ? 'You decide' : 'It goes on without that member'} (${w.silence_outcomes.join(', ')})`),
+        row('Silent', silent ? `${silent} (${w.silence_outcomes.join(', ')})` : w.silence_outcomes.join(', ') || 'Nobody is ever'),
         row('Nobody must vote', unopposedWords(w.unopposed_rule)),
-        row('No decision', w.escalate_to.persons.length ? `You decide${w.escalate_to.agents?.length ? `; ${w.escalate_to.agents.join(', ')} is told` : ''}` : 'Nobody is asked'),
+        row('No decision', w.escalate_to.persons.length ? `You decide${w.escalate_to.agents?.length ? `; ${w.escalate_to.agents.map(name).join(', ')} is told` : ''}` : 'Nobody is asked'),
         row('After', w.after.length ? w.after.map((a) => ({ notify: 'Everyone on it is told', attach_to_tynn: 'It is put in Tynn', record_fact: 'It is recorded as a fact', export: 'It is exported' })[a]).join('; ') : 'Nothing'),
-        row('Weight', `${c.default_weight} each`),
+    ];
+}
+
+/** The council's own rules, none left out. */
+export function charterLines(c: CharterRules): readonly RuleLine[] {
+    const never = Object.values(c.owner_step_up).every((s) => s === 'not_required');
+    return [
+        row('Weight', `${c.default_weight}, for each member without its own`),
         row('Votes', c.ballot_visibility === 'members' ? 'Members see each other’s' : 'Only you see them'),
         row('Your vote', c.owner_votes === false ? 'You do not vote; you can decide over the council' : `You vote with weight ${c.owner_votes.weight}`),
         row('Members', c.admission.by === 'owner' ? 'Only you add them' : c.admission.by === 'invitation' ? 'Added by invitation' : 'Added when they apply'),
@@ -256,6 +287,10 @@ export function ruleLines({ charter: c, workflow: w }: { readonly charter: Chart
         row('Second check of you', never ? 'Never' : Object.entries(c.owner_step_up).filter(([, s]) => s === 'required').map(([k]) => k.replace('_', ' ')).join(', ')),
     ];
 }
+
+/** The same rules as a person reads them, none left out: nothing is set that was not on screen. */
+export const ruleLines = ({ charter, workflow }: { readonly charter: CharterRules; readonly workflow: WorkflowRules }, name?: Naming): readonly RuleLine[] => [...workflowLines(workflow, name, SILENCE[charter.default_silence_policy]), ...charterLines(charter)];
+export const silenceWords = (policy: Charter['default_silence_policy']): string => SILENCE[policy];
 
 /** Why this council cannot be made yet, or null. */
 export function missingIn(input: NewCouncil): string | null {
@@ -289,7 +324,17 @@ export function councilActionOf(value: unknown): CouncilAction | null {
     if (!record(value)) return null;
     const { kind, council } = value;
     switch (kind) {
-        case 'check': return { kind };
+        case 'check': case 'save-copy': case 'set-aside': return { kind };
+        case 'set-charter': case 'set-workflow': {
+            const version = value.version, charter = charterEditOf(value.charter), workflow = workflowEditOf(value.workflow);
+            if (!text(council, 200) || !Number.isSafeInteger(version)) return null;
+            return kind === 'set-charter' ? (charter && { kind, council, version: version as number, charter }) : workflow && { kind, council, version: version as number, workflow };
+        }
+        case 'set-weight': {
+            const { member, was, weight } = value;
+            return text(council, 200) && text(member, 200) && Number.isSafeInteger(was) && Number.isSafeInteger(weight) ? { kind, council, member, was: was as number, weight: weight as number } : null;
+        }
+        case 'set-steward': return text(council, 200) && (value.member === null || text(value.member, 200)) ? { kind, council, member: value.member } : null;
         case 'create': {
             if (!record(council)) return null;
             const { name, domain, subjects, project, kind: takes, members, preset, start } = council;
