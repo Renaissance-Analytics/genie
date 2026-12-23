@@ -36,13 +36,15 @@ import {
     type ServerTransport,
     type WireMessage,
 } from '../core/remote-protocol.js';
-import { CAP_UNSUPPORTED_RESULT, SUPPORT_WINDOW_DAYS, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
+import { AnswerParts } from '../core/answer-parts.js';
+import { fitDetail, roomForRows } from '../core/window-fit.js';
+import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, CAP_UNSUPPORTED_RESULT, SUPPORT_WINDOW_DAYS, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_ELEVATION_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';
 import type { Device, DeviceStore } from './remote-devices.js';
 import { guestRefusal, pairRefusal, type PairConfirm } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
 import { DEVICE_EXPIRY_DAYS } from '../core/device-expiry.js';
-import { UploadStaging, nextWindow, openWindow, type WatchOptions, type WindowState, type WireRow } from '../core/mobile-wire.js';
+import { UploadStaging, nextWindow, openWindow, widenWindow, type WatchOptions, type WindowState, type WireRow } from '../core/mobile-wire.js';
 import type { BlobOpener } from '../core/local-blobs.js';
 import { LocalBlobs } from './local-blobs.js';
 import type { PageOpener } from '../core/local-content.js';
@@ -223,8 +225,10 @@ interface Connection {
     local: boolean;
     /** The agents this window's views show, and the rows it holds of each (Tynn #564). */
     agentPush: AgentPush<LocalAgentDetail, unknown> | null;
-    /** A phone's windows on the agents it watches (core/mobile-wire.ts). */
+    /** The windows of a phone, or of a window of another machine, on the agents it watches (core/mobile-wire.ts). */
     readonly watching: Map<string, WindowState<WireRow>>;
+    /** Its answers that were larger than a frame, waiting to be read in parts (Tynn #1260). */
+    parts: AnswerParts | null;
     /** Independent activity views belonging to this admitted local window. */
     readonly activityViews: Set<string>;
     filesViews: LocalFilesWatches | null;
@@ -439,11 +443,21 @@ export class RemoteHost {
         });
     }
 
-    /** Someone wants this agent's detail: a window that is not a phone (it hears every agent), or a phone watching it. */
+    /** The most one frame to this connection may hold: the transport's own cap when it has a smaller one (the relay's). */
+    #frameBytes(c: Connection): number {
+        return Math.min(REMOTE_FRAME_MAX_BYTES, c.socket.maxFrameBytes ?? REMOTE_FRAME_MAX_BYTES);
+    }
+
+    /** Hears only the agents it watches, as patches that fit (Tynn #1260): a phone, and a window that says it can. Never this machine's own. */
+    #windowed(c: Connection): boolean {
+        return !c.local && (c.profile === 'mobile' || supports(c.negotiated, CAP_AGENT_WINDOW));
+    }
+
+    /** Someone wants this agent's detail: one that hears every agent (an older Genie's window), or one watching it. */
     #wantsAgent(agentId: string): boolean {
         for (const c of this.#connections.values()) {
             if (c.auth === null || c.local || c.stationLink) continue;
-            if (c.profile !== 'mobile' || c.watching.has(agentId)) return true;
+            if (!this.#windowed(c) || c.watching.has(agentId)) return true;
         }
         return false;
     }
@@ -738,7 +752,7 @@ export class RemoteHost {
     }
 
     #accept(socket: ServerConnection): void {
-        const connection: Connection = { id: `conn_${++this.#next}`, socket, auth: null, deviceId: null, pendingPair: null, profile: null, local: false, agentPush: null, watching: new Map(), activityViews: new Set(), tynnWatches: new Map(), filesViews: null, blobs: null, uploads: null, uploadOpening: null, pages: null, content: null, batonWatch: false, deckOnly: false, stationLink: false, deckSent: null, summaryOnly: false, remoteOnly: false, settingsOnly: false, registryOnly: false, frontdoorOnly: false, companion: null, negotiated: null, outside: null };
+        const connection: Connection = { id: `conn_${++this.#next}`, socket, auth: null, deviceId: null, pendingPair: null, profile: null, local: false, agentPush: null, watching: new Map(), parts: null, activityViews: new Set(), tynnWatches: new Map(), filesViews: null, blobs: null, uploads: null, uploadOpening: null, pages: null, content: null, batonWatch: false, deckOnly: false, stationLink: false, deckSent: null, summaryOnly: false, remoteOnly: false, settingsOnly: false, registryOnly: false, frontdoorOnly: false, companion: null, negotiated: null, outside: null };
         this.#connections.set(connection.id, connection);
         socket.onMessage((text) => { void this.#onFrame(connection, text); });
         socket.onClose(() => {
@@ -777,9 +791,10 @@ export class RemoteHost {
         const text = JSON.stringify(message);
         // Another device (Tynn #579): a frame over the cap ends its connection at the transport, so it is a refusal or not sent.
         if (connection.local) return connection.socket.send(text);
-        const fit = fitRemoteFrame(text);
+        const max = this.#frameBytes(connection);
+        const fit = fitRemoteFrame(text, max);
         if (fit.text === null) {
-            console.warn(`[genie] a ${message.kind} to another device was over ${REMOTE_FRAME_MAX_BYTES} bytes and was not sent`);
+            console.warn(`[genie] ${message.kind === 'event' ? `the event ${message.channel}` : `a ${message.kind}`} to another device was over ${max} bytes and was not sent`);
             return;
         }
         connection.socket.send(fit.text);
@@ -825,7 +840,16 @@ export class RemoteHost {
         // and the window's Deck stayed empty. Refused instead, with why, as a method's own throw is: the caller asks again.
         let answer: WireMessage;
         try { answer = await this.#call(connection, message.id, message.method, message.args); } catch (error) { answer = { kind: 'result', id: message.id, ok: false, reason: error instanceof Error ? error.message : String(error) }; }
-        this.#send(connection, answer);
+        this.#send(connection, this.#inParts(connection, answer));
+    }
+
+    /** An answer larger than a frame, to a connection that reads parts (Tynn #1260): held for it, and named. Anything else as it is. */
+    #inParts(connection: Connection, answer: WireMessage): WireMessage {
+        if (connection.local || answer.kind !== 'result' || !answer.ok || !supports(connection.negotiated, CAP_ANSWER_PARTS)) return answer;
+        const max = this.#frameBytes(connection);
+        if (Buffer.byteLength(JSON.stringify(answer)) <= max) return answer;
+        const ref = (connection.parts ??= new AnswerParts()).hold(JSON.stringify(answer.value), max);
+        return ref === null ? answer : { ...answer, value: ref };
     }
 
     async #hello(connection: Connection, message: Extract<WireMessage, { kind: 'hello' }>): Promise<void> {
@@ -973,7 +997,7 @@ export class RemoteHost {
                 if (view) return refuse(view);
                 try { return ok(await this.#api.invoke(method as RemoteMethod, args, this.#callContext(connection))); } catch (error) { return refuse(error instanceof Error ? error.message : String(error)); }
             }
-            const read = method === 'baton.status' || method === 'agent.watch' || method === 'agent.unwatch'
+            const read = method === 'baton.status' || method === 'answer.part' || method === 'agent.watch' || method === 'agent.unwatch'
                 || (!(CONTROL_METHOD_LIST as readonly string[]).includes(method) && capabilityOf(method as RemoteMethod) === 'read');
             if (!read) return refuse(COMPANION_ONLY);
         }
@@ -1172,6 +1196,10 @@ export class RemoteHost {
             case 'agent.watch':
                 if (connection.local) return this.#watchLocalAgent(connection, String(args[0] ?? ''), true) ? ok({ watching: true }) : refuse('this host does not offer agent details');
                 return this.#watch(connection, String(args[0] ?? ''), (args[1] ?? {}) as WatchOptions).then(ok, (error: unknown) => refuse(error instanceof Error ? error.message : String(error)));
+            case 'answer.part': {
+                const part = connection.parts?.read(String(args[0] ?? ''), Number(args[1])) ?? null;
+                return part === null ? refuse('that part of the answer is not here any more; ask again') : ok(part);
+            }
             case 'agent.unwatch': {
                 if (connection.local) return ok({ unwatched: this.#watchLocalAgent(connection, String(args[0] ?? ''), false) });
                 const unwatched = connection.watching.delete(String(args[0] ?? ''));
@@ -1317,7 +1345,7 @@ export class RemoteHost {
             if (connection.local && method === 'questions.visuals') return ok(this.#content(connection).jsonResult(value, method));
             // ANOTHER MACHINE (Tynn #796): its frame is at most 512 KB, so an answer that would not fit leaves each large
             // content field out, named; the window reads those in slices with questions.visualPart.
-            if (method === 'questions.visuals') return ok(deferLargeVisuals(value, REMOTE_FRAME_MAX_BYTES - 32 * 1024));
+            if (method === 'questions.visuals') return ok(deferLargeVisuals(value, this.#frameBytes(connection) - 32 * 1024));
             // ONE KEPT IMAGE (Tynn #642): a sent image can be up to 5 MB, so this machine's window takes it as a blob, never
             // a frame over the door's cap; another device takes one whose reply is at most REMOTE_ATTACHMENT_MAX_BYTES
             // (512 KB), and is told plainly when it is larger.
@@ -1421,7 +1449,7 @@ export class RemoteHost {
         return { ok: true, args };
     }
 
-    /** A phone opens a window on one agent's ledger: its detail without rows, and the window (core/mobile-wire.ts). */
+    /** A watcher opens a window on one agent's ledger, or takes in more of it (`older`): its detail without rows, and the window (core/mobile-wire.ts). */
     async #watch(connection: Connection, agentId: string, options: WatchOptions): Promise<{ seq: number; detail: unknown; rows: unknown }> {
         const auth = connection.auth!;
         if (auth.workspaceId !== null && this.#api.workspaceOfAgent(agentId) !== auth.workspaceId) throw new Error(`${agentId} is not in the workspace this link shares`);
@@ -1431,8 +1459,13 @@ export class RemoteHost {
             connection.watching.delete(agentId);
             return { seq: 0, detail: null, rows: { base: null, keep: 0, append: [] } };
         }
-        const { rows = [], ...rest } = detail;
-        const opened = openWindow(rows, options);
+        const { rows = [], ...whole } = detail;
+        // One that does not say it can (beta.69's window, which asks here only by hand) is answered as that release did.
+        const windowed = this.#windowed(connection), frame = this.#frameBytes(connection);
+        const rest = windowed ? fitDetail(whole, frame) : whole, room = windowed ? roomForRows(rest, frame) : Number.POSITIVE_INFINITY;
+        const older = windowed && options.older === true, held = older ? connection.watching.get(agentId) : undefined;
+        if (older && !held) throw new Error(`${agentId} is not watched here; open it first`);
+        const opened = held ? widenWindow(held, rows, room) : openWindow(rows, options, room);
         const first = !connection.watching.has(agentId);
         connection.watching.set(agentId, opened.state);
         if (!this.#stopListening) this.#listen();
@@ -1447,7 +1480,8 @@ export class RemoteHost {
             if (!this.#connections.has(connection.id) || !connection.watching.has(agentId)) return;
             for (const wanted of [...this.#agentsWanted]) wanted([agentId]);
         });
-        return { seq: opened.state.seq, detail: rest, rows: opened.rows };
+        const { earlier: _unsaid, ...rows69 } = opened.rows;
+        return { seq: opened.state.seq, detail: rest, rows: windowed ? opened.rows : rows69 };
     }
 
     /** `features.act`'s reply to another device (Tynn #861): a revision for a phone or a snapshot over the cap, else the snapshot as pushed. */
@@ -1455,14 +1489,18 @@ export class RemoteHost {
         if (connection.profile === 'mobile') return { revision: ++this.#featuresRevision };
         let answer = withoutPairRequests(value);
         if (!connection.auth?.isOwner) answer = withoutRemoteSecrets(answer);
-        return Buffer.byteLength(JSON.stringify(answer) ?? '') > REMOTE_FRAME_MAX_BYTES - 4 * 1024 ? { revision: ++this.#featuresRevision } : answer;
+        return Buffer.byteLength(JSON.stringify(answer) ?? '') > this.#frameBytes(connection) - 4 * 1024 ? { revision: ++this.#featuresRevision } : answer;
     }
 
     /** A phone hears `snapshot`, and `agent:<id>` for an agent it watches as a patch on its window; nothing else. */
     #forPhone(connection: Connection, channel: string, payload: unknown): unknown {
         // That the councils changed (Tynn #867): a signal; the phone's page reads them again.
         if (channel === 'snapshot' || channel === COUNCILS_EVENT) return payload;
-        if (!channel.startsWith('agent:')) return NOT_SENT;
+        return channel.startsWith('agent:') ? this.#forWatcher(connection, channel, payload) : NOT_SENT;
+    }
+
+    /** `agent:<id>` for one that watches it: a patch on its window, never more than a frame. Not watched: not sent. */
+    #forWatcher(connection: Connection, channel: string, payload: unknown): unknown {
         const agentId = channel.slice('agent:'.length);
         const state = connection.watching.get(agentId);
         if (!state) return NOT_SENT;
@@ -1470,8 +1508,9 @@ export class RemoteHost {
             connection.watching.delete(agentId);
             return { seq: state.seq + 1, detail: null, rows: { base: null, keep: 0, append: [] } };
         }
-        const { rows = [], ...rest } = payload as { rows?: readonly WireRow[] } & Record<string, unknown>;
-        const next = nextWindow(state, rows);
+        const { rows = [], ...whole } = payload as { rows?: readonly WireRow[] } & Record<string, unknown>;
+        const frame = this.#frameBytes(connection), rest = fitDetail(whole, frame);
+        const next = nextWindow(state, rows, roomForRows(rest, frame));
         connection.watching.set(agentId, next.state);
         return { seq: next.state.seq, detail: rest, rows: next.rows };
     }
@@ -1620,7 +1659,7 @@ export class RemoteHost {
                         if (!c.auth.isOwner) answer = this.#forNonOwner('features', answer, c.auth.workspaceId);
                         if (answer !== NOT_SENT && c.profile === 'mobile') answer = this.#forPhone(c, 'features', answer);
                         if (answer !== NOT_SENT) {
-                            const payload = Buffer.byteLength(JSON.stringify(answer)) > REMOTE_FRAME_MAX_BYTES - 4 * 1024
+                            const payload = Buffer.byteLength(JSON.stringify(answer)) > this.#frameBytes(c) - 4 * 1024
                                 ? { revision: ++this.#featuresRevision } : answer;
                             this.#send(c, { kind: 'event', channel: 'features', payload });
                         }
@@ -1633,11 +1672,14 @@ export class RemoteHost {
             // Every non-owner, whatever its scope, through ONE deny-by-default filter (pairing vs share link, H2).
             if (!c.auth.isOwner) out = this.#forNonOwner(channel, out, c.auth.workspaceId);
             if (out !== NOT_SENT && c.profile === 'mobile') out = this.#forPhone(c, channel, out);
+            else if (out !== NOT_SENT && channel.startsWith('agent:') && this.#windowed(c)) out = this.#forWatcher(c, channel, out);
             if (out === NOT_SENT) continue;
             // THE GUARD (P4 family 11): a frame over the door's cap ends a window's whole connection, so a local event that
             // large is dropped and said, never sent. Local events are signals; content crosses through a read.
             // Another device the same (Tynn #579): the whole features snapshot only when it fits, else a revision it reads.
-            if (!c.local && channel === 'features' && Buffer.byteLength(JSON.stringify(out)) > REMOTE_FRAME_MAX_BYTES - 4 * 1024) out = { revision: ++this.#featuresRevision };
+            if (!c.local && channel === 'features' && Buffer.byteLength(JSON.stringify(out)) > this.#frameBytes(c) - 4 * 1024) out = { revision: ++this.#featuresRevision };
+            // The agents and workspaces the same (Tynn #1260), to one that can read them in parts: dropped, its list stood still and nothing said so.
+            if (!c.local && channel === 'snapshot' && supports(c.negotiated, CAP_ANSWER_PARTS) && Buffer.byteLength(JSON.stringify(out)) > this.#frameBytes(c) - 4 * 1024) out = { revision: ++this.#snapshotRevision };
             if (c.local && Buffer.byteLength(JSON.stringify(out)) > LOCAL_EVENT_MAX_BYTES) {
                 console.warn(`[genie] the local event ${channel} was too large to send and was dropped`);
                 continue;

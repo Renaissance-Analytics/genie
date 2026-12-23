@@ -1,0 +1,338 @@
+/**
+ * TWO REAL GENIES AND THE RELAY BETWEEN THEM (Tynn #1260, #1261), for a row on a TEST MACHINE, never a desktop. Not a row
+ * itself: a row imports `twoGenies` (scripts/remote-long-chat-cdp.mjs).
+ *
+ * Both apps are real: their genie-host, their keychain, the relay link, its sealing and its frame cap are the product's own.
+ * Stand-ins, both here: TYNN (accounts, registration, tickets, grants, over real TLS through a CONNECT proxy, as
+ * tynn-approvals-cdp.mjs does) and THE RELAY (genie-cloud's rules, as test/support/relay-e2e/relay-process.ts). Each side has
+ * its own home, user data, temp folder, session bus and keyring, and may run from its own app folder, so the host can be an
+ * older release. Names and keys are test words.
+ *
+ *   const g = await twoGenies({ out, host: { app, seed }, viewer: { seed }, grant: { cap: 'control', scope: ['workspace:sample'] } });
+ *   await g.host.start(); await g.viewer.start();     a CDP page each: g.host.page, g.viewer.page
+ *   const remote = await g.connect();                 the viewer's window of the host, let in at the host's own screen; or
+ *   const remote = await g.dial(); await g.allow();   the same in two steps: nothing answers for the person at the host
+ *   g.state.grant = {...}; g.state.seconds = 5;       what the next grant says, and how long it lasts
+ *   g.revoke();                                       the grant is no longer active, and none is given
+ *   await g.end();                                    true when everything it started is gone
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
+import { createRequire } from 'node:module';
+import { connect as netConnect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { callFunction } from './cdp-call.mjs';
+import { mainWindow } from './cdp-main-window.mjs';
+import { appVersion, closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { waitForPageProbe } from './page-probe-cdp.mjs';
+
+const SELF = fileURLToPath(import.meta.url);
+const ROOT = resolve(dirname(SELF), '..');
+const require = createRequire(import.meta.url);
+export const HOST_WORKSTATION = 'ws_sample_host';
+export const HOST_NAME = 'studio';
+export const WORKSPACE = 'sample';
+const SCOPES = ['genie:discovery', 'genie:projects', 'genie:workstations', 'genie:agents', 'genie:agent-tokens', 'genie:issue-watch', 'genie:issues', 'genie:issue-queue', 'genie:board', 'genie:inbox'];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+export async function until(read, ms = 60_000, every = 300) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+        try { const v = await read(); if (v) return v; } catch { /* not there yet */ }
+        await sleep(every);
+    }
+    return null;
+}
+
+// ── ONE SIDE, on a session bus and keyring of its own: this script again, which keeps the pairing there and runs the app ──
+if (process.argv[2] === '--side') {
+    if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron and writes a keychain entry; it runs only on CI or a test machine'); process.exit(2); }
+    const side = JSON.parse(readFileSync(process.argv[3], 'utf8'));
+    const { AsyncEntry } = require('@napi-rs/keyring');
+    await new AsyncEntry('Genie', 'tynn/pairing', { linux: { store: 'secret-service' } }).setPassword(side.pairing);
+    const app = spawn(createRequire(join(side.app, 'package.json'))('electron'), ['.', '--no-sandbox', '--password-store=basic', `--remote-debugging-port=${side.port}`, `--user-data-dir=${side.data}`], { cwd: side.app, stdio: 'inherit' });
+    process.exit(await new Promise((r) => { app.on('exit', (code) => r(code ?? 1)); }));
+}
+
+export class Page {
+    #socket; #next = 1; #pending = new Map();
+    static async connect(url) {
+        const page = new Page();
+        page.#socket = new WebSocket(url);
+        page.#socket.addEventListener('message', (event) => {
+            const frame = JSON.parse(event.data);
+            const done = page.#pending.get(frame.id);
+            if (typeof done === 'function') { page.#pending.delete(frame.id); done(frame); }
+        });
+        await new Promise((ok, no) => { page.#socket.addEventListener('open', ok, { once: true }); page.#socket.addEventListener('error', () => no(new Error('CDP socket error')), { once: true }); });
+        await page.send('Runtime.enable');
+        await page.send('Page.enable');
+        return page;
+    }
+    send(method, params = {}, ms = 30_000) {
+        const id = this.#next++;
+        return new Promise((ok, no) => {
+            const timer = setTimeout(() => { this.#pending.delete(id); no(new Error(`no answer to ${method} within ${ms} ms`)); }, ms);
+            this.#pending.set(id, (frame) => { clearTimeout(timer); ok(frame); });
+            this.#socket.send(JSON.stringify({ id, method, params }));
+        });
+    }
+    /** Fixed code text, or a function run in the page with its values as CDP arguments (scripts/cdp-call.mjs). */
+    async evaluate(expression, ...args) {
+        const frame = typeof expression === 'function' ? await callFunction((m, p) => this.send(m, p), expression, args) : await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+        if (frame.error) throw new Error(`CDP error: ${JSON.stringify(frame.error)}`);
+        if (frame.result?.exceptionDetails) throw new Error(`page threw: ${frame.result.exceptionDetails.exception?.description ?? 'unknown'}`);
+        return frame.result?.result?.value;
+    }
+    size(width, height) { return this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); }
+    async shot(file) {
+        await sleep(700);
+        const r = await this.send('Page.captureScreenshot', { format: 'png' });
+        if (!r.result?.data) throw new Error(`${file}: no image came back`);
+        writeFileSync(file, Buffer.from(r.result.data, 'base64'));
+    }
+    close() { try { this.#socket.close(); } catch { /* gone */ } }
+}
+
+/** The relay, on real WebSockets: it carries sealed frames and stamps the session on a member's. */
+async function startRelay() {
+    const { WebSocketServer } = require('ws');
+    const hosts = new Map(), sessions = new Map();
+    let nextSid = 0;
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    const largest = { bytes: 0 };
+    server.on('connection', (socket, request) => {
+        const path = new URL(request.url ?? '/', 'ws://relay').pathname;
+        let hostOf = null, sid = null;
+        socket.on('error', () => {});
+        socket.on('message', (raw) => {
+            largest.bytes = Math.max(largest.bytes, raw.length);
+            const text = String(raw);
+            let msg;
+            try { msg = JSON.parse(text); } catch { return; }
+            if (path === '/ws/host') {
+                if (hostOf === null) {
+                    if (msg.type !== 'host-hello' || typeof msg.workstationId !== 'string') { socket.close(); return; }
+                    hostOf = msg.workstationId;
+                    hosts.set(hostOf, socket);
+                    socket.send(JSON.stringify({ type: 'host-welcome', workstationId: hostOf }));
+                    return;
+                }
+                const s = sessions.get(String(msg.sid));
+                if (!s) return;
+                s.member.send(text);
+                if (msg.channel === 'control' && (msg.kind === 'close' || msg.kind === 'error')) { sessions.delete(String(msg.sid)); s.member.close(); }
+                return;
+            }
+            if (path !== '/ws/member') { socket.close(); return; }
+            if (sid === null) {
+                if (msg.type !== 'member-hello') { socket.close(); return; }
+                const host = hosts.get(String(msg.workstationId));
+                if (!host) { socket.send(JSON.stringify({ type: 'error', code: 'no-host', reason: 'workstation not connected' })); socket.close(); return; }
+                sid = `sid_${++nextSid}`;
+                sessions.set(sid, { workstationId: String(msg.workstationId), member: socket });
+                socket.send(JSON.stringify({ type: 'member-welcome', sid }));
+                host.send(JSON.stringify({ kind: 'open', channel: 'control', sid, payload: { grant: msg.grant } }));
+                return;
+            }
+            const s = sessions.get(sid);
+            if (s) hosts.get(s.workstationId)?.send(JSON.stringify({ ...msg, sid }));
+        });
+        socket.on('close', () => {
+            if (hostOf !== null && hosts.get(hostOf) === socket) {
+                hosts.delete(hostOf);
+                for (const [id, s] of [...sessions]) if (s.workstationId === hostOf) { sessions.delete(id); s.member.close(); }
+            }
+            const s = sid === null ? undefined : sessions.get(sid);
+            if (s?.member === socket) {
+                sessions.delete(sid);
+                hosts.get(s.workstationId)?.send(JSON.stringify({ kind: 'close', channel: 'control', sid, reason: 'member left' }));
+            }
+        });
+    });
+    // As genie-cloud does: a host that hears no ping takes its link for lost.
+    const beat = setInterval(() => { for (const h of hosts.values()) h.ping(); }, 30_000);
+    await new Promise((r) => server.on('listening', r));
+    return { url: `ws://127.0.0.1:${server.address().port}`, hosts, sessions, largest, close: () => { clearInterval(beat); for (const c of server.clients) c.terminate(); server.close(); } };
+}
+
+/**
+ * `host.app` / `viewer.app`: the folder of a built Genie (this one when not given). `seed(dirs)` writes into that side's home
+ * before it starts: `{ home, genieHome, runtime, temp, workspace }`. `agents`: rows for its agents.json (id, name, and more).
+ */
+export async function twoGenies({ out, host = {}, viewer = {}, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, say = console.log }) {
+    if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: this launches Electron and writes keychain entries; it runs only on CI or a test machine');
+    if (process.platform !== 'linux') throw new Error('refused: Linux test machines only (each side has a throwaway Secret Service)');
+    process.env.GENIE_PAGE_PROBE ??= '1';
+    mkdirSync(out, { recursive: true });
+    const root = mkdtempSync(join(tmpdir(), 'two-genies-'));
+    const relay = await startRelay();
+    const key = generateKeyPairSync('ed25519');
+    const jwk = { ...key.publicKey.export({ format: 'jwk' }), kid: 'tynn-1', alg: 'EdDSA' };
+    const state = { grant, seconds: 900, active: true, minted: 0, enrolled: new Map(), unknown: new Set() };
+
+    // ── TYNN ──
+    const people = new Map();
+    const thumbprint = (k) => createHash('sha256').update(`{"crv":"${k.crv}","kty":"${k.kty}","x":"${k.x}"}`, 'utf8').digest('base64url');
+    const mint = (person, pop) => {
+        state.minted += 1;
+        const text = `${b64({ alg: 'EdDSA', typ: 'wsgrant+jwt', kid: 'tynn-1' })}.${b64({
+            aud: HOST_WORKSTATION, exp: Math.floor(Date.now() / 1000) + state.seconds, jti: `grant-${state.minted}`, sub: person.id, name: person.name, aud_role: 'pilot',
+            src: 'share', share_origin: 'link', cnf: { jkt: thumbprint(pop) }, ...state.grant,
+        })}`;
+        return `${text}.${sign(null, Buffer.from(text), key.privateKey).toString('base64url')}`;
+    };
+    const tynnAnswers = (req, res) => {
+        let sent = '';
+        req.on('data', (chunk) => { sent += chunk; });
+        req.on('end', () => {
+            const path = (req.url ?? '/').split('?')[0];
+            const body = sent ? JSON.parse(sent) : null;
+            const reply = (status, answer) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
+            if (path === '/api/meta') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
+            if (path === '/api/v1/workstations/grants/public-keys') return reply(200, { keys: [jwk] });
+            if (path === '/api/v1/workstations/grants/introspect') return reply(200, { active: state.active });
+            const auth = String(req.headers.authorization ?? '');
+            // The host's own proof, not a sign-in; the stand-in does not check it (its key is what the member checks).
+            if (auth.startsWith('Workstation ') && path === `/api/v1/workstations/${HOST_WORKSTATION}/relay-ticket`) return reply(200, { ticket: 'ticket-1', relay_endpoint: relay.url });
+            const person = people.get(auth.replace(/^Bearer /, ''));
+            if (!person) return reply(404, { message: 'Not Found' });
+            if (path === '/api/v1/me') return reply(200, { id: person.id, name: person.name, email: person.email });
+            if (path === '/api/v1/projects') return reply(200, { data: [] });
+            if (path === '/api/v1/workstations/self-register') return reply(201, { workstation: { id: person.workstation }, enrollment: { workstation_id: person.workstation, secret: 'enroll-once' } });
+            if (path === `/api/v1/workstations/${person.workstation}/enroll`) { state.enrolled.set(person.workstation, body.host_public_key); return reply(200, { ok: true }); }
+            if (path === '/api/v1/workstations/me') return reply(200, { workstation: { id: person.workstation }, role: 'pilot' });
+            if (path === '/api/v1/workstations/connectable') {
+                return reply(200, { workstations: person.side === 'viewer' ? [{ id: HOST_WORKSTATION, name: HOST_NAME, status: 'active', connectable: state.active, is_local: true, source: 'share', registered_by_you: false, online: relay.hosts.has(HOST_WORKSTATION) }] : [] });
+            }
+            if (person.side === 'viewer' && path === `/api/v1/workstations/${HOST_WORKSTATION}/connect-grant` && state.active) {
+                return reply(201, { token: mint(person, body.pop_jwk), relay_endpoint: relay.url, host_public_key: state.enrolled.get(HOST_WORKSTATION) ?? null });
+            }
+            state.unknown.add(`${req.method} ${path}`);
+            return reply(404, { message: 'Not Found' });
+        });
+    };
+    const x509 = join(root, 'x509.mjs');
+    require('esbuild').buildSync({ entryPoints: [join(ROOT, 'src/main/x509.ts')], bundle: true, platform: 'node', format: 'esm', outfile: x509, logLevel: 'silent' });
+    const { issueCa, issueLeaf } = await import(pathToFileURL(x509).href);
+    const notBefore = new Date(Date.now() - 86_400_000), notAfter = new Date(Date.now() + 30 * 86_400_000);
+    const ca = issueCa({ commonName: 'Two Genies Test CA', organization: 'Genie Test', notBefore, notAfter });
+    const leaf = issueLeaf(ca, ['tynn.ai'], notBefore, notAfter);
+    const caFile = join(root, 'ca.crt');
+    writeFileSync(caFile, ca.certPem);
+    const tynn = createHttpsServer({ key: leaf.keyPem, cert: leaf.certPem }, tynnAnswers);
+    await new Promise((r) => tynn.listen(0, '127.0.0.1', r));
+    const proxy = createHttpServer();
+    proxy.on('connect', (req, client, head) => {
+        client.on('error', () => client.destroy());
+        if (!(req.url ?? '').startsWith('tynn.ai:')) { client.end('HTTP/1.1 502 Only Tynn Here\r\n\r\n'); return; }
+        const up = netConnect(tynn.address().port, '127.0.0.1', () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up); });
+        up.on('error', () => client.destroy());
+        client.on('error', () => up.destroy());
+    });
+    await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+
+    // ── THE TWO SIDES ──
+    const processes = () => (spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout ?? '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(' '); return { pid: Number(l.slice(0, i)), args: l.slice(i + 1) }; });
+    function side(name, given, person, port) {
+        const dir = join(root, name), home = join(dir, 'home'), genieHome = join(home, '.genie'), runtime = join(genieHome, 'runtime');
+        const data = join(dir, 'user-data'), temp = join(dir, 'tmp'), workspace = join(dir, 'sample-project'), app = resolve(given.app ?? ROOT);
+        for (const d of [runtime, data, temp, workspace, join(genieHome, 'credentials')]) mkdirSync(d, { recursive: true });
+        const pairing = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FA${name === 'host' ? 'H' : 'V'}.${(name === 'host' ? 'ab' : 'cd').repeat(32)}`;
+        people.set(pairing, { ...person, side: name });
+        writeFileSync(join(workspace, 'project.json'), `${JSON.stringify({ name: 'sample-project' }, null, 2)}\n`);
+        writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify(name === 'host' ? [{ id: WORKSPACE, path: workspace }] : []));
+        writeFileSync(join(runtime, 'agents.json'), JSON.stringify((given.agents ?? []).map((a) => ({ workspaceId: WORKSPACE, provider: 'codex', instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none', ...a }))));
+        writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', default_agent: 'codex', remote_access: name === 'host' }));
+        seedWhatsNewSeen(genieHome, appVersion(app));
+        writeFileSync(join(genieHome, 'credentials', 'tynn.json'), JSON.stringify({ version: 1, state: 'signed-in', host: 'https://tynn.ai', userId: person.id, scopes: SCOPES }), { mode: 0o600 });
+        const dirs = { home, genieHome, runtime, temp, workspace };
+        given.seed?.(dirs);
+        const stub = join(ROOT, 'scripts', 'stub-codex.mjs');
+        chmodSync(stub, 0o755);
+        const env = {
+            ...process.env, HOME: home, GENIE_HOME: genieHome, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
+            GENIE2_CODEX_BINARY: stub, TMPDIR: temp, GENIE_PAGE_PROBE: '1', HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, SSL_CERT_FILE: caFile,
+            PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
+        };
+        for (const n of ['https_proxy', 'NO_PROXY', 'no_proxy', 'HTTP_PROXY', 'http_proxy']) delete env[n];
+        const spec = join(dir, 'side.json');
+        writeFileSync(spec, JSON.stringify({ app, port, data, pairing }));
+        const targets = async () => (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+        const me = {
+            name, ...dirs, port, app, version: appVersion(app), page: null,
+            async start() {
+                const log = openSync(join(out, `electron-${name}.log`), 'a');
+                me.child = spawn('dbus-run-session', ['--', 'bash', join(ROOT, 'scripts', 'with-test-keyring.sh'), process.execPath, SELF, '--side', spec], { cwd: ROOT, env, stdio: ['ignore', log, log], detached: true });
+                const target = await until(async () => mainWindow(await targets()), 120_000, 500);
+                if (!target) throw new Error(`${name}: the window never appeared on its debugger port`);
+                me.page = await Page.connect(target.webSocketDebuggerUrl);
+                await waitForPageProbe(me.page);
+                await me.page.size(1440, 900);
+                if (await until(() => me.page.evaluate(`Boolean(document.querySelector('[data-action="whats-new-close"]'))`), 4_000)) await closeWhatsNew((e) => me.page.evaluate(e));
+                const signedIn = await until(() => me.page.evaluate('(window.genieTest ?? window.genie).features.snapshot().then((d) => d?.integrations?.tynn?.user?.name ?? null)'));
+                if (signedIn !== person.name) throw new Error(`${name}: not signed in to the stand-in Tynn (${String(signedIn)})`);
+                say(`${name}: Genie ${me.version} is up, signed in as ${signedIn}`);
+                return me.page;
+            },
+            targets,
+            log: () => { try { return readFileSync(join(genieHome, 'logs', 'genie-host.log'), 'utf8'); } catch { return ''; } },
+            async end() {
+                me.page?.close();
+                let hostPid = null;
+                try { hostPid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
+                const ours = () => processes().filter((p) => p.pid !== process.pid && (p.args.includes(dir) || p.pid === hostPid)).map((p) => p.pid);
+                for (const signal of ['SIGTERM', 'SIGKILL']) {
+                    for (const pid of ours()) { try { process.kill(pid, signal); } catch { /* gone */ } }
+                    await sleep(2_000);
+                }
+                if (me.child?.pid) { try { process.kill(-me.child.pid, 'SIGKILL'); } catch { /* gone */ } }
+                await sleep(500);
+                return ours().length === 0;
+            },
+        };
+        return me;
+    }
+    const sides = {
+        host: side('host', host, { id: 'user-host', name: 'Studio Person', email: 'studio@example.invalid', workstation: HOST_WORKSTATION }, host.port ?? 9481),
+        viewer: side('viewer', viewer, { id: 'user-viewer', name: 'Visiting Person', email: 'visitor@example.invalid', workstation: 'ws_sample_viewer' }, viewer.port ?? 9482),
+    };
+    return {
+        ...sides, relay, state,
+        /** The viewer opens the host's window the way a share link does. */
+        async dial() {
+            if (!(await until(() => relay.hosts.has(HOST_WORKSTATION), 90_000))) throw new Error('the host never reached the relay');
+            await sides.viewer.page.evaluate((id, name) => window.genie.remoteWindows.open(`relay:${id}`, name), HOST_WORKSTATION, HOST_NAME);
+            const target = await until(async () => (await sides.viewer.targets()).find((t) => t.type === 'page' && decodeURIComponent(String(t.url)).includes(`remote=relay:${HOST_WORKSTATION}`)), 60_000);
+            if (!target) throw new Error('the window of the host never opened');
+            const remote = await Page.connect(target.webSocketDebuggerUrl);
+            await waitForPageProbe(remote);
+            await remote.size(1440, 900);
+            return remote;
+        },
+        /** The person at the host lets them in. `false` = nobody was asked. */
+        async allow() {
+            const asked = await until(() => sides.host.page.evaluate(`(() => { const b = document.querySelector('[data-action="allow-pair"]'); if (!b || b.disabled) return false; b.click(); return true; })()`), 60_000);
+            say(`the host was asked and let them in: ${asked === true}`);
+            return asked === true;
+        },
+        async connect() {
+            const remote = await this.dial();
+            await this.allow();
+            return remote;
+        },
+        revoke() { state.active = false; },
+        async end() {
+            const gone = [await sides.viewer.end(), await sides.host.end()].every(Boolean);
+            relay.close();
+            for (const s of [tynn, proxy]) { s.closeAllConnections?.(); s.close(); }
+            rmSync(root, { recursive: true, force: true });
+            return gone;
+        },
+    };
+}
