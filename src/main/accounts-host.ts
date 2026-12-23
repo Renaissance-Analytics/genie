@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { ACP_PROVIDERS, isAcpProvider, type AcpProvider } from '../core/engine.js';
 import { accountIdentityOf, accountLabel, accountLabelOf, legacyAccountId, unknownAccountIdentity, type AccountIdentity, type AccountRecord } from '../core/accounts.js';
 import { forgetRefusal } from '../core/account-settings.js';
 import { isClaudeLoginMethod } from '../core/claude-accounts.js';
 import { prepareAccountDir, syncCleanupPeriod, type PreparedAccountDir } from './claude-account-dirs.js';
-import { type LinkFolder, prepareCodexAccountDir, trustFolderInCodexAccount } from './codex-account-dirs.js';
+import { type LinkFolder, prepareCodexAccountDir, removeCodexAccountDir, trustFolderInCodexAccount } from './codex-account-dirs.js';
 import { runtimeDir } from './paths.js';
 import { readJson, writeJsonAtomic } from './store.js';
 
@@ -159,11 +159,18 @@ export class AccountsHost {
             const base = this.#newAccount('codex', input.label, null);
             const configDir = resolve(this.#options.root, 'accounts', 'codex', base.id);
             const prepared = prepareCodexAccountDir(configDir, this.#options.legacyHomes.codex, this.#options.linkFolder);
-            if (!prepared.ok) throw new Error(prepared.reason);
-            const account: AccountRecord = { ...base, configDir };
-            const next = [...this.#accounts, account];
-            await this.#write(next, this.#active); this.#accounts = next;
-            return detached(account);
+            try {
+                if (!prepared.ok) throw new Error(prepared.reason);
+                const account: AccountRecord = { ...base, configDir };
+                const next = [...this.#accounts, account];
+                await this.#write(next, this.#active); this.#accounts = next;
+                return detached(account);
+            } catch (error) {
+                // A folder that belongs to no account would keep its link to the main account's conversations: taken back.
+                const removed = removeCodexAccountDir(configDir, dirname(configDir));
+                if (removed.ok) throw error;
+                throw new Error(`${error instanceof Error ? error.message : String(error)} The folder made for it is still there: ${removed.reason}`);
+            }
         });
     }
 

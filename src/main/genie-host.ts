@@ -66,7 +66,7 @@ import { runningAgentNote } from '../core/crash-record.js';
 import { claudeLaunchConfigDir, providerBinary, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
 import { ClaudeAccountsLive, claudeSignedInByView, claudeSignedInNow } from './claude-accounts-live.js';
 import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
-import { accountStartRefusal } from './codex-account-dirs.js';
+import { accountStartRefusal, removeCodexAccountDir } from './codex-account-dirs.js';
 import { describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexAccount } from './codex-accounts.js';
 import { removeAccountDir, signInFolderRefusal } from './claude-account-dirs.js';
 import { HostRegistryStore } from './agent-stores-replica.js';
@@ -1735,7 +1735,7 @@ async function main(): Promise<void> {
         ...signInPorts('codex'),
         cli: CODEX_SIGN_IN,
         addClaude: ({ label }) => accounts.addCodex(label !== undefined ? { label } : {}),
-        removeDir: () => ({ ok: false, partial: true, reason: 'Genie cannot remove a Codex account\'s folder yet.' }),
+        removeDir: (configDir) => removeCodexAccountDir(configDir, join(home, 'accounts', 'codex')),
         login: (configDir, options) => signInCodexAccount(configDir, options, realCodexCliOptions()),
         logout: (configDir) => signOutCodexAccount(configDir, realCodexCliOptions()),
         describe: describeCodex,

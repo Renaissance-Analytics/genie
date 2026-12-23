@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { ClaudeSharedSessionsRefusal } from '@particle-academy/prism-acp';
 import type { AccountRecord } from '../core/accounts.js';
 import { withOwnStores, withTrustedFolder } from '../core/codex-config.js';
 import type { RemovedDir } from './claude-sign-ins.js';
-import { readText, type PreparedAccountDir } from './claude-account-dirs.js';
+import { ACCOUNT_DIR, readText, removeLink, removeTree, type PreparedAccountDir } from './claude-account-dirs.js';
 
 /**
  * A CODEX ACCOUNT'S FOLDER, MADE READY (Tynn #1190). Each Codex account Genie adds runs in a CODEX_HOME of its own: its sign-in, its
@@ -34,9 +34,6 @@ const same = (a: string, b: string): boolean => (process.platform === 'win32' ? 
 const real = (path: string): string | null => { try { return realpathSync.native(path); } catch { return null; } };
 /** The main account's own folder, by its name or by where a link leads: never treated as an added account's. */
 const isMain = (dir: string, mainHome: string): boolean => same(resolve(dir), resolve(mainHome)) || same(real(dir) ?? resolve(dir), real(mainHome) ?? resolve(mainHome));
-
-/** Stub (red): Genie cannot remove a Codex account's folder yet. */
-export function removeCodexAccountDir(_configDir: string, _accountsRoot: string, _unlink?: (path: string) => void): RemovedDir { return { ok: false, partial: true, reason: 'Genie cannot remove a Codex account\'s folder yet.' }; }
 
 /** Make the account's folder ready, its conversations the main home's. Never throws: a refusal comes back with its words. */
 export function prepareCodexAccountDir(configDir: string, mainHome: string, link: LinkFolder = linkFolder): PreparedAccountDir {
@@ -69,6 +66,36 @@ export function prepareCodexAccountDir(configDir: string, mainHome: string, link
         return { ok: true };
     } catch (error) {
         return { ok: false, code: 'unknown', reason: `The folder for this account could not be made ready: ${error instanceof Error ? error.message : String(error)}` };
+    }
+}
+
+/**
+ * REMOVE THE FOLDER GENIE MADE FOR A CODEX ACCOUNT, and nothing of the main account's (Tynn #1190). Its two links lead to every
+ * conversation the main account has, so: both are looked at, then taken off AS LINKS, then CHECKED to be gone, and only then is anything of
+ * the folder deleted. A folder with conversations of its own is the person's and stays whole. Measured on Linux and Windows with a real
+ * Codex's files (0.180.0). `partial`: not finished, and the same call finishes it later. The one way a Codex account's folder is deleted.
+ */
+export function removeCodexAccountDir(configDir: string, accountsRoot: string, unlink: (path: string) => void = removeLink): RemovedDir {
+    const dir = resolve(configDir);
+    if (dirname(dir) !== resolve(accountsRoot) || !ACCOUNT_DIR.test(basename(dir))) return { ok: false, reason: 'That is not a folder Genie made for an account, so Genie leaves it as it is.' };
+    try {
+        const at = lstatSync(dir, { throwIfNoEntry: false });
+        if (at === undefined) return { ok: true };
+        if (at.isSymbolicLink() || !at.isDirectory()) return { ok: false, reason: 'The account\'s folder is not a plain folder, so Genie leaves it as it is.' };
+        const isLink = (name: string): boolean => lstatSync(join(dir, name), { throwIfNoEntry: false })?.isSymbolicLink() === true;
+        for (const name of CODEX_SHARED) {
+            const st = lstatSync(join(dir, name), { throwIfNoEntry: false });
+            if (st !== undefined && !st.isSymbolicLink() && !(st.isDirectory() && readdirSync(join(dir, name)).length === 0)) {
+                return { ok: false, reason: 'This account kept its own conversations, so its folder is left on disk for you to keep or delete.' };
+            }
+        }
+        const links = CODEX_SHARED.filter(isLink);
+        for (const name of links) unlink(join(dir, name));
+        if (links.some(isLink)) return { ok: false, partial: true, reason: 'The shared conversations could not be taken off the account\'s folder, so nothing was deleted.' };
+        removeTree(dir);
+        return { ok: true };
+    } catch (error) {
+        return { ok: false, partial: true, reason: `The account's folder could not be removed completely: ${error instanceof Error ? error.message : String(error)}` };
     }
 }
 

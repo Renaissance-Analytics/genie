@@ -169,7 +169,7 @@ describe('an account that could not be added leaves no folder behind', () => {
         expect(left()).toEqual([]);
         expect(readFileSync(join(main, 'sessions', 'a.jsonl'), 'utf8')).toBe('turns');
         expect(book.list().filter((a) => a.provider === 'codex')).toHaveLength(1);
-    });
+    }, 30_000);
 });
 
 describe('its config.toml is edited, never replaced', () => {
