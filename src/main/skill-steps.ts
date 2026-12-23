@@ -1,6 +1,5 @@
 import { lstat, readFile, readdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { answerFor, type DriverEvents, type PermissionRequestLike } from '../core/session.js';
 
 /**
  * A SKILL'S OWN STEPS, UNDER THE TOOL SETTING (Tynn #1192). A skill's file may hold commands Claude Code runs as it reads
@@ -45,7 +44,7 @@ interface SkillText { readonly text: string; readonly changed: number }
 /** A skill or command file, and the names it answers to; `null` in place of a name = its file gives one Genie cannot read. */
 interface Candidate extends SkillText { readonly names: readonly (string | null)[] }
 
-const absent = (e: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes(String((e as { code?: unknown } | null)?.code));
+export const absent = (e: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes(String((e as { code?: unknown } | null)?.code));
 
 /** The file's text, read before its times: a change in between is seen as one. */
 async function fileAt(path: string): Promise<SkillText | null> {
@@ -107,6 +106,13 @@ async function commandsIn(dir: string, folders: readonly string[] = []): Promise
 
 const inFolder = async (dir: string): Promise<Candidate[]> => [...await skillsIn(join(dir, 'skills')), ...await commandsIn(join(dir, 'commands'))];
 
+/** Each installed plugin: its id, and a folder it is in. */
+export async function installedPlugins(places: Pick<SkillPlaces, 'configDir'>): Promise<[id: string, folder: string][]> {
+    const installed = await fileAt(join(places.configDir, 'plugins', 'installed_plugins.json'));
+    const list = installed ? (JSON.parse(installed.text) as { plugins?: Record<string, unknown> }).plugins ?? {} : {};
+    return Object.entries(list).flatMap(([id, installs]) => (Array.isArray(installs) ? installs as { installPath?: unknown }[] : []).flatMap((one): [string, string][] => (typeof one.installPath === 'string' ? [[id, one.installPath]] : [])));
+}
+
 /** The folders of the plugins that go by that name: the ones Genie passed, and the ones installed. */
 async function pluginFolders(plugin: string, places: SkillPlaces): Promise<string[]> {
     const folders: string[] = [];
@@ -114,13 +120,7 @@ async function pluginFolders(plugin: string, places: SkillPlaces): Promise<strin
         const manifest = await fileAt(join(dir, '.claude-plugin', 'plugin.json'));
         if (manifest && (JSON.parse(manifest.text) as { name?: unknown }).name === plugin) folders.push(dir);
     }
-    const installed = await fileAt(join(places.configDir, 'plugins', 'installed_plugins.json'));
-    const list = installed ? (JSON.parse(installed.text) as { plugins?: Record<string, unknown> }).plugins ?? {} : {};
-    for (const [id, installs] of Object.entries(list)) {
-        if (id.split('@')[0] !== plugin || !Array.isArray(installs)) continue;
-        for (const one of installs as { installPath?: unknown }[]) if (typeof one.installPath === 'string') folders.push(one.installPath);
-    }
-    return folders;
+    return [...folders, ...(await installedPlugins(places)).flatMap(([id, folder]) => (id.split('@')[0] === plugin ? [folder] : []))];
 }
 
 /** The project's own worktrees, where Claude Code can move a session or a subagent. */
@@ -129,10 +129,17 @@ async function worktreeFolders(projects: readonly string[]): Promise<string[]> {
     return (await Promise.all(roots.map(async (root) => (await entriesOf(root)).map((w) => join(root, w, '.claude'))))).flat();
 }
 
-async function candidates(name: string, places: SkillPlaces): Promise<Candidate[]> {
-    const projects = [places.cwd];
+export const managedFolder = (places: SkillPlaces): string | undefined => places.managedDir ?? MANAGED[process.platform];
+
+/** The folder, and each one above it. */
+export function projectsAbove(cwd: string): string[] {
+    const projects = [cwd];
     while (dirname(projects.at(-1)!) !== projects.at(-1)) projects.push(dirname(projects.at(-1)!));
-    const managed = places.managedDir ?? MANAGED[process.platform];
+    return projects;
+}
+
+async function candidates(name: string, places: SkillPlaces): Promise<Candidate[]> {
+    const projects = projectsAbove(places.cwd), managed = managedFolder(places);
     const folders = [...projects.map((p) => join(p, '.claude')), places.configDir, ...(managed ? [join(managed, '.claude')] : [])];
     const copies = (await Promise.all((await worktreeFolders(projects)).map(inFolder))).flat().map((c) => ({ ...c, changed: 0 }));
     const found = [...(await Promise.all(folders.map(inFolder))).flat(), ...copies].filter((c) => c.names.some((n) => n === null || n === name));
@@ -167,31 +174,4 @@ export async function skillSteps(name: string, args: string, places: SkillPlaces
     // A worktree's copy says what to ask about, never that the skill itself was read.
     if (!found.some((c) => c.changed > 0)) return { steps: [...new Set(steps)], unsure: SKILL_STEP_WORDS.unread };
     return { steps: [...new Set(steps)], unsure: found.some((c) => c.changed > places.since) ? SKILL_STEP_WORDS.changed : null };
-}
-
-/** The skill a request is about, or `null` when it is about another tool. */
-function skillOf(request: PermissionRequestLike): { name: string; args: string; input: Record<string, unknown> } | null {
-    const input = request.toolCall['rawInput'];
-    if (!/^Skill(:|$)/.test(String(request.toolCall['title'] ?? '')) || typeof input !== 'object' || input === null) return null;
-    const { skill, args } = input as { skill?: unknown; args?: unknown };
-    if (typeof skill !== 'string') return null;
-    return { name: skill, args: typeof args === 'string' ? args : args === undefined ? '' : JSON.stringify(args), input: input as Record<string, unknown> };
-}
-
-/** The session's events, with a skill that is only words answered here and every other question passed on. */
-export function withSkillSteps(events: DriverEvents, places: SkillPlaces): DriverEvents {
-    const ask = events.onRequestPermission;
-    if (!ask) return events;
-    return {
-        ...events,
-        onRequestPermission: async (request) => {
-            const skill = skillOf(request);
-            if (skill === null) return ask(request);
-            const { steps, unsure } = await skillSteps(skill.name, skill.args, places);
-            if (steps.length === 0 && unsure === null) return answerFor(request, 'allow');
-            const command = steps.join('\n');
-            const title = `Skill ${skill.name}: ${[unsure, command].filter(Boolean).join(' ')}`;
-            return ask({ ...request, toolCall: { ...request.toolCall, title, rawInput: { ...skill.input, ...(command ? { command } : {}) } } });
-        },
-    };
 }

@@ -369,7 +369,7 @@ export function claudeOptionsFor(record: AgentRecord, cwd: string, resumeSession
         permissionMode: 'bypassPermissions',
         // Every tool that can run a command (core/claude-tools.ts), PowerShell included, which Claude Code also has on
         // Windows. Every setting: what the hook's question gets is decided per call; a skill that is only words is
-        // answered at once (skill-steps.ts).
+        // answered at once, and so is a write to an ordinary file (tool-setting.ts).
         permissionPrompts: { tools: CLAUDE_COMMAND_TOOLS },
         ...(record.model ? { model: record.model } : {}),
     };
@@ -568,8 +568,9 @@ export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) =
 
     switch (record.provider) {
         case 'claude':
-            return (options) => new ClaudeDriver({ ...claudeOptionsFor(record, cwd, resumeSessionId), ...launch, ...claudeDriverAccountOptions(extras?.account),...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(withSkillSteps(options.events, {
+            return (options) => new ClaudeDriver({ ...claudeOptionsFor(record, cwd, resumeSessionId), ...launch, ...claudeDriverAccountOptions(extras?.account),...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(withToolSetting(options.events, {
                 cwd,
+                home: userHome(),
                 configDir: claudeLaunchConfigDir(extras?.account ?? {}) ?? join(userHome(), '.claude'),
                 pluginDirs: extras?.untrusted ? [extras.untrusted.pluginDir] : [],
                 since: Date.now(),
