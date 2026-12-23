@@ -328,6 +328,14 @@ describe('what is not put back', () => {
         expect(await chat(store)).toEqual(['first question', `${one}\n\n${two}`, '+missed one', '+missed answer one']);
     });
 
+    it('a recorded message answers for one only: the same words said again minutes later, and missed, come back', async () => {
+        const store = new ThreadStore(dir);
+        await recordLate(store, key, exchange(1, T, 'go on', 'done'));
+        const file = claudeChat([...said(1, T, 'go on', 'done'), ...said(2, T + 3 * MINUTE, 'go on', 'done')]);
+        expect(await look(store, file)).toEqual({ rows: 2, cut: false });
+        expect(await chat(store)).toEqual(['go on', 'done', '+go on', '+done']);
+    });
+
     it('the last two minutes: their rows may still be on their way; the next look has them', async () => {
         const store = new ThreadStore(dir), now = Date.now();
         await recordLate(store, key, exchange(1, T, 'first question', 'first answer'));
