@@ -15,6 +15,7 @@ import {
     type ActivityScope,
     type ActivitySee,
 } from '../core/activity-log.js';
+import type { DeckItem } from '../core/deck.js';
 import { readIssueWatchSignal } from '../core/issue-watch-signal.js';
 import { readMailSignal } from '../core/mail-actions.js';
 import { ACTIVITY_LOG_METHODS, RESTRICTED_CALL_CONTEXT, type ActivityLogMethod, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
@@ -262,6 +263,9 @@ export function actionOfToolSignal(raw: unknown): CueAction | null {
  */
 const KNOWN_AFTER_RESTART = ['q_', 'msg_', 'appr_', 'approval:', TYNN_APPROVAL_DECK_PREFIX];
 
+/** A security alert only listed (Tynn #1195) asks nothing by itself any more: the row of its own asking is over. */
+const asksItself = (item: DeckItem): boolean => item.listed === undefined;
+
 export class ActivityRecorder {
     readonly #ports: ActivityRecorderPorts;
     #prev: AlertSnapshot | null = null;
@@ -316,7 +320,7 @@ export class ActivityRecorder {
         const finishes = finishAlerts(this.#handoffs, snapshot.agents);
         this.#handoffs = finishes.seen;
         const deck = snapshot.deckItems !== null ? alertsBetween(this.#prev, snapshot) : [];
-        if (snapshot.deckItems !== null) this.#deckLeft(snapshot.deckItems);
+        if (snapshot.deckItems !== null) this.#deckLeft(snapshot.deckItems.filter(asksItself));
         for (const alert of [...deck, ...finishes.alerts]) this.#alert(alert, alert.deckId ? this.#deckRow(alert.deckId) : this.#id());
         if (snapshot.deckItems !== null) this.#prev = snapshot;
     }

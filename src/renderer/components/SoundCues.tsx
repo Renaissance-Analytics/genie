@@ -2,7 +2,7 @@ import { Button, Icon, Popover } from '@particle-academy/react-fancy';
 import { useEffect, useState } from 'react';
 import { severityWords } from '../../core/security-notices.js';
 import { CUE_LOOK, cueAge, cueVerb, groupCues, workspaceLog, type CueTone, type SoundCue } from '../../core/sound-cues.js';
-import { useSoundCues, type CueHandled } from '../sound-cues-context.js';
+import { rowHandled, useSoundCues, type CueHandled } from '../sound-cues-context.js';
 
 /**
  * WHAT SOUNDED, ON SCREEN (Tynn #1057): a cue's icon (CUE_LOOK) wherever it is shown, and the activity strip the
@@ -113,7 +113,7 @@ export function SoundActivity({ scope }: { scope: { workspaceId: string } }) {
                                     <CueIcon cue={group.newest} />
                                     <span data-cue-subject="" className="max-w-[10rem] truncate text-[11px] font-medium text-[var(--fg-1)]">{group.subject}</span>
                                     <span data-cue-event="" className="truncate text-[11px] text-[var(--fg-3)]">{group.event}</span>
-                                    {handledLines(group.newest)[0] ? <HandledChip handled={handledLines(group.newest)[0]!} /> : null}
+                                    {rowHandled(handledLines(group.newest)) ? <HandledChip handled={rowHandled(handledLines(group.newest))!} /> : null}
                                     {group.count > 1 ? <span data-cue-count={group.count} className="rounded bg-[var(--bg-3,var(--bg-1))] px-1 font-mono text-[10px] tabular-nums text-[var(--fg-2)]">{group.count}</span> : null}
                                     <span className="font-mono text-[10px] text-[var(--fg-4)]">{age}</span>
                                 </Button>
@@ -159,9 +159,11 @@ export function inPlace(cue: SoundCue): boolean {
  * was or how to act). The event in words; for a security alert its title, repo, severity and ref, its GitHub page, and who
  * handled it if an agent did. Closing it clears nothing: only the chip's × does.
  */
-/** The chip's handled line: green only when GitHub says the alert is closed; an agent's word alone stays a warning. */
+/** Green only when GitHub says the alert is closed; plain while an agent has it (Tynn #1195); else a warning. */
+const handledTone = (handled: CueHandled): string => (handled.closed ? 'text-[var(--success)]' : handled.quiet ? 'text-[var(--fg-3)]' : 'text-[var(--warning)]');
+
 export function HandledChip({ handled }: { handled: CueHandled }) {
-    return <span data-cue-handled-chip="" data-cue-closed={String(handled.closed)} className={`max-w-[14rem] truncate text-[11px] ${handled.closed ? 'text-[var(--success)]' : 'text-[var(--warning)]'}`}>{handled.line}</span>;
+    return <span data-cue-handled-chip="" data-cue-closed={String(handled.closed)} title={handled.line} className={`max-w-[14rem] truncate text-[11px] ${handledTone(handled)}`}>{handled.line}</span>;
 }
 
 export function CueDetail({ cue, handled, onOpenLink, onClose }: { cue: SoundCue; handled: ((deckId: string) => CueHandled | null) | undefined; onOpenLink: ((url: string) => void) | undefined; onClose: () => void }) {
@@ -181,7 +183,7 @@ export function CueDetail({ cue, handled, onOpenLink, onClose }: { cue: SoundCue
                     <div key={a.deckId} data-cue-about={a.ref} className="mt-2 flex flex-col gap-0.5 border-t border-[var(--border-1)] pt-2">
                         <span className="text-[13px] font-medium text-[var(--fg-1)]">{a.title}</span>
                         <span className="text-[var(--fg-3)]">{`${severityWords(a.severity)} · ${a.repo ?? 'a watched repo'} · ${a.ref}`}</span>
-                        {by ? <span data-cue-handled="" data-cue-closed={String(by.closed)} className={`flex items-center gap-1 ${by.closed ? 'text-[var(--success)]' : 'text-[var(--warning)]'}`}><Icon name={by.closed ? 'circle-check-big' : 'triangle-alert'} size="xs" />{by.line}</span> : null}
+                        {by ? <span data-cue-handled="" data-cue-closed={String(by.closed)} className={`flex items-center gap-1 ${handledTone(by)}`}><Icon name={by.closed ? 'circle-check-big' : by.quiet ? 'clock' : 'triangle-alert'} size="xs" />{by.line}</span> : null}
                         <span className="mt-1 flex items-center gap-2">
                             <Button type="button" size="xs" data-cue-link={a.url} disabled={!onOpenLink} onClick={() => onOpenLink?.(a.url)}
                                 className="flex items-center gap-1 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[12px]">

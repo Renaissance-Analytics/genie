@@ -1,4 +1,4 @@
-import type { DeckItem } from './deck.js';
+import { waitsOnPerson, type DeckItem } from './deck.js';
 import { cueEvent, cueSubject, cueVerb, cueWorkspaceName, type CueKind, type CueNames, type SoundCue, type SoundCues } from './sound-cues.js';
 
 /**
@@ -82,7 +82,8 @@ const retries = (item: DeckItem | undefined): boolean => item?.answer.kind === '
 export function activityNeeds(cue: SoundCue, waiting: Waiting): ActivityNeeds | null {
     if (cue.seen) return null;
     const ids = cue.deckId !== undefined ? [cue.deckId] : (cue.about ?? []).map((a) => a.deckId);
-    if (waiting !== null && ids.length > 0 && !ids.some((id) => waiting.has(id))) return null;
+    // A security alert an agent has is on the list and waits on nobody (Tynn #1195).
+    if (waiting !== null && ids.length > 0 && !ids.some((id) => { const item = waiting.get(id); return item !== undefined && waitsOnPerson(item); })) return null;
     switch (cue.kind) {
         case 'question':
         case 'approval':

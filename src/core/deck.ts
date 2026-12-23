@@ -138,7 +138,7 @@ export function noticeClass(item: DeckItem): NoticeClass {
 
 /** Whether it waits on the person: ACTION NEEDED itself, or listed in a notice that is (Tynn #1195). */
 export function waitsOnPerson(item: DeckItem): boolean {
-    return noticeClass(item) === 'action';
+    return item.listed === undefined ? noticeClass(item) === 'action' : item.listed === 'grouped';
 }
 
 /**
