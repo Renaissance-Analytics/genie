@@ -188,6 +188,18 @@ try {
         const done = await answers(page, asked, note, null, '6-one-workspace-question.png', '7-one-workspace-answered.png');
         check(done.ok, '6b-a-link-to-one-workspace-answers-its-agent', done.detail);
         check(Boolean((await mailWith(g, note))?.text.includes('Tonight')), '6c-the-agent-has-it');
+        // ON VIEW, set on the host's own screen: the next question is named, cannot be answered, and Open goes to its agent.
+        const watched = await click(g.host.page, '[data-connected-mode] [role="radio"]') && await until(() => page.evaluate(() => window.genieTestRemote.state()?.viewOnly === true), 20_000);
+        check(watched === true, '7a-the-person-is-put-on-View');
+        const { asked: next, said: tool7 } = await asks(g, 'When should the export start?');
+        check(next !== null && next !== asked, '7b-the-agent-asked-again', tool7);
+        const named = `[data-lane-waiting="${next}"]`, tab = `[data-workspace-tab="agent:${ATLAS}"][aria-selected="true"]`;
+        const there = await has(page, named), form = await page.evaluate((sel) => Boolean(document.querySelector(sel)), `[data-deck-item="${next}"]`), early = await page.evaluate((sel) => Boolean(document.querySelector(sel)), tab);
+        await page.shot(join(OUT, '8-view-question-named.png'));
+        check(there === true && !form, '7c-the-question-is-named-with-nothing-to-answer', `named ${there}, its form ${form}`);
+        const opened = await click(page, `${named} button`) && await has(page, tab, 20_000);
+        await page.shot(join(OUT, '9-view-open-went-to-the-agent.png'));
+        check(!early && opened === true, '7d-Open-goes-to-the-agent', `its tab was on screen before: ${early}, after: ${opened}`);
         page.close();
         await finish();
     }
