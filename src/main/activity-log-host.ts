@@ -18,6 +18,7 @@ import {
 import { COUNCIL_DECK_PREFIX, firstCouncilDeckId } from '../core/council-deck.js';
 import { readIssueWatchSignal } from '../core/issue-watch-signal.js';
 import { readMailSignal } from '../core/mail-actions.js';
+import type { GateView } from '../core/rate-limit-gate.js';
 import { ACTIVITY_LOG_METHODS, RESTRICTED_CALL_CONTEXT, type ActivityLogMethod, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
 import { cueOfAction, cueOfAlert, cueWanted, type CueAction, type CueAgent, type CueKind, type NewCue, type SoundCue } from '../core/sound-cues.js';
 import { readThingSignal } from '../core/thing-sounds.js';
@@ -322,6 +323,8 @@ export class ActivityRecorder {
         for (const alert of [...deck, ...finishes.alerts]) this.#alert(alert, alert.deckId ? this.#deckRow(alert.deckId) : this.#id());
         if (snapshot.deckItems !== null) this.#prev = snapshot;
     }
+
+    limits(_agents: readonly { readonly id: string; readonly limit?: GateView | null | undefined }[]): void {}
 
     toolchain(tools: readonly ToolStatus[]): void {
         for (const alert of toolchainSecurityAlerts(this.#tools, tools)) this.#alert(alert, `toolchain:${alert.detail}`);
