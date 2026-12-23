@@ -1,7 +1,8 @@
 import type { AlertKind } from './alerts.js';
 import { isTynnAnswerAgain, TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
 import { COUNCIL_DECK_PREFIX, isCouncilAnswerAgain } from './council-deck.js';
-import { noticeClass, type DeckItem } from './deck.js';
+import { noticeClass, waitsOnPerson, type DeckItem } from './deck.js';
+import { SECURITY_GROUP_DECK_ID } from './security-notices.js';
 
 /**
  * WHICH ALERTS JUST HAPPENED (§6.3) — derived from two consecutive snapshots, never from a timer. A
@@ -38,15 +39,26 @@ function kindOf(item: DeckItem): AlertKind | null {
     return null;
 }
 
+/**
+ * WHAT STARTS ASKING UNDER THE NOTICE SEVERAL ALERTS SHARE (Tynn #1195): that notice only gets longer, so each alert is looked
+ * at. One is heard by its own name; several at the same moment are heard once, as the notice. A list that only changes is not.
+ */
+function startsAsking(before: ReadonlyMap<string, DeckItem>, now: readonly DeckItem[]): DeckItem | null {
+    const fresh = now.filter((i) => { const was = before.get(i.id); return i.listed === 'grouped' && !(was && waitsOnPerson(was)); });
+    return fresh.length > 1 ? now.find((i) => i.id === SECURITY_GROUP_DECK_ID) ?? fresh[0]! : fresh[0] ?? null;
+}
+
 export function alertsBetween(prev: AlertSnapshot | null, next: AlertSnapshot): Alert[] {
     if (prev === null) return [];
     const alerts: Alert[] = [];
     const seen = new Map((prev.deckItems ?? []).map((i) => [i.id, i]));
+    const shared = startsAsking(seen, next.deckItems ?? []);
     for (const item of next.deckItems ?? []) {
         const was = seen.get(item.id);
         // Listed quietly until now and asking from now on is an arrival (Tynn #1195); left on its own by a group is not.
-        if (was && !(was.listed === 'quiet' && item.listed === undefined)) continue;
-        const kind = kindOf(item);
+        const arrived = item.id === SECURITY_GROUP_DECK_ID || item.listed === 'grouped' ? item === shared : !was || (was.listed === 'quiet' && item.listed === undefined);
+        if (!arrived) continue;
+        const kind = item === shared ? 'genieneeds' : kindOf(item);
         if (!kind) continue;
         // Genie's own ask with no agent behind it is said as Genie's (its workspace is Genie's own, `__genie__`), never "—@—".
         const genies = kind === 'genieneeds' && item.agentId === null;
