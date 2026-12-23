@@ -31,7 +31,7 @@ describe('switchNoteFor: what an agent is told on a switch', () => {
     it('an agent that moves now is told the switch, as before', () => {
         expect(switchNoteFor({ to: 'Account 2', from: 'Account 1', movesLater: false, headroom: null, nowMs: 0 })).toMatch(/^Account switched to Account 2/);
     });
-    it('an agent still on the old account is told it stays there until it is idle, then continues on the new one', () => {
+    it('an agent still on the old account is told so, and that it moves at the end of the step it is in', () => {
         const note = switchNoteFor({ to: 'Account 2', from: 'Account 1', movesLater: true, headroom: null, nowMs: 0 });
         expect(note).toMatch(/still running on Account 1/);
         expect(note).toMatch(/moves you at the end of the step you are in/);
