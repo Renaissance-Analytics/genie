@@ -322,7 +322,7 @@ try {
         for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
         return true;
     };
-    const waits = () => ev(() => { const w = document.querySelector('[data-compliance-waiting]'); return w ? { text: w.textContent, failed: w.querySelector('[data-waiting-failed]')?.textContent ?? null, buttons: [...w.querySelectorAll('button')].map((b) => b.textContent.trim()), cut: [...w.querySelectorAll('*')].some((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible') } : null; });
+    const waits = () => ev(() => { const w = document.querySelector('[data-compliance-waiting]'); return w ? { text: w.textContent, failed: w.querySelector('[data-waiting-failed]')?.textContent ?? null, buttons: [...w.querySelectorAll('button')].map((b) => b.textContent.trim()), whole: w.getBoundingClientRect().top >= 0 && w.getBoundingClientRect().bottom <= innerHeight, cut: [...w.querySelectorAll('*')].some((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible') } : null; });
     const settled = (option) => until(`"${option}" to be done`, () => ev((o) => document.querySelector(`[data-compliance-settled="${o}"]`)?.textContent ?? null, option), 20_000);
     const nextAsked = () => ev(() => document.querySelector('[data-compliance-next]')?.getAttribute('data-compliance-next') ?? null);
     /** Opens the page of one workspace and answers its first question; the warning, once it is there. */
@@ -355,7 +355,7 @@ try {
     check((await settled('ignore')) !== null && Object.keys(saved('blocked') ?? {}).length === 1, '9b-retried-it-is-saved');
 
     const inGit = await answerOnPage('archive');
-    check(inGit?.buttons.includes('Take out of git') === true && !inGit.buttons.includes('Add to .gitignore') && !inGit.cut, '10-files-git-has-can-be-taken-out', JSON.stringify(inGit));
+    check(inGit?.buttons.includes('Take out of git') === true && !inGit.buttons.includes('Add to .gitignore') && inGit.text.includes('deletes them from other people') && inGit.whole && !inGit.cut, '10-files-git-has-can-be-taken-out-and-it-says-in-full-what-a-pull-does', JSON.stringify(inGit));
     await shot('10-page-git-has-the-files');
     await pressAt('[data-waiting-option="untrack"]');
     const out11 = await settled('untrack');
