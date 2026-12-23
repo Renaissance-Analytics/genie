@@ -335,6 +335,8 @@ export interface ShellProps {
     onAccountRetry?: ((agentId: string) => void) | undefined;
     /** `Log in to Claude Design` for an agent a tool refused for want of `/design-login` (#1081). */
     onDesignLogin?: ((agentId: string) => void) | undefined;
+    /** Save now a chat that is not being saved (Tynn #1251). */
+    onSaveChat?: ((agentId: string) => Promise<import('../core/not-saved.js').SaveAnswer>) | undefined;
     /** Tynn #1084: `Restart on <active> now` for an agent still on another account. */
     onMoveNow?: ((agentId: string, options?: { readonly fresh?: boolean }) => void) | undefined;
     /** Tynn #1089: Send all with a result each, how far it is, and the active-out line's `Switch to`. */
@@ -521,6 +523,7 @@ export function Shell({
     onFixStart,
     onAccountRetry,
     onDesignLogin,
+    onSaveChat,
     onMoveNow,
     onSendAllKept,
     sendAll,
@@ -1204,6 +1207,7 @@ export function Shell({
                                 onFixStart={scoped ? undefined : onFixStart}
                                 onAccountRetry={scoped ? undefined : onAccountRetry}
                                 onDesignLogin={scoped ? undefined : onDesignLogin}
+                                onSaveChat={scoped || readOnly ? undefined : onSaveChat}
                                 onMoveNow={scoped ? undefined : onMoveNow}
                                 onStart={readOnly ? undefined : onStartAgent}
                                 terminals={shownTerminals}
@@ -1444,6 +1448,8 @@ export function Shell({
                         onResumeLimit={chatThread && onResumeLimit && !readOnly && chatSession?.limit && chatSession.limit.state !== 'open' ? () => onResumeLimit(chatThread.agentId) : undefined}
                         onProviderLogin={chatThread && onProviderLogin && !scoped && chatSession?.signedOut && !chatSession.failure?.start ? { provider: snapshot.agents.find((a) => a.id === chatThread.agentId)?.provider ?? '', run: () => onProviderLogin(chatThread.agentId) } : undefined}
                         onFixStart={scoped ? undefined : onFixStart}
+                        notSaved={chatSession?.notSaved ?? null}
+                        onSaveChat={scoped || readOnly ? undefined : onSaveChat}
                         onAccountRetry={chatThread && onAccountRetry && !scoped && chatSession?.accountPaused ? () => onAccountRetry(chatThread.agentId) : undefined}
                         onDesignLogin={chatThread && onDesignLogin && !scoped && chatSession?.designLogin ? () => onDesignLogin(chatThread.agentId) : undefined}
                         onMoveNow={chatThread && onMoveNow && !scoped && chatSession?.account?.movesTo ? () => onMoveNow(chatThread.agentId) : undefined}

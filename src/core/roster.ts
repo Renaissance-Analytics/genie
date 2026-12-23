@@ -9,6 +9,7 @@ import type { OverloadRetryState, TurnState } from './session.js';
 import type { ProviderExtensions } from './provider-commands.js';
 import type { ProviderStopState } from './provider-stops.js';
 import { isSleeping } from './agent-status.js';
+import type { NotSaved } from './not-saved.js';
 import type { RunningCall, StalledTurn } from './hung-call.js';
 
 /**
@@ -63,6 +64,8 @@ export interface LiveSession {
     signedOut?: boolean | undefined;
     /** Its account is paused by the provider (core/account-pause.ts): the account is put right, then `Try again`. */
     accountPaused?: AccountPause | null | undefined;
+    /** Its chat is not being saved (Tynn #1251): why, and the one button. Absent / `null` = it is, or not reported. */
+    notSaved?: NotSaved | null | undefined;
     /** Waiting on the Claude Design login (core/design-login.ts, #1081): `Log in to Claude Design`. Absent = not waiting. */
     designLogin?: boolean | undefined;
     /**
