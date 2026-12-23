@@ -63,10 +63,10 @@ describe('secretIn', () => {
         for (const plain of ['the tabs-kit app', 'a secret ballot', 'port 4102', '/srv/app1/data/store22']) expect(find(plain), plain).toBeNull();
     });
 
-    it.each(['GIT_AUTHOR_NAME', 'AUTHOR', 'KEYBOARD', 'KEYBOARD_LAYOUT', 'PASSENGER_APP', 'COMPASS_HOST', 'MONKEY_NAME'])('AN ENV NAME IS READ BY ITS WORDS: %s is no secret', (name) => {
+    it.each(['GIT_AUTHOR_NAME', 'AUTHOR', 'KEYBOARD', 'KEYBOARD_LAYOUT', 'PASSENGER_APP', 'COMPASS_HOST', 'MONKEY_NAME', 'COMPASS', 'MONGOCOMPASS', 'BYPASS', 'BYPASS2', 'MONKEY', 'MONKEYS', 'HOTKEY', 'HOTKEYS', 'TURKEY', 'KEYSTROKE'])('AN ENV NAME IS READ BY ITS WORDS: %s is no secret', (name) => {
         expect(secretIn('for Ada Example', [[name, 'Ada Example']])).toBeNull();
     });
-    it.each(['API_KEY', 'AUTH_TOKEN', 'KEY', 'DB_PASS', 'MYSQL_PWD', 'PGPASSWORD', 'APIKEY', 'apiKey', 'mapsKey', 'dbPassword', 'ACCESSTOKEN', 'SECRET2', 'SIGNING_KEYS', 'BASIC_AUTH', 'MAIL-PASS', 'SENTRY_DSN', 'HASH_SALT', 'AWS_CREDENTIALS', 'PROXY_AUTHORIZATION'])('and %s is one', (name) => {
+    it.each(['API_KEY', 'AUTH_TOKEN', 'KEY', 'DB_PASS', 'MYSQL_PWD', 'PGPASSWORD', 'APIKEY', 'apiKey', 'mapsKey', 'dbPassword', 'ACCESSTOKEN', 'SECRET2', 'SIGNING_KEYS', 'BASIC_AUTH', 'MAIL-PASS', 'SENTRY_DSN', 'HASH_SALT', 'AWS_CREDENTIALS', 'PROXY_AUTHORIZATION', 'DBPASS', 'SMTPPASS', 'SMTPPASS2', 'SSHKEY', 'DEPLOYKEY', 'DEPLOYKEYS', 'CI_SSHKEY'])('and %s is one', (name) => {
         expect(secretIn('for Ada Example', [[name, 'Ada Example']])).toBe(`the value of ${name} in your workspace’s env`);
     });
 });

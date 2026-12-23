@@ -106,13 +106,15 @@ export function staticFile(urlPath: string): StaticFile | null {
 export type MobileViewState =
     | { kind: 'home'; workspaceId: string | null }
     | { kind: 'agent'; agentId: string }
+    /** What applies in a workspace (Tynn #518). */
+    | { kind: 'compliance'; workspaceId: string }
     /** `file`: the path is a file open in the viewer; absent = a folder. */
     | { kind: 'files'; workspaceId: string; path: string; file?: true };
 
 /**
  * WHAT THE PHONE SHOWS rides the hash, so the phone's back button leaves a screen the way it leaves a page:
  * `#ws=<id>` the dashboard narrowed to one workspace, `#agent=<id>` one agent's chat, `#files=<ws>&path=<p>` a workspace's
- * files (a folder, or a file open in the viewer); anything else is the whole dashboard. (The owner, 2026-10-11 and
+ * files (a folder, or a file open in the viewer), `#compliance=<ws>` what applies in a workspace; anything else is the whole dashboard. (The owner, 2026-10-11 and
  * 2026-10-30: the phone is for steering agents — workspaces, dashboard, chat, files — never terminals or panels.)
  */
 export function mobileView(hash: string): MobileViewState {
@@ -123,6 +125,8 @@ export function mobileView(hash: string): MobileViewState {
         const path = files[2] ? decodeURIComponent(files[2]) : '';
         return files[3] && path ? { kind: 'files', workspaceId: decodeURIComponent(files[1]), path, file: true } : { kind: 'files', workspaceId: decodeURIComponent(files[1]), path };
     }
+    const compliance = /^#compliance=(.+)$/.exec(hash);
+    if (compliance && compliance[1]) return { kind: 'compliance', workspaceId: decodeURIComponent(compliance[1]) };
     const ws = /^#ws=(.+)$/.exec(hash);
     return { kind: 'home', workspaceId: ws && ws[1] ? decodeURIComponent(ws[1]) : null };
 }
@@ -131,6 +135,7 @@ export function mobileView(hash: string): MobileViewState {
 export function mobileHash(view: MobileViewState): string {
     if (view.kind === 'agent') return `#agent=${encodeURIComponent(view.agentId)}`;
     if (view.kind === 'files') return `#files=${encodeURIComponent(view.workspaceId)}${view.path ? `&path=${encodeURIComponent(view.path)}` : ''}${view.file && view.path ? '&file=1' : ''}`;
+    if (view.kind === 'compliance') return `#compliance=${encodeURIComponent(view.workspaceId)}`;
     return view.workspaceId ? `#ws=${encodeURIComponent(view.workspaceId)}` : '';
 }
 
