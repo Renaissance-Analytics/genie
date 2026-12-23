@@ -257,6 +257,18 @@ describe('a decision is of what was shown', () => {
         expect(await r.act(await r.decision('reject', ref, { reason: '' }))).toEqual({ ok: true });
     });
 
+    it('THEN IT SAYS ONLY TO TRY AGAIN: a revoke needs its reason, so none is offered without one (the Deck, where a note can be left out, does)', async () => {
+        const r = await councilPageRig();
+        const ref = await r.propose();
+        for (const n of ['a', 'b', 'c']) await r.vote(n, ref);
+        r.world.env = async (workspace) => { if (workspace === 'ws-c') throw new Error('locked'); return []; };
+        const revoke = await r.decision('revoke', ref, { reason: 'The editor dropped tabs.' });
+        expect(await r.act(revoke)).toEqual({ ok: false, reason: 'The env of name-c’s workspace could not be read, so Genie cannot tell whether your note holds a secret. Nothing was recorded: try again.' });
+        expect(r.store().proposal(r.council.id, ref)!.state).toBe('approved');
+        r.world.env = async () => [];
+        expect(await r.act(revoke)).toEqual({ ok: true });
+    });
+
     it('a member that was taken out is not asked about: it reads nothing any more', async () => {
         const r = await councilPageRig();
         const ref = await r.blocked();
