@@ -27,12 +27,14 @@ export interface PersonMailPort {
     workspaceName(workspaceId: string): string | null;
     /** Mailpit's websocket (G7): new mail. Absent/null = only what is asked is read. */
     events?(): MailEventsSource | null;
+    /** `mail.gen` leads to the Mailpit that is read here (Tynn #1242); absent = it does not. */
+    webInbox?(): boolean;
     /** Makes and starts Genie's own Mailpit when there is none to read (Tynn #1242). Absent = nobody here can. */
     readonly setup?: Pick<MailSetup, 'view' | 'open' | 'onChange'> | undefined;
 }
 
 /** The port as the host composes it: the `mail` tool's own port (its reader, its book, its websocket), for every workspace. */
-export function personMailPort(mail: Pick<MailPort, 'inboxes' | 'reader' | 'events'>, workspaces: () => ReadonlyArray<{ readonly id: string; readonly name?: string | undefined }>, setup?: MailSetup | null): PersonMailPort {
+export function personMailPort(mail: Pick<MailPort, 'inboxes' | 'reader' | 'events' | 'webInbox'>, workspaces: () => ReadonlyArray<{ readonly id: string; readonly name?: string | undefined }>, setup?: MailSetup | null): PersonMailPort {
     return {
         reader: () => mail.reader(),
         inboxes: () => workspaces().flatMap((w) => mail.inboxes(w.id).filter((i) => i.workspaceId === w.id)),

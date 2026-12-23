@@ -42,6 +42,8 @@ export interface MailPort {
     waiting?(): string | null;
     /** The host's subscription to the shared Mailpit's websocket (G7 `wait`), or null when there is none to read. */
     events?(): MailEventsSource | null;
+    /** `mail.gen` leads to the Mailpit `reader` reads. While Genie 1's holds that name it does not (Tynn #1242). */
+    webInbox?(): boolean;
 }
 
 export interface MailToolsDeps {

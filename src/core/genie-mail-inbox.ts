@@ -38,6 +38,8 @@ export interface GenieMailMessage extends GenieMailItem {
     readonly text: string;
     /** It has HTML and no text: the drawer says so and draws none of it. */
     readonly htmlOnly: boolean;
+    /** For an `htmlOnly` one: `mail.gen` leads to the Mailpit that holds it (Tynn #1242). Absent = it does not, and is not named. */
+    readonly webInbox?: boolean;
     readonly attachmentFiles: ReadonlyArray<{ readonly name: string; readonly size: number }>;
 }
 

@@ -11,19 +11,20 @@ import { PortAllocator } from '../src/core/port-allocator.js';
 import type { CallContext } from '../src/core/remote-protocol.js';
 import type { ServiceInstance } from '../src/core/services.js';
 import { AttentionStore } from '../src/main/attention-store.js';
-import { PersonMail, type PersonMailPort } from '../src/main/feature-mail.js';
+import { PersonMail, personMailPort, type PersonMailPort } from '../src/main/feature-mail.js';
 import { HostFeatures } from '../src/main/features-host.js';
 import { FlowStore } from '../src/main/flow-store.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { KnowledgeStore } from '../src/main/knowledge-store.js';
 import { DOCKER_ASKS, MailSetup, type MailSetupPorts } from '../src/main/mail-setup.js';
+import { hostingTools } from '../src/main/mcp-tools-hosting.js';
 import { runtimeDir } from '../src/main/paths.js';
 import { ServiceDriver, type DockerRunner } from '../src/main/service-driver.js';
 import { ServiceRegistry } from '../src/main/service-registry.js';
 import { SettingsStore } from '../src/main/settings-store.js';
 import { hostingRig, type HostingRig } from './helpers/hosting-rig.js';
 import { until } from './helpers/until.js';
-import { fakeMailpit, INBOXES, settle } from './inbox-genie-mail-1135.fixtures.js';
+import { fakeMailpit, fullMessage, INBOXES, settle } from './inbox-genie-mail-1135.fixtures.js';
 
 /**
  * GENIE MAIL WORKS BY ITSELF (Tynn #1242). On a workstation whose only shared Mailpit came from Genie 1, the Inbox said its
@@ -506,6 +507,54 @@ describe('the host’s own hosting, end to end over a fake Docker', () => {
         expect(envs()).toEqual(before);
         expect(docker.containers.get(GENIE1)).toBe('running');
         mail.close();
+    });
+
+    /** Genie's own Mailpit as recorded, and what each reader is told of `mail.gen` beside the others. */
+    async function toldOfMailGen(before: readonly ServiceInstance[], after: readonly ServiceInstance[] = []) {
+        const html = { ...fullMessage('m4'), Text: '' };
+        api = createServer((req, res) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(req.url?.includes('/message/') ? html : { messages: [], total: 0, messages_count: 0, unread: 0 })); });
+        await new Promise<void>((r) => api!.listen(0, '127.0.0.1', r));
+        const ui = (api.address() as AddressInfo).port;
+        const own: ServiceInstance = { id: 'svc_own', engine: 'mailpit', version: '1.30', scope: { kind: 'shared' }, publishedPort: 40_101, credentials: { user: 'genie', password: 'invented-own' }, active: false, slices: {}, publishedPorts: { ui }, mailAuth: true };
+        const docker = fakeDocker();
+        docker.containers.set(OWN, 'running');
+        await seed(dir, [...before, own, ...after]);
+        rig = await hostingRig({ home: dir, docker: docker.run, workspaces: (ws) => WORKSPACES.map((id) => ({ id, path: ws })), hosting: { mailSecrets: secrets, engineAnswers: async () => true } });
+        await rig.stack.engineReconcile;
+        const mail = new PersonMail(personMailPort(rig.stack.mail!, () => []), () => {});
+        const message = await mail.read('m4');
+        mail.close();
+        const tool = hostingTools({ trusted: () => true, resolveCaller: () => ({ agentId: 'agent-1242', agentName: 'sample', workspaceId: 'ws-alpha', workspacePath: dir }) as never, approve: async () => 'denied', services: rig.stack as never })
+            .find((t) => t.definition.name === 'services')!;
+        const listed = JSON.parse((await tool.handler({ action: 'list', terminalId: 't' }, { server: 'genie', tool: 'services', headers: {} })).text) as { services: Array<Record<string, unknown>> };
+        const row = (id: string) => listed.services.find((s) => s.id === id);
+        return { message, own: row('svc_own')!, genie1: row(genie1.id), route: mailpitRoutes(rig.stack.engines.list()).find((r) => r.host === 'mail.gen')?.target, ui };
+    }
+
+    it('mail.gen is Genie 1’s: neither the drawer nor an agent is sent there for Genie’s own mail; the agent is told what reads it', async () => {
+        const t = await toldOfMailGen([genie1]);
+        expect(t.route).toBe('127.0.0.1:31026');
+        expect(t.message).toMatchObject({ id: 'm4', htmlOnly: true });
+        expect(t.message.webInbox).toBeUndefined();
+        expect(t.own).not.toHaveProperty('inbox');
+        expect(JSON.stringify(t.own)).not.toContain('mail.gen');
+        expect(t.own.readMail).toBe('its mail is read with the `mail` tool');
+        // Genie 1's own row leads where it always did.
+        expect(t.genie1).toMatchObject({ inbox: 'https://mail.gen/' });
+        expect(t.genie1).not.toHaveProperty('readMail');
+    });
+
+    it.each([
+        { what: 'no other Mailpit', before: [], after: [] },
+        { what: 'only a workspace’s own beside it', before: [beta], after: [] },
+        { what: 'Genie 1’s, which publishes no web inbox', before: [{ ...genie1, publishedPorts: { mailpit: 31025 } }], after: [] },
+        { what: 'Genie 1’s, taken over after it', before: [], after: [genie1] },
+    ])('mail.gen is Genie’s own ($what): both name it, as before', async ({ before, after }) => {
+        const t = await toldOfMailGen(before, after);
+        expect(t.route).toBe(`127.0.0.1:${t.ui}`);
+        expect(t.message).toMatchObject({ htmlOnly: true, webInbox: true });
+        expect(t.own).toMatchObject({ inbox: 'https://mail.gen/' });
+        expect(t.own).not.toHaveProperty('readMail');
     });
 
     it('Docker down: the Inbox says so and nothing starts Docker; up again, it goes on', async () => {
