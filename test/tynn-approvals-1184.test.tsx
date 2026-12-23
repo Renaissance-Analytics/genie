@@ -38,7 +38,7 @@ function genie(over: Partial<TynnApprovalPorts> = {}) {
     const create = vi.fn(async (ws: string, agent: { name: string }) => { s.agents.push({ id: `a-${agent.name}`, ws, name: agent.name }); return { ok: true as const, id: `a-${agent.name}` }; });
     const start = vi.fn(async (_id: string): Promise<{ ok: true } | { ok: false; reason: string }> => ({ ok: true }));
     const approvals = new TynnApprovals({
-        tynn: { signedIn: () => s.credential !== null, credentialId: () => s.credential, request: async (path, init) => {
+        tynn: { signedIn: () => s.credential !== null, credentialId: () => s.credential, person: () => (s.credential === null ? null : 'person-1'), request: async (path, init) => {
             sent.push({ path, ...init });
             if (init.method === 'GET') return reply(s.status, { approvals: s.rows });
             if (s.answer instanceof Error) throw s.answer;
@@ -46,7 +46,7 @@ function genie(over: Partial<TynnApprovalPorts> = {}) {
         } },
         workspaceOf: (p) => (p === 'p1' ? 'w1' : null),
         agentNamed: (ws, name) => s.agents.find((a) => a.ws === ws && a.name === name) ?? null,
-        create, start, log: () => {}, now: () => s.now, ...over,
+        create, start, kept: { load: () => [], save: async () => {} }, held: () => false, log: () => {}, now: () => s.now, ...over,
     });
     const deliverToAgent = vi.fn(async (_id: string, _text: string) => true);
     const resolve = vi.fn(() => true);
