@@ -1024,6 +1024,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 // The phone's Start is the one restart too (genie#1238).
                 onStart={() => { void bridge.agents.restart(agentId, 'graceful'); }}
                 onFixStart={(fix) => fixStart(agentId, fix, phoneStartFixes(bridge, host))}
+                hostName={host}
                 readOnly={remote.state?.readonly === true || remote.state?.viewOnly === true}
                 onResumeLimit={() => { void bridge!.resumeLimit(agentId); }}
             />

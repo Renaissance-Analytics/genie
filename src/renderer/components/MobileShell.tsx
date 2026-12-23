@@ -30,6 +30,7 @@ import { ChatProse } from './ChatProse.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { StartHeld } from './StartHeld.js';
 import { QuestionForm } from './QuestionForm.js';
+import { signInThere } from '../start-fix.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
 import type { StartFix } from '../../core/claude-start-failure.js';
 import { Stream } from './Stream.js';
@@ -440,7 +441,7 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, readOnly = false, onResumeLimit, needs = [], answering = null, onAnswer, onAnswerForm, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, draft = '', onDraftTaken }: MobileAgentProps) {
+export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, hostName, readOnly = false, onResumeLimit, needs = [], answering = null, onAnswer, onAnswerForm, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
     // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
     // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
@@ -491,8 +492,11 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     /** Claude Code did not start: the desktop chat's own card, above the composer where it is always in view. */
     const start = coming ? null : detail.session?.failure?.start ?? null;
     const heldWords = detail.refusal && detail.refusalHeld === true ? detail.refusal : coming?.tone === 'muted' && !detail.refusal ? coming.detail : null;
-    // One way to start it: the card's own button when it has one, and none on a phone that only reads.
-    const startHere = !running && !readOnly && !(panel === 'chat' && start && onFixStart);
+    // SIGNED OUT is put right on the machine Genie runs on, whose browser opens the sign-in page: said by its name, never a
+    // button here that could only refuse. Genie brings the agent back once it is signed in.
+    const signInOn = start?.cause === 'signed-out' ? hostName : undefined;
+    // One way to start it: the card's own, and none on a phone that only reads.
+    const startHere = !running && !readOnly && !(panel === 'chat' && start && (onFixStart || signInOn));
     // Held by its provider's limit (Tynn #794): the same words as every surface, and Resume now.
     const held = limitWords(detail.session?.limit);
     const step = (s: -1 | 0 | 1) => { if (s !== 0) setPanel((p) => panelAfter(p, s)); };
@@ -617,7 +621,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
             )}
             {panel === 'chat' && start ? (
                 <section data-mobile-start-failure="" className="max-h-[50dvh] shrink-0 overflow-y-auto overscroll-contain border-t border-[var(--danger)] px-4 py-3 [&_button]:min-h-11 [&_button]:px-4 [&_button]:text-sm">
-                    <StartFailureCard key={detail.agent.id} failure={start} onFix={readOnly ? undefined : onFixStart} />
+                    <StartFailureCard key={detail.agent.id} failure={start} onFix={readOnly || signInOn ? undefined : onFixStart} instead={signInOn && !readOnly ? signInThere(signInOn) : undefined} />
                 </section>
             ) : null}
             {panel !== 'agents' && needs.length > 0 ? (
