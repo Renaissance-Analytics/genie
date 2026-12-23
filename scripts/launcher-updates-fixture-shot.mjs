@@ -56,7 +56,7 @@ const agentsOf = (n) => Array.from({ length: n }, (_, i) => `${['researcher', 'b
 const STATES = ['back', 'back', 'starting', 'back', 'not-started'];
 const hostView = (phase, n) => ({ ...VIEW, hostUpdate: {
     phase, from: '2026.12.18-1', to: '2026.12.18-2', at: 7,
-    said: phase === 'rolled-back' ? `The new host did not answer in time, so Genie went back to 2026.12.18-1. ${n * 3 / 5} of your ${n} agents are back, ${n / 5} are starting, ${n / 5} did not start. The host's log: /tmp/genie-host.log` : null,
+    said: phase === 'rolled-back' ? `The new host did not answer in time, so Genie went back to 2026.12.18-1. ${n - 2 * Math.floor(n / 5)} of your ${n} agents are back, ${Math.floor(n / 5)} are starting, ${Math.floor(n / 5)} did not start. The host's log: /tmp/genie-host.log` : null,
     agents: { count: n, names: agentsOf(n), states: agentsOf(n).map((name, i) => ({ name, state: STATES[i % 5] })) },
 } });
 // The same after a host update that went back: a newer build ready, or the failed one still on offer (Tynn #1232).
