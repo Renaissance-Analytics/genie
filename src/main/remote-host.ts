@@ -1,4 +1,4 @@
-import { guestSiteRefusal, SHARED_SITES_EVENT, sharedSites, type RouteFact, type SharedSitesAnswer, type SiteFact } from '../core/shared-sites.js';
+import { controlsWhole, guestSiteRefusal, SHARED_SITES_EVENT, sharedSites, type RouteFact, type SharedSitesAnswer, type SiteFact } from '../core/shared-sites.js';
 import { LatestPush } from '../core/latest-push.js';
 import { isGenieOwnScratch } from './scratch-terminal.js';
 import { readRegistryRead } from './registry-protocol.js';
@@ -657,8 +657,8 @@ export class RemoteHost {
     /**
      * WHY THIS CONNECTION MAY NOT OPEN A STREAM TO `host`, or null (Tynn #1261, SECURITY). The one place it is decided, from
      * what this host knows of the connection now, never from what the other end says. Deny by default: only somebody let in
-     * here, with control, whom the person here did not set to view only. The owner then browses everything the front door
-     * answers, as before; a guest, only a site this host's own registry places in what its link shares.
+     * here, with control, whom the person here did not set to view only. The owner, and a link with control of the whole
+     * workstation, then browse everything the front door answers; a link to one workspace, only a site this host's own registry places in what its link shares.
      */
     siteRefusal(socket: ServerConnection, host: string): string | null {
         const connection = [...this.#connections.values()].find((c) => c.socket === socket);
@@ -666,7 +666,7 @@ export class RemoteHost {
         if (!connection || connection.auth === null) return `${this.#hostName} has not let this connection in`;
         const none = this.#noSites(connection);
         if (none !== null) return none;
-        if (connection.auth.isOwner) return null;
+        if (controlsWhole(connection.auth)) return null;
         const port = this.#sharedSites!;
         return guestSiteRefusal({ host, workspaceId: connection.auth.workspaceId, hostName: this.#hostName, sites: port.sites(), routes: port.routes() });
     }
@@ -679,7 +679,7 @@ export class RemoteHost {
         if (auth.readonly) return `${auth.label} has read-only access to ${this.#hostName}`;
         const view = this.#viewOnlyRefusal(connection);
         if (view !== null) return view;
-        if (auth.isOwner) return null;
+        if (controlsWhole(auth)) return null;
         if (this.#locked) return `${this.#hostName} is locked`;
         return this.#sharedSites === null ? `${this.#hostName} serves no sites` : null;
     }

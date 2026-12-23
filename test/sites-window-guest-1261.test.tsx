@@ -73,14 +73,14 @@ describe('the Sites window and page of a guest', () => {
         expect(modal({ guest: 'open', shared: { sites: [], refusal: null } })).toContain('No sites in shared yet.');
     });
 
-    it('a link to the whole workstation: the Hosting page’s Sites, with no Add, no front door button and no other action', () => {
-        const html = page('open');
+    it('a link that only sees the whole workstation: the Hosting page’s Sites, with no Add, no front door button and no other action', () => {
+        const html = page('look');
         expect(html).toContain('up.gen');
         expect(html).not.toContain('Add a site');
         expect(html).not.toContain('Try again');
         const names = buttons(html);
         expect(names.filter((b) => ['Stop', 'Start', 'Retry', 'More actions', 'Open in your browser'].includes(b))).toEqual([]);
-        expect(names.filter((b) => b === 'Open')).toHaveLength(2);
+        expect(names).not.toContain('Open');
     });
 
     it('CONTROL: the owner’s page has them', () => {
@@ -92,12 +92,15 @@ describe('the Sites window and page of a guest', () => {
 describe('who is a guest', () => {
     it('read from what the host said, never this machine’s own window', () => {
         expect(siteGuestOf(null)).toBeUndefined();
-        expect(siteGuestOf({ connected: false, isOwner: false })).toBeUndefined();
-        expect(siteGuestOf({ connected: true, isOwner: true, readonly: true })).toBeUndefined();
-        expect(siteGuestOf({ connected: true, isOwner: false })).toBe('open');
-        expect(siteGuestOf({ connected: true, isOwner: false, readonly: true })).toBe('look');
-        expect(siteGuestOf({ connected: true, isOwner: false, viewOnly: true })).toBe('look');
-        expect(siteGuestOf({ connected: true, isOwner: false, locked: true })).toBe('look');
+        expect(siteGuestOf({ connected: false, isOwner: false, workspaceId: 'shared' })).toBeUndefined();
+        expect(siteGuestOf({ connected: true, isOwner: true, workspaceId: null, readonly: true })).toBeUndefined();
+        const one = { connected: true, isOwner: false, workspaceId: 'shared' };
+        expect(siteGuestOf(one)).toBe('open');
+        expect([siteGuestOf({ ...one, readonly: true }), siteGuestOf({ ...one, viewOnly: true }), siteGuestOf({ ...one, locked: true })]).toEqual(['look', 'look', 'look']);
+        // Control of the whole workstation is full control: the owner's own buttons.
+        const whole = { ...one, workspaceId: null };
+        expect(siteGuestOf(whole)).toBeUndefined();
+        expect([siteGuestOf({ ...whole, readonly: true }), siteGuestOf({ ...whole, viewOnly: true })]).toEqual(['look', 'look']);
     });
 });
 
@@ -131,19 +134,21 @@ describe('Open, in a window onto another machine', () => {
 });
 
 /** A host that answers `sites.shared` with `answer`, or, older, knows no such call. */
-function guestOf(answer: SharedSitesAnswer | 'older', o: { workspaceId: string | null } = { workspaceId: 'shared' }) {
+function guestOf(answer: SharedSitesAnswer | 'older', o: { workspaceId: string | null; isOwner?: boolean } = { workspaceId: 'shared' }) {
     const { client, server } = inMemoryPair();
     server.onMessage((text) => {
         const m = JSON.parse(text) as { kind: string; id: number; method: string };
-        if (m.kind === 'hello') { server.send(JSON.stringify({ kind: 'welcome', connectionId: 'c1', host: 'studio', isOwner: false, workspaceId: o.workspaceId, readonly: false, protocol: 1 })); return; }
+        if (m.kind === 'hello') { server.send(JSON.stringify({ kind: 'welcome', connectionId: 'c1', host: 'studio', isOwner: o.isOwner === true, workspaceId: o.workspaceId, readonly: false, protocol: 1 })); return; }
+        methods.push(m.method);
         const say = (body: object) => server.send(JSON.stringify({ kind: 'result', id: m.id, ...body }));
         if (m.method === 'sites.shared') say(answer === 'older' ? { ok: false, reason: 'this Genie does not know sites.shared', code: 'unsupported' } : { ok: true, value: answer });
         else if (m.method === 'features.snapshot' && o.workspaceId === null) say({ ok: true, value: { browser: { routes: [{ host: 'tracker.gen', target: 't' }, { host: 'mail.gen', target: 't' }] } } });
         else say({ ok: false, reason: `${m.method} is not part of the workspace this link shares` });
     });
+    const methods: string[] = [];
     const asked: Array<{ address: string | undefined; hosts: readonly string[]; about: unknown }> = [];
     const remote = connectRemote(client, { kind: 'relay' }, 'viewer', { browse: async (address, hosts, about) => { asked.push({ address, hosts, about }); return { ok: true }; } });
-    return { remote, asked, server };
+    return { remote, asked, server, methods };
 }
 const ANSWER: SharedSitesAnswer = { refusal: null, sites: [
     { id: 's1', name: 'tracker', host: 'tracker.gen', workspaceId: 'shared', state: 'running', open: true },
@@ -184,11 +189,21 @@ describe('the guest’s window asks for its sites', () => {
         expect(g.asked[0]).toEqual({ address: undefined, hosts: [], about: { machine: 'studio', notice: 'The Genie on studio needs the update before its sites open here.' } });
     });
 
-    it('an older machine shared whole still names its sites, so opening one gives that machine’s own words', async () => {
+    it('a machine shared whole names every site, so opening one on an older machine gives that machine’s own words', async () => {
         const g = guestOf('older', { workspaceId: null });
         await g.remote.ready;
         await g.remote.bridge.browserWindow!.open('https://tracker.gen/');
         expect(g.asked[0]!.hosts).toEqual(['tracker.gen', 'mail.gen']);
+    });
+
+    it('the owner over the relay, and a link with control of the whole workstation: Open opens in this machine’s browser, and the other machine is not asked to open it', async () => {
+        for (const isOwner of [true, false]) {
+            const g = guestOf(ANSWER, { workspaceId: null, isOwner });
+            await g.remote.ready;
+            expect(await openSiteHere({ kind: 'hosting.openSite', siteId: 's1' }, SITES, g.remote.bridge.browserWindow)).toEqual({ ok: true });
+            expect(g.asked).toEqual([{ address: 'https://tracker.gen/', hosts: ['tracker.gen', 'mail.gen'], about: { machine: 'studio' } }]);
+            expect(g.methods).not.toContain('features.act');
+        }
     });
 
     it('a shared site is drawn with no port, folder or command', () => {

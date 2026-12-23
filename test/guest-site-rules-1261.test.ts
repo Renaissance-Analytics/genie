@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guestSiteRefusal, OLD_HOST_REFUSAL, sharedSites, siteRefusalWords, type RouteFact, type SiteFact } from '../src/core/shared-sites.js';
+import { controlsWhole, guestSiteRefusal, OLD_HOST_REFUSAL, sharedSites, siteRefusalWords, type RouteFact, type SiteFact } from '../src/core/shared-sites.js';
 
 /*
  * WHICH NAME A SHARE LINK'S GUEST MAY OPEN (Tynn #1261). Deny by default: only a site the host's own registry places in a
@@ -56,8 +56,17 @@ describe('a link to one workspace', () => {
     });
 });
 
-describe('a link to the whole workstation', () => {
-    it('opens every workspace’s site', () => {
+describe('who has the whole workstation’s sites', () => {
+    it('the owner, and a link with control of all of it; not one to a workspace, not one that only reads', () => {
+        expect(controlsWhole({ isOwner: true, workspaceId: null, readonly: false })).toBe(true);
+        expect(controlsWhole({ isOwner: false, workspaceId: null, readonly: false })).toBe(true);
+        expect(controlsWhole({ isOwner: false, workspaceId: 'shared', readonly: false })).toBe(false);
+        expect(controlsWhole({ isOwner: false, workspaceId: null, readonly: true })).toBe(false);
+    });
+});
+
+describe('the registry asked for every workspace', () => {
+    it('answers every workspace’s site', () => {
         expect([ask('tracker.gen', null), ask('payroll.gen', null)]).toEqual([null, null]);
     });
 

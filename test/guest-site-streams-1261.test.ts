@@ -228,6 +228,13 @@ describe('a control link to one workspace', () => {
         for (const r of GENIES_OWN) await refused(v, r.host, `${r.host} is not a site of the workspace this link shares`);
     });
 
+    it('starts and stops nothing: features.act is refused before it reaches this machine’s Genie', async () => {
+        const v = await viewer(ONE);
+        const r = await v.call('features.act', { kind: 'hosting.stopSite', siteId: 's1' });
+        expect(r.ok).toBe(false);
+        expect(r.reason).not.toMatch(/baton/);
+    });
+
     it('its own site that is stopped: said, not dialled', async () => {
         const v = await viewer(ONE);
         await refused(v, 'asleep.gen', 'asleep.gen is not running on studio; its owner can start it there');
@@ -235,17 +242,17 @@ describe('a control link to one workspace', () => {
 });
 
 describe('a control link to the whole workstation', () => {
-    it('opens every workspace’s site, and none of Genie’s own names', async () => {
+    it('is full control: every name the front door answers, as the owner’s own link', async () => {
         const v = await viewer(WHOLE);
-        for (const name of ['tracker.gen', 'payroll.gen']) expect((await v.ask(name)).status).toBe(200);
-        for (const r of GENIES_OWN) await refused(v, r.host, `${r.host} is not a site of a workspace on studio`);
+        for (const name of ['tracker.gen', 'payroll.gen', ...GENIES_OWN.map((r) => r.host)]) expect((await v.ask(name)).status, name).toBe(200);
     });
 
-    it('still starts and stops nothing: features.act is refused before it reaches this machine’s Genie', async () => {
+    it('set to view only here, it opens nothing, and its open stream ends', async () => {
         const v = await viewer(WHOLE);
-        const r = await v.call('features.act', { kind: 'hosting.stopSite', siteId: 's1' });
-        expect(r).toMatchObject({ ok: false });
-        expect(r.reason).toMatch(/only its owner can/);
+        const s = await v.stream('tracker.gen');
+        host.remote.setMode('wren', 'view');
+        await until(s.ended, 'the stream ended');
+        await refused(v, 'tracker.gen', 'studio set wren to view only');
     });
 });
 
@@ -272,7 +279,7 @@ describe('who opens no site at all', () => {
         expect((await v.ask('tracker.gen')).status).toBe(200);
     });
 
-    it('any guest while this machine is locked', async () => {
+    it('a guest of one workspace while this machine is locked', async () => {
         const v = await viewer(ONE);
         host.remote.lock();
         await refused(v, 'tracker.gen', 'studio is locked');

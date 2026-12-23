@@ -1,6 +1,6 @@
 import type { AnswerReply, RecordReply, ScopeReply } from '../core/compliance-view.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
-import { SHARED_SITES_EVENT, type SharedSitesAnswer } from '../core/shared-sites.js';
+import { controlsWhole, SHARED_SITES_EVENT, type SharedSitesAnswer } from '../core/shared-sites.js';
 import { fillDeferredVisuals, type VisualPartAnswer, type VisualPostOnWire } from '../core/question-visual-parts.js';
 import { localTerminalClient } from './local-terminal-client.js';
 import type { Headroom } from '../core/headroom.js';
@@ -788,19 +788,17 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                     const browse = options.browse!;
                     let hosts: string[] = [];
                     const about = state.host ? { machine: state.host } : {};
-                    if (!state.isOwner) {
+                    if (!controlsWhole(state)) {
                         // A share link's guest (Tynn #1261): the sites it opens, and why it opens none.
                         const shared = await readSharedSites().catch(() => null);
                         const notice = shared?.refusal ? { notice: shared.refusal } : {};
                         if (shared && shared.tooOld !== true) return browse(address, shared.sites.filter((s) => s.open).map((s) => s.host), { ...about, ...notice });
-                        // An older machine shared whole still names its sites; opening one says that machine's own words.
-                        const routes = state.workspaceId === null ? await read<FeatureData>('features.snapshot').then((d) => d.browser?.routes ?? [], () => []) : [];
-                        return browse(address, routes.map((route) => route.host), { ...about, ...notice });
+                        return browse(address, [], { ...about, ...notice });
                     }
                     try {
                         hosts = ((await read<FeatureData>('features.snapshot')).browser?.routes ?? []).map((route) => route.host);
                     } catch { /* the host would not say; the address bar just has no list */ }
-                    return browse(address, hosts);
+                    return browse(address, hosts, about);
                 },
             },
         } : {}),
