@@ -41,7 +41,9 @@ import { applyChatInsert, type ChatInsert, type DraftHandle } from '../../core/p
 import { TurnStop } from './TurnStop.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { ProviderQuote } from './ProviderQuote.js';
+import { ChatNotSaved } from './ChatNotSaved.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
+import type { NotSaved, SaveAnswer } from '../../core/not-saved.js';
 import type { StartFix } from '../../core/claude-start-failure.js';
 import { StartHeld } from './StartHeld.js';
 import { WorkspaceSwatch, useAgentColor, wsStyle } from '../workspace-colors.js';
@@ -342,9 +344,9 @@ export interface ChatFlyoutProps {
     onAccountRetry?: (() => void) | undefined;
     /** A tool was refused for want of Claude Design's login (#1081): `Log in to Claude Design` on the context line. */
     onDesignLogin?: (() => void) | undefined;
-    /** Stubs (Tynn #1251): not drawn yet. */
-    notSaved?: import('../../core/not-saved.js').NotSaved | null | undefined;
-    onSaveChat?: ((agentId: string) => Promise<import('../../core/not-saved.js').SaveAnswer>) | undefined;
+    /** Its chat is not being saved (Tynn #1251): said above the composer, with the button when this window may save it. */
+    notSaved?: NotSaved | null | undefined;
+    onSaveChat?: ((agentId: string) => Promise<SaveAnswer>) | undefined;
     /** Tynn #1084: `Restart on <active> now` on the context line, while the agent is still on another account. */
     onMoveNow?: (() => void) | undefined;
     /** Tynn #1089: `Switch to <account>` on the active-out line — the normal switch (`accounts.act` switch). */
@@ -454,7 +456,7 @@ export const ChatFlyout = stableView(ChatFlyoutBody, 'ChatFlyout');
 function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
     thread, onWindowLines, contextUsage = null, approval, approvalInToast = false, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
-    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, onAccountRetry, onDesignLogin, onMoveNow, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
+    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, onAccountRetry, onDesignLogin, notSaved, onSaveChat, onMoveNow, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
 }: ChatFlyoutProps) {
     countRender('ChatFlyout');
     const keeper = drafts === 'loading' ? undefined : drafts;
@@ -1033,6 +1035,12 @@ function ChatFlyoutBody({
                 </div>
             )}
             </div>
+
+            {thread && notSaved ? (
+                <div className="shrink-0 border-t border-[var(--danger)] px-3 py-2">
+                    <ChatNotSaved key={thread.agentId} state={notSaved} onSave={onSaveChat ? () => onSaveChat(thread.agentId) : undefined} />
+                </div>
+            ) : null}
 
             {/*
              * Directly above the composer, because that is where the person already is. The

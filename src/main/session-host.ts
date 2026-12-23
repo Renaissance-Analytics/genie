@@ -130,7 +130,7 @@ export function raisesApprovals(provider: string, permissions?: AgentPermissions
 import { threadIdIsResumable, threadKeyFor, type AgentId, type AgentPermissions, type AgentRecord } from '../core/identity.js';
 import { promptContent, type Attachment, type PromptAccepts } from '../core/prompt-content.js';
 import type { LiveSession } from '../core/roster.js';
-import { describeProcesses, stillRunning, systemProcessTree, type ProcessInfo, type ProcessTree } from '../core/process-tree.js';
+import { describeProcesses, START_UNKNOWN, stillRunning, systemProcessTree, type ProcessInfo, type ProcessTree } from '../core/process-tree.js';
 import {
     AgentSession,
     type DriverEvents,
@@ -149,6 +149,7 @@ import type { StreamEvent } from '../core/stream-event.js';
 import type { CommandRunRef } from '../core/command-run.js';
 import type { TimedEvent } from '../core/stream-view.js';
 import { randomUUID } from 'node:crypto';
+import { chatsNotSaved, saveChatNow } from '../core/unsaved-chat.js';
 import type { NotSaved, SaveAnswer } from '../core/not-saved.js';
 import { openAgentThread, openDurableStore, readHistory, readPromptRows, RUN_FIELD, ThreadStore } from '../core/thread-store.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
@@ -2560,9 +2561,28 @@ export class SessionHost {
         return result;
     }
 
-    /** Stubs (Tynn #1251). */
-    chatsNotSaved(): Array<{ readonly agentId: AgentId; readonly state: NotSaved }> { return []; }
-    async saveChat(_agentId: AgentId): Promise<SaveAnswer> { return { ok: false, reason: '' }; }
+    /** Every agent here whose chat is not being saved, running or not (Tynn #1251). */
+    chatsNotSaved(): Array<{ readonly agentId: AgentId; readonly state: NotSaved }> {
+        return chatsNotSaved(this.#store());
+    }
+
+    /** The person's button: save that chat now (core/unsaved-chat.ts `saveChatNow`). */
+    async saveChat(agentId: AgentId): Promise<SaveAnswer> {
+        const tree = this.#processTree ?? systemProcessTree;
+        const answer = await saveChatNow(this.#store(), agentId, async (pid) => {
+            const now = tree.read ? await tree.read() : tree.snapshot();
+            const found = now?.find((p) => p.pid === pid)?.started;
+            return found === undefined || found === START_UNKNOWN ? null : found;
+        });
+        this.#emit(agentId);
+        return answer;
+    }
+
+    /** At this host's start: the chats' locks a killed Genie or a restart left are moved aside, before anything is written (Tynn #1251). */
+    async clearGoneLocks(): Promise<number> {
+        const store = this.#store();
+        return store instanceof ThreadStore ? store.clearGoneLocks() : 0;
+    }
 
     /** Is the agent's provider there (Tynn #855; `AgentSession.alive`): `dead` with no session. */
     async checkAlive(agentId: AgentId, timeoutMs = 10_000): Promise<Liveness> {
@@ -3089,6 +3109,8 @@ export class SessionHost {
             background: entry.background.count(rows),
             accountPaused: entry.session.accountPaused,
             designLogin: entry.session.designLogin,
+            // Its chat is not being saved (Tynn #1251): the chat says why, with the one button.
+            notSaved: entry.session.notSaved,
             running: session.running,
             turnState: session.turnState,
             // COOLING (core/session.ts COOLING_MS): derived here, once, so the window, the remote, the phone and a replica

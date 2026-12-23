@@ -64,8 +64,8 @@ export interface DataRootRule {
     readonly agentsWork?: readonly string[];
 }
 
-/** The thread store's lock on a thread (prism-harness: `<log>.json.lock`), and the file it takes one through (`.lock.candidate-<hex>`). */
-const LOCKS = '\\.lock(?:\\.candidate-[0-9a-f]+)?$';
+/** The thread store's lock on a thread (prism-harness: `<log>.json.lock`), the folder it takes one through (`.lock.candidate-<hex>`), and one Genie moved aside, its owner gone (`.lock.gone-<hex>`). */
+const LOCKS = '\\.lock(?:\\.(?:candidate|gone)-[0-9a-f]+)?$';
 /** A write on its way to its name: `x.tmp`, `x.<pid>.tmp`, `x.<pid>.<n>.tmp`, `x.<uuid>.tmp`. */
 const TEMPS = '\\.tmp$';
 

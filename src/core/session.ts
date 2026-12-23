@@ -1,8 +1,9 @@
 import type { SessionModelState } from '@particle-academy/prism-acp';
 import type { JsonObject, SessionStore } from '@particle-academy/prism-harness';
 import type { CommandRunRef } from './command-run.js';
-import type { NotSaved } from './not-saved.js';
 import { openAgentThread, readHistory, RUN_FIELD, ThreadStore } from './thread-store.js';
+import { lostWords, type NotSaved } from './not-saved.js';
+import { unsavedRowsOf, type UnsavedRows } from './unsaved-chat.js';
 import { boundToolEvent, utf8Bytes } from './tool-row-bound.js';
 import { approvalFrom, type Approval } from './approval.js';
 import { approvalNoteText } from './approval-note.js';
@@ -564,8 +565,8 @@ export class AgentSession {
     #sleepingCancel: (() => void) | null = null;
     #turnState: TurnState = 'idle';
     #options: AgentSessionOptions;
-    /** Rows that failed to persist. Kept so a storage fault is reportable, never silent. */
-    #unpersisted = 0;
+    /** Rows the thread could not take, kept until it can (core/unsaved-chat.ts, Tynn #1251). */
+    readonly #unsaved: UnsavedRows;
     /** Whether this run has said in its ledger that its history is not being saved (`#sayNotSaved`). */
     #notSavedSaid = false;
     /** Completed turns, failed ones included — a failed turn still happened and still cost. */
@@ -763,7 +764,7 @@ export class AgentSession {
      * Rows waiting for the next write on the chain (Tynn #550): rows emitted together go to the thread together, as one
      * `record`, in order — one lock, one append, one sync — never one each.
      */
-    #pendingRows: Array<{ event: StreamEvent; whole: string | null; images: readonly KeptImage[] }> = [];
+    #pendingRows: PendingRow[] = [];
     /** The chained write that will take `#pendingRows`, while it has not started. */
     #pendingWrite: Promise<void> | null = null;
     /**
@@ -781,6 +782,8 @@ export class AgentSession {
     constructor(options: AgentSessionOptions) {
         this.#options = options;
         this.agentId = options.agentId;
+        this.#unsaved = unsavedRowsOf(options.store, options.agentId);
+        this.#unsaved.listen((state, lost) => { this.#sayNotSaved(state, lost); });
         this.#carryOver = options.carryOver ?? null;
         this.#redockAt = options.redockAt ?? null;
         if (options.turnsBefore !== undefined && options.turnsBefore >= 0) { this.#turns = options.turnsBefore; this.#marked = options.turnsBefore; }
@@ -1089,15 +1092,18 @@ export class AgentSession {
         return this.#driver.running ?? this.#alive;
     }
 
-    /** Stub (Tynn #1251). */
-    get notSaved(): NotSaved | null { return null; }
-
+    /** Rows of this agent's that are not in its thread: waiting to be written, or gone past the bound (Tynn #1251). */
     get unpersistedEvents(): number {
-        return this.#unpersisted;
+        return this.#unsaved.unsaved;
+    }
+
+    /** This chat is not being saved: why, and the button. `null` = it is. */
+    get notSaved(): NotSaved | null {
+        return this.#unsaved.state;
     }
 
     /**
-     * Resolves once every row this session has queued for its thread has been written — or counted as unpersisted.
+     * Resolves once every row this session has queued for its thread has been written — or is kept for later, after one more try.
      *
      * A row reaches the ledger SYNCHRONOUSLY and the thread LATER (`#emitRow`, `#enqueue`): the screen is never kept
      * waiting on a disk. So "the row is on screen" says nothing about "the row is on disk", and before this there was no
@@ -1115,6 +1121,7 @@ export class AgentSession {
             tail = this.#writes;
             await tail;
         } while (tail !== this.#writes);
+        if (this.#unsaved.waiting) await this.#unsaved.flush();
     }
 
     /** Turns this session has completed. The Budget panel's count comes from here. */
@@ -2683,14 +2690,15 @@ export class AgentSession {
      * — measured on genie-test-windows with the real store: a lock held past one write's wait cost the first turn's
      * marker. A held lock clears (its holder finishes, or its TTL runs out and the next waiter reclaims it), and so does
      * Windows' EPERM/EBUSY/EACCES on a file another process has open (prism-harness reads the same three as "held"). So
-     * such a write is tried again after `WRITE_RETRY_MS`, bounded, still in order. Any other fault is final at once.
+     * such a write is tried again after `WRITE_RETRY_MS`, bounded, still in order. What still cannot be written is KEPT, whatever the
+     * fault, and written once it can be, in order (core/unsaved-chat.ts, Tynn #1251: it used to be dropped here, for weeks).
      *
-     * A rejected write never breaks the chain: the next write runs whether this one failed or not. A row that still
-     * cannot be saved is counted (`unpersistedEvents`) AND said in the ledger, once per run (`#sayNotSaved`).
+     * A rejected write never breaks the chain. A row that waits is counted (`unpersistedEvents`), and the chat says that it is not
+     * being saved, why, and offers the one button (`notSaved`); the ledger says it once per run (`#sayNotSaved`).
      */
     /** `whole`: a tool's output that did not fit its row's preview, kept beside the ledger first (Tynn story #386). */
     #record(event: StreamEvent, whole: string | null = null, images: readonly KeptImage[] = []): Promise<void> {
-        this.#pendingRows.push({ event, whole, images });
+        this.#pendingRows.push({ event, whole, images, at: new Date().toISOString() });
         // A write already waiting on the chain takes this row too; otherwise one is chained for it.
         if (this.#pendingWrite !== null) return this.#pendingWrite;
         const write = async (): Promise<void> => {
@@ -2715,7 +2723,7 @@ export class AgentSession {
     }
 
     /** One batch of rows to the thread, in order, as ONE record — retried as a row was (genie#1315). */
-    async #writeBatch(rows: ReadonlyArray<{ event: StreamEvent; whole: string | null; images: readonly KeptImage[] }>): Promise<void> {
+    async #writeBatch(rows: readonly PendingRow[]): Promise<void> {
         const store = this.#options.store;
         for (const { event, whole, images } of rows) {
             // Before the row that names them, as a tool's whole output is. An image that cannot be kept leaves the row: its
@@ -2731,10 +2739,13 @@ export class AgentSession {
                 try { await store.writeToolOutput(threadKeyFor(this.agentId), event.toolCallId, whole); } catch { /* the preview stands */ }
             }
         }
+        const messages = rows.map(({ event }) => persistable(event, this.#options.runId));
+        const late = messages.map((message, n) => ({ message, at: rows[n]!.at }));
+        // Rows from before still wait: these go behind them, never past them.
+        if (this.#unsaved.waiting) return this.#unsaved.add(late);
         for (let attempt = 0; ; attempt += 1) {
             try {
-                const thread = openAgentThread(store, this.agentId);
-                await thread.record(rows.map(({ event }) => persistable(event, this.#options.runId)));
+                await openAgentThread(store, this.agentId).record(messages);
                 return;
             } catch (error) {
                 const wait = WRITE_RETRY_MS[attempt];
@@ -2742,8 +2753,7 @@ export class AgentSession {
                     await new Promise((r) => setTimeout(r, wait));
                     continue;
                 }
-                this.#unpersisted += rows.length;
-                this.#sayNotSaved(error);
+                await this.#unsaved.add(late, error);
                 return;
             }
         }
@@ -2751,14 +2761,18 @@ export class AgentSession {
 
     /**
      * A ROW THAT COULD NOT BE SAVED IS SAID, not only counted: nothing read `unpersistedEvents`, so a conversation whose
-     * history had stopped being written looked exactly like one being kept. One notice per run, in the ledger only — it
-     * is about the thread, so it cannot be written to it.
+     * history had stopped being written looked exactly like one being kept. One notice each time it stops, and one when it is saved
+     * again, in the ledger only — it is about the thread, so it cannot be written to it.
      */
-    #sayNotSaved(error: unknown): void {
-        if (this.#notSavedSaid) return;
-        this.#notSavedSaid = true;
-        const reason = error instanceof Error ? error.message : String(error);
-        this.#options.onEvent?.({ kind: 'notice', level: 'error', message: `This conversation is not being saved: a row could not be written to its history (${reason}). What is shown now may be missing after a restart.` }, { replacesLast: false });
+    #sayNotSaved(state: NotSaved | null, lost: number): void {
+        const say = (level: 'error' | 'info', message: string): void => { this.#options.onEvent?.({ kind: 'notice', level, message }, { replacesLast: false }); };
+        if (state === null) {
+            if (this.#notSavedSaid) say('info', ['This chat is being saved again.', lostWords(lost)].filter((words) => words !== null).join(' '));
+            this.#notSavedSaid = false;
+        } else if (!this.#notSavedSaid) {
+            this.#notSavedSaid = true;
+            say('error', state.words);
+        }
         this.#changed();
     }
 
@@ -3306,6 +3320,8 @@ function promptRow(text: string, by: string | null, sent: { attachments: readonl
  * off mid-way is reclaimed by the second attempt. Bounded, so a store that never frees costs a row ~20 s, not forever.
  */
 const WRITE_RETRY_MS: readonly number[] = [250, 1000, 2000];
+/** A row on its way to the thread, with what is kept beside it and when it was said. */
+type PendingRow = { readonly event: StreamEvent; readonly whole: string | null; readonly images: readonly KeptImage[]; readonly at: string };
 /** The most rows, and about the most bytes, one thread write takes at once (Tynn #550). */
 const WRITE_BATCH_ROWS = 256;
 const WRITE_BATCH_BYTES = 2 * 1024 * 1024;
