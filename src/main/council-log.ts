@@ -88,6 +88,8 @@ export class CouncilLog {
     #held: Held | null = null;
     /** The last event this process wrote or checked. */
     #last: Head = START;
+    /** The same, and the end `verify` last found good; null before either. */
+    #known: Head | null = null;
     #queue: Promise<unknown> = Promise.resolve();
 
     constructor(db: DatabaseSync, options: CouncilLogOptions) {
@@ -132,7 +134,7 @@ export class CouncilLog {
                 }
             });
             if (last !== before) {
-                this.#last = last;
+                this.#last = this.#known = last;
                 // Behind until the next write when this fails: a head that is behind still shows every row up to it.
                 const kept = await this.#o.keychain.set(`council/head/${this.#id}`, JSON.stringify(last));
                 if (!kept.ok) this.#o.log(`councils: the end of the log could not be kept in the keychain: ${kept.reason}`);
@@ -150,11 +152,18 @@ export class CouncilLog {
                 const { held, head } = await this.#kept();
                 if (!held) return this.#end().seq === 0 && !head ? { ok: true } : { ok: false, reason: NO_KEY };
                 const fault = this.#fault(held.publicKey, head);
+                if (fault === null) this.#known = this.#end();
                 return fault === null ? { ok: true } : { ok: false, reason: fault };
             } catch (error) {
                 return { ok: false, reason: error instanceof Error ? error.message : String(error) };
             }
         });
+    }
+
+    /** Whether something else wrote to the log since this process last did, or checked it. */
+    moved(): boolean {
+        const end = this.#end();
+        return this.#known !== null && (end.seq !== this.#known.seq || end.hash !== this.#known.hash);
     }
 
     /** The public half of the workstation's council key; null before there is one. */
@@ -239,7 +248,7 @@ export class CouncilLog {
         if (!head && empty) await this.#keep('head', JSON.stringify(head = START));
         const fault = this.#fault(held.publicKey, head);
         if (fault !== null) throw changed(fault);
-        this.#last = this.#end();
+        this.#last = this.#known = this.#end();
         return (this.#held = held);
     }
 

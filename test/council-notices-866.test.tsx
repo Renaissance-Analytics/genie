@@ -451,7 +451,7 @@ describe('a record that does not check out', () => {
         vi.spyOn(next.councils.store(), 'verify').mockResolvedValue({ ok: false, reason: 'event 4 is missing' });
         await r.told();
         expect(r.genie.notices.notices()).toHaveLength(1);
-        await expect(answerDeck({ kind: 'deck.answer', item: notice, optionId: 'dismiss' } as DeckAnswerAction, { deckItems: r.genie.notices.notices } as unknown as DeckAnswerPorts)).rejects.toThrow('only the owner');
+        await expect(answerDeck({ kind: 'deck.answer', item: notice, optionId: 'dismiss' } as DeckAnswerAction, { deckItems: () => [notice!] } as unknown as DeckAnswerPorts)).rejects.toThrow('only the owner');
     });
 
     it('is noticed while Genie runs too: another program writes to the log', async () => {

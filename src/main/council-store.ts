@@ -42,8 +42,8 @@ export type CouncilOwner = { readonly kind: 'person'; readonly id: string } | { 
 export interface CouncilPorts {
     readonly file: string;
     readonly keychain: Pick<Keychain, 'get' | 'set'>;
-    /** Whether Genie has this agent. */
-    registered(agent: string): boolean;
+    /** Whether Genie has this agent; null while it cannot tell (its entry cannot be read), which proves nothing either way. */
+    registered(agent: string): boolean | null;
     /** The person signed in to Genie, whose agents these are. */
     owner(): CouncilOwner;
     now?(): number;
@@ -318,6 +318,7 @@ export class CouncilStore {
 
     close(): void { this.#db.close(); }
     verify(): Promise<LogCheck> { return this.#log.verify(); }
+    moved(): boolean { return this.#log.moved(); }
     publicKey(): Promise<string | null> { return this.#log.publicKey(); }
     events(): ReturnType<CouncilLog['headers']> { return this.#log.headers(); }
 
@@ -818,13 +819,13 @@ export class CouncilStore {
     call(agent: string, name: string): void { if (this.called(agent) !== name) this.#log.keep(`name/${agent}`, name); }
 
     /**
-     * The next event after `seq` and who is told of it (spec §6), or null when there is none. Its texts carry who wrote
+     * The next event after `seq`, and `news`: who is told of it (spec §6), or null when nobody is. Its texts carry who wrote
      * them; NO NONCE IS IN IT, and with `owner_only` no other member's vote. Only a member who may read the council now
      * is told, and the agents its workflow names for an escalation.
      */
-    newsAfter(seq: number): { readonly seq: number; readonly news: News | null } | null {
+    newsAfter(seq: number): { readonly seq: number; readonly news: () => News | null } | null {
         const event = this.#log.after(seq);
-        return event && { seq: event.seq, news: this.#news(event) };
+        return event && { seq: event.seq, news: () => this.#news(event) };
     }
 
     #news(event: CouncilEvent): News | null {
@@ -961,7 +962,10 @@ export class CouncilStore {
     /** Why this member's proof no longer holds, or null. Only when Genie knows who is signed in. */
     #lapse(member: Member): string | null {
         const owner = this.#ports.owner();
-        if (!this.#ports.registered(member.member)) return 'it is no longer registered in Genie';
+        const here = this.#ports.registered(member.member);
+        // It stays what it is until Genie can tell.
+        if (here === null) return member.state === 'suspended' ? 'Genie cannot read its entry' : null;
+        if (!here) return 'it is no longer registered in Genie';
         return owner.kind === 'person' && owner.id === member.owner ? null : 'its owner is not signed in to Genie';
     }
 

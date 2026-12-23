@@ -5,6 +5,8 @@ import { folderName } from '../core/workspace-name.js';
 import { WorkspaceMailVisibility, hibernatedRecipientRefusal, resolveAddress as resolveMailAddress } from '../core/inbox.js';
 import type { Store, WorkspaceRecord } from './store.js';
 
+type RegistryFiles = Pick<Store, 'readWorkspaces' | 'readAgents'> & Partial<Pick<Store, 'unreadAgents'>>;
+
 /**
  * GENIE-HOST'S OWN VIEW OF THE REGISTRY (the host split, P3.2). The host is the one writer of workspaces.json and
  * agents.json (windows write through it, agent-stores-host.ts); this is what it reads of them — the roster its tools and
@@ -14,19 +16,21 @@ import type { Store, WorkspaceRecord } from './store.js';
  * here as the window reads them, so an address resolves the same with no window (P3.3a). A name a window says wins.
  */
 export class HostRegistry {
-    readonly #store: Pick<Store, 'readWorkspaces' | 'readAgents'>;
+    readonly #store: RegistryFiles;
     #workspaces: readonly WorkspaceRecord[] = [];
     #agents: readonly AgentRecord[] = [];
+    #unread: ReadonlySet<string> = new Set();
     readonly #mailVisibility = new WorkspaceMailVisibility();
     #names: ReadonlyMap<string, string> = new Map();
 
-    constructor(store: Pick<Store, 'readWorkspaces' | 'readAgents'>) {
+    constructor(store: RegistryFiles) {
         this.#store = store;
     }
 
     async refresh(): Promise<void> {
         this.#workspaces = await this.#store.readWorkspaces();
         this.#agents = await this.#store.readAgents();
+        this.#unread = new Set(this.#store.unreadAgents ?? []);
     }
 
     /** The workspaces' names as the window read them (project.json), for their address slugs. */
@@ -45,8 +49,8 @@ export class HostRegistry {
         return this.listAgents().find((a) => a.id === id) ?? null;
     }
 
-    /** Whether Genie has this agent at all: one asleep in a hibernated workspace is still registered (Tynn #864). */
-    registered(id: string): boolean { return this.#agents.some((a) => a.id === id); }
+    /** Whether Genie has this agent at all: one asleep in a hibernated workspace is still registered (Tynn #864). Null: it has an entry it cannot read (#866). */
+    registered(id: string): boolean | null { return this.#agents.some((a) => a.id === id) || (this.#unread.has(id) ? null : false); }
 
     listWorkspaces(): readonly WorkspaceRecord[] {
         return this.#workspaces.filter((workspace) => workspace.asleep !== true);

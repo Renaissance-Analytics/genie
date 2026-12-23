@@ -1,6 +1,6 @@
 import { CouncilError, type Proposal, type TallyReason } from '../core/council/index.js';
 import {
-    COUNCIL_ACKNOWLEDGE, COUNCIL_APPROVE, COUNCIL_DECK_PREFIX, COUNCIL_LET_RUN, COUNCIL_REJECT, COUNCIL_REMOVE, councilDeckItem, type CouncilAsk, type CouncilItemInput, type Words,
+    COUNCIL_ACKNOWLEDGE, COUNCIL_APPROVE, COUNCIL_DECK_PREFIX, COUNCIL_LET_RUN, COUNCIL_REJECT, COUNCIL_REMOVE, COUNCILS_STOPPED_DISMISS, COUNCILS_STOPPED_ID, councilDeckItem, councilsStoppedItem, type CouncilAsk, type CouncilItemInput, type Words,
 } from '../core/council-deck.js';
 import { appSenderId, appSenderLabel, type AppSource } from '../core/app-inbox.js';
 import { COUNCIL_SOURCE, type CouncilMail, type Frame, type MailRole } from '../core/council-mail.js';
@@ -25,7 +25,10 @@ import type { CouncilOwner, CouncilStore, News, Owed, SaidVote } from './council
  * extended keeps that, so a clock set back reminds nobody twice.
  *
  * NOTHING IS TOLD WHILE GENIE CANNOT SAY WHOSE COUNCILS THESE ARE (nobody signed in, or not confirmed yet), nor from a log
- * that does not check out. It waits, and is told after.
+ * that does not check out. It waits, and is told after; of such a log the person is told, by a notice of Genie's own.
+ *
+ * ONE FAILURE STOPS NOTHING ELSE: a vote that cannot be closed or mail that cannot be sent is tried again each pass, and the
+ * rest goes on. What the person owes a decision on is read in any case.
  *
  * WHAT AN AGENT WROTE is under `written_by` in mail and on a line with its name on the Deck, and is scanned for secrets
  * again here: its workspace may hold one now that it did not when it was stored.
@@ -38,11 +41,14 @@ export interface CouncilNoticePorts {
     owner(): CouncilOwner;
     /** An agent as the person knows it, or null when Genie has none by that id. */
     agent(id: string): { readonly name: string; readonly workspaceId: string } | null;
+    /** Whether Genie has an entry for this agent that it cannot read: its mail waits, it is not gone. */
+    unread?(id: string): boolean;
     env(workspaceId: string): Promise<EnvValues>;
     /** Puts one mail in the inbox. The same `key` twice is one mail. */
     send(mail: CouncilMail & { readonly to: string; readonly key: string }): Promise<void>;
     remove(council: string, member: string): Promise<void>;
     log(line: string): void;
+    now?(): number;
 }
 
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -53,13 +59,21 @@ const REASONS: Readonly<Record<TallyReason, string>> = {
 };
 const instantWords = (at: string): string => at.replace('T', ' ').replace(/:\d\dZ$/, ' UTC');
 
+interface Asked { readonly owed: Owed; readonly input: CouncilItemInput }
+/** Why the councils stand still, since when, and whether the person has put its notice away. */
+interface Stop { readonly why: string; readonly at: number; readonly away: boolean }
+
 export class CouncilNotices {
     readonly #p: CouncilNoticePorts;
-    #asked: { readonly owed: Owed; readonly input: CouncilItemInput }[] = [];
+    #asked: readonly Asked[] = [];
     readonly #failed = new Map<string, { readonly n: number; readonly why: string }>();
     readonly #answering = new Set<string>();
     readonly #listeners = new Set<() => void>();
-    #said = '[]';
+    #said = '[[],[]]';
+    #stop: Stop | null = null;
+    /** What failed in this pass, and in the one before. */
+    #faults = new Set<string>();
+    #before: ReadonlySet<string> = new Set();
     #checked = false;
     #running: Promise<void> | null = null;
     #again = false;
@@ -76,43 +90,84 @@ export class CouncilNotices {
         if (this.#running) { this.#again = true; return this.#running; }
         return (this.#running = (async () => {
             try {
-                do { this.#again = false; await this.#pass(); } while (this.#again && !this.#stopped);
-            } catch (error) {
-                // Its bookmark has not moved: the next pass takes it up where this one stopped.
-                if (!this.#stopped) this.#p.log(`councils: not everyone was told: ${words(error)}`);
+                do {
+                    this.#again = false;
+                    this.#before = this.#faults;
+                    this.#faults = new Set();
+                    await this.#try('the councils could not be looked at', () => this.#pass());
+                } while (this.#again && !this.#stopped);
             } finally { this.#running = null; }
         })());
     }
 
-    async #pass(): Promise<void> {
-        const store = this.#stopped ? null : this.#p.store();
-        const owner = this.#p.owner();
-        // Not known yet: what is shown stays until it is.
-        if (!store || owner.kind === 'unknown') return;
-        if (owner.kind === 'none') return this.#show([]);
-        if (!this.#checked) {
-            const check = await store.verify();
-            if (!check.ok) throw new CouncilError(check.reason);
-            this.#checked = true;
-        }
-        await store.recheck();
-        for (const { id } of store.councils()) for (const { member } of store.members(id)) { const now = this.#p.agent(member); if (now) store.call(member, now.name); }
-        for (const { council, ref } of store.open()) if (store.proposal(council, ref)!.state === 'round_open') await store.settle(council, ref);
-        for (let next = store.newsAfter(store.told()); next && !this.#stopped; next = store.newsAfter(next.seq)) {
-            if (next.news) await this.#tell(next.seq, next.news);
-            store.tell(next.seq);
-        }
-        if (this.#stopped) return;
-        const asked = [];
-        for (const owed of store.owed(owner.id)) asked.push({ owed, input: await this.#input(owed) });
-        this.#show(asked);
+    /** ONE FAILURE STOPS NOTHING ELSE: what fails is said, and the pass goes on. Whether it went through. */
+    async #try(what: string, run: () => unknown): Promise<boolean> {
+        try { await run(); return true; } catch (error) { this.#fault(`${what}: ${words(error)}`); return false; }
     }
 
-    #show(asked: { owed: Owed; input: CouncilItemInput }[]): void {
+    /** Said once, and again only after a pass without it: a pass is every half minute. */
+    #fault(line: string): void {
+        if (this.#stopped) return;
+        if (!this.#faults.has(line) && !this.#before.has(line)) this.#p.log(`councils: ${line}`);
+        this.#faults.add(line);
+    }
+
+    async #pass(): Promise<void> {
+        if (this.#stopped) return;
+        const owner = this.#p.owner();
+        // Not known yet: what is shown stays until it is.
+        if (owner.kind === 'unknown') return;
+        if (owner.kind === 'none') return this.#show([], null);
+        let store: CouncilStore | null;
+        try { store = this.#p.store(); } catch (error) { return this.#halt(words(error)); }
+        if (!store) return;
+        if (!this.#checked || store.moved()) {
+            const check = await store.verify();
+            this.#checked = check.ok;
+            if (!check.ok) return this.#halt(check.reason);
+        }
+        await this.#try('the members could not be checked', () => store.recheck());
+        await this.#try('the members’ names could not be kept', () => { for (const { id } of store.councils()) for (const { member } of store.members(id)) { const now = this.#p.agent(member); if (now) store.call(member, now.name); } });
+        await this.#try('the open votes could not be read', async () => {
+            for (const { council, ref } of store.open()) await this.#try(`the vote on ${ref} could not be closed`, async () => { if (store.proposal(council, ref)!.state === 'round_open') await store.settle(council, ref); });
+        });
+        await this.#try('what happened could not be read', () => this.#tellAll(store));
+        if (this.#stopped) return;
+        await this.#try('what waits for the owner could not be read', async () => {
+            const asked: Asked[] = [];
+            for (const owed of store.owed(owner.id)) await this.#try(`${owed.about} could not be shown`, async () => { asked.push({ owed, input: await this.#input(owed) }); });
+            this.#show(asked, null);
+        });
+    }
+
+    /**
+     * Everything after the bookmark. It stays before the first event whose mail could not all be sent, so that is tried again
+     * each pass; what comes after goes out meanwhile, and the inbox drops it when it is sent again.
+     */
+    async #tellAll(store: CouncilStore): Promise<void> {
+        let held = false;
+        for (let next = store.newsAfter(store.told()); next && !this.#stopped; next = store.newsAfter(next.seq)) {
+            const { seq, news } = next;
+            const sent = await this.#try('not everyone was told', async () => { const now = news(); if (now) await this.#tell(seq, now); });
+            held ||= !sent || !(await this.#try('how far everyone was told could not be kept', () => store.tell(seq)));
+        }
+    }
+
+    /** The councils stand still, and their owner is told so. */
+    #halt(why: string): void {
+        this.#fault(`they have stopped: ${why}`);
+        this.#show([], this.#stop?.why === why ? this.#stop : { why, at: this.#stop?.at ?? (this.#p.now ?? Date.now)(), away: this.#stop?.away ?? false });
+    }
+
+    /** Genie's own notice that the councils stopped, until they run again or the person puts it away. */
+    notices(): DeckItem[] { return this.#stop && !this.#stop.away ? [councilsStoppedItem(this.#stop)] : []; }
+
+    #show(asked: readonly Asked[], stop: Stop | null): void {
         this.#asked = asked;
+        this.#stop = stop;
         const keys = new Set(asked.map((a) => this.#keyOf(a.owed)));
         for (const key of this.#failed.keys()) if (!keys.has(key)) this.#failed.delete(key);
-        const now = JSON.stringify(this.items());
+        const now = JSON.stringify([this.items(), this.notices()]);
         if (now === this.#said) return;
         this.#said = now;
         for (const listener of [...this.#listeners]) { try { listener(); } catch { /* the next change says it again */ } }
@@ -122,13 +177,19 @@ export class CouncilNotices {
 
     async #tell(seq: number, news: News): Promise<void> {
         const mails = new Map<MailRole, CouncilMail>();
+        const failed: unknown[] = [];
         for (const { agent, role } of news.to) {
-            // Only the round's own mail is for one member; the rest is the same for everyone.
-            const mail = news.kind === 'opened' ? await this.#mail(news, role, agent) : mails.get(role) ?? await this.#mail(news, role, agent);
-            mails.set(role, mail);
-            if (this.#p.agent(agent) === null) { this.#p.log(`councils: ${agent} is not an agent here, so it was not told`); continue; }
-            await this.#p.send({ ...mail, to: agent, key: `council:${news.council.id}:${seq}:${agent}` });
+            try {
+                if (this.#p.unread?.(agent)) throw new Error(`Genie cannot read the entry of ${agent}`);
+                if (this.#p.agent(agent) === null) { this.#fault(`${agent} is not an agent here, so it was not told`); continue; }
+                // Only the round's own mail is for one member; the rest is the same for everyone.
+                const mail = news.kind === 'opened' ? await this.#mail(news, role, agent) : mails.get(role) ?? await this.#mail(news, role, agent);
+                mails.set(role, mail);
+                await this.#p.send({ ...mail, to: agent, key: `council:${news.council.id}:${seq}:${agent}` });
+            } catch (error) { failed.push(error); }
         }
+        // The others have theirs. The bookmark waits for this one.
+        if (failed.length) throw failed[0];
     }
 
     /** `who` wrote `said`: framed, and held back when it holds a secret or that cannot be told. */
@@ -235,6 +296,11 @@ export class CouncilNotices {
 
     /** THE PERSON'S ANSWER, from their Deck (deck-answer.ts, the only caller). A refusal is thrown in words, and the item stays. */
     async answer(itemId: string, optionId: string, note: string): Promise<void> {
+        if (itemId === COUNCILS_STOPPED_ID) {
+            if (!this.notices().length) throw new Error(DECK_ITEM_GONE);
+            if (optionId !== COUNCILS_STOPPED_DISMISS) throw new Error(`${optionId} is not an answer to this`);
+            return this.#show(this.#asked, { ...this.#stop!, away: true });
+        }
         const item = this.items().find((i) => i.id === itemId);
         const asked = this.#asked.find(({ owed }) => itemId === `${COUNCIL_DECK_PREFIX}${this.#keyOf(owed)}` || itemId.startsWith(`${COUNCIL_DECK_PREFIX}${this.#keyOf(owed)}~`));
         if (!item || !asked) throw new Error(DECK_ITEM_GONE);
@@ -249,7 +315,7 @@ export class CouncilNotices {
             this.#failed.delete(key);
         } catch (error) {
             this.#failed.set(key, { n: (this.#failed.get(key)?.n ?? 0) + 1, why: words(error) });
-            this.#show(this.#asked);
+            this.#show(this.#asked, this.#stop);
             throw error;
         } finally { this.#answering.delete(key); }
         await this.tick();

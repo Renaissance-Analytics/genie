@@ -2411,6 +2411,7 @@ async function main(): Promise<void> {
         owner: () => councilOwner(tynnAccountNow),
         // Asleep ones too: their mail waits for them.
         agent: (id) => { const a = hostRegistry.anyAgent(id); return a ? { name: a.name, workspaceId: a.workspaceId } : null; },
+        unread: (id) => hostRegistry.registered(id) === null,
         env: (workspaceId) => councils.env(workspaceId),
         send: councilMailer(own.inbox, (id) => hostRegistry.anyAgent(id)?.workspaceId ?? '', (id) => hostRegistry.workspaceSlugs().get(id) ?? id),
         remove: (council, member) => councils.desk.remove(council, member),
@@ -2423,7 +2424,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...stalledTurns.items(), ...securityNotices.items()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...stalledTurns.items(), ...securityNotices.items(), ...councilNotices.notices()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),

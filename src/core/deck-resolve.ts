@@ -9,7 +9,7 @@ import { LIMIT_NOTICE_DECK_PREFIX } from './limit-alerts.js';
 import { PLAYWRIGHT_NOTICE_DECK_PREFIX } from './playwright-managed.js';
 import { PHP_PATCH_DECK_PREFIX } from './php-releases.js';
 import { TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
-import { COUNCIL_DECK_PREFIX } from './council-deck.js';
+import { COUNCIL_DECK_PREFIX, COUNCILS_STOPPED_ID } from './council-deck.js';
 import { STALLED_DECK_PREFIX } from './hung-call.js';
 import { isAlertUrl, SECURITY_DECK_PREFIX, SECURITY_DISMISS_OPTION, SECURITY_OPEN_OPTION } from './security-notices.js';
 
@@ -221,6 +221,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
                 return { kind: 'stalled-turn', agentId, action: optionId === 'stop' ? 'stop' : optionId === 'restart' ? 'restart' : 'dismiss' };
             }
             if (item.id.startsWith(PLAYWRIGHT_NOTICE_DECK_PREFIX)) return { kind: 'playwright-install', id: item.id, retry: optionId === 'retry' };
+            if (item.id === COUNCILS_STOPPED_ID) return { kind: 'answer-council', id: item.id, optionId, note: '' };
             if (item.id.startsWith(PHP_PATCH_DECK_PREFIX)) return { kind: 'dismiss-php-patch', id: item.id };
             if (item.id.startsWith(SECURITY_DECK_PREFIX)) {
                 if (optionId === SECURITY_OPEN_OPTION) return isAlertUrl(item.link) ? { kind: 'open-security-alert', id: item.id, url: item.link } : refuse('this alert carries no GitHub page to open');

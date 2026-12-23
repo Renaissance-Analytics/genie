@@ -18,6 +18,7 @@ export class HostCouncils {
     readonly #file: string;
     #store: CouncilStore | null = null;
     #closed = false;
+    #failed: string | null = null;
     readonly #listeners = new Set<() => void>();
     /** Admitting and removing members, and what an owner is shown of a proposal's text. */
     readonly desk: CouncilDesk;
@@ -54,8 +55,12 @@ export class HostCouncils {
         if (this.#closed || !this.#exists()) return;
         try {
             await this.store().recheck();
+            this.#failed = null;
         } catch (error) {
-            if (!this.#closed) this.#options.log(`councils: the members could not be checked: ${error instanceof Error ? error.message : String(error)}`);
+            const why = error instanceof Error ? error.message : String(error);
+            // Asked at each change to the registry: the same reason is said once.
+            if (!this.#closed && this.#failed !== why) this.#options.log(`councils: the members could not be checked: ${why}`);
+            this.#failed = why;
         }
     }
 

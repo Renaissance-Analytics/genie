@@ -20,6 +20,19 @@ export const COUNCIL_ACKNOWLEDGE = 'acknowledge';
 export const COUNCIL_LET_RUN = 'let-run';
 export const COUNCIL_REMOVE = 'remove-member';
 
+/** The councils stand still (their record does not check out). Genie's own notice, so not under the prefix above. */
+export const COUNCILS_STOPPED_ID = 'genie:councils-stopped';
+export const COUNCILS_STOPPED_DISMISS = 'dismiss';
+
+export function councilsStoppedItem({ why, at }: { readonly why: string; readonly at: number }): DeckItem {
+    return {
+        id: COUNCILS_STOPPED_ID, source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId: null,
+        title: 'Your councils have stopped', blocking: false, priority: 'high', at,
+        answer: { kind: 'inline', options: [{ id: COUNCILS_STOPPED_DISMISS, label: 'Dismiss', tone: 'neutral' }] }, forwardedFrom: null,
+        detail: `Genie could not check their record on this computer, so it does not act on it: ${why.replace(/[.\s]+$/, '')}. Since Genie found this, no vote has been closed, no mail has been sent and nothing has been decided. Genie looks again every half minute; when the record checks out, the councils go on where they were and this goes away by itself.`,
+    };
+}
+
 /** What one agent wrote, as it is shown: `held` says why it is not shown at all. */
 export interface Words { readonly who: string; readonly lines: readonly DeckLine[]; readonly flagged: boolean; readonly held: string | null }
 export type CouncilAsk =
