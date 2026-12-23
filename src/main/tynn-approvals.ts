@@ -1,6 +1,6 @@
 import type { DeckItem } from '../core/deck.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
-import { readTynnApprovals, TYNN_APPROVAL_DECK_PREFIX, TYNN_APPROVE, TYNN_DECLINE, TYNN_DISMISS, TYNN_RETRY, tynnApprovalItem, type TynnApproval } from '../core/tynn-approvals.js';
+import { readTynnApprovals, TYNN_APPROVAL_DECK_PREFIX, TYNN_APPROVE, TYNN_DECLINE, TYNN_DISMISS, TYNN_RETRY, tynnApprovalItem, type KeptApprove, type TynnApproval } from '../core/tynn-approvals.js';
 
 /**
  * WHAT AGENTS ASKED TYNN FOR, DECIDED IN GENIE'S DECK (Tynn #1184). The host asks Tynn, on the person's sign-in, what waits
@@ -24,13 +24,14 @@ const REFUSED_CAP_MS = 60 * 60_000;
 const PATH = '/api/v1/me/approvals';
 
 type Answer = { ok: boolean; status: number; json(): Promise<unknown> };
-type Done = { ok: true } | { ok: false; reason: string };
+type Done = { ok: true; held?: true } | { ok: false; reason: string };
 
 export interface TynnApprovalPorts {
     readonly tynn: {
         signedIn(): boolean;
         /** Which sign-in it is (never the secret): a new one starts over. */
         credentialId(): string | null;
+        person(): string | null;
         request(path: string, init: { method: 'GET' | 'POST'; body?: unknown }): Promise<Answer>;
     };
     /** The open workspace of a Tynn project, or null: a request for a project that is not open here is not shown here. */
@@ -39,6 +40,8 @@ export interface TynnApprovalPorts {
     /** Add agent, and Start: the person's own (project.json, AGENT.md, the registry; the session). */
     create(workspaceId: string, agent: { name: string; purpose: string }): Promise<{ ok: true; id: string } | { ok: false; reason: string }>;
     start(agentId: string): Promise<Done>;
+    readonly kept: { load(): unknown; save(rows: readonly KeptApprove[]): Promise<void> };
+    held(): boolean;
     log(line: string): void;
     now?(): number;
 }

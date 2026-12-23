@@ -35,6 +35,20 @@ export interface TynnApproval {
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 const list = (v: unknown): string => (Array.isArray(v) ? v.map(text).filter((s) => s !== '').join(', ') : '');
 
+/** An Approve not known to be finished (Tynn #1196). Shape only: nothing is kept yet. */
+export interface KeptApprove {
+    readonly id: string;
+    readonly digest: string;
+    readonly projectId: string;
+    readonly name: string;
+    readonly person: string;
+    readonly at: number;
+}
+
+export function readKeptApproves(_raw: unknown): KeptApprove[] {
+    return [];
+}
+
 /** Tynn's list, read: requests for a new agent only. A row of another kind, or one with a piece missing, is not shown. */
 export function readTynnApprovals(body: unknown): TynnApproval[] {
     const rows = (body as { approvals?: unknown } | null)?.approvals;

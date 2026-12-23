@@ -2386,7 +2386,7 @@ async function main(): Promise<void> {
      * person's click), never to the MCP server below. Making and starting the agent are the person's own Add agent and Start.
      */
     const tynnApprovals = new TynnApprovals({
-        tynn: { signedIn: () => tynnAccountNow?.status().signedIn === true, credentialId: () => tynnAccountNow?.credentialId() ?? null, request: (path, init) => tynnRequest(path, init) },
+        tynn: { signedIn: () => tynnAccountNow?.status().signedIn === true, credentialId: () => tynnAccountNow?.credentialId() ?? null, person: () => null, request: (path, init) => tynnRequest(path, init) },
         workspaceOf: (projectId) => hostRegistry.listWorkspaces().find((w) => w.asleep !== true && tynnProjectOf(w.path) === projectId)?.id ?? null,
         agentNamed: (workspaceId, name) => hostRegistry.listAgents().find((a) => a.workspaceId === workspaceId && a.name === name) ?? null,
         create: async (workspaceId, agent) => {
@@ -2400,6 +2400,8 @@ async function main(): Promise<void> {
             const started = await phoneApi.invoke('agents.restart', [agentId, 'graceful']) as { ok: boolean; reason?: string } | null;
             return started?.ok === false ? { ok: false, reason: started.reason ?? 'it could not be started' } : { ok: true };
         },
+        kept: { load: () => [], save: async () => {} },
+        held: () => false,
         log: say,
     });
     const featureDeckItems = () => assembleDeckItems({
