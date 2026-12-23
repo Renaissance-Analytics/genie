@@ -10,11 +10,23 @@ import type { StreamEvent } from './stream-event.js';
  * is joined across one.
  */
 export function wholeReplies<R extends { readonly event: StreamEvent }>(rows: readonly R[]): readonly R[] {
-    return rows; // Stub (Tynn #1235).
+    if (!rows.some((r) => continuesReply(r.event))) return rows;
+    const out: R[] = [];
+    let reply = -1;
+    for (const row of rows) {
+        const e = row.event;
+        if (continuesReply(e) && reply >= 0) {
+            out[reply] = { ...out[reply]!, event: e };
+            continue;
+        }
+        if (e.kind === 'turn') reply = -1;
+        else if (e.kind === 'message' && e.speaker === 'agent') reply = out.length;
+        out.push(row);
+    }
+    return out;
 }
 
 /** Whether this row takes the place of the agent's message before it. */
 export function continuesReply(event: StreamEvent): boolean {
-    void event;
-    return false; // Stub (Tynn #1235).
+    return event.kind === 'message' && event.continues === true;
 }
