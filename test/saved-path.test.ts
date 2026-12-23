@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -9,7 +9,7 @@ import type { SessionDriverFactory } from '../src/core/session.js';
 import { checkProviderHealth, realProviderHealthPorts, type ProviderHealthPorts } from '../src/main/provider-health.js';
 import { SAVED_PATH_EVERY_MS, SAVED_PATH_LIMIT_MS, SavedPath } from '../src/main/saved-path.js';
 import { SessionEngineServer } from '../src/main/session-engine-server.js';
-import { listModelsOptionsFor, realDriverFor, SessionHost, type DriverFor } from '../src/main/session-host.js';
+import { listModelsOptionsFor, providerBinary, realDriverFor, SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { execFileRunner } from '../src/main/toolchain-runner.js';
 import { until } from './helpers/until.js';
 
@@ -83,6 +83,54 @@ describe('the PATH Windows has saved', () => {
         const saved = new SavedPath({ platform: 'linux', now: () => 1, env: { get: () => '/usr/bin', set: () => {} }, run: async (binary) => { ran.push(binary); return { exitCode: 0, stdout: '' }; } });
         expect(await saved.check(async () => 'missing', () => true)).toBe('missing');
         expect(ran).toEqual([]);
+    });
+});
+
+/**
+ * ONE IN THE FOLDER THE INSTALLERS WRITE (`~/.local/bin`), WHICH THE HOST'S PATH LACKS: npm with that prefix, or a script of the
+ * person's. Linux adds that folder to a PATH at the next sign-in, so "Genie found no `claude` program" was said with one there,
+ * and Install refused, as it is not Genie's.
+ */
+describe('a CLI in the folder the installers write, and no other', () => {
+    const PLACE = '/home/dev/.local/bin/claude', LINKED = '/home/dev/.local/lib/node_modules/@anthropic-ai/claude-code/cli.js';
+    const linux = (files: Record<string, string>, links: Record<string, string> = {}, path = '/usr/bin') => {
+        const real = (p: string) => links[p] ?? p;
+        const ran: string[] = [];
+        const ports: ProviderHealthPorts = {
+            platform: 'linux', arch: 'x64', env: { PATH: path, HOME: '/home/dev' }, now: () => 1, chosen: () => null, realpath: real, linkTarget: (p) => links[p] ?? null,
+            isFile: (p) => real(p) in files, readText: (p) => files[real(p)] ?? '', readHead: (p) => (real(p) in files ? new TextEncoder().encode(files[real(p)]) : null),
+            run: async (binary) => { ran.push(binary); return { exitCode: 0, stdout: '2.1.300 (Claude Code)' }; },
+        };
+        return { ports, ran };
+    };
+
+    it.each([
+        ['a script of the person’s', { [PLACE]: '#!/bin/sh\n' }, {}],
+        ['npm’s link', { [LINKED]: '#!/usr/bin/env node\n' }, { [PLACE]: LINKED }],
+    ])('%s is found where the PATH lacks that folder, and an agent runs that file', async (_name, files, links) => {
+        const m = linux(files, links);
+        expect(await checkProviderHealth('claude', m.ports)).toMatchObject({ installed: true, version: '2.1.300', fault: null, occupied: PLACE });
+        expect(new Set(m.ran)).toEqual(new Set([PLACE]));
+        expect(providerBinary('claude', m.ports.env, m.ports)).toBe(PLACE);
+    });
+
+    it('one the PATH has still comes first, and with neither it is not installed (control)', async () => {
+        const both = linux({ [PLACE]: '#!/bin/sh\n', '/usr/bin/claude': '#!/bin/sh\n' });
+        await checkProviderHealth('claude', both.ports);
+        expect(new Set(both.ran)).toEqual(new Set(['/usr/bin/claude']));
+        expect(providerBinary('claude', both.ports.env, both.ports)).toBeUndefined();
+        expect((await checkProviderHealth('claude', linux({}).ports)).fault).toBe('missing');
+    });
+
+    it.skipIf(process.platform === 'win32')('with real files: the check runs it', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'local-bin-')), place = join(home, '.local', 'bin', 'claude');
+        mkdirSync(join(place, '..'), { recursive: true });
+        writeFileSync(place, '#!/bin/sh\necho "2.1.300 (Claude Code)"\n');
+        chmodSync(place, 0o755);
+        const env = { HOME: home, PATH: '/nowhere' };
+        expect(await checkProviderHealth('claude', realProviderHealthPorts(execFileRunner, env))).toMatchObject({ installed: true, version: '2.1.300' });
+        expect(providerBinary('claude', env)).toBe(place);
+        rmSync(home, { recursive: true, force: true });
     });
 });
 
