@@ -30,6 +30,8 @@ import { ChatProse } from './ChatProse.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { StartHeld } from './StartHeld.js';
 import { QuestionForm } from './QuestionForm.js';
+import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
+import type { StartFix } from '../../core/claude-start-failure.js';
 import { Stream } from './Stream.js';
 import { personLine } from '../../core/person-text.js';
 import { councilRoute, isCouncilRoute } from '../../core/council-page.js';
@@ -350,6 +352,10 @@ export interface MobileAgentProps {
     /** The message, and the photos/files attached to it (the chat's own attach path on the host). What became of it: one that failed stays in the box; nothing returned = sent. */
     onSend: (text: string, files: File[]) => void | Promise<ChatSendOutcome>;
     onStart: () => void;
+    /** Claude Code did not start (Tynn #1220): the one button of its card. */
+    onFixStart?: ((fix: StartFix) => Promise<StartFixAnswer>) | undefined;
+    /** This phone only reads: the reason is shown, with nothing to press. */
+    readOnly?: boolean | undefined;
     /** Resume now (Tynn #794): open this agent's provider login at once, while its rate limit holds it. */
     onResumeLimit: () => void;
     /** What this agent waits on you for — answerable here. */

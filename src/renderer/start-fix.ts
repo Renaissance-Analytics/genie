@@ -4,6 +4,12 @@ import { toolchainRefusalOf, type FeatureAction, type FeatureData } from './feat
 
 type Answer = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
+/** The part of a phone's connection the buttons use. */
+export interface PhoneBridge {
+    readonly agents: { readonly restart: (agentId: string, kind: 'graceful' | 'fresh') => Promise<Answer> };
+    readonly features: { readonly act: (action: FeatureAction) => Promise<FeatureData> };
+}
+
 /** What this window already does, for the button to use. */
 export interface StartFixActions {
     /** The one Restart (genie#1238): the same conversation. */
@@ -13,6 +19,12 @@ export interface StartFixActions {
     /** The provider's own login; Genie brings the agent back once the person is signed in. */
     readonly signIn: (agentId: string) => Promise<Answer>;
     readonly act: (action: FeatureAction) => Promise<FeatureData>;
+}
+
+/** What a PHONE does for the same buttons (Tynn #1220). `bridge` is its connection to the host, `host` that machine's name. */
+export function phoneStartFixes(_bridge: PhoneBridge, _host: string): StartFixActions {
+    const no = () => Promise.reject(new Error('not built'));
+    return { restart: no, fresh: no, signIn: no, act: no };
 }
 
 /** The button of "Claude Code did not start" (Tynn #1218). A refusal comes back as words for the card. */
