@@ -44,7 +44,7 @@ const WORDS: Readonly<Record<StartCause, string>> = {
     'too-old': 'This Claude Code is too old for Genie: it does not know an option Genie starts it with.',
     'signed-out': 'Claude Code is signed out, so it did not start.',
     'no-conversation': 'Claude Code does not have this conversation on this account, so it did not start.',
-    settings: 'Claude Code refused a settings file, so it did not start. Correct the file, then try again.',
+    settings: 'Claude Code refused a settings file, so it did not start.',
     unknown: QUIT_AT_START,
 };
 

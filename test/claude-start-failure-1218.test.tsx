@@ -139,6 +139,10 @@ describe('the words', () => {
         expect(startProblemWords('overloaded')).toBe('overloaded');
     });
 
+    it('a refused settings file: says so, and never asks the person to edit a file', () => {
+        expect(claudeStartFailure('Claude Code quit as it started.', 1, null, [LINES.settings])?.words).toBe('Claude Code refused a settings file, so it did not start.');
+    });
+
     it('a version Genie refused has the Update button, and no exit code: Genie ended it', () => {
         expect(claudeStartFailure(CLAUDE_CLI_TOO_OLD, 1, null, ['noise'])).toEqual({ cause: 'too-old', words: CLAUDE_CLI_TOO_OLD, said: [], ended: null });
     });
