@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSy
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { renameOverSync } from '../core/atomic-rename.js';
+import { readText } from './claude-account-dirs.js';
 import { mayHoldKey, type FollowFound, type FollowPartId } from '../core/account-settings-follow.js';
 
 /**
@@ -53,16 +54,16 @@ const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null 
 const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x !== '') : []);
 const LONGEST_RULE = 4_000;
 const strings = (v: unknown): string[] => texts(v).filter((x) => x.length <= LONGEST_RULE);
-const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
+const sha = (text: string | Buffer): string => createHash('sha256').update(text).digest('hex');
 
 /** A JSON object from a file: `{}` when there is none, `null` when it is there and cannot be read as one. */
 function readObject(file: string): Json | null {
-    let text: string;
-    try { text = readFileSync(file, 'utf8'); } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? {} : null; }
-    try { const v: unknown = JSON.parse(text.replace(/^\uFEFF/, '')); return isObject(v) ? v : null; } catch { return null; }
+    const text = readText(file);
+    if (typeof text !== 'string') return text === undefined ? {} : null;
+    try { const v: unknown = JSON.parse(text); return isObject(v) ? v : null; } catch { return null; }
 }
 
-function writeWhole(file: string, text: string): void {
+function writeWhole(file: string, text: string | Buffer): void {
     const tmp = `${file}.${randomUUID().slice(0, 8)}.tmp`;
     writeFileSync(tmp, text, { mode: 0o600 });
     renameOverSync(tmp, file);
@@ -194,12 +195,21 @@ function write(settings: Json, path: string, value: unknown): void {
  * WHAT THE PERSON TOOK OUT STAYS OUT (Tynn #1189), also when it stops following for a while, until they put it back. Remembered for
  * what allows more (LOOSER); a deny or ask rule that follows again comes back. An entry that was there before Genie wrote it is the
  * account's own, and stays when the main one drops it. A note from before this cannot tell: such an entry goes with the main one's.
+ *
+ * NOTHING THE ACCOUNT WROTE IS LOST BECAUSE GENIE CANNOT READ IT: an entry too long to pass on, or that is no text, stays; a list that
+ * is no list, or `permissions` that is no object, is left as it is and nothing is put in it.
  */
 const LOOSER: ReadonlySet<string> = new Set(['permissions/allow', 'permissions/additionalDirectories']);
+/** Whether the account has something at this path, or where it would go, that Genie cannot add to. */
+const isForeign = (settings: Json, path: string, list: boolean): boolean => {
+    const [key, inner] = split(path), outer = settings[key], value = read(settings, path);
+    return (inner !== null && outer !== undefined && !isObject(outer)) || (list && value !== undefined && !Array.isArray(value));
+};
 export function mergeUnits(settings: Json, now: Units, last: Pick<Note, 'values' | 'lists' | 'removed'>): { settings: Json } & Pick<Note, 'values' | 'lists' | 'removed'> {
     const out: Json = { ...settings }, values: Json = {}, lists: Record<string, readonly string[]> = {}, removed: Record<string, readonly string[]> = {};
     for (const path of new Set([...Object.keys(last.values), ...now.values.keys()])) {
         // `null` in the note: the account's own value, never written by Genie.
+        if (isForeign(out, path, false)) { if (Object.hasOwn(last.values, path)) values[path] = last.values[path]; continue; }
         const had = last.values[path] ?? undefined, next = now.values.get(path);
         const mine = isDeepStrictEqual(read(out, path), had);
         if (mine) write(out, path, next);
@@ -210,12 +220,15 @@ export function mergeUnits(settings: Json, now: Units, last: Pick<Note, 'values'
     }
     for (const path of new Set([...Object.keys(last.lists), ...Object.keys(last.removed), ...now.lists.keys()])) {
         const had = last.lists[path] ?? [], next = now.lists.get(path) ?? [];
-        const current = strings(read(out, path)), own = current.filter((r) => !had.includes(r));
+        if (isForeign(out, path, true)) { if (had.length > 0) lists[path] = had; if (last.removed[path]) removed[path] = last.removed[path]; continue; }
+        const current = (read(out, path) ?? []) as readonly unknown[], own = current.filter((r) => typeof r !== 'string' || !had.includes(r));
         // An older Genie may have passed on a rule with a key in it: never written down again.
         const gone = [...new Set([...(last.removed[path] ?? []), ...had])].filter((r) => !current.includes(r) && (next.includes(r) || (LOOSER.has(path) && !mayHoldKey(r))));
-        const follow = next.filter((r) => !gone.includes(r) && !own.includes(r));
-        const list = [...new Set([...own, ...follow])];
-        if (list.length > 0 || current.length > 0) write(out, path, list.length > 0 ? list : undefined);
+        const follow = [...new Set(next)].filter((r) => !gone.includes(r) && !own.includes(r));
+        const list = [...own, ...follow];
+        // With nothing to add or take away it stays in the order the person has it in.
+        const asItIs = list.length === current.length && follow.every((r) => current.includes(r));
+        if (!asItIs) write(out, path, list.length > 0 ? list : undefined);
         if (follow.length > 0) lists[path] = follow;
         if (gone.length > 0) removed[path] = gone;
     }
@@ -245,17 +258,20 @@ function followFolder(from: string, to: string, wanted: boolean): void {
  * of a file the account has added to since (its CLAUDE.md, with a memory of its own beside Genie's import line).
  */
 function followFile(file: string, text: string | null, noted: string | undefined, line?: string): string | null {
-    let current: string | null = null;
-    try { current = readFileSync(file, 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return noted ?? null; }
+    // As bytes: what the person wrote there goes back as it was, whatever its encoding.
+    let current: Buffer | null = null;
+    try { current = readFileSync(file); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return noted ?? null; }
     if (text === null && current === null) return null;
     if (text === null && line !== undefined && noted !== undefined && current !== null && sha(current) !== noted && current.includes(line)) {
-        writeWhole(file, current.replace(line, ''));
+        const at = current.indexOf(line);
+        writeWhole(file, Buffer.concat([current.subarray(0, at), current.subarray(at + Buffer.byteLength(line))]));
         return null;
     }
     // The account's own, or taken away in the account: its choice, still noted as such.
     if (current === null ? noted !== undefined : sha(current) !== noted) return noted ?? null;
     if (text === null) { if (current !== null) unlinkSync(file); return null; }
-    if (current !== text) writeWhole(file, text);
+    if (current === null) writeWhole(file, text);
+    else if (sha(current) !== sha(text)) writeWhole(file, text);
     return sha(text);
 }
 
@@ -317,7 +333,10 @@ function marketsOf(markets: Json): Map<string, PluginRecord> {
 /**
  * THE ACCOUNT'S RECORDS WITH THE ONES THAT FOLLOW IN THEM. A record is Genie's while it points where Genie pointed it; one the
  * account updated, installed or removed itself is the account's. `''` in the note: the account's own, never written by Genie.
+ * What a record has beside the fields Genie writes is not Genie's: it stays while the record does.
  */
+const besides = (entry: unknown, known: readonly string[]): Json => (isObject(entry) ? Object.fromEntries(Object.entries(entry).filter(([k]) => !known.includes(k))) : {});
+const INSTALL_FIELDS = ['scope', 'installPath', 'version', 'installedAt', 'lastUpdated', 'gitCommitSha', 'entryDeclarations'], MARKET_FIELDS = ['source', 'installLocation', 'lastUpdated', 'autoUpdate'];
 function mergeRecords(own: Json, now: ReadonlyMap<string, PluginRecord>, last: Readonly<Record<string, string>>, at: (entry: unknown) => string | undefined, put: (entry: unknown, value: Json | undefined) => unknown): { own: Json; noted: Record<string, string> } {
     const out: Json = { ...own }, noted: Record<string, string> = {};
     for (const id of new Set([...Object.keys(last), ...now.keys()])) {
@@ -334,14 +353,15 @@ function followPlugins(main: string, dir: string, wanted: boolean, last: Pick<No
     const folder = join(dir, 'plugins');
     // Linked by the person: what is written there is written somewhere else.
     if (linkOf(folder) !== null || (!wanted && Object.keys(last.plugins).length + Object.keys(last.markets).length === 0)) return last;
-    const one = (name: string, had: Readonly<Record<string, string>>, open: (file: Json) => Json | null, close: (records: Json) => Json, now: (records: Json) => Map<string, PluginRecord>, at: (entry: unknown) => string | undefined, put: (entry: unknown, value: Json | undefined) => unknown): Record<string, string> => {
+    const one = (name: string, had: Readonly<Record<string, string>>, open: (file: Json) => Json | null, close: (records: Json, file: Json) => Json, now: (records: Json) => Map<string, PluginRecord>, at: (entry: unknown) => string | undefined, put: (entry: unknown, value: Json | undefined) => unknown): Record<string, string> => {
         const file = join(folder, name), read = (path: string) => { const v = readObject(path); return v === null ? null : Object.keys(v).length === 0 ? {} : open(v); };
         const from = wanted ? read(join(main, 'plugins', name)) : {}, own = read(file);
         if (from === null || own === null) { problems.push(`${name}: ${from === null ? 'the main one' : 'the account\'s'} is not in a form Genie knows`); return { ...had }; }
         const merged = mergeRecords(own, now(from), had, at, put);
         if (!isDeepStrictEqual(merged.own, own)) {
-            if (Object.keys(merged.own).length === 0) unlinkSync(file);
-            else { mkdirSync(folder, { recursive: true }); writeWhole(file, `${JSON.stringify(close(merged.own), null, 2)}\n`); }
+            const whole = close(merged.own, readObject(file) ?? {});
+            if (Object.keys(merged.own).length === 0 && Object.keys(whole).every((k) => k === 'version' || k === 'plugins')) unlinkSync(file);
+            else { mkdirSync(folder, { recursive: true }); writeWhole(file, `${JSON.stringify(whole, null, 2)}\n`); }
         }
         return merged.noted;
     };
@@ -349,10 +369,10 @@ function followPlugins(main: string, dir: string, wanted: boolean, last: Pick<No
     const users = (entry: unknown): Json | undefined => (Array.isArray(entry) ? entry.find((x): x is Json => isObject(x) && x['scope'] === 'user') : undefined);
     const where = (v: unknown): string | undefined => (v === undefined ? undefined : typeof v === 'string' ? v : '?');
     // The marketplaces first: a plugin recorded without its own is one Claude Code calls missing.
-    const markets = one('known_marketplaces.json', last.markets, (f) => f, (r) => r, marketsOf, (e) => (e === undefined ? undefined : where(isObject(e) ? e['installLocation'] ?? '?' : '?')), (_, value) => value);
-    const plugins = one('installed_plugins.json', last.plugins, (f) => (f['version'] === 2 && isObject(f['plugins']) ? f['plugins'] : null), (r) => ({ version: 2, plugins: r }), installedOf,
-        (e) => { const it = users(e); return it === undefined ? undefined : where(it['installPath'] ?? '?'); },
-        (e, value) => { const others = Array.isArray(e) ? e.filter((x) => x !== users(e)) : []; return value === undefined && others.length === 0 ? undefined : value === undefined ? others : [value, ...others]; });
+    const markets = one('known_marketplaces.json', last.markets, (f) => f, (r) => r, marketsOf, (e) => (e === undefined ? undefined : where(isObject(e) ? e['installLocation'] ?? '?' : '?')), (e, value) => value && { ...besides(e, MARKET_FIELDS), ...value });
+    const plugins = one('installed_plugins.json', last.plugins, (f) => (f['version'] === 2 && isObject(f['plugins']) ? f['plugins'] : null), (r, file) => ({ ...file, version: 2, plugins: r }), installedOf,
+        (e) => { const it = users(e); return it === undefined ? (e === undefined || Array.isArray(e) ? undefined : '?') : where(it['installPath'] ?? '?'); },
+        (e, value) => { const others = Array.isArray(e) ? e.filter((x) => x !== users(e)) : []; return value === undefined && others.length === 0 ? undefined : value === undefined ? others : [{ ...besides(users(e), INSTALL_FIELDS), ...value }, ...others]; });
     return { plugins, markets };
 }
 
