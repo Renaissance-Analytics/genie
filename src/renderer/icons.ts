@@ -38,6 +38,8 @@ import { ACTIVITY_KINDS } from '../core/activity.js';
 export const ICON_NAMES: readonly string[] = [
     // The Toolchain version picker (Tynn #713): the default version, a newer patch available.
     'star', 'arrow-up',
+    // Compliance (Tynn #518): its row and its doors.
+    'scale',
     // chrome
     'search', 'inbox', 'layout-list', 'sparkles',
     // The Tynn tab's board (genie#1295): each card's next step, delete, its claimant.

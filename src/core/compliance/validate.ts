@@ -1,6 +1,6 @@
 import { claimsIn, wrongReason } from './claims.js';
 import { linksOf } from './graph.js';
-import { needsAGo, orderIn } from './plans.js';
+import { figureIn, needsAGo, orderIn, stepNeedsAGo } from './plans.js';
 import { COMPLIANCE_KINDS, CONTROL_DOMAINS, type ComplianceContent, type ComplianceKind, type ComplianceRecord, type Form, type SourceId } from './types.js';
 
 /**
@@ -8,7 +8,7 @@ import { COMPLIANCE_KINDS, CONTROL_DOMAINS, type ComplianceContent, type Complia
  * Checksums say the text did not change; this says it is fit to be shown. Every problem is reported, not the first one.
  */
 
-export type ProblemCode = 'empty' | 'id' | 'duplicate' | 'missing' | 'blank' | 'date' | 'recheck' | 'source' | 'link' | 'claim' | 'not-a-claim' | 'question' | 'field' | 'order';
+export type ProblemCode = 'empty' | 'id' | 'duplicate' | 'missing' | 'blank' | 'date' | 'recheck' | 'source' | 'link' | 'claim' | 'not-a-claim' | 'question' | 'field' | 'order' | 'figure';
 
 export interface Problem {
     readonly code: ProblemCode;
@@ -36,12 +36,12 @@ const ID_IN_TEXT = new RegExp(`(?<![A-Za-z0-9])(?:OBL|REQ|CTRL|GUIDE|FORM|SRC)-$
  * (dates, sources, a source's address) is not repeated here.
  */
 const EVERY = ['title', 'not_claims?[].sentence', 'not_claims?[].because'];
-const ANSWERS = ['answers?[].ask', 'answers?[].answer'];
+const ANSWERS = ['answers?[].ask', 'answers?[].answer', 'answers?[].see?[]'];
 const REQUIRED: Readonly<Record<ComplianceKind, readonly string[]>> = {
-    obligations: [...EVERY, ...ANSWERS, 'nature', 'summary', 'applies_to', 'questions[].id', 'questions[].ask', 'questions[].no_means', 'deadlines[].who', 'deadlines[].trigger', 'deadlines[].notify', 'deadlines[].within'],
+    obligations: [...EVERY, ...ANSWERS, 'nature', 'summary', 'applies_to', 'also_called?[]', 'questions[].id', 'questions[].ask', 'questions[].no_means', 'deadlines[].who', 'deadlines[].trigger', 'deadlines[].notify', 'deadlines[].within'],
     requirements: [...EVERY, ...ANSWERS, 'locator', 'summary'],
     controls: [...EVERY, ...ANSWERS, 'implementation', 'evidence', 'cadence', 'repo_signals[]', 'not_in_a_repo[]', 'requirement_ids[]', 'verification.method', 'verification.synthetic_target', 'verification.positive_control'],
-    guides: [...EVERY, ...ANSWERS, 'when', 'steps[].title', 'steps[].text', 'steps[].refs[]'],
+    guides: [...EVERY, ...ANSWERS, 'when', 'steps[].title', 'steps[].text', 'steps[].refs[]', 'steps[].fills?[].form_id', 'steps[].fills?[].keys[]'],
     forms: [...EVERY, ...ANSWERS, 'purpose', 'about[]', 'fields[].key', 'fields[].label', 'fields[].type'],
     sources: [...EVERY, 'origin'],
 };
@@ -72,7 +72,7 @@ function missingIn(record: ComplianceRecord, kind: ComplianceKind): ReadonlySet<
     return missing;
 }
 
-function realDay(day: unknown): day is string {
+export function realDay(day: unknown): day is string {
     if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
     const at = new Date(`${day}T00:00:00Z`);
     return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(day);
@@ -116,6 +116,10 @@ export function validateCompliance(content: ComplianceContent, expects: readonly
     const amendedBy = new Map<string, string>();
     for (const s of content.sources) if (s.origin === 'published' && Array.isArray(s.amends)) for (const text of s.amends) amendedBy.set(text, s.id);
     const asked = new Map<string, string>();
+    // When each record that is expected to change is looked at again; one whose own dates are wrong is reported there.
+    const again = new Map<string, string>();
+    for (const kind of COMPLIANCE_KINDS) for (const r of content[kind] as readonly ComplianceRecord[]) if (r.volatile === true && realDay(r.recheck_by) && r.recheck_by > r.as_of) again.set(r.id, r.recheck_by);
+    const keysOf = new Map(content.forms.map((f): [string, unknown] => [f.id, f.fields]));
 
     const checkSources = (id: string, path: string, ids: readonly SourceId[] | undefined, needsPublished: boolean) => {
         if (ids === undefined || ids.length === 0) report('source', id, path, 'no source');
@@ -164,7 +168,19 @@ export function validateCompliance(content: ComplianceContent, expects: readonly
                 if (typeof needs_your_go !== 'boolean') report('order', id, 'verification.needs_your_go', 'does not say whether a person must authorize it');
                 else if (!needs_your_go && needsAGo(method)) report('order', id, 'verification.needs_your_go', 'it does more than read, so a person must authorize it');
             }
-            if ('steps' in record) some('steps', record.steps);
+            if ('steps' in record) {
+                some('steps', record.steps);
+                record.steps.forEach((s, i) => {
+                    if (typeof s.needs_your_go !== 'boolean') report('order', id, `steps[${i}].needs_your_go`, 'does not say whether it waits for a go');
+                    else if (!s.needs_your_go && stepNeedsAGo(s.text)) report('order', id, `steps[${i}].needs_your_go`, 'it changes something or tells somebody, so it waits for a go');
+                    s.fills?.forEach((f, j) => {
+                        some(`steps[${i}].fills[${j}].keys`, f.keys);
+                        const fields = keysOf.get(f.form_id);
+                        // A form with no fields is reported there, once.
+                        if (Array.isArray(fields) && fields.length > 0) f.keys.forEach((key, k) => { if (!fields.some((x) => x?.key === key)) report('field', id, `steps[${i}].fills[${j}].keys[${k}]`, `${f.form_id} has no field "${key}"`); });
+                    });
+                });
+            }
             if ('fields' in record) {
                 some('fields', record.fields);
                 record.fields.forEach((f, i) => { if (record.fields.findIndex((g) => g.key === f.key) !== i) report('field', id, `fields[${i}].key`, `"${f.key}" is another field's key`); });
@@ -187,12 +203,19 @@ export function validateCompliance(content: ComplianceContent, expects: readonly
                 if (steady !== undefined && (record.volatile || (rests === undefined && links.every((l) => kindOf.has(l.to))))) report('recheck', id, 'steady', 'a reason to stay, where nothing asks for one');
             }
 
+            if ('steps' in record) {
+                const first = links.flatMap((l) => (l.type === 'uses' ? again.get(l.to) ?? [] : [])).sort()[0];
+                if (first !== undefined && (record.volatile === false || (again.get(id) ?? '') > first)) report('recheck', id, 'recheck_by', `it names something that is looked at again on ${first}, so it is looked at no later`);
+            }
+
             const linkPaths = new Set(links.map((l) => l.path));
             const declared = record.not_claims ?? [];
             const texts = textsOf(record);
             for (const { path, text } of texts) {
                 if (text.trim() === '') report('blank', id, path, 'the text is blank');
                 if (!linkPaths.has(path)) for (const [named] of text.matchAll(ID_IN_TEXT)) if (!kindOf.has(named)) report('link', id, path, `names ${named}, which is no record`);
+                const figure = kind === 'guides' || kind === 'forms' ? figureIn(text) : null;
+                if (figure !== null) report('figure', id, path, `"${figure}" belongs in the obligation or requirement: name that instead`);
                 for (const claim of claimsIn(text, declared)) report('claim', id, path, `"${claim.word}" in "${claim.sentence}": say it without the word, or declare the sentence in not_claims with its reason`);
             }
             declared.forEach((d, i) => {

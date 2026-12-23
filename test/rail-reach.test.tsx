@@ -56,6 +56,11 @@ describe('every servable feature surface is reachable by a labelled control', ()
         expect(rail()).toMatch(/data-nav="genie:\/\/browser"[\s\S]*?>Browser</);
     });
 
+    it('Compliance is a row, named as its page names itself (Tynn #518)', () => {
+        expect(rail()).toMatch(/data-nav="genie:\/\/compliance"[\s\S]*?>Compliance</);
+        expect(rail({ available: railSurfacesFor(['dashboard']) })).not.toContain('genie://compliance');
+    });
+
     it('a row exists only when its surface is served — CONTROL: absent from a build that cannot serve it', () => {
         expect(rail({ available: railSurfacesFor(['dashboard']) })).not.toContain('genie://hosting');
     });

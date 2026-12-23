@@ -1,7 +1,8 @@
 /**
- * HOW A CONTROL'S TEST IS WORDED (Tynn #506), pure. An agent reads the controls while it works on a real repo, so
- * "delete the last backup and see" is an order to it. A test is told as what a PERSON does ("A person signs in as ..."),
+ * HOW WHAT AN AGENT READS IS WORDED (Tynn #506, #507), pure. An agent reads the controls while it works on a real repo, so
+ * "delete the last backup and see" is an order to it. A control's test is told as what a PERSON does ("A person signs in as ..."),
  * and one that does anything but read is marked as needing that person's go. validate.ts holds the content to both.
+ * A guide's step is said to the person, and one that changes something or tells somebody outside waits for a go too.
  */
 
 const VERBS = [
@@ -31,3 +32,35 @@ const ACT = new RegExp(
 
 /** Whether a person has to authorize the plan before it is done. */
 export const needsAGo = (method: string): boolean => ACT.test(method);
+
+/** The same acts, said to somebody ("send it"), as a guide's step says them; telling somebody outside is one too. */
+const ACT_TOLD = /\b(?:block|cut off|delete|deploy|destroy|disable|erase|hand (?:it|them|over)|install|isolate|notify|publish\w*|remove|restore|revoke|rotate|send|share|shut|signs?|submit|switch off|take away|tell (?:it|them)|turn off|upload|wipe)\b/i;
+
+/**
+ * Said to somebody, a question to anybody outside is a contact too ("ask them which", "call your insurer"). To ask yourself or
+ * the person who uses Genie is none, and neither is what others ask ("which report they ask for"). In doubt it is one.
+ */
+const CONTACT = new RegExp(
+    String.raw`(?:^|[.:;!?,]\s+|\b(?:then|and|or|also|first|next|now|please|to|may|can|could|should|must)\s+)`
+    + String.raw`(?:ask\s+(?!you\b|yourself\b|yourselves\b|the person\b(?!\s+(?:who|at|from|in)\b))|(?:contact|call|phone|email|request)\s+(?!it\b|details\b|persons?\b|lists?\b)|get (?:legal )?advice\b)`,
+    'i',
+);
+
+/** Whether a step of a guide has to wait for the person's yes. */
+export const stepNeedsAGo = (text: string): boolean => ACT.test(text) || ACT_TOLD.test(text) || CONTACT.test(text);
+
+const FIGURE = new RegExp(
+    [
+        String.raw`\b(?:\d[\d,.]*|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|thirty|sixty|ninety)[\s-](?:calendar |business |working )?(?:minute|hour|day|week|month|year)s?\b`,
+        String.raw`\b\d[\d,.]*\s?(?:%|(?:percent|people|persons|employees|residents|users|transactions)\b)`,
+        String.raw`[$€£]\s?\d`,
+        String.raw`(?:\b(?:Articles?|Sections?|CFR)|§)\s?\d`,
+    ].join('|'),
+    'i',
+);
+
+/**
+ * The legal figure a text repeats (a deadline, an amount, an article), or null. It belongs in the obligation or the
+ * requirement, with its source and its recheck date: a copy in a guide would stay when the record changes.
+ */
+export const figureIn = (text: string): string | null => FIGURE.exec(text)?.[0] ?? null;

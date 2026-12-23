@@ -51,9 +51,10 @@ const valid = (): ComplianceContent => ({
             id: 'GUIDE-INCIDENT',
             title: 'We had an incident',
             as_of: '2026-11-03',
-            volatile: false,
+            volatile: true,
+            recheck_by: '2027-01-31',
             when: 'Something happened and a clock may be running.',
-            steps: [{ title: 'Which clocks', text: 'Read the deadlines, then fill the log.', refs: ['OBL-EXAMPLE', 'CTRL-IR-01', 'FORM-INCIDENT'] }],
+            steps: [{ title: 'Which clocks', text: 'Read the deadlines, then fill the log.', needs_your_go: false, refs: ['OBL-EXAMPLE', 'CTRL-IR-01', 'FORM-INCIDENT'], fills: [{ form_id: 'FORM-INCIDENT', keys: ['first_alert'] }] }],
             source_ids: ['SRC-GENIE'],
         },
     ],
@@ -221,6 +222,17 @@ describe('dates', () => {
         expect(broken((c) => { Object.assign(c.requirements[0], { volatile: true, recheck_by: '2027-01-31' }); })).toEqual(['recheck REQ-EXAMPLE-01 steady']);
     });
 
+    it('a guide is looked at again no later than what it names', () => {
+        const problem = ['recheck GUIDE-INCIDENT recheck_by'];
+        expect(broken((c) => { c.guides[0].volatile = false; delete c.guides[0].recheck_by; })).toEqual(problem);
+        expect(broken((c) => { c.guides[0].recheck_by = '2027-02-01'; })).toEqual(problem);
+        expect(broken((c) => { c.guides[0].recheck_by = '2027-01-30'; })).toEqual([]);
+        // A control it names counts too.
+        expect(broken((c) => { Object.assign(c.controls[0], { volatile: true, recheck_by: '2026-12-31' }); })).toEqual(problem);
+        // Naming nothing that changes, it need not change.
+        expect(broken((c) => { c.guides[0].volatile = false; delete c.guides[0].recheck_by; c.guides[0].steps[0].refs = ['CTRL-IR-01']; })).toEqual([]);
+    });
+
     it('what a source changes is another source', () => {
         expect(broken((c) => { c.sources[1].amends = ['SRC-NOWHERE']; })).toEqual(['link SRC-EXAMPLE-FAQ amends[0]']);
         expect(broken((c) => { c.sources[1].amends = ['REQ-EXAMPLE-01']; })).toEqual(['link SRC-EXAMPLE-FAQ amends[0]']);
@@ -266,7 +278,7 @@ describe('the rest of a record', () => {
         ['obligations', 'OBL-EXAMPLE', ['title', 'nature', 'summary', 'applies_to', 'questions', 'questions[0].id', 'questions[0].ask', 'questions[0].no_means', 'deadlines', 'deadlines[0].who', 'deadlines[0].trigger', 'deadlines[0].notify', 'deadlines[0].within', 'answers[0].ask', 'answers[0].answer']],
         ['requirements', 'REQ-EXAMPLE-01', ['title', 'locator', 'summary']],
         ['controls', 'CTRL-IR-01', ['title', 'implementation', 'evidence', 'cadence', 'repo_signals', 'not_in_a_repo', 'requirement_ids', 'verification', 'verification.method', 'verification.synthetic_target', 'verification.positive_control']],
-        ['guides', 'GUIDE-INCIDENT', ['title', 'when', 'steps', 'steps[0].title', 'steps[0].text', 'steps[0].refs']],
+        ['guides', 'GUIDE-INCIDENT', ['title', 'when', 'steps', 'steps[0].title', 'steps[0].text', 'steps[0].refs', 'steps[0].fills[0].form_id', 'steps[0].fills[0].keys']],
         ['forms', 'FORM-INCIDENT', ['title', 'purpose', 'about', 'fields', 'fields[0].key', 'fields[0].label', 'fields[0].type']],
         ['sources', 'SRC-EXAMPLE-ACT', ['title', 'origin', 'publisher', 'read']],
     ])('required text that is missing, or is no text, is reported: %s', (kind, id, paths) => {
@@ -302,6 +314,34 @@ describe('the rest of a record', () => {
         expect(broken((c) => { c.controls[0].verification.needs_your_go = false; })).toEqual(['order CTRL-IR-01 verification.needs_your_go']);
         expect(broken((c) => { delete c.controls[0].verification.needs_your_go; })).toEqual(['order CTRL-IR-01 verification.needs_your_go']);
         expect(broken((c) => { Object.assign(c.controls[0].verification, { method: 'A person reads the list.', needs_your_go: false }); })).toEqual([]);
+    });
+
+    it('a guide\'s step that changes something or tells somebody outside waits for a go', () => {
+        const step = (edit: Loose) => broken((c) => { Object.assign(c.guides[0].steps[0], edit); });
+        expect(step({ text: 'Send the notice to the authority.' })).toEqual(['order GUIDE-INCIDENT steps[0].needs_your_go']);
+        expect(step({ text: 'Send the notice to the authority.', needs_your_go: true })).toEqual([]);
+        expect(step({ needs_your_go: undefined })).toEqual(['order GUIDE-INCIDENT steps[0].needs_your_go']);
+    });
+
+    it.each([
+        ['a guide\'s step', (c: Loose) => { c.guides[0].steps[0].text = 'Tell the authority within 72 hours.'; }, 'figure GUIDE-INCIDENT steps[0].text'],
+        ['when a guide is for', (c: Loose) => { c.guides[0].when = 'You have thirty days.'; }, 'figure GUIDE-INCIDENT when'],
+        ['a form\'s help', (c: Loose) => { c.forms[0].fields[0].help = 'Article 33 asks for it.'; }, 'figure FORM-INCIDENT fields[0].help'],
+    ])('a legal figure stays in its record, and is not repeated in %s', (_what, edit, problem) => {
+        expect(broken(edit)).toEqual([problem]);
+    });
+
+    it('CONTROL: the record itself says it', () => {
+        expect(valid().obligations[0]!.deadlines[0]!.within).toBe('72 hours');
+        expect(broken((c) => { c.requirements[0].summary = 'Tell the authority within 72 hours.'; })).toEqual([]);
+    });
+
+    it('a step fills fields that its form has', () => {
+        expect(broken((c) => { c.guides[0].steps[0].fills[0].keys.push('second_alert'); })).toEqual(['field GUIDE-INCIDENT steps[0].fills[0].keys[1]']);
+        expect(broken((c) => { c.guides[0].steps[0].fills[0].keys = []; })).toEqual(['blank GUIDE-INCIDENT steps[0].fills[0].keys']);
+        expect(broken((c) => { c.guides[0].steps[0].fills[0].form_id = 'FORM-GONE'; })).toEqual(['link GUIDE-INCIDENT steps[0].fills[0].form_id']);
+        expect(broken((c) => { c.guides[0].steps[0].fills[0].form_id = 'CTRL-IR-01'; })).toEqual(['link GUIDE-INCIDENT steps[0].fills[0].form_id']);
+        expect(broken((c) => { delete c.guides[0].steps[0].fills; })).toEqual([]);
     });
 
     it('CONTROL: a control no repo shows anything about has no repo signals', () => {

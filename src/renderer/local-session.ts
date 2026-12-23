@@ -17,7 +17,7 @@ export type WorkspaceProtocolKey = 'listRepos' | 'addRepo' | 'removeRepo' | 'rem
     | 'hibernate' | 'wake' | 'remove';
 type Workspaces = GenieBridge['workspaces'];
 type Agents = GenieBridge['agents'];
-type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'activityLog' | 'councils' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
+type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
 type Refusal = { ok: false; reason: string };
 type Connected = { ok: true } | Refusal;
 
@@ -345,6 +345,12 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             see: async (what) => (await requestBridge((bridge) => bridge.activityLog!.see(what))) === true,
             subscribe: (listener) => subscribe((bridge) => bridge.activityLog!.subscribe(listener)),
             probe: async (input) => (await requestBridge((bridge) => bridge.activityLog!.probe?.(input) ?? Promise.resolve(false))) === true,
+        },
+        // Compliance (Tynn #518): genie-host reads and writes the workspace's answers; this window asks.
+        compliance: {
+            scope: (id) => requestBridge((bridge) => bridge.compliance!.scope(id)),
+            record: (id, what) => requestBridge((bridge) => bridge.compliance!.record(id, what)),
+            answer: (id, given) => requestBridge((bridge) => bridge.compliance!.answer(id, given)),
         },
         onHeadroom: (listener) => subscribe((bridge) => bridge.onHeadroom!(listener)),
         accountRetry: (id) => requestBridge((bridge) => bridge.accountRetry!(id)),
