@@ -15,6 +15,7 @@
  *
  * One picture of each state. Prints a PASS/FAIL line per check, then `### toolchain-remove=PASS|FAIL`; exits non-zero on FAIL.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { execFileSync, spawn } from 'node:child_process';
@@ -125,17 +126,20 @@ class Cdp {
             this.#ws.send(JSON.stringify({ id, method, params }));
         });
     }
-    async evaluate(expression) {
-        const f = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    /** Fixed code, or a function with its values as arguments (cdp-call.mjs). */
+    async evaluate(code, ...args) {
+        const f = typeof code === 'function' ? await callFunction((method, params) => this.send(method, params), code, args)
+            : await this.send('Runtime.evaluate', { expression: code, returnByValue: true, awaitPromise: true });
         if (f.error) throw new Error(`CDP: ${JSON.stringify(f.error)}`);
         if (f.result.exceptionDetails) throw new Error(`page threw: ${f.result.exceptionDetails.exception?.description ?? '?'}`);
         return f.result.result.value;
     }
     close() { this.#ws.close(); }
 }
-async function waitFor(cdp, expression, ms = 30_000, every = 250) {
+/** Until the page says yes. `asked`: fixed code, or [function, ...its values]. */
+async function waitFor(cdp, asked, ms = 30_000, every = 250) {
     for (const until = Date.now() + ms; Date.now() < until;) {
-        if (await cdp.evaluate(expression)) return true;
+        if (await cdp.evaluate(...[asked].flat())) return true;
         await sleep(every);
     }
     return false;
@@ -143,15 +147,15 @@ async function waitFor(cdp, expression, ms = 30_000, every = 250) {
 /** A real mouse click on what the selector finds, scrolled into view first; false when the mouse would not reach it. */
 async function click(cdp, selector) {
     await closeWhatsNew((expression) => cdp.evaluate(expression));
-    const at = await cdp.evaluate(`(() => {
-        const el = document.querySelector(${JSON.stringify(selector)});
+    const at = await cdp.evaluate((sel) => {
+        const el = document.querySelector(sel);
         if (!el) return null;
         el.scrollIntoView({ block: 'center', inline: 'center' });
         const r = el.getBoundingClientRect();
         const x = r.left + r.width / 2, y = r.top + r.height / 2;
         const hit = document.elementFromPoint(x, y);
         return { x, y, reaches: Boolean(hit && (hit === el || el.contains(hit))), under: hit ? hit.outerHTML.slice(0, 120) : null };
-    })()`);
+    }, selector);
     if (!at) { note(`no ${selector} on the page`); return false; }
     if (!at.reaches) { note(`the mouse at ${selector} would reach: ${at.under}`); return false; }
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
@@ -213,9 +217,10 @@ async function shot(name) {
 }
 const row = (lang, v) => `[data-${lang}-version="${v}"]`;
 const button = (lang, v) => `${row(lang, v)} button[aria-label^="Remov"]`;
-const has = (selector) => `Boolean(document.querySelector(${JSON.stringify(selector)}))`;
+const has = (selector) => [(sel) => Boolean(document.querySelector(sel)), selector];
+const gone = (selector) => [(sel) => !document.querySelector(sel), selector];
 async function panel(lang) {
-    if (await cdp.evaluate(has('[data-panel-close]'))) { await click(cdp, '[data-panel-close]'); await sleep(400); }
+    if (await cdp.evaluate(...has('[data-panel-close]'))) { await click(cdp, '[data-panel-close]'); await sleep(400); }
     if (!(await click(cdp, `[data-select-tool="${lang}"]`)) || !(await waitFor(cdp, has(`[data-toolchain-panel="${lang}"]`), 10_000))) throw new Error(`the ${lang} panel did not open`);
 }
 /** From now on the page notes when a click lands and when "Removing" is first DRAWN (the frame after it is in the page). */
@@ -235,7 +240,7 @@ const ASKING = `(() => {
     void (async () => { while (window.__asked.on) { const at = performance.now(); await bridge.snapshot(); window.__asked.answers += 1; window.__asked.slowest = Math.max(window.__asked.slowest, performance.now() - at); await new Promise((r) => setTimeout(r, 50)); } })();
     return true;
 })()`;
-const seen = async (name) => JSON.parse(await cdp.evaluate(`JSON.stringify(window.${name})`));
+const seen = (name) => cdp.evaluate((key) => ({ ...window[key] }), name);
 
 let app = launch();
 let cdp = null;
@@ -253,10 +258,10 @@ try {
     const drawn = await seen('__removal');
     const took = drawn.click === null || drawn.shown === null ? null : Math.round(drawn.shown - drawn.click);
     check(took !== null && took <= 100, '1c-removing-is-drawn-within-100-ms-of-the-click', `${took} ms`);
-    check(await waitFor(cdp, `document.querySelector('[data-panel-busy="dotnet"]')?.textContent.includes('Removing .NET SDK ${SLOW}') === true`, 5_000), '1d-the-host-says-what-it-is-removing');
+    check(await waitFor(cdp, [(words) => document.querySelector('[data-panel-busy="dotnet"]')?.textContent.includes(words) === true, `Removing .NET SDK ${SLOW}`], 5_000), '1d-the-host-says-what-it-is-removing');
     await shot('2-removing');
     await click(cdp, button('dotnet', SLOW));
-    check(await waitFor(cdp, `!${has(row('dotnet', SLOW))}`, 60_000), '1e-the-row-is-gone');
+    check(await waitFor(cdp, gone(row('dotnet', SLOW)), 60_000), '1e-the-row-is-gone');
     check(said() === 1 && !existsSync(slowDir), '1f-two-clicks-were-one-removal', `${said()} started`);
     await shot('3-removed');
 
@@ -270,7 +275,7 @@ try {
     const quiet = await seen('__asked');
     const at = Date.now();
     await click(cdp, button('php', PHP));
-    check(await waitFor(cdp, `!${has(row('php', PHP))}`, 60_000, 50), '2c-the-big-version-left-the-list', `${Date.now() - at} ms after the click`);
+    check(await waitFor(cdp, gone(row('php', PHP)), 60_000, 50), '2c-the-big-version-left-the-list', `${Date.now() - at} ms after the click`);
     const left = asides();
     check(left.length === 1, '2d-its-files-are-still-going', `${left.length} set aside`);
     await shot('4-big-one-gone');
@@ -288,8 +293,8 @@ try {
         await sleep(1000);
         await click(cdp, button('php', USED));
         const refusal = `[data-php-refusal="${USED}"]`;
-        await waitFor(cdp, `!${has(row('php', USED))} || ${has(refusal)}`, 60_000);
-        const why = await cdp.evaluate(`document.querySelector(${JSON.stringify(refusal)})?.textContent ?? null`);
+        await waitFor(cdp, [(listed, why) => !document.querySelector(listed) || Boolean(document.querySelector(why)), row('php', USED), refusal], 60_000);
+        const why = await cdp.evaluate((sel) => document.querySelector(sel)?.textContent ?? null, refusal);
         note(`in use: ${why === null ? 'Windows let the folder go' : `it stayed, and the page says: ${why}`}`);
         check(why === null ? !existsSync(php(USED)) : /still uses its files/.test(why) && existsSync(php(USED)), '3a-in-use-ends-in-gone-or-in-why');
         await shot('5-in-use');
