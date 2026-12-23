@@ -7,6 +7,7 @@ import { comingStatus, type AgentRow, type Fidelity } from './dashboard-view.js'
 import type { ComingAgent } from './restore-states.js';
 import type { LiveSession } from './roster.js';
 import type { ProviderStopState } from './provider-stops.js';
+import type { StartFailure } from './claude-start-failure.js';
 import { repeatsCompaction, type TimedEvent } from './stream-view.js';
 import type { AttachmentRef, StreamEvent, ToolKind } from './stream-event.js';
 import type { Attachment } from './prompt-content.js';
@@ -159,6 +160,8 @@ export interface ChatContext {
     planView?: ChatPlanView;
     /** A turn its PROVIDER stopped (Tynn #859): the stop in words and how many times it has stopped for that reason. */
     stop?: ProviderStopView;
+    /** Claude Code did not start (Tynn #1218): the card with its own words and the button that fixes it. */
+    start?: StartFailure;
     /** An overload's retry waiting (Tynn #1060): when it fires, epoch ms, so the line counts down. Absent = none. */
     retryAt?: number;
 }

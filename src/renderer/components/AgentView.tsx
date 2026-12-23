@@ -72,6 +72,8 @@ import { turnCards } from '../../core/turn-cards.js';
 import type { StreamLayout } from '../../core/route.js';
 import { costWords } from '../../core/cost-words.js';
 import { ProviderQuote } from './ProviderQuote.js';
+import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
+import type { StartFix } from '../../core/claude-start-failure.js';
 
 /**
  * THE AGENT VIEW — the most important screen.
@@ -344,6 +346,8 @@ export interface AgentViewProps {
     onDesignLogin?: ((agentId: string) => void) | undefined;
     /** `Start` for a declared agent that is not running: start it (it reattaches rather than starting a second). */
     onStart?: ((agentId: string) => void) | undefined;
+    /** Claude Code did not start (Tynn #1218): the one button of its card. Absent = this window may not. */
+    onFixStart?: ((agentId: string, fix: StartFix) => Promise<StartFixAnswer>) | undefined;
     /** Why this agent's last start was refused (`AgentDetail.refusal`). */
     startRefusal?: string | null | undefined;
     /** It is a hold (`AgentDetail.refusalHeld`): the agent starts by itself, so it is drawn as progress. */

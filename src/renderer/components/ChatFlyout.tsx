@@ -41,6 +41,8 @@ import { applyChatInsert, type ChatInsert, type DraftHandle } from '../../core/p
 import { TurnStop } from './TurnStop.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { ProviderQuote } from './ProviderQuote.js';
+import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
+import type { StartFix } from '../../core/claude-start-failure.js';
 import { StartHeld } from './StartHeld.js';
 import { WorkspaceSwatch, useAgentColor, wsStyle } from '../workspace-colors.js';
 
@@ -334,6 +336,8 @@ export interface ChatFlyoutProps {
     onResumeLimit?: (() => void) | undefined;
     /** Signed out: `Log in` on the context line, with the provider's name. */
     onProviderLogin?: { provider: string; run: () => void } | undefined;
+    /** Claude Code did not start (Tynn #1218): the one button of its card. Absent = this window may not. */
+    onFixStart?: ((agentId: string, fix: StartFix) => Promise<StartFixAnswer>) | undefined;
     /** Its account paused by the provider: `Try again` on the context line, for every agent on that login. */
     onAccountRetry?: (() => void) | undefined;
     /** A tool was refused for want of Claude Design's login (#1081): `Log in to Claude Design` on the context line. */

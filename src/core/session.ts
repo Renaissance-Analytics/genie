@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto';
 import { SLEEPING_AFTER_IDLE_MS } from './agent-status.js';
 import { redockReorientation } from './redock.js';
 import { providerProblemWords } from './claude-cli-version.js';
+import { claudeStartFailure, shownLine, startProblemWords, type StartFailure } from './claude-start-failure.js';
 import { explainProviderStop, providerStopNote, type ProviderStopState } from './provider-stops.js';
 
 /**
@@ -648,6 +649,8 @@ export class AgentSession {
     #endedThisRun = 0;
     /** The provider's own words for why a turn did not finish. `null` when none did. */
     #failure: string | null = null;
+    /** Claude Code did not get through its start: why, its own last lines, how it ended (Tynn #1218). `null` = it did. */
+    #startFailure: StartFailure | null = null;
     /** How the provider process ended, as node reported it. `null` until it exits. */
     #exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
     /** When the parked approval was parked, by Genie's clock — the pill's `waiting on you 0:42`. `null` when nothing is parked. */
@@ -1144,6 +1147,11 @@ export class AgentSession {
     /** Why the last turn failed, in the provider's own words, or `null`. */
     get failure(): string | null {
         return this.#failure;
+    }
+
+    /** Claude Code did not get through its start (Tynn #1218): known once its process has ended. `null` otherwise. */
+    get startFailure(): StartFailure | null {
+        return this.#startFailure;
     }
 
     /** The exit code or signal node reported when the provider process ended; `null` while it has not. */

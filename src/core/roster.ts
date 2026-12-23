@@ -3,6 +3,7 @@ import type { GateView } from './rate-limit-gate.js';
 import type { CommsLink } from './comms.js';
 import type { Approval } from './approval.js';
 import type { AgentRow, Delivery } from './dashboard-view.js';
+import type { StartFailure } from './claude-start-failure.js';
 import type { AgentRecord } from './identity.js';
 import type { OverloadRetryState, TurnState } from './session.js';
 import type { ProviderExtensions } from './provider-commands.js';
@@ -118,6 +119,8 @@ export interface LiveSession {
         exit?: { code: number | null; signal: string | null } | null | undefined;
         /** When the failure was recorded, by Genie's clock. Absent = not reported (an older snapshot). */
         at?: number | null | undefined;
+        /** Claude Code did not start (Tynn #1218): why, its own last lines and how it ended. Absent = any other failure. */
+        start?: StartFailure | undefined;
     } | null;
     contextUsed: number | null;
     contextSize: number | null;
