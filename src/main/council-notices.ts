@@ -1,6 +1,6 @@
 import { CouncilError, type Proposal, type TallyReason } from '../core/council/index.js';
 import {
-    COUNCIL_ACKNOWLEDGE, COUNCIL_APPROVE, COUNCIL_DECK_PREFIX, COUNCIL_LET_RUN, COUNCIL_REJECT, COUNCIL_REMOVE, COUNCILS_STOPPED_DISMISS, COUNCILS_STOPPED_ID, councilDeckItem, councilsStoppedItem, sentence, type CouncilAsk, type CouncilItemInput, type Words,
+    COUNCIL_ACKNOWLEDGE, COUNCIL_APPROVE, COUNCIL_DECK_PREFIX, COUNCIL_LET_RUN, COUNCIL_REJECT, COUNCIL_REMOVE, COUNCILS_STOPPED_DISMISS, COUNCILS_STOPPED_ID, councilDeckItem, councilsStoppedItem, type CouncilAsk, type CouncilItemInput, type Words,
 } from '../core/council-deck.js';
 import { appSenderId, appSenderLabel, type AppSource } from '../core/app-inbox.js';
 import { COUNCIL_SOURCE, type CouncilMail, type Frame, type MailRole } from '../core/council-mail.js';
@@ -104,6 +104,8 @@ export class CouncilNotices {
     #faults = new Set<string>();
     #before: ReadonlySet<string> = new Set();
     #checked = false;
+    /** The latest reading of what waits for the owner: one begun before it shows nothing. */
+    #reading = 0;
     #running: Promise<void> | null = null;
     #again = false;
     #stopped = false;
@@ -154,11 +156,11 @@ export class CouncilNotices {
         const owner = this.#p.owner();
         // Not known yet: what is shown stays until it is.
         if (owner.kind === 'unknown') return;
-        if (owner.kind === 'none') return this.#show([], null);
+        if (owner.kind === 'none') { this.#reading += 1; return this.#show([], null); }
         let store: CouncilStore | null;
         try { store = this.#p.store(); } catch (error) { return this.#halt(words(error)); }
         // No council here, so nothing is owed.
-        if (!store) return this.#show([], null, owner.id);
+        if (!store) { this.#reading += 1; return this.#show([], null, owner.id); }
         if (!this.#checked || store.moved()) {
             const check = await store.verify();
             this.#checked = check.ok;
@@ -169,14 +171,24 @@ export class CouncilNotices {
         await this.#try('the open votes could not be read', async () => {
             for (const { council, ref } of store.open()) await this.#try(`the vote on ${ref} could not be closed`, async () => { if (store.proposal(council, ref)!.state === 'round_open') await store.settle(council, ref); });
         });
+        // THE PERSON FIRST, THEN THE MAIL (Tynn #1255): mail to a large council takes as long as it takes, and what was
+        // decided or is newly asked does not wait for it. Read again after, for what happened meanwhile.
+        await this.#ask(store, owner.id);
         await this.#try('what happened could not be read', () => this.#tellAll(store));
         if (this.#stopped) return;
-        await this.#try('what waits for the owner could not be read', async () => {
+        await this.#ask(store, owner.id);
+    }
+
+    /** Reads what waits for the owner, and shows it: not when it was overtaken by an answer or a later reading. */
+    async #ask(store: CouncilStore, owner: string): Promise<void> {
+        const reading = ++this.#reading;
+        const read = await this.#try('what waits for the owner could not be read', async () => {
             const asked: Asked[] = [];
-            const all = store.owed(owner.id);
+            const all = store.owed(owner);
             for (const owed of all) await this.#try(`${owed.about} could not be shown`, async () => { asked.push({ owed, input: await this.#input(owed) }); });
-            this.#show(asked, null, asked.length === all.length ? owner.id : null);
-        }) || (this.#readFor = null);
+            if (reading === this.#reading && !this.#stopped) this.#show(asked, null, asked.length === all.length ? owner : null);
+        });
+        if (!read && reading === this.#reading) this.#readFor = null;
     }
 
     /**
@@ -195,6 +207,7 @@ export class CouncilNotices {
     /** The councils stand still, and their owner is told so. */
     #halt(why: string): void {
         this.#fault(`they have stopped: ${why}`);
+        this.#reading += 1;
         this.#show([], this.#stop?.why === why ? this.#stop : { why, at: this.#stop?.at ?? (this.#p.now ?? Date.now)(), away: this.#stop?.away ?? false });
     }
 
@@ -314,20 +327,11 @@ export class CouncilNotices {
     }
 
     async #proposalWords(p: Proposal): Promise<Words> {
-        const name = this.#name(p.initiator), wrote = (what: string, text: string) => ({ label: `${name} wrote, ${what}`, text });
-        const list = (what: string, items: readonly string[]) => items.map((text, i) => wrote(items.length > 1 ? `${what} ${i + 1}` : what, text));
-        return {
-            who: name, held: await this.#held(p.initiator, wordsOf(p)), flagged: flagsIn(wordsOf(p)).length > 0,
-            lines: [wrote('title', p.title), wrote('summary', p.summary), wrote('what is voted on', p.approach), wrote('it touches', p.subjects.join(', ')), ...list('for it', p.pros), ...list('against it', p.cons), ...list('link', p.links)],
-        };
+        return { who: this.#name(p.initiator), title: p.title, held: await this.#held(p.initiator, wordsOf(p)), flagged: flagsIn(wordsOf(p)).length > 0 };
     }
 
     async #voteWords(v: SaidVote): Promise<Words> {
-        const name = this.#name(v.member), said = wordsIn(v);
-        const text = [
-            ...v.impacts.map((i) => `${i.severity} for ${i.target}${i.paths?.length ? ` (${i.paths.join(', ')})` : ''}${i.note ? `: ${i.note}` : ''}`), ...(v.reason ? [v.reason] : []), ...(v.alternative ? [`Instead: ${v.alternative}`] : []),
-        ].map(sentence).join(' ');
-        return { who: name, held: await this.#held(v.member, said), flagged: flagsIn(said).length > 0, lines: [{ label: `${name} objects`, text }] };
+        return { who: this.#name(v.member), title: null, held: await this.#held(v.member, wordsIn(v)), flagged: false };
     }
 
     /** THE PERSON'S ANSWER, from their Deck (deck-answer.ts, the only caller). A refusal is thrown in words, and the item stays. */
@@ -356,7 +360,15 @@ export class CouncilNotices {
             this.#show(this.#asked, this.#stop, this.#readFor);
             throw error;
         } finally { this.#answering.delete(key); }
-        await this.tick();
+        // RECORDED, SO IT IS GONE (Tynn #1255): from the Deck now, before anything is read again and before any mail, which
+        // the pass below sends without the person waiting for it. Mail that fails is tried again each pass, as ever.
+        this.#reading += 1;
+        this.#show(this.#asked.filter((a) => this.#keyOf(a.owed) !== key), this.#stop, this.#readFor);
+        await this.#try('what waits for the owner could not be read', async () => {
+            const store = this.#p.store(), owner = this.#p.owner();
+            if (store && owner.kind === 'person' && this.#stop === null) await this.#ask(store, owner.id);
+        });
+        void this.tick();
     }
 
     async #do(owed: Owed, optionId: string, note: string): Promise<void> {

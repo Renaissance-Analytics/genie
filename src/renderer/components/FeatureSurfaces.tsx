@@ -47,7 +47,7 @@ import type { ConnectProgress } from '../../core/connect-machine.js';
 import { TynnWorkstationRows, useOpenProgress } from './ConnectMenu.js';
 import type { Problem, ServiceForm, SiteFormDefaults } from '../../core/forms.js';
 import { chooseEngines, switchActiveWarning, type ServiceInstance } from '../../core/services.js';
-import { INBOX_DRAWER, mailpitInboxUrl, opensInDrawer } from '../../core/mailpit-name.js';
+import { INBOX_PAGE, mailpitInboxUrl, opensInInbox } from '../../core/mailpit-name.js';
 import { deleteDataVerdict, soleHolderOf } from '../../core/service-tenancy.js';
 import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from './AddForms.js';
 import { RowIconButton, RowMenu } from './RowMenu.js';
@@ -926,9 +926,9 @@ function sameScope(a: ServiceInstance, b: ServiceInstance): boolean {
     return a.scope.kind === b.scope.kind && (a.scope.kind === 'shared' || (b.scope.kind === 'dedicated' && a.scope.workspaceId === b.scope.workspaceId));
 }
 
-/** Where a Mailpit row's Open inbox goes: the drawer for Genie's own, else its web inbox at its .gen name (core/mailpit-name.ts). */
+/** Where a Mailpit row's Open inbox goes: the Inbox page for Genie's own, else its web inbox at its .gen name (core/mailpit-name.ts). */
 export function inboxUrlOf(i: ServiceInstance): string | null {
-    return opensInDrawer(i) ? INBOX_DRAWER : mailpitInboxUrl(i);
+    return opensInInbox(i) ? INBOX_PAGE : mailpitInboxUrl(i);
 }
 
 /**

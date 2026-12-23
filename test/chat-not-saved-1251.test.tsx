@@ -270,6 +270,15 @@ describe('in the chat and in the Agent view', () => {
         expect(chat(STATE, false)).not.toContain('data-action="save-chat"');
     });
 
+    it('in the Agent view it is above the columns, as wide as the page: beside them its words were one letter to a line', () => {
+        const html = view(STATE);
+        // The columns' own container: the page's header has one of its own, further up.
+        const columns = '<div class="@container flex min-h-0 flex-1">';
+        expect(html.split(columns)).toHaveLength(2);
+        expect(html.indexOf('data-stream-not-saved')).toBeGreaterThan(-1);
+        expect(html.indexOf('data-stream-not-saved')).toBeLessThan(html.indexOf(columns));
+    });
+
     it('the button says it is at work, then why it could not; the same reason is not said twice', async () => {
         let answer!: (a: { ok: true } | { ok: false; reason: string }) => void;
         const box = document.createElement('div'), root = createRoot(box);

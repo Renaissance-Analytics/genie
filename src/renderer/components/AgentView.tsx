@@ -1016,6 +1016,13 @@ function AgentViewBody({
                 </form>
             ) : null}
 
+            {/* As wide as the page: the stream between its two columns can be a few letters wide (Tynn #1251). */}
+            {active === 'stream' && session?.notSaved ? (
+                <div data-stream-not-saved="" className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2">
+                    <ChatNotSaved key={agent.id} state={session.notSaved} onSave={onSaveChat ? () => onSaveChat(agent.id) : undefined} />
+                </div>
+            ) : null}
+
             {/* A container: the Active plan column yields when the view itself is narrow (Tynn #1062). */}
             <div className="@container flex min-h-0 flex-1">
                 {index && indexCollapsed ? (
@@ -1108,11 +1115,6 @@ function AgentViewBody({
                              */}
                             {heldWords ? <StartHeld words={heldWords} retry={heldRetry} className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
                                 : <ProviderStartRefusal reason={startRefusal} {...(ops?.onChooseProviderProgram ? { onChoose: (provider: string) => ops.onChooseProviderProgram!(provider).then((r) => { if (r.ok) onStart?.(agent.id); return r; }) } : {})} />}
-                            {session?.notSaved ? (
-                                <div data-stream-not-saved="" className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2">
-                                    <ChatNotSaved key={agent.id} state={session.notSaved} onSave={onSaveChat ? () => onSaveChat(agent.id) : undefined} />
-                                </div>
-                            ) : null}
                             {session?.failure?.start ? (
                                 <div data-stream-error="" className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2">
                                     <StartFailureCard key={agent.id} failure={session.failure.start} onFix={onFixStart ? (fix) => onFixStart(agent.id, fix) : undefined} />

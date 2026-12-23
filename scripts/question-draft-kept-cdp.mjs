@@ -231,10 +231,11 @@ async function typeWhile(cdp, scope, happens, sign, words) {
 }
 /**
  * GENIE'S CARDS OVER THE DASHBOARD'S FOOT ("Asks: Cache"), raised by the app's own alert path right here: the real ones are gone
- * after 8 s, and what is checked is what a person can reach while they are up. Answers the cards' box.
+ * after 8 s, and what is checked is what a person can reach while they are up. Each is of a real question, by its id, so it goes
+ * with it as the real one does. Answers the cards' box.
  */
-async function cardsUp(details) {
-    await main.evaluate((ws, agent, said) => { for (const detail of said) window.genieAlertProbe({ kind: 'question', workspace: ws, agent, detail }); return true; }, WS.id, AGENT.key, details);
+async function cardsUp(questions) {
+    await main.evaluate((ws, agent, all) => { for (const [detail, deckId] of all) window.genieAlertProbe({ kind: 'question', workspace: ws, agent, detail, deckId }); return true; }, WS.id, AGENT.key, questions);
     await sleep(500);
     return main.evaluate(() => { const c = document.querySelector('[data-toast-column]'); const r = c?.getBoundingClientRect(); return r ? { cards: c.querySelectorAll('[data-alert-toast]').length, top: Math.round(r.top), bottom: Math.round(r.bottom) } : null; });
 }
@@ -333,8 +334,18 @@ try {
     const REGION_ROW = `[data-deck-item="${regionId}"]`;
     // Its badge on the agent's row opens what waits under it.
     const BADGE = `[data-waiting-badges="${AGENT.id}"] [data-waiting-badge]`;
-    await has(main, "the agent's badge", BADGE);
-    if (!(await main.evaluate((sel) => Boolean(document.querySelector(sel)), CACHE_ROW))) await click(main, BADGE);
+    // Pressed once, when the page has both and the badge stands still: the second one's arrival moves what is above it.
+    check('13b. the badge counts both', await waitOn(main, 'both on the badge', [(sel) => {
+        const el = document.querySelector(sel), r = el?.getBoundingClientRect(), at = r ? `${r.left},${r.top},${r.width}` : null, still = at !== null && at === window.badgeAt;
+        window.badgeAt = at;
+        return still && el.textContent.includes('2 questions');
+    }, BADGE], 30_000));
+    const badgeOpen = () => main.evaluate((sel) => document.querySelector(sel)?.getAttribute('aria-expanded') ?? null, BADGE);
+    if (!(await main.evaluate((sel) => Boolean(document.querySelector(sel)), CACHE_ROW))) {
+        const was = await badgeOpen(), pressed = await click(main, BADGE);
+        await sleep(500);
+        check('13c. one press on it opens what waits', pressed && was === 'false' && (await badgeOpen()) === 'true', { was, pressed, now: await badgeOpen() });
+    }
     check('14. both questions are on the Dashboard, under their agent', await has(main, 'the first', `${CACHE_ROW} [data-question-note="0"]`) && await has(main, 'the second', `${REGION_ROW} [data-question-note="0"]`));
     const order = () => main.evaluate((a, b) => { const x = document.querySelector(a), y = document.querySelector(b); return x && y ? (x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING ? 'first' : 'second') : null; }, CACHE_ROW, REGION_ROW);
     const orderBefore = await order();
@@ -345,7 +356,7 @@ try {
     check('17. on the Dashboard: every character is there, and the cursor is where it was', kept(deck.now, moved), deck.now);
     check('18. the version begun on is still the one shown, and the row says who changed it', /preview use\?/.test(deck.now.question ?? '') && /meridian changed this question/.test(deck.now.changed ?? ''), deck.now);
     // THE CARDS THAT SAY WHO ASKS stand over the page's foot, where this row is now. What is typed in and Answer stay clear of them.
-    const cards = await cardsUp(['Cache', 'Region']);
+    const cards = await cardsUp([['Cache', cacheId], ['Region', regionId]]);
     for (const key of [ARROW_LEFT, ARROW_RIGHT]) { await press(main, key); await sleep(150); }
     const noteOver = proof.seen.noteOver = { cards, note: await over(`${CACHE_ROW} [data-question-note="0"]`) };
     check('18b. CONTROL: cards are up over the page', cards !== null && cards.cards >= 2 && cards.bottom > cards.top, cards);
@@ -358,9 +369,19 @@ try {
     check('20. the agent is told which version was answered, with its wording and the pick', old !== null && /at version 2 now/.test(old) && /Which cache should the preview use\?/.test(old) && /Memory/.test(old) && old.includes(moved.want.text), old);
 
     check('21. the cursor is in the other question\'s note', await click(main, `${REGION_ROW} [data-question-note="0"]`));
+    // ITS CARD GOES WITH IT (Tynn #1255), and not only when its 8 seconds are over.
+    await cardsUp([['Region', regionId]]);
+    await main.evaluate(() => {
+        const up = () => [...document.querySelectorAll('[data-alert-toast]')].some((t) => t.textContent.includes('Asks: Region')), start = performance.now();
+        window.regionCard = up() ? null : 'never up';
+        const look = setInterval(() => { if (window.regionCard !== null) return clearInterval(look); if (!up()) window.regionCard = Math.round(performance.now() - start); }, 50);
+        return true;
+    });
     const gone = await typeWhile(main, REGION_ROW, () => agentCalls({ action: 'cancel', questionId: regionId }), '[data-question-left]', WORDS);
     const row = proof.seen.deckWithdrawn = await seen(main, REGION_ROW);
     check('22. withdrawn while typing on the Dashboard: every character is there, and the cursor is where it was', inTime(gone) && kept(row, gone), { arrivedAt: gone.arrivedAt, ...row });
+    const cardLeft = await main.evaluate(() => window.regionCard);
+    check('22a. and no card asks it any more: it went with the question', typeof cardLeft === 'number' && cardLeft < 7_000, cardLeft);
     await shot(main, '05-deck-withdrawn-while-typing');
     check('23. Close takes a click', await click(main, `${REGION_ROW} [data-action="question-let-go"]`));
     check('24. and only then it leaves', await waitOn(main, 'the row to go', [(sel) => !document.querySelector(sel), REGION_ROW], 10_000));
