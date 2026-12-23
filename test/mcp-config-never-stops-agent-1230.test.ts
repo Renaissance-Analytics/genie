@@ -232,6 +232,13 @@ describe('the sync: each file stands alone', () => {
         for (const other of ['claude', 'cursor', 'hooks'] as const) { expect(got[other]!.ok, other).toBe(true); expect(await read(files[other])).toContain(GENIE.url); }
     });
 
+    it('a workspace whose own folder is a link is written like any other', async () => {
+        const real = ws; ws = join(dir, 'linked'); await symlink(real, ws, process.platform === 'win32' ? 'junction' : 'dir');
+        const got = await run();
+        expect(Object.values(got).every((r) => r.ok), JSON.stringify(got)).toBe(true);
+        expect(await readFile(join(real, CLAUDE), 'utf8')).toContain(GENIE.url);
+    });
+
     it('a .gitignore that cannot be written is named, and the four are written', async () => {
         await mkdir(join(ws, '.gitignore'));
         const got = await run();

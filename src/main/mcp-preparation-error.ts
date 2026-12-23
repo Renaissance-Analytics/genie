@@ -7,7 +7,6 @@ const MESSAGES = {
     pending: 'A previous Tynn key request is unconfirmed. Review this agent’s keys in Tynn before trying again. No shared workspace credential was used.',
     storage: 'The private Tynn agent credential could not be read or saved. Unlock or start the keyring and check private storage, then restart. No shared workspace credential was used.',
     refused: 'Sign in to Tynn in Settings → Accounts and check this project’s agent access, then restart the agent. No shared workspace credential was used.',
-    config: 'Tynn MCP config could not be reconciled. Check .mcp.json, .cursor/mcp.json and .codex/config.toml; remove or rename a conflicting custom tynn entry, then restart. No shared workspace credential was used.',
     workspace: 'This agent’s workspace or Tynn project link is unavailable or changed. Check the workspace, then restart. No shared workspace credential was used.',
     cancelled: 'Tynn agent credential preparation was cancelled.',
     // THE WORKSPACE VERDICT AT LAUNCH (Tynn #364). Not Tynn's: the start reads the verdict again just before it spawns, and Codex is not started in a workspace not trusted.
