@@ -27,7 +27,7 @@ const rail = (collapsed: boolean, rateLevel: 'warning' | 'danger' = 'warning') =
         route="genie://dashboard"
         deckCount={3}
         workspaces={[ws({}), ws({ id: 'fancy', path: '/w/fancy', name: 'fancy', alert: false })]}
-        available={['dashboard', 'genie', 'hosting', 'browser', 'workspace', 'settings']}
+        available={['dashboard', 'genie', 'councils', 'hosting', 'browser', 'workspace', 'settings']}
         onNavigate={() => {}}
         onOpenBrowser={() => {}}
         onOpenProcesses={() => {}}
@@ -37,7 +37,7 @@ const rail = (collapsed: boolean, rateLevel: 'warning' | 'danger' = 'warning') =
         settingsAlert={{ label: 'Sign in to Tynn' }}
     />,
 );
-const DESTINATIONS = ['data-nav="genie://dashboard"', 'data-nav="genie://agent/genie"', 'data-nav="genie://hosting"', 'data-open-browser-window=""', 'data-nav="genie://settings"', 'data-workspace="tynn"', 'data-workspace="fancy"'];
+const DESTINATIONS = ['data-nav="genie://dashboard"', 'data-nav="genie://agent/genie"', 'data-nav="genie://councils"', 'data-nav="genie://hosting"', 'data-open-browser-window=""', 'data-nav="genie://settings"', 'data-workspace="tynn"', 'data-workspace="fancy"'];
 const classes = (open: string) => (/\sclass="([^"]*)"/.exec(open)?.[1] ?? '').split(/\s+/);
 /** The text a screen reader reads from markup: every aria-hidden element (and what is inside it) left out. */
 const heard = (inner: string): string => {

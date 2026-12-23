@@ -148,7 +148,9 @@ describe('the capability table', () => {
         expect(capabilityOf('activityLog.see')).toBe('read');
         expect(capabilityOf('activityLog.probe')).toBe('local');
         // 204 with `workspaces.moveCancel` (Tynn #1140): a write, workspace-scoped, the host owner's only, like the move it stops.
-        expect(REMOTE_METHODS.length).toBe(204);
+        // 207 with the councils (Tynn #867): `councils.overview` and `councils.proposal` (reads) and `councils.act` (a write).
+        expect(REMOTE_METHODS.length).toBe(207);
+        expect((['councils.overview', 'councils.proposal', 'councils.act'] as const).map((m) => capabilityOf(m))).toEqual(['read', 'read', 'write']);
         expect(capabilityOf('workspaces.moveCancel')).toBe('write');
         expect(WORKSPACE_SCOPED_METHODS).toContain('workspaces.moveCancel');
         expect(capabilityOf('workspaces.movePreview')).toBe('read');

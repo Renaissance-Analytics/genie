@@ -108,11 +108,11 @@ import { upgradeHost as runHostUpgrade, type HostUpgradeStep } from '../core/hos
 import { hostBehind, hostUpdateOffered, hostUpdateRunning, runHostUpdate, type HostUpdateStep } from '../core/host-update-offer.js';
 import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
 import { webSocketTransport } from './ws-transport.js';
-import { MOBILE_PATH, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHash, mobilePhase, mobileView, previewKind, previewMime, reconnectDelay, type MobileEntry } from '../core/mobile.js';
+import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHash, mobilePhase, mobileView, previewKind, previewMime, reconnectDelay, type MobileEntry } from '../core/mobile.js';
 import { offerKeep, phonePlatform } from '../core/pairing-guide.js';
 import { answerDeckForm } from './deck-answer.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
-import { MobileAgent, MobileConnecting, MobileFileView, MobileFiles, MobilePair, MobileShell, type MobilePreview } from './components/MobileShell.js';
+import { MobileAgent, MobileConnecting, MobileCouncils, MobileFileView, MobileFiles, MobilePair, MobileShell, type MobilePreview } from './components/MobileShell.js';
 import type { ChatThread } from './components/ChatFlyout.js';
 import type { AgentOpsProps } from './components/AgentView.js';
 import type { WorkspaceOpsProps } from './components/Workspace.js';
@@ -1018,6 +1018,9 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
             />
         );
     }
+    if (view.kind === 'councils') {
+        return <MobileCouncils bridge={bridge.councils} council={view.council} proposal={view.ref} onNavigate={(route) => go(councilsOnPhone(route))} onLeave={() => go({ kind: 'home', workspaceId: null })} />;
+    }
     if (view.kind === 'files') {
         const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
         return <MobileFilesScreen bridge={bridge} workspaceId={view.workspaceId} workspaceName={ws?.name ?? view.workspaceId} path={view.path} file={view.file === true} go={go} />;
@@ -1038,6 +1041,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
             selectedWorkspace={view.kind === 'home' ? view.workspaceId : null}
             onSelectWorkspace={(workspaceId) => { window.history.replaceState(null, '', `${window.location.pathname}${mobileHash({ kind: 'home', workspaceId })}`); setHash(window.location.hash); }}
             onOpenFiles={(workspaceId) => go({ kind: 'files', workspaceId, path: '' })}
+            onOpenCouncils={(route) => go(councilsOnPhone(route))}
             agents={{
                 rows: snapshot.workspaces === null ? null : snapshot.agents,
                 onOpen: agentList.onOpen,
@@ -2315,6 +2319,7 @@ function DesktopApp({ bridge }: AppProps) {
         { id: 'go-dashboard', label: 'Open the Dashboard', run: () => navigate('genie://dashboard') },
         // The Deck merged into the Dashboard (Tynn #730): what needs the person is the Dashboard's "Needs you" view.
         { id: 'go-needs-you', label: 'Show what needs me', run: () => { setDashboardFilter('needsYou', true); navigate('genie://dashboard'); } },
+        { id: 'go-councils', label: 'Open Councils', run: () => navigate('genie://councils') },
         { id: 'go-hosting', label: 'Open Hosting', run: () => navigate('genie://hosting') },
         { id: 'go-settings', label: 'Open Settings', run: () => navigate('genie://settings') },
         { id: 'add-workspace', label: 'Add a workspace…', run: () => previewAdd() },
@@ -2553,6 +2558,7 @@ function DesktopApp({ bridge }: AppProps) {
                 const next = route.replace(/[?&]chat=[^&]*/, '').replace(/[?&]pin=[^&]*/, '');
                 navigate(next);
             }}
+            councils={resolvedBridge?.councils}
             onChatAgent={(id) => { setChatPick(id); activityLog.see({ agentId: id }); }}
             onOpenAgent={(id) => {
                 // OPENING SHOWS IT (q_04ce323c, 2026-11-01): main starts nothing here — a running agent's session is the

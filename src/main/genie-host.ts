@@ -311,6 +311,7 @@ import { readV1Settings } from './v1-settings.js';
 import { Store } from './store.js';
 import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
+import { CouncilPage, councilsOwnAnswers } from './council-page.js';
 import { workspaceEnv } from './workspace-env.js';
 import { dotEnvTargets } from '../core/dotenv.js';
 import { nodeMissingWorkspaces } from './missing-workspaces.js';
@@ -967,6 +968,9 @@ async function main(): Promise<void> {
         // What no council may be told: the workspace's variables, and the .env files of its folders and its sites (Tynn #865).
         env: (workspaceId) => workspaceEnv(shellEnv(workspaceId), [...new Set([hostRegistry.workspace(workspaceId)?.path, ...dotEnvTargets(hostingNow?.sites.list() ?? [], workspaceId)].filter((dir) => dir !== undefined))]),
     });
+    /** The councils page (Tynn #867), once what it asks is there; and who hears that something of theirs changed. */
+    let councilPageNow: CouncilPage | null = null;
+    const councilChanges = new Set<() => void>();
     void tynnOpening.then((account) => { account.onChange(() => { void councils.recheck(); }); void councils.recheck(); }, () => {});
     workspacesListeners.add(() => { void councils.recheck(); });
     // GITHUB'S ACCOUNT (P3.4 cut c): its tokens and the authenticated git are here, and never cross to a window.
@@ -1538,9 +1542,12 @@ async function main(): Promise<void> {
                 // The account chips (Tynn #895): this host's book, for every client, window or not.
                 ...accountsOwnAnswers(() => accountsPortNow),
                 // The activity history (Tynn #1139): this host's log, for every client, each person's own seen state.
-                ...activityLogOwnAnswers(activityPort) },
+                ...activityLogOwnAnswers(activityPort),
+                // The councils (Tynn #867), for every client that may see them.
+                ...councilsOwnAnswers(() => councilPageNow) },
             // ...and the word to every client that it changed (activity-log, signal only), so each reads it again.
             activityLog,
+            councils: { onChange: (listener) => { councilChanges.add(listener); return () => { councilChanges.delete(listener); }; } },
             // Another machine's Take Over window closed: its TUI ends, or its sign-in is cancelled (Tynn #896).
             takeOverEnded: (terminalId) => { takeOverService.ended(terminalId); logins?.cancel(terminalId); hostScratchTerminals.windowClosed(terminalId); },
             // Every remote method and event, window or not (host-alone-api.ts; Tynn #898: none is sent to a window).
@@ -2441,6 +2448,17 @@ async function main(): Promise<void> {
     securityNotices.onChange(() => phoneRegistry.touch());
     tynnApprovals.onChange(() => phoneRegistry.touch());
     councilNotices.onChange(() => phoneRegistry.touch());
+    councilPageNow = new CouncilPage({
+        store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, owner: () => councilOwner(tynnAccountNow),
+        stopped: () => councilNotices.stoppedBy(), check: () => councilNotices.tick(),
+        agent: (id) => hostRegistry.anyAgent(id), agents: () => hostRegistry.listAgents(),
+        workspaces: () => [...hostRegistry.workspaceSlugs()].map(([id, slug]) => ({ id, slug })), env: (workspaceId) => councils.env(workspaceId),
+    });
+    const councilsChanged = (): void => { for (const listener of [...councilChanges]) listener(); };
+    councils.onChange(councilsChanged);
+    // That they stopped or run again, and who is signed in: neither is written in them.
+    councilNotices.onChange(councilsChanged);
+    void tynnOpening.then((account) => { account.onChange(councilsChanged); councilsChanged(); }, () => {});
     // What this host can measure itself: mail agents have not collected, the OS agent working, and GitHub blocking (its own
     // GitHub account, Tynn #959). Flows in flight are the window's to say (Tynn #551 notes it); with no window they read none.
     phoneRegistry.setSignals(() => ({

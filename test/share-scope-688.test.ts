@@ -223,6 +223,12 @@ const FAMILIES: Record<string, readonly Row[]> = {
         row('activityLog.list', 'allow'),
         row('activityLog.see', 'allow', [{ all: true }]),
     ],
+    // The councils (Tynn #867) hold what agents of other workspaces proposed and voted.
+    'the councils': [
+        row('councils.overview', 'refuse'),
+        row('councils.proposal', 'refuse', ['ui-kit', 'UI-0001']),
+        row('councils.act', 'refuse', [{ kind: 'check' }]),
+    ],
     inbox: [
         // A file to one of ITS agents, by id; another workspace's agent, or a name the host would resolve anywhere, is not.
         row('inbox.sendFile', 'allow', [A, 'hi', 'a.txt', 'aGk='], [[B, 'hi', 'a.txt', 'aGk='], ['bolt@fancy', 'hi', 'a.txt', 'aGk='], ['bolt', 'hi', 'a.txt', 'aGk=']]),
