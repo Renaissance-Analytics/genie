@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { providerStarts, spawnHostPids } from '../scripts/launcher-row-lib.mjs';
+import { hostsSince, providerStarts, spawnHostPids } from '../scripts/launcher-row-lib.mjs';
 
 /*
  * WHICH NEW stub-codex PROCESSES ARE AGENTS' PROVIDERS (beta.68 gate 1217-093159-cf9bd4, linux/host-update-rollback 15c).
@@ -44,6 +44,23 @@ describe('providerStarts: agents\' providers, and the host\'s identity reads apa
         const split = providerStarts([seen(13014, 12100, APP_SERVER), seen(13090, 13078, APP_SERVER)], new Set([12042, ...spawnHostPids(log)]));
         expect(split.identityReads.map((p) => p.pid)).toEqual([13014]);
         expect(split.providers.map((p) => p.pid)).toEqual([13090]);
+    });
+
+    it('an agent whose supervisor got the OLD host’s pid still counts (run 1223-211101-23c770: 7112 under 8908, the host before the update)', () => {
+        const before = '[genie-host] 2026-12-23T21:41:03.925Z spawn host ready pid=5704 profile=supervised (a child of genie-host)\n';
+        const log = `${before}[genie-host] 2026-12-23T21:44:00.963Z spawn host ready pid=7940 profile=supervised (a child of genie-host)\n`;
+        const newHosts = hostsSince(6784, log, before.length);
+        expect([...newHosts]).toEqual([6784, 7940]);
+        const seenNow = [seen(7112, 8908, APP_SERVER), seen(5252, 5704, APP_SERVER), seen(9500, 8200, APP_SERVER), seen(9900, 7940, APP_SERVER), seen(9901, 6784, APP_SERVER)];
+        const split = providerStarts(seenNow, newHosts);
+        expect(split.providers.map((p) => p.pid)).toEqual([7112, 5252, 9500]);
+        expect(split.identityReads.map((p) => p.pid)).toEqual([9900, 9901]);
+        // Over the whole update the old host's reads are reads still; what is known to be a provider stays one.
+        const whole = providerStarts([...seenNow, seen(4000, 8908, APP_SERVER)], new Set([8908, 5704, ...newHosts]), new Set(split.providers.map((p) => p.key)));
+        expect(whole.providers.map((p) => p.pid)).toEqual([7112, 5252, 9500]);
+        expect(whole.identityReads.map((p) => p.pid)).toEqual([9900, 9901, 4000]);
+        // A log begun anew is read whole.
+        expect([...hostsSince(6784, log, 9_999)]).toEqual([6784, 5704, 7940]);
     });
 
     it('a process seen without its command line is never excused', () => {
