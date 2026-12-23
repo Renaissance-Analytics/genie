@@ -186,6 +186,13 @@ describe('in the host: no account paid per use becomes the active one without th
         await w.over();
         expect(w.active).toEqual([]);
     });
+    it('a signed-out one nobody knows the payment of signs in first: what it is paid by is known after', async () => {
+        const w = world('unknown', { signedInNow: async () => false });
+        expect(await w.s.switchTo(B)).toEqual({ ok: true });
+        w.logins[0]!.resolve({ signedIn: true });
+        await w.over();
+        expect([w.active, w.said.at(-1)![0]]).toEqual([[], expect.stringContaining('Genie does not know how it is paid')]);
+    });
     it('a yes given while it signs in is heard', async () => {
         const w = world();
         await w.s.signIn(B);
@@ -270,6 +277,11 @@ describe('in the windows', () => {
         expect(badge(pop.querySelector(`[data-account="${D}"]`))!.getAttribute('title')).toContain('does not know how this account is paid');
         expect(badge(pop.querySelector(`[data-account="${B}"]`))!.getAttribute('title')).not.toContain('does not know');
         expect(pop.textContent).not.toContain('API usage');
+    });
+    it('one that is signed out is only said to be paid per use when that is known', () => {
+        const out = live({ signedIn: false, billing: 'none', method: 'none', plan: null });
+        const both = accountsView([KNOWN[1]!, { ...KNOWN[3]!, configDir: '/g/d' }], [], { claude: B }, { [B]: out, [D]: out })[0]!;
+        expect(both.accounts.map((a) => [a.label, a.perUse])).toEqual([['Team API', 'known'], ['Odd', undefined]]);
     });
     it('they are not among the accounts to switch to next, but under a heading of their own', async () => {
         const pop = await popover(A);
