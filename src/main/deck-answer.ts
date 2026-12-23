@@ -8,6 +8,7 @@ import { HUMAN } from '../core/inbox.js';
 import type { AttentionStore } from './attention-store.js';
 import type { HostsSyncResult } from './hosts-file.js';
 import type { InboxStore } from './inbox-store.js';
+import type { ComplianceFiles } from './compliance-files.js';
 import type { TynnApprovals } from './tynn-approvals.js';
 import { TYNN_APPROVE } from '../core/tynn-approvals.js';
 import { runReachSetup } from './site-reach-open.js';
@@ -31,6 +32,8 @@ export interface DeckAnswerPorts {
     readonly approvals: { resolve(id: string, choice: 'allow' | 'deny'): boolean | Promise<boolean>; dismissExpired?(id: string): boolean | Promise<boolean> };
     /** What agents asked Tynn for (Tynn #1184). Absent or undefined = this caller may not decide one. */
     readonly tynnApprovals?: Pick<TynnApprovals, 'answer' | 'isWaiting'> | undefined;
+    /** Compliance files git would commit (Tynn #511). Absent or undefined = this caller may not answer for them. */
+    readonly complianceDoor?: Pick<ComplianceFiles, 'answer'> | undefined;
     readonly inbox: Pick<InboxStore, 'unread' | 'receive'>;
     readonly deliverToAgent?: ((agentId: string, text: string) => boolean | Promise<boolean>) | undefined;
     readonly trustCertificate?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -206,6 +209,10 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             break;
         case 'dismiss-php-patch':
             if (!ports.phpPatchNotices?.dismiss(command.id)) throw new Error(`no PHP update item ${command.id}`);
+            break;
+        case 'answer-compliance':
+            if (!ports.complianceDoor) throw new Error('only the owner of this Genie can answer this');
+            await ports.complianceDoor.answer(command.id, command.optionId);
             break;
         case 'attach':
             if (!ports.attach) throw new Error('this Genie keeps no record of what it could not restore; nothing was done');
