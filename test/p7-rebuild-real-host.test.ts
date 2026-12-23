@@ -7,7 +7,8 @@ import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DeckItem } from '../src/core/deck.js';
 import { parseHostRecord, type HostRecord } from '../src/core/engine-protocol.js';
-import { agentRecord, mintAgentId } from '../src/core/identity.js';
+import { agentRecord, mintAgentId, type AgentId } from '../src/core/identity.js';
+import { threadLogFile } from '../src/core/thread-store.js';
 import { TYNN_HOST } from '../src/core/tynn.js';
 import { connectSocket } from '../src/main/engine-launch.js';
 import { classifyDataPath } from '../src/main/data-root.js';
@@ -72,6 +73,20 @@ async function startHost(home: string, keyFile: string): Promise<Running> {
 async function stopHost(host: Running): Promise<void> {
     if (host.child.exitCode === null) { host.child.kill('SIGKILL'); await new Promise((done) => host.child.once('exit', done)); }
     await sleep(300);
+}
+
+/**
+ * THE KNOWN STATE THE OLD MACHINE IS STOPPED IN (Tynn #1222): mail wakes its agent, and that agent's session writes its thread
+ * log. When it does is the machine's to decide, so the host is stopped only once the log holds a whole row.
+ */
+async function wokenAgentsLog(host: Running, agent: { readonly id: AgentId; readonly name: string }): Promise<void> {
+    const file = threadLogFile(join(host.home, 'runtime', 'sessions'), agent.id);
+    const deadline = Date.now() + 90_000;
+    while (!(await readFile(file, 'utf8').catch(() => '')).includes('\n')) {
+        if (host.child.exitCode !== null) throw new Error(`genie-host exited ${host.child.exitCode} before ${agent.name} wrote its thread log:\n${host.log()}`);
+        if (Date.now() > deadline) throw new Error(`the mail did not wake ${agent.name}: no thread log in 90 s:\n${host.log()}`);
+        await sleep(50);
+    }
 }
 
 /** A window on that host: the engine link, and main's own protocol client tunnelled over it (genie-host-process.test.ts). */
@@ -181,6 +196,7 @@ beforeAll(async () => {
     machineList = manifest.machine;
     const { DATA_ROOT_RULES } = await import('../src/main/data-root.js');
     atStart = DATA_ROOT_RULES.filter((r) => r.atStart === true).map((r) => r.path);
+    await wokenAgentsLog(host, agents[0]!);
     await stopHost(host);
     // WHAT A HOST THAT WAS KILLED MID-WRITE LEAVES in the threads folder, put there on purpose (gate 1124-052313-102a95 met
     // one by chance: a lock being taken while this file listed the folder): a lock, a lock being taken, a temp file.
