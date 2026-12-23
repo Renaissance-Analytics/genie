@@ -29,6 +29,6 @@ export async function answerWaiting(features: Pick<GenieBridge['features'], 'act
     } catch (error) {
         // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
         const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
-        return isDeckItemGone(reason) ? { state: 'done' } : { state: 'failed', why: reason };
+        return isDeckItemGone(reason) ? { state: 'gone' } : { state: 'failed', why: reason };
     }
 }
