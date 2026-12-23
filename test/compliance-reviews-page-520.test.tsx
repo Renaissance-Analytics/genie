@@ -153,8 +153,16 @@ describe('a review, from Run to its report', () => {
         g.reply('wren', 'x');
         await until('step two', () => /Step 2 of 2/.test(at(`${card(TWO)} [data-review-running]`)?.textContent ?? ''));
         expect(at(`${card(TWO)} [role="progressbar"]`)!.getAttribute('aria-valuenow')).toBe('1');
-        g.limited('wren', Date.now() + 60_000);
-        await until('it is paused', () => /Paused/.test(at(`${card(TWO)} [data-review-running]`)?.textContent ?? ''));
+    });
+
+    it.each([[1, 26, 'The repo answered one question. Genie asks you the other 26.'], [3, 1, 'The repo answered 3 questions. Genie asks you the other one.'], [0, 27, 'The repo alone answered nothing. Genie asks you the other 27.'], [2, 0, 'The repo answered 2 questions.']])('one that hands in answers says how many (%i, %i), as no warning and with no report', async (found, asked, words) => {
+        const g = await genie();
+        g.runs.end(g.runs.begin('shop', { flow: GAP, title: 'Gap review', by: 'person', agent: 'wren' }, 1), { kind: 'answers', found, asked });
+        await runs(g);
+        const said = at(`${card()} [data-review-ended="answers"]`)!;
+        expect([said.textContent, /warning/.test(said.className)]).toEqual([words, false]);
+        expect(at(`${card()} [data-action="open-report"]`)).toBeNull();
+        expect(at('[data-run-end="answers"]')!.textContent).toContain(words);
     });
 
     it('Stop stops it: it says a person did, there is no report, and it can be run again', async () => {

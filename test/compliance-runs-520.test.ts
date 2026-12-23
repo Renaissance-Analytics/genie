@@ -52,8 +52,8 @@ describe('a person runs a review', () => {
         const g = await genie();
         expect(await seen(g)).toMatchObject({ agent: 'wren', history: [], older: 0, unread: null, lost: false, reviews: [{ id: GAP, title: 'Gap review', running: null, last: null, report: null }, { id: TWO }] });
         await run(g);
-        expect(g.prompts).toEqual([{ to: 'agent-wren', text: 'Look at the controls.' }]);
-        expect((await gap(g)).running).toMatchObject({ by: 'person', agent: 'wren', started: `${TODAY}T10:00:00.000Z`, done: 0, total: 1, paused: null, stopping: false });
+        expect(g.prompts).toEqual([{ to: 'agent-wren', text: expect.stringContaining('Look at the controls.') }]);
+        expect((await gap(g)).running).toMatchObject({ by: 'person', agent: 'wren', started: `${TODAY}T10:00:00.000Z`, done: 0, total: 1, stopping: false });
         expect((await seen(g)).history).toEqual([]);
         g.reply('wren', one);
         const after = await over(g);
@@ -82,16 +82,6 @@ describe('a person runs a review', () => {
         g.reply('wren', findings('two-steps', { id: 'CTRL-GOV-01', state: 'seen', text: 'A list' }));
         await until('it is over', async () => (await two()) === null);
         expect(await readdir(REPORTS())).toEqual([`${TODAY}-two-steps.md`]);
-    });
-
-    it('while its agent is at its limit it reads as paused, with when that ends, and then as running again', async () => {
-        const g = await genie();
-        await run(g);
-        g.limited('wren', 1_798_000_000_000);
-        await until('it is paused', async () => (await gap(g)).running?.paused != null);
-        expect((await gap(g)).running!.paused).toEqual({ until: 1_798_000_000_000 });
-        g.limited('wren', null);
-        await until('it goes on', async () => (await gap(g)).running?.paused === null);
     });
 
     it('not without an agent, not twice, not one Genie does not bring, not where Genie may not run; each says so', async () => {
@@ -164,17 +154,15 @@ describe('a guest runs one, through a link that may write', () => {
 });
 
 describe('a person stops one', () => {
-    it('it says a person stopped it, it leaves no report whatever comes back, and its agent is told to leave it', async () => {
+    it('it says a person stopped it, and it leaves no report whatever comes back; the workspace\'s agent was asked nothing, so it is told nothing', async () => {
         const g = await genie();
         await run(g);
         expect(await g.host.stop('shop', GAP)).toEqual({ ok: true });
         const after = await over(g);
         expect(after).toMatchObject({ report: null, last: { by: 'person', end: { kind: 'stopped' } } });
         g.reply('wren', one);
-        await until('the mail', () => g.mails.length === 1);
-        expect(g.mails).toEqual([{ to: 'agent-wren', text: expect.stringMatching(/A person stopped it.*no report.*Do not go on/) }]);
         await new Promise((r) => setTimeout(r, 50));
-        expect([existsSync(REPORTS()), (await seen(g)).history.map((h) => h.end.kind)]).toEqual([false, ['stopped']]);
+        expect([existsSync(REPORTS()), (await seen(g)).history.map((h) => h.end.kind), g.mails]).toEqual([false, ['stopped'], []]);
         // It can be run again at once.
         await run(g);
         expect((await gap(g)).running).not.toBeNull();
@@ -218,8 +206,9 @@ describe('the history has every run, by how it ended', () => {
         expect(await ends(() => g.reply('wren', 'I looked around.'))).toEqual({ kind: 'no_report', reason: expect.stringMatching(/not a report/) });
         expect(await ends(() => g.reply('wren', findings('gap-review', { id: 'CTRL-GOV-01', state: 'seen', text: 'It is compliant' })))).toEqual({ kind: 'no_report', reason: expect.stringMatching(/reads as a result/) });
         expect(await ends(() => g.reply('wren', findings('two-steps', { id: 'CTRL-GOV-01', state: 'seen', text: 'A list' })))).toEqual({ kind: 'no_report', reason: expect.stringMatching(/another review/) });
-        expect(await ends(() => g.quits('wren'))).toEqual({ kind: 'no_report', reason: expect.stringMatching(/wren stopped/) });
-        expect((await seen(g)).history.map((h) => h.end.kind)).toEqual(Array(4).fill('no_report'));
+        expect(await ends(() => g.quits('wren'))).toEqual({ kind: 'no_report', reason: expect.stringMatching(/ended by itself/) });
+        expect(await ends(() => g.fails('wren', 'usage limit reached'))).toEqual({ kind: 'no_report', reason: expect.stringMatching(/usage limit reached/) });
+        expect((await seen(g)).history.map((h) => h.end.kind)).toEqual(Array(5).fill('no_report'));
         expect(existsSync(REPORTS())).toBe(false);
         // The repo is told nothing of it: a run without a report is this Genie's to know.
         expect(await readdir(join(dir, 'shop'))).toEqual([]);
@@ -233,6 +222,24 @@ describe('the history has every run, by how it ended', () => {
         expect(await gap(next)).toMatchObject({ running: null, report: null, last: { by: 'person', end: { kind: 'interrupted', reason: expect.stringMatching(/Genie stopped/) } } });
         await next.runs.flushed();
         expect(await gap(await genie())).toMatchObject({ last: { end: { kind: 'interrupted' } } });
+    });
+
+    it('nor does a Genie that quits write down how it ended: its session goes, and the next start says interrupted', async () => {
+        const g = await genie();
+        await run(g);
+        g.engine.stop();
+        await until('the run is over', () => g.service.builtins()!.inFlightCount() === 0);
+        await g.runs.flushed();
+        expect(await gap(await genie())).toMatchObject({ running: null, last: { end: { kind: 'interrupted' } } });
+    });
+
+    it('a run that handed in answers is kept with how many, and one that does not say how many is no run', async () => {
+        const g = await genie();
+        const end = (e: unknown) => g.runs.end(g.runs.begin('shop', { flow: GAP, title: 'Gap review', by: 'person', agent: 'wren' }, 1), e as never);
+        end({ kind: 'answers', found: 2 }); end({ kind: 'answers', found: 1, asked: 26 });
+        await g.runs.flushed();
+        expect((await gap(await genie())).last!.end).toEqual({ kind: 'answers', found: 1, asked: 26 });
+        expect(await (await genie()).runs.of('shop')).toHaveLength(1);
     });
 
     it('a report that waits for a person: then it is there, or says they chose not to save it, or that Genie stopped meanwhile', async () => {

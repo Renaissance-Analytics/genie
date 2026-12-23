@@ -10,6 +10,8 @@ import type { IsoDate } from './types.js';
 
 export type RunEnd =
     | { readonly kind: 'report'; readonly report: string }
+    /** It handed in answers about the workspace and no report: how many the repo gave, and how many Genie asks a person (Tynn #515). */
+    | { readonly kind: 'answers'; readonly found: number; readonly asked: number }
     /** It ended, and the report waits for a person: git would commit it (Tynn #511). */
     | { readonly kind: 'waits' }
     | { readonly kind: 'no_report'; readonly reason: string }
@@ -35,8 +37,6 @@ export interface ReviewRun {
 export interface RunProgress {
     readonly done: number;
     readonly total: number;
-    /** Its agent is at its provider's limit: when that ends, or null when that is not known. */
-    readonly paused: { readonly until: number | null } | null;
     readonly stopping: boolean;
 }
 
@@ -58,6 +58,7 @@ export const reviewOf = (flow: string): string => flow.replace(/^builtin:/, '');
 export const KEPT_RUNS = 50;
 
 const isText = (v: unknown, most: number): v is string => typeof v === 'string' && v !== '' && v.length <= most;
+const isCount = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** `undefined`: not an end. */
@@ -67,6 +68,7 @@ function endOf(given: unknown): RunEnd | null | undefined {
     switch (given.kind) {
         case 'waits': case 'stopped': return { kind: given.kind };
         case 'report': return isText(given.report, 200) ? { kind: 'report', report: given.report } : undefined;
+        case 'answers': return isCount(given.found) && isCount(given.asked) ? { kind: 'answers', found: given.found, asked: given.asked } : undefined;
         case 'no_report': case 'interrupted': return isText(given.reason, 20_000) ? { kind: given.kind, reason: given.reason } : undefined;
         default: return undefined;
     }

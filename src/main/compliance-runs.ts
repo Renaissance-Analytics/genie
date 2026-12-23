@@ -45,7 +45,7 @@ export class ComplianceRuns {
     begin(workspaceId: string, run: Pick<ReviewRun, 'flow' | 'title' | 'by' | 'agent'>, total: number): string {
         const id = randomUUID();
         this.#runs.set(workspaceId, [{ id, ...run, started: new Date(this.#now()).toISOString(), end: null }, ...(this.#runs.get(workspaceId) ?? [])]);
-        this.#progress.set(id, { done: 0, total, paused: null, stopping: false });
+        this.#progress.set(id, { done: 0, total, stopping: false });
         this.#changed(workspaceId, true);
         return id;
     }

@@ -132,7 +132,7 @@ export const FORMS: readonly Form[] = [
     // Incidents and recovery
     {
         id: 'FORM-INCIDENT', title: 'The log of an incident', ...SEEN,
-        purpose: 'What happened, what you know and what you guess, kept from the first minute.',
+        purpose: 'What happened, what you know and what you guess, kept from the first minute. Legal analysis may have to be kept apart from it.',
         fields: [
             must('name', 'A short name'),
             must('lead', 'Who leads, and who stands in'),
@@ -156,10 +156,10 @@ export const FORMS: readonly Form[] = [
         about: ['CTRL-IR-01', 'CTRL-IR-02', 'CTRL-IR-04'], source_ids: ['SRC-NIST-61', 'SRC-GENIE'],
     },
     {
-        id: 'FORM-NOTICE', title: 'One clock after an incident', ...SEEN,
-        purpose: 'One law or contract, and whom it may have you tell. One form for each, because their clocks start and end at different moments.',
+        id: 'FORM-NOTICE', title: 'One deadline after an incident', ...SEEN,
+        purpose: 'One deadline of one law or contract, and whom it may have you tell. One form for each: a law can have several for one incident, and each is counted from its own moment.',
         fields: [
-            must('rule', 'Which law or contract', 'The id of the obligation, or the contract and its clause.'),
+            must('rule', 'Which law or contract', 'The id of the obligation and which of its deadlines, or the contract and its clause.'),
             must('who', 'Who has to tell', 'You, or a customer you have to tell so that it can.'),
             must('whom', 'Who is told'),
             must('trigger', 'What starts the clock'),

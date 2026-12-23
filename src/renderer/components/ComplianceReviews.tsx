@@ -29,10 +29,11 @@ const clock = (at: number | string): string => new Date(at).toLocaleTimeString([
 const Panel = ({ id, children }: { id: string; children: ReactNode }) => <div data-compliance-panel={id} role="tabpanel" className="flex flex-col gap-4">{children}</div>;
 const NotRead = ({ reviews, touch }: { reviews: Reviews; touch: boolean }) => (reviews.read.state === 'failed' ? <Failed data-reviews-failed="" reason={reviews.read.reason} onAgain={reviews.again} touch={touch} /> : <Reading />);
 
-const END_ICON: Readonly<Record<RunEnd['kind'], string>> = { report: 'file-text', waits: 'pause', no_report: 'circle-alert', stopped: 'square', interrupted: 'circle-alert' };
+const END_ICON: Readonly<Record<RunEnd['kind'], string>> = { report: 'file-text', answers: 'list-checks', waits: 'pause', no_report: 'circle-alert', stopped: 'square', interrupted: 'circle-alert' };
 const endWords = (end: RunEnd): string | null => {
     switch (end.kind) {
         case 'report': return null;
+        case 'answers': return `${end.found === 0 ? 'The repo alone answered nothing.' : `The repo answered ${end.found === 1 ? 'one question' : `${end.found} questions`}.`}${end.asked === 0 ? '' : ` Genie asks you ${end.asked === 1 ? 'the other one' : `the other ${end.asked}`}.`}`;
         case 'waits': return 'It ended, and its report waits for a person.';
         case 'stopped': return 'A person stopped it, so there is no report.';
         case 'no_report': case 'interrupted': return end.reason;
@@ -55,7 +56,7 @@ export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly,
                 <section className="flex flex-col gap-3">
                     <h2 className="flex items-center gap-2 text-sm font-semibold"><Icon name="history" size="sm" className="text-[var(--fg-2)]" />History</h2>
                     <Timeline animated={false}>
-                        {value.history.map((h) => <Timeline.Item key={h.key} date={h.on} color={h.end.kind === 'report' ? 'blue' : h.end.kind === 'stopped' ? 'zinc' : 'amber'}><Run row={h} touch={touch} onReport={onReport} /></Timeline.Item>)}
+                        {value.history.map((h) => <Timeline.Item key={h.key} date={h.on} color={h.end.kind === 'report' || h.end.kind === 'answers' ? 'blue' : h.end.kind === 'stopped' ? 'zinc' : 'amber'}><Run row={h} touch={touch} onReport={onReport} /></Timeline.Item>)}
                     </Timeline>
                     {value.older > 0 ? <p className={MUTED}>{`${value.older} older not shown.`}</p> : null}
                 </section>
@@ -97,7 +98,7 @@ function Review({ review, reviews, agent, canStop, touch, onReport }: { review: 
                 </div>
                 {running !== null ? <Running now={running} title={review.title} /> : null}
                 {ended !== null ? (
-                    <p data-review-ended={ended.kind} role="status" className={`flex items-start gap-2 text-[13px] ${ended.kind === 'stopped' ? 'text-[var(--fg-2)]' : 'text-[var(--warning)]'}`}>
+                    <p data-review-ended={ended.kind} role="status" className={`flex items-start gap-2 text-[13px] ${ended.kind === 'stopped' || ended.kind === 'answers' ? 'text-[var(--fg-2)]' : 'text-[var(--warning)]'}`}>
                         <Icon name={END_ICON[ended.kind]} size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{endWords(ended)}</span>
                     </p>
                 ) : null}
@@ -117,7 +118,6 @@ function Running({ now, title }: { now: NonNullable<SeenReview['running']>; titl
                 {steps ? <span>{`Step ${Math.min(now.done + 1, now.total)} of ${now.total}`}</span> : null}
                 <span className="flex items-center gap-1"><Icon name="bot" size="xs" />{now.agent}</span>
                 <span>{`since ${clock(now.started)}, started by ${WHO[now.by]}`}</span>
-                {now.paused !== null ? <span className="text-[var(--warning)]">{`Paused at its provider's limit${now.paused.until === null ? '' : ` until ${clock(now.paused.until)}`}`}</span> : null}
             </p>
         </div>
     );
