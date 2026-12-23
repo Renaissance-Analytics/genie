@@ -259,7 +259,7 @@ function Suspended({ member: m, council, state }: { member: MemberFace; council:
         <Said tone="warn" icon="triangle-alert" mark="suspended" action={council.cannot === null ? (
             <Button type="button" size="xs" color="red" icon="user-minus" data-council-remove={m.id} loading={state.busy === `remove-member/${m.id}`} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'remove-member', council: council.id, member: m.id }); }}>Remove</Button>
         ) : null}>
-            <b className="font-semibold">{m.name}</b> is suspended: {m.suspended}. No vote can start on {m.blocks}{m.waiting.length ? `; ${m.waiting.join(', ')} waits` : ''}. If it comes back in Genie, this goes by itself.
+            <b className="font-semibold">{m.name}</b> is suspended: {m.suspended}. No vote can start on {m.blocks}{m.waiting.length ? `; ${m.waiting.join(', ')} ${m.waiting.length === 1 ? 'waits' : 'wait'}` : ''}. If it comes back in Genie, this goes by itself.
         </Said>
     );
 }

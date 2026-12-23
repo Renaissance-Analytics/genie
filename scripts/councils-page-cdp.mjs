@@ -523,13 +523,16 @@ try {
     check(await press('[data-council-remove]') && Boolean(await until('it to leave', async () => !(await has('[data-council-says="suspended"]')))) && (await ev(`document.querySelectorAll('[data-council-member]').length`)) === 2, '9-remove-ends-it');
     check((await waitingHere()).length === 0, '9a-and-nothing-waits-any-more', JSON.stringify(await waitingHere()));
     await shot('14-council-with-its-proposals');
-    // APPROVED OVER OBJECTIONS TOO FEW TO STOP IT: the card's one answer is on the page while the page is open.
+    // APPROVED OVER OBJECTIONS TOO FEW TO STOP IT: the card's one answer is on the page while the page is open. Two must object
+    // here from now on, so that one major objection does not stop it; a minor one never does, and is put to nobody.
+    const looser = await ev(async (council) => { const c = (await window.genieTest.councils.overview()).councils.find((x) => x.slug === council), [w] = c.settings.workflows; return window.genieTest.councils.act({ kind: 'set-workflow', council: c.id, version: w.version, workflow: { ...w.rules, blocking_threshold: 2 } }); }, slug);
+    check(looser?.ok === true, '9i-two-must-object-from-now-on', JSON.stringify(looser));
     const few = await propose({ title: 'Shorter class names' });
     await goTo(`genie://councils/${slug}/${few}`);
     await press(START);
     await seen('[data-council-state="round_open"]');
     await vote('planner', few, 'approve');
-    await vote('checker', few, 'object', { impacts: [{ target: 'the docs', severity: 'minor', note: 'Two examples are out of date.' }], reason: 'They can follow later.' });
+    await vote('checker', few, 'object', { impacts: [{ target: 'the docs', severity: 'major', note: 'Two examples are out of date.' }], reason: 'They can follow later.' });
     check(Boolean(await seen('[data-council-answer="acknowledge"]')) && (await cardsOf(few)) === 0, '9e-what-only-the-card-could-answer-is-on-the-page', await textOf('[data-council-says="waits"]'));
     await top();
     await shot('14-acknowledge-on-the-page');
