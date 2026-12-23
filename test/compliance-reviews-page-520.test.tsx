@@ -142,6 +142,10 @@ describe('a review, from Run to its report', () => {
         await click(`${card()} [data-action="open-report"]`);
         await until('the report', () => at(`[data-report="${TODAY}-gap-review"]`) !== null);
         expect(at('[data-compliance-tab="findings"]')!.getAttribute('aria-selected')).toBe('true');
+        // What the repo shows is closed in a first report; its detail is one click away (Tynn #516).
+        expect(at('[data-finding="CTRL-GOV-01"]')!.textContent).toContain('Seen in the repo');
+        expect(at('[data-finding="CTRL-GOV-01"]')!.textContent).not.toContain('A list is kept in docs/services.md');
+        await click('[data-finding="CTRL-GOV-01"] [data-action="toggle-finding"]');
         expect(at('[data-finding="CTRL-GOV-01"]')!.textContent).toContain('A list is kept in docs/services.md');
     });
 

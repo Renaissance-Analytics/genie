@@ -245,6 +245,7 @@ try {
     servers.push(proxy);
     let tunnels = 0;
     proxy.on('connect', (req, client, head) => {
+        client.on('error', () => client.destroy());
         if (!(req.url ?? '').startsWith('tynn.ai:')) { client.end('HTTP/1.1 502 Only Tynn Here\r\n\r\n'); return; }
         tunnels += 1;
         const up = netConnect(fakePort, '127.0.0.1', () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up); });

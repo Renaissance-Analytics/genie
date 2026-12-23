@@ -466,6 +466,38 @@ fn after_a_rollback_each_agents_state_is_what_the_host_says() {
 
 // --- the launcher's own update: the pipe handed over, or the old one kept ---------------------------------------------
 
+/// The licence and notices beside the launcher (Tynn #1202): a self-update replaces Genie.exe alone, so the new launcher puts
+/// its own beside it, once the old one has gone.
+#[test]
+fn the_licence_and_notices_beside_the_launcher_become_the_new_builds() {
+    let base = temp_dir("u-notices");
+    let (from, to) = (base.join("build"), base.join("beside"));
+    std::fs::create_dir_all(&from).unwrap();
+    std::fs::create_dir_all(&to).unwrap();
+    for f in genie_launcher::notices::FILES {
+        std::fs::write(from.join(f), format!("new {f}")).unwrap();
+    }
+    std::fs::write(to.join("LICENSE"), "old").unwrap();
+    std::fs::write(to.join("Genie.exe"), "the program").unwrap();
+    assert_eq!(genie_launcher::notices::refresh(&from, &to), Vec::<String>::new());
+    for f in genie_launcher::notices::FILES {
+        assert_eq!(std::fs::read_to_string(to.join(f)).unwrap_or_default(), format!("new {f}"));
+    }
+    assert_eq!(std::fs::read_to_string(to.join("Genie.exe")).unwrap(), "the program");
+    assert_eq!(std::fs::read_dir(&to).unwrap().count(), 4, "nothing else is left there");
+    // One the build does not hold leaves the old one; one that cannot be put there is said, and the others are still put.
+    std::fs::remove_file(from.join("NOTICE")).unwrap();
+    std::fs::write(from.join("LICENSE"), "newer").unwrap();
+    std::fs::write(from.join("THIRD-PARTY-NOTICES"), "newer").unwrap();
+    std::fs::remove_file(to.join("LICENSE")).unwrap();
+    std::fs::create_dir_all(to.join("LICENSE").join("in-the-way")).unwrap();
+    let said = genie_launcher::notices::refresh(&from, &to);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("LICENSE"), "{said:?}");
+    assert_eq!(std::fs::read_to_string(to.join("NOTICE")).unwrap(), "new NOTICE");
+    assert_eq!(std::fs::read_to_string(to.join("THIRD-PARTY-NOTICES")).unwrap(), "newer");
+}
+
 /// The launcher as installed, run from there: on Linux `<code>/launcher/<OLD>/genie` (with `~/.local/bin/genie` in the
 /// test's own home), on Windows a copy standing for the NSIS folder's Genie.exe.
 fn installed_launcher(base: &Path, r: &Roots, key: &ed25519_dalek::SigningKey) -> PathBuf {
@@ -496,7 +528,9 @@ fn self_update_ready(name: &str, program_bytes: Vec<u8>, extra: &[(&str, &str)])
     }
     let exe = installed_launcher(&base, &r, &key);
     let feed = Feed::start(&base.join("feed"));
-    write_package(&feed.dir, &key, &Package::new("launcher", NEW, vec![(launcher_executable_name().into(), program_bytes)]));
+    let mut held = vec![(launcher_executable_name().to_string(), program_bytes)];
+    held.extend(genie_launcher::notices::FILES.iter().map(|f| (f.to_string(), format!("{f} of {NEW}").into_bytes())));
+    write_package(&feed.dir, &key, &Package::new("launcher", NEW, held));
     feed.publish("launcher", NEW, false);
     let mut c = launcher_reading(&r, &key, &feed, Some(&exe), extra);
     c.env("HOME", base.join("home")).env_remove("XDG_DATA_HOME");
@@ -529,6 +563,9 @@ fn a_launcher_self_update_hands_over_the_pipe_and_the_old_one_exits() {
     if cfg!(windows) {
         assert!(exe.is_file(), "Genie.exe is where every shortcut points");
         wait_for("Genie.exe.old is cleared once the old launcher has gone", 15, || !exe.with_file_name("Genie.exe.old").exists());
+        wait_for("the licence and notices beside Genie.exe are the new build's", 15, || {
+            genie_launcher::notices::FILES.iter().all(|f| std::fs::read_to_string(exe.with_file_name(f)).map_or(false, |t| t == format!("{f} of {NEW}")))
+        });
     } else {
         let link = std::fs::read_link(base.join("home/.local/bin/genie")).expect("~/.local/bin/genie");
         assert_eq!(link, r.code.join("launcher").join(NEW).join("genie"), "the link points at the new build");
@@ -561,6 +598,7 @@ fn a_new_launcher_that_does_not_take_the_pipe_is_ended_and_the_old_one_kept() {
     if cfg!(windows) {
         assert_eq!(std::fs::read(&exe).unwrap(), before, "Genie.exe is the old launcher again");
         assert!(!exe.with_file_name("Genie.exe.old").exists(), "nothing is left beside it");
+        assert!(genie_launcher::notices::FILES.iter().all(|f| !exe.with_file_name(f).exists()), "nor the notices of the build that was not kept");
     } else {
         let link = std::fs::read_link(base.join("home/.local/bin/genie")).expect("~/.local/bin/genie");
         assert_eq!(link, r.code.join("launcher").join(OLD).join("genie"), "the link points at the old build again");

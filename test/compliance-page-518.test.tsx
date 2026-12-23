@@ -167,6 +167,24 @@ describe('the first visit', () => {
         expect(inGroup('unresolved')).toHaveLength(SHIPPED.obligations.length);
     });
 
+    const listed = () => at('[data-compliance-group="unresolved"] [data-action="toggle-group"]')?.textContent;
+
+    it('"All questions" counts every question there is: the number answered and open together, once one is answered', async () => {
+        await page();
+        expect(listed()).toBe(`All questions${QUESTIONS}`);
+        await click(at('[data-compliance-next] [data-answer="yes"]'));
+        await until('the next question', () => asking() !== FIRST.id);
+        expect(at('[data-compliance-next]')!.textContent).toContain(`1 answered, ${QUESTIONS - 1} open`);
+    });
+
+    it('a question that decides two obligations is counted once, and an obligation with three questions is three', async () => {
+        const q = (id: string) => ({ question_id: `Q-${id}` as const, ask: `${id}?` });
+        const obligation = (id: string, asks: ReturnType<typeof q>[]) => ({ id: `OBL-${id}` as const, title: id, nature: 'law' as const, standing: 'unresolved' as const, because: [], open: asks, as_of: '2026-01-02', may_be_out_of_date: false });
+        const scope = { profile: { state: 'none' as const }, work: [], left_out: [], obligations: [obligation('A', [q('ONE'), q('TWO'), q('THREE')]), obligation('B', [q('ONE')])] };
+        await page({ bridge: { ...bridgeTo(), scope: async () => ({ ok: true, scope }) } });
+        expect(listed()).toBe('All questions3');
+    });
+
     it('shows the day the content was checked', async () => {
         await page();
         expect(at('[data-compliance-checked]')!.textContent).toMatch(/2026-\d\d-\d\d to 2026-\d\d-\d\d/);
