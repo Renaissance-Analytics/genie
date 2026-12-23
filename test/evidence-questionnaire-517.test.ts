@@ -208,6 +208,11 @@ describe('an evidence plan for chosen controls', () => {
         expect(Object.fromEntries((await table(g, `${PLAN_REPORT}.2`)).map((r) => [r.key, r.change]))).toEqual({ 'CTRL-GOV-01': 'same', 'CTRL-GOV-02': 'new', 'CTRL-IAM-02': 'changed' });
         const file = await readFile(at(`${PLAN_REPORT}.2`), 'utf8');
         for (const line of [/Changed: CTRL-IAM-02/, /New: CTRL-GOV-02/, /The same: CTRL-GOV-01/]) expect(file).toMatch(line);
+        // What was left out this time is said, and a questionnaire is compared with none.
+        await run(g, PLAN, { controls: [{ id: 'CTRL-GOV-01' }] }, [SAID]);
+        expect(await g.host.report('shop', `${PLAN_REPORT}.3`)).toMatchObject({ ok: true, table: { compared: true, gone: [control('CTRL-GOV-02').title, control('CTRL-IAM-02').title], others: 0, rows: [{ change: 'same' }] } });
+        for (let i = 0; i < 2; i++) await run(g, ASKED, { questions: 'Do you?' }, [{ answers: [] }]);
+        expect(await g.host.report('shop', `${ASKED_REPORT}.2`)).toMatchObject({ ok: true, table: { compared: false, gone: [], rows: [{ change: null }] } });
     });
 
     it('no control, one there is not, one twice, or an owner that is no name is refused before anything runs', async () => {

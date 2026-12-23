@@ -8,6 +8,7 @@ import type { Obligation, ObligationNature } from '../../core/compliance/types.j
 import { complianceView, mendWords, nextQuestion, type AskedQuestion, type ComplianceBridge, type LeftOutGroup, type RecordReply } from '../../core/compliance-view.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
 import { ComplianceFindingsTab, ComplianceGuidesTab, ComplianceRunsTab } from './ComplianceReviews.js';
+import type { Drafts } from './ComplianceTables.js';
 import { Actions, Failed, MUTED, ReadAgainButton, Reading, ROW, STALE, thumb, WHO, WHO_ICON } from './compliance-parts.js';
 import type { WaitingAnswered } from '../deck-answer.js';
 import { useCompliance, type Answering, type Compliance, type Unsaved } from '../use-compliance.js';
@@ -84,13 +85,17 @@ export function ComplianceSurface({ workspaceId, workspaces, onPickWorkspace, ..
 const TABS = [['workspace', 'This workspace'], ['runs', 'Runs'], ['findings', 'Findings'], ['guides', 'Guides']] as const;
 type Tab = (typeof TABS)[number][0];
 
-/** One workspace's, whole: another one starts from nothing, so no answer is ever drawn under the wrong name. The tab stays. */
+/**
+ * One workspace's, whole: another one starts from nothing, so no answer is ever drawn under the wrong name. The tab stays, and
+ * so does what somebody typed for a Flow (Tynn #517), each workspace's under its own name.
+ */
 export function ComplianceBody(props: ComplianceBodyProps) {
     const [tab, setTab] = useState<Tab>('workspace');
-    return <Workspace key={props.workspaceId} {...props} tab={tab} onTab={setTab} />;
+    const drafts = useRef<Drafts>(new Map());
+    return <Workspace key={props.workspaceId} {...props} tab={tab} onTab={setTab} drafts={drafts.current} />;
 }
 
-function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpenFile, ask, waiting = null, onAnswerWaiting, tab, onTab }: ComplianceBodyProps & { readonly tab: Tab; readonly onTab: (tab: Tab) => void }) {
+function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpenFile, ask, waiting = null, onAnswerWaiting, tab, onTab, drafts }: ComplianceBodyProps & { readonly tab: Tab; readonly onTab: (tab: Tab) => void; readonly drafts: Drafts }) {
     const host = useCompliance(bridge, workspaceId);
     const asked = useWaiting(waiting, readOnly === null ? onAnswerWaiting : undefined, host);
     const [report, setReport] = useState<string | null>(null);
@@ -117,7 +122,7 @@ function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpen
                         {reading.scope.profile.state === 'not_known' ? <NotKnown reason={reading.scope.profile.reason} host={host} touch={touch} onOpenFile={onOpenFile} ask={readOnly === null ? ask : undefined} /> : <Scoped host={host} scope={reading.scope} readOnly={readOnly} touch={touch} />}
                     </div>
                 )
-            ) : tab === 'runs' ? <ComplianceRunsTab {...shared} after={asked.after} readOnly={readOnly !== null} onReport={open} />
+            ) : tab === 'runs' ? <ComplianceRunsTab {...shared} after={asked.after} readOnly={readOnly !== null} drafts={drafts} onReport={open} />
             : tab === 'findings' ? <ComplianceFindingsTab {...shared} after={asked.after} asked={report} onReport={setReport} onRuns={() => onTab('runs')} onOpenFile={onOpenFile} />
             : <ComplianceGuidesTab {...shared} />}
         </div>

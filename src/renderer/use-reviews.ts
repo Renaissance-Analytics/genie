@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ComplianceBridge, ReviewsReply, RunReply } from '../core/compliance-view.js';
+import type { ComplianceBridge, FlowGiven, ReviewsReply, RunReply } from '../core/compliance-view.js';
 import { NOT_THERE, saidOf, wordsOf } from './use-compliance.js';
 
 /**
@@ -37,7 +37,8 @@ export interface Reviews {
     readonly busy: { readonly flow: string; readonly what: 'run' | 'stop' } | null;
     /** `during`: the start of the run that was going once the host had answered; null, none was. */
     readonly refused: { readonly flow: string; readonly what: 'run' | 'stop'; readonly reason: string; readonly during: string | null } | null;
-    readonly run: (flow: string) => void;
+    /** `given`: what the person filled in, for a Flow that needs it. */
+    readonly run: (flow: string, given?: FlowGiven) => void;
     readonly stop: (flow: string) => void;
 }
 
@@ -52,12 +53,12 @@ export function useReviews(bridge: ComplianceBridge | undefined, workspaceId: st
     useEffect(() => bridge?.onRuns((id) => { if (id === workspaceId) void again(); }), [bridge, workspaceId, again]);
     useEffect(() => { if (after !== null) void again(); }, [after, again]);
 
-    const press = useCallback((what: 'run' | 'stop', flow: string): void => {
+    const press = useCallback((what: 'run' | 'stop', flow: string, given?: FlowGiven): void => {
         if (!bridge || pressed.current) return;
         pressed.current = true;
         setBusy({ flow, what });
         setRefused(null);
-        void bridge[what](workspaceId, flow).catch((error: unknown): RunReply => ({ ok: false, reason: wordsOf(error) })).then(async (got) => {
+        void (what === 'stop' ? bridge.stop(workspaceId, flow) : given === undefined ? bridge.run(workspaceId, flow) : bridge.run(workspaceId, flow, given)).catch((error: unknown): RunReply => ({ ok: false, reason: wordsOf(error) })).then(async (got) => {
             // What holds now is read before the button is itself again, so it is never offered for what is under way.
             await again();
             pressed.current = false;
@@ -66,5 +67,5 @@ export function useReviews(bridge: ComplianceBridge | undefined, workspaceId: st
             setRefused(got.ok ? null : { flow, what, reason: saidOf(got.reason), during: now?.started ?? null });
         });
     }, [bridge, workspaceId, again]);
-    return { read, again: useCallback(() => { void again(); }, [again]), busy, refused, run: useCallback((flow) => press('run', flow), [press]), stop: useCallback((flow) => press('stop', flow), [press]) };
+    return { read, again: useCallback(() => { void again(); }, [again]), busy, refused, run: useCallback((flow, given) => press('run', flow, given), [press]), stop: useCallback((flow) => press('stop', flow), [press]) };
 }
