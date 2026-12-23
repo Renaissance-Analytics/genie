@@ -132,7 +132,7 @@ export function inUseWords(count: number): string {
  * `'several'` when more than one answers to them (two accounts may share an email: the default-home one and one with a
  * folder of its own), which is said, never resolved to whichever comes first; `null` for none.
  */
-export function claudeAccountNamed(accounts: readonly AccountRecord[], named: string): AccountRecord | 'several' | null {
+export function claudeAccountNamed(accounts: readonly AccountRecord[], named: string, _provider: 'claude' | 'codex' = 'claude'): AccountRecord | 'several' | null {
     const wanted = named.toLowerCase();
     const matches = accounts.filter((a) => a.provider === 'claude' && (a.identity.email?.toLowerCase() === wanted || a.label === named));
     return matches.length === 0 ? null : matches.length === 1 ? matches[0]! : 'several';

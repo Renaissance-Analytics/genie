@@ -36,7 +36,7 @@ export interface TakeOverOptions {
     /** The provider's active account, asked at each click: the TUI runs in its own folder (Tynn #1183), as its agents do. */
     accountFor?: (record: AgentRecord) => ProviderAccountHome | null;
     /** Make the active account's own folder ready for a launch in it (Tynn #1182), as for its agents. */
-    prepareAccount?: (record: AgentRecord) => void;
+    prepareAccount?: (record: AgentRecord, cwd: string) => string | null | void;
     terminals: Pick<TerminalsApi, 'open' | 'close' | 'onData' | 'onExit'>;
     /** Open (or re-open — the opener decides whether that means focus) a window on a route. */
     openWindow: (route: string) => void;

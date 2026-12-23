@@ -85,6 +85,6 @@ describe('that folder is in use while the window is open', () => {
     it('the host asks it: Sign out and remove counts it, and a Take Over waits for a sign-in in that folder', () => {
         const host = readFileSync(fileURLToPath(new URL('../src/main/genie-host.ts', import.meta.url)), 'utf8');
         expect(host).toContain('takeOversIn: (configDir) => takeOverHost.openIn(configDir),');
-        expect(host).toMatch(/heldNow: \(record\) => providerHold\.words\(record\.provider\) \?\? takeOverSignInWords\(accounts\.activeFor\(record\.provider\), \(dir\) => claudeSignIns\.busy\(dir\)\)/);
+        expect(host).toMatch(/heldNow: \(record\) => providerHold\.words\(record\.provider\) \?\? takeOverSignInWords\(accounts\.activeFor\(record\.provider\), \(dir\) => claudeSignIns\.busy\(dir\) \|\| codexSignIns\.busy\(dir\)\)/);
     });
 });

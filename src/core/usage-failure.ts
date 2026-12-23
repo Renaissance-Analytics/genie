@@ -80,6 +80,6 @@ const WORDS: Readonly<Record<string, UsageFailureWords>> = {
 const GENERIC: UsageFailureWords = { words: "Claude Code couldn't read this account's usage.", next: 'Try Check usage now; if it keeps failing, open the details below.' };
 
 /** A failed read's code, in words. Any code not known here (a reason the provider added since) reads as the generic sentence. */
-export function usageFailureWords(code: string): UsageFailureWords {
+export function usageFailureWords(code: string, _provider = 'claude'): UsageFailureWords {
     return Object.hasOwn(WORDS, code) ? WORDS[code]! : GENERIC;
 }

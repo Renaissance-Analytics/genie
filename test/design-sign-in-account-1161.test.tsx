@@ -82,7 +82,7 @@ describe('Design sign-in runs in the active Claude account\'s own folder', () =>
 describe('the account is named where the person looks', () => {
     it('the route genie-host answers with carries it, and survives the address bar', async () => {
         const w = world(LAB);
-        const signIns = hostSignIns({ login: (p) => w.host.start(p), switchLogin: () => ({ ok: false, reason: '' }), providerOf: () => null, cancel: () => {}, openWindow: () => true });
+        const signIns = hostSignIns({ login: (p) => w.host.start(p), providerOf: () => null, cancel: () => {}, openWindow: () => true });
         const answer = await signIns.design();
         expect(answer).toMatchObject({ ok: true, terminalId: 't1' });
         const route = (answer as { route: string }).route;

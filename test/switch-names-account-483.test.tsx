@@ -75,8 +75,8 @@ describe('a Switch on one account names it', () => {
         click(pop.querySelector('[data-action="switch-offer-switch"]')!);
         expect(onSwitchAccount.mock.calls).toEqual([['claude', ADA], ['claude', ADA]]);
     });
-    it('genie-host puts it in the login window\'s route (Tynn #896); the bridge carries it', () => {
-        expect(source('src/main/host-sign-ins.ts')).toMatch(/loginRoute\(id, provider, true, named\)/);
+    it('genie-host hands it to the browser sign-in (Tynn #1190); the bridge carries it', () => {
+        expect(source('src/main/host-sign-ins.ts')).toMatch(/browser\(provider, named, context, true\)/);
         expect(source('src/renderer/remote-bridge.ts')).toMatch(/answer<SignInResult>\('accounts\.switch', provider, choose \?\? null\)/);
         expect(source('src/renderer/App.tsx')).toMatch(/switching=\{parsed\.switching\} choose=\{parsed\.choose\}/);
     });

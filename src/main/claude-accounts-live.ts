@@ -1,6 +1,7 @@
 import { claudeAccounts, type ClaudeAccountSelection, type ClaudeAccountStatus } from '@particle-academy/prism-acp';
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { claudeLiveOf, type ClaudeAccountLive } from '../core/claude-accounts.js';
+import type { KnownAccount } from '../core/switch-offer.js';
 
 /**
  * EACH CLAUDE ACCOUNT'S LIVE STATE (Tynn #1011), asked of Claude Code itself with prism-acp's `describe` (`claude auth status
@@ -54,6 +55,21 @@ export function claudeSignedInByView(account: Pick<AccountRecord, 'id' | 'provid
     if (account.configDir !== undefined) return null;
     return accounts.some((a) => a.provider === 'claude' && a.configDir === undefined && view[a.id]?.signedIn === true) ? false : null;
 }
+
+/** What an offer of a switch needs of an account: a provider Genie has no view of says nothing of who is signed in. */
+export function accountsToOffer(all: readonly AccountRecord[], views: Readonly<Partial<Record<string, Readonly<Record<string, { readonly signedIn: boolean }>>>>>): KnownAccount[] {
+    const view = views['claude'] ?? {};
+    return all.map((a) => ({ id: a.id, provider: a.provider, label: a.label, ...(a.provider === 'claude' ? { signedIn: claudeSignedInByView(a, all, view) } : {}) }));
+}
+
+export interface CodexAccountsLivePorts {
+    readonly accounts: () => readonly AccountRecord[];
+    /** Codex asked who is signed in, in that folder; `null` is the main one. */
+    readonly describe: (configDir: string | null) => Promise<{ readonly signedIn: boolean; readonly email?: string; readonly subscriptionType?: string }>;
+    readonly recordIdentity: (id: string, identity: AccountIdentity) => Promise<void>;
+    readonly changed: () => void;
+}
+export async function codexAccountStates(_ports: Omit<CodexAccountsLivePorts, 'changed'>): Promise<Record<string, ClaudeAccountLive>> { return {}; }
 
 export class ClaudeAccountsLive {
     readonly #p: ClaudeAccountsLivePorts;

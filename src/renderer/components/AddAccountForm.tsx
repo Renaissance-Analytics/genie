@@ -14,7 +14,7 @@ const PAID_BY: ReadonlyArray<{ value: ClaudeLoginMethodChoice; label: string }> 
 ];
 const NAME_MAX = 60;
 
-export function AddAccountForm({ onAdd, onCancel }: { onAdd: (action: AccountsAction) => void; onCancel: () => void }) {
+export function AddAccountForm({ onAdd, onCancel }: { provider?: string; onAdd: (action: AccountsAction) => void; onCancel: () => void }) {
     const [name, setName] = useState('');
     const [method, setMethod] = useState<ClaudeLoginMethodChoice>('subscription');
     const [activate, setActivate] = useState(true);

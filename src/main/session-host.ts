@@ -564,7 +564,7 @@ export function claudeLaunchConfigDir(account: { readonly configDir?: string }, 
 const SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** prism-acp's own answer to "is this thread in that account's store" (it looks for the file; it reads none). */
-export function realThreadInAccount(threadId: string, configDir: string | null): 'present' | 'absent' | 'indeterminate' {
+export function realThreadInAccount(threadId: string, configDir: string | null, _provider = 'claude'): 'present' | 'absent' | 'indeterminate' {
     return probeSessionStore(threadId, { configDir: configDir ?? join(userHome(), '.claude') }).existence;
 }
 
@@ -665,7 +665,7 @@ export class SessionHost {
     readonly #store: () => SessionStore;
     readonly #driverFor: DriverFor;
     readonly #activeAccount: ((provider: string) => AccountRecord | null) | undefined;
-    readonly #threadInAccount: (threadId: string, configDir: string | null) => 'present' | 'absent' | 'indeterminate';
+    readonly #threadInAccount: (threadId: string, configDir: string | null, provider: string) => 'present' | 'absent' | 'indeterminate';
     readonly #accountsOf: ((provider: string) => readonly AccountRecord[]) | undefined;
     readonly #launchBlocked: ((account: AccountRecord) => string | null) | undefined;
     readonly #launchHeld: ((provider: string) => string | null) | undefined;
@@ -852,7 +852,7 @@ export class SessionHost {
          * WHETHER A THREAD CAN BE RESUMED UNDER AN ACCOUNT (Tynn #1011): prism-acp's `probeSessionStore(threadId, { configDir })`
          * by default. Asked before an agent is moved to a new active account; anything but `present` keeps it where it is.
          */
-        threadInAccount?: (threadId: string, configDir: string | null) => 'present' | 'absent' | 'indeterminate';
+        threadInAccount?: (threadId: string, configDir: string | null, provider: string) => 'present' | 'absent' | 'indeterminate';
         /** The provider's accounts in the book (Tynn #1131): where a start looks for the conversation the active one lacks. */
         accountsOf?: (provider: string) => readonly AccountRecord[];
         /** Why nothing may launch in that account's folder now (a sign-in is running there, Tynn #1011), or `null`. */
@@ -1785,8 +1785,8 @@ export class SessionHost {
         const thread = record.threadId;
         if (record.provider !== 'claude' || thread === null || !threadIdIsResumable(thread) || !SESSION_UUID.test(thread)) return null;
         const dir = claudeLaunchConfigDir(account);
-        if (this.#threadInAccount(thread, dir) !== 'absent') return null;
-        const holder = (this.#accountsOf?.(record.provider) ?? []).find((a) => a.provider === record.provider && a.id !== account.id && claudeLaunchConfigDir(a) !== dir && this.#threadInAccount(thread, claudeLaunchConfigDir(a)) === 'present');
+        if (this.#threadInAccount(thread, dir, record.provider) !== 'absent') return null;
+        const holder = (this.#accountsOf?.(record.provider) ?? []).find((a) => a.provider === record.provider && a.id !== account.id && claudeLaunchConfigDir(a) !== dir && this.#threadInAccount(thread, claudeLaunchConfigDir(a), a.provider) === 'present');
         if (holder) return { on: holder, from: account };
         return { refused: `Genie will not resume "${record.name}" on ${account.label}: its conversation is not in that account's history, nor in any other Claude account's here, so Claude Code would refuse it. Use Restart fresh to start a new conversation on ${account.label}.` };
     }
@@ -1967,7 +1967,7 @@ export class SessionHost {
         if (this.#launchBlocked?.(active) != null || this.#launchHeld?.(active.provider) != null) return;
         // Only now is the store asked: it is the one look before anything is stopped.
         // FRESH (Tynn #1084): the person chose a new conversation on the active account; its thread is not asked for.
-        const store = threadId === null || fresh ? null : this.#threadInAccount(threadId, activeConfigDir);
+        const store = threadId === null || fresh ? null : this.#threadInAccount(threadId, activeConfigDir, active.provider);
         const decision = store === null ? (fresh ? { kind: 'respawn' as const, threadId: null } : first) : respawnDecision({ ...base, store });
         if (decision.kind === 'note') {
             this.#stayedWhy.set(agentId, { to: active.id, why: staysWhy(store === 'absent' ? 'absent' : 'indeterminate', active.label) });

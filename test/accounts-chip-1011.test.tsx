@@ -237,7 +237,7 @@ describe('Switch names the account by its id; Sign in only for an account known 
         expect(host.querySelector(`[data-settings-account="${C}"]`)!.textContent).toContain('Genie could not ask Claude Code whether Lab is signed in.');
     });
 
-    it('CONTROL: another provider\'s Switch is still its own login, naming the account', () => {
+    it('Codex\'s Switch is by id too (Tynn #1190): never a login that names the account', () => {
         const onAct = vi.fn<Act>(async () => ({ ok: true }));
         const onSwitch = vi.fn<(provider: string, choose?: string) => void>();
         const X = `account_${'e'.repeat(32)}`, Y = `account_${'f'.repeat(32)}`;
@@ -247,8 +247,8 @@ describe('Switch names the account by its id; Sign in only for an account known 
         ], [], { codex: X }), offers: [] };
         act(() => root.render(<AccountsSettings snapshot={snapshot} offerWindows="both" onSetOfferWindows={() => {}} onSwitch={onSwitch} onAct={onAct} />));
         click(host.querySelector(`[data-settings-account="${Y}"] [data-action="account-switch"]`));
-        expect(onSwitch.mock.calls).toEqual([['codex', 'second@example.invalid']]);
-        // The host is asked for nothing but the page's usage read (Tynn #1084).
-        expect(onAct.mock.calls).toEqual([[{ kind: 'read-usage', provider: 'codex' }]]);
+        expect(onSwitch).not.toHaveBeenCalled();
+        // The page's usage read (Tynn #1084), then the switch.
+        expect(onAct.mock.calls).toEqual([[{ kind: 'read-usage', provider: 'codex' }], [{ kind: 'switch', id: Y }]]);
     });
 });

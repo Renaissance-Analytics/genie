@@ -6,11 +6,8 @@ import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { accountSwitchWords, type AccountSwitchOutcome } from '../src/core/account-switch.js';
 import { accountsView } from '../src/core/accounts-view.js';
-import type { AcpProvider } from '../src/core/engine.js';
 import { accountSwitchSteps } from '../src/core/provider-login.js';
-import { AccountSwitchFlow } from '../src/main/account-switch-host.js';
 import { AccountsHost } from '../src/main/accounts-host.js';
 import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
 import { RateLimitPills } from '../src/renderer/components/Dashboard.js';
@@ -104,44 +101,27 @@ describe('after the login: the host reads who is signed in', () => {
     let dir: string;
     afterEach(async () => { if (dir) await rm(dir, { recursive: true, force: true }); });
 
-    /** The real account book and the real switch flow; only the provider's terminal and its identity answer are stand-ins. */
+    /** The real account book; only the provider's answer is a stand-in. */
     async function rig() {
         dir = await mkdtemp(join(tmpdir(), 'genie-850-'));
         const book = await AccountsHost.open({ root: join(dir, 'genie'), legacyHomes: { claude: join(dir, 'claude-home'), codex: join(dir, 'codex-home') } });
         await book.recordSignedIn('claude', { name: null, email: 'work@example.invalid', plan: 'max' });
-        let signedInAs = 'work@example.invalid';
-        const emitted: AccountSwitchOutcome[] = [];
-        const flow = new AccountSwitchFlow({
-            login: { startSwitch: () => ({ ok: true as const, terminalId: 't1' }) },
-            active: (p) => { const a = book.activeFor(p as AcpProvider); return { id: a.id, label: a.label }; },
-            readIdentity: async (p) => { await book.recordSignedIn(p as AcpProvider, { name: null, email: signedInAs, plan: null }); },
-            emit: (o) => emitted.push(o),
-        });
-        return { book, flow, emitted, signIn: (email: string) => { signedInAs = email; } };
+        return book;
     }
 
-    it('a NEW account: it becomes known and active, and the toast names it', async () => {
-        const { book, flow, signIn } = await rig();
+    it('a NEW account: it becomes known and active', async () => {
+        const book = await rig();
         const before = book.activeFor('claude');
-        expect(flow.start('claude').ok).toBe(true);
-        signIn('new@example.invalid');
-        const outcome = await flow.settle('claude', true);
-        const known = book.list().filter((a) => a.provider === 'claude');
-        expect(known.map((a) => a.identity.email)).toEqual(['work@example.invalid', 'new@example.invalid']);
-        const now = book.activeFor('claude');
-        expect(now.identity.email).toBe('new@example.invalid');
-        expect(now.id).not.toBe(before.id);
-        expect(outcome).toMatchObject({ kind: 'switched', accountId: now.id, label: 'new@example.invalid', fromAccountId: before.id });
-        expect(accountSwitchWords(outcome!).title).toContain('new@example.invalid');
+        await book.recordSignedIn('claude', { name: null, email: 'new@example.invalid', plan: null });
+        expect(book.list().filter((a) => a.provider === 'claude').map((a) => a.identity.email)).toEqual(['work@example.invalid', 'new@example.invalid']);
+        expect(book.activeFor('claude').identity.email).toBe('new@example.invalid');
+        expect(book.activeFor('claude').id).not.toBe(before.id);
     });
-    it('the SAME account again: reported as that, and no new account is made', async () => {
-        const { book, flow } = await rig();
-        flow.start('claude');
-        const outcome = await flow.settle('claude', true);
+    it('the SAME account again: no new account is made, and it is still the active one', async () => {
+        const book = await rig();
+        const before = book.activeFor('claude');
+        await book.recordSignedIn('claude', { name: null, email: 'work@example.invalid', plan: null });
         expect(book.list().filter((a) => a.provider === 'claude')).toHaveLength(1);
-        expect(outcome).toMatchObject({ kind: 'unchanged', label: 'work@example.invalid' });
-        const words = accountSwitchWords(outcome!);
-        expect(words.title).toBe('Still on work@example.invalid');
-        expect(words.body).toMatch(/still signed in as work@example\.invalid/);
+        expect(book.activeFor('claude').id).toBe(before.id);
     });
 });

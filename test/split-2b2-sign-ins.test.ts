@@ -68,10 +68,12 @@ describe('genie-host starts the provider\'s own login and opens it on the window
         const asked: Array<{ route: string; connectionId: string | null }> = [];
         const cancelled: string[] = [];
         const started: Array<[string, string | undefined]> = [];
+        const switched: Array<string | undefined> = [];
         let closeWindow: () => void = () => {};
         const ports = {
             login: (provider: string, accountId?: string) => { started.push([provider, accountId]); return provider === 'nobody' ? { ok: false as const, reason: 'no such login' } : { ok: true as const, terminalId: `term_${provider}` }; },
-            switchLogin: (provider: string) => ({ ok: true as const, terminalId: `term_sw_${provider}`, instructions: ['pick it'] }),
+            // A switch is a sign-in in the browser for either provider (Tynn #1011, #1190): never a terminal.
+            codexBrowser: async (choose: string | undefined, _context: CallContext | undefined, switching: boolean) => { if (!switching) return null; switched.push(choose); return { ok: true as const }; },
             providerOf: (agentId: string) => (agentId === 'agent_a' ? 'claude' : null),
             cancel: (terminalId: string) => { cancelled.push(terminalId); },
             openWindow: (ctx: CallContext | undefined, route: string, closed: () => void) => {
@@ -80,7 +82,7 @@ describe('genie-host starts the provider\'s own login and opens it on the window
                 return opened === true;
             },
         };
-        return { ports, asked, cancelled, started, close: () => closeWindow() };
+        return { ports, asked, cancelled, started, switched, close: () => closeWindow() };
     };
 
     it('an agent\'s login: its provider\'s active account, on the caller\'s window, cancelled when that window closes', async () => {
@@ -96,13 +98,14 @@ describe('genie-host starts the provider\'s own login and opens it on the window
         expect(f.cancelled).toEqual(['term_claude']);
     });
 
-    it('the design sign-in and a switch of account open on their own routes', async () => {
+    it('the design sign-in opens on its own route; a switch of account opens no terminal', async () => {
         const { hostSignIns } = await signInsModule();
         const f = fixture();
         const api = hostSignIns(f.ports);
         expect(await api.design(context('c1'))).toMatchObject({ ok: true, route: loginRoute(`term_${DESIGN_LOGIN}`, DESIGN_LOGIN) });
-        expect(await api.switchAccount('codex', 'work@example.com', context('c1'))).toMatchObject({ ok: true, route: loginRoute('term_sw_codex', 'codex', true, 'work@example.com') });
-        expect(f.asked.map((a) => a.route)).toEqual([loginRoute(`term_${DESIGN_LOGIN}`, DESIGN_LOGIN), loginRoute('term_sw_codex', 'codex', true, 'work@example.com')]);
+        expect(await api.switchAccount('codex', 'work@example.com', context('c1'))).toEqual({ ok: true, browser: true });
+        expect(f.switched).toEqual(['work@example.com']);
+        expect(f.asked.map((a) => a.route)).toEqual([loginRoute(`term_${DESIGN_LOGIN}`, DESIGN_LOGIN)]);
     });
 
     it('another machine\'s caller (no window here): nothing opens here, and the route goes back for its own window', async () => {
@@ -120,9 +123,10 @@ describe('genie-host starts the provider\'s own login and opens it on the window
         expect(await api.providerLogin('agent_zz', context('c1'))).toEqual({ ok: false, reason: 'No agent named.' });
         expect(await api.loginFor('nobody', context('c1'))).toEqual({ ok: false, reason: 'no such login' });
         expect(await api.switchAccount('', undefined, context('c1'))).toEqual({ ok: false, reason: 'No provider named.' });
-        // The account to choose is words for the steps only: control characters are dropped, never put into a route.
-        expect(await api.switchAccount('codex', 'a\u0000b', context('c1'))).toMatchObject({ ok: true, route: loginRoute('term_sw_codex', 'codex', true) });
-        expect(f.asked.map((a) => a.route)).toEqual([loginRoute('term_sw_codex', 'codex', true)]);
+        expect((await api.switchAccount('nobody', undefined, context('c1'))).ok).toBe(false);
+        // The account to choose is a name: one with a control character in it is no name.
+        expect(await api.switchAccount('codex', 'a\u0000b', context('c1'))).toEqual({ ok: true, browser: true });
+        expect([f.switched, f.asked]).toEqual([[undefined], []]);
     });
 });
 

@@ -97,7 +97,7 @@ export function respawnDecision(input: RespawnInput): RespawnDecision {
 }
 
 /** What an agent is told when it cannot move: it keeps running where it is; nothing about its work changes. */
-export function stayedWords(input: { from: string; to: string; why: string }): string {
+export function stayedWords(input: { from: string; to: string; why: string; provider?: string }): string {
     return `The active Claude account is ${input.to} now, but this agent keeps running on ${input.from}: ${input.why}. Its conversation and work are unchanged.`;
 }
 
@@ -131,6 +131,8 @@ export interface ClaudeSignInView {
     readonly accountId: string;
     readonly label: string;
     readonly state: 'browser' | 'code';
+    /** Whose sign-in it is: Claude's when absent. */
+    readonly provider?: 'codex';
     /** Only while a code is asked for: what the code is sent back against. Never the code. */
     readonly requestId?: string;
 }
@@ -142,6 +144,8 @@ export interface ClaudeSignInView {
 export interface ClaudeSignInFailure {
     /** Which sign-in this is about, the same each time it is tried (an added account's id is new each time). Its notice carries it (Tynn #1165). */
     readonly key: string;
+    /** Whose sign-in it was: Claude's when absent. */
+    readonly provider?: 'codex';
     readonly accountId: string;
     readonly label: string;
     readonly reason: string;

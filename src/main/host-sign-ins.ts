@@ -35,6 +35,8 @@ export interface SignInPorts {
      * hidden login, Anthropic's page opened in the person's browser. `choose`: the account a switch named (its email), if any.
      */
     readonly claudeBrowser?: ((choose: string | undefined, context: CallContext | undefined, switching: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>) | undefined;
+    /** The same for Codex (Tynn #1190); `null`: the account is the main one, whose sign-in is Codex's own in a terminal. */
+    readonly codexBrowser?: ((choose: string | undefined, context: CallContext | undefined, switching: boolean) => Promise<{ ok: true } | { ok: false; reason: string } | null>) | undefined;
 }
 
 export interface HostSignIns {
