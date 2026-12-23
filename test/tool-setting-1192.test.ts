@@ -183,6 +183,14 @@ describe('the files Claude Code runs something from by itself', () => {
         expect(await taken([...files, join(ws, 'docs', 'notes.md'), join(root, 'dotfiles', 'claude', 'notes.md'), join(root, 'dotfiles', 'a.md')])).toEqual(files);
     });
 
+    it('through a link either way, when the account’s folder is a link and so are its agents’ folder and one in that', async () => {
+        const kept = join(root, 'kept', 'one'), files = new CommandFiles(filePlaces({ configDir: join(root, 'account') }));
+        for (const [to, at] of [[kept, join(root, 'account')], [join(root, 'shared-agents'), join(kept, 'agents')], [join(root, 'more'), join(root, 'shared-agents', 'deep')]] as const) { mkdirSync(to, { recursive: true }); link(to, at); }
+        // The last is in none of the folders those links lead to, so only the account's own real folder says what it is.
+        for (const f of ['settings.json', 'agents/a.md', 'agents/deep/a.md']) expect(await files.has(join(kept, ...f.split('/'))), f).toBe(true);
+        for (const p of [join(kept, 'notes.md'), join(root, 'kept', 'settings.json'), join(root, 'kept', 'agents', 'a.md')]) expect(await files.has(p), p).toBe(false);
+    });
+
     it.skipIf(process.platform === 'win32')('through a link to a file, there or not', async () => {
         mkdirSync(project());
         link(join(project(), 'settings.local.json'), join(ws, 'plain.txt'), false);
