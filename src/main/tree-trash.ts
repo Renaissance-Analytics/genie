@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { lstatSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { RENAME_RETRY_SYNC_DELAYS_MS } from '../core/atomic-rename.js';
+import { RENAME_RETRY_SYNC_DELAYS_MS, spinFor } from '../core/atomic-rename.js';
 import { removeTreeNoFollow } from './workspace-move-copy.js';
 
 /**
@@ -40,7 +40,7 @@ export class TreeTrash {
     constructor(ports: TreeTrashPorts = {}) {
         this.#rename = ports.rename ?? renameSync;
         this.#remove = ports.remove ?? ((path) => removeTreeNoFollow(path, 1));
-        this.#pause = ports.pause ?? ((ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); });
+        this.#pause = ports.pause ?? spinFor;
         this.log = ports.log ?? (() => {});
     }
 

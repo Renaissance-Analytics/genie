@@ -47,7 +47,9 @@ interface Machine { readonly platform: Platform; readonly packageManager: Packag
 function setup(m: Machine, web: Record<string, unknown> = WEB) {
     const run: CommandRunner = async (binary, args) => {
         // A Windows shim goes through cmd.exe: the tool is the first word after /c.
-        const words = binary === 'cmd.exe' ? args.slice(3).filter((a) => a !== 'call') : [binary, ...args];
+        const typed = binary === 'cmd.exe' ? args.slice(3).filter((a) => a !== 'call') : [binary, ...args];
+        // On Windows the shim is named by its whole path when this machine has one (npm.cmd).
+        const words = [typed[0]!.replace(/^.*[\\/]/, '').replace(/[.](cmd|bat|exe)$/i, ''), ...typed.slice(1)];
         const line = words.join(' ');
         if (words[1] === '--version' && m.versions[words[0]!]) return { stdout: m.versions[words[0]!]!, exitCode: 0 };
         for (const [starts, stdout] of Object.entries(m.commands)) if (line.startsWith(starts)) return { stdout, exitCode: 0 };
