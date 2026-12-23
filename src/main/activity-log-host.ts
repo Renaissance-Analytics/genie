@@ -7,8 +7,10 @@ import {
     activitySeeOf,
     logAdd,
     logCuesFor,
+    logDeck,
     logPrune,
     logSee,
+    reusesDeckId,
     type ActivityLogState,
     type ActivityScope,
     type ActivitySee,
@@ -18,6 +20,7 @@ import { readMailSignal } from '../core/mail-actions.js';
 import { ACTIVITY_LOG_METHODS, RESTRICTED_CALL_CONTEXT, type ActivityLogMethod, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
 import { cueOfAction, cueOfAlert, cueWanted, type CueAction, type CueAgent, type CueKind, type NewCue, type SoundCue } from '../core/sound-cues.js';
 import { readThingSignal } from '../core/thing-sounds.js';
+import { firstTynnDeckId, TYNN_APPROVAL_DECK_PREFIX } from '../core/tynn-approvals.js';
 import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
 import type { ToolStatus } from '../core/toolchain.js';
 import { readJson, writeJsonAtomic } from './store.js';
@@ -93,6 +96,15 @@ export class ActivityLogStore {
     /** `what` seen by `person`, of what `scope` reaches; `false` when nothing new was seen. */
     see(person: string, what: ActivitySee, scope: ActivityScope = null): boolean {
         return this.#apply(logSee(logPrune(this.#state, this.#now()), person, what, scope));
+    }
+
+    /** The Deck as it is now: the rows of items that left it are seen, by everyone ({@link logDeck}). */
+    deck(present: ReadonlySet<string>, gone: (row: NewCue) => boolean): boolean {
+        return this.#apply(logDeck(this.#state, present, gone));
+    }
+
+    has(id: string): boolean {
+        return this.#state.rows.some((r) => r.id === id);
     }
 
     cuesFor(person: string, scope: ActivityScope = null): SoundCue[] {
@@ -181,7 +193,7 @@ export function activityLogOwnAnswers(port: ActivityLogPort | (() => ActivityLog
 }
 
 export interface ActivityRecorderPorts {
-    readonly store: Pick<ActivityLogStore, 'add'>;
+    readonly store: Pick<ActivityLogStore, 'add'> & Partial<Pick<ActivityLogStore, 'deck' | 'has'>>;
     /** genie-host's settings now: which sound rows are set to a sound (a row set to None is not cued). */
     readonly settings: () => Readonly<Record<string, unknown>>;
     /** An agent as it is NOW: its name, workspace, its last answer's first line and its plan's step (the event's context). */
@@ -239,16 +251,50 @@ export function actionOfToolSignal(raw: unknown): CueAction | null {
  * - What an agent did and what genie-host runs: the engine's callbacks (`action`, `toolSignal`), every one, whether or not
  *   a window is connected. The agent is read once the event's row has landed (`later`), so a reply's context is that
  *   reply, and a plan update's step is the new one.
+ * - The Deck's items as they leave it (Tynn #1188): the event of one that left is seen, so no sidebar row keeps its icon.
+ *   A Deck that cannot be read, or whose sources are not all there yet, says nothing about what left.
  * - The toolchain under its security floor: the probe's statuses, one row per alert (its id is the alert's).
  */
+/**
+ * Deck items whose source is on disk or ends with its host, so once this host's Deck is whole, one of an EARLIER run that
+ * is not on it has left: questions, mail, and the approvals and permission requests whose waiting call is gone. A request
+ * to Tynn is one too, once Tynn's list is read. Any other (a notice of Genie's own) is judged only after this run had it.
+ */
+const KNOWN_AFTER_RESTART = ['q_', 'msg_', 'appr_', 'approval:', TYNN_APPROVAL_DECK_PREFIX];
+
 export class ActivityRecorder {
     readonly #ports: ActivityRecorderPorts;
     #prev: AlertSnapshot | null = null;
     #handoffs: ReadonlyMap<string, number | null> = new Map();
     #tools: readonly ToolStatus[] | null = null;
+    readonly #startedAt: number;
+    /** Every Deck id this run has had on its Deck. */
+    readonly #had = new Set<string>();
+    #readable: ((deckId: string) => boolean) | null = null;
 
     constructor(ports: ActivityRecorderPorts) {
         this.#ports = ports;
+        this.#startedAt = this.#now();
+    }
+
+    /** The Deck has all its sources now; `readable`: whether the source of this item is read, so its absence means it left. */
+    deckReadable(readable: (deckId: string) => boolean): void {
+        this.#readable = readable;
+    }
+
+    #deckLeft(items: readonly { readonly id: string }[]): void {
+        const readable = this.#readable;
+        if (readable === null) return;
+        const present = new Set(items.map((i) => firstTynnDeckId(i.id)));
+        for (const id of present) this.#had.add(id);
+        this.#ports.store.deck?.(present, ({ deckId, at }) => deckId !== undefined && readable(deckId)
+            && (this.#had.has(deckId) || (at < this.#startedAt && KNOWN_AFTER_RESTART.some((prefix) => deckId.startsWith(prefix)))));
+    }
+
+    /** One row per Deck item, whatever restarts; the next request under a reused id is a row of its own. */
+    #deckRow(deckId: string): string {
+        const id = `deck:${deckId}`;
+        return reusesDeckId(deckId) && this.#ports.store.has?.(id) ? `${id}@${this.#now()}` : id;
     }
 
     #now(): number { return (this.#ports.now ?? Date.now)(); }
@@ -270,7 +316,8 @@ export class ActivityRecorder {
         const finishes = finishAlerts(this.#handoffs, snapshot.agents);
         this.#handoffs = finishes.seen;
         const deck = snapshot.deckItems !== null ? alertsBetween(this.#prev, snapshot) : [];
-        for (const alert of [...deck, ...finishes.alerts]) this.#alert(alert, alert.deckId ? `deck:${alert.deckId}` : this.#id());
+        if (snapshot.deckItems !== null) this.#deckLeft(snapshot.deckItems);
+        for (const alert of [...deck, ...finishes.alerts]) this.#alert(alert, alert.deckId ? this.#deckRow(alert.deckId) : this.#id());
         if (snapshot.deckItems !== null) this.#prev = snapshot;
     }
 
