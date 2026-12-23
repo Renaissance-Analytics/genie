@@ -187,10 +187,10 @@ export const FEATURE_ICONS: readonly FeatureIcon[] = [
 ];
 
 /** Every surface a route can name. */
-export type Surface = 'dashboard' | 'agent' | 'workspace' | 'takeover' | 'files' | 'flow' | 'knowledge' | 'flows' | 'hosting' | 'settings' | 'browser';
+export type Surface = 'dashboard' | 'agent' | 'workspace' | 'takeover' | 'files' | 'flow' | 'knowledge' | 'flows' | 'hosting' | 'compliance' | 'settings' | 'browser';
 
 /** The rail's fixed rows. */
-export type RailSurface = 'dashboard' | 'genie' | 'hosting' | 'browser' | 'workspace' | 'settings';
+export type RailSurface = 'dashboard' | 'genie' | 'hosting' | 'compliance' | 'browser' | 'workspace' | 'settings';
 
 /**
  * Which rail rows a build can offer, DERIVED from which surfaces it can serve.

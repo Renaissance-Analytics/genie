@@ -115,6 +115,8 @@ export type Route =
     /** The feature surfaces (§4.0's title-bar icons and the rest of §6): one route each. */
     | ({ surface: PlainFeature } & Common)
     | ({ surface: 'hosting'; tab?: HostingTab; commandRun?: { processId: string; workspaceId: string } } & Common)
+    /** COMPLIANCE (Tynn #518): what applies in one workspace; `null` = none named, so the one last visited. */
+    | ({ surface: 'compliance'; workspaceId: string | null } & Common)
     /** Genie 1's sidebar (core/settings-nav.ts): the page shown; `null` = none asked for (General). */
     | ({ surface: 'settings'; section: SectionId | null } & Common)
     /** The Genie browser; the page it shows rides the URL so back and deep links work. */

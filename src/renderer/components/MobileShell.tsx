@@ -82,6 +82,7 @@ export interface MobileShellProps {
     onSelectWorkspace?: ((workspaceId: string | null) => void) | undefined;
     /** A picked workspace's Files. */
     onOpenFiles?: ((workspaceId: string) => void) | undefined;
+    onOpenCompliance?: ((workspaceId: string) => void) | undefined;
     /** The socket dropped and the phone is dialing again: said over this screen. */
     reconnecting?: boolean | undefined;
     /** Just paired with a PIN: how to keep Genie on this phone, once (Tynn #752); absent/`null` = not now. */

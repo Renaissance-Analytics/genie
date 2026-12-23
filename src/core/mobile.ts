@@ -106,6 +106,8 @@ export function staticFile(urlPath: string): StaticFile | null {
 export type MobileViewState =
     | { kind: 'home'; workspaceId: string | null }
     | { kind: 'agent'; agentId: string }
+    /** What applies in a workspace (Tynn #518). */
+    | { kind: 'compliance'; workspaceId: string }
     /** `file`: the path is a file open in the viewer; absent = a folder. */
     | { kind: 'files'; workspaceId: string; path: string; file?: true };
 

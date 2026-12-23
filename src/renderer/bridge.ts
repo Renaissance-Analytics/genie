@@ -1,3 +1,4 @@
+import type { ComplianceBridge } from '../core/compliance-view.js';
 import type { SecurityAbout } from '../core/security-notices.js';
 import type { ApplyWhen, BudgetDecision, DeletePlan, SwitchDecision } from '../core/agent-ops.js';
 import type { FilesViewEvent, FilesViewWant } from '../core/local-files-watch.js';
@@ -186,6 +187,8 @@ export interface ActivityLogBridge {
 export interface GenieBridge {
     /** The host's activity history (Tynn #1139). */
     activityLog?: ActivityLogBridge;
+    /** What applies in a workspace, its answers and its open questions (Tynn #518): the host's, on every machine. */
+    compliance?: ComplianceBridge;
     /** The host's password prompt for an elevated step this client clicked (Tynn #973). Absent = this client is never asked. */
     elevation?: import('../core/elevation.js').ElevationBridge;
     /** The admitted local window's Marketplace; absent on a remote bridge. */

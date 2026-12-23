@@ -268,6 +268,8 @@ export interface ShellProps {
     /** Read one image a sent message kept, from the host (Tynn #642): the chat's pills (messages are drawn only in the chat). */
     loadAttachment?: ((agentId: string, attachmentId: string) => Promise<AttachmentReply>) | undefined;
     /** The Tynn tab's door to Tynn (genie#1295); absent = no Tynn tab in this window. */
+    /** What applies in a workspace (Tynn #518): the host's, in this window or another machine's. */
+    compliance?: GenieBridge['compliance'] | undefined;
     tynnBoard?: TynnTabHost | undefined;
     /** The Tynn tab's Issues (genie#1295 I1); absent = the tab has no Issues page in this window. */
     tynnIssues?: TynnIssuesHost | undefined;

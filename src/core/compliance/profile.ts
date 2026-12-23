@@ -13,6 +13,8 @@ import { realDay } from './validate.js';
 /** Beneath the workspace's folder, `/` on every system. */
 export const COMPLIANCE_DIR = '.ai/compliance';
 export const PROFILE_FILE = 'profile.json';
+/** The profile as a person finds it in the workspace. */
+export const PROFILE_PATH = `${COMPLIANCE_DIR}/${PROFILE_FILE}`;
 export const PROFILE_VERSION = 1;
 
 export type YesNo = 'yes' | 'no';
