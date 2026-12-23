@@ -24,12 +24,13 @@ const EXAMPLES: readonly string[] = ['match', 'not_match'];
 /** Whether Codex takes the call. One it refuses keeps it from loading any rule, and then no turn starts at all (measured, 0.180.0). */
 function loads({ name, args }: Call): boolean {
     const text = (v: Value | undefined): v is string => typeof v === 'string' && v.trim() !== '', list = (v: Value | undefined): v is readonly Value[] => Array.isArray(v) && v.length > 0;
-    const decision = args.get('decision');
+    const decision = args.get('decision'), reason = args.get('justification');
+    if (reason !== undefined && typeof reason !== 'string') return false;
     if (name === 'prefix_rule') {
         const pattern = args.get('pattern');
-        return list(pattern) && pattern.every((p) => text(p) || (list(p) && p.every(text))) && (decision === undefined || ['allow', 'prompt', 'forbidden'].includes(decision as string));
+        return list(pattern) && pattern.every((p) => p === '' || text(p) || (list(p) && p.every(text))) && (decision === undefined || ['allow', 'prompt', 'forbidden'].includes(decision as string));
     }
-    if (name === 'network_rule') return text(args.get('host')) && !(args.get('host') as string).includes('*') && ['http', 'https', 'socks5_tcp', 'socks5_udp'].includes(args.get('protocol') as string) && ['allow', 'prompt', 'deny'].includes(decision as string);
+    if (name === 'network_rule') return text(args.get('host')) && !(args.get('host') as string).includes('*') && ['http', 'https', 'socks5_tcp', 'socks5_udp'].includes(args.get('protocol') as string) && ['allow', 'prompt', 'deny', 'forbidden'].includes(decision as string);
     const program = args.get('name'), paths = args.get('paths');
     return text(program) && !/[\\/]/.test(program) && list(paths) && paths.every((p) => text(p) && /^(\/|[A-Za-z]:[\\/])/.test(p) && p.split(/[\\/]/).at(-1)!.replace(/\.exe$/i, '') === program.replace(/\.exe$/i, ''));
 }

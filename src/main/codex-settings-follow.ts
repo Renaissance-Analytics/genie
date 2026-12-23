@@ -17,7 +17,7 @@ import { followFile, isFolder, linkOf, samePath, writeWhole } from './claude-set
  * - skills: each one linked by itself. The folder is not: Codex writes its own skills into it, and that went into the main one;
  * - plugins: the installed files copied, with a table that turns the plugin on and one that keeps each of its MCP servers OFF until the
  *   person turns it on. A copy, so nothing an account does to a plugin reaches the main one;
- * - permissions: the rules in a file of Genie's own beside the account's, the approval setting and the sandbox;
+ * - permissions: the rules in a file of Genie's own beside the account's, the approval setting and the sandbox, with which one Windows uses;
  * - look: model and reasoning effort.
  *
  * While anything follows, hooks are off (`features.hooks`): a plugin's would run there, and one of the person's may hold a key.
@@ -28,7 +28,7 @@ import { followFile, isFolder, linkOf, samePath, writeWhole } from './claude-set
 const NOTE = '.genie-follow.json';
 export const RULES_FILE = join('rules', 'genie.rules');
 const PLUGIN = /^[A-Za-z0-9][\w.-]{0,99}@[A-Za-z0-9][\w.-]{0,99}$/;
-const APPROVALS: readonly unknown[] = ['untrusted', 'on-request', 'on-failure', 'never'], SANDBOXES: readonly unknown[] = ['read-only', 'workspace-write', 'danger-full-access'];
+const APPROVALS: readonly unknown[] = ['untrusted', 'on-request', 'on-failure', 'never'], SANDBOXES: readonly unknown[] = ['read-only', 'workspace-write', 'danger-full-access'], WINDOWS_SANDBOXES: readonly unknown[] = ['elevated', 'unelevated'];
 /** What would run a stopped command without a question, were the stop missing. */
 const LOOSE: readonly unknown[] = ['on-failure', 'never', 'danger-full-access'];
 const HOOKS = ['features', 'hooks'];
@@ -78,7 +78,7 @@ const skillsIn = (main: string): string[] => { try { return readdirSync(join(mai
 
 type Reader = (path: readonly string[]) => TomlValue | null | undefined;
 /** A setting as main has it in use: its chosen profile's, else the one at the top. */
-const inUse = (read: Reader, name: string): TomlValue | null | undefined => { const profile = read(['profile']); return (typeof profile === 'string' ? read(['profiles', profile, name]) : undefined) ?? read([name]); };
+const inUse = (read: Reader, ...name: string[]): TomlValue | null | undefined => { const profile = read(['profile']); return (typeof profile === 'string' ? read(['profiles', profile, ...name]) : undefined) ?? read(name); };
 
 /** What a plugin's files say of its MCP servers, or `null` when Genie cannot tell, or one of them may hold a key. */
 interface Plugin { readonly servers: readonly string[]; /** Its versions and what they declare; and with when each was installed. */ readonly mark: string; readonly installed: string }
@@ -164,6 +164,10 @@ function valuesOf(read: Reader, parts: readonly FollowPartId[], freer: boolean):
             if (!known.includes(v)) unknown.push({ part: 'permissions', words: `${words.startsWith('a') ? 'an' : 'a'} ${words} Genie does not know` });
             else if (freer && LOOSE.includes(v)) held.push(`the ${words}`); else units.set(keyOf([name]), v!);
         }
+        // On Windows workspace-write is read-only unless this says which sandbox to use (measured, 0.180.0), so it goes with the mode.
+        const windows = inUse(read, 'windows', 'sandbox');
+        if (WINDOWS_SANDBOXES.includes(windows)) units.set(keyOf(['windows', 'sandbox']), windows!);
+        else if (windows !== undefined) unknown.push({ part: 'permissions', words: 'a Windows sandbox Genie does not know' });
         for (const name of ['network_access', 'exclude_tmpdir_env_var', 'exclude_slash_tmp']) { const v = read(['sandbox_workspace_write', name]); if (typeof v === 'boolean') units.set(keyOf(['sandbox_workspace_write', name]), v); }
         const roots = read(['sandbox_workspace_write', 'writable_roots']);
         if (Array.isArray(roots) && roots.length > 0 && (roots as readonly string[]).every(short)) units.set(keyOf(['sandbox_workspace_write', 'writable_roots']), roots);
@@ -176,7 +180,7 @@ function valuesOf(read: Reader, parts: readonly FollowPartId[], freer: boolean):
 /** Off until the person says on: a line that is not there says nothing, so it is written again. */
 const isSwitch = (path: readonly string[]): boolean => keyOf(path) === keyOf(HOOKS) || (path[0] === 'plugins' && path[2] === 'mcp_servers');
 /** What lets an agent do more: its own that the account took out is not an empty place for the main one's. */
-const isLooser = (path: readonly string[]): boolean => ['approval_policy', 'sandbox_mode', 'sandbox_workspace_write', 'plugins'].includes(path[0]!);
+const isLooser = (path: readonly string[]): boolean => ['approval_policy', 'sandbox_mode', 'sandbox_workspace_write', 'windows', 'plugins'].includes(path[0]!);
 /**
  * The account's config.toml with what follows in it. A value is written while the account holds what Genie last wrote (or, the first
  * time, nothing); one it changed or took away stays as it is. `refused`: what could not be written.
