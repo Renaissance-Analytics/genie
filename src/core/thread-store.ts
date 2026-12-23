@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { FileSessionStore, Thread, type JsonObject, type SessionStore } from '@particle-academy/prism-harness';
 import { threadKeyFor, type AgentId } from './identity.js';
 import type { StreamEvent } from './stream-event.js';
+import type { LockHere } from './thread-lock-guard.js';
 import { boundToolEvent, toolOutputFileName, utf8Bytes } from './tool-row-bound.js';
 
 /**
@@ -309,6 +310,9 @@ export class ThreadStore extends FileSessionStore {
         }
     }
 
+    /** Stub (Tynn #1251). */
+    async clearGoneLocks(): Promise<number> { return 0; }
+
     /** The key's log file: see {@link threadLogFile}. */
     logFile(key: string): string {
         return join(this.#directory, `${ledgerName(key)}.jsonl`);
@@ -522,6 +526,8 @@ export type ThreadStoreOptions = {
     attachmentMaxCount?: number;
     /** The most bytes of images one thread keeps (`ATTACHMENT_MAX_BYTES`). */
     attachmentMaxBytes?: number;
+    /** Stub (Tynn #1251): not asked yet. */
+    lockHere?: (dir: string) => Promise<LockHere>;
 };
 
 /**

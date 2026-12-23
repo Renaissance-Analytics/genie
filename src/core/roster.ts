@@ -65,6 +65,8 @@ export interface LiveSession {
     accountPaused?: AccountPause | null | undefined;
     /** Waiting on the Claude Design login (core/design-login.ts, #1081): `Log in to Claude Design`. Absent = not waiting. */
     designLogin?: boolean | undefined;
+    /** Stub (Tynn #1251). */
+    notSaved?: import('./not-saved.js').NotSaved | null | undefined;
     /**
      * The account it is really on (Tynn #1084), and the active one it moves to at its next clean idle when that differs.
      * Absent = not known (no account, or an older snapshot).

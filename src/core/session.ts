@@ -1,6 +1,7 @@
 import type { SessionModelState } from '@particle-academy/prism-acp';
 import type { JsonObject, SessionStore } from '@particle-academy/prism-harness';
 import type { CommandRunRef } from './command-run.js';
+import type { NotSaved } from './not-saved.js';
 import { openAgentThread, readHistory, RUN_FIELD, ThreadStore } from './thread-store.js';
 import { boundToolEvent, utf8Bytes } from './tool-row-bound.js';
 import { approvalFrom, type Approval } from './approval.js';
@@ -1087,6 +1088,9 @@ export class AgentSession {
         if (this.#ended) return false;
         return this.#driver.running ?? this.#alive;
     }
+
+    /** Stub (Tynn #1251). */
+    get notSaved(): NotSaved | null { return null; }
 
     get unpersistedEvents(): number {
         return this.#unpersisted;

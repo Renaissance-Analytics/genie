@@ -149,6 +149,7 @@ import type { StreamEvent } from '../core/stream-event.js';
 import type { CommandRunRef } from '../core/command-run.js';
 import type { TimedEvent } from '../core/stream-view.js';
 import { randomUUID } from 'node:crypto';
+import type { NotSaved, SaveAnswer } from '../core/not-saved.js';
 import { openAgentThread, openDurableStore, readHistory, readPromptRows, RUN_FIELD, ThreadStore } from '../core/thread-store.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { AttachmentReply } from '../core/thread-store.js';
@@ -2558,6 +2559,10 @@ export class SessionHost {
         this.#emit(agentId);
         return result;
     }
+
+    /** Stubs (Tynn #1251). */
+    chatsNotSaved(): Array<{ readonly agentId: AgentId; readonly state: NotSaved }> { return []; }
+    async saveChat(_agentId: AgentId): Promise<SaveAnswer> { return { ok: false, reason: '' }; }
 
     /** Is the agent's provider there (Tynn #855; `AgentSession.alive`): `dead` with no session. */
     async checkAlive(agentId: AgentId, timeoutMs = 10_000): Promise<Liveness> {

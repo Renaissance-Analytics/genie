@@ -342,6 +342,9 @@ export interface ChatFlyoutProps {
     onAccountRetry?: (() => void) | undefined;
     /** A tool was refused for want of Claude Design's login (#1081): `Log in to Claude Design` on the context line. */
     onDesignLogin?: (() => void) | undefined;
+    /** Stubs (Tynn #1251): not drawn yet. */
+    notSaved?: import('../../core/not-saved.js').NotSaved | null | undefined;
+    onSaveChat?: ((agentId: string) => Promise<import('../../core/not-saved.js').SaveAnswer>) | undefined;
     /** Tynn #1084: `Restart on <active> now` on the context line, while the agent is still on another account. */
     onMoveNow?: (() => void) | undefined;
     /** Tynn #1089: `Switch to <account>` on the active-out line — the normal switch (`accounts.act` switch). */
