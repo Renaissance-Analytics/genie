@@ -9,6 +9,11 @@
 /** The `inbox=` route value (core/route.ts) that opens the sidebar Inbox (Genie Mail) instead of the AgentInbox's threads. */
 export const PERSON_INBOX = 'you';
 
+/** The Inbox page's address: its list, or one mail open. */
+export function mailRoute(message: string | null = null): string {
+    return `genie://dashboard${message === null ? '' : '?'}`;
+}
+
 /** Is this `inbox=` value the sidebar Inbox? */
 export function isPersonInbox(value: string | null | undefined): boolean {
     return value === PERSON_INBOX;

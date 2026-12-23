@@ -80,10 +80,10 @@ describe('the Services tab: logs, the web inbox, deleting data (H6)', () => {
     const sharedPg = (slices?: NonNullable<ServiceInstance['slices']>): ServiceInstance => ({ id: 'svc_spg', engine: 'postgres', version: '17', scope: { kind: 'shared' }, publishedPort: 4103, credentials: {}, active: false, admin: { user: 'genie', password: 'x' }, ...(slices ? { slices } : {}) });
     const workspaces = [{ id: 'example-a', path: '/w/a', name: 'Alpha' }, { id: 'example-b', path: '/w/b', name: 'Beta' }];
 
-    it('a Mailpit row says where Open inbox goes: the Inbox drawer for Genie’s own (Tynn #1242), the web inbox for Genie 1’s; a row without an inbox has none (control)', () => {
+    it('a Mailpit row says where Open inbox goes: the Inbox page for Genie’s own (Tynn #1242, #1258), the web inbox for Genie 1’s; a row without an inbox has none (control)', () => {
         const html = render({ ...base, services: { instances: [{ instance: mailpit, status: 'running' }, { instance: { ...mailpit, id: 'svc_m1', adopted: 'v1' }, status: 'running' }, { instance: pg('17', true, 54301), status: 'running' }], adding: null } });
         // At its .gen name, which the Genie browser opens (core/mailpit-name.ts).
-        expect(html.match(/data-open-inbox="([^"]+)"/g)).toEqual(['data-open-inbox="genie://dashboard?inbox=you"', 'data-open-inbox="https://mail.gen/"']);
+        expect(html.match(/data-open-inbox="([^"]+)"/g)).toEqual(['data-open-inbox="genie://mail"', 'data-open-inbox="https://mail.gen/"']);
         expect(html.match(/aria-label="Open inbox"/g)).toHaveLength(2);
     });
 

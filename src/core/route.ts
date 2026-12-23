@@ -115,6 +115,8 @@ export type Route =
     | ({ surface: 'flow'; flowId: string | null; workspaceId: string | null; /** Tynn #860: the run to open in review. */ run?: number | null } & Common)
     /** The feature surfaces (§4.0's title-bar icons and the rest of §6): one route each. */
     | ({ surface: PlainFeature } & Common)
+    /** THE INBOX (Tynn #1258): Genie Mail, on its list (`null`) or with one mail open. */
+    | ({ surface: 'mail'; message: string | null } & Common)
     /** The councils (Tynn #867): all of them, one by its slug, or one of its proposals. */
     | ({ surface: 'councils'; council: string | null; ref: string | null } & Common)
     | ({ surface: 'hosting'; tab?: HostingTab; commandRun?: { processId: string; workspaceId: string } } & Common)

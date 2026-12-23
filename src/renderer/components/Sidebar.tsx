@@ -115,6 +115,7 @@ export interface SidebarProps {
      * THE PERSON'S INBOX (Tynn #742): a row under the Dashboard that opens only the mail addressed to the person, with its
      * unread count (`null` = not read yet: no count, never a 0). Absent = this window has no inbox to open.
      */
+    unreadMail?: number | null | undefined;
     personInbox?: { unread: number | null; open: boolean; onToggle: () => void } | undefined;
 }
 

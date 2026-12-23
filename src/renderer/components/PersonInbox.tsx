@@ -248,3 +248,18 @@ export function GenieMailInbox(p: GenieMailInboxProps) {
         </Drawer>
     );
 }
+
+export type GenieMailPageViewProps = Omit<GenieMailInboxViewProps, 'onClose'> & {
+    /** Read the list again, when it could not be read. */
+    onAgain?: (() => void) | undefined;
+    /** It is being read again. */
+    againBusy?: boolean | undefined;
+};
+export function GenieMailPageView(_p: GenieMailPageViewProps) { return null; }
+
+export type GenieMailPageProps = Omit<GenieMailInboxProps, 'open' | 'onClose'> & {
+    /** The open mail, from the address; `null` = the list alone. */
+    openId: string | null;
+    onOpen: (id: string | null) => void;
+};
+export function GenieMailPage(_p: GenieMailPageProps) { return null; }
