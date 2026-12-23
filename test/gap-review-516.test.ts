@@ -196,6 +196,17 @@ describe('what a repo says is data', () => {
         expect(await stands(g, 'CTRL-TENANT-02')).toMatchObject({ state: 'gap', gaps: ['The check of the tenant is commented out (src/security.ts:1)'] });
     });
 
+    it('a check that is switched off with a "#" is not seen to do anything', async () => {
+        await put('app/orders.py', '#check_tenant(order)\n');
+        await put('config/app.yml', '#require_mfa: true\n');
+        const g = await genie();
+        await review(g, {
+            tenant: [{ id: 'CTRL-TENANT-01', seen: [{ text: 'Every order is checked', where: 'app/orders.py:1', line: 'check_tenant(order)' }] }],
+            iam: [{ id: 'CTRL-IAM-01', seen: [{ text: 'A second step is asked for', where: 'config/app.yml:1', line: 'require_mfa: true' }] }],
+        });
+        for (const id of ['CTRL-TENANT-01', 'CTRL-IAM-01']) expect([id, (await stands(g, id)).state, (await stands(g, id)).seen]).toEqual([id, 'not_assessed', []]);
+    });
+
     it('nothing in it gives a result, or says what people do or do not do', async () => {
         const g = await genie();
         await review(g, { tenant: [{ id: 'CTRL-TENANT-01', gaps: [NO_TENANT, { ...NO_TENANT, text: 'You do not separate tenants' }, { ...NO_TENANT, text: 'The team does not test this' }], seen: [{ ...WITH_TENANT, text: 'This is compliant' }, { ...WITH_TENANT, text: 'Tenant isolation: passed' }] }], app: [{ id: 'CTRL-APP-02', not_found: [1, 2, 3, 4] }] });
