@@ -37,7 +37,7 @@ import {
     type WireMessage,
 } from '../core/remote-protocol.js';
 import { CAP_UNSUPPORTED_RESULT, SUPPORT_WINDOW_DAYS, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
-import { CAP_ELEVATION_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';
+import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';
 import type { Device, DeviceStore } from './remote-devices.js';
 import { guestRefusal, pairRefusal, type PairConfirm } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
@@ -471,10 +471,10 @@ export class RemoteHost {
         return true;
     }
 
-    /** Whether that connection can show Genie's password prompt: it said so in its hello, and it is not a phone (Tynn #973). */
-    canPrompt(connectionId: string): boolean {
+    /** Whether that connection can show Genie's password prompt: it said so in its hello, and it is not a phone (Tynn #973); for a check of who the person is, that it can say so (Tynn #1193). */
+    canPrompt(connectionId: string, purpose?: 'identity'): boolean {
         const c = this.#connections.get(connectionId);
-        return !!c && c.auth !== null && !c.stationLink && c.profile !== 'mobile' && c.outside === null && supports(c.negotiated, CAP_ELEVATION_PROMPT);
+        return !!c && c.auth !== null && !c.stationLink && c.profile !== 'mobile' && c.outside === null && supports(c.negotiated, purpose === 'identity' ? CAP_IDENTITY_PROMPT : CAP_ELEVATION_PROMPT);
     }
 
     /**

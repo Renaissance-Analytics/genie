@@ -206,7 +206,7 @@ import { hostAgentKeys } from './host-agent-keys.js';
 import { chmod, mkdir, readFile as readFileText, stat as statFile } from 'node:fs/promises';
 import { attachWebSocketServer } from '@particle-academy/fancy-ws';
 import { LOCAL_EVENTS, transportHub, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
-import { CAP_ELEVATION_PROMPT, ELEVATION_EVENT, type ElevatedBatch, type Elevate } from '../core/elevation.js';
+import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, ELEVATION_EVENT, type ElevatedBatch, type Elevate } from '../core/elevation.js';
 import { ElevationBroker } from './elevation-broker.js';
 import { privilegedBatch, privilegedOutcome, realSudoPath, realSudoSpawn, runElevatedWithPassword, serialized, type AskPassword } from './linux-elevation.js';
 import { deviceLinkProtocol } from './device-link-protocol.js';
@@ -319,6 +319,7 @@ import { readV1Settings } from './v1-settings.js';
 import { PRIVATE_FILE, Store, writeJsonAtomic } from './store.js';
 import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
+import { ownerCheckHere } from './owner-check.js';
 import { CouncilPage, councilsOwnAnswers } from './council-page.js';
 import { makeCouncil } from './council-maker.js';
 import { CouncilRequests } from './council-requests.js';
@@ -750,7 +751,7 @@ async function main(): Promise<void> {
     let promptHost: RemoteHost | null = null;
     const elevationBroker = new ElevationBroker({
         send: (connectionId, event) => promptHost?.promptTo(connectionId, ELEVATION_EVENT, event) ?? false,
-        capable: (connectionId) => promptHost?.canPrompt(connectionId) ?? false,
+        capable: (connectionId, purpose) => promptHost?.canPrompt(connectionId, purpose) ?? false,
     });
     const elevationRun = serialized((job: { batch: ElevatedBatch; ask: AskPassword }) => runElevatedWithPassword(job.batch, { ask: job.ask, spawn: realSudoSpawn, sudo: realSudoPath(), log: lifecycleLog }));
     const hostElevation = {
@@ -988,13 +989,15 @@ async function main(): Promise<void> {
     let tynnAccountNow: TynnAccount | null = null;
     void tynnOpening.then((account) => { tynnAccountNow = account; }, () => {});
     // THE COUNCILS (Tynn #864). A member's proof is its agent here and the person signed in, so each change of either is looked at.
+    const councilChanges = new Set<() => void>();
     const councils = new HostCouncils({ home, keychain, registered: (id) => hostRegistry.registered(id), owner: () => councilOwner(tynnAccountNow), log: say,
+        // A second check of who the owner is (Tynn #1193), asked in the window the decision came from.
+        ownerCheck: ownerCheckHere({ home, ask: (by, question) => elevationBroker.ask(by, question), changed: () => { for (const listener of [...councilChanges]) listener(); }, log: lifecycleLog }),
         // What no council may be told: the workspace's variables, and the .env files of its folders and its sites (Tynn #865).
         env: (workspaceId) => workspaceEnv(shellEnv(workspaceId), [...new Set([hostRegistry.workspace(workspaceId)?.path, ...dotEnvTargets(hostingNow?.sites.list() ?? [], workspaceId)].filter((dir) => dir !== undefined))]),
     });
     /** The councils page (Tynn #867), once what it asks is there; and who hears that something of theirs changed. */
     let councilPageNow: CouncilPage | null = null;
-    const councilChanges = new Set<() => void>();
     void tynnOpening.then((account) => { account.onChange(() => { void councils.recheck(); }); void councils.recheck(); }, () => {});
     workspacesListeners.add(() => { void councils.recheck(); });
     // GITHUB'S ACCOUNT (P3.4 cut c): its tokens and the authenticated git are here, and never cross to a window.
@@ -1571,7 +1574,7 @@ async function main(): Promise<void> {
         // THE HOST'S OFFER (Tynn #894), read at each hello: its track and build, the wire's schema and the fixed window's
         // floor, and the catalog's elements as capabilities, so a client sees which elements this host has. `host.update`
         // is the launcher's on a host it started (L6); without one (genie-cloud, a dev run) RemoteHost's own answer stands.
-        protocol: () => remoteOffer('host', build, [...catalogCapabilities(catalogService.snapshot().definitions), `${CAP_CROSS_STATION}@1`, `${CAP_ELEVATION_PROMPT}@1`]),
+        protocol: () => remoteOffer('host', build, [...catalogCapabilities(catalogService.snapshot().definitions), `${CAP_CROSS_STATION}@1`, `${CAP_ELEVATION_PROMPT}@1`, `${CAP_IDENTITY_PROMPT}@1`]),
         ...(updatesFromLauncher ? { requestUpdate: launcherHostUpdate(updatesService, hostname()) } : {}),
         api: hostRemoteApi({
             hostName: hostname(),

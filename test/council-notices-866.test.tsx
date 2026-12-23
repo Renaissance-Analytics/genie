@@ -16,6 +16,7 @@ import { CouncilNotices, councilMailer, type CouncilNoticePorts } from '../src/m
 import type { CouncilOwner, NewCharter, NewMember, NewWorkflow } from '../src/main/council-store.js';
 import { answerDeck, type DeckAnswerAction, type DeckAnswerPorts } from '../src/main/deck-answer.js';
 import { HostCouncils } from '../src/main/host-councils.js';
+import { PASSES, switchOn } from './helpers/council-page-rig.js';
 import { HostRegistry } from '../src/main/host-registry.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import type { KeychainRead, KeychainResult, SecretName } from '../src/main/keychain.js';
@@ -95,8 +96,13 @@ async function rig(over: { charter?: Partial<NewCharter>; workflow?: Partial<New
         { agent: 'agent-a', subjects: { ui: ['style'] } }, { agent: 'agent-b', subjects: { ui: ['style', 'icons'] } }, { agent: 'agent-c', watches: { ui: ['style'] } }, { agent: 'agent-s' }, { agent: 'agent-z' },
     ]) await genie.councils.desk.admit(council.id, m);
     if ((over.members ?? []).length === 0) await store().setSteward(council.id, 'agent-s');
-    // Switched on once the council is made: from then on its members and rules are not changed without the check.
-    if (step) await store().amendCharter(council.id, charter(over.charter));
+    if (step) {
+        genie.stop();
+        const once = new HostCouncils({ home, keychain, registered, owner: () => world.owner, now: () => world.now, log: () => {}, env: (workspace) => world.env(workspace), ownerCheck: PASSES });
+        await switchOn(once, council.id, step);
+        once.close();
+        genie = start();
+    }
     const as = (n: string) => ({ agent: `agent-${n}`, workspaceId: `ws-${n}` });
     const propose = async (more: object = {}) => (await genie.councils.forAgents.propose(as('a'), council.id, { ...PROPOSAL, ...more })).ref;
     const vote = async (n: string, ref: string, more: object = {}) => {
@@ -760,13 +766,15 @@ describe('what the person decides', () => {
         expect(r.items()).toEqual([]);
     });
 
-    it('a charter that asks for a second check: the item says so and offers no decision Genie cannot make', async () => {
+    it('A CHARTER THAT ASKS FOR A SECOND CHECK: a card cannot do it, so it offers no decision and says where', async () => {
         const r = await rig({ charter: { owner_step_up: { override: 'required', revoke: 'required', rules_change: 'required', member_change: 'required' } }, workflow: ONE_ROUND });
         const ref = await escalate(r);
         await r.told();
         const [item] = r.items();
         expect(r.options(item!)).toEqual(['acknowledge']);
         expect(item!.why).toContain('second check of who you are');
+        expect(item!.why).toContain('in Genie on the machine itself');
+        expect(item!.why).not.toMatch(/yet/);
         for (const decision of ['approve', 'reject'] as const) await expect(r.store().decide(r.council.id, ref, { decision, acknowledged: decision === 'approve' ? [2] : [], reason: 'x' })).rejects.toThrow('second check');
         r.world.agents.delete('agent-b');
         await r.told();

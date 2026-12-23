@@ -16,7 +16,7 @@ export interface ElevationBrokerPorts {
     /** Send one connection its prompt event; `false` = it is not connected (any more). */
     send(connectionId: string, event: ElevationPromptEvent): boolean;
     /** Whether that connection said it can show Genie's password prompt (CAP_ELEVATION_PROMPT). */
-    capable(connectionId: string): boolean;
+    capable(connectionId: string, purpose?: 'identity'): boolean;
     readonly now?: () => number;
     readonly schedule?: (ms: number, fn: () => void) => () => void;
     readonly newId?: () => string;
@@ -33,8 +33,17 @@ export interface ElevationCaller {
 interface Pending {
     readonly connectionId: string;
     readonly settle: (answer: PasswordAnswer) => void;
+    readonly identity: boolean;
 }
 
+/** The same refusals for a check of who the person is (Tynn #1193), which runs nothing. */
+const IDENTITY = {
+    noClient: 'no Genie window is there to ask who you are; open Genie on the machine itself and try again',
+    notCapable: 'this window cannot ask who you are; update Genie, then try again',
+    notOwner: 'only this machine’s owner can be asked who they are',
+    late: 'nobody answered Genie’s question who you are in time, so nothing was decided',
+    cancelled: 'you cancelled, so nothing was decided', left: 'the window that was asked closed, so nothing was decided',
+} as const;
 export const NO_CLIENT = 'no Genie window is connected to ask for the administrator password; open Genie and try again. Nothing was run';
 export const NOT_CAPABLE = 'the window you clicked from cannot ask for the administrator password (an older Genie, or a phone); do it from Genie on a computer. Nothing was run';
 
@@ -52,9 +61,10 @@ export class ElevationBroker {
     }
 
     ask(caller: ElevationCaller | null, question: PasswordQuestion): Promise<PasswordAnswer> {
-        if (caller === null || caller.connectionId === '') return Promise.resolve({ refused: NO_CLIENT });
-        if (!caller.isOwner || caller.readonly) return Promise.resolve({ refused: 'only this machine’s owner can run something on it as administrator; nothing was run' });
-        if (!this.#ports.capable(caller.connectionId)) return Promise.resolve({ refused: NOT_CAPABLE });
+        const identity = question.purpose === 'identity';
+        if (caller === null || caller.connectionId === '') return Promise.resolve({ refused: identity ? IDENTITY.noClient : NO_CLIENT });
+        if (!caller.isOwner || caller.readonly) return Promise.resolve({ refused: identity ? IDENTITY.notOwner : 'only this machine’s owner can run something on it as administrator; nothing was run' });
+        if (!this.#ports.capable(caller.connectionId, question.purpose)) return Promise.resolve({ refused: identity ? IDENTITY.notCapable : NOT_CAPABLE });
         const id = this.#ports.newId?.() ?? randomBytes(16).toString('base64url');
         const now = this.#ports.now?.() ?? Date.now();
         const timeoutMs = this.#ports.timeoutMs ?? PROMPT_TIMEOUT_MS;
@@ -67,11 +77,11 @@ export class ElevationBroker {
                 this.#ports.send(caller.connectionId, { kind: 'close', id });
                 resolve(answer);
             };
-            this.#pending.set(id, { connectionId: caller.connectionId, settle });
+            this.#pending.set(id, { connectionId: caller.connectionId, settle, identity });
             const schedule = this.#ports.schedule ?? ((ms: number, fn: () => void) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); });
-            cancelTimer = schedule(timeoutMs, () => settle({ refused: `nobody answered the password prompt within ${Math.round(timeoutMs / 60_000)} minutes; nothing was run` }));
-            const sent = this.#ports.send(caller.connectionId, { kind: 'ask', id, title: question.title, items: question.items, commands: question.commands, attempt: question.attempt, retry: question.retry, expiresAt: now + timeoutMs });
-            if (!sent) settle({ refused: NO_CLIENT });
+            cancelTimer = schedule(timeoutMs, () => settle({ refused: identity ? IDENTITY.late : `nobody answered the password prompt within ${Math.round(timeoutMs / 60_000)} minutes; nothing was run` }));
+            const sent = this.#ports.send(caller.connectionId, { kind: 'ask', id, title: question.title, items: question.items, commands: question.commands, attempt: question.attempt, retry: question.retry, expiresAt: now + timeoutMs, ...(identity ? { purpose: 'identity', shows: question.shows ?? [], ...(question.confirm ? { confirm: true } : {}) } : {}) });
+            if (!sent) settle({ refused: identity ? IDENTITY.noClient : NO_CLIENT });
         });
     }
 
@@ -83,7 +93,7 @@ export class ElevationBroker {
         if (typeof id !== 'string') return false;
         const pending = this.#pending.get(id);
         if (!pending || pending.connectionId !== connectionId) return false;
-        if (password === null) pending.settle({ refused: 'you cancelled the password prompt; nothing was run' });
+        if (password === null) pending.settle({ refused: pending.identity ? IDENTITY.cancelled : 'you cancelled the password prompt; nothing was run' });
         else if (typeof password === 'string') pending.settle({ password });
         else return false;
         return true;
@@ -91,7 +101,7 @@ export class ElevationBroker {
 
     /** A connection left: every prompt it was asked is refused at once. */
     dropConnection(connectionId: string): void {
-        for (const [, p] of [...this.#pending]) if (p.connectionId === connectionId) p.settle({ refused: 'the window that was asked for the password closed; nothing was run' });
+        for (const [, p] of [...this.#pending]) if (p.connectionId === connectionId) p.settle({ refused: p.identity ? IDENTITY.left : 'the window that was asked for the password closed; nothing was run' });
     }
 
     /** How many prompts are open (tests, and the host's own status). */

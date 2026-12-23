@@ -4,15 +4,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { approachDigest, canonicalize, digest, generateKey, signRecord, verifyRecord, type Ruling } from '../src/core/council/index.js';
 import type { AgentId } from '../src/core/identity.js';
+import { GENIE_SKILLS } from '../src/main/agent-skills.js';
 import type { NewCharter } from '../src/main/council-store.js';
 import { councilTools } from '../src/main/mcp-tools-council.js';
 import type { Caller } from '../src/main/mcp-tools.js';
 import { NO_OWNER_CHECK, OwnerProofs, PROOF_MS, type OwnerAct, type OwnerCheck, type OwnerProof } from '../src/main/owner-proof.js';
-import { PERSON, PROPOSAL, caller, charter, councilPageRig, endCouncilRigs } from './helpers/council-page-rig.js';
+import { HERE, PERSON, PROPOSAL, READS, caller, charter, councilPageRig, endCouncilRigs } from './helpers/council-page-rig.js';
 
 /**
- * AN OWNER APPROVES ALONE, AND ANOTHER AGENT CHECKS IT (Tynn #869, for #825). How the person is checked is Tynn #1193 and
- * not built: `person` below stands in for it, in this file only, and a guard at the end holds the source to having none.
+ * AN OWNER APPROVES ALONE, AND ANOTHER AGENT CHECKS IT (Tynn #869, for #825). How the person is checked is Tynn #1193
+ * (owner-check-1193.test.ts): `person` below stands in for it.
  */
 afterEach(endCouncilRigs);
 
@@ -22,7 +23,7 @@ const REQUIRED: Partial<NewCharter> = { owner_step_up: { override: 'required', r
 /** The person at the machine, for the tests: what they were asked, and whether they confirm. */
 function person(confirms: () => boolean | Promise<boolean> = () => true) {
     const asked: { act: OwnerAct; challenge: string }[] = [];
-    const check: OwnerCheck = { ask: async (a) => { asked.push(a); return (await confirms()) ? { method: 'test', evidence: { signed: a.challenge } } : null; } };
+    const check: OwnerCheck = { cannot: async () => null, ask: async (a) => { asked.push(a); return (await confirms()) ? { method: 'test', evidence: { signed: a.challenge } } : null; } };
     return { asked, check };
 }
 
@@ -85,11 +86,11 @@ describe('an owner approves alone', () => {
             const r = await councilPageRig({ ...GATE, charter });
             const ref = await r.propose();
             const before = r.store().events().length;
-            expect(await r.act(await r.decision('approve', ref))).toEqual({ ok: false, reason: NO_OWNER_CHECK });
+            expect(await r.act(await r.decision('approve', ref))).toEqual({ ok: false, reason: expect.stringContaining(NO_OWNER_CHECK) });
             expect(r.store().events()).toHaveLength(before);
             expect(r.store().proposal(r.council.id, ref)!.state).toBe('awaiting_owner');
-            // No button that cannot work: the page is offered what it was before. Letting them vote still works.
-            expect((await r.see(ref)).can).toEqual(['start', 'reject']);
+            // No button that cannot work, and why. Letting them vote still works.
+            expect(await r.see(ref)).toMatchObject({ can: ['start', 'reject'], cannot: expect.stringContaining(NO_OWNER_CHECK) });
             expect(await r.act(await r.decision('start', ref))).toEqual({ ok: true });
         }
     });
@@ -165,15 +166,15 @@ describe('an owner approves alone', () => {
         expect(p.asked).toEqual([]);
     });
 
-    it('it can be revoked like any approval; a charter that asks for a second check before that is not passed over', async () => {
+    it('it can be revoked like any approval; where the charter asks for a second check before that, it is asked for', async () => {
         const { r, ref } = await approved();
         expect(await r.act(await r.decision('revoke', ref, { reason: 'It broke.' }))).toEqual({ ok: true });
         expect(await r.store().ruling(r.council.id, ref)).toMatchObject({ fault: null, ruling: { state: 'revoked', proposal: { digest: approachDigest(PROPOSAL.approach) } } });
         const strict = await approved(REQUIRED);
         expect(strict.answer).toEqual({ ok: true });
-        expect(await strict.r.see(strict.ref)).toMatchObject({ can: [], cannot: expect.stringContaining('second check') });
-        expect(await strict.r.act(await strict.r.decision('revoke', strict.ref))).toMatchObject({ ok: false });
         await expect(strict.r.store().decide(strict.r.council.id, strict.ref, { decision: 'revoke', acknowledged: [], reason: 'x' })).rejects.toThrow('second check');
+        expect(await strict.r.act(await strict.r.decision('revoke', strict.ref))).toEqual({ ok: true });
+        expect(strict.p.asked.map((a) => a.act.action)).toEqual(['approve_alone', 'revoke']);
     });
 });
 
@@ -183,7 +184,7 @@ describe('a proof', () => {
         const at = { now: 1_000_000 };
         const p = person();
         const proofs = new OwnerProofs(p.check, () => at.now);
-        return { at, p, proofs, proof: await proofs.prove(ACT) };
+        return { at, p, proofs, proof: await proofs.prove(ACT, HERE, 'x', READS) };
     };
 
     it('works once', async () => {
@@ -224,21 +225,21 @@ describe('a proof', () => {
 
     it('each time has its own challenge, and what is asked cannot be changed by who asks', async () => {
         const { p, proofs } = await made();
-        await proofs.prove(ACT);
+        await proofs.prove(ACT, HERE, 'x', READS);
         expect(new Set(p.asked.map((a) => a.challenge)).size).toBe(2);
-        const sly = new OwnerProofs({ ask: async ({ act }) => { (act as { ref: string }).ref = 'ui-kit-0009'; return { method: 'test', evidence: {} }; } });
-        expect(sly.spend(await sly.prove(ACT), ACT).record.act.ref).toBe('ui-kit-0001');
+        const sly = new OwnerProofs({ cannot: async () => null, ask: async ({ act }) => { (act as { ref: string }).ref = 'ui-kit-0009'; return { method: 'test', evidence: {} }; } });
+        expect(sly.spend(await sly.prove(ACT, HERE, 'x', READS), ACT).record.act.ref).toBe('ui-kit-0001');
     });
 
     it('there is none without a way to check', async () => {
-        await expect(new OwnerProofs(null).prove(ACT)).rejects.toThrow(NO_OWNER_CHECK);
+        await expect(new OwnerProofs(null).prove(ACT, HERE, 'x', READS)).rejects.toThrow(NO_OWNER_CHECK);
         const { r, p } = await approved();
         const second = await r.propose();
         const before = r.store().events().length;
         await expect(r.store().approveAlone(r.council.id, second, { reason: 'x', proof: {} as OwnerProof })).rejects.toThrow('not one Genie made');
         // One for another proposal of the same council.
         const third = await r.propose();
-        const proof = await r.councils.proofs.prove(r.store().aloneAct(r.council.id, third, 'x'));
+        const proof = await r.councils.proofs.prove(r.store().aloneAct(r.council.id, third, 'x'), HERE, 'x', READS);
         await expect(r.store().approveAlone(r.council.id, second, { reason: 'x', proof })).rejects.toThrow('not what is decided');
         expect(p.asked).toHaveLength(2);
         expect(r.store().events()).toHaveLength(before + 2);
@@ -291,6 +292,24 @@ describe('another agent checks it, with nothing but the key Genie has', () => {
         const ask = tool(r);
         expect(await ask('d', { action: 'ruling', record: ruling })).toMatchObject({ verified: true, stands: false, what_now: expect.stringContaining('Do not act on this one') });
         expect(await ask('b', { action: 'ruling', ref })).toMatchObject({ verified: true, stands: true, ruling: { state: 'revoked' } });
+    });
+
+    // Both are signed, both are the last on their proposal, and neither lets anybody do anything.
+    it.each([['revoked', 'ref'], ['revoked', 'record'], ['rejected', 'ref'], ['rejected', 'record']] as const)('ONE THAT %s IT approves nothing, and says so: by its %s', async (state, by) => {
+        const r = await councilPageRig({ ...GATE, check: person().check });
+        const ref = await r.propose();
+        if (state === 'revoked') expect(await r.act(await r.decision('approve', ref))).toEqual({ ok: true });
+        // CONTROL: an approved one says nothing of the kind.
+        if (state === 'revoked') { const ok = await tool(r)('b', { action: 'ruling', ref }); expect(ok).toMatchObject({ verified: true, stands: true, state: 'approved' }); expect(ok).not.toHaveProperty('what_now'); }
+        expect(await r.act(await r.decision(state === 'revoked' ? 'revoke' : 'reject', ref, { reason: 'It broke.' }))).toEqual({ ok: true });
+        const { ruling } = (await r.store().ruling(r.council.id, ref))!;
+        expect(await tool(r)('b', { action: 'ruling', ...(by === 'ref' ? { ref } : { record: ruling }) })).toMatchObject({ verified: true, stands: true, state, what_now: expect.stringMatching(new RegExp(`${state}.*approves nothing.*Do not act`)) });
+    });
+
+    it('THE GUIDE SAYS ALL THREE: verified, stands, and a state that is approved', () => {
+        const line = GENIE_SKILLS.find((s) => s.name === 'genie-councils')!.body.split('\n').find((l) => l.startsWith('- `ruling`'))!;
+        expect(line).toMatch(/act on it only when the answer says `verified` and `stands`, and its `state` is `approved`/);
+        expect(line).toMatch(/revoked or rejected/);
     });
 
     it('one of councils the person set aside is not taken any more: their key is not this Genie’s now', async () => {
@@ -356,7 +375,7 @@ describe('no agent, flow, app or command makes one', () => {
         expect(p.asked).toHaveLength(1);
     });
 
-    it('in the source: one caller asks, one uses it up, and there is no way to check a person yet', () => {
+    it('in the source: one caller asks, one uses it up, and one place says how a person is checked', () => {
         const root = join(__dirname, '..', 'src');
         const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f)).map((f) => f.replaceAll('\\', '/'));
         const holding = (re: RegExp) => files.filter((f) => re.test(readFileSync(join(root, f), 'utf8'))).sort();
@@ -364,8 +383,10 @@ describe('no agent, flow, app or command makes one', () => {
         expect(holding(/proofs\.prove\(/)).toEqual(['main/council-page.ts']);
         expect(holding(/proofs\.spend\(/)).toEqual(['main/council-store.ts']);
         expect(holding(/new OwnerProofs\(/)).toEqual(['main/host-councils.ts']);
-        // Tynn #1193 brings the check. Until then nothing in Genie is one or hands one over.
-        expect(holding(/\bownerCheck\b|\bOwnerCheck\b/)).toEqual(['main/host-councils.ts', 'main/owner-proof.ts']);
+        // Tynn #1193: the checks are in one file, and genie-host alone hands one over.
+        expect(holding(/\bOwnerCheck\b/)).toEqual(['main/host-councils.ts', 'main/owner-check.ts', 'main/owner-proof.ts']);
+        expect(holding(/\bownerCheck\b/)).toEqual(['main/genie-host.ts', 'main/host-councils.ts']);
+        expect(holding(/\bownerCheckHere\(/)).toEqual(['main/genie-host.ts', 'main/owner-check.ts']);
         expect(readFileSync(join(root, 'main/genie-host.ts'), 'utf8')).toMatch(/new CouncilPage\(\{[^;]*proofs: councils\.proofs,/);
     });
 });

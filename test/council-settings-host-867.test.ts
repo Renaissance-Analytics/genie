@@ -150,7 +150,7 @@ describe('who may change them', () => {
         expect(r.store().events()).toHaveLength(at);
     });
 
-    it.each([['a second check of the owner', { owner_step_up: { override: 'not_required', revoke: 'not_required', rules_change: 'required', member_change: 'required' } }, 'second check'], ['a vote of the council', { amendment: 'owners_and_council_vote' }, 'council vote']] as const)('A CHARTER THAT ASKS FOR %s: refused on the page and in the store, for Genie cannot do it yet', async (_what, over, says) => {
+    it.each([['a second check of the owner', { owner_step_up: { override: 'not_required', revoke: 'not_required', rules_change: 'required', member_change: 'required' } }, 'second check'], ['a vote of the council', { amendment: 'owners_and_council_vote' }, 'council vote']] as const)('A CHARTER THAT ASKS FOR %s: refused on the page and in the store, where Genie cannot take it', async (_what, over, says) => {
         const r = await councilPageRig({ charter: over });
         const rules = await flow(r), id = r.council.id;
         expect((await card(r)).settings.cannot).toContain(says);

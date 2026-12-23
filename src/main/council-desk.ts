@@ -4,6 +4,7 @@ import { instructionShaped } from '../core/instruction-shape.js';
 import { secretIn, type EnvValues } from '../core/secret-scan.js';
 import type { Council, CouncilStore, Member, NewMember, NewProposal, PutTo, RoundView, Vote } from './council-store.js';
 import type { Keychain, SecretName } from './keychain.js';
+import type { OwnerProof } from './owner-proof.js';
 
 /**
  * WHO MAY DO WHAT IN A COUNCIL (Tynn #865, spec #499 §4.2 to 4.4): the one caller of council-store.ts that acts for agents.
@@ -92,24 +93,24 @@ export class CouncilDesk implements Omit<CouncilsForAgents, 'request'> {
     // --- The owner's side --------------------------------------------------------------------------------------------
 
     /** Admits an agent, with a ballot key of its own. */
-    async admit(council: string, member: Omit<NewMember, 'ballot_key'>): Promise<Member> {
+    async admit(council: string, member: Omit<NewMember, 'ballot_key'>, proof?: OwnerProof): Promise<Member> {
         const key = generateKey();
         const name = ballotKey(key.public_key);
         const kept = await this.#p.keychain.set(name, key.secret_key);
         const back = kept.ok ? await this.#p.keychain.get(name) : null;
         if (back?.kind !== 'value' || back.value !== key.secret_key) throw new CouncilError(kept.ok ? NO_KEEP : `${NO_KEEP}: ${kept.reason}`);
         try {
-            return await this.#store().admit(council, { ...member, ballot_key: key.public_key });
+            return await this.#store().admit(council, { ...member, ballot_key: key.public_key }, proof);
         } catch (error) {
             await this.#p.keychain.delete(name);
             throw error;
         }
     }
 
-    async remove(council: string, member: string): Promise<void> {
+    async remove(council: string, member: string, proof?: OwnerProof): Promise<void> {
         const store = this.#store();
         const publicKey = store.members(council).find((m) => m.member === member && m.state !== 'removed')?.admission.ballot_key ?? null;
-        await store.removeMember(council, member);
+        await store.removeMember(council, member, proof);
         if (publicKey !== null) await this.#p.keychain.delete(ballotKey(publicKey));
     }
 

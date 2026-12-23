@@ -150,6 +150,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/startup-updates.json', 'what the host is updating as it starts, for a window waiting for it (Tynn #1067); removed once it is done'),
     machine('runtime/host-starting.json', 'the host’s start, said as it goes, for the launcher waiting on it (Tynn #1153); removed once it serves'),
     machine('runtime/cli-updates.json', 'which agent CLIs are being replaced: one still there at the next start is checked and repaired (Tynn #1153)'),
+    machine('runtime/owner-check.json', 'how many wrong passwords in a row this account gave to the check of who the owner is, and until when none is taken (Tynn #1193)'),
     machine('runtime/host-proxy.json', 'the proxy routes the OS last gave'),
     machine('runtime/provider-programs.json', 'where each provider’s program is on this machine'),
     machine('runtime/mobile-tls/', 'this machine’s tailnet certificate', { names: ['cert.pem', 'key.pem'] }),

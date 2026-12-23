@@ -5,9 +5,9 @@ import type { NewCouncil, ProposalView } from '../../src/core/council-page.js';
 import { PRESETS } from '../../src/core/council/index.js';
 import type { CallContext } from '../../src/core/remote-protocol.js';
 import { CouncilPage } from '../../src/main/council-page.js';
-import type { CouncilOwner, NewCharter, NewWorkflow } from '../../src/main/council-store.js';
+import type { CouncilOwner, CouncilStore, NewCharter, NewWorkflow } from '../../src/main/council-store.js';
 import { HostCouncils } from '../../src/main/host-councils.js';
-import type { OwnerCheck } from '../../src/main/owner-proof.js';
+import type { AskedFrom, OwnerCheck, OwnerProofs } from '../../src/main/owner-proof.js';
 import type { KeychainRead, KeychainResult, SecretName } from '../../src/main/keychain.js';
 
 /** The councils page over the real store and desk (Tynn #867). The clock, the keychain, the agents and the sign-in are the test's. */
@@ -15,11 +15,25 @@ export const PERSON = 'person-1';
 export const PROPOSAL = { project: 'ui', kind: 'convention', title: 'Use tabs', summary: 'Tabs everywhere', approach: 'Replace spaces with tabs.', subjects: ['style'], pros: ['smaller'], cons: ['churn'], evidence: [], links: [], kind_data: {} };
 export const BLOCKER = [{ target: 'app', severity: 'blocker' as const, note: 'breaks the diff' }];
 export const MADE: NewCouncil = { name: 'UI kit', domain: 'the UI kit', subjects: ['style', 'icons'], project: 'ui', kind: 'convention', members: ['agent-a', 'agent-b'], preset: 'consent', start: 'all_members' };
-export const caller = (over: Partial<CallContext> = {}): CallContext => ({ isOwner: true, readonly: false, workspaceId: null, ...over }) as CallContext;
+export const caller = (over: Partial<CallContext> = {}): CallContext => ({ connectionId: 'conn_1', origin: 'local-window', isOwner: true, readonly: false, workspaceId: null, ...over }) as CallContext;
 export const charter = (over: Partial<NewCharter> = {}): NewCharter => ({
     owners: [PERSON], admission: { by: 'owner' }, default_weight: 1, default_silence_policy: 'escalate', ballot_visibility: 'members', owner_votes: false,
     owner_step_up: { override: 'not_required', revoke: 'not_required', rules_change: 'not_required', member_change: 'not_required' }, amendment: 'owners', ...over,
 });
+
+/** This machine's own window. */
+export const HERE: AskedFrom = { connectionId: 'conn_1', origin: 'local-window', isOwner: true, readonly: false };
+export const NEVER = { override: 'not_required', revoke: 'not_required', rules_change: 'not_required', member_change: 'not_required' } as const;
+/** What a person would read before they confirm, where the test is not about it. */
+export const READS = [{ label: 'It', text: 'something' }];
+/** A check everybody passes, for what is set up before the test. */
+export const PASSES: OwnerCheck = { cannot: async () => null, ask: async ({ challenge }) => ({ method: 'test', evidence: { signed: challenge } }) };
+/** Asks a council's owner for a second check from now on: a change that needs one itself. */
+export async function switchOn(councils: { store(): CouncilStore; readonly proofs: OwnerProofs }, council: string, owner_step_up: NewCharter['owner_step_up']): Promise<void> {
+    const { schema: _s, protocol: _p, council: _c, version: _v, key_id: _k, signature: _g, ...now } = councils.store().charter(council)!;
+    const rules = { ...now, owner_step_up }, act = councils.store().toCheck(council, { action: 'set_charter', rules });
+    await councils.store().amendCharter(council, rules, undefined, act ? await councils.proofs.prove(act, HERE, 'x', READS) : undefined);
+}
 
 const running: HostCouncils[] = [];
 const dirs: string[] = [];
@@ -37,28 +51,37 @@ export async function councilPageRig(over: { charter?: Partial<NewCharter>; work
         owner: { kind: 'person', id: PERSON } as CouncilOwner, now: Date.parse('2026-12-01T10:00:00Z'), stopped: null as string | null, checked: 0,
         env: async (_workspace: string): Promise<readonly (readonly [string, string])[]> => [],
     };
-    const councils = new HostCouncils({
-        home, ...(over.check ? { ownerCheck: over.check } : {}), registered: (id) => world.agents.has(id), owner: () => world.owner, now: () => world.now, log: () => {}, env: (workspace) => world.env(workspace),
+    const open = (ownerCheck?: OwnerCheck): HostCouncils => new HostCouncils({
+        home, ...(ownerCheck ? { ownerCheck } : {}), registered: (id) => world.agents.has(id), owner: () => world.owner, now: () => world.now, log: () => {}, env: (workspace) => world.env(workspace),
         keychain: {
             get: async (name: SecretName): Promise<KeychainRead> => (kept.has(name) ? { kind: 'value', value: kept.get(name)! } : { kind: 'missing' }),
             set: async (name: SecretName, value: string): Promise<KeychainResult> => { kept.set(name, value); return { ok: true }; },
             delete: async (name: SecretName): Promise<KeychainResult> => { kept.delete(name); return { ok: true }; },
         },
     });
+    // A council is made without a second check, and asks for it later. What is there after that may be a machine that has none.
+    const { owner_step_up: step, ...rules } = over.charter ?? {};
+    let councils = open(step ? PASSES : over.check);
     running.push(councils);
-    const page = new CouncilPage({
+    const pageOf = () => new CouncilPage({
         store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, proofs: councils.proofs, owner: () => world.owner, stopped: () => world.stopped, check: async () => { world.checked += 1; world.stopped = null; },
         saveCopy: () => councils.saveCopy(), setAside: () => councils.setAside(),
         agent: (id) => world.agents.get(id) ?? null, agents: () => [...world.agents.values()], workspaces: () => [{ id: 'ws-a', slug: 'ui' }, { id: 'ws-b', slug: 'api' }, { id: 'ws-c', slug: 'docs' }], env: (workspace) => world.env(workspace),
     });
     const store = () => councils.store();
-    const council = over.empty ? null : await store().createCouncil({ name: 'UI kit', domain: 'the UI kit', subjects: ['style', 'icons'], charter: charter(over.charter) });
+    const council = over.empty ? null : await store().createCouncil({ name: 'UI kit', domain: 'the UI kit', subjects: ['style', 'icons'], charter: charter(rules) });
     if (council) {
         // Another way to decide brings its own rules: consent's threshold and severities are refused beside it.
-        const rules = over.workflow?.decision_method ? {} : PRESETS.find((p) => p.id === 'consent')!.workflow;
-        await store().setWorkflow(council.id, { ...rules, project: 'ui', kind: 'convention', initiation: 'all_members', escalate_to: { persons: [PERSON] }, ...over.workflow } as NewWorkflow);
+        const preset = over.workflow?.decision_method ? {} : PRESETS.find((p) => p.id === 'consent')!.workflow;
+        await store().setWorkflow(council.id, { ...preset, project: 'ui', kind: 'convention', initiation: 'all_members', escalate_to: { persons: [PERSON] }, ...over.workflow } as NewWorkflow);
         for (const [agent, more] of [['agent-a', { subjects: { ui: ['style'] } }], ['agent-b', { subjects: { ui: ['style', 'icons'] } }], ['agent-c', { watches: { ui: ['style'] } }]] as const) await councils.desk.admit(council.id, { agent, ...more });
+        if (step) {
+            await switchOn(councils, council.id, step);
+            councils.close();
+            running.push((councils = open(over.check)));
+        }
     }
+    const page = pageOf();
     const as = (n: string) => ({ agent: `agent-${n}`, workspaceId: `ws-${n}` });
     const propose = async (more: object = {}) => (await councils.forAgents.propose(as('a'), council!.id, { ...PROPOSAL, ...more })).ref;
     const vote = async (n: string, ref: string, more: object = {}) => {

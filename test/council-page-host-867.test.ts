@@ -81,7 +81,7 @@ describe('what is shown', () => {
         const locked = async () => { throw new Error('locked'); };
         const gate = await councilPageRig({ workflow: { initiation: 'owner_gate' } }), waiting = await gate.propose();
         gate.world.env = locked;
-        expect(await gate.see(waiting)).toMatchObject({ can: ['reject'], cannot: 'It cannot be put to a vote while part of it is not shown.' });
+        expect(await gate.see(waiting)).toMatchObject({ can: ['reject'], cannot: 'It can be neither put to a vote nor approved while part of it is not shown.' });
         const r = await councilPageRig(ONE_ROUND);
         const voting = await r.propose(), stopped = await r.blocked(), approved = await r.propose();
         for (const n of ['a', 'b', 'c']) await r.vote(n, approved);
@@ -180,7 +180,7 @@ describe('who may', () => {
         expect((await r.see(ref)).votes[1]).toMatchObject({ verdict: 'object', blocking: true });
     });
 
-    it('A CHARTER THAT ASKS FOR A SECOND CHECK is refused, on the page and by the store: Genie cannot do it yet', async () => {
+    it('A CHARTER THAT ASKS FOR A SECOND CHECK is refused, on the page and by the store, where Genie has none', async () => {
         const r = await councilPageRig({ ...ONE_ROUND, charter: { owner_step_up: { override: 'required', revoke: 'required', rules_change: 'required', member_change: 'required' } } });
         const ref = await r.blocked();
         expect(await r.see(ref)).toMatchObject({ can: [], cannot: expect.stringContaining('second check') });

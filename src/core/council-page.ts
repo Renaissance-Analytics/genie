@@ -275,6 +275,9 @@ export function workflowLines(w: WorkflowRules, name: Naming = (id) => id, silen
     ];
 }
 
+/** What a second check of the owner can be asked for. */
+export const STEP_LOOK: Readonly<Record<keyof Charter['owner_step_up'], string>> = { override: 'Deciding over a vote', revoke: 'Taking back an approval', rules_change: 'Changing the rules', member_change: 'Changing the members' };
+
 /** The council's own rules, none left out. */
 export function charterLines(c: CharterRules): readonly RuleLine[] {
     const never = Object.values(c.owner_step_up).every((s) => s === 'not_required');
@@ -284,7 +287,7 @@ export function charterLines(c: CharterRules): readonly RuleLine[] {
         row('Your vote', c.owner_votes === false ? 'You do not vote; you can decide over the council' : `You vote with weight ${c.owner_votes.weight}`),
         row('Members', c.admission.by === 'owner' ? 'Only you add them' : c.admission.by === 'invitation' ? 'Added by invitation' : 'Added when they apply'),
         row('Rule changes', c.amendment === 'owners' ? 'Only you' : 'You, with a vote of the council'),
-        row('Second check of you', never ? 'Never' : Object.entries(c.owner_step_up).filter(([, s]) => s === 'required').map(([k]) => k.replace('_', ' ')).join(', ')),
+        row('Second check of you', never ? 'Never' : Object.entries(c.owner_step_up).filter(([, s]) => s === 'required').map(([k]) => STEP_LOOK[k as keyof typeof STEP_LOOK]).join(', ')),
     ];
 }
 

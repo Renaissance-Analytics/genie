@@ -38,8 +38,12 @@ import { NO_OWNER_CHECK, type OwnerAct, type OwnerProof, type OwnerProofs } from
  * AN OWNER MAY APPROVE ALONE what was not put to a vote yet (Tynn #869), and only with a proof of who they are
  * (owner-proof.ts), whatever the charter asks: no member had a say, so the ruling is all there is to show for it.
  *
- * Not here: an owner's own ballot, and step-up for the other decisions: a charter that asks for it is refused, never passed
- * over.
+ * WHAT ELSE THE CHARTER ASKS A SECOND CHECK FOR (Tynn #1193): deciding over a vote, taking an approval back, the rules, the
+ * members. `toCheck` says what the person has to confirm, from how things stand; the same is worked out again inside the
+ * write, which uses the proof up, so what changed in between is refused. Without a proof each is refused, whoever calls.
+ * Switching the check itself on or off always needs one: it is never on where its owner could not pass it.
+ *
+ * Not here: an owner's own ballot.
  */
 
 export type CouncilOwner = { readonly kind: 'person'; readonly id: string } | { readonly kind: 'none' } | { readonly kind: 'unknown' };
@@ -108,8 +112,21 @@ export interface Member {
     readonly admission: Admission;
 }
 
-interface MemberSettings { readonly weight?: number; readonly silence_policy?: SilencePolicy; readonly subjects?: Subjects; readonly watches?: Subjects }
+export interface MemberSettings { readonly weight?: number; readonly silence_policy?: SilencePolicy; readonly subjects?: Subjects; readonly watches?: Subjects }
 export interface NewMember extends MemberSettings { readonly agent: string; readonly ballot_key?: string }
+
+/** What an owner wants to do, as far as a check of who they are has to cover it. */
+export type OwnerAsk =
+    | { readonly action: 'approve' | 'reject' | 'revoke'; readonly ref: string; readonly reason: string; readonly acknowledged: readonly number[] }
+    | { readonly action: 'set_charter'; readonly rules: NewCharter; readonly was?: number }
+    /** `join`: the members that get the council's subjects in this project with it. */
+    | { readonly action: 'set_workflow'; readonly rules: NewWorkflow; readonly was?: number; readonly join?: readonly string[] }
+    | { readonly action: 'add_member'; readonly member: Omit<NewMember, 'ballot_key'> }
+    | { readonly action: 'update_member'; readonly member: string; readonly change: MemberSettings; readonly was?: number }
+    | { readonly action: 'remove_member'; readonly member: string }
+    | { readonly action: 'set_steward'; readonly member: string | null };
+
+type Checked = ReturnType<OwnerProofs['spend']>;
 
 export interface PetitionSeat {
     readonly council: string;
@@ -288,8 +305,12 @@ const LAST_RULING = 'SELECT record FROM rulings WHERE council = ? AND ref = ? OR
 const KEY_GONE = 'this workstation’s council key is not in its keychain';
 const NO_FLAGS = { approved_unopposed: false, approved_with_notes: false, blocking_below_threshold: false };
 const CHANGED = 'The council’s rules have changed since you opened them. Read them again, then change them';
-const STEP_UP_CHANGE = 'This council’s charter asks for a second check of who you are before this is changed, and Genie cannot do that yet';
-const STEP_UP = 'This council’s charter asks for a second check of who you are before an owner decides over it, and Genie cannot do that yet';
+const STEP_UP_WHERE = 'Do it on the council’s page, in Genie on the machine itself';
+const STEP_UP_CHANGE = `This needs a second check of who you are. ${STEP_UP_WHERE}`;
+const STEP_UP = `This council’s charter asks for a second check of who you are before an owner decides over it. ${STEP_UP_WHERE}`;
+const same = (a: unknown, b: unknown): boolean => canonicalize(a) === canonicalize(b);
+/** What was checked, kept in the event it was for. */
+const beside = (checked: Checked | null): object => (checked ? { check: checked.record } : {});
 
 /** What a member said in a ballot: who, what and in which words. Not its nonce, nor the signed ballot, which holds it. */
 export interface SaidVote { readonly ballot_id: number; readonly member: string; readonly verdict: Verdict; readonly impacts: readonly Impact[]; readonly reason: string | null; readonly alternative: string | null }
@@ -478,74 +499,69 @@ export class CouncilStore {
     }
 
     /** `was`: the version this changes. */
-    amendCharter(council: string, rules: NewCharter, was?: number): Promise<Charter> {
+    amendCharter(council: string, rules: NewCharter, was?: number, proof?: OwnerProof): Promise<Charter> {
         return this.#log.write((w) => {
             const { person, charter } = this.#asOwner(council);
-            refuseWithoutVote(charter);
-            refuseWithoutCheck(charter, 'rules_change');
-            if (was !== undefined && was !== charter.version) throw new CouncilError(CHANGED);
+            const checked = this.#checked(council, { action: 'set_charter', rules, ...(was === undefined ? {} : { was }) }, proof);
             const record = this.#charterRecord(w, charter.council, charter.version + 1, rules, person);
-            w.emit('charter.set', council, { record });
+            w.emit('charter.set', council, { record, ...beside(checked) });
             return record;
         });
     }
 
-    /** How one project runs one kind of proposal. A new version each time; a round keeps the one it opened under. */
-    setWorkflow(council: string, rules: NewWorkflow, was?: number): Promise<Workflow> {
+    /** How one project runs one kind of proposal. A new version each time; a round keeps the one it opened under. `join`: see `OwnerAsk`. */
+    setWorkflow(council: string, rules: NewWorkflow, was?: number, { proof, join = [] }: { readonly proof?: OwnerProof | undefined; readonly join?: readonly string[] } = {}): Promise<Workflow> {
         return this.#log.write((w) => {
-            const { charter } = this.#asOwner(council);
             const now = this.workflow(council, rules.project, rules.kind);
-            // Its first one is part of making the council. Each one after that is a change of its rules, a new kind too.
-            if (this.workflows(council).length) { refuseWithoutVote(charter); refuseWithoutCheck(charter, 'rules_change'); }
-            if (was !== undefined && was !== (now?.version ?? 0)) throw new CouncilError(CHANGED);
+            const checked = this.#checked(council, { action: 'set_workflow', rules, join, ...(was === undefined ? {} : { was }) }, proof);
             const record = signRecord('workflow', { ...rules, schema: 'council/workflow.v1', version: (now?.version ?? 0) + 1 }, w.secretKey);
-            w.emit('workflow.set', council, { record });
+            w.emit('workflow.set', council, { record, ...beside(checked) });
+            const { subjects } = this.council(council)!;
+            for (const member of join) {
+                const m = this.#named(council, member);
+                w.emit('member.updated', council, { member, ...settings({ subjects: { ...m.subjects, [rules.project]: subjects } }, m, w.at) });
+            }
             return record;
         });
     }
 
-    setSteward(council: string, member: string | null): Promise<void> {
+    setSteward(council: string, member: string | null, proof?: OwnerProof): Promise<void> {
         return this.#log.write((w) => {
-            refuseWithoutCheck(this.#asOwner(council).charter, 'member_change');
+            const checked = this.#checked(council, { action: 'set_steward', member }, proof);
             if (member !== null) this.#standing(w, council, member);
-            w.emit('council.steward', council, { steward: member });
+            w.emit('council.steward', council, { steward: member, ...beside(checked) });
         });
     }
 
-    admit(council: string, input: NewMember): Promise<Member> {
+    admit(council: string, input: NewMember, proof?: OwnerProof): Promise<Member> {
         return this.#log.write((w) => {
             const { person } = this.#asOwner(council);
             const { agent } = input;
-            if (!this.#ports.registered(agent)) throw new CouncilError(`${agent} is not an agent registered in Genie on this workstation`);
-            if (this.members(council).some((m) => m.member === agent && m.state !== 'removed')) throw new CouncilError(`${agent} is already a member`);
+            const { ballot_key: _, ...member } = input;
+            const checked = this.#checked(council, { action: 'add_member', member }, proof);
             if (input.ballot_key !== undefined) keyIdOf(input.ballot_key);
             const body = {
                 schema: 'genie/council-admission.v1' as const, council, member: agent, owner: person, ballot_key: input.ballot_key ?? null, admitted_at: w.at, key_id: keyIdOf(w.publicKey),
             };
             const admission: Admission = { ...body, signature: signText(canonicalize(body), w.secretKey) };
-            w.emit('member.admitted', council, { admission, ...settings(input, null, w.at) });
+            w.emit('member.admitted', council, { admission, ...settings(input, null, w.at), ...beside(checked) });
             return this.#member(council, agent)!;
         });
     }
 
     /** `was`: the weight this changes. */
-    updateMember(council: string, member: string, change: MemberSettings, was?: number): Promise<Member> {
+    updateMember(council: string, member: string, change: MemberSettings, was?: number, proof?: OwnerProof): Promise<Member> {
         return this.#log.write((w) => {
-            const { charter } = this.#asOwner(council);
-            refuseWithoutCheck(charter, 'member_change');
-            const now = this.#member(council, member);
-            if (!now) throw new CouncilError(`${member} is not a member of this council`);
-            if (was !== undefined && was !== (now.weight ?? charter.default_weight)) throw new CouncilError(CHANGED);
-            w.emit('member.updated', council, { member, ...settings(change, now, w.at) });
+            const checked = this.#checked(council, { action: 'update_member', member, change, ...(was === undefined ? {} : { was }) }, proof);
+            w.emit('member.updated', council, { member, ...settings(change, this.#named(council, member), w.at), ...beside(checked) });
             return this.#member(council, member)!;
         });
     }
 
-    removeMember(council: string, member: string): Promise<void> {
+    removeMember(council: string, member: string, proof?: OwnerProof): Promise<void> {
         return this.#log.write((w) => {
-            this.#asOwner(council);
-            if (!this.#member(council, member)) throw new CouncilError(`${member} is not a member of this council`);
-            w.emit('member.removed', council, { member });
+            const checked = this.#checked(council, { action: 'remove_member', member }, proof);
+            w.emit('member.removed', council, { member, ...beside(checked) });
         });
     }
 
@@ -858,21 +874,17 @@ export class CouncilStore {
      * objections that stopped it, so nobody approves over one they were not shown. `shown`: the round it was decided on;
      * another one by now is refused. Revoking ends what was approved, by the members or an owner, and nothing else.
      */
-    decide(council: string, ref: string, input: { readonly decision: 'approve' | 'reject' | 'revoke'; readonly acknowledged: readonly number[]; readonly reason: string; readonly shown?: { readonly round: number | null; readonly digest: string | null } }): Promise<Ruling> {
+    decide(council: string, ref: string, input: { readonly decision: 'approve' | 'reject' | 'revoke'; readonly acknowledged: readonly number[]; readonly reason: string; readonly shown?: { readonly round: number | null; readonly digest: string | null }; readonly proof?: OwnerProof | undefined }): Promise<Ruling> {
         return this.#log.write((w) => {
-            const { person, charter } = this.#asOwner(council);
-            const { state } = this.#proposal(council, ref);
-            const round = this.#round(council, ref);
-            const result = round?.result ? (JSON.parse(round.result) as RoundResult) : null;
-            const { decision, acknowledged, shown } = input;
-            if (!DECIDED_FROM[decision].includes(state)) throw new CouncilError(`${ref} is ${state}, so there is nothing to ${decision}`);
+            const { person } = this.#asOwner(council);
+            const { decision, acknowledged, shown, reason, proof } = input;
+            const { round, result } = this.#decidable(council, ref, decision);
             if (shown && (shown.round !== (round?.number ?? null) || shown.digest !== (round?.digest ?? null))) throw new CouncilError(`${ref} has changed since you opened it. Read it again, then decide`);
-            if (decision === 'revoke' ? charter.owner_step_up.revoke === 'required' : round && charter.owner_step_up.override === 'required') throw new CouncilError(STEP_UP);
-            if (decision === 'approve' && canonicalize(acknowledged) !== canonicalize(result?.blocking ?? [])) throw new CouncilError(`The objections to ${ref} are not the ones you were shown`);
+            const checked = this.#checked(council, { action: decision, ref, reason, acknowledged }, proof);
             const now = ({ approve: 'approved', reject: 'rejected', revoke: 'revoked' } as const)[decision];
-            // Revoking takes back a ruling, it does not decide over a round: the first ruling keeps its own override.
-            const override = round && decision !== 'revoke' ? { by: `owner:${person}`, decision, reason_digest: digest(input.reason), acknowledged: [...acknowledged], step_up_evidence_hash: null } : null;
-            return this.#decided(w, council, ref, person, input.reason, { state: now, flags: result?.flags ?? NO_FLAGS, override });
+            // Revoking takes back a ruling, it does not decide over a round: the first ruling keeps its own override. Its own is there to hold what was checked.
+            const override = checked || (round && decision !== 'revoke') ? { by: `owner:${person}`, decision, reason_digest: digest(reason), acknowledged: decision === 'revoke' ? [] : [...acknowledged], step_up_evidence_hash: checked?.hash ?? null } : null;
+            return this.#decided(w, council, ref, person, reason, { state: now, flags: result?.flags ?? NO_FLAGS, override }, beside(checked));
         });
     }
 
@@ -881,6 +893,73 @@ export class CouncilStore {
         const record = this.#ruling(w, council, ref, { ...decided, decided_by: `owner:${person}`, decided_at: w.at });
         w.emit('ruling.recorded', council, { record, reason, ...more });
         return record;
+    }
+
+    /** The last round of a proposal this can be decided on. */
+    #decidable(council: string, ref: string, decision: keyof typeof DECIDED_FROM): { readonly round: RoundRow | null; readonly result: RoundResult | null } {
+        const { state } = this.#proposal(council, ref);
+        if (!DECIDED_FROM[decision].includes(state)) throw new CouncilError(`${ref} is ${state}, so there is nothing to ${decision}`);
+        const round = this.#round(council, ref);
+        return { round, result: round?.result ? (JSON.parse(round.result) as RoundResult) : null };
+    }
+
+    /**
+     * What the person has to be checked for before this, as things stand now; null when no check is asked for. Throws what
+     * would refuse it anyway, so that nobody is asked for nothing.
+     */
+    toCheck(council: string, ask: OwnerAsk): OwnerAct | null {
+        const { person, charter } = this.#asOwner(council);
+        const step = charter.owner_step_up;
+        const act = (needed: boolean, about: Partial<Pick<OwnerAct, 'ref' | 'round' | 'address'>>, params: Readonly<Record<string, unknown>>): OwnerAct | null => (needed ? {
+            person, action: ask.action, council, ref: null, round: null, address: null, ...about, params: Object.fromEntries(Object.entries(params).map(([name, value]) => [name, digest(typeof value === 'string' ? value : canonicalize(value))])),
+        } : null);
+        const changed = (now: number): void => { if ('was' in ask && ask.was !== undefined && ask.was !== now) throw new CouncilError(CHANGED); };
+        switch (ask.action) {
+            case 'approve': case 'reject': case 'revoke': {
+                const { ref, reason, acknowledged } = ask, { round, result } = this.#decidable(council, ref, ask.action);
+                if (ask.action === 'approve' && !same(acknowledged, result?.blocking ?? [])) throw new CouncilError(`The objections to ${ref} are not the ones you were shown`);
+                return act(ask.action === 'revoke' ? step.revoke === 'required' : round !== null && step.override === 'required', { ref, round: round?.number ?? null }, { proposal: this.#proposal(council, ref), round: round?.digest ?? '', reason, acknowledged });
+            }
+            case 'set_charter':
+                refuseWithoutVote(charter);
+                changed(charter.version);
+                return act(step.rules_change === 'required' || !same(step, ask.rules.owner_step_up), {}, { rules: ask.rules, was: recordDigest(charter) });
+            case 'set_workflow': {
+                const { rules, join = [] } = ask, now = this.workflow(council, rules.project, rules.kind);
+                changed(now?.version ?? 0);
+                for (const member of join) this.#named(council, member);
+                // Its first one is part of making the council. Each one after that is a change of its rules, a new kind too.
+                const made = this.workflows(council).length > 0;
+                if (made) refuseWithoutVote(charter);
+                return act((made && step.rules_change === 'required') || (join.length > 0 && step.member_change === 'required'), {}, { rules, was: now ? recordDigest(now) : '', join });
+            }
+            case 'add_member': {
+                const { agent } = ask.member;
+                if (!this.#ports.registered(agent)) throw new CouncilError(`${agent} is not an agent registered in Genie on this workstation`);
+                if (this.#member(council, agent)) throw new CouncilError(`${agent} is already a member`);
+                return act(step.member_change === 'required', { address: agent }, { settings: ask.member });
+            }
+            case 'update_member': {
+                const { weight, silence_policy, subjects, watches } = this.#named(council, ask.member);
+                changed(weight ?? charter.default_weight);
+                return act(step.member_change === 'required', { address: ask.member }, { change: ask.change, was: { weight, silence_policy, subjects, watches } });
+            }
+            case 'remove_member':
+                this.#named(council, ask.member);
+                return act(step.member_change === 'required', { address: ask.member }, {});
+            case 'set_steward':
+                if (ask.member !== null) this.#named(council, ask.member);
+                return act(step.member_change === 'required', { address: ask.member }, { was: this.council(council)!.steward ?? '' });
+        }
+    }
+
+    /** Uses up the proof for this, inside the write; null when none is asked for. */
+    #checked(council: string, ask: OwnerAsk, proof: OwnerProof | undefined): Checked | null {
+        const act = this.toCheck(council, ask);
+        if (!act) return null;
+        if (!proof) throw new CouncilError(ask.action === 'approve' || ask.action === 'reject' || ask.action === 'revoke' ? STEP_UP : STEP_UP_CHANGE);
+        if (!this.#ports.proofs) throw new CouncilError(NO_OWNER_CHECK);
+        return this.#ports.proofs.spend(proof, act);
     }
 
     /** What an owner proves to approve this alone, as it stands now: the whole proposal, and the reason. */
@@ -1011,7 +1090,7 @@ export class CouncilStore {
                 const event = at('member.suspended', { member: m.member });
                 const about = `member/${m.member}/${event?.seq ?? 0}`;
                 const waiting = waits.filter((p) => p.state !== 'round_open' && namedIn(m.subjects, p.project).some((s) => p.subjects.includes(s))).map((p) => p.ref);
-                return [{ kind: 'member', about, council, member: m.member, because: String(event?.body.because ?? 'its proof no longer holds'), subjects, waiting, cannot: charter.owner_step_up.member_change === 'required' ? `${STEP_UP}.` : null, at: event?.at ?? council.created_at }];
+                return [{ kind: 'member', about, council, member: m.member, because: String(event?.body.because ?? 'its proof no longer holds'), subjects, waiting, cannot: charter.owner_step_up.member_change === 'required' ? `${STEP_UP_CHANGE}.` : null, at: event?.at ?? council.created_at }];
             }) : [];
             const asks = this.proposals(council.id).flatMap((proposal): Owed[] => {
                 const { ref, state } = proposal, on = { council, proposal };
@@ -1163,6 +1242,12 @@ export class CouncilStore {
 
     #member(council: string, member: string): Member | null { return this.members(council).find((m) => m.member === member && m.state !== 'removed') ?? null; }
 
+    #named(council: string, member: string): Member {
+        const m = this.#member(council, member);
+        if (!m) throw new CouncilError(`${member} is not a member of this council`);
+        return m;
+    }
+
     #round(council: string, ref: string): RoundRow | null {
         return this.#all<RoundRow>('SELECT * FROM rounds WHERE council = ? AND ref = ? ORDER BY number DESC LIMIT 1', council, ref)[0] ?? null;
     }
@@ -1189,10 +1274,6 @@ function boundBy({ signature, ...body }: Admission, council: string, member: str
 /** Refused rather than done without the vote the charter asks for. */
 function refuseWithoutVote(charter: Charter): void {
     if (charter.amendment === 'owners_and_council_vote') throw new CouncilError('This council’s charter asks for a council vote on a change of its rules, and Genie cannot take one yet');
-}
-
-function refuseWithoutCheck(charter: Charter, what: 'rules_change' | 'member_change'): void {
-    if (charter.owner_step_up[what] === 'required') throw new CouncilError(STEP_UP_CHANGE);
 }
 
 /** A member's own settings as an event holds them: what is not given stays as it was. */

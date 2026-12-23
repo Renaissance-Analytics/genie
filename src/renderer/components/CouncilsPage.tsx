@@ -421,7 +421,7 @@ function Proposal({ view: v, busy, act }: { view: ProposalView; busy: string | n
                             <div className="flex flex-wrap items-center gap-2">
                                 {v.can.map((d) => {
                                     const look = DECIDE[d], not = notYet(v, d, seen, reason);
-                                    return <Button key={d} type="button" size="sm" icon={look.icon} {...(look.color ? { color: look.color } : {})} data-council-decision={d} loading={busy === d} disabled={busy !== null || not !== null} title={not ?? undefined} onClick={() => decide(d)}>{busy === d ? look.doing : look.label}</Button>;
+                                    return <Button key={d} type="button" size="sm" icon={look.icon} {...(look.color ? { color: look.color } : {})} data-council-decision={d} loading={busy === d} disabled={busy !== null || not !== null} title={not ?? undefined} onClick={() => decide(d)}>{busy === d ? look.doing : d === 'approve' && v.state === 'awaiting_owner' ? 'Approve without a vote' : look.label}</Button>;
                                 })}
                                 {wait ? <span data-council-wait="" className="text-xs text-[var(--fg-3)]">{wait}</span> : null}
                             </div>

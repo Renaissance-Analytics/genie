@@ -6,10 +6,11 @@ import type { CharterRules, RuleLine, WorkflowRules } from './council-page.js';
  * A COUNCIL'S SETTINGS, AS A PERSON EDITS THEM (Tynn #867 part 2, spec §2.2, §2.3 and §7). Pure, and safe in a window.
  *
  * NOTHING IS FILLED IN SILENTLY: a blank workflow has every rule open, and `workflowOf` names the first one that still is. A
- * preset is a starting point the person presses. What Genie cannot do yet (an owner's vote, a second check, a vote on a
- * change of the rules) is said and cannot be switched on: it would lock the council's rules for good.
+ * preset is a starting point the person presses. What Genie cannot do yet (an owner's vote, a vote on a change of the rules)
+ * is said and cannot be switched on: it would lock the council's rules for good. So is a second check of the owner where this
+ * machine cannot make one (Tynn #1193): `check` says why.
  */
-export type CharterEdit = Pick<CharterRules, 'default_weight' | 'default_silence_policy' | 'ballot_visibility'>;
+export type CharterEdit = Pick<CharterRules, 'default_weight' | 'default_silence_policy' | 'ballot_visibility'> & Partial<Pick<CharterRules, 'owner_step_up'>>;
 /** Who it goes to, and what follows a ruling, stay as they are: main/council-page.ts puts them in. */
 export type WorkflowEdit = Omit<WorkflowRules, 'escalate_to' | 'after'>;
 
@@ -19,6 +20,8 @@ export interface CouncilSettings {
     readonly cannot: string | null;
     readonly version: number;
     readonly charter: CharterEdit;
+    /** Why a second check of the owner cannot be switched on or off here; null: it can. Absent: this Genie has none. */
+    readonly check?: string | null;
     readonly lines: readonly RuleLine[];
     readonly workflows: readonly WorkflowCard[];
 }
@@ -113,11 +116,20 @@ export function workflowEditOf(value: unknown): WorkflowEdit | null {
     const named = record(initiation) && Array.isArray(initiation.members) && initiation.members.every((m) => typeof m === 'string');
     return initiation === 'all_members' || initiation === 'owner_gate' || named ? (value as unknown as WorkflowEdit) : null;
 }
+const STEPS = ['override', 'revoke', 'rules_change', 'member_change'] as const;
+/** Each of the four, said: null for anything else. */
+function stepUpOf(value: unknown): CharterRules['owner_step_up'] | null {
+    if (!record(value) || !STEPS.every((s) => value[s] === 'required' || value[s] === 'not_required')) return null;
+    return Object.fromEntries(STEPS.map((s) => [s, value[s]])) as unknown as CharterRules['owner_step_up'];
+}
 export function charterEditOf(value: unknown): CharterEdit | null {
     if (!record(value)) return null;
     const { default_weight, default_silence_policy: silence, ballot_visibility: votes } = value;
     if (!Number.isSafeInteger(default_weight) || (silence !== 'escalate' && silence !== 'proceed_and_notify') || (votes !== 'members' && votes !== 'owner_only')) return null;
-    return { default_weight: default_weight as number, default_silence_policy: silence, ballot_visibility: votes };
+    // A client that does not know it says nothing of it, and it stays as it is.
+    const step = value.owner_step_up === undefined ? undefined : stepUpOf(value.owner_step_up);
+    if (step === null) return null;
+    return { default_weight: default_weight as number, default_silence_policy: silence, ballot_visibility: votes, ...(step ? { owner_step_up: step } : {}) };
 }
 /** The rules of a workflow a person edits, of all that is in its signed record. */
 export const editOf = ({ schema: _s, version: _v, key_id: _k, signature: _g, escalate_to: _e, after: _a, ...rules }: Workflow): WorkflowEdit => rules;

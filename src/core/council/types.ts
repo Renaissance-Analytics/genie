@@ -193,7 +193,8 @@ export interface Ruling extends Signed {
     readonly voters: readonly RulingVoter[];
     readonly override: null | {
         readonly by: string;
-        readonly decision: 'approve' | 'reject';
+        /** `revoke` only to hold what was checked (Tynn #1193): one with no check has no override. */
+        readonly decision: 'approve' | 'reject' | 'revoke';
         readonly reason_digest: string;
         readonly acknowledged: readonly number[];
         readonly step_up_evidence_hash: string | null;

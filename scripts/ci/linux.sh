@@ -559,7 +559,7 @@ row_council-notices() { need_build && need_display && need_keyring && on_display
 # Tynn #1200: the Compliance page opened from the rail, one question answered, its count beside the host's; screenshots.
 row_compliance-page() { need_build && need_display && need_keyring && on_display timeout 420 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/compliance-page-cdp.mjs; }
 # The Councils page (Tynn #867): a person makes a council, its agents vote, the person decides, on the desktop and a phone.
-row_councils-page() { need_build && need_display && need_keyring && on_display timeout 840 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/councils-page-cdp.mjs; }
+row_councils-page() { need_build && need_display && need_keyring && on_display timeout 1020 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/councils-page-cdp.mjs; }
 # Tynn #1108: a window on an older host offers its owner Update host, says its progress and the result; a guest, nothing.
 row_host-update-offer() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/host-update-offer-cdp.mjs; }
 # Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
@@ -885,7 +885,7 @@ ceiling() {
         dashboard-notices) echo 600 ;;
         connect-roles|compliance-write|council-notices) echo 540 ;;
         tynn-approvals) echo 720 ;;
-        councils-page) echo 900 ;;
+        councils-page) echo 1080 ;;
         host-update-offer) echo 540 ;;
         chat-long-lines) echo 480 ;;
         compliance-page) echo 480 ;;

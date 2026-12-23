@@ -20,12 +20,12 @@ import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { createRequire } from 'node:module';
 import { connect as netConnect } from 'node:net';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -179,7 +179,7 @@ async function finish() {
     console.log(`### councils-page=${failures.length === 0 ? 'PASS' : 'FAIL'}${failures.length ? `  failed: ${failures.join(', ')}` : ''}`);
     process.exit(failures.length === 0 ? 0 : 1);
 }
-setTimeout(() => { check(false, 'the-13-min-cap'); void finish(); }, 13 * 60_000).unref();
+setTimeout(() => { check(false, 'the-16-min-cap'); void finish(); }, 16 * 60_000).unref();
 
 let proxyPort = 0;
 let caFile = '';
@@ -594,6 +594,89 @@ try {
     await shot('18-settings-new-kind');
     await press('[data-council-from="unanimous"]'); await press('[data-council-pick="start/owner_gate"]'); await fill('input[name="workflow-kind"]', 'icon');
     check(await press('[data-council-save="workflow"]') && Boolean(await seen(`[data-council-part="${project}/icon"]`)), '10e-and-it-is-kept', await textOf('[data-council-missing]'));
+
+    // 10g. A SECOND CHECK OF WHO THE OWNER IS (Tynn #1193), with this machine's own password helper. The account of the test
+    // machine is given a made-up password for it; on any other machine nothing of this runs.
+    if (process.env.GENIE_TEST_MACHINE !== '1') throw new Error('the second check is only tried on a test machine');
+    const PASSWORD = ['made', 'up', String(process.pid)].join('-');
+    const root1 = (args, input) => spawnSync('sudo', ['-n', ...args], { input, encoding: 'utf8' });
+    check(root1(['chpasswd'], `${userInfo().username}:${PASSWORD}`).status === 0, '10g-the-account-has-a-password');
+    const prompt = '[data-elevation-prompt]', theCouncil = async () => (await ev(`window.genieTest.councils.overview()`)).councils.find((c) => c.slug === slug);
+    /** Types into the prompt that is there, and waits until that one is over. */
+    const answer = async (text) => {
+        if (!(await seen(prompt))) return false;
+        const id = await ev((sel) => document.querySelector(sel).dataset.elevationPrompt, prompt);
+        await fill('[data-elevation-password]', text);
+        await press('[data-action="elevation-allow"]');
+        return Boolean(await until('the prompt to end', async () => (await ev((sel) => document.querySelector(sel)?.dataset.elevationPrompt ?? null, prompt)) !== id));
+    };
+    const center = (selector) => ev((sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'center' }); return true; }, selector);
+    await goTo(`genie://councils/${slug}/settings`);
+    check(await press('[data-council-some="check/override"]') && Boolean(await says('[data-council-says="check-on"]', 'only on this machine')), '10h-what-follows-is-said-before-it-is-on', await textOf('[data-council-says="check-on"]'));
+    await center('[data-council-says="check-on"]');
+    await shot('21-second-check-switches');
+    const before = (await theCouncil())?.settings.version;
+    await press('[data-council-save="charter"]');
+    check(Boolean(await says(prompt, 'knows that it is you')) && Boolean(await says('[data-elevation-shows]', '→')) && !/administrator|sudo/.test(await textOf(prompt)), '10i-switching-it-on-asks-who-you-are', await textOf(prompt));
+    await shot('22-second-check-prompt');
+    check(await answer(`${PASSWORD}-not`) && Boolean(await says('[data-elevation-retry]', '4 tries left')), '10j-a-wrong-password-is-not-taken', await textOf('[data-elevation-retry]'));
+    await shot('23-second-check-wrong');
+    check((await theCouncil())?.settings.version === before && await answer(PASSWORD) && Boolean(await until('it to be on', async () => (await theCouncil())?.settings.charter.owner_step_up.override === 'required')), '10k-the-right-one-switches-it-on');
+    const soloRef = await propose({ title: 'A fix that cannot wait' });
+    await goTo(`genie://councils/${slug}/${soloRef}`);
+    check(Boolean(await says('[data-council-decision="approve"]', 'without a vote')), '10l-approving-without-a-vote-is-offered');
+    await shot('24-approve-without-a-vote');
+    await fill('[data-council-decide] textarea', 'It is broken for everybody.');
+    const pressedAlone = await press('[data-council-decision="approve"]');
+    check(pressedAlone && Boolean(await says('[data-elevation-shows]', 'Replace leading spaces with tabs in every file')) && Boolean(await says('[data-elevation-shows]', 'It is broken for everybody.')), '10v-what-is-confirmed-is-read-there', await textOf('[data-elevation-shows]'));
+    await shot('24-what-is-confirmed');
+    await size(720, 520);
+    check(await ev(() => { const box = document.querySelector('[data-elevation-prompt]')?.getBoundingClientRect(); return Boolean(box) && box.top >= 0 && box.bottom <= innerHeight && box.right <= innerWidth; }), '10w-and-its-buttons-stay-in-a-small-window');
+    await shot('24-what-is-confirmed-small');
+    await size(1440, 900);
+    check(await answer(PASSWORD) && Boolean(await seen('[data-council-state="approved"]')), '10m-and-goes-through-with-the-password', await textOf('[data-council-says="refused"]'));
+    const soloRuling = await council('checker', { action: 'ruling', ref: soloRef });
+    check(soloRuling.verified === true && /^sha256:/.test(soloRuling.ruling.override?.step_up_evidence_hash ?? ''), '10n-another-agent-checks-its-ruling', JSON.stringify(soloRuling.ruling.override));
+    // Stopped by a member: deciding over it needs the check, which a phone cannot make.
+    const stopped = await propose({ title: 'Drop the old icons' });
+    await goTo(`genie://councils/${slug}/${stopped}`);
+    await press('[data-council-decision="start"]');
+    await seen('[data-council-state="round_open"]');
+    await vote('planner', stopped, 'approve');
+    await vote('checker', stopped, 'object', { impacts: [{ target: 'the docs', severity: 'blocker', note: 'They still show them.' }], reason: 'The docs come first.' });
+    check(Boolean(await seen('[data-council-state="awaiting_revision"]')) && Boolean(await seen('[data-council-decision="reject"]')), '10o-it-is-offered-on-this-machine', await textOf('[data-council-state]'));
+    cdp = await Cdp.connect(target.webSocketDebuggerUrl);
+    await cdp.send('Runtime.enable'); await cdp.send('Page.enable');
+    await goTo(`councils=${encodeURIComponent(slug)}&ref=${encodeURIComponent(stopped)}`);
+    check(Boolean(await says('[data-council-decide]', 'on the machine itself')) && !(await has('[data-council-decision]')), '10p-the-phone-says-where-and-offers-no-button', await textOf('[data-council-decide]'));
+    await center('[data-council-decide]');
+    await shot('25-phone-second-check');
+    cdp.close();
+    cdp = desktop;
+    // Without the helper: what is on can no longer be passed here.
+    const helper = ['/usr/bin/unix_chkpwd', '/usr/sbin/unix_chkpwd', '/sbin/unix_chkpwd'].find((p) => { try { return (statSync(p).mode & 0o6000) !== 0; } catch { return false; } });
+    const mode = (statSync(helper).mode & 0o7777).toString(8);
+    root1(['chmod', 'ug-s', helper]);
+    await goTo(`genie://councils/${slug}`);
+    await goTo(`genie://councils/${slug}/${stopped}`);
+    check(Boolean(await says('[data-council-decide]', 'a new council without the check')) && !(await has('[data-council-decision]')), '10q-when-it-cannot-be-passed-what-is-left-is-said', await textOf('[data-council-decide]'));
+    await center('[data-council-decide]');
+    await shot('26-cannot-be-checked');
+    await goTo(`genie://councils/${slug}/settings`);
+    check(Boolean(await seen('[data-council-says="check"]')) && !(await has('[data-council-some^="check/"]')), '10r-and-no-switch-is-offered', await textOf('[data-council-says="check"]'));
+    await center('[data-council-says="check"]');
+    await shot('27-no-switch');
+    root1(['chmod', mode, helper]);
+    // Too many wrong ones: the right one is refused too.
+    await goTo(`genie://councils/${slug}/${stopped}`);
+    await press('[data-council-decision="reject"]');
+    for (let i = 0; i < 5; i++) await answer(`${PASSWORD}-${i}`);
+    check(Boolean(await says('[data-council-says="refused"]', 'Too many wrong passwords')), '10s-five-wrong-ones-are-the-end-of-it', await textOf('[data-council-says="refused"]'));
+    await shot('28-too-many');
+    const pressed = await press('[data-council-decision="reject"]');
+    await sleep(1500);
+    check(pressed && !(await has(prompt)) && !(await has('[data-council-state="rejected"]')), '10t-and-nobody-is-asked-until-the-wait-is-over');
+    check(!readFileSync(join(runtime, 'owner-check.json'), 'utf8').includes(PASSWORD) && !readFileSync(join(runtime, 'lifecycle.log'), 'utf8').includes(PASSWORD), '10u-the-password-is-in-neither-the-count-nor-the-log');
 
     // 11. A RECORD THAT DOES NOT CHECK OUT: one event is written twice behind Genie's back.
     const { DatabaseSync } = await import('node:sqlite');

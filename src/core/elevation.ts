@@ -48,8 +48,13 @@ export type Elevate = (batch: ElevatedBatch) => Promise<ElevatedResult>;
 export const ELEVATION_EVENT = 'elevation-prompt';
 /** A client that can show Genie's password prompt says this in its hello; the host asks no other. */
 export const CAP_ELEVATION_PROMPT = 'elevation-prompt';
+/** A client that can show it as a check of who the person is (Tynn #1193). One that does not say so would call it an administrator's step. */
+export const CAP_IDENTITY_PROMPT = 'identity-prompt';
 /** The client's answer: `[id, password]`, or `[id, null]` for Cancel. The password goes nowhere but sudo's stdin. */
 export const ELEVATION_ANSWER_METHOD = 'elevation.answer';
+
+/** One line of what the person confirms, as they read it. */
+export interface PromptLine { readonly label: string; readonly text: string }
 
 /** What the client is shown. Carries no secret: the password only ever travels the other way. */
 export type ElevationPromptEvent =
@@ -65,6 +70,12 @@ export type ElevationPromptEvent =
           /** Why it is asked again ("that password was not accepted"), or `null` on the first try. */
           readonly retry: string | null;
           readonly expiresAt: number;
+          /** It checks who the person is, and runs nothing (Tynn #1193). Absent: the administrator password of a step. */
+          readonly purpose?: 'identity';
+          /** Of a check: what the person confirms, in full. Always there with one. */
+          readonly shows?: readonly PromptLine[];
+          /** Of a check: nothing is typed here. The system's own dialog asks after this. */
+          readonly confirm?: true;
       }
     /** The prompt is over (answered, timed out, the step refused): the client closes it. */
     | { readonly kind: 'close'; readonly id: string };
@@ -77,8 +88,11 @@ export function elevationPromptEvent(payload: unknown): ElevationPromptEvent | n
     if (p.kind === 'close') return { kind: 'close', id: p.id };
     if (p.kind !== 'ask') return null;
     const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
-    if (typeof p.title !== 'string' || !strings(p.items) || !strings(p.commands) || typeof p.attempt !== 'number' || (p.retry !== null && typeof p.retry !== 'string') || typeof p.expiresAt !== 'number') return null;
-    return { kind: 'ask', id: p.id, title: p.title, items: p.items, commands: p.commands, attempt: p.attempt, retry: p.retry as string | null, expiresAt: p.expiresAt };
+    const lines = (v: unknown): v is PromptLine[] => Array.isArray(v) && v.length > 0 && v.every((x: unknown) => typeof x === 'object' && x !== null && typeof (x as PromptLine).label === 'string' && typeof (x as PromptLine).text === 'string');
+    // A check that does not say what it is of is not shown: nobody confirms what they cannot read.
+    if (p.purpose === 'identity' && !lines(p.shows)) return null;
+    if (typeof p.title !== 'string' || !strings(p.items) || !strings(p.commands) || typeof p.attempt !== 'number' || (p.retry !== null && typeof p.retry !== 'string') || typeof p.expiresAt !== 'number' || (p.purpose !== undefined && p.purpose !== 'identity')) return null;
+    return { kind: 'ask', id: p.id, title: p.title, items: p.items, commands: p.commands, attempt: p.attempt, retry: p.retry as string | null, expiresAt: p.expiresAt, ...(p.purpose === 'identity' ? { purpose: p.purpose, shows: (p.shows as PromptLine[]).map(({ label, text }) => ({ label, text })), ...(p.confirm === true ? { confirm: p.confirm } : {}) } : {}) };
 }
 
 /** What a client offers its page: the host's prompts, and the one way to answer one. */
