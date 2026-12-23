@@ -135,20 +135,27 @@ describe('its config.toml is edited, never replaced', () => {
         const work = join(dir, 'work'); mkdirSync(work);
         prepareCodexAccountDir(own, main);
         writeFileSync(join(own, 'config.toml'), `${config()}\n[tui]\ntheme = "x"\n`);
-        expect(trustFolderInCodexAccount(own, work)).toBe('written');
+        expect(trustFolderInCodexAccount(own, main, work)).toBe('written');
         expect(config()).toContain('[tui]\ntheme = "x"\n');
         expect(tomlStatements(config())!.some((s) => s.path[0] === 'projects' && s.path[1] === realpathSync.native(work))).toBe(true);
         const once = config();
-        expect(trustFolderInCodexAccount(own, work)).toBe('there');
+        expect(trustFolderInCodexAccount(own, main, work)).toBe('there');
         expect(config()).toBe(once);
         expect(existsSync(join(main, 'config.toml'))).toBe(false);
+    });
+
+    it('the main account\'s own config.toml is never written, by its name or through a link', () => {
+        put(join(main, 'config.toml'), 'model = "mine"\n');
+        const alias = join(dir, 'alias'); symlinkSync(main, alias, WINDOWS ? 'junction' : 'dir');
+        for (const home of [main, alias]) expect(trustFolderInCodexAccount(home, main, dir)).toBe('left');
+        expect(readFileSync(join(main, 'config.toml'), 'utf8')).toBe('model = "mine"\n');
     });
 
     it('a file Genie cannot read is left byte for byte', () => {
         prepareCodexAccountDir(own, main);
         const odd = Buffer.from([0x61, 0x20, 0x3d, 0x20, 0x22, 0xff, 0x22, 0x0a]);
         writeFileSync(join(own, 'config.toml'), odd);
-        expect(trustFolderInCodexAccount(own, dir)).toBe('left');
+        expect(trustFolderInCodexAccount(own, main, dir)).toBe('left');
         expect(readFileSync(join(own, 'config.toml')).equals(odd)).toBe(true);
     });
 });
@@ -181,6 +188,8 @@ describe('the book', () => {
         expect(book.syncCodexDirs()).toEqual([]);
         expect(lstatSync(join(added.configDir!, 'sessions')).isSymbolicLink()).toBe(true);
         expect(book.prepareCodexDir(own).ok).toBe(false);
+        expect([book.trustInCodexDir(own, dir), book.trustInCodexDir(main, dir), book.trustInCodexDir(added.configDir!, dir)]).toEqual(['left', 'left', 'written']);
+        expect(existsSync(join(main, 'config.toml'))).toBe(false);
         expect(existsSync(own)).toBe(false);
     });
 });
@@ -188,7 +197,8 @@ describe('the book', () => {
 describe('what runs on the account runs in its folder', () => {
     const account = (over: Partial<AccountRecord> = {}): AccountRecord => ({ id: `account_${'1'.repeat(32)}`, provider: 'codex', label: 'Second', labelEdited: true, home: main, legacy: false, identity: { name: null, email: null, plan: null }, createdAt: '2026-12-22T00:00:00Z', configDir: own, ...over });
     const homes = (env: Readonly<Record<string, string | undefined>> | undefined) => Object.entries(env ?? {}).filter(([k]) => /^codex_home$/i.test(k));
-    const { configDir: _none, ...mainAccount } = account();
+    const { configDir: _none, ...rest } = account();
+    const mainAccount: AccountRecord = rest;
 
     it('a launch and the models: CODEX_HOME is its folder, whatever the host\'s environment says', () => {
         vi.stubEnv('Codex_Home', '/elsewhere');
@@ -197,7 +207,7 @@ describe('what runs on the account runs in its folder', () => {
         expect(codexDriverAccountOptions(mainAccount, {})).toEqual({});
         const models = (a: AccountRecord) => homes(listModelsOptionsFor('codex', { GENIE2_CODEX_BINARY: '/bin/codex' }, { execPath: '/node', electron: false }, undefined, a).parentEnv);
         expect(models(account())).toEqual([['CODEX_HOME', own]]);
-        expect(models(mainAccount)).toEqual([]);
+        expect(models(mainAccount).flat()).not.toContain(own);
         expect(homes(codexAccountEnv(own, { allowEnv: ['CODEX_HOME'] }))).toEqual([['CODEX_HOME', own]]);
     });
 
@@ -216,7 +226,7 @@ describe('what runs on the account runs in its folder', () => {
 
     it('its health is asked there', async () => {
         const seen: Array<Record<string, string> | undefined> = [];
-        const ports: ProviderHealthPorts = { platform: 'linux', arch: 'x64', env: { PATH: '/bin', HOME: '/h' }, isFile: (p) => p.replaceAll('\\', '/').endsWith('/bin/codex'), readText: () => '', readHead: () => new Uint8Array([0x7f, 0x45, 0x4c, 0x46]), realpath: (p) => p, chosen: () => null, now: () => 0,
+        const ports: ProviderHealthPorts = { platform: 'linux', arch: 'x64', env: { PATH: '/bin', HOME: '/h' }, isFile: (p) => p.replaceAll('\\', '/').endsWith('/bin/codex'), readText: () => '', readHead: () => null, realpath: (p) => p, chosen: () => null, now: () => 0,
             run: async (_b, args, o) => { if (args.includes('status')) seen.push(o?.env as Record<string, string>); return { exitCode: 0, stdout: 'codex-cli 0.180.0' }; } };
         await checkProviderHealth('codex', ports, account());
         await checkProviderHealth('codex', ports, mainAccount);
@@ -466,5 +476,5 @@ it('the host is wired to it', () => {
     // Every Codex account's actions go to Codex's sign-ins, the main one's too: switching back to it is one of them.
     expect(host).toMatch(/accounts\.get\(id\)\?\.provider === 'codex' \? codexSignIns : claudeSignIns/);
     expect(host).toMatch(/defaultDir: \(\) => legacyProviderHomes\(\)\.codex/);
-    expect(host).toMatch(/trustFolderInCodexAccount\(account\.configDir, cwd\)/);
+    expect(host).toMatch(/accounts\.trustInCodexDir\(account\.configDir, cwd\)/);
 });

@@ -1,5 +1,5 @@
 import { lstatSync } from 'node:fs';
-import { childEnv, encodeLine, JsonRpcPeer, launchProvider, NdjsonFramer, readCodexRateLimit, RpcError, RpcTimeoutError, stripAnsiControlSequences } from '@particle-academy/prism-acp';
+import { childEnv, encodeLine, JsonRpcPeer, launchProvider, NdjsonFramer, readCodexRateLimit, RpcError, stripAnsiControlSequences } from '@particle-academy/prism-acp';
 import { isCodexSignInUrl } from '../core/codex-accounts.js';
 import { headroomFromMeta, type Headroom } from '../core/headroom.js';
 import { USAGE_FAILURE, UsageReadError } from '../core/usage-failure.js';
@@ -67,6 +67,13 @@ async function inAccount<T>(configDir: string, cli: CodexCliOptions, args: reado
 /** Codex's words for a refusal, for a person to read. */
 const said = (error: unknown): string => stripAnsiControlSequences(error instanceof Error ? error.message : String(error)).text.trim().slice(0, 300);
 
+/** One question, answered within the time one answer gets (a sign-in as a whole is given minutes). */
+async function ask(peer: JsonRpcPeer, method: string, params: unknown): Promise<unknown> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new CodexAccountError(USAGE_FAILURE.timeout, 'Codex did not answer in time.')), ANSWER_MS); });
+    try { return await Promise.race([peer.request(method, params), late]); } finally { clearTimeout(timer); }
+}
+
 /** Codex's app server in that folder, spoken to over its input and output. */
 function withServer<T>(configDir: string, cli: CodexCliOptions, options: RunOptions, use: (peer: JsonRpcPeer) => Promise<T>): Promise<T> {
     return inAccount(configDir, cli, ['app-server', '--listen', 'stdio://'], options, async (run, exited) => {
@@ -80,12 +87,11 @@ function withServer<T>(configDir: string, cli: CodexCliOptions, options: RunOpti
         gone.catch((error: Error) => { peer.fail(error); });
         const talk = async (): Promise<T> => {
             await run.started.catch(() => exited);
-            await peer.request('initialize', { clientInfo: { name: 'genie-account', version: '1' }, capabilities: {} });
+            await ask(peer, 'initialize', { clientInfo: { name: 'genie-account', version: '1' }, capabilities: {} });
             peer.notify('initialized');
             return use(peer);
         };
         try { return await Promise.race([talk(), gone]); } catch (error) {
-            if (error instanceof RpcTimeoutError) throw new CodexAccountError(USAGE_FAILURE.timeout, 'Codex did not answer in time.');
             if (error instanceof RpcError) throw new CodexAccountError('failed', said(error));
             throw error;
         }
@@ -96,7 +102,7 @@ const text = (value: unknown): string | undefined => (typeof value === 'string' 
 
 /** Who is signed in there now. `refreshToken: false`: asking never changes the sign-in. */
 async function read(peer: JsonRpcPeer): Promise<CodexAccountStatus> {
-    const account = (await peer.request('account/read', { refreshToken: false }, { timeoutMs: ANSWER_MS }) as { account?: Record<string, unknown> | null } | null)?.account ?? null;
+    const account = (await ask(peer, 'account/read', { refreshToken: false }) as { account?: Record<string, unknown> | null } | null)?.account ?? null;
     if (account === null) return { signedIn: false };
     const email = text(account['email']), plan = text(account['planType']);
     return { signedIn: true, ...(email !== undefined ? { email } : {}), ...(plan !== undefined ? { subscriptionType: plan } : {}) };
@@ -110,7 +116,7 @@ export function describeCodexAccount(configDir: string, cli: CodexCliOptions = {
 export async function readCodexUsage(configDir: string, cli: CodexCliOptions = {}, signal?: AbortSignal): Promise<Headroom> {
     return withServer(configDir, cli, { timeoutMs: ANSWER_MS, signal }, async (peer) => {
         if (!(await read(peer)).signedIn) throw new UsageReadError(USAGE_FAILURE.signedOut, 'Codex says this account is not signed in');
-        const limit = readCodexRateLimit(await peer.request('account/rateLimits/read', {}, { timeoutMs: ANSWER_MS }));
+        const limit = readCodexRateLimit(await ask(peer, 'account/rateLimits/read', {}));
         const room = limit.ok ? headroomFromMeta(limit.limit) : null;
         if (room === null) throw new UsageReadError(USAGE_FAILURE.noReading, limit.ok ? 'Codex reported no limit for this account' : limit.reason);
         return room;
@@ -127,7 +133,7 @@ export function signInCodexAccount(configDir: string, options: { readonly onUrl:
         const ended: Array<Record<string, unknown>> = [];
         let look = (): void => {};
         peer.onNotify('account/login/completed', (params) => { ended.push((params ?? {}) as Record<string, unknown>); look(); });
-        const started = await peer.request('account/login/start', { type: 'chatgpt' }, { timeoutMs: ANSWER_MS }) as { loginId?: unknown; authUrl?: unknown } | null;
+        const started = await ask(peer, 'account/login/start', { type: 'chatgpt' }) as { loginId?: unknown; authUrl?: unknown } | null;
         const url = started?.authUrl;
         if (!isCodexSignInUrl(url)) throw new CodexAccountError('page', 'Codex named a sign-in page that is not OpenAI\'s, so Genie did not open it.');
         const done = new Promise<Record<string, unknown>>((resolve) => {

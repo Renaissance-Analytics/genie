@@ -66,7 +66,7 @@ import { runningAgentNote } from '../core/crash-record.js';
 import { claudeLaunchConfigDir, providerBinary, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
 import { ClaudeAccountsLive, claudeSignedInByView, claudeSignedInNow } from './claude-accounts-live.js';
 import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
-import { accountStartRefusal, trustFolderInCodexAccount } from './codex-account-dirs.js';
+import { accountStartRefusal } from './codex-account-dirs.js';
 import { describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexAccount } from './codex-accounts.js';
 import { removeAccountDir, signInFolderRefusal } from './claude-account-dirs.js';
 import { HostRegistryStore } from './agent-stores-replica.js';
@@ -2188,7 +2188,7 @@ async function main(): Promise<void> {
         // Trust is given once (Tynn #1190): a workspace trusted in Genie is trusted in the Codex account it starts on.
         trustedLaunch: (account, cwd) => {
             if (account.provider !== 'codex' || account.configDir === undefined) return;
-            try { if (trustFolderInCodexAccount(account.configDir, cwd) === 'left') say(`accounts: ${account.label}: its config.toml could not be read, so the workspace's trust was not added to it`); } catch (error) { say(`accounts: ${account.label}: the workspace's trust could not be added: ${error instanceof Error ? error.message : String(error)}`); }
+            try { if (accounts.trustInCodexDir(account.configDir, cwd) === 'left') say(`accounts: ${account.label}: its config.toml was left as it is, so the workspace's trust was not added to it`); } catch (error) { say(`accounts: ${account.label}: the workspace's trust could not be added: ${error instanceof Error ? error.message : String(error)}`); }
         },
         // An account's first use (Tynn #1084): its usage is read when it has none of its own, and the panel's "still on" count moves.
         onAccountUsed: (account) => { void usageProbes.request(account); accountsChangedNow?.(); },

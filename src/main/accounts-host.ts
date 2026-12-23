@@ -5,7 +5,7 @@ import { accountIdentityOf, accountLabel, accountLabelOf, legacyAccountId, unkno
 import { forgetRefusal } from '../core/account-settings.js';
 import { isClaudeLoginMethod } from '../core/claude-accounts.js';
 import { prepareAccountDir, syncCleanupPeriod, type PreparedAccountDir } from './claude-account-dirs.js';
-import { prepareCodexAccountDir } from './codex-account-dirs.js';
+import { prepareCodexAccountDir, trustFolderInCodexAccount } from './codex-account-dirs.js';
 import { runtimeDir } from './paths.js';
 import { readJson, writeJsonAtomic } from './store.js';
 
@@ -171,6 +171,12 @@ export class AccountsHost {
             return { ok: false, code: 'unknown', reason: 'That is not the folder of an account Genie knows, so Genie leaves it as it is.' };
         }
         return prepareCodexAccountDir(configDir, this.#options.legacyHomes.codex);
+    }
+
+    /** A workspace trusted in Genie, trusted in one Codex account too: only in the folder of an account in this book, never the main one. */
+    trustInCodexDir(configDir: string, folder: string): 'written' | 'there' | 'left' {
+        if (!this.#accounts.some((a) => a.provider === 'codex' && a.configDir === configDir)) return 'left';
+        return trustFolderInCodexAccount(configDir, this.#options.legacyHomes.codex, folder);
     }
 
     /** At the host's start: every Codex account's conversations are still the main home's. Returns what could not be made ready. */

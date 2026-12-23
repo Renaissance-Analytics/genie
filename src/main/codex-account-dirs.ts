@@ -28,6 +28,8 @@ const WORDS: Readonly<Partial<Record<ClaudeSharedSessionsRefusal, string>>> = {
 const refuse = (code: ClaudeSharedSessionsRefusal): PreparedAccountDir => ({ ok: false, code, reason: WORDS[code]! });
 const same = (a: string, b: string): boolean => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
 const real = (path: string): string | null => { try { return realpathSync.native(path); } catch { return null; } };
+/** The main account's own folder, by its name or by where a link leads: never treated as an added account's. */
+const isMain = (dir: string, mainHome: string): boolean => same(resolve(dir), resolve(mainHome)) || same(real(dir) ?? resolve(dir), real(mainHome) ?? resolve(mainHome));
 
 /** Make the account's folder ready, its conversations the main home's. Never throws: a refusal comes back with its words. */
 export function prepareCodexAccountDir(configDir: string, mainHome: string): PreparedAccountDir {
@@ -35,7 +37,7 @@ export function prepareCodexAccountDir(configDir: string, mainHome: string): Pre
         const dir = resolve(configDir);
         const at = lstatSync(dir, { throwIfNoEntry: false });
         // Linked to itself, the main home would lose every conversation it has.
-        if (same(dir, resolve(mainHome)) || (at !== undefined && (at.isSymbolicLink() || !at.isDirectory() || same(real(dir) ?? dir, real(mainHome) ?? mainHome)))) return refuse('configDirInvalid');
+        if (isMain(dir, mainHome) || (at !== undefined && (at.isSymbolicLink() || !at.isDirectory()))) return refuse('configDirInvalid');
         // Every answer first, so a refusal leaves the folder as it was.
         const link: string[] = [];
         for (const name of CODEX_SHARED) {
@@ -92,9 +94,11 @@ function edit(dir: string, change: (text: string) => string | null): boolean {
 
 /**
  * A WORKSPACE TRUSTED IN GENIE IS TRUSTED IN THE ACCOUNT TOO (Tynn #1190). Without it Codex loads nothing of the folder's `.codex` for a
- * new account and asks the person again in Take Over; trust is given once. Only ever called for a workspace the person trusted.
+ * new account and asks the person again in Take Over; trust is given once. Only ever called for a workspace the person trusted, and
+ * never written in the main account's folder: what that one trusts is between the person and Codex.
  */
-export function trustFolderInCodexAccount(configDir: string, folder: string): 'written' | 'there' | 'left' {
+export function trustFolderInCodexAccount(configDir: string, mainHome: string, folder: string): 'written' | 'there' | 'left' {
+    if (isMain(configDir, mainHome)) return 'left';
     let outcome: 'written' | 'there' | 'left' = 'left';
     edit(configDir, (text) => {
         const next = withTrustedFolder(text, realpathSync.native(folder), process.platform === 'win32');
