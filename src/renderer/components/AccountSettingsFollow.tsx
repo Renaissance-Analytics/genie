@@ -39,6 +39,7 @@ export function AccountSettingsFollow({ provider, view, onAct }: { provider: str
                 </div>
                 <MultiSwitch size="sm" list={MODES.map((m) => ({ value: m.value, label: m.label }))} value={view.mode} onValueChange={choose} aria-label={`${known.title} when you switch accounts`} />
             </div>
+            {view.missing ? <Callout color="amber" icon={<Icon name="info" size="sm" />} data-follow-missing="">{view.missing}</Callout> : null}
             {refused ? <AccountFailure reason={refused.reason} onRetry={() => act(refused.action)} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.action.kind }} /> : null}
             {view.mode === 'choose' ? (
                 <ul className="flex flex-col divide-y divide-[var(--border-1)]">

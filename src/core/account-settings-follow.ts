@@ -1,3 +1,5 @@
+export { mayHoldKey } from './key-in-text.js';
+
 /**
  * WHICH OF THE PERSON'S OWN SETTINGS FOLLOW A SWITCH (Tynn #1182, the owner's pick of 2026-12-22). Each account Genie adds has a
  * folder of its own, so after a switch agents lost the person's instructions, skills, plugins and permission rules. One choice for
@@ -41,7 +43,7 @@ const FOLLOW: Readonly<Record<string, FollowProvider>> = {
             { id: 'hooks', label: 'Your own hooks and status line', detail: 'Commands Claude Code runs by itself. They can contain a key.', on: false },
         ],
         stays: 'Your own hooks, the status line, environment variables and your own MCP servers',
-        brings: { with: ['skills', 'plugins'], words: 'A plugin or skill that follows can still run hooks of its own.' },
+        brings: { with: ['skills', 'plugins'], words: 'A plugin, skill or subagent that follows can still run hooks and MCP servers of its own.' },
         never: 'Sign-ins, keys and the commands that fetch them. Environment variables and your own MCP servers can hold keys too, so they stay with the account they were set up in.',
     },
 };
@@ -96,8 +98,14 @@ export interface FollowFound {
     /** Of the hooks part: hooks, and whether there is a status line. */
     readonly hooks: number;
     readonly statusLine: boolean;
-    /** Permission rules that stay behind because they may hold a key. */
+    /** Allow rules that stay behind because they may hold a key, */
     readonly keyedRules: number;
+    /** and the deny and ask rules that do. Without them the other account would be freer, */
+    readonly keyedDeny: number;
+    readonly keyedAsk: number;
+    /** so these stay too: the allow rules that would run what those name unasked, and a permission mode that would. */
+    readonly heldAllow: number;
+    readonly heldMode: boolean;
     /** Of the hooks and status line, those that stay behind even when that part follows, for the same reason. */
     readonly keyedHooks: number;
 }
@@ -108,6 +116,8 @@ export interface AccountSettingsFollowView {
     /** The main account's name, or what its folder is called when no account is in it. */
     readonly main: string;
     readonly parts: ReadonlyArray<{ readonly id: FollowPartId; readonly on: boolean; readonly found: string }>;
+    /** What the other accounts are not kept from, while permission rules follow: said in Settings for as long as it is so. */
+    readonly missing?: string | undefined;
     readonly left?: { readonly key: string; readonly words: string } | undefined;
 }
 
@@ -117,6 +127,21 @@ export function foundWords(id: FollowPartId, found: FollowFound): string {
     const n = found.counts[id] ?? 0;
     if (id === 'look' || n === 0) return '';
     return id === 'instructions' ? 'Found' : id === 'permissions' ? some(n, 'rule') : `${n} found`;
+}
+
+/**
+ * WHAT NOTHING STOPS ON ANOTHER ACCOUNT (Tynn #1186), or `null`: a deny or ask rule with a key in it is not passed on, and a rule that
+ * is not there makes an account freer, not poorer. Said as that, never as one of the rules agents "run without".
+ */
+export function missingStops(input: { readonly choice: FollowChoice; readonly found: FollowFound; readonly main: string; readonly on: string }): string | null {
+    const { found, main, on } = input, { keyedDeny: deny, keyedAsk: ask, heldAllow, heldMode } = found;
+    if (!input.choice.parts.includes('permissions') || deny + ask === 0) return null;
+    const said: string[] = [];
+    if (deny > 0) said.push(`${some(deny, 'deny rule')} that may hold a key stayed with ${main}: nothing on ${on} stops what ${deny === 1 ? 'it denies' : 'they deny'}.`);
+    if (ask > 0) said.push(`${some(ask, 'ask rule')} that may hold a key stayed with ${main}: nothing on ${on} asks first about what ${ask === 1 ? 'it names' : 'they name'}.`);
+    const held = [...(heldAllow > 0 ? [some(heldAllow, 'allow rule')] : []), ...(heldMode ? ['the permission mode'] : [])].join(' and ');
+    if (held) said.push(`${held[0]!.toUpperCase()}${held.slice(1)} that would run ${deny + ask === 1 ? 'it' : 'them'} unasked stayed too.`);
+    return said.join(' ');
 }
 
 /** WHAT AGENTS ON ANOTHER ACCOUNT RUN WITHOUT, or `null`: only what the person might not expect, never what they kept apart. */
@@ -130,22 +155,10 @@ export function leftBehind(input: { readonly choice: FollowChoice; readonly foun
         if (found.statusLine) { things.push('the status line'); count += 1; }
     } else if (found.keyedHooks > 0) { things.push(`${some(found.keyedHooks, 'hook')} that may hold a key`); count += found.keyedHooks; }
     if (choice.parts.includes('permissions') && found.keyedRules > 0) { things.push(`${some(found.keyedRules, 'permission rule')} that may hold a key`); count += found.keyedRules; }
-    if (things.length === 0) return null;
-    const list = things.join(' and ');
-    return { key: list, words: `${list[0]!.toUpperCase()}${list.slice(1)} stayed with ${input.main}, so agents on ${input.on} run without ${count === 1 ? 'it' : 'them'}.` };
+    const list = things.join(' and '), stops = missingStops(input);
+    if (things.length === 0 && stops === null) return null;
+    const lacks = things.length > 0 ? `${list[0]!.toUpperCase()}${list.slice(1)} stayed with ${input.main}, so agents on ${input.on} run without ${count === 1 ? 'it' : 'them'}.` : '';
+    // By what stayed, not by the accounts' names: put away once is put away on every account, until something else stays.
+    const key = [...(list ? [list] : []), ...(stops === null ? [] : [`${found.keyedDeny} deny, ${found.keyedAsk} ask, ${found.heldAllow} allow${found.heldMode ? ', mode' : ''}`])].join('; ');
+    return { key, words: [lacks, stops].filter(Boolean).join(' ') };
 }
-
-/**
- * WHETHER SOME TEXT MAY HOLD A KEY. A permission rule or a hook can be a whole command line, with a token typed into it. This errs
- * towards yes: what it catches stays with the main account, and the person is told.
- */
-const KEYISH: readonly RegExp[] = [
-    /\b(sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abprs]|npm|hf|AKIA|ASIA|AIza|ya29|eyJ)[-_A-Za-z0-9]{8,}/,
-    /\b(bearer|basic)\s+\S{6,}/i,
-    /(token|secret|passw(or)?d|pwd|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|credential|authorization)["']?\s*[=:]\s*["']?[^\s"'*)]{3,}/i,
-    /--?(token|password|passwd|pass|secret|api-?key|key)[ =]["']?[^\s"'*)-]{3,}/i,
-    /:\/\/[^/\s:@]+:[^/\s@]+@/,
-    // A long run of letters and digits together: what most keys look like, and no word or path part does.
-    /(?=[A-Za-z0-9+=]*[0-9])(?=[A-Za-z0-9+=]*[A-Za-z])[A-Za-z0-9+=]{32,}/,
-];
-export const mayHoldKey = (text: string): boolean => KEYISH.some((r) => r.test(text));

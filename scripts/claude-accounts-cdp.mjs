@@ -17,7 +17,7 @@
  *   → Sign in runs prism-acp's hidden login, the CLI's code is pasted back; no terminal, no window.
  *   Design sign-in opens Claude Code in the ACTIVE account's folder, and its window names that account (Tynn #1161).
  *   Settings: a signed-out account is signed in again from its row; its other actions are in the row's menu (Tynn #1181).
- *   The person's own Claude Code settings follow into every account's folder, but not a key planted in them (Tynn #1182).
+ *   The person's own Claude Code settings follow into every account's folder, but not a key planted in them (Tynn #1182, #1186).
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
@@ -521,6 +521,26 @@ try {
         check(await press(cdp, `${LEFT} [data-action="settings-left-choose"]`) && await waitFor(cdp, [has, FOLLOW], 15_000), '52. Choose what follows opens it in Settings');
         await openPopover(cdp);
         check(await press(cdp, `${LEFT} [data-action="settings-left-dismiss"]`) && await waitFor(cdp, [gone, LEFT], 15_000), '53. Dismiss puts it away');
+        // A PASSWORD TYPED IN A DENY RULE (Tynn #1186): neither it nor what would run the denied command unasked is passed on, and both are said.
+        const settings = JSON.parse(readFileSync(join(mainDir, 'settings.json'), 'utf8'));
+        put('settings.json', JSON.stringify({ ...settings, permissions: { allow: ['Bash(npm test:*)', 'Bash(mkdir -p build)', 'Bash(docker run -p 8080:80 x)', 'Bash(curl *)', 'Bash(sshpass -p PLANTEDTWO ssh host)'], deny: ['Bash(curl -u me:PLANTEDTWO *)', 'Read(./.env)'], defaultMode: 'bypassPermissions' } }));
+        await sleep(10_500);
+        await closePopover(cdp);
+        await cdp.evaluate(`window.location.hash = '#genie://settings/providers'; true`);
+        check(await waitFor(cdp, [has, FOLLOW], 15_000) && await pick('Separate') && await modeIs('separate') && await pick('Same on every account') && await modeIs('same'), '54. the choice is made again with a password in two rules');
+        check(await until(() => JSON.stringify(own(LAB).permissions) === JSON.stringify({ allow: ['Bash(npm test:*)', 'Bash(mkdir -p build)', 'Bash(docker run -p 8080:80 x)'], deny: ['Read(./.env)'] })) && ['settings.json', '.genie-follow.json'].every((f) => !readFileSync(join(dirOf(LAB), f), 'utf8').includes('PLANTEDTWO')), '55. the ordinary rules follow; the two with a password, the allow rule that would run the denied command and the mode do not', JSON.stringify(own(LAB)));
+        const DENIED = /1 deny rule that may hold a key stayed with .+: nothing on (Lab|your other accounts) stops what it denies\. 1 allow rule and the permission mode that would run it unasked stayed too\.$/;
+        const said = await waitFor(cdp, [has, `${FOLLOW} [data-follow-missing]`], 15_000) ? await cdp.evaluate(textOf, `${FOLLOW} [data-follow-missing]`) : 'nothing';
+        check(DENIED.test(said) && (await cdp.evaluate(textOf, FOLLOW)).includes('can still run hooks and MCP servers of its own.'), '56. Settings says the deny rule is missing on the other accounts, and that a plugin brings its MCP servers', said);
+        await show();
+        await cdp.shot('claude-accounts-1186-settings.png');
+        await cdp.evaluate(`window.location.hash = '#genie://dashboard'; true`);
+        await sleep(500);
+        await openPopover(cdp);
+        const notice = await waitFor(cdp, [has, LEFT], 15_000) ? await cdp.evaluate((sel) => document.querySelector(sel)?.querySelector('p')?.textContent ?? '', LEFT) : 'nothing';
+        check(DENIED.test(notice) && notice.includes('1 permission rule that may hold a key'), '57. put away before, the notice is back and says so', notice);
+        await cdp.shot('claude-accounts-1186-notice.png');
+        await closePopover(cdp);
     }
 
     // LAB'S DESIGN SIGN-IN WINDOW IS STILL OPEN (check 29): its folder stays while it is (Tynn #1161).
