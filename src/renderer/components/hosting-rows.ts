@@ -117,8 +117,11 @@ export function serviceActions(i: ServiceInstance, status: string, o: { warning:
     return { primary, menu: dangerLast(menu) };
 }
 
+/** What a share link's guest may do with the machine's sites (Tynn #1261): open them, or only see them. */
+export type SiteGuest = 'open' | 'look';
+
 /** `reach` (Tynn #1103): whether the site opens in the person's normal browser; with the front door off its action is disabled. */
-export function siteActions(s: HostedSite, o: { editing: boolean; reach?: SiteReach | null | undefined }): RowActions {
+export function siteActions(s: HostedSite, o: { editing: boolean; reach?: SiteReach | null | undefined; guest?: SiteGuest | undefined }): RowActions {
     if (s.state === 'unservable') return NONE;
     const id = s.id;
     const up = s.state === 'running' || s.state === 'restarting' || s.state === 'external';

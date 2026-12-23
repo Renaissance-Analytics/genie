@@ -29,6 +29,8 @@ export interface DeviceLinkProtocolPorts {
     readonly openBrowser: (args: unknown[]) => Promise<unknown>;
     /** A relay workstation's browser door moved, or learned that host's CA: the browser's to hear (browser-service.ts). */
     readonly remoteVia: (key: string, port: number, ca: string | null) => void;
+    /** A relay workstation did not open a site, and why (Tynn #1261): the browser's to show, never a window's. */
+    readonly remoteRefused: (key: string, host: string, reason: string) => void;
 }
 
 /** What a window is told of its channels: a frame's piece (`more` until its last), a close, a relay's step. */
@@ -123,6 +125,7 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
                 if (workstationId) ports.remoteVia(`relay:${workstationId}`, event.port, event.ca);
                 return [];
             }
+            if (event.type === 'siteRefused') return [];
             if (event.type === 'closed') { browsing.delete(event.channel); return [{ type: 'closed', channel: event.channel, reason: event.reason }]; }
             if (event.type === 'step') return [{ type: 'step', workstationId: event.workstationId, step: event.step }];
             const pieces = framePieces(event.text);

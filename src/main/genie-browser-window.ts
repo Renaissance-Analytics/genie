@@ -204,6 +204,9 @@ export class GenieBrowser {
         this.#layout();
     }
 
+    /** The machine this window browses did not open `host`: `words` are shown in place of the engine's error (Tynn #1261). */
+    refused(_host: string, _words: string): void {}
+
     setNotice(notice: string | null, restart = false): void {
         if (notice === this.#notice && restart === this.#noticeRestart) return;
         this.#notice = notice;

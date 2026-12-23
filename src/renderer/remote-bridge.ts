@@ -126,7 +126,8 @@ type Result = { ok: true; value: unknown } | { ok: false; reason: string };
  * window); the host's site names ride along for the address bar.
  */
 export interface RemoteOptions {
-    readonly browse?: (address: string | undefined, hosts: readonly string[]) => Promise<{ ok: true } | { ok: false; error: string }>;
+    /** `about`: that machine's name, and why none of its sites opens, for the browser to show (Tynn #1261). */
+    readonly browse?: (address: string | undefined, hosts: readonly string[], about?: { readonly machine?: string; readonly notice?: string }) => Promise<{ ok: true } | { ok: false; error: string }>;
     /**
      * A PHONE (genie#1346): hello as `mobile`, so the host sends the snapshot and the agents this screen watches — as a
      * window of the ledger, then patches — and never terminal bytes. Files read through the host and upload in chunks; a

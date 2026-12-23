@@ -59,8 +59,11 @@ export interface RelayHostLinkDeps {
      * This host's own `.gen` sites, for the owner's windows on other workstations (`relay-site.ts`): CONNECT its front
      * door for a name; `ca` is the CA its front door signs with, sent with each accepted open so the client's browser
      * trusts this host's certificates (and only those). Absent = every site stream is refused.
+     *
+     * `refusal` (Tynn #1261): why THIS connection may not open that name now, or null; RemoteHost's answer (siteRefusal),
+     * asked before the dial, after it, and for every open stream each time `onAccess` says the answer may have changed.
      */
-    site?: { dial(host: string): Promise<SiteDial>; ca?(): string | null };
+    site?: { dial(host: string): Promise<SiteDial>; ca?(): string | null; refusal(connection: ServerConnection, host: string): string | null; onAccess?(listener: () => void): () => void };
 }
 
 export interface RelayHostLink extends ServerTransport {

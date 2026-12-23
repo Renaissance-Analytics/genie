@@ -43,6 +43,11 @@ export class RemoteBrowsers {
         return () => { this.#changed.delete(listener); };
     }
 
+    /** The other machine did not open a site, and why (Tynn #1261): the browser drops what a refused CONNECT says. */
+    onRefused(_listener: (workstationId: string, host: string, reason: string) => void): () => void {
+        return () => {};
+    }
+
     constructor(makeDoor: MakeDoor) {
         this.#makeDoor = makeDoor;
     }

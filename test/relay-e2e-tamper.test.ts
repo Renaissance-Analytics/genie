@@ -84,7 +84,7 @@ async function rig(tamper: RelayTamper = {}, opts: { hostSigns?: KeyObject; hold
         revalidateMs: 0,
         popTimeoutMs: 200,
         log: (m) => hostLog.push(m),
-        site: { dial: async (host) => { dialed.push(host); const door = endpoint(); frontDoors.push(door); return { ok: true, socket: door.socket as unknown as Socket }; }, ca: () => 'HOST CA' },
+        site: { dial: async (host) => { dialed.push(host); const door = endpoint(); frontDoors.push(door); return { ok: true, socket: door.socket as unknown as Socket }; }, refusal: () => null, ca: () => 'HOST CA' },
     });
     links.push(link);
     /** What RemoteHost would be handed, and what it would read. */

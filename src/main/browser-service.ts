@@ -45,6 +45,10 @@ export interface BrowserRemote {
     readonly port: number;
     readonly ca: string | null;
     readonly hosts: readonly string[];
+    /** That machine's name, for the words a refusal is shown in (Tynn #1261); absent = `title`. */
+    readonly machine?: string;
+    /** Why none of its sites opens over this link, shown in the browser; absent = nothing to say. */
+    readonly notice?: string;
 }
 
 function browserRemote(raw: unknown): BrowserRemote {
@@ -80,6 +84,8 @@ export type BrowserEvent =
     | { readonly kind: 'open'; readonly url: string | null; readonly activation: BrowserActivation; readonly remote?: BrowserRemote; readonly anchor?: BrowserAnchor }
     /** Another workstation's door moved, or learned that host's CA: its window's session reads it live. */
     | { readonly kind: 'remoteVia'; readonly key: string; readonly port: number; readonly ca: string | null }
+    /** Another workstation did not open a site, and why (Tynn #1261). */
+    | { readonly kind: 'remoteRefused'; readonly key: string; readonly host: string; readonly reason: string }
     | { readonly kind: 'pages'; readonly pages: readonly BrowserPage[] }
     /** A panel's site, alone in its own window (the owner: "a single site ux"). */
     | { readonly kind: 'openSingle'; readonly panelKey: string; readonly url: string }

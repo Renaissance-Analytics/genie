@@ -22,6 +22,8 @@ export interface BrowserLinkPorts {
     open(url: string | null, activation: BrowserActivation, remote?: BrowserRemote, anchor?: BrowserAnchor): void;
     /** Another workstation's door moved, or learned its CA. */
     remoteVia?(key: string, port: number, ca: string | null): void;
+    /** Another workstation did not open a site, and why (Tynn #1261). */
+    remoteRefused?(key: string, host: string, reason: string): void;
     openSingle?(panelKey: string, url: string): void;
     closeSingle?(panelKey: string): void;
     /** A call into a page, from the `pages` tool. */
@@ -58,6 +60,7 @@ export function runBrowserLink(ports: BrowserLinkPorts): { readonly linked: Prom
         else if (event.kind === 'closeSingle') ports.closeSingle?.(event.panelKey);
         else if (event.kind === 'openSingle') { if (known) ports.openSingle?.(event.panelKey, event.url); else held.push(() => ports.openSingle?.(event.panelKey, event.url)); }
         else if (event.kind === 'pageCall') { if (client) ports.pageCall?.(event, client); }
+        else if (event.kind === 'remoteRefused') return;
         else if (event.kind === 'remoteVia') ports.remoteVia?.(event.key, event.port, event.ca);
         else {
             const open = (): void => {

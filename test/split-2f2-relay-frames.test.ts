@@ -125,6 +125,7 @@ function protocol() {
         link: f.link,
         openBrowser: async (args) => { browser.push(args); return { browserUp: true }; },
         remoteVia: (key, port, ca) => { vias.push([key, port, ca]); },
+        remoteRefused: () => {},
     });
     return { ...f, p, browser, vias };
 }

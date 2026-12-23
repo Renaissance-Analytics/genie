@@ -1,20 +1,25 @@
 import { Button, Modal } from '@particle-academy/react-fancy';
-import type { FeatureAction, FeatureData } from '../features.js';
+import type { FeatureAction, FeatureData, HostedSite } from '../features.js';
 import { AddSiteForm } from './AddForms.js';
 import { ProcessesPanel, SiteList } from './FeatureSurfaces.js';
+import type { SiteGuest } from './hosting-rows.js';
 
 /**
  * A WORKSPACE'S PROCESSES OR SITES, IN A MODAL — Genie 1's Processes and Site Manager modals (the owner, 2026-10-19:
  * "Other features that have config like bg process and sites can open those config screens in modals like genie 1
  * did"). Opened from the workspace row's indicators. The Hosting tab's own panel and rows, scoped to this workspace.
  */
-export function WorkspaceRuntimeModal({ kind, workspace, data, onAction, onClose }: {
+export function WorkspaceRuntimeModal({ kind, workspace, data, onAction, onClose, guest: _guest, shared: _shared }: {
     kind: 'processes' | 'sites';
     workspace: { id: string; path: string; name?: string | undefined };
     data: FeatureData;
     /** App.tsx's answers with its outcome (see FeatureSurfaces' SurfaceProps), which SiteList reads. */
     onAction: (action: FeatureAction) => void;
     onClose: () => void;
+    /** A share link's guest (Tynn #1261): Open, or nothing at all. */
+    guest?: SiteGuest | undefined;
+    /** The sites a one-workspace link shares: its guest has no feature data to read them from. */
+    shared?: { readonly sites: readonly HostedSite[]; readonly refusal: string | null } | undefined;
 }) {
     const name = workspace.name ?? workspace.id;
     const hosting = data.hosting;

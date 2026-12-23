@@ -53,7 +53,7 @@ import { deleteDataVerdict, soleHolderOf } from '../../core/service-tenancy.js';
 import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from './AddForms.js';
 import { RowIconButton, RowMenu } from './RowMenu.js';
 import { siteReach, type SiteReach } from '../../core/site-reach.js';
-import { engineChoiceActions, engineName, processActions, scheduledActions, serviceActions, siteActions as siteRowActions, type RowAction } from './hosting-rows.js';
+import { engineChoiceActions, engineName, processActions, scheduledActions, serviceActions, siteActions as siteRowActions, type RowAction, type SiteGuest } from './hosting-rows.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
 import { flowReach } from '../../core/flow-reach.js';
 import { flowSummary } from '../../core/flow-canvas.js';
@@ -88,6 +88,8 @@ const NO_BOUNDS = () => {};
 interface SurfaceProps {
     /** The browser surface reports its box here so main can place the view. */
     readonly onBrowserBounds?: ((b: { x: number; y: number; width: number; height: number }) => void) | undefined;
+    /** A share link's guest looks at another machine's sites (Tynn #1261): Open, or nothing at all. */
+    readonly guest?: SiteGuest | undefined;
     /** The workspaces a form can add into. The route names none, so the surface offers them. */
     readonly workspaces?: readonly { id: string; path: string; name?: string | undefined }[] | undefined;
     readonly adding?: AddingForm | undefined;
@@ -394,7 +396,7 @@ export function FlowsSurface({ data, onAction, workspaces = [] }: SurfaceProps) 
  * once, is never sent twice, and ends in success or the reason with Retry. The Hosting tab and a workspace's Sites modal
  * both draw this, so the rule cannot differ between them. The one place the rows hold state; SiteRow stays hook-free.
  */
-export function SiteList({ sites, editing, onAction, workspaces = [], frontDoor }: { sites: readonly HostedSite[]; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; workspaces?: readonly { id: string; path: string; name?: string | undefined }[]; /** Tynn #1103: what each row says about the person's normal browser. */ frontDoor?: FrontDoorStatus | undefined }) {
+export function SiteList({ sites, editing, onAction, workspaces = [], frontDoor, guest: _guest }: { guest?: SiteGuest | undefined; sites: readonly HostedSite[]; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; workspaces?: readonly { id: string; path: string; name?: string | undefined }[]; /** Tynn #1103: what each row says about the person's normal browser. */ frontDoor?: FrontDoorStatus | undefined }) {
     const siteActions = useSiteActions(onAction);
     return (
         <ul className="divide-y divide-[var(--border-1)]">

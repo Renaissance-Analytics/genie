@@ -1,3 +1,4 @@
+import { OLD_HOST_REFUSAL, type RouteFact, type SiteFact } from '../core/shared-sites.js';
 import { LatestPush } from '../core/latest-push.js';
 import { isGenieOwnScratch } from './scratch-terminal.js';
 import { readRegistryRead } from './registry-protocol.js';
@@ -207,6 +208,13 @@ function within(path: string, root: string): boolean {
     const p = fold(normalizedPath(path));
     const r = fold(normalizedPath(root)).replace(/\/$/, '');
     return p === r || p.startsWith(`${r}/`);
+}
+
+/** This host's sites, read at each question (Tynn #1261). */
+export interface SharedSitesPort {
+    sites(): readonly SiteFact[];
+    routes(): readonly RouteFact[];
+    onChange(listener: () => void): () => void;
 }
 
 interface Connection {
@@ -631,6 +639,19 @@ export class RemoteHost {
         return false;
     }
 
+    /** This host's sites, as its own registry and front door hold them (Tynn #1261); null = it serves none. */
+    setSharedSites(_port: SharedSitesPort | null): void {}
+
+    /** Why this connection may not open a stream to `host`, or null. */
+    siteRefusal(_socket: ServerConnection, _host: string): string | null {
+        return OLD_HOST_REFUSAL;
+    }
+
+    /** Who may open which site may have changed: every open stream is judged again. */
+    onSiteAccess(_listener: () => void): () => void {
+        return () => {};
+    }
+
     connections(): Array<{ id: string; label: string; isOwner: boolean; workspaceId: string | null; driving: boolean; mode: DriveMode }> {
         const driver = this.#baton.holder()?.connectionId ?? null;
         return [...this.#connections.values()]
@@ -1025,6 +1046,8 @@ export class RemoteHost {
                 this.#api.tynnWatch?.unwatch(watch.kind, watch.viewId);
                 return ok({ unwatched: true });
             }
+            case 'sites.shared':
+                return refuse('not yet');
             case 'files.watch':
             case 'files.unwatch':
             case 'files.watchState': {

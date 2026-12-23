@@ -34,7 +34,9 @@ export type DeviceLinkEvent =
     /** A relay connection's progress: Tynn gave the way in, the relay to the machine is next (Tynn #552). */
     | { readonly type: 'step'; readonly workstationId: string; readonly step: 'relay' }
     /** The browser's door to a relay channel's workstation moved, or learned that host's CA (Tynn #552). */
-    | { readonly type: 'via'; readonly channel: string; readonly port: number; readonly ca: string | null };
+    | { readonly type: 'via'; readonly channel: string; readonly port: number; readonly ca: string | null }
+    /** The workstation of a relay channel did not open a site, and why (Tynn #1261). */
+    | { readonly type: 'siteRefused'; readonly channel: string; readonly host: string; readonly reason: string };
 
 /** Tynn's answer to a connect grant (tynn-network.ts `mintConnectGrant`). */
 export type ConnectGrant = Awaited<ReturnType<typeof mintConnectGrant>>;
