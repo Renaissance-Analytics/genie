@@ -38,7 +38,12 @@ describe('what genie-host answers', () => {
 
     it('genie-host wires both into the API its remote connections are held to', () => {
         const source = readFileSync(join(import.meta.dirname, '../src/main/genie-host.ts'), 'utf8');
-        const call = source.slice(source.indexOf('api: hostRemoteApi({'), source.indexOf('api: hostRemoteApi({') + 3000);
+        // The whole call, to the line that closes it, however many answers it grows; and nothing after it.
+        const from = source.indexOf('        api: hostRemoteApi({'), end = source.slice(from).search(/^ {8}}[)],$/m);
+        expect(from).toBeGreaterThan(0);
+        expect(end).toBeGreaterThan(0);
+        const call = source.slice(from, from + end);
+        expect(call.match(/^ {8}[^ ]/gm)).toHaveLength(1);
         expect(call).toMatch(/workspaceOfTerminal: terminalWorkspaceOf\(terminalHost\)/);
         expect(call).toMatch(/workspacePaths: workspaceFolders\(/);
     });

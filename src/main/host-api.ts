@@ -44,6 +44,7 @@ import { isGappMethod, type GAppsApi } from '../core/gapps.js';
 import { isPromptAction } from '../core/prompt-delivery.js';
 import { answerAccounts, isAccountsMethod, type AccountsPort } from './accounts-protocol.js';
 import { answerActivityLog, isActivityLogMethod, type ActivityLogPort } from './activity-log-host.js';
+import { answerCompliance, isComplianceMethod, type CompliancePort } from './compliance-protocol.js';
 import { readGateRequest } from './approvals-gate-protocol.js';
 import { readWindowView } from './host-window-view.js';
 import { answerRegistryWrite } from './registry-protocol.js';
@@ -344,6 +345,8 @@ export interface HostApiDeps {
     accounts?: AccountsPort;
     /** The host's activity history (Tynn #1139): what each caller's person has, and its seen. Absent = no history here. */
     activityLog?: ActivityLogPort;
+    /** What concerns each workspace (Tynn #510). Absent = this host does not answer it. */
+    compliance?: CompliancePort;
     features: {
         /** The admitted caller, so view state can stay with the connection that requested it (Tynn #720). */
         snapshot(context: CallContext): Promise<FeatureData>;
@@ -407,6 +410,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
         // The councils (Tynn #867) are genie-host's own answers too: one without them says so, and never answers for them.
         if (isCouncilsMethod(method)) return councilsOwnAnswers(() => null)[method]!(args, context);
         if (isActivityLogMethod(method)) return answerActivityLog(deps.activityLog, method, args, context);
+        if (isComplianceMethod(method)) return answerCompliance(deps.compliance, method, args, context);
         switch (method) {
             case 'appInbox.state':
                 return named(args[0]) ? { ok: true, state: owner().appInbox.state(args[0]) } : { ok: false, reason: 'name a workspace' };

@@ -74,11 +74,11 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
                                 if (answer.council !== undefined) { setMaking(false); onNavigate(councilRoute(answer.council)); }
                             }} />
                                 : slug === null ? <Cards view={view} asking={asking} onAsk={onAsk} onAsking={() => setAsking(!asking)} onOpen={(c) => onNavigate(councilRoute(c.slug))} onNew={() => setMaking(true)} />
-                                    : council === null ? <Said tone="neutral" icon="scale" mark="gone">There is no such council here.</Said>
+                                    : council === null ? <Said tone="neutral" icon="vote" mark="gone">There is no such council here.</Said>
                                         : settings ? <CouncilSettingsPage council={council} view={view} state={state} />
                                             : ref === null ? <One council={council} view={view} state={state} onNavigate={onNavigate} />
                                             : state.proposal === undefined ? (state.failed ? null : <Reading />)
-                                                : state.proposal === null ? <Said tone="neutral" icon="scale" mark="gone">{`${council.name} has no proposal ${ref}.`}</Said>
+                                                : state.proposal === null ? <Said tone="neutral" icon="vote" mark="gone">{`${council.name} has no proposal ${ref}.`}</Said>
                                                     : <Proposal key={ref} view={state.proposal} busy={state.busy} act={state.act} />}
                 </div>
             </div>
@@ -135,7 +135,7 @@ function Cards({ view, asking, onAsk, onAsking, onOpen, onNew }: { view: Council
     if (!view.councils.length) {
         return (
             <div data-council-none="" className="flex flex-col items-center gap-3 py-16 text-center">
-                <Icon name="scale" size="lg" className="text-[var(--fg-3)]" />
+                <Icon name="vote" size="lg" className="text-[var(--fg-3)]" />
                 <p className="max-w-sm text-sm text-[var(--fg-2)]">A council is a few of your agents who vote on a change before it is made. You decide when they cannot.</p>
                 {view.cannot === null ? (
                     <div className="flex flex-wrap justify-center gap-2">
@@ -440,7 +440,7 @@ export function NewCouncilForm({ view, busy, onMake }: { view: CouncilsView; bus
                 </dl>
             ) : null}
             <div className="flex items-center gap-3">
-                <Button type="submit" icon="scale" data-council-make="" loading={busy} disabled={busy || missing !== null}>{busy ? 'Making it' : 'Make the council'}</Button>
+                <Button type="submit" icon="vote" data-council-make="" loading={busy} disabled={busy || missing !== null}>{busy ? 'Making it' : 'Make the council'}</Button>
                 {missing ? <span data-council-missing="" className="text-xs text-[var(--fg-3)]">{missing}</span> : null}
             </div>
         </form>
