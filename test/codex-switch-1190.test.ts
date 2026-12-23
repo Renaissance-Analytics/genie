@@ -64,12 +64,13 @@ describe('the active Codex account changes under a running agent', () => {
     const hosts: SessionHost[] = [];
     afterEach(async () => { vi.useRealTimers(); for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); } });
     interface Run { account: string | undefined; resume: string | null; killed: boolean; prompts: unknown[]; events: DriverEvents; refuses?: boolean }
-    function world(opts: { store?: () => 'present' | 'absent' | 'indeterminate'; ready?: (a: AccountRecord) => string | null; thread?: string | null; blocked?: () => string | null; failOn?: string; provider?: 'claude' } = {}) {
+    function world(opts: { store?: () => 'present' | 'absent' | 'indeterminate'; ready?: (a: AccountRecord) => string | null; thread?: string | null; blocked?: () => string | null; failOn?: string; provider?: 'claude'; slowStop?: boolean } = {}) {
         const provider = opts.provider ?? 'codex', hooks: { onStop?: () => void } = {};
         let active = codex({ provider });
         const runs: Run[] = [], order: string[] = [];
-        let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
-        const tree: ProcessTree = { snapshot: () => [...processes], killTree: (t) => { const ids = new Set(t.map((p) => p.pid)); processes = processes.filter((p) => !ids.has(p.pid)); return { killed: t.length, refused: false }; } };
+        const whys: string[] = [];
+        let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }], kills = 0;
+        const tree: ProcessTree = { snapshot: () => [...processes], killTree: (t) => { if (opts.slowStop && (kills += 1) === 1) return { killed: 0, refused: false }; const ids = new Set(t.map((p) => p.pid)); processes = processes.filter((p) => !ids.has(p.pid)); return { killed: t.length, refused: false }; } };
         const driverFor: DriverFor = (_agent, _cwd, resume, extras) => ({ events }) => {
             const pid = process.pid + 1_000_000 + runs.length + 1;
             let running = false;
@@ -78,13 +79,13 @@ describe('the active Codex account changes under a running agent', () => {
             const driver: SessionDriver = {
                 start: () => { if (opts.failOn === r.account) throw new Error('Codex did not come up'); running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'codex-fixture' }); },
                 prompt: (content) => { if (r.refuses) throw new Error('a turn is running'); r.prompts.push(content); }, cancel: () => Promise.resolve(),
-                kill: () => { r.killed = true; order.push('stopped'); running = false; processes = processes.filter((p) => p.pid !== pid); hooks.onStop?.(); },
+                kill: () => { r.killed = true; order.push('stopped'); running = false; if (!opts.slowStop) processes = processes.filter((p) => p.pid !== pid); hooks.onStop?.(); },
                 get running() { return running; }, get cliSessionId() { return THREAD; },
             };
             return driver;
         };
         const host = new SessionHost({
-            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, accountsOf: () => [codex({ provider }), second({ provider })],
+            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, lifecycle: { spawned: () => {}, ended: () => {}, straggler: () => {}, starting: (_id, _run, why) => { whys.push(why); } }, accountsOf: () => [codex({ provider }), second({ provider })],
             threadInAccount: (_id, _dir, provider) => { order.push(`asked ${provider}`); return opts.store?.() ?? 'present'; },
             ...(opts.ready ? { accountReady: (a) => { order.push(`ready ${a.label}`); return opts.ready!(a); } } : {}),
             ...(opts.blocked ? { launchBlocked: opts.blocked } : {}),
@@ -95,7 +96,7 @@ describe('the active Codex account changes under a running agent', () => {
         const switchTo = (a: AccountRecord) => { active = a; host.accountChanged(provider); };
         const notices = () => host.rowsFor(record.id).map((r) => r.event).filter((e) => e.kind === 'notice').map((e) => (e as { message: string }).message);
         const quiet = async () => { await new Promise((r) => setTimeout(r, 30)); await host.moved(); };
-        return Object.assign(hooks, { host, record, runs, order, start, switchTo, notices, quiet });
+        return Object.assign(hooks, { host, record, runs, order, whys, start, switchTo, notices, quiet });
     }
 
     it('an idle agent goes on with its conversation on the new account, and on the main one again after a switch back', async () => {
@@ -159,9 +160,9 @@ describe('the active Codex account changes under a running agent', () => {
         expect(w.runs.map((r) => r.account)).toEqual(['Main', 'Second']);
     });
 
-    it('a message while the old run is stopping is kept, and the new one gets it once', async () => {
+    it.each([['has just ended', false], ['is still ending', true]] as const)('a message while the old run %s is kept, and the move\'s own run gets it once', async (_when, slowStop) => {
         vi.useFakeTimers(FAKE);
-        const w = world();
+        const w = world({ slowStop });
         await spoken(w);
         let kept: unknown = null;
         // As the composer sends it (start-on-demand.ts): an agent with no session is started first, and a refusal sends nothing.
@@ -171,8 +172,8 @@ describe('the active Codex account changes under a running agent', () => {
         expect(kept).toEqual({ ok: true });
         expect(said(w.runs[1]).split('in between')).toHaveLength(2);
         expect(said(w.runs[0])).not.toContain('in between');
-        await w.host.moved();
-        expect([w.runs.length, w.host.refusals.get(w.record.id)]).toEqual([2, undefined]);
+        // One new run, and the move's: a start asked for meanwhile makes none of its own, and is not refused.
+        expect([w.whys, w.runs.length, w.host.refusals.get(w.record.id)]).toEqual([['start', 'account-move'], 2, undefined]);
     });
 
     it('a switch while a turn runs: the turn ends where it is, and what was sent behind it goes to the new account', async () => {
