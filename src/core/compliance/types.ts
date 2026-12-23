@@ -152,13 +152,27 @@ export type Control = Sourced & {
     readonly requirement_ids: readonly RequirementId[];
 };
 
-export interface GuideStep {
-    readonly title: string;
-    readonly text: string;
-    readonly refs: readonly (ObligationId | RequirementId | ControlId | GuideId | FormId)[];
+/** The fields of a form that a step fills. The form need not be in the step's `refs` too. */
+export interface Fills {
+    readonly form_id: FormId;
+    readonly keys: readonly string[];
 }
 
-/** A task somebody has ("A customer sent a security questionnaire"), step by step. */
+/** What to do, said to the person. An agent reads it too: it may prepare any step, and does what needs a go only with one. */
+export interface GuideStep {
+    readonly title: string;
+    /** Never a legal deadline, amount or article: those are in the records it names, once. */
+    readonly text: string;
+    /** Whether the person must say yes first: always, when the step changes something or tells somebody outside. */
+    readonly needs_your_go: boolean;
+    readonly refs: readonly (ObligationId | RequirementId | ControlId | GuideId | FormId)[];
+    readonly fills?: readonly Fills[];
+}
+
+/**
+ * A task somebody has ("A customer sent a security questionnaire"), step by step. When something it names is expected to
+ * change, so is the guide, and it is looked at again no later.
+ */
 export type Guide = Sourced & {
     readonly id: GuideId;
     readonly when: string;
@@ -171,9 +185,11 @@ export type FormField = {
     readonly label: string;
     readonly help?: string;
     readonly required: boolean;
+    /** A decision, an approval, or what was really sent: a Flow or an agent leaves it open. */
+    readonly person_only?: boolean;
 } & ({ readonly type: 'text' | 'list' | 'date' } | { readonly type: 'choice'; readonly options: readonly string[] });
 
-/** A blank report a person or a Flow fills in. */
+/** A blank report a person or a Flow fills in, once for each thing it is about: a question, a control, a clock. */
 export type Form = Sourced & {
     readonly id: FormId;
     readonly purpose: string;

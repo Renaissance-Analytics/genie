@@ -1,4 +1,5 @@
 import type { DecidingQuestion, IsoDate } from './types.js';
+import { realDay } from './validate.js';
 
 /**
  * THE WORKSPACE'S COMPLIANCE PROFILE (Tynn #510), pure: its answers to the deciding questions, kept in the repo at
@@ -40,12 +41,6 @@ const isQuestionId = (id: string): boolean => id.length <= 80 && QUESTION_ID.tes
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isYesNo = (v: unknown): v is YesNo => v === 'yes' || v === 'no';
 
-function isDay(v: unknown): v is IsoDate {
-    if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
-    const at = new Date(`${v}T00:00:00Z`);
-    return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(v);
-}
-
 const notKnown = (reason: string): Profile => ({ state: 'not_known', reason });
 
 /** The file's text as a profile; `null` is no file. */
@@ -66,7 +61,7 @@ export function readProfile(text: string | null): Profile {
         if (!isQuestionId(id)) return notKnown('The profile answers something that is not a question.');
         if (!isRecord(given) || !isYesNo(given.answer)) return notKnown(`The profile's answer to ${id} is neither yes nor no.`);
         if (given.by !== 'person' && given.by !== 'agent') return notKnown(`The profile does not say who answered ${id}.`);
-        if (!isDay(given.on)) return notKnown(`The profile does not say when ${id} was answered.`);
+        if (!realDay(given.on)) return notKnown(`The profile does not say when ${id} was answered.`);
         answers.set(id, { answer: given.answer, by: given.by, on: given.on });
     }
     return { state: 'known', answers, raw };
