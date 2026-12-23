@@ -135,7 +135,7 @@ describe('one session per run', () => {
             driver: (record, cwd, id) => ({ events }) => {
                 const cli: Cli = { record, cwd, id, events, prompts: [], started: 0, stops: [] };
                 clis.push(cli);
-                return { start: () => { cli.started++; }, prompt: (text) => { cli.prompts.push(text as string); }, kill: () => { cli.stops.push('kill'); }, stop: async (o) => { cli.stops.push(o); return stop?.(); } };
+                return { cliSessionId: null, start: () => { cli.started++; }, prompt: (text) => { cli.prompts.push(text as string); }, kill: () => { cli.stops.push('kill'); }, stop: async (o) => { cli.stops.push(o); return stop?.(); } };
             },
             ...ports,
         });
@@ -293,7 +293,7 @@ describe('one session per run', () => {
     it('one that cannot start says why, and the next one can', async () => {
         let fails = true;
         const real = setup();
-        const g = setup({ driver: async (record, cwd, id) => { if (fails) throw new Error('Claude Code is not installed.'); return ({ events }) => ({ start: () => undefined, prompt: () => { events.onTurnEnd!({ isError: false, stopReason: 'end_turn' } as never); }, kill: () => undefined, stop: async () => [record, cwd, id] }); } });
+        const g = setup({ driver: async (record, cwd, id) => { if (fails) throw new Error('Claude Code is not installed.'); return ({ events }) => ({ cliSessionId: null, start: () => undefined, prompt: () => { events.onTurnEnd!({ isError: false, stopReason: 'end_turn' } as never); }, kill: () => undefined, stop: async () => [record, cwd, id] }); } });
         await expect(g.sessions.open('shop', 'a')).rejects.toThrow('not installed');
         fails = false;
         await g.sessions.open('shop', 'a');

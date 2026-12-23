@@ -56,7 +56,7 @@ export async function reviews(dir: string, over: ReviewsOver = {}) {
     const review = new ReviewSessions({
         file: null, platform: 'win32', trusted: () => true, folder: (id) => join(dir, id),
         agent: (id) => agents.find((a) => a.id === id) ?? null, agentsIn: (ws) => agents.filter((a) => a.workspaceId === ws),
-        driver: (r) => ({ events }) => { sessions.push({ agent: r.id, events }); return { start: () => undefined, prompt: (text) => { prompts.push({ to: r.id, text: text as string }); }, kill: () => undefined, stop: async () => undefined }; },
+        driver: (r) => ({ events }) => { sessions.push({ agent: r.id, events }); return { cliSessionId: null, start: () => undefined, prompt: (text) => { prompts.push({ to: r.id, text: text as string }); }, kill: () => undefined, stop: async () => undefined }; },
     });
     const of = (agent: string): DriverEvents => sessions.filter((x) => x.agent === `agent-${agent}`).at(-1)!.events;
     const store = await FlowStore.open(join(dir, 'home'));
