@@ -325,6 +325,8 @@ try {
     const gated = await propose('gated');
     const words = await shown(`${gated}/start`) ?? '';
     check([`planner asks to put ${gated} to the council UI kit`, 'Approve opens the vote now', 'planner wrote, title: Use tabs for indentation', 'planner wrote, for it: Each reader'].every((w) => words.includes(w)), '1a-the-gate-says-what-is-asked-and-what-to-do', words.slice(0, 240));
+    const passing = await ev(`document.body.innerText`);
+    check(!passing.includes('@—') && passing.includes('Waits for approval'), '1g-the-passing-toast-names-the-agent-alone');
     await shot('1-gate-in-the-window');
     await shotOf('1-gate', `${gated}/start`);
     const keysBefore = genieKeys().length;
@@ -350,6 +352,7 @@ try {
     await vote('builder', convention, 'object', { impacts: [{ target: 'the diff viewer', severity: 'blocker', note: 'It draws a tab as one column, so every review becomes unreadable.' }], reason: 'The viewer has no tab setting yet.', alternative: 'Do it after the viewer has one.' });
     const conflict = await shown(`${convention}/1/escalated`) ?? '';
     check(['you decide', 'builder objects: blocker for the diff viewer', 'Instead: Do it after', 'Approve accepts it over every objection below'].every((w) => conflict.includes(w)), '2a-each-objection-is-listed', conflict.slice(0, 300));
+    check(!conflict.includes('..'), '2d-each-sentence-ends-once');
     await shotOf('2-escalation', `${convention}/1/escalated`);
     await shotOf('2-escalation-the-objection', `${convention}/1/escalated`, true);
     check(await press(`${convention}/1/escalated`, 'approve') && Boolean(await gone(`${convention}/1/escalated`)), '2b-approve-takes-it-away');
@@ -373,6 +376,8 @@ try {
     const quorum = await shown(`${full}/1/quorum`) ?? '', member = await shown('member/') ?? '';
     check(quorum.includes('builder can no longer vote') && quorum.includes('Let it run'), '4a-the-quorum-cannot-be-met', quorum.slice(0, 200));
     check(member.includes('builder is suspended') && member.includes('No vote can start on style in ui'), '5a-the-missing-member-and-what-it-blocks', member.slice(0, 240));
+    const notes = await ev(`[...document.querySelectorAll('[data-approval-toast^="council_"]')].map((t) => [t.getAttribute('data-approval-toast').includes('/member/'), t.querySelector('[data-approval-note]') !== null])`);
+    check(notes.length === 2 && notes.every(([gone, note]) => gone !== note), '5c-no-note-is-offered-for-the-one-that-is-gone', JSON.stringify(notes));
     await shotOf('4-quorum', `${full}/1/quorum`);
     await shotOf('5-member-gone', 'member/');
     check(await press(`${full}/1/quorum`, 'reject') && Boolean(await gone(`${full}/1/quorum`)), '4b-reject-takes-it-away');

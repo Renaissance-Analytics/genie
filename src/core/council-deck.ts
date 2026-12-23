@@ -67,6 +67,9 @@ export interface CouncilItemInput {
 /** One line: a line break in what an agent wrote would start a line that looks like Genie's. */
 export const oneLine = (text: string): string => text.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
 
+/** Ended as a sentence, by its writer's own mark when it has one. */
+export const sentence = (text: string): string => (/[.!?…]["'”’»)\]]*$/u.test(text.trimEnd()) ? text.trimEnd() : `${text.trimEnd()}.`);
+
 const say = (label: string, text: string): DeckLine => ({ label, text });
 
 function asked({ ask, ref, council, agent }: CouncilItemInput): { title: string; says: DeckLine[]; options: ApprovalOption[] } {
@@ -124,5 +127,6 @@ export function councilDeckItem(input: CouncilItemInput): DeckItem {
         title, lines: [...says, ...words], blocking: input.ask.kind !== 'below', priority: 'high', at: input.at,
         answer: { kind: 'inline', options: open }, forwardedFrom: null, link: `genie://agent/${input.agent.id}`,
         ...(why ? { why } : {}),
+        ...(input.ask.kind === 'member' ? { noNote: true } : {}),
     };
 }

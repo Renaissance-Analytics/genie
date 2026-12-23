@@ -268,14 +268,14 @@ export class ActivityRecorder {
     #prev: AlertSnapshot | null = null;
     #handoffs: ReadonlyMap<string, number | null> = new Map();
     #tools: readonly ToolStatus[] | null = null;
-    readonly #startedAt: number;
+    /** The rows this run added; any other is of an earlier run. Never told by the time: a clock can be set back between two runs. */
+    readonly #added = new Set<string>();
     /** Every Deck id this run has had on its Deck. */
     readonly #had = new Set<string>();
     #readable: ((deckId: string) => boolean) | null = null;
 
     constructor(ports: ActivityRecorderPorts) {
         this.#ports = ports;
-        this.#startedAt = this.#now();
     }
 
     /** The Deck has all its sources now; `readable`: whether the source of this item is read, so its absence means it left. */
@@ -288,8 +288,8 @@ export class ActivityRecorder {
         if (readable === null) return;
         const present = new Set(items.map((i) => firstCouncilDeckId(firstTynnDeckId(i.id))));
         for (const id of present) this.#had.add(id);
-        this.#ports.store.deck?.(present, ({ deckId, at }) => deckId !== undefined && readable(deckId)
-            && (this.#had.has(deckId) || (at < this.#startedAt && KNOWN_AFTER_RESTART.some((prefix) => deckId.startsWith(prefix)))));
+        this.#ports.store.deck?.(present, ({ id, deckId }) => deckId !== undefined && readable(deckId)
+            && (this.#had.has(deckId) || (!this.#added.has(id) && KNOWN_AFTER_RESTART.some((prefix) => deckId.startsWith(prefix)))));
     }
 
     /** One row per Deck item, whatever restarts; the next request under a reused id is a row of its own. */
@@ -306,7 +306,7 @@ export class ActivityRecorder {
         if (cue === null) return;
         const kind: CueKind = cue.kind;
         if (kind !== 'ratelimit' && !cueWanted(kind, this.#ports.settings() as Readonly<Record<string, boolean | string | undefined>>)) return;
-        this.#ports.store.add(cue);
+        if (this.#ports.store.add(cue)) this.#added.add(cue.id);
     }
 
     #alert(alert: Alert, id: string): void {
