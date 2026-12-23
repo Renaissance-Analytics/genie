@@ -298,7 +298,7 @@ export const CONTROLS: readonly Control[] = [
         implementation: 'Encrypt data at rest and on the way with the provider\'s and libraries\' current means, never your own invention. Clients check the certificate and the host name, inside the network too. Where you manage keys, keep the right to use a key apart from the right to run the store. Write down how keys are changed and recovered. Backups and exports count as well.',
         evidence: 'The settings of the stores and TLS, the key policies, and the log of key use.',
         cadence: 'Checked all the time; the keys on a schedule',
-        repo_signals: ['Connections with verification off ("verify=false", "sslmode=require", "rejectUnauthorized: false")', 'Encryption settings in infrastructure code', 'Own cryptography, or a fixed key in the code'],
+        repo_signals: ['Connections with verification off ("verify=false", "sslmode=require", "rejectUnauthorized" set to false)', 'Encryption settings in infrastructure code', 'Own cryptography, or a fixed key in the code'],
         not_in_a_repo: ['The key type each store really uses', 'Who may use or delete a key'],
         verification: {
             method: 'In a test environment, a person presents an expired certificate, one of an unknown authority and one with the wrong host name to each client, database clients too; each refuses. For each store the kind of key is written down. With a key you manage, reading a canary without the right to the key fails. With a key the provider owns that cannot be tested: the person writes down what stands in for it.',
