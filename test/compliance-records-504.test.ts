@@ -41,7 +41,7 @@ const valid = (): ComplianceContent => ({
             cadence: 'Every quarter',
             repo_signals: ['A runbook that names the contacts'],
             not_in_a_repo: ['Whether the people on the list answer'],
-            verification: { method: 'Send a test notice to each contact.', synthetic_target: 'A notice marked as a drill', positive_control: 'A contact known to work receives it', needs_your_go: true },
+            verification: { method: 'A person sends a test notice to each contact.', synthetic_target: 'A notice marked as a drill', positive_control: 'A contact known to work receives it', needs_your_go: true },
             requirement_ids: ['REQ-EXAMPLE-01'],
             source_ids: ['SRC-GENIE'],
         },
@@ -295,6 +295,13 @@ describe('the rest of a record', () => {
         ['a form has fields', (c: Loose) => { c.forms[0].fields = []; }, 'blank FORM-INCIDENT fields'],
     ])('%s', (_what, edit, problem) => {
         expect(broken(edit)).toEqual([problem]);
+    });
+
+    it('a control\'s test is a plan: an order is refused, and so is a risky step that asks nobody', () => {
+        expect(broken((c) => { c.controls[0].verification.method = 'Delete the last backup.'; })).toEqual(['order CTRL-IR-01 verification.method']);
+        expect(broken((c) => { c.controls[0].verification.needs_your_go = false; })).toEqual(['order CTRL-IR-01 verification.needs_your_go']);
+        expect(broken((c) => { delete c.controls[0].verification.needs_your_go; })).toEqual(['order CTRL-IR-01 verification.needs_your_go']);
+        expect(broken((c) => { Object.assign(c.controls[0].verification, { method: 'A person reads the list.', needs_your_go: false }); })).toEqual([]);
     });
 
     it('CONTROL: a control no repo shows anything about has no repo signals', () => {
