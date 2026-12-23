@@ -29,6 +29,7 @@ import { CLAUDE_COMMAND_TOOLS } from '../core/claude-tools.js';
 import { withToolSetting } from './tool-setting.js';
 import { CLAUDE_DRIVER_CAPABILITIES, CODEX_DRIVER_CAPABILITIES, ClaudeDriver, CodexDriver, claudeAccounts, probeSessionStore } from '@particle-academy/prism-acp';
 import { respawnDecision, stayedWords } from '../core/claude-accounts.js';
+import type { FailedMove } from '../core/account-stays.js';
 import { buildCarryOver, GENIE_RECORD, newChatWords, RECORD_CHARS, RECORD_TURNS } from '../core/carry-over.js';
 import { staysWhy, switchNoteFor } from '../core/account-switch.js';
 
@@ -1808,6 +1809,9 @@ export class SessionHost {
         }
         return [...out.values()];
     }
+
+    /** Stub (Tynn #1248): the agents that went back because the active account did not start them. */
+    failedMoves(): FailedMove[] { return []; }
 
     /** Why a run stays on its account rather than moving to the active one, or `null` when it moves (Tynn #1084). */
     #staysWhy(entry: Running): string | null {
