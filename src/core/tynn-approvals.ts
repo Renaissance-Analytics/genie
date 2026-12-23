@@ -12,6 +12,8 @@ export const TYNN_APPROVAL_DECK_PREFIX = 'tynnreq_';
 export const isTynnAnswerAgain = (id: string): boolean => /^tynnreq_[^_]+_\d+$/.test(id);
 /** The Deck id a request had before any answer Tynn did not take: it is the same request, still waiting. */
 export const firstTynnDeckId = (id: string): string => (isTynnAnswerAgain(id) ? id.slice(0, id.lastIndexOf('_')) : id);
+/** What is left after a decision: a notice of Genie's that asks for no approval, though it is under the same prefix (Tynn #1210). */
+export const TYNN_NOTICE_DECK_PREFIX = `${TYNN_APPROVAL_DECK_PREFIX}left_`;
 export const TYNN_APPROVE = 'approve';
 export const TYNN_DECLINE = 'decline';
 /** On what is left after a decision (the agent did not start): try again, or put it away. */

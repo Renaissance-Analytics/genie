@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { DeckItem } from '../core/deck.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
-import { readKeptApproves, readTynnApprovals, TYNN_APPROVAL_DECK_PREFIX, TYNN_APPROVE, TYNN_DECLINE, TYNN_DISMISS, TYNN_RETRY, tynnApprovalItem, tynnListReach, type KeptApprove, type TynnApproval } from '../core/tynn-approvals.js';
+import { readKeptApproves, readTynnApprovals, TYNN_APPROVAL_DECK_PREFIX, TYNN_APPROVE, TYNN_DECLINE, TYNN_DISMISS, TYNN_NOTICE_DECK_PREFIX, TYNN_RETRY, tynnApprovalItem, tynnListReach, type KeptApprove, type TynnApproval } from '../core/tynn-approvals.js';
 
 /**
  * WHAT AGENTS ASKED TYNN FOR, DECIDED IN GENIE'S DECK (Tynn #1184). The host asks Tynn, on the person's sign-in, what waits
@@ -145,7 +145,7 @@ export class TynnApprovals {
      * list. From a full list that is known only of what was answered here, and of the notices made here.
      */
     isRead(deckId = ''): boolean {
-        return this.#read && (this.#whole || deckId.startsWith(`${TYNN_APPROVAL_DECK_PREFIX}left_`) || this.#decided.has(deckId.slice(TYNN_APPROVAL_DECK_PREFIX.length)));
+        return this.#read && (this.#whole || deckId.startsWith(TYNN_NOTICE_DECK_PREFIX) || this.#decided.has(deckId.slice(TYNN_APPROVAL_DECK_PREFIX.length)));
     }
 
     /**
@@ -401,7 +401,7 @@ export class TynnApprovals {
     }
 
     #say(workspaceId: string, title: string, why: string, agent: Left['agent'] = null, approve: string | null = null, asks = false): void {
-        this.#left = [...this.#left, { id: `${TYNN_APPROVAL_DECK_PREFIX}left_${agent?.name ?? ''}_${this.#now()}_${(this.#saidCount += 1)}`, workspaceId, at: this.#now(), title, why, agent, approve, asks }];
+        this.#left = [...this.#left, { id: `${TYNN_NOTICE_DECK_PREFIX}${agent?.name ?? ''}_${this.#now()}_${(this.#saidCount += 1)}`, workspaceId, at: this.#now(), title, why, agent, approve, asks }];
         this.#changed();
     }
 
