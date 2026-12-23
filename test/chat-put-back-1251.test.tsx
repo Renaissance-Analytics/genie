@@ -163,6 +163,8 @@ describe('a gap in the record', () => {
         await again.indexing(key);
         await store.indexing(key);
         for (const s of [again, store, new ThreadStore(dir)]) for (const limit of [3, 20, 45, 500]) expect(await readHistory(s, id, { limit })).toEqual(await readWholeHistory(s, id, { limit }));
+        // How many rows there are is kept too, also for a Genie that starts now.
+        for (const s of [again, store, new ThreadStore(dir)]) expect(await s.logLength(key)).toBe((await s.readLog(key))!.length);
         await recordLate(again, key, exchange(13, Date.now(), 'the next one', 'the next answer'));
         const places = (await readWholeHistory(again, id)).rows.map((r) => r.position);
         expect(places.every((p, n) => n === 0 || p > places[n - 1]!)).toBe(true);
@@ -413,6 +415,7 @@ describe('the file of a conversation', () => {
         utimesSync(old, new Date(T), new Date(T));
         expect(await providerChatFile('claude', THREAD, [a, b, join(root, 'none')])).toBe(newest);
         expect(await providerChatFile('claude', '11111111-d9cb-469f-a165-70867728950e', [a, b])).toBeNull();
+        writeFileSync(join(a, 'projects', 'x.jsonl'), '');
         expect(await providerChatFile('claude', '../x', [a, b])).toBeNull();
         const day = join(root, 'c', 'archived_sessions', '2026', '11', '02');
         mkdirSync(day, { recursive: true });
@@ -491,7 +494,8 @@ describe('in the host', () => {
         writeFileSync(file, whole);
         await host.putBack(id, true);
         expect(await chat(store)).toContain('+missed one');
-        expect(shown()).toEqual(during);
+        // Asked for longer than reading them again takes: the first answer after a change is the old rows either way.
+        for (let n = 0; n < 20; n += 1) { expect(shown()).toEqual(during); await new Promise((r) => { setTimeout(r, 25); }); }
         runs[0]!.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: null });
         await vi.waitFor(() => { expect(shown()).toEqual([...WHOLE, 'working on it']); }, { timeout: 10_000 });
         host.stop(id);
