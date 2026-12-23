@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { instructionShaped } from '../src/core/instruction-shape.js';
+import { KEY_PREFIXES, mayHoldKey } from '../src/core/account-settings-follow.js';
 import { secretIn } from '../src/core/secret-scan.js';
 import { workspaceEnv } from '../src/main/workspace-env.js';
 
@@ -24,6 +25,29 @@ describe('secretIn', () => {
         expect(secretIn({ a: ['fine', { b: `see ${text} here` }] })).toBe(rule);
     });
 
+    /** One made-up key for each prefix, put together here, so no scanner takes this file for a leak. */
+    const KEYS: Readonly<Record<string, string>> = {
+        sk: s('sk', '_test_', A), pk: s('pk', '_test_', A), rk: s('rk', '_test_', A), whsec: s('whs', 'ec_', A), ghp: s('gh', 'p_', A), gho: s('gh', 'o_', A), ghu: s('gh', 'u_', A), ghs: s('gh', 's_', A), ghr: s('gh', 'r_', A),
+        github_pat: s('github', '_pat_', A), glpat: s('gl', 'pat-', A), 'xox[abeoprs]': s('xo', 'xb-', '123456789012-abcdef'), npm: s('np', 'm_', A), hf: s('h', 'f_', A), gpk: s('gp', 'k_', '01ARZ3NDEKTSV4RRFFQ69G5FAV', '.', HEX),
+        rpk: s('rp', 'k_', '01ARZ3NDEKTSV4RRFFQ69G5FAV', '.', HEX), AKIA: s('AK', 'IA', 'ABCDEFGHIJKLMNOP'), ASIA: s('AS', 'IA', 'ABCDEFGHIJKLMNOP'), AIza: s('AI', 'za', 'SyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q'),
+        'ya29\\.': s('ya', '29.', 'a0AbCdEfGhIjKlMnOpQ'), eyJ: s('ey', 'JhbGciOi', '.ey', 'JzdWIiOjE', '.abcDEF123_-'),
+    };
+
+    it('KNOWS EVERY PREFIX THE ACCOUNT SETTINGS KNOW, and they every one it knows', () => {
+        expect([...KEY_PREFIXES].sort()).toEqual(Object.keys(KEYS).sort());
+        for (const [prefix, key] of Object.entries(KEYS)) {
+            expect(secretIn([`see ${key} here`]), prefix).not.toBeNull();
+            expect(mayHoldKey(`see ${key} here`), prefix).toBe(true);
+        }
+    });
+
+    it('finds the key Tynn gives an agent, bare, in a key of the record and in capitals', () => {
+        for (const text of [KEYS.rpk!, `(${KEYS.rpk!})`, KEYS.rpk!.toUpperCase()]) expect(secretIn({ [text]: 1 }), text.slice(0, 4)).toBe('an agent’s Tynn key');
+        expect(secretIn([s('rp', 'k_', '01ARZ3NDEKTSV4RRFFQ69G5FAV')])).toBeNull();
+    });
+
+    it.each([['a Hugging Face token', 'hf'], ['a Google sign-in', 'ya29\\.']])('finds %s', (rule, prefix) => expect(secretIn([KEYS[prefix]])).toBe(rule));
+
     it.each([
         'Use the token from the design kit: colour, space and type.', `sha256:${HEX}`, 'password: string', 'const token = process.env.API_TOKEN2;', 'api_key = getKey("primary1234")', 'See https://example.com/docs?id=12345',
         'commit 91b47b04a1b2c3d4e5f60718293a4b5c6d7e8f90', 'src/core/council/sign.ts', 'secret: <your-secret-1234>', '{"round": 2}',
@@ -36,6 +60,13 @@ describe('secretIn', () => {
         expect(find('log in as Wq9xx-1')).toBe('the value of REDIS_URL in your workspace’s env');
         expect(find('k3v9b2n8m1x7c4z6')).toBe('the value of SESSION_ID in your workspace’s env');
         for (const plain of ['the tabs-kit app', 'a secret ballot', 'port 4102', '/srv/app1/data/store22']) expect(find(plain), plain).toBeNull();
+    });
+
+    it.each(['GIT_AUTHOR_NAME', 'AUTHOR', 'KEYBOARD', 'KEYBOARD_LAYOUT', 'PASSENGER_APP', 'COMPASS_HOST', 'MONKEY_NAME'])('AN ENV NAME IS READ BY ITS WORDS: %s is no secret', (name) => {
+        expect(secretIn('for Ada Example', [[name, 'Ada Example']])).toBeNull();
+    });
+    it.each(['API_KEY', 'AUTH_TOKEN', 'KEY', 'DB_PASS', 'MYSQL_PWD', 'PGPASSWORD', 'APIKEY', 'apiKey', 'dbPassword', 'ACCESSTOKEN', 'SECRET2', 'SIGNING_KEYS', 'BASIC_AUTH', 'MAIL-PASS', 'SENTRY_DSN', 'HASH_SALT', 'AWS_CREDENTIALS', 'PROXY_AUTHORIZATION'])('and %s is one', (name) => {
+        expect(secretIn('for Ada Example', [[name, 'Ada Example']])).toBe(`the value of ${name} in your workspace’s env`);
     });
 });
 

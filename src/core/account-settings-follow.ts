@@ -139,6 +139,7 @@ export function leftBehind(input: { readonly choice: FollowChoice; readonly foun
  * WHETHER SOME TEXT MAY HOLD A KEY. A permission rule or a hook can be a whole command line, with a token typed into it. This errs
  * towards yes: what it catches stays with the main account, and the person is told.
  */
+export const KEY_PREFIXES: readonly string[] = [];
 const KEYISH: readonly RegExp[] = [
     /\b(sk|pk|rk|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abprs]|npm|hf|AKIA|ASIA|AIza|ya29|eyJ)[-_A-Za-z0-9]{8,}/,
     /\b(bearer|basic)\s+\S{6,}/i,
