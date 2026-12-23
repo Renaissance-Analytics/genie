@@ -6,6 +6,7 @@ import { agentTools, type AgentToolsDeps } from './mcp-tools-agents.js';
 import { pluginTools, type PluginToolsDeps } from './mcp-tools-plugins.js';
 import { processTools, type ProcessToolsDeps } from './mcp-tools-processes.js';
 import { flowTools, type FlowToolsDeps } from './mcp-tools-flows.js';
+import { complianceTools, type ComplianceToolDeps } from './mcp-tools-compliance.js';
 import { councilTools, type CouncilToolDeps } from './mcp-tools-council.js';
 import { mailTools, type MailToolsDeps } from './mcp-tools-mail.js';
 import { workspaceTabsTools, type WorkspaceTabsToolDeps } from './mcp-tools-workspace-tabs.js';
@@ -43,6 +44,8 @@ export interface AllToolsDeps {
     readonly playwright?: PlaywrightToolDeps;
     /** `council` (Tynn #865): this host's councils. Absent = not registered (the window, doctor mode). */
     readonly council?: CouncilToolDeps;
+    /** `compliance` (Tynn #512): this host's compliance answers. Absent = not registered (the window, doctor mode). */
+    readonly compliance?: ComplianceToolDeps;
 }
 
 export function allGenieTools(deps: AllToolsDeps, catalog: Catalog = genieCatalog()): Registration[] {
@@ -73,6 +76,7 @@ export function allGenieTools(deps: AllToolsDeps, catalog: Catalog = genieCatalo
     if (deps.pages) bind(pagesTools(deps.pages));
     if (deps.playwright) bind(playwrightTools(deps.playwright));
     if (deps.council) bind(councilTools(deps.council));
+    if (deps.compliance) bind(complianceTools(deps.compliance));
     bind(pluginTools({ ...deps.plugins, plugins: { ...deps.plugins.plugins, tools: () => refs.filter((ref) => admitted.has(ref.pluginId)) } }));
     return catalog.list('tool').flatMap((d) => {
         const r = handlers.get(String(d.payload.handler));

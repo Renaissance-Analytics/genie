@@ -20,6 +20,8 @@ export interface HeldWrite {
     readonly what: string;
     readonly folder: string;
     readonly name: string;
+    /** What its agent hears by how it ended (compliance-mail.ts), or null when nobody is to hear. */
+    readonly note: string | null;
     readonly run: () => Promise<WriteOutcome>;
 }
 
@@ -113,10 +115,11 @@ export class ComplianceHeld {
         await this.#save(workspaceId, { told: hold.told, repo: hold.repo, on: day(this.#now()) });
     }
 
-    /** False when too many wait already. The same question keeps its item; another question is another item. */
-    hold(workspaceId: string, write: HeldWrite, why: Hold): boolean {
+    room(workspaceId: string): boolean { return (this.#waiting.get(workspaceId) ?? []).length < MAX_WAITING; }
+
+    /** The same question keeps its item; another question is another item. */
+    hold(workspaceId: string, write: HeldWrite, why: Hold): void {
         const waiting = this.#waiting.get(workspaceId) ?? [];
-        if (waiting.length >= MAX_WAITING) return false;
         const was = this.#asking.get(workspaceId);
         // A line that helps one of the writes is worth offering.
         const line = why.line ?? (waiting.length > 0 ? was?.line ?? null : null);
@@ -124,7 +127,6 @@ export class ComplianceHeld {
         this.#waiting.set(workspaceId, [...waiting, write]);
         if (!was || was.told !== why.told || was.repo !== why.repo || was.line !== line || !sameOut(was.tracked, tracked)) this.#asking.set(workspaceId, { ...why, line, tracked, n: ++this.#n, at: this.#now(), failed: null });
         this.#changed();
-        return true;
     }
 
     /** An answer did not do it: the question stays, says why, and can be answered again. `again`: the same answer may do it yet. */

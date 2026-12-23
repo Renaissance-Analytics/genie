@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { ACP_PROVIDERS, isAcpProvider, type AcpProvider } from '../core/engine.js';
 import { accountIdentityOf, accountLabel, accountLabelOf, legacyAccountId, unknownAccountIdentity, type AccountIdentity, type AccountRecord } from '../core/accounts.js';
 import { forgetRefusal } from '../core/account-settings.js';
 import { isClaudeLoginMethod } from '../core/claude-accounts.js';
 import { prepareAccountDir, syncCleanupPeriod, type PreparedAccountDir } from './claude-account-dirs.js';
+import { type LinkFolder, prepareCodexAccountDir, removeCodexAccountDir, trustFolderInCodexAccount } from './codex-account-dirs.js';
 import { runtimeDir } from './paths.js';
 import { readJson, writeJsonAtomic } from './store.js';
 
@@ -15,6 +16,8 @@ export interface AccountsOptions {
     readonly mintId?: () => string;
     /** The ONE session store every Claude account directory links its history to (Tynn #1011): the default home's `projects`. */
     readonly sharedSessionStore?: string;
+    /** How a Codex account's folder is linked to the main one's; the system's own way when absent. */
+    readonly linkFolder?: LinkFolder;
 }
 
 const MANAGED_ID = /^account_[0-9a-f]{32}$/;
@@ -37,12 +40,13 @@ function parseBook(value: unknown): Parsed {
         const provider = a.provider as AcpProvider;
         if (a.legacy ? a.id !== legacyAccountId(provider) : !MANAGED_ID.test(a.id)) throw new Error('Invalid account id');
         seen.add(a.id);
-        // A Claude account of its own (Tynn #1011): an absolute directory and the method chosen, both or neither; never on Codex.
+        // A Claude account of its own (Tynn #1011): an absolute directory and the method chosen, both or neither. A Codex one
+        // (Tynn #1190) has the directory and no method.
         const own = a.configDir !== undefined || a.method !== undefined;
-        if (own && (provider !== 'claude' || a.legacy || typeof a.configDir !== 'string' || !isAbsolute(a.configDir) || !isClaudeLoginMethod(a.method))) throw new Error('Invalid account directory');
+        if (own && (a.legacy || typeof a.configDir !== 'string' || !isAbsolute(a.configDir) || (provider === 'claude' ? !isClaudeLoginMethod(a.method) : a.method !== undefined))) throw new Error('Invalid account directory');
         return { id: a.id, provider, label: accountLabelOf(a.label), labelEdited: a.labelEdited, home: a.home, legacy: a.legacy,
             identity: accountIdentityOf(a.identity), createdAt: a.createdAt,
-            ...(own ? { configDir: a.configDir as string, method: a.method as 'subscription' | 'console' } : {}) };
+            ...(own ? { configDir: a.configDir as string, ...(provider === 'claude' ? { method: a.method as 'subscription' | 'console' } : {}) } : {}) };
     });
     for (const provider of ACP_PROVIDERS) if (!seen.has(legacyAccountId(provider))) throw new Error('Invalid account book: missing legacy default');
     const active: Partial<Record<AcpProvider, string>> = {};
@@ -147,6 +151,53 @@ export class AccountsHost {
     }
 
     /**
+     * A CODEX ACCOUNT OF ITS OWN (Tynn #1190): a CODEX_HOME under Genie's data, its conversations linked to the main home's
+     * (codex-account-dirs.ts). When they cannot be linked no account is added. Nothing is signed in yet.
+     */
+    addCodex(input: { label?: string } = {}): Promise<AccountRecord> {
+        return this.#queue(async () => {
+            const base = this.#newAccount('codex', input.label, null);
+            const configDir = resolve(this.#options.root, 'accounts', 'codex', base.id);
+            const prepared = prepareCodexAccountDir(configDir, this.#options.legacyHomes.codex, this.#options.linkFolder);
+            try {
+                if (!prepared.ok) throw new Error(prepared.reason);
+                const account: AccountRecord = { ...base, configDir };
+                const next = [...this.#accounts, account];
+                await this.#write(next, this.#active); this.#accounts = next;
+                return detached(account);
+            } catch (error) {
+                // A folder that belongs to no account would keep its link to the main account's conversations: taken back.
+                const removed = removeCodexAccountDir(configDir, dirname(configDir));
+                if (removed.ok) throw error;
+                throw new Error(`${error instanceof Error ? error.message : String(error)} The folder made for it is still there: ${removed.reason}`);
+            }
+        });
+    }
+
+    /** One Codex account's folder made ready again, before a sign-in runs in it: as `prepareClaudeDir`, and as strict. */
+    prepareCodexDir(configDir: string): PreparedAccountDir {
+        if (!this.#accounts.some((a) => a.provider === 'codex' && a.configDir === configDir)) {
+            return { ok: false, code: 'unknown', reason: 'That is not the folder of an account Genie knows, so Genie leaves it as it is.' };
+        }
+        return prepareCodexAccountDir(configDir, this.#options.legacyHomes.codex);
+    }
+
+    /** A workspace trusted in Genie, trusted in one Codex account too: only in the folder of an account in this book, never the main one. */
+    trustInCodexDir(configDir: string, folder: string): 'written' | 'there' | 'left' {
+        if (!this.#accounts.some((a) => a.provider === 'codex' && a.configDir === configDir)) return 'left';
+        return trustFolderInCodexAccount(configDir, this.#options.legacyHomes.codex, folder);
+    }
+
+    /** At the host's start: every Codex account's conversations are still the main home's. Returns what could not be made ready. */
+    syncCodexDirs(): string[] {
+        return this.#accounts.flatMap((a) => {
+            if (a.provider !== 'codex' || a.configDir === undefined) return [];
+            const prepared = this.prepareCodexDir(a.configDir);
+            return prepared.ok ? [] : [`${a.label}: ${prepared.reason}`];
+        });
+    }
+
+    /**
      * KEEP EVERY DIRECTORY GENIE MADE IN STEP (at the host's start): its history still shared, and its `cleanupPeriodDays` the
      * default account's, so no account prunes the shared store sooner than the default does. A directory that refuses is left
      * as it is; its account still works on its own history.
@@ -208,7 +259,8 @@ export class AccountsHost {
                 account = this.#newAccount(provider, undefined, reported);
                 accounts = [...this.#accounts, account];
             }
-            const active = { ...this.#active, [provider]: account.id };
+            // An account with a folder of its own was CHOSEN, perhaps while this was being read: who is in the main home is recorded, not switched to.
+            const active = this.activeFor(provider).configDir !== undefined ? this.#active : { ...this.#active, [provider]: account.id };
             await this.#write(accounts, active); this.#accounts = accounts; this.#active = active;
             return detached(account);
         });

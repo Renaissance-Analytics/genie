@@ -59,7 +59,6 @@ export class UsageProbes {
     constructor(ports: UsageProbePorts) { this.#p = ports; }
 
     request(account: AccountRecord, options: { readonly manual?: boolean } = {}): Promise<UsageProbeOutcome> {
-        if (account.provider !== 'claude') return Promise.resolve('skipped');
         const under = this.#running.get(account.id);
         if (under) return under;
         const now = this.#p.now();

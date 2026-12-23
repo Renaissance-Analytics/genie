@@ -457,7 +457,7 @@ describe('what waits', () => {
         for (let i = 0; i < 52; i++) said.push(await host.writeReport('shop', review()));
         expect(said.map((r) => !r.ok && r.reason.includes('this was not kept'))).toEqual([...Array(50).fill(false), true, true]);
         const gone = new ComplianceHeld({ file: null, workspaceName: () => null });
-        gone.hold('x', { key: 'k', what: 'w', folder, name: 'n', run: async () => ({ ok: true, path: '', changed: false }) }, { told: 'public', repo: '', line: null, tracked: false });
+        gone.hold('x', { key: 'k', what: 'w', folder, name: 'n', note: null, run: async () => ({ ok: true, path: '', changed: false }) }, { told: 'public', repo: '', line: null, tracked: false });
         expect(gone.items()).toEqual([]);
     });
 });
@@ -504,7 +504,7 @@ describe('who may answer', () => {
         expect(holding(/complianceDoor\??\.answer\(/)).toEqual(['main/deck-answer.ts']);
         expect(holding(/\bcomplianceDoor\b/)).toEqual(['main/deck-answer.ts', 'main/features-host.ts', 'main/genie-host.ts']);
         expect(holding(/\bnew ComplianceFiles\(/)).toEqual(['main/compliance-host.ts', 'main/genie-host.ts']);
-        expect(Object.getOwnPropertyNames(ComplianceHost.prototype).sort()).toEqual(['answer', 'constructor', 'record', 'scope', 'writeReport']);
+        expect(Object.getOwnPropertyNames(ComplianceHost.prototype).sort()).toEqual(['answer', 'constructor', 'flows', 'record', 'result', 'run', 'runs', 'scope', 'view', 'writeReport']);
     });
 
     it('an answer to no question of ours, or an option it does not have, does nothing', async () => {

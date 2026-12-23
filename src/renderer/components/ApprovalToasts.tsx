@@ -77,6 +77,7 @@ function ToastCard({ item, busy, onAnswer, onOpenAgent, onTrustWorkspace, worksp
             <ApprovalCard
                 flat
                 noNote={item.noNote}
+                noteHint={item.noteHint}
                 approval={{ question: personLine(item.title), options, why: item.why ?? null }}
                 lines={item.lines}
                 agentName={item.agentName ?? undefined}

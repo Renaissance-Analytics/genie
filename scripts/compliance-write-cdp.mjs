@@ -271,6 +271,7 @@ try {
     const proxy = createHttpServer();
     servers.push(proxy);
     proxy.on('connect', (req, client, head) => {
+        client.on('error', () => client.destroy());
         if (req.url !== 'api.github.com:443') { client.end('HTTP/1.1 502 Only GitHub Here\r\n\r\n'); return; }
         const up = netConnect(fakePort, '127.0.0.1', () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up); });
         up.on('error', () => client.destroy());

@@ -1,6 +1,7 @@
 import { claudeAccounts, type ClaudeAccountSelection, type ClaudeAccountStatus } from '@particle-academy/prism-acp';
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { claudeLiveOf, type ClaudeAccountLive } from '../core/claude-accounts.js';
+import type { KnownAccount } from '../core/switch-offer.js';
 
 /**
  * EACH CLAUDE ACCOUNT'S LIVE STATE (Tynn #1011), asked of Claude Code itself with prism-acp's `describe` (`claude auth status
@@ -25,7 +26,18 @@ export interface ClaudeAccountsLivePorts {
 const sameEmail = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
 /**
- * WHETHER CLAUDE CODE SAYS AN ACCOUNT IS SIGNED IN NOW, asked fresh for a Switch (the review of #2139): never the popover's
+ * WHOSE THE MAIN CODEX HOME'S SIGN-IN IS: the account with its email, else the one nobody has named yet. A sign-in that names nobody (an
+ * API key) is that of the home's one account; with more of them it is `unknown`, and nobody is guessed. `null`: somebody else's.
+ */
+function codexHomeOwner(home: readonly AccountRecord[], status: CodexStatus): AccountRecord | null | 'unknown' {
+    if (!status.signedIn) return null;
+    const unnamed = home.find((a) => a.identity.email === null);
+    if (status.email) return home.find((a) => sameEmail(a.identity.email, status.email)) ?? unnamed ?? null;
+    return home.length === 1 ? home[0]! : 'unknown';
+}
+
+/**
+ * WHETHER THE PROVIDER SAYS AN ACCOUNT IS SIGNED IN NOW (Claude Code, and Codex since Tynn #1190), asked fresh for a Switch (the review of #2139): never the popover's
  * last view, which may be seconds old or not read yet. An account with a folder of its own is asked there. The default home
  * holds ONE sign-in: it is a default-home account's when it reports that account's email, or, for the account nobody has
  * named yet, when it is no other default-home account's (the rule the book uses for who signed in, `recordSignedIn`).
@@ -36,7 +48,8 @@ export async function claudeSignedInNow(account: AccountRecord, ports: Pick<Clau
         if (account.configDir !== undefined) return (await ports.describe(account.configDir)).signedIn;
         const status = await ports.describe(ports.defaultDir());
         if (!status.signedIn) return false;
-        const home = ports.accounts().filter((a) => a.provider === 'claude' && a.configDir === undefined);
+        const home = ports.accounts().filter((a) => a.provider === account.provider && a.configDir === undefined);
+        if (account.provider === 'codex') { const owner = codexHomeOwner(home, status); return owner === 'unknown' ? null : owner?.id === account.id; }
         const owner = home.find((a) => sameEmail(a.identity.email, status.email)) ?? home.find((a) => a.identity.email === null);
         return owner?.id === account.id;
     } catch {
@@ -52,16 +65,23 @@ export function claudeSignedInByView(account: Pick<AccountRecord, 'id' | 'provid
     const own = view[account.id];
     if (own) return own.signedIn;
     if (account.configDir !== undefined) return null;
-    return accounts.some((a) => a.provider === 'claude' && a.configDir === undefined && view[a.id]?.signedIn === true) ? false : null;
+    return accounts.some((a) => a.provider === account.provider && a.configDir === undefined && view[a.id]?.signedIn === true) ? false : null;
 }
 
-export class ClaudeAccountsLive {
-    readonly #p: ClaudeAccountsLivePorts;
+/** What an offer of a switch needs of each account: only one the last read says is signed in is offered (Tynn #1160; Codex, issue #860). */
+export function accountsToOffer(all: readonly AccountRecord[], views: Readonly<Partial<Record<string, Readonly<Record<string, { readonly signedIn: boolean }>>>>>): KnownAccount[] {
+    return all.map((a) => ({ id: a.id, provider: a.provider, label: a.label, signedIn: claudeSignedInByView(a, all, views[a.provider] ?? {}) }));
+}
+
+/** What a read of every account of one provider says, kept and read again (the class below); `read` never rejects for one account. */
+abstract class AccountsLive {
+    protected abstract read(): Promise<Record<string, ClaudeAccountLive>>;
+    readonly #changed: () => void;
     #view: Readonly<Record<string, ClaudeAccountLive>> = {};
     #running: Promise<void> | null = null;
     #at = 0;
 
-    constructor(ports: ClaudeAccountsLivePorts) { this.#p = ports; }
+    constructor(changed: () => void) { this.#changed = changed; }
 
     view(): Readonly<Record<string, ClaudeAccountLive>> { return this.#view; }
 
@@ -97,6 +117,19 @@ export class ClaudeAccountsLive {
     #again: Promise<void> | null = null;
 
     async #refresh(): Promise<void> {
+        const next = await this.read();
+        const before = JSON.stringify(this.#view);
+        this.#view = next;
+        if (JSON.stringify(next) !== before) this.#changed();
+    }
+}
+
+export class ClaudeAccountsLive extends AccountsLive {
+    readonly #p: ClaudeAccountsLivePorts;
+
+    constructor(ports: ClaudeAccountsLivePorts) { super(ports.changed); this.#p = ports; }
+
+    protected async read(): Promise<Record<string, ClaudeAccountLive>> {
         const claude = this.#p.accounts().filter((a) => a.provider === 'claude');
         const next: Record<string, ClaudeAccountLive> = {};
         const tell = async (account: AccountRecord, status: ClaudeAccountStatus, configDir: string | null) => {
@@ -123,8 +156,58 @@ export class ClaudeAccountsLive {
                 if (owner) await tell(owner, status, dir);
             } catch { /* says nothing */ }
         }
-        const before = JSON.stringify(this.#view);
-        this.#view = next;
-        if (JSON.stringify(next) !== before) this.#p.changed();
+        return next;
     }
+}
+
+export interface CodexAccountsLivePorts {
+    readonly accounts: () => readonly AccountRecord[];
+    /** Codex asked who is signed in, in that folder; `null` is the main one. */
+    readonly describe: (configDir: string | null) => Promise<CodexStatus>;
+    readonly recordIdentity: (id: string, identity: AccountIdentity) => Promise<void>;
+    readonly changed: () => void;
+}
+interface CodexStatus { readonly signedIn: boolean; readonly email?: string | null; readonly subscriptionType?: string }
+
+/** Codex says no more than this: nothing of who pays, an organization or when a sign-in ends. */
+const codexLive = (status: CodexStatus): ClaudeAccountLive => ({
+    signedIn: status.signedIn, method: status.signedIn ? 'other' : 'none', billing: 'unknown', email: status.email ?? null, org: null, plan: status.subscriptionType ?? null,
+    loginExpiresAt: null, directoryMatched: true, check: { state: status.signedIn ? 'ready' : 'signedOut', differences: [] },
+});
+
+/**
+ * EACH CODEX ACCOUNT'S STATE (Tynn #1190), asked of Codex in its own folder, and once in the main home. That one holds ONE sign-in, so
+ * every other account listed there from an earlier switch IS signed out and says so, with Sign in as its one action.
+ */
+export async function codexAccountStates(ports: Omit<CodexAccountsLivePorts, 'changed'>): Promise<Record<string, ClaudeAccountLive>> {
+    const codex = ports.accounts().filter((a) => a.provider === 'codex');
+    const next: Record<string, ClaudeAccountLive> = {};
+    const home = codex.filter((a) => a.configDir === undefined);
+    await Promise.all([
+        ...codex.filter((a) => a.configDir !== undefined).map(async (account) => {
+            try {
+                const status = await ports.describe(account.configDir!);
+                next[account.id] = codexLive(status);
+                if (status.email && (!sameEmail(status.email, account.identity.email) || (status.subscriptionType ?? null) !== account.identity.plan)) {
+                    await ports.recordIdentity(account.id, { name: null, email: status.email, plan: status.subscriptionType ?? null }).catch(() => undefined);
+                }
+            } catch { /* says nothing */ }
+        }),
+        (async () => {
+            if (home.length === 0) return;
+            try {
+                const status = await ports.describe(null);
+                const owner = codexHomeOwner(home, status);
+                if (owner === 'unknown') return;
+                for (const account of home) next[account.id] = codexLive(account.id === owner?.id ? status : { signedIn: false });
+            } catch { /* says nothing */ }
+        })(),
+    ]);
+    return next;
+}
+
+export class CodexAccountsLive extends AccountsLive {
+    readonly #p: CodexAccountsLivePorts;
+    constructor(ports: CodexAccountsLivePorts) { super(ports.changed); this.#p = ports; }
+    protected read(): Promise<Record<string, ClaudeAccountLive>> { return codexAccountStates(this.#p); }
 }
