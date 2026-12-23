@@ -107,9 +107,17 @@ describe('one council', () => {
         await show(s, 'ui-kit');
         const said = at('[data-council-says="suspended"]');
         for (const words of ['birch', 'it is not in Genie any more', 'style in ui', 'ui-kit-0003']) expect(said.textContent).toContain(words);
+        expect(said.textContent).toContain('ui-kit-0003 waits.');
         expect(said.querySelectorAll('button')).toHaveLength(1);
+        // In the text's own box, which goes on under it: beside it, a narrow window makes it a tall column.
+        expect(said.querySelector('[data-council-action]')!.parentElement!.textContent).toContain('it is not in Genie any more');
         await press('[data-council-remove]');
         expect(s.sent).toEqual([{ kind: 'remove-member', council: 'c1', member: 'agent_birch' }]);
+    });
+
+    it('several that wait are said as several', async () => {
+        await show(served(all({ councils: [card({ members: [member('birch', { here: false, suspended: 'gone', blocks: 'style in ui', waiting: ['ui-kit-0003', 'ui-kit-0004'] })] })] })), 'ui-kit');
+        expect(at('[data-council-says="suspended"]').textContent).toContain('ui-kit-0003, ui-kit-0004 wait.');
     });
 
     it('an agent is added with two clicks, one that is in it is not offered, and a proposal opens', async () => {

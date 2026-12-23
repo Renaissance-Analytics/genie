@@ -4,14 +4,18 @@
  *
  *   client    electron-builder's unpacked app, its program named genie-client, with no host bundle (no dist/main/host.js),
  *             no copy of the launcher and no Caddy (the host's)
- *   browser   browser.json alone: the Genie browser on its own track (the owner, 2026-11-26: each part updates on its own),
+ *   browser   browser.json: the Genie browser on its own track (the owner, 2026-11-26: each part updates on its own),
  *             with no second copy of the app. Its manifest names the client build it runs on, and the launcher starts that
  *             installed client with --genie-browser (the coordinator, 2026-11-26). It becomes a full package of its own
  *             only once its code differs from the client's.
  *   host      P6-1's copy, laid out at build time instead of at each start (src/main/host-runtime.ts): genie-host (Electron's
  *             binary, run as Node), its runtime files, the bundle under app/ (dist, package.json, node_modules with the
  *             unpacked natives over the packed ones), the bundled Caddy under resources/runtime, and no app.asar
- *   launcher  the launcher alone (Genie.exe / genie)
+ *   launcher  the launcher (Genie.exe / genie)
+ *
+ * Each also carries LICENSE, NOTICE and THIRD-PARTY-NOTICES (Tynn #1202; the last is made by the build,
+ * scripts/third-party-notices.mjs), put in before it is packed: a manifest names every file, and an installed build holding a
+ * file its manifest does not name is refused. The host, which is Electron's program and Caddy's, carries their licences too.
  *
  * The names are the launcher's (native/launcher/src/layout.rs); the host's runtime files are host-runtime.ts's
  * `runtimeFiles` (test/track-packages.test.ts holds both). scripts/build-track-packages.mjs runs these on a real build.
@@ -19,6 +23,8 @@
 import { chmod, copyFile, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { asarTopProblems, leftovers } from './packed-tree-check.mjs';
+import { readArchive } from './pack-track.mjs';
+import { APP_NOTICES, BROWSER_NOTICES, LAUNCHER_NOTICES, THIRD_PARTY_FILE } from './third-party-notices.mjs';
 
 /** The tracks packed from the app build, each its own package and manifest. GApps join as tracks of their own later. */
 export const COMPONENT_TRACKS = ['client', 'browser', 'host'];
@@ -41,6 +47,11 @@ export function hostRuntimeFiles(platform) {
 
 export const HOST_ENTRY = 'app/dist/main/host.js';
 const CADDY = ['caddy', 'caddy.exe'];
+/** Caddy's own licence, beside it (scripts/caddy-licence.ts), and its NOTICE should it ever have one. */
+export const CADDY_LICENCE = 'LICENSE.caddy.txt';
+const WITH_CADDY = [...CADDY, CADDY_LICENCE, 'NOTICE.caddy.txt'];
+/** Electron's licence and Chromium's credits, which go wherever Electron's program does. electron-builder unpacks them with it. */
+export const ELECTRON_LICENCES = ['LICENSE.electron.txt', 'LICENSES.chromium.html'];
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
 /**
@@ -160,12 +171,14 @@ async function copyInto(from, to) {
 /** What the browser's package holds: what is browser-only. Its manifest names the client build it runs on. */
 export const BROWSER_JSON = { runs: 'client', args: ['--genie-browser'] };
 
-/** The browser's package: browser.json alone (no second copy of the app). */
-export async function layoutBrowser({ out }) {
+/** The browser's package: browser.json and the licence files alone (no second copy of the app). */
+export async function layoutBrowser({ out, root }) {
     await rm(out, { recursive: true, force: true });
     await mkdir(out, { recursive: true });
     await writeFile(join(out, 'browser.json'), `${JSON.stringify(BROWSER_JSON)}\n`);
-    return { files: 1 };
+    await copyLicences(root, out);
+    await writeFile(join(out, THIRD_PARTY_FILE), BROWSER_NOTICES);
+    return { files: 1 + licencePaths('browser').length };
 }
 
 /** The client's package: the unpacked app, its program as built, nothing of the host or the launcher. */
@@ -177,7 +190,7 @@ export async function layoutWindowApp({ from, out, track, platform }) {
     await rm(out, { recursive: true, force: true });
     for (const f of all) {
         if (f === 'resources/bin/genie-launch.exe') continue;
-        if (CADDY.some((c) => f === `resources/runtime/${c}`)) continue;
+        if (WITH_CADDY.some((c) => f === `resources/runtime/${c}`)) continue;
         await copyInto(join(from, f), join(out, f === built ? programName(track, platform) : f));
     }
     return { files: (await files(out)).length };
@@ -195,10 +208,10 @@ function hostLeftovers(list, platform, arch) {
 /**
  * The host's package: P6-1's copy, laid out at build time. `unpackedApp` is electron-builder's unpacked client (its binary
  * is genie-host's, its app.asar.unpacked the natives); `asarDir` is that app.asar extracted (package.json, node_modules);
- * `dist` the build's dist (host.js and all); `runtimeDir` where the build's Caddy is. Leftovers by Tynn #437's rule are not
+ * `dist` the build's dist (host.js and all); `runtimeDir` where the build's Caddy is; `root` the repository, for the licence files. Leftovers by Tynn #437's rule are not
  * copied (a host runs from loose files, which antivirus reads one by one). Returns what was left out.
  */
-export async function layoutHost({ unpackedApp, asarDir, dist, runtimeDir, out, platform, arch = 'x64' }) {
+export async function layoutHost({ unpackedApp, asarDir, dist, runtimeDir, root, out, platform, arch = 'x64' }) {
     const exe = programName('client', platform);
     const have = await files(unpackedApp);
     if (!have.includes(exe)) throw new Error(`${exe} is not in ${unpackedApp}`);
@@ -215,10 +228,13 @@ export async function layoutHost({ unpackedApp, asarDir, dist, runtimeDir, out, 
     // The unpacked side after the packed one: a native file wins, and an asar holds only a stub of it.
     const unpacked = join(unpackedApp, 'resources', 'app.asar.unpacked', 'node_modules');
     for (const f of await files(unpacked).catch(() => [])) planned.set(`app/node_modules/${f}`, join(unpacked, f));
-    for (const c of CADDY) {
+    for (const c of WITH_CADDY) {
         const at = join(runtimeDir, c);
         if (await stat(at).then((s) => s.isFile(), () => false)) planned.set(`resources/runtime/${c}`, at);
     }
+    for (const f of LICENCE_FILES) planned.set(f, join(root, f));
+    planned.set(THIRD_PARTY_FILE, join(root, APP_NOTICES));
+    for (const f of ELECTRON_LICENCES) planned.set(f, join(unpackedApp, f));
     // Third-party sourcemaps, as in the client (clientBuilderConfig): not shipped.
     for (const k of [...planned.keys()]) if (k.startsWith('app/node_modules/') && k.endsWith('.map')) planned.delete(k);
     const left = hostLeftovers([...planned.keys()], platform, arch);
@@ -228,8 +244,46 @@ export async function layoutHost({ unpackedApp, asarDir, dist, runtimeDir, out, 
     return { files: planned.size - skip.size, leftOut: left };
 }
 
+/** Genie's licence and the notices of the parts others made: in every package and beside every launcher (Tynn #1202). */
+export const LICENCE_FILES = ['LICENSE', 'NOTICE'];
+
+/** Where a package of `track` keeps them and its list of third-party parts: the app's are resources (electron-builder.yml), the others' at the top. */
+export function licencePaths(track) {
+    return [...LICENCE_FILES, THIRD_PARTY_FILE].map((f) => (track === 'client' ? `resources/${f}` : f));
+}
+
+/** Both files of the repository `from`, at the top of `to`. One that is not there fails the build. */
+export async function copyLicences(from, to) {
+    for (const f of LICENCE_FILES) await copyInto(join(from, f), join(to, f));
+}
+
+/**
+ * The launcher's third-party notices, for a folder it is installed from: out of its package in `from`, so that an installer
+ * made on a machine without the launcher's sources carries the very list that was packed and signed.
+ */
+export async function launcherNotices({ from, to, platform, arch = 'x64' }) {
+    const name = (await readdir(from)).find((n) => n.startsWith('launcher-') && n.endsWith(`-${platform}-${arch}${platform === 'win32' ? '.zip' : '.tar.zst'}`));
+    const entry = name && (await readArchive(join(from, name))).find((e) => e.path === THIRD_PARTY_FILE);
+    if (!entry) throw new Error(`no launcher package with ${THIRD_PARTY_FILE} in it for ${platform}-${arch} in ${from}`);
+    await mkdir(to, { recursive: true });
+    await writeFile(join(to, THIRD_PARTY_FILE), entry.data);
+}
+
+/** The launcher's package: the launcher and the licence files (`root`: the repository). */
+export async function layoutLauncher({ program, out, platform, root }) {
+    await rm(out, { recursive: true, force: true });
+    await copyInto(program, join(out, programName('launcher', platform)));
+    await copyLicences(root, out);
+    await copyInto(join(root, LAUNCHER_NOTICES), join(out, THIRD_PARTY_FILE));
+}
+
 /** What a package of `track` must hold on `platform`-`arch`. */
 function requiredOf(track, platform, arch) {
+    const others = track === 'host' ? [...ELECTRON_LICENCES, `resources/runtime/${CADDY_LICENCE}`] : track === 'client' ? ELECTRON_LICENCES : [];
+    return [...programsOf(track, platform, arch), ...licencePaths(track), ...others];
+}
+
+function programsOf(track, platform, arch) {
     const own = `${platform}-${arch}`;
     if (track === 'client') return [programName(track, platform), 'resources/app.asar'];
     if (track === 'browser') return ['browser.json'];
@@ -262,8 +316,8 @@ export function trackTreeProblems({ track, platform, arch = 'x64', files: list, 
         problems.push(...hostLeftovers(list, platform, arch));
     }
     if (track === 'browser') {
-        // No second copy of the app: anything but browser.json is the client's, and the browser runs the client's build.
-        for (const f of list) if (f !== 'browser.json') problems.push({ file: f, why: 'the client\'s: the browser runs the installed client build' });
+        // No second copy of the app: anything but browser.json and the licence files is the client's, and the browser runs the client's build.
+        for (const f of list) if (f !== 'browser.json' && !licencePaths('browser').includes(f)) problems.push({ file: f, why: 'the client\'s: the browser runs the installed client build' });
     }
     if (track === 'client') {
         // What the client's app.asar may hold: the app (dist, package.json) and its production modules. Anything else at its
@@ -274,7 +328,7 @@ export function trackTreeProblems({ track, platform, arch = 'x64', files: list, 
         }
         for (const f of list) {
             if (f === 'resources/bin/genie-launch.exe') problems.push({ file: f, why: 'a copy of the launcher: the launcher is its own program' });
-            if (CADDY.some((c) => f === `resources/runtime/${c}`)) problems.push({ file: f, why: 'Caddy is the host\'s' });
+            if (WITH_CADDY.some((c) => f === `resources/runtime/${c}`)) problems.push({ file: f, why: 'Caddy is the host\'s' });
         }
         if (platform === 'win32') problems.push(...leftovers(list, { platform, arch }));
     }

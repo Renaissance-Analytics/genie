@@ -1548,7 +1548,7 @@ async function main(): Promise<void> {
     // An agent whose write waited gets one mail by how it ended (Tynn #512), the way the person's answer to its question does.
     const complianceMail = new HeldMail({ file: join(home, 'compliance-waiting.json'), send: async (agentId, text) => { if (hostRegistry.registered(agentId)) await own.inbox.send({ from: HUMAN, to: agentId as AgentId, text }); }, log: say });
     const complianceDoor = new ComplianceFiles({ held: complianceHeld, mail: complianceMail, isPrivate: async (owner, repo) => githubAccountNow?.repoIsPrivate(owner, repo) ?? null });
-    const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, files: complianceDoor });
+    const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, files: complianceDoor, flows: () => flowsService.builtins() });
     const remoteAccessHost = await RemoteAccessHost.open({
         home,
         hostName: hostname(),
@@ -3273,11 +3273,13 @@ async function main(): Promise<void> {
                     const agent = hostRegistry.find(found.id);
                     return agent?.provider === 'codex' && hostUntrustedNow(agent);
                 },
+                // The Flows Genie brings (Tynn #513): their one write is a report through the compliance door, told by the same mail.
+                builtins: { report: (workspaceId, given, agentId) => compliance.writeReport(workspaceId, given, agentId), mail: complianceMail },
             });
             // Genie's tools as flow steps: the host's MCP server's own (its native ones in place, the window's forwarded).
             const regs = mcp?.registrations() ?? [];
             if (regs.length > 0) engineFlows.setToolCaller(createFlowToolCaller({ registrations: regs, callers: flowCallers }));
-            flowsService.attach({ store, scheduler: engineFlows.scheduler });
+            flowsService.attach({ store, scheduler: engineFlows.scheduler, ...(engineFlows.builtins ? { builtins: engineFlows.builtins } : {}) });
             clocks.push(engineFlows);
             planners.push(engineFlows.scheduler);
             // OUTSIDE MAIL STARTS FLOWS (Tynn #1111): a message another workstation's agent sent an agent here (its `origin`) fires

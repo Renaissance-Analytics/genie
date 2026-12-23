@@ -29,6 +29,15 @@ is the software; "a copy" is all or part of it, changed or not.
    Wishborn's. You may use them only as these conditions ask.
 
 
+Third-party parts
+
+Some parts of Genie were made by others and stay under their own licences, not
+this one: change-council (MIT), the sounds by Kenney (CC0), the Geist fonts
+(SIL Open Font License 1.1) and Caddy (Apache License 2.0). Their notices are in
+the NOTICE file beside this one. An installed Genie lists the other parts, with
+their licences, in its THIRD-PARTY-NOTICES file.
+
+
 The licence text
 
 # PolyForm Noncommercial License 1.0.0

@@ -14,8 +14,11 @@ export function Said({ tone, icon, mark, action, children }: { tone: keyof typeo
     return (
         <div data-council-says={mark} role={tone === 'bad' ? 'alert' : 'status'} className={`${PANEL} flex items-start gap-2 px-3 py-2 text-sm`}>
             <Icon name={icon} size="sm" className={`mt-0.5 shrink-0 ${TONE[tone]}`} />
-            <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">{children}</div>
-            {action}
+            <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                {/* The text goes on under it: beside it all the way down, a narrow window made a tall column of a few words. */}
+                {action ? <div data-council-action="" className="float-right mb-1 ml-2">{action}</div> : null}
+                {children}
+            </div>
         </div>
     );
 }
