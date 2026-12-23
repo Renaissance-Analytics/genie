@@ -5,7 +5,9 @@ import { forgetRefusal } from '../core/account-settings.js';
 import type { AccountsAction } from '../core/account-settings.js';
 import { isCodexSignInUrl } from '../core/codex-accounts.js';
 import { claudeEmailHint, isClaudeSignInUrl, type ClaudeSignInFailure, type ClaudeSignInView } from '../core/claude-accounts.js';
+import { claudePlanName, type ClaudePlanFacts } from '../core/plan-name.js';
 import type { CallContext } from '../core/remote-protocol.js';
+import { withPlanDisplay } from './claude-plan-display.js';
 import { afterSignedIn } from './login-host.js';
 
 /**
@@ -68,7 +70,7 @@ export interface ClaudeSignInPorts {
     /** Say how one came out; `retry` when it failed: the same thing again (Tynn #1160). */
     readonly tell: (words: string, retry?: AccountsAction, about?: string) => void;
     readonly platform: NodeJS.Platform;
-    readonly login: (configDir: string, options: ClaudeLoginOptions) => Promise<{ readonly signedIn: boolean; readonly email?: string; readonly subscriptionType?: string }>;
+    readonly login: (configDir: string, options: ClaudeLoginOptions) => Promise<{ readonly signedIn: boolean; readonly email?: string } & ClaudePlanFacts>;
     readonly logout: (configDir: string, options?: { signal?: AbortSignal }) => Promise<void>;
     readonly describe: (configDir: string) => Promise<{ readonly signedIn: boolean }>;
     /** How many agent runs are in that folder now (one still stopping included): a folder is never removed under one. */
@@ -373,7 +375,7 @@ export class ClaudeSignIns {
         return { ok: true };
     }
 
-    async #finished(running: Running, account: AccountRecord, how: How, status: { readonly signedIn: boolean; readonly email?: string; readonly subscriptionType?: string }): Promise<void> {
+    async #finished(running: Running, account: AccountRecord, how: How, status: { readonly signedIn: boolean; readonly email?: string } & ClaudePlanFacts): Promise<void> {
         if (!status.signedIn) {
             const kept = how.created ? await this.#discard(account) : null;
             this.#sayFailed(running, how, `${account.label} is not signed in. Sign in again when you are ready.${kept ? ` ${kept}` : ''}`);
@@ -381,7 +383,7 @@ export class ClaudeSignIns {
         }
         running.signedIn = true;
         // Who it is. A book that cannot be written now does not undo the sign-in: the next read of its state records it.
-        if (status.email) await this.#p.recordIdentity(account.id, { name: null, email: status.email, plan: status.subscriptionType ?? null }).catch(() => undefined);
+        if (status.email) await this.#p.recordIdentity(account.id, { name: null, email: status.email, plan: this.#cli.provider === 'claude' ? claudePlanName(status) : status.subscriptionType ?? null }).catch(() => undefined);
         if (running.activate) {
             try { await this.#p.setActive(account.id); } catch (error) {
                 // Signed in and in the book, the active account unchanged: consistent, and said.
@@ -484,7 +486,7 @@ export type ClaudeCliOptions = Pick<ClaudeAccountOptions, 'binary' | 'binaryArgs
 /** prism-acp 0.47.0's `claudeAccounts.login()` / `logout()`: Claude Code's own sign-in and sign-out, hidden, no terminal. */
 export function realClaudeLogin(cli: () => ClaudeCliOptions): Pick<ClaudeSignInPorts, 'login' | 'logout'> {
     return {
-        login: (configDir, options) => claudeAccounts.login(configDir, { ...cli(), ...options }),
+        login: async (configDir, options) => withPlanDisplay(await claudeAccounts.login(configDir, { ...cli(), ...options }), configDir, { home: configDir }),
         logout: async (configDir, options) => { await claudeAccounts.logout(configDir, { ...cli(), ...(options?.signal ? { signal: options.signal } : {}) }); },
     };
 }

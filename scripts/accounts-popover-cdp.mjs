@@ -12,7 +12,8 @@
  *
  *   the title bar's Claude chip → a click opens the popover → it is wide, two panes side by side → the left is the signed-in
  *   account with its email, plan and a bar per window → the right lists the others in switch-next order (a close call goes
- *   to the earliest reset; a spent one last) → an account with no plan has no "unknown" chip → Add account is there.
+ *   to the earliest reset; a spent one last) → an account with no plan has no "unknown" chip → Add account is there → every
+ *   plan reads by its name, whichever way the account was added (Tynn #1236).
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
@@ -270,14 +271,14 @@ try {
         '7. the panes sit side by side: the others to the RIGHT of the active one, tops aligned', `left ${JSON.stringify(seen.left)} right ${JSON.stringify(seen.right)}`);
     check(seen.left && seen.right && seen.left.width > seen.right.width, '8. the active pane is the main (wider) view', `${seen.left?.width} vs ${seen.right?.width}`);
     check(JSON.stringify(seen.leftIds) === JSON.stringify([ACTIVE]), '9. the left pane is the signed-in account only', JSON.stringify(seen.leftIds));
-    check(seen.leftText.includes('work@example.invalid') && seen.leftPlan === 'max 20x' && seen.leftSignedIn, '10. with its email, plan and signed-in state', `${seen.leftPlan}, signed in ${seen.leftSignedIn}`);
+    check(seen.leftText.includes('work@example.invalid') && seen.leftPlan === 'Ultra' && seen.leftSignedIn, '10. with its email, plan and signed-in state', `${seen.leftPlan}, signed in ${seen.leftSignedIn}`);
     check(seen.leftBars === 2, '11. and a bar per window (5h, 7d)', String(seen.leftBars));
     check(JSON.stringify(seen.rightIds) === JSON.stringify(EXPECTED_RIGHT), '12. the right column is in switch-next order: Soon, Lab, Spare, Old', JSON.stringify(seen.rightIds));
     check(JSON.stringify(seen.rightRanks) === JSON.stringify(['1', '2', '3', '4']), '13. ranked 1..4', JSON.stringify(seen.rightRanks));
     check(seen.rightTops.every((t, i) => i === 0 || t > seen.rightTops[i - 1]), '14. stacked in a column, top to bottom', JSON.stringify(seen.rightTops.map(Math.round)));
     check(seen.switches === 4, '15. each other account has its ONE action: Switch, or (not signed in now) Sign in in the browser (Tynn #1011)', String(seen.switches));
     check(!seen.sparePlan && !seen.plans.includes('unknown'), '16. no "unknown" plan chip: an account with no plan has none', JSON.stringify(seen.plans));
-    check(seen.plans.includes('pro'), '17. CONTROL: a known plan does draw its chip', JSON.stringify(seen.plans));
+    check(seen.plans.includes('Pro') && seen.plans.includes('Max or Ultra'), '17. CONTROL: a known plan does draw its chip, by its name (Tynn #1236)', JSON.stringify(seen.plans));
     check(Boolean(seen.another && seen.another.width > 0 && seen.another.bottom <= seen.pop.bottom + 1), '18. Add account is there, inside the popover', JSON.stringify(seen.another));
     console.log(`  Claude Design section: ${seen.design ? 'shown' : 'not shown (the host reports no Design state)'}`);
     // A picture for the person: what this run saw.
@@ -551,6 +552,86 @@ async function phase789() {
     }
 }
 await phase789();
+
+/*
+ * EVERY PLAN BY ITS NAME (Tynn #1236; the owner has Ultra and Genie said "max 20x" and "max"). The default home's account, whose
+ * CLI prints the tier, and accounts added in folders of their own, whose tier prism-acp does not pass on: there the name comes
+ * from the `.claude.json` Claude Code keeps in that folder. Every account is in the book under an OLD name, so what is seen here was
+ * corrected by Genie's own check at the start. One account has no such file: it must say the two it can be.
+ */
+const OWN_ULTRA = hex('4'), OWN_MAX = hex('5'), OWN_UNSURE = hex('6');
+const PLANS_1236 = { [MAIN]: 'Ultra', [OWN_ULTRA]: 'Ultra', [OWN_MAX]: 'Max', [OWN_UNSURE]: 'Max or Ultra' };
+async function phase1236() {
+    const tag = '#1236';
+    console.log(`\n${tag} — every plan by its name\n`);
+    ({ root, home, log, env } = freshHome());
+    PORT += 1;
+    mkdirSync(join(home, '.genie', 'runtime'), { recursive: true });
+    const own = [[OWN_ULTRA, 'Added, Ultra', 'added-ultra@example.invalid', 'Ultra'], [OWN_MAX, 'Added, Max', 'added-max@example.invalid', 'Max'], [OWN_UNSURE, 'Added, no name kept', 'added-unsure@example.invalid', null]];
+    const says = { '': { loggedIn: true, authMethod: 'claude.ai', email: 'main@example.invalid', subscriptionType: 'max', planTier: 'max_20x', limit: { seven_day: 0.15 }, delayMs: 0 } };
+    const kept = {};
+    for (const [id, , email, planDisplayName] of own) {
+        const folder = dir1070(id);
+        mkdirSync(folder, { recursive: true });
+        // The CLI prints the tier here too, as the real one does: prism-acp's status leaves it out.
+        says[folder] = { loggedIn: true, authMethod: 'claude.ai', email, subscriptionType: 'max', ...(planDisplayName ? { planTier: planDisplayName === 'Ultra' ? 'max_20x' : 'max_5x' } : {}), configDirectory: folder, limit: { seven_day: 0.3 }, delayMs: 0 };
+        if (planDisplayName) { kept[join(folder, '.claude.json')] = JSON.stringify({ oauthAccount: { emailAddress: email, planDisplayName } }); writeFileSync(join(folder, '.claude.json'), kept[join(folder, '.claude.json')]); }
+    }
+    const stubDir = join(root, 'stub');
+    mkdirSync(stubDir);
+    copyFileSync(resolve('scripts/usage-on-switch-stub-claude.mjs'), join(stubDir, 'claude.mjs'));
+    chmodSync(join(stubDir, 'claude.mjs'), 0o755);
+    writeFileSync(join(stubDir, 'status.json'), JSON.stringify(says));
+    env.GENIE2_CLAUDE_BINARY = join(stubDir, 'claude.mjs');
+    writeFileSync(join(home, '.genie', 'runtime', 'accounts.json'), JSON.stringify({ version: 1, active: { claude: MAIN }, accounts: [
+        account(MAIN, 'Main', 'main@example.invalid', 'max 20x', true),
+        account('account_legacy_codex', 'Account 1', null, null, true, 'codex'),
+        ...own.map(([id, label, email]) => ({ ...account(id, label, email, 'max'), configDir: dir1070(id), method: 'subscription' })),
+    ] }, null, 2));
+    const app4 = launch();
+    let c = null;
+    const plansOf = async (scope, attr) => JSON.parse(await c.evaluate((scope, attr) => JSON.stringify(Object.fromEntries([...document.querySelectorAll(`${scope} [${attr}]`)].map((s) => [s.getAttribute(attr), s.querySelector('[data-account-plan]')?.textContent ?? null]))), scope, attr));
+    const same = (seen) => Object.entries(PLANS_1236).every(([id, name]) => seen[id] === name);
+    try {
+        c = await Cdp.connect();
+        check(await waitFor(c, present(CHIP), 60_000), `${tag} 1. the app is up, with the Claude chip`);
+        // The check at the start asks each account; the book is what a new Genie would open with.
+        const inBook = () => { try { return Object.fromEntries(JSON.parse(readFileSync(join(home, '.genie', 'runtime', 'accounts.json'), 'utf8')).accounts.map((a) => [a.id, a.identity.plan])); } catch { return {}; } };
+        for (const end = Date.now() + 60_000; Date.now() < end && !same(inBook());) await sleep(500);
+        const booked = inBook();
+        check(same(booked), `${tag} 2. every account recorded under an old name is corrected by the check at the start, with no sign-in`, JSON.stringify(booked));
+        const reach = reaches(CHIP);
+        for (let i = 0; i < 3 && !(await c.evaluate(reach)); i++) { await escape(c); await sleep(500); }
+        await click(c, CHIP);
+        let shown = await waitFor(c, onScreenOf(POP), 4_000);
+        for (let i = 0; i < 2 && !shown; i++) { await click(c, CHIP); shown = await waitFor(c, onScreenOf(POP), 4_000); }
+        check(shown, `${tag} 3. the chip opens the panel, on screen`);
+        let seen = {};
+        for (const end = Date.now() + 20_000; Date.now() < end; await sleep(500)) { seen = await plansOf(POP, 'data-account'); if (same(seen)) break; }
+        check(same(seen), `${tag} 4. the panel names each plan: Ultra for the default home and for the added one, Max, and the two it can be where nothing tells`, JSON.stringify(seen));
+        await shoot(c, 'accounts-1236-panel.png');
+        await escape(c);
+        await c.evaluate(`window.location.hash = '#genie://settings'; true`);
+        if (await waitFor(c, `Boolean(document.querySelector('[data-settings-nav="providers"]'))`, 15_000)) await click(c, '[data-settings-nav="providers"]');
+        check(await waitFor(c, present(`[data-settings-account="${OWN_UNSURE}"]`), 15_000), `${tag} 5. Settings → Providers lists them`);
+        const settings = await plansOf('body', 'data-settings-account');
+        check(same(settings), `${tag} 6. with the same names`, JSON.stringify(settings));
+        await c.evaluate((id) => { document.querySelector(`[data-settings-account="${id}"]`).scrollIntoView({ block: 'start' }); return true; }, MAIN);
+        await sleep(300);
+        await shoot(c, 'accounts-1236-settings.png');
+        const raw = await c.evaluate(() => (document.body.innerText.match(/max[ _](5|20)x/gi) ?? []).join(', '));
+        check(raw === '', `${tag} 7. no raw value is on screen`, raw);
+        check(Object.entries(kept).every(([file, text]) => readFileSync(file, 'utf8') === text), `${tag} 8. Claude Code's own files are as they were`);
+    } catch (error) {
+        check(false, `${tag}: the phase did not finish`, error instanceof Error ? error.message : String(error));
+        if (existsSync(log)) console.log(readFileSync(log, 'utf8').slice(-2000));
+    } finally {
+        if (c) c.close();
+        await stop(app4);
+        try { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch { /* the runner cleans up */ }
+    }
+}
+await phase1236();
 
 if (failures.length > 0) {
     console.log(`\nACCOUNTS POPOVER FAILED — ${failures.length} check(s):`);
