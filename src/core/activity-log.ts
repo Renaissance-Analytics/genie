@@ -1,4 +1,5 @@
 import { parseRoute } from './route.js';
+import { SECURITY_DECK_PREFIX } from './security-notices.js';
 import { CUE_KINDS, type CueAbout, type CueKind, type NewCue, type SoundCue } from './sound-cues.js';
 
 /**
@@ -81,6 +82,10 @@ function aboutOf(raw: unknown): CueAbout | null {
 /**
  * ONE ROW AS IT IS KEPT: every field read strictly, every text clipped (a row is a line, never a document), anything that
  * is not a cue dropped. What a file or a probe hands the log goes through here, so nothing unbounded or untyped is kept.
+ *
+ * ONE THING THAT HAPPENED IS ONE ROW (Tynn #1195): a security alert's row is the one IssueWatch's word made (`ghsecurity`, with
+ * the alerts it is about). Genie's notice that asks the person about it is that same alert again, so it is no row, and one kept
+ * before this rule is not read back.
  */
 export function activityCueOf(raw: unknown): NewCue | null {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -89,6 +94,7 @@ export function activityCueOf(raw: unknown): NewCue | null {
     const workspaceId = isText(r.workspaceId) && r.workspaceId !== '' ? clip(r.workspaceId, 200) : null;
     const agentId = isText(r.agentId) && r.agentId !== '' ? clip(r.agentId, 200) : null;
     const who = isText(r.who) && r.who !== '' ? clip(r.who, NAME_MAX) : null;
+    if (r.kind === 'genieneeds' && isText(r.deckId) && r.deckId.startsWith(SECURITY_DECK_PREFIX)) return null;
     const about = Array.isArray(r.about) ? r.about.slice(0, ABOUT_MAX).map(aboutOf).filter((a): a is CueAbout => a !== null) : [];
     const context = optText(r.context, TEXT_MAX);
     const step = optText(r.step, 40);
