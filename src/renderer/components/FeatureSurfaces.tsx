@@ -1211,7 +1211,7 @@ export function ToolUpdateActions({ t, busy, updating, updated, refusal, onActio
             ) : t.tone === 'unknown' && t.installed !== null ? (
                 <span data-newest-unknown={t.tool} className="ml-auto flex flex-wrap items-center gap-1.5 text-xs text-[var(--fg-3)]">
                     <span>Newest version not known</span>
-                    <Button type="button" size="xs" variant="ghost" disabled={off} data-action="toolchain-check-tool" onClick={() => onAction({ kind: 'toolchain.checkUpdates', tool: t.tool })}>Check now</Button>
+                    <Button type="button" size="xs" disabled={off} data-action="toolchain-check-tool" onClick={() => onAction({ kind: 'toolchain.checkUpdates', tool: t.tool })}>Check now</Button>
                 </span>
             ) : null}
             {installLine && secondary !== undefined ? (
@@ -1772,7 +1772,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
             {t?.tone === 'security-update' ? <span data-tool-security={t.tool} className="self-start rounded-md bg-[var(--danger)] px-1.5 py-0.5 text-xs font-medium text-white">{toneLabel(t.tone)}</span> : null}
             {t?.advisory ? <span data-tool-advisory={t.tool} className="w-full text-xs text-[var(--danger)]">{t.advisory}</span> : null}
             {/* Tynn #698: an agent CLI the health check found cannot run says why; an Update cannot fix it (the repair is its own action). */}
-            {t?.problem ? <span data-tool-problem={t.tool} className="w-full text-xs text-[var(--danger)]">{t.problem}</span> : null}
+            {t?.problem ? <span data-tool-problem={t.tool} className="w-full text-xs [overflow-wrap:anywhere] text-[var(--danger)]">{t.problem}</span> : null}
             {t?.daemon && t.installed !== null ? <span data-docker-why={t.daemon} className="w-full text-xs text-[var(--warning)]">{DOCKER_DAEMON_WORDS[t.daemon].why}</span> : null}
             {progress ? (
                 <CardProgress card={card} progress={progress} />
