@@ -6,6 +6,7 @@ import type { StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 import { historyRow, linesFromEndOf, ThreadStore, type HistoryRow } from './thread-store.js';
 import { utf8Bytes } from './tool-row-bound.js';
+import { TOO_LONG as CUT } from './whole-replies.js';
 
 /**
  * THE CONVERSATION BEFORE THE LEDGER (Tynn #1252). A ledger opens on the newest rows of an agent's log, bounded in rows and
@@ -58,9 +59,6 @@ function entryOf(line: Buffer, run: string | undefined): Entry | null {
     const shown = row !== null && shownInChat(row.event);
     return { position: entry['position'], debug: row?.event.kind === 'notice' && row.event.level === 'debug', row: shown ? row : null };
 }
-
-/** What was cut from a message too large for a page. */
-const CUT = '\n\n… The rest of this message is too long to show here.';
 
 /** The row as a page carries it: without the content kept for sending a draft again, and never larger than the page. */
 function slim<R extends PageRow>(row: R, maxBytes: number): R {
