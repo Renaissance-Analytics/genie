@@ -52,6 +52,17 @@ describe('the carry-over builder', () => {
         expect(build({ ...base, rows: [held('p6', 'Look here'), turn(1), went('p6', 'unconfirmed')] })!.text).toContain('Person: Look here');
     });
 
+    it('switching back: a message held before the agent left and delivered after it is carried, one delivered before is not', () => {
+        const held = (id: string, text: string): Row => ({ event: { kind: 'message', speaker: 'you', peerName: null, text, pending: { id, content: null } } as unknown as StreamEvent, at: ++t });
+        const went = (id: string): Row => ({ event: { kind: 'prompt_delivery', id, status: 'sent' } as unknown as StreamEvent, at: ++t });
+        const before = [held('s1', 'Said before it left'), turn(1), went('s1'), agent('Heard there.'), held('s2', 'Waited over the switch')];
+        const since = t;
+        const c = build({ ...base, since, rows: [...before, turn(2), went('s2'), agent('Heard here.')] })!;
+        expect([c.turns, c.of]).toEqual([1, 1]);
+        expect(c.text).toContain('Person: Waited over the switch\natlas: Heard here.');
+        expect(c.text).not.toMatch(/Said before it left|Heard there/);
+    });
+
     it('is headed, keeps messages in order newest last, and says each tool call in one line without its output or input', () => {
         const rows = [turn(1), you('Fix the login bug'), think('hmm, private thought'), tool('t1', 'Read src/login.ts', 'pending'), tool('t1', 'Read src/login.ts', 'completed'), agent('Found it: the token is never refreshed.'), peer('kai', 'FYI the API moved'), turn(2), you('Ship it'), agent('Done.')];
         const c = build({ ...base, rows })!;
