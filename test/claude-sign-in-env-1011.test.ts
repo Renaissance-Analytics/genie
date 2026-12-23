@@ -90,7 +90,7 @@ describe('a sign-in and a sign-out reach prism-acp with the ACCOUNT\'s folder, n
         get: (id) => (id === OWN.id ? OWN : null), activeId: () => 'account_legacy_claude',
         addClaude: async () => { throw new Error('not in this test'); }, setActive: async () => {}, activated: () => {}, recordIdentity: async () => {}, forget: async () => {},
         removeDir: () => ({ ok: true }), open: async () => {}, changed: () => {}, tell: () => {}, platform: 'linux',
-        inUse: () => 0, signedInNow: async () => false, prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {},
+        inUse: () => 0, payment: async () => ({ payment: 'subscription', billedTo: null }), agents: () => 0, signedInNow: async () => false, prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {},
         ...realClaudeLogin(() => realClaudeCliOptions()),
         describe: (configDir) => realDescribeClaude(configDir),
     });

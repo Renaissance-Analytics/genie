@@ -84,6 +84,7 @@ import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, type 
 import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
 import { DesignAuthBook } from '../core/design-auth.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
+import { accountPayment } from '../core/account-payment.js';
 import { TrustVerdicts } from './trust-verdict.js';
 import { setGitReadPolicy, trustAwarePolicy } from './git-read-policy.js';
 import { writeGenieInstructions } from './genie-instructions.js';
@@ -1661,6 +1662,12 @@ async function main(): Promise<void> {
     void codexLive.refresh();
     /** Who is signed in is read again, for the provider something changed in. */
     const readLive = (provider: string): void => { void (provider === 'codex' ? codexLive : claudeLive).refresh(); };
+    /** How an account is paid, and who by (Tynn #1205): asked of its provider again when `fresh`, else at most a minute old. */
+    const paymentOf = async (id: string, fresh: boolean) => {
+        const live = (await (accounts.get(id)?.provider === 'codex' ? codexLive : claudeLive).upToDate(fresh ? 0 : 60_000))[id];
+        const account = accounts.get(id);
+        return { payment: accountPayment({ live, plan: account?.identity.plan, method: account?.method }), billedTo: live?.org ?? live?.email ?? account?.identity.email ?? null };
+    };
     /** Every known account, and whether somebody is signed in to it, by the last read (Tynn #1160; Codex, issue #860). */
     const accountsToSwitchTo = () => accountsToOffer(accounts.list(), { claude: claudeLive.view(), codex: codexLive.view() });
     /*
@@ -1730,6 +1737,8 @@ async function main(): Promise<void> {
         changed: () => { readLive(own); accountsChangedNow?.(); },
         tell: (words, retry, about) => { say(`[accounts] ${words}`); engine.callback({ name: 'toolSignal', signal: { kind: 'account-notice', title: 'Accounts', body: words, ...(retry ? { retry } : {}), ...(about !== undefined ? { about } : {}) } }); },
         platform: process.platform,
+        payment: paymentOf,
+        agents: () => host.runningOf(own),
         // "Sign out and remove" never takes a folder a run is still in (after a switch an agent stays there until its turn ends).
         inUse: (configDir) => host.runningIn(configDir),
         takeOversIn: (configDir) => takeOverHost.openIn(configDir),
@@ -1780,6 +1789,8 @@ async function main(): Promise<void> {
     });
     /** The sign-ins an account's own actions go to. */
     const signInsOf = (id: string): ClaudeSignIns => (accounts.get(id)?.provider === 'codex' ? codexSignIns : claudeSignIns);
+    /** A switch by name has nowhere to say yes (Tynn #1205): it is made in the account menu, which asks. */
+    const askedInTheMenu = (r: AccountsActResult, account: AccountRecord): AccountsActResult => (!r.ok && r.confirm ? { ok: false, reason: `${account.label} is, or may be, paid per use. Switch to it in the account menu, where Genie says who is billed first.` } : r);
     // The sign-ins that used to open a terminal (Tynn #1011): `choose` undefined from an agent's Log in signs the ACTIVE account
     // in; from a switch it is Use another account. A named one (its email, else its label: a caller with no id; the windows
     // send the id, `accounts.act` switch) is switched to as by id, and words that name more than one account are said so,
@@ -1789,7 +1800,7 @@ async function main(): Promise<void> {
         const named = claudeAccountNamed(accounts.list(), choose);
         if (named === 'several') return { ok: false, reason: `More than one Claude account answers to "${choose}". Switch to the one you mean in the Claude account menu.` };
         if (named === null) return claudeSignIns.useAnother('subscription', context);
-        const switched = await claudeSignIns.switchTo(named.id, context);
+        const switched = askedInTheMenu(await claudeSignIns.switchTo(named.id, context), named);
         accountsChangedNow?.();
         return switched;
     };
@@ -1803,7 +1814,7 @@ async function main(): Promise<void> {
         const named = claudeAccountNamed(accounts.list(), choose, 'codex');
         if (named === 'several') return { ok: false, reason: `More than one Codex account answers to "${choose}". Switch to the one you mean in the Codex account menu.` };
         if (named === null) return codexSignIns.useAnother('subscription', context);
-        const switched = await codexSignIns.switchTo(named.id, context);
+        const switched = askedInTheMenu(await codexSignIns.switchTo(named.id, context), named);
         accountsChangedNow?.();
         return switched;
     };
@@ -1811,8 +1822,8 @@ async function main(): Promise<void> {
         try {
             if (action.kind === 'rename') await accounts.rename(action.id, action.label);
             else if (action.kind === 'sign-in') return await signInsOf(action.id).signIn(action.id, context);
-            else if (action.kind === 'switch') { const switched = await signInsOf(action.id).switchTo(action.id, context); accountsChangedNow?.(); return switched; }
-            else if (action.kind === 'use-another') return await (action.provider === 'codex' ? codexSignIns : claudeSignIns).useAnother(action.method, context, { label: action.label, activate: action.activate });
+            else if (action.kind === 'switch') { const switched = await signInsOf(action.id).switchTo(action.id, context, { perUse: action.perUse === true }); accountsChangedNow?.(); return switched; }
+            else if (action.kind === 'use-another') return await (action.provider === 'codex' ? codexSignIns : claudeSignIns).useAnother(action.method, context, { label: action.label, activate: action.activate, perUse: action.perUse });
             else if (action.kind === 'cancel-sign-in') { if (!claudeSignIns.cancel(action.id)) codexSignIns.cancel(action.id); }
             else if (action.kind === 'submit-code') { if (!claudeSignIns.submitCode(action.requestId, action.code)) return { ok: false, reason: 'That sign-in is no longer waiting for a code.' }; }
             else if (action.kind === 'sign-out') return await signInsOf(action.id).signOut(action.id);
@@ -1824,6 +1835,9 @@ async function main(): Promise<void> {
                 // on the same thread (SessionHost.accountChanged). Readings from then on are this account's.
                 const target = accounts.get(action.id);
                 if (!target) throw new Error('Genie does not know that account.');
+                // One paid per use only with the person's yes to who is billed (Tynn #1205).
+                const asked = await signInsOf(target.id).perUseAsked(target.id, action.perUse === true);
+                if (asked) return asked;
                 await accounts.setActive(target.provider, target.id);
                 readingAttribution.signedIn(target.provider);
                 announceSwitch(target.provider, target.id);

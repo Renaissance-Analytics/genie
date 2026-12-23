@@ -12,9 +12,9 @@ import { ActiveOutService, type AccountRoom, type ActiveOut } from '../src/core/
 const NOW = Date.UTC(2026, 11, 17, 17, 0, 0);
 const RESET = NOW + 3 * 24 * 3_600_000;
 const known = [
-    { id: 'acct_a', provider: 'claude', label: 'Account 1' },
-    { id: 'acct_b', provider: 'claude', label: 'Account 2' },
-    { id: 'acct_c', provider: 'claude', label: 'Account 3' },
+    { id: 'acct_a', provider: 'claude', label: 'Account 1', payment: 'subscription' as const },
+    { id: 'acct_b', provider: 'claude', label: 'Account 2', payment: 'subscription' as const },
+    { id: 'acct_c', provider: 'claude', label: 'Account 3', payment: 'subscription' as const },
 ];
 
 const world = (choice: 'ask' | 'switch', start: Record<string, AccountRoom>, held = true) => {

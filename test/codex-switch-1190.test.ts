@@ -338,7 +338,7 @@ describe('who is signed in, for each account', () => {
     });
     it('issue #860: an offer never names a Codex account that is signed out', async () => {
         const book = [codex(), earlier(), second()];
-        const { view } = await states(book, { main: { signedIn: false }, [own]: { signedIn: true } });
+        const { view } = await states(book, { main: { signedIn: false }, [own]: { signedIn: true, subscriptionType: 'plus' } });
         const from = { provider: 'codex', accountId: 'account_legacy_codex', window: '7d', leftPct: 2 };
         expect(switchTargets(from, [], accountsToOffer(book, { claude: {}, codex: view })).map((t) => t.label)).toEqual(['Second']);
         // Not asked yet is not known, so nobody is offered.
@@ -355,7 +355,7 @@ describe('signing in an account of the main home', () => {
             cli: CODEX_SIGN_IN, get: (id) => book.get(id) ?? null, activeId: () => active,
             addClaude: async ({ label }) => { const a = second({ label: label ?? 'none' }); book.set(a.id, a); return a; },
             setActive: async (id) => { active = id; }, activated: () => {}, recordIdentity: async () => {}, forget: async (id) => { book.delete(id); }, removeDir: () => ({ ok: true }), open: async () => {}, changed: () => {}, tell: () => {}, platform: 'linux',
-            login: async (home) => { logins.push(home); return signIn(); }, logout: async (home) => { logouts.push(home); }, describe: async () => ({ signedIn: false }), inUse: () => 0,
+            login: async (home) => { logins.push(home); return signIn(); }, logout: async (home) => { logouts.push(home); }, describe: async () => ({ signedIn: false }), inUse: () => 0, payment: async () => ({ payment: 'subscription', billedTo: null }), agents: () => 0,
             signedInNow: async () => signedIn, prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {},
         });
         return { s, book, logins, logouts, active: () => active };

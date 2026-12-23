@@ -1744,8 +1744,8 @@ export class SessionHost {
      * next clean idle: one idle now moves now; one in a turn, a tool, an approval or with work queued moves when that is over.
      */
     /** The provider's agents running now, on whichever account (Tynn #1205): the ones a switch is for. */
-    runningOf(_provider: string): number {
-        return 0;
+    runningOf(provider: string): number {
+        return [...this.#running.values()].filter((entry) => entry.provider === provider).length;
     }
 
     /**

@@ -17,8 +17,22 @@ export interface PaymentFacts {
     readonly method?: 'subscription' | 'console' | undefined;
 }
 
-export function accountPayment(_facts: PaymentFacts): AccountPayment {
-    return 'subscription';
+/** A plan as the provider names it. Some of Codex's business plans are billed by use, and say so in their name. */
+function planPayment(plan: string | null | undefined): AccountPayment | null {
+    const name = plan?.trim().toLowerCase() ?? '';
+    if (name === '' || name === 'unknown') return null;
+    return /usage[ _-]?based/.test(name) ? 'perUse' : 'subscription';
+}
+
+export function accountPayment({ live, plan, method }: PaymentFacts): AccountPayment {
+    // Signed in: what the CLI says of THIS sign-in alone. What was chosen or reported before may have been another one.
+    if (live?.signedIn === true) {
+        if (live.billing === 'apiUsage' || live.method === 'console') return 'perUse';
+        if (live.billing === 'subscription') return 'subscription';
+        return planPayment(live.plan) ?? 'unknown';
+    }
+    if (method === 'console') return 'perUse';
+    return planPayment(plan) ?? (method === 'subscription' ? 'subscription' : 'unknown');
 }
 
 /** The question before such an account becomes the active one: who is billed, and for how many agents. */
@@ -37,6 +51,14 @@ export interface PerUseQuestion {
 
 export const PAID_PER_USE = 'Paid per use';
 
-export function perUseWords(_q: PerUseQuestion): string {
-    return '';
+const NAMES: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex' };
+
+export function perUseWords(q: PerUseQuestion): string {
+    const name = NAMES[q.provider] ?? q.provider;
+    const who = q.billedTo ?? 'its owner';
+    const paid = q.known
+        ? `${q.label} is paid per use: everything your ${name} agents do on it is billed to ${who}.`
+        : `Genie does not know how ${q.label} is paid, so it treats it as paid per use: what your ${name} agents do on it may be billed to ${who}.`;
+    const starts = q.afterSignIn ? 'This starts once you are signed in' : 'This starts now';
+    return `${paid} ${q.agents === 0 ? `No ${name} agent is running now; it starts with the next one.` : `${starts}, for ${q.agents} ${q.agents === 1 ? 'agent' : 'agents'}.`}`;
 }

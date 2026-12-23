@@ -10,7 +10,7 @@ import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.j
 import { ActiveOutService, activeOutView, activeOutWords, whenActiveOut, type AccountRoom, type ActiveOut } from '../src/core/active-out.js';
 import type { ClaudeAccountLive } from '../src/core/claude-accounts.js';
 import { switchTargets } from '../src/core/switch-offer.js';
-import { accountsToOffer } from '../src/main/claude-accounts-live.js';
+import { accountsToOffer, CodexAccountsLive } from '../src/main/claude-accounts-live.js';
 import { ClaudeSignIns, type ClaudeSignInPorts } from '../src/main/claude-sign-ins.js';
 import { AccountsChip } from '../src/renderer/components/AccountsChip.js';
 import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
@@ -329,13 +329,28 @@ describe('in the windows', () => {
     });
 });
 
+it('how an account is paid is read again when it must be fresh, or was last read too long ago', async () => {
+    let plan = 'plus', reads = 0;
+    const book = [record(B, 'Second', { provider: 'codex' })];
+    const states = new CodexAccountsLive({ accounts: () => book, recordIdentity: async () => {}, changed: () => {}, describe: async () => { reads += 1; return { signedIn: true, subscriptionType: plan }; } });
+    expect((await states.upToDate(60_000))[B]!.plan).toBe('plus');
+    plan = 'self_serve_business_usage_based';
+    expect([(await states.upToDate(60_000))[B]!.plan, reads]).toEqual(['plus', 1]);
+    expect([(await states.upToDate(0))[B]!.plan, reads]).toEqual(['self_serve_business_usage_based', 2]);
+    expect((await states.upToDate(60_000, Date.now() + 61_000))[B]).toBeDefined();
+    expect(reads).toBe(3);
+});
+
 it('the host and the other windows are wired to it', () => {
     const host = src('src/main/genie-host.ts');
     // Every way to the active account goes through the question: by id, by a switch, by a new account.
     expect(host).toMatch(/const asked = await signInsOf\(target\.id\)\.perUseAsked\(target\.id, action\.perUse === true\);\n\s*if \(asked\) return asked;\n\s*await accounts\.setActive\(/);
     expect(host).toMatch(/switchTo\(action\.id, context, \{ perUse: action\.perUse === true \}\)/);
     expect(host).toMatch(/useAnother\(action\.method, context, \{ label: action\.label, activate: action\.activate, perUse: action\.perUse \}\)/);
-    expect(host).toMatch(/agents: \(\) => host\.runningOf\(own\)/);
+    expect(host).toMatch(/payment: paymentOf,\n\s*agents: \(\) => host\.runningOf\(own\)/);
+    expect(host).toMatch(/upToDate\(fresh \? 0 : 60_000\)/);
+    // A switch by a name has nowhere to say yes: it is sent to the menu.
+    expect(host.match(/= askedInTheMenu\(await (claude|codex)SignIns\.switchTo\(/g)).toHaveLength(2);
     // Outside the panel (the line in the chat, a retry in a notice) the same question is asked in a notice.
     const app = src('src/renderer/App.tsx');
     expect(app).toMatch(/if \(r\.confirm\) \{ showAlert\(\{ title: PAID_PER_USE, body: r\.reason, action: \{ label: 'Switch', run: \(\) => actOnAccounts\(confirmedAction\(action\), title\) \} \}\); return; \}/);

@@ -10,14 +10,16 @@ import type { ClaudeLoginMethodChoice } from '../../core/claude-accounts.js';
  */
 const PAID_BY: ReadonlyArray<{ value: ClaudeLoginMethodChoice; label: string }> = [
     { value: 'subscription', label: 'Claude subscription' },
-    { value: 'console', label: 'Console (API usage)' },
+    { value: 'console', label: 'Console (paid per use)' },
 ];
 const NAME_MAX = 60;
 
 export function AddAccountForm({ provider, onAdd, onCancel }: { provider?: string; onAdd: (action: AccountsAction) => void; onCancel: () => void }) {
     const [name, setName] = useState('');
     const [method, setMethod] = useState<ClaudeLoginMethodChoice>('subscription');
-    const [activate, setActivate] = useState(true);
+    // An account paid per use is switched to only when the person asks for it (Tynn #1205).
+    const [chosen, setChosen] = useState<boolean | null>(null);
+    const activate = chosen ?? method !== 'console';
     const codex = provider === 'codex';
     const label = name.trim();
     return (
@@ -34,7 +36,7 @@ export function AddAccountForm({ provider, onAdd, onCancel }: { provider?: strin
                 <span className="font-medium">Paid by</span>
                 <MultiSwitch size="sm" list={PAID_BY.map((c) => ({ value: c.value, label: c.label }))} value={method} onValueChange={(v) => setMethod(v === 'console' ? 'console' : 'subscription')} aria-label="Paid by" />
             </div>}
-            <div data-add-account-activate=""><Checkbox checked={activate} label="Switch to it once it is signed in" onCheckedChange={setActivate} /></div>
+            <div data-add-account-activate=""><Checkbox checked={activate} label="Switch to it once it is signed in" onCheckedChange={setChosen} /></div>
             <div className="flex gap-1.5">
                 <Button type="submit" size="sm" icon="log-in" data-action="account-add-sign-in" disabled={label === ''}>Sign in in browser</Button>
                 <Button type="button" size="sm" variant="ghost" data-action="account-add-cancel" onClick={onCancel}>Cancel</Button>

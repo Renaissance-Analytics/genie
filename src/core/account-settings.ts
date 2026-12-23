@@ -48,6 +48,11 @@ export type AccountsAction =
 /** `confirm` (Tynn #1205): not done yet. The account is paid per use, so the person is asked first; the same action with `perUse` is their yes. */
 export type AccountsActResult = { readonly ok: true } | { readonly ok: false; readonly reason: string; readonly confirm?: PerUseQuestion };
 
+/** The same action, with the person's yes to who is billed (Tynn #1205). */
+export function confirmedAction(action: AccountsAction): AccountsAction {
+    return action.kind === 'switch' || action.kind === 'set-active' || action.kind === 'use-another' ? { ...action, perUse: true } : action;
+}
+
 /** The offer-window choice (`switch_offer_windows`, S8), as the MultiSwitch shows it. */
 export const SWITCH_OFFER_WINDOW_CHOICES: ReadonlyArray<{ value: '5h' | 'weekly' | 'both'; label: string }> = [
     { value: '5h', label: '5 h' },
@@ -64,10 +69,11 @@ export function forgetRefusal(account: Pick<AccountView, 'active' | 'label'>): s
 export function accountsActionOf(value: unknown): AccountsAction | null {
     if (typeof value !== 'object' || value === null) return null;
     const v = value as Record<string, unknown>;
+    const yes = v['perUse'] === true ? { perUse: true as const } : {};
     if (v['kind'] === 'use-another') {
         // Only these fields are kept: anything else a window sent (a key, a token) never reaches the host.
         const label = typeof v['label'] === 'string' ? v['label'].trim() : '';
-        return { kind: 'use-another', method: v['method'] === 'console' ? 'console' : 'subscription', ...(v['provider'] === 'codex' ? { provider: 'codex' as const } : {}), ...(label !== '' ? { label } : {}), ...(v['activate'] === false ? { activate: false as const } : {}) };
+        return { kind: 'use-another', method: v['method'] === 'console' ? 'console' : 'subscription', ...(v['provider'] === 'codex' ? { provider: 'codex' as const } : {}), ...(label !== '' ? { label } : {}), ...(v['activate'] === false ? { activate: false as const } : {}), ...yes };
     }
     if (v['kind'] === 'submit-code') {
         // A code is one short line: anything else is not a code, and is never handed on.
@@ -98,7 +104,7 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
     }
     if (typeof v['id'] !== 'string' || v['id'] === '') return null;
     if (v['kind'] === 'sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out') return { kind: v['kind'], id: v['id'] };
-    if (v['kind'] === 'set-active' || v['kind'] === 'switch') return { kind: v['kind'], id: v['id'] };
+    if (v['kind'] === 'set-active' || v['kind'] === 'switch') return { kind: v['kind'], id: v['id'], ...yes };
     if (v['kind'] === 'forget') return { kind: 'forget', id: v['id'] };
     if (v['kind'] === 'rename' && typeof v['label'] === 'string') return { kind: 'rename', id: v['id'], label: v['label'] };
     return null;

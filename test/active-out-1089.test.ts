@@ -21,9 +21,9 @@ const room = (leftPct: number, resetsAtMs: number, window = '7d'): Headroom => (
 });
 const RESET = NOW + 6 * DAY;
 const known = [
-    { id: 'acct_a', provider: 'claude', label: 'Account 1' },
-    { id: 'acct_b', provider: 'claude', label: 'Account 2' },
-    { id: 'acct_c', provider: 'claude', label: 'Account 3' },
+    { id: 'acct_a', provider: 'claude', label: 'Account 1', payment: 'subscription' as const },
+    { id: 'acct_b', provider: 'claude', label: 'Account 2', payment: 'subscription' as const },
+    { id: 'acct_c', provider: 'claude', label: 'Account 3', payment: 'subscription' as const },
 ];
 
 describe('accountRoom: whether an account has room, from its own reading', () => {
