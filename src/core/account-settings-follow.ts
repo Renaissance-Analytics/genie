@@ -103,6 +103,8 @@ export interface FollowFound {
     /** and the deny and ask rules that do. Without them the other account would be freer, */
     readonly keyedDeny: number;
     readonly keyedAsk: number;
+    /** Of those two, the ones that stay because they are too long to check. */
+    readonly longStops: number;
     /** so these stay too: the allow rules that would run what those name unasked, and a permission mode that would. */
     readonly heldAllow: number;
     readonly heldMode: boolean;
@@ -137,8 +139,9 @@ export function missingStops(input: { readonly choice: FollowChoice; readonly fo
     const { found, main, on } = input, { keyedDeny: deny, keyedAsk: ask, heldAllow, heldMode } = found;
     if (!input.choice.parts.includes('permissions') || deny + ask === 0) return null;
     const said: string[] = [];
-    if (deny > 0) said.push(`${some(deny, 'deny rule')} that may hold a key stayed with ${main}: nothing on ${on} stops what ${deny === 1 ? 'it denies' : 'they deny'}.`);
-    if (ask > 0) said.push(`${some(ask, 'ask rule')} that may hold a key stayed with ${main}: nothing on ${on} asks first about what ${ask === 1 ? 'it names' : 'they name'}.`);
+    const why = (n: number) => (found.longStops === 0 ? 'that may hold a key' : found.longStops === deny + ask ? 'too long to check' : `that may hold a key or ${n === 1 ? 'is' : 'are'} too long to check`);
+    if (deny > 0) said.push(`${some(deny, 'deny rule')} ${why(deny)} stayed with ${main}: nothing on ${on} stops what ${deny === 1 ? 'it denies' : 'they deny'}.`);
+    if (ask > 0) said.push(`${some(ask, 'ask rule')} ${why(ask)} stayed with ${main}: nothing on ${on} asks first about what ${ask === 1 ? 'it names' : 'they name'}.`);
     const held = [...(heldAllow > 0 ? [some(heldAllow, 'allow rule')] : []), ...(heldMode ? ['the permission mode'] : [])].join(' and ');
     if (held) said.push(`${held[0]!.toUpperCase()}${held.slice(1)} that would run ${deny + ask === 1 ? 'it' : 'them'} unasked stayed too.`);
     return said.join(' ');

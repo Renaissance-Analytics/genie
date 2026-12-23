@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSy
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { renameOverSync } from '../core/atomic-rename.js';
+import { readText } from './claude-account-dirs.js';
 import { mayHoldKey, type FollowFound, type FollowPartId } from '../core/account-settings-follow.js';
 
 /**
@@ -46,20 +47,23 @@ const NOTE = '.genie-follow.json';
 type Json = Record<string, unknown>;
 /** One value by the path of its key, and one list by its key: what an account's settings hold of the allow-list. */
 interface Units { readonly values: Map<string, unknown>; readonly lists: Map<string, readonly string[]> }
-interface Note { readonly values: Json; readonly lists: Record<string, readonly string[]>; readonly files: Record<string, string>; readonly plugins: Record<string, string>; readonly markets: Record<string, string> }
+/** `lists`: what Genie put in each. `removed`: what the account took out of it again. `both`: what is the account's own and the main one's too. */
+interface Note { readonly values: Json; readonly lists: Record<string, readonly string[]>; readonly removed: Record<string, readonly string[]>; readonly both: Record<string, readonly string[]>; readonly files: Record<string, string>; readonly plugins: Record<string, string>; readonly markets: Record<string, string> }
 
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
-const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x !== '' && x.length <= 4_000) : []);
-const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
+const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x !== '') : []);
+const LONGEST_RULE = 4_000;
+const strings = (v: unknown): string[] => texts(v).filter((x) => x.length <= LONGEST_RULE);
+const sha = (text: string | Buffer): string => createHash('sha256').update(text).digest('hex');
 
 /** A JSON object from a file: `{}` when there is none, `null` when it is there and cannot be read as one. */
 function readObject(file: string): Json | null {
-    let text: string;
-    try { text = readFileSync(file, 'utf8'); } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? {} : null; }
-    try { const v: unknown = JSON.parse(text.replace(/^\uFEFF/, '')); return isObject(v) ? v : null; } catch { return null; }
+    const text = readText(file);
+    if (typeof text !== 'string') return text === undefined ? {} : null;
+    try { const v: unknown = JSON.parse(text); return isObject(v) ? v : null; } catch { return null; }
 }
 
-function writeWhole(file: string, text: string): void {
+function writeWhole(file: string, text: string | Buffer): void {
     const tmp = `${file}.${randomUUID().slice(0, 8)}.tmp`;
     writeFileSync(tmp, text, { mode: 0o600 });
     renameOverSync(tmp, file);
@@ -103,6 +107,7 @@ const startOf = (says: string): { readonly text: string; readonly open: boolean 
 /** Whether an allow rule may let through something a deny or ask rule names. Yes where Genie cannot tell. */
 export function mayAllow(allow: string, stopped: string): boolean {
     const a = ruleOf(allow), s = ruleOf(stopped);
+    if (/[()]/.test(s.tool)) return true; // Not a rule Genie can read.
     if (a.tool !== s.tool) return a.tool.includes('*') || s.tool.includes('*') || s.tool.startsWith(`${a.tool}__`);
     // Only Bash rules are the command's own text: a path or a PowerShell name can be written in more than one way.
     if (a.tool !== 'Bash' || a.says === null || s.says === null) return true;
@@ -112,17 +117,19 @@ export function mayAllow(allow: string, stopped: string): boolean {
         || a.says.split(/\s+/).slice(1).some((w) => w.replace(/:?\*$/, '') === program);
 }
 
-interface Rules { readonly lists: ReadonlyMap<string, readonly string[]>; readonly mode: unknown; readonly found: Pick<FollowFound, 'keyedRules' | 'keyedDeny' | 'keyedAsk' | 'heldAllow' | 'heldMode'> }
+interface Rules { readonly lists: ReadonlyMap<string, readonly string[]>; readonly mode: unknown; readonly found: Pick<FollowFound, 'keyedRules' | 'keyedDeny' | 'keyedAsk' | 'longStops' | 'heldAllow' | 'heldMode'> }
 /** The permission rules that may follow, and how many stay behind for what reason. */
 function rulesOf(settings: Json): Rules {
     const p = isObject(settings['permissions']) ? settings['permissions'] : {};
     const all = new Map(RULE_LISTS.map((name) => [name, strings(p[name])] as const)), keyed = (name: typeof RULE_LISTS[number]) => all.get(name)!.filter(mayHoldKey);
     const lists = new Map<string, readonly string[]>(RULE_LISTS.map((name) => [name, all.get(name)!.filter((r) => !mayHoldKey(r))]));
-    const deny = keyed('deny'), ask = keyed('ask'), stops = [...deny, ...ask], allow = lists.get('allow')!;
+    // One too long to pass on stays behind as one with a key does: said, and what it stops held back.
+    const long = (name: 'deny' | 'ask') => texts(p[name]).filter((r) => r.length > LONGEST_RULE), longStops = long('deny').length + long('ask').length;
+    const deny = [...keyed('deny'), ...long('deny')], ask = [...keyed('ask'), ...long('ask')], stops = [...deny, ...ask], allow = lists.get('allow')!;
     const follow = allow.filter((rule) => !stops.some((s) => mayAllow(rule, s)));
     lists.set('allow', follow);
     const known = MODES.includes(p['defaultMode']), heldMode = known && stops.length > 0 && !ASKING_MODES.includes(p['defaultMode']);
-    return { lists, mode: known && !heldMode ? p['defaultMode'] : undefined, found: { keyedRules: keyed('allow').length, keyedDeny: deny.length, keyedAsk: ask.length, heldAllow: allow.length - follow.length, heldMode } };
+    return { lists, mode: known && !heldMode ? p['defaultMode'] : undefined, found: { keyedRules: keyed('allow').length, keyedDeny: deny.length, keyedAsk: ask.length, longStops, heldAllow: allow.length - follow.length, heldMode } };
 }
 
 const KEY_NAMES = 'escape|esc|enter|return|tab|space|up|down|left|right|home|end|pageup|pagedown|backspace|delete|insert|wheelup|wheeldown|f\\d{1,2}';
@@ -184,26 +191,54 @@ function write(settings: Json, path: string, value: unknown): void {
  * THE ACCOUNT'S SETTINGS WITH WHAT FOLLOWS IN THEM. A value is written while the account holds what Genie last wrote (or, the first
  * time, nothing); one the account changed or took away stays as it is. A list is the account's own entries, then the ones that follow in
  * the main one's order: a rule that comes back later is where it is in the main one, not at the end.
+ *
+ * WHAT THE PERSON TOOK OUT STAYS OUT (Tynn #1189), also when it stops following for a while, until they put it back. Remembered for
+ * what allows more (LOOSER); a deny or ask rule that follows again comes back. An entry that was there before Genie wrote it is the
+ * account's own, and stays when the main one drops it. While the main one has it too it is noted as such (`both`): Genie did not write
+ * it, and without that note its absence later would read as a new rule of the main one's and be written back. A note from before this cannot tell: such an entry goes with the main one's.
+ *
+ * NOTHING THE ACCOUNT WROTE IS LOST BECAUSE GENIE CANNOT READ IT: an entry too long to pass on, or that is no text, stays; a list that
+ * is no list, or `permissions` that is no object, is left as it is and nothing is put in it.
  */
-export function mergeUnits(settings: Json, now: Units, last: Pick<Note, 'values' | 'lists'>): { settings: Json; values: Json; lists: Record<string, readonly string[]> } {
-    const out: Json = { ...settings }, values: Json = {}, lists: Record<string, readonly string[]> = {};
+const LOOSER: ReadonlySet<string> = new Set(['permissions/allow', 'permissions/additionalDirectories']);
+/** Whether the account has something at this path, or where it would go, that Genie cannot add to. */
+const isForeign = (settings: Json, path: string, list: boolean): boolean => {
+    const [key, inner] = split(path), outer = settings[key], value = read(settings, path);
+    return (inner !== null && outer !== undefined && !isObject(outer)) || (list && value !== undefined && !Array.isArray(value));
+};
+export function mergeUnits(settings: Json, now: Units, last: Pick<Note, 'values' | 'lists' | 'removed' | 'both'>): { settings: Json } & Pick<Note, 'values' | 'lists' | 'removed' | 'both'> {
+    const out: Json = { ...settings }, values: Json = {}, lists: Record<string, readonly string[]> = {}, removed: Record<string, readonly string[]> = {}, both: Record<string, readonly string[]> = {};
     for (const path of new Set([...Object.keys(last.values), ...now.values.keys()])) {
         // `null` in the note: the account's own value, never written by Genie.
+        if (isForeign(out, path, false)) { if (Object.hasOwn(last.values, path)) values[path] = last.values[path]; continue; }
         const had = last.values[path] ?? undefined, next = now.values.get(path);
-        const mine = isDeepStrictEqual(read(out, path), had);
+        // A mode of its own that the account took out is not an empty place for the main one's.
+        const mode = path === 'permissions/defaultMode', mine = isDeepStrictEqual(read(out, path), had) && !(mode && last.values[path] === null);
         if (mine) write(out, path, next);
         // Kept in the note when the account chose otherwise, so its choice is still told apart next time.
         if (next !== undefined) values[path] = mine ? next : had ?? null;
+        // A mode that is held back for a while is not put back over the account's choice either.
+        else if (!mine && mode && Object.hasOwn(last.values, path)) values[path] = had ?? null;
     }
-    for (const path of new Set([...Object.keys(last.lists), ...now.lists.keys()])) {
+    for (const path of new Set([...Object.keys(last.lists), ...Object.keys(last.removed), ...Object.keys(last.both), ...now.lists.keys()])) {
         const had = last.lists[path] ?? [], next = now.lists.get(path) ?? [];
-        const current = strings(read(out, path));
-        const gone = had.filter((r) => !current.includes(r));
-        const list = [...new Set([...current.filter((r) => !had.includes(r) && !next.includes(r)), ...next.filter((r) => !gone.includes(r))])];
-        if (list.length > 0 || current.length > 0) write(out, path, list.length > 0 ? list : undefined);
-        if (next.length > 0) lists[path] = next;
+        if (isForeign(out, path, true)) { if (had.length > 0) lists[path] = had; if (last.removed[path]) removed[path] = last.removed[path]; if (last.both[path]) both[path] = last.both[path]; continue; }
+        const current = (read(out, path) ?? []) as readonly unknown[], own = current.filter((r) => typeof r !== 'string' || !had.includes(r));
+        // An older Genie may have passed on a rule with a key in it: never written down again.
+        const noted = (r: string) => next.includes(r) || (LOOSER.has(path) && !mayHoldKey(r));
+        // Every rule the main one is known to have had: here still, or taken out.
+        const known = [...new Set([...(last.removed[path] ?? []), ...had, ...(last.both[path] ?? [])])].filter(noted);
+        const gone = known.filter((r) => !current.includes(r)), shared = [...new Set([...known, ...next])].filter((r) => own.includes(r));
+        const follow = [...new Set(next)].filter((r) => !gone.includes(r) && !own.includes(r));
+        const list = [...own, ...follow];
+        // With nothing to add or take away it stays in the order the person has it in.
+        const asItIs = list.length === current.length && follow.every((r) => current.includes(r));
+        if (!asItIs) write(out, path, list.length > 0 ? list : undefined);
+        if (follow.length > 0) lists[path] = follow;
+        if (gone.length > 0) removed[path] = gone;
+        if (shared.length > 0) both[path] = shared;
     }
-    return { settings: out, values, lists };
+    return { settings: out, values, lists, removed, both };
 }
 
 const linkOf = (path: string): string | null => {
@@ -229,17 +264,20 @@ function followFolder(from: string, to: string, wanted: boolean): void {
  * of a file the account has added to since (its CLAUDE.md, with a memory of its own beside Genie's import line).
  */
 function followFile(file: string, text: string | null, noted: string | undefined, line?: string): string | null {
-    let current: string | null = null;
-    try { current = readFileSync(file, 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return noted ?? null; }
+    // As bytes: what the person wrote there goes back as it was, whatever its encoding.
+    let current: Buffer | null = null;
+    try { current = readFileSync(file); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return noted ?? null; }
     if (text === null && current === null) return null;
     if (text === null && line !== undefined && noted !== undefined && current !== null && sha(current) !== noted && current.includes(line)) {
-        writeWhole(file, current.replace(line, ''));
+        const at = current.indexOf(line);
+        writeWhole(file, Buffer.concat([current.subarray(0, at), current.subarray(at + Buffer.byteLength(line))]));
         return null;
     }
     // The account's own, or taken away in the account: its choice, still noted as such.
     if (current === null ? noted !== undefined : sha(current) !== noted) return noted ?? null;
     if (text === null) { if (current !== null) unlinkSync(file); return null; }
-    if (current !== text) writeWhole(file, text);
+    if (current === null) writeWhole(file, text);
+    else if (sha(current) !== sha(text)) writeWhole(file, text);
     return sha(text);
 }
 
@@ -301,7 +339,10 @@ function marketsOf(markets: Json): Map<string, PluginRecord> {
 /**
  * THE ACCOUNT'S RECORDS WITH THE ONES THAT FOLLOW IN THEM. A record is Genie's while it points where Genie pointed it; one the
  * account updated, installed or removed itself is the account's. `''` in the note: the account's own, never written by Genie.
+ * What a record has beside the fields Genie writes is not Genie's: it stays while the record does.
  */
+const besides = (entry: unknown, known: readonly string[]): Json => (isObject(entry) ? Object.fromEntries(Object.entries(entry).filter(([k]) => !known.includes(k))) : {});
+const INSTALL_FIELDS = ['scope', 'installPath', 'version', 'installedAt', 'lastUpdated', 'gitCommitSha', 'entryDeclarations'], MARKET_FIELDS = ['source', 'installLocation', 'lastUpdated', 'autoUpdate'];
 function mergeRecords(own: Json, now: ReadonlyMap<string, PluginRecord>, last: Readonly<Record<string, string>>, at: (entry: unknown) => string | undefined, put: (entry: unknown, value: Json | undefined) => unknown): { own: Json; noted: Record<string, string> } {
     const out: Json = { ...own }, noted: Record<string, string> = {};
     for (const id of new Set([...Object.keys(last), ...now.keys()])) {
@@ -318,14 +359,15 @@ function followPlugins(main: string, dir: string, wanted: boolean, last: Pick<No
     const folder = join(dir, 'plugins');
     // Linked by the person: what is written there is written somewhere else.
     if (linkOf(folder) !== null || (!wanted && Object.keys(last.plugins).length + Object.keys(last.markets).length === 0)) return last;
-    const one = (name: string, had: Readonly<Record<string, string>>, open: (file: Json) => Json | null, close: (records: Json) => Json, now: (records: Json) => Map<string, PluginRecord>, at: (entry: unknown) => string | undefined, put: (entry: unknown, value: Json | undefined) => unknown): Record<string, string> => {
+    const one = (name: string, had: Readonly<Record<string, string>>, open: (file: Json) => Json | null, close: (records: Json, file: Json) => Json, now: (records: Json) => Map<string, PluginRecord>, at: (entry: unknown) => string | undefined, put: (entry: unknown, value: Json | undefined) => unknown): Record<string, string> => {
         const file = join(folder, name), read = (path: string) => { const v = readObject(path); return v === null ? null : Object.keys(v).length === 0 ? {} : open(v); };
         const from = wanted ? read(join(main, 'plugins', name)) : {}, own = read(file);
         if (from === null || own === null) { problems.push(`${name}: ${from === null ? 'the main one' : 'the account\'s'} is not in a form Genie knows`); return { ...had }; }
         const merged = mergeRecords(own, now(from), had, at, put);
         if (!isDeepStrictEqual(merged.own, own)) {
-            if (Object.keys(merged.own).length === 0) unlinkSync(file);
-            else { mkdirSync(folder, { recursive: true }); writeWhole(file, `${JSON.stringify(close(merged.own), null, 2)}\n`); }
+            const whole = close(merged.own, readObject(file) ?? {});
+            if (Object.keys(merged.own).length === 0 && Object.keys(whole).every((k) => k === 'version' || k === 'plugins')) unlinkSync(file);
+            else { mkdirSync(folder, { recursive: true }); writeWhole(file, `${JSON.stringify(whole, null, 2)}\n`); }
         }
         return merged.noted;
     };
@@ -333,10 +375,10 @@ function followPlugins(main: string, dir: string, wanted: boolean, last: Pick<No
     const users = (entry: unknown): Json | undefined => (Array.isArray(entry) ? entry.find((x): x is Json => isObject(x) && x['scope'] === 'user') : undefined);
     const where = (v: unknown): string | undefined => (v === undefined ? undefined : typeof v === 'string' ? v : '?');
     // The marketplaces first: a plugin recorded without its own is one Claude Code calls missing.
-    const markets = one('known_marketplaces.json', last.markets, (f) => f, (r) => r, marketsOf, (e) => (e === undefined ? undefined : where(isObject(e) ? e['installLocation'] ?? '?' : '?')), (_, value) => value);
-    const plugins = one('installed_plugins.json', last.plugins, (f) => (f['version'] === 2 && isObject(f['plugins']) ? f['plugins'] : null), (r) => ({ version: 2, plugins: r }), installedOf,
-        (e) => { const it = users(e); return it === undefined ? undefined : where(it['installPath'] ?? '?'); },
-        (e, value) => { const others = Array.isArray(e) ? e.filter((x) => x !== users(e)) : []; return value === undefined && others.length === 0 ? undefined : value === undefined ? others : [value, ...others]; });
+    const markets = one('known_marketplaces.json', last.markets, (f) => f, (r) => r, marketsOf, (e) => (e === undefined ? undefined : where(isObject(e) ? e['installLocation'] ?? '?' : '?')), (e, value) => value && { ...besides(e, MARKET_FIELDS), ...value });
+    const plugins = one('installed_plugins.json', last.plugins, (f) => (f['version'] === 2 && isObject(f['plugins']) ? f['plugins'] : null), (r, file) => ({ ...file, version: 2, plugins: r }), installedOf,
+        (e) => { const it = users(e); return it === undefined ? (e === undefined || Array.isArray(e) ? undefined : '?') : where(it['installPath'] ?? '?'); },
+        (e, value) => { const others = Array.isArray(e) ? e.filter((x) => x !== users(e)) : []; return value === undefined && others.length === 0 ? undefined : value === undefined ? others : [{ ...besides(users(e), INSTALL_FIELDS), ...value }, ...others]; });
     return { plugins, markets };
 }
 
@@ -345,8 +387,9 @@ export const importLine = (file: string): string => `@${file.replaceAll('\\', '/
 
 function noteOf(dir: string): Note {
     const n = readObject(join(dir, NOTE)) ?? {};
-    const texts = (v: unknown): Record<string, string> => (isObject(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string')) : {});
-    return { values: isObject(n['values']) ? n['values'] : {}, lists: isObject(n['lists']) ? Object.fromEntries(Object.entries(n['lists']).map(([k, v]) => [k, strings(v)])) : {}, files: texts(n['files']), plugins: texts(n['plugins']), markets: texts(n['markets']) };
+    const words = (v: unknown): Record<string, string> => (isObject(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string')) : {});
+    const rules = (v: unknown): Record<string, readonly string[]> => (isObject(v) ? Object.fromEntries(Object.entries(v).map(([k, list]) => [k, strings(list)])) : {});
+    return { values: isObject(n['values']) ? n['values'] : {}, lists: rules(n['lists']), removed: rules(n['removed']), both: rules(n['both']), files: words(n['files']), plugins: words(n['plugins']), markets: words(n['markets']) };
 }
 
 /**
@@ -373,16 +416,17 @@ export function applyClaudeFollow(input: { readonly main: string; readonly dir: 
         const keys = shortcutsOf(readObject(join(main, 'keybindings.json')) ?? {});
         return keys && `${JSON.stringify(keys, null, 2)}\n`;
     });
-    const settled = step('settings.json', { values: last.values, lists: last.lists as Record<string, readonly string[]> }, () => {
+    const unchanged: Pick<Note, 'values' | 'lists' | 'removed' | 'both'> = { values: last.values, lists: last.lists, removed: last.removed, both: last.both };
+    const settled = step('settings.json', unchanged, () => {
         // A settings file that is not a JSON object is the person's to fix, on either side: nothing is changed.
         const from = readObject(join(main, 'settings.json')), own = readObject(join(dir, 'settings.json'));
-        if (from === null || own === null) { problems.push(`settings.json: ${from === null ? 'the main one' : 'the account\'s'} is not a JSON object`); return { values: last.values, lists: last.lists as Record<string, readonly string[]> }; }
+        if (from === null || own === null) { problems.push(`settings.json: ${from === null ? 'the main one' : 'the account\'s'} is not a JSON object`); return unchanged; }
         const merged = mergeUnits(own, allowedUnits(from, parts), last);
         if (!isDeepStrictEqual(merged.settings, own)) writeWhole(join(dir, 'settings.json'), `${JSON.stringify(merged.settings, null, 2)}\n`);
-        return { values: merged.values, lists: merged.lists };
+        return { values: merged.values, lists: merged.lists, removed: merged.removed, both: merged.both };
     });
     const records = step('plugins', { plugins: last.plugins, markets: last.markets }, () => followPlugins(resolve(main), dir, parts.includes('plugins'), last, problems));
-    const note: Note = { values: settled.values, lists: settled.lists, files, plugins: records.plugins, markets: records.markets };
+    const note: Note = { values: settled.values, lists: settled.lists, removed: settled.removed, both: settled.both, files, plugins: records.plugins, markets: records.markets };
     step(NOTE, null, () => { if (!isDeepStrictEqual(note, last)) writeWhole(join(dir, NOTE), `${JSON.stringify(note, null, 2)}\n`); return null; });
     return { problems };
 }
@@ -392,7 +436,7 @@ export function findClaudeSettings(main: string): FollowFound {
     const names = (folder: string, keep: (name: string) => boolean): number => { try { return readdirSync(join(main, folder)).filter((n) => !n.startsWith('.') && keep(n)).length; } catch { return 0; } };
     const settings = readObject(join(main, 'settings.json')) ?? {};
     const permissions = isObject(settings['permissions']) ? settings['permissions'] : {};
-    const rules = (['allow', 'deny', 'ask'] as const).flatMap((k) => strings(permissions[k]));
+    const rules = (['allow', 'deny', 'ask'] as const).flatMap((k) => texts(permissions[k]));
     const { count: hooks, follow } = hooksOf(settings);
     const statusLine = isObject(settings['statusLine']);
     const following = Object.values(follow).flatMap((groups) => (groups as Array<{ hooks: unknown[] }>).flatMap((g) => g.hooks)).length;
