@@ -21,5 +21,6 @@ export function sessionAccountsOf(accounts: { activeFor(provider: AcpProvider): 
  * machine's, and an account's folder leads to them, but only from its next start on: one made before that may still be in its own.
  */
 export function chatHomesOf(provider: string, accounts: readonly Pick<AccountRecord, 'provider' | 'configDir'>[], main: Readonly<Record<AcpProvider, string>>): string[] {
-    return [];
+    if (!isAcpProvider(provider)) return [];
+    return [main[provider], ...accounts.flatMap((a) => (a.provider === provider && a.configDir !== undefined ? [a.configDir] : []))];
 }
