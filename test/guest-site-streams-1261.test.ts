@@ -5,6 +5,7 @@ import { connect, createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { needsFullControl } from '../src/core/full-control.js';
 import { SHARED_SITES_EVENT, type RouteFact, type SiteFact } from '../src/core/shared-sites.js';
 import { verifyMemberGrant, type TynnJwk } from '../src/main/relay-grant.js';
 import { relayHostLink } from '../src/main/relay-host.js';
@@ -235,13 +236,11 @@ describe('a control link to one workspace', () => {
         const v = await viewer(ONE);
         // It drives, so what refuses it is what its link shares and nothing else.
         expect((await v.call('baton.take')).ok).toBe(true);
-        const r = await v.call('features.act', { kind: 'hosting.stopSite', siteId: 's1' });
-        expect(r.ok).toBe(false);
-        expect(r.reason).not.toMatch(/baton/);
+        for (const kind of ['hosting.stopSite', 'hosting.startSite']) expect(await v.call('features.act', { kind, siteId: 's1' }), kind).toMatchObject({ ok: false, reason: needsFullControl('studio') });
         expect(acts).toEqual([]);
-        // CONTROL: the owner's own link reaches it.
+        // CONTROL: the owner's own link reaches it, once it has taken control from the guest who drives.
         const owner = await viewer(OWNER);
-        expect((await owner.call('baton.take')).ok).toBe(true);
+        expect(await owner.call('baton.take', { force: true })).toMatchObject({ ok: true });
         expect((await owner.call('features.act', { kind: 'hosting.stopSite', siteId: 's1' })).ok).toBe(true);
         expect(acts).toHaveLength(1);
     });
