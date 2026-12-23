@@ -1,10 +1,13 @@
 import { Badge, Button, Callout, Card, Icon, Select, Skeleton } from '@particle-academy/react-fancy';
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { COMPLIANCE_DROP_OPTION, COMPLIANCE_IGNORE_OPTION, COMPLIANCE_UNTRACK_OPTION, COMPLIANCE_WRITE_OPTION } from '../../core/compliance/consent.js';
 import { helpFor, PROFILE_PATH, type AnsweredBy, type YesNo } from '../../core/compliance/profile.js';
 import type { AnsweredQuestion, ObligationStanding, RuledOut } from '../../core/compliance/scope.js';
+import type { DeckItem } from '../../core/deck.js';
 import type { Obligation, ObligationNature } from '../../core/compliance/types.js';
 import { complianceView, mendWords, nextQuestion, type AskedQuestion, type ComplianceBridge, type LeftOutGroup, type RecordReply } from '../../core/compliance-view.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
+import type { WaitingAnswered } from '../deck-answer.js';
 import { useCompliance, type Answering, type Compliance, type Unsaved } from '../use-compliance.js';
 
 /**
@@ -13,6 +16,9 @@ import { useCompliance, type Answering, type Compliance, type Unsaved } from '..
  *
  * IT NEVER JUDGES. "Applies" is not "met", so nothing here is green or ticked, there is no score and no percentage, and no
  * word says that a workspace is in order. A workspace nobody answered for is asked one question, not shown a wall of them.
+ *
+ * WHAT GIT WOULD COMMIT WAITS HERE TOO (Tynn #519): the host's own Deck item, drawn where the person gave the answer. The host
+ * does what they choose; nothing on this page asks them to edit a file.
  */
 export interface ComplianceBodyProps {
     readonly bridge: ComplianceBridge | undefined;
@@ -25,6 +31,10 @@ export interface ComplianceBodyProps {
     readonly onOpenFile?: ((path: string) => void) | undefined;
     /** The workspace's agent, and its chat with these words ready to send. */
     readonly ask?: { readonly name: string; readonly run: (text: string) => void } | undefined;
+    /** What waits for a person before it is saved here (compliance-view.ts `waitingHere`). */
+    readonly waiting?: DeckItem | null | undefined;
+    /** Answers it on the host, and says what became of that. Absent: this person may not (the host's owner decides). */
+    readonly onAnswerWaiting?: ((item: DeckItem, optionId: string) => Promise<WaitingAnswered>) | undefined;
 }
 
 export interface ComplianceSurfaceProps extends Omit<ComplianceBodyProps, 'workspaceId'> {
@@ -77,8 +87,9 @@ export function ComplianceBody(props: ComplianceBodyProps) {
 
 const Reading = () => <div data-skeleton="" className="flex max-w-3xl flex-col gap-2">{[70, 60, 50].map((w) => <Skeleton key={w} shape="text" width={`${w}%`} />)}</div>;
 
-function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpenFile, ask }: ComplianceBodyProps) {
+function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpenFile, ask, waiting = null, onAnswerWaiting }: ComplianceBodyProps) {
     const host = useCompliance(bridge, workspaceId);
+    const asked = useWaiting(waiting, readOnly === null ? onAnswerWaiting : undefined, host);
     const { reading } = host;
     if (reading.state === 'reading') {
         return <Reading />;
@@ -94,7 +105,8 @@ function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpen
     const { scope } = reading;
     return (
         <div data-compliance-ready={workspaceId} className="flex max-w-3xl flex-col gap-4">
-            {host.unsaved ? <NotSaved what={host.unsaved} host={host} touch={touch} /> : null}
+            <Waits asked={asked} unsaved={host.unsaved} touch={touch} />
+            {host.unsaved && !(host.unsaved.held && asked.item) ? <NotSaved what={host.unsaved} host={host} touch={touch} /> : null}
             {scope.profile.state === 'not_known' ? <NotKnown reason={scope.profile.reason} host={host} touch={touch} onOpenFile={onOpenFile} ask={readOnly === null ? ask : undefined} /> : <Scoped host={host} scope={scope} readOnly={readOnly} touch={touch} />}
         </div>
     );
@@ -302,7 +314,126 @@ function NotKnown({ reason, host, touch, onOpenFile, ask }: { reason: string; ho
     );
 }
 
-/** An answer the host did not save, kept in view above the list. The person's choice to write anyway (#511) goes beside Try again. */
+interface Asked {
+    /** What waits, until the host did what was chosen. */
+    readonly item: DeckItem | null;
+    /** Absent: this person may not choose. */
+    readonly give: ((optionId: string) => void) | undefined;
+    readonly busy: string | null;
+    readonly failed: { readonly itemId: string; readonly optionId: string; readonly why: string } | null;
+    /** What became of the last choice. */
+    readonly done: Settled | null;
+    readonly putAway: () => void;
+}
+
+/** `carriedOut`: the host did it for this press. If not, the item was answered already; `retried`: maybe by this page's own first try. */
+interface Settled {
+    readonly itemId: string;
+    readonly optionId: string;
+    readonly carriedOut: boolean;
+    readonly retried: boolean;
+}
+
+/** The person's choice, from the press until the host did it or said why not. */
+function useWaiting(item: DeckItem | null, onAnswer: ComplianceBodyProps['onAnswerWaiting'], host: Compliance): Asked {
+    const [busy, setBusy] = useState<string | null>(null);
+    const [failed, setFailed] = useState<Asked['failed']>(null);
+    const [done, setDone] = useState<Settled | null>(null);
+    const live = useRef(true);
+    useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+    const { settled, saving } = host;
+    // Gone from the host's Deck: chosen here or on the Dashboard, on any machine. The host says so once it is written.
+    const had = useRef<string | null>(null);
+    const id = item?.id ?? null;
+    useEffect(() => {
+        const last = had.current;
+        had.current = id;
+        if (last === null || id !== null) return;
+        // It waited on after that failure, as another item, and is answered now.
+        setFailed((now) => (now !== null && now.itemId !== last ? null : now));
+        settled();
+    }, [id, settled]);
+    // Another item took its place: what became of the old one is not said of it.
+    useEffect(() => { if (id !== null) setDone((now) => (now !== null && now.itemId !== id ? null : now)); }, [id, done]);
+    // The next answer is the next thing to say something about.
+    useEffect(() => { if (saving !== null) { setDone(null); setFailed(null); } }, [saving]);
+    const give = item === null || !onAnswer ? undefined : (optionId: string): void => {
+        if (busy !== null) return;
+        const retried = failed?.itemId === item.id;
+        setBusy(optionId);
+        setFailed(null);
+        setDone(null);
+        void onAnswer(item, optionId).then((got) => {
+            if (!live.current) return;
+            setBusy(null);
+            if (got.state === 'failed') { setFailed({ itemId: item.id, optionId, why: got.why }); return; }
+            setDone({ itemId: item.id, optionId, carriedOut: got.state === 'done', retried });
+            settled();
+        });
+    };
+    // Answered, and the host's word that it is gone is on its way.
+    const shown = done !== null && done.itemId === id ? null : item;
+    return { item: shown, give, busy, failed, done: shown === null && failed === null ? done : null, putAway: () => { setFailed(null); setDone(null); } };
+}
+
+const OPTION_ICON: Readonly<Record<string, string>> = { [COMPLIANCE_IGNORE_OPTION]: 'eye-off', [COMPLIANCE_UNTRACK_OPTION]: 'git-branch', [COMPLIANCE_WRITE_OPTION]: 'git-commit-horizontal', [COMPLIANCE_DROP_OPTION]: 'x' };
+const DONE: Readonly<Record<string, string>> = {
+    [COMPLIANCE_IGNORE_OPTION]: 'Saved. Git leaves these files out.',
+    [COMPLIANCE_UNTRACK_OPTION]: 'Saved. The files stay on this machine; the next commit is yours to make, pulling it deletes them from other people\'s copies, and earlier commits still have them.',
+    [COMPLIANCE_WRITE_OPTION]: 'Saved. Git will commit these files.',
+    [COMPLIANCE_DROP_OPTION]: 'Nothing was saved.',
+};
+/** For an item that waited no longer. Which way it was answered is not known here, so it is not said. */
+const ELSEWHERE = 'This was already answered somewhere else, so your choice changed nothing. The page shows what holds now.';
+const ALREADY = 'This was already answered. The page shows what holds now.';
+
+/** The host's warning, in its words and with its options. */
+function Waits({ asked, unsaved, touch }: { asked: Asked; unsaved: Unsaved | null; touch: boolean }) {
+    const { item, give, busy, failed, done } = asked;
+    const size = touch ? 'md' : 'xs';
+    if (item === null) {
+        if (failed !== null) {
+            return (
+                <Callout color="amber" icon={<Icon name="circle-alert" size="sm" />} role="alert" data-waiting-failed="">
+                    <p className="font-medium">Not saved</p>
+                    <p className="text-[13px]">{failed.why}</p>
+                    <Actions><Button size={size} variant="ghost" type="button" data-action="put-away-waiting" onClick={asked.putAway} className={thumb(touch)}>OK</Button></Actions>
+                </Callout>
+            );
+        }
+        if (done === null) return null;
+        return (
+            <p role="status" {...(done.carriedOut ? { 'data-compliance-settled': done.optionId } : { 'data-compliance-elsewhere': '' })} className="flex items-center gap-2 text-[13px] text-[var(--fg-2)]">
+                <Icon name="info" size="sm" /><span>{done.carriedOut ? DONE[done.optionId] ?? 'Done.' : done.retried ? ALREADY : ELSEWHERE}</span>
+            </p>
+        );
+    }
+    // The host's item starts with why the last answer did not do it. That is said once, in its own line.
+    const why = failed !== null && item.why?.startsWith(failed.why) ? item.why.slice(failed.why.length).trim() : item.why;
+    const options = item.answer.kind === 'inline' ? item.answer.options : [];
+    return (
+        <div className="sticky top-0 z-10 rounded-lg bg-[var(--bg-0)]">
+            <Callout color="amber" icon={<Icon name="pause" size="sm" />} role="alert" data-compliance-waiting={item.id} aria-busy={busy !== null}>
+                <p className="font-medium">{item.title}</p>
+                {unsaved?.held ? <p className="text-[13px]">{`${unsaved.question.ask} ${unsaved.answer === null ? 'Taken back' : WORD[unsaved.answer]}.`}</p> : null}
+                {failed !== null ? <p data-waiting-failed="" className="text-[13px] text-[var(--danger)]">{failed.why}</p> : null}
+                {give ? (
+                    <>
+                        <p className="text-[13px]">{why}</p>
+                        <Actions>
+                            {options.map((o) => (
+                                <Button key={o.id} size={size} type="button" icon={failed?.optionId === o.id ? 'refresh-cw' : OPTION_ICON[o.id] ?? 'circle-help'} data-waiting-option={o.id} aria-label={failed?.optionId === o.id ? `Retry: ${o.label}` : undefined}
+                                    disabled={busy !== null} loading={busy === o.id} aria-busy={busy === o.id} onClick={() => give(o.id)} className={thumb(touch)}>{failed?.optionId === o.id ? 'Retry' : o.label}</Button>
+                            ))}
+                        </Actions>
+                    </>
+                ) : <p className="text-[13px]">Not saved yet. The owner of this Genie chooses what happens.</p>}
+            </Callout>
+        </div>
+    );
+}
+
+/** An answer the host did not save, kept in view above the list. Held, it is in {@link Waits} once the host's item is here. */
 function NotSaved({ what, host, touch }: { what: Unsaved; host: Compliance; touch: boolean }) {
     const { question, answer } = what;
     const busy = host.saving !== null;

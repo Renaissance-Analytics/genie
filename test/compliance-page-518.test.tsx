@@ -282,7 +282,7 @@ describe('what applies, what does not and why', () => {
 });
 
 describe('a save that does not go through', () => {
-    it('is held with its reason and what to do; tried again once that is done, it goes', async () => {
+    it('that waits for the host\'s owner is said with why (a page that may not decide it: compliance-warning-519 is the one that may); once git ignores it, it goes', async () => {
         git = 'not-ignored';
         await page();
         await click(at('[data-compliance-next] [data-answer="yes"]'));
