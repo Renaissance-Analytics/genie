@@ -1,9 +1,9 @@
 import { Badge, Button, Callout, Card, Icon, Select, Skeleton } from '@particle-academy/react-fancy';
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
-import { PROFILE_PATH, type AnsweredBy, type YesNo } from '../../core/compliance/profile.js';
+import { helpFor, PROFILE_PATH, type AnsweredBy, type YesNo } from '../../core/compliance/profile.js';
 import type { AnsweredQuestion, ObligationStanding, RuledOut } from '../../core/compliance/scope.js';
 import type { Obligation, ObligationNature } from '../../core/compliance/types.js';
-import { complianceView, nextQuestion, type AskedQuestion, type ComplianceBridge, type LeftOutGroup, type RecordReply } from '../../core/compliance-view.js';
+import { complianceView, mendWords, nextQuestion, type AskedQuestion, type ComplianceBridge, type LeftOutGroup, type RecordReply } from '../../core/compliance-view.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
 import { useCompliance, type Answering, type Compliance, type Unsaved } from '../use-compliance.js';
 
@@ -77,7 +77,7 @@ export function ComplianceBody(props: ComplianceBodyProps) {
 
 const Reading = () => <div data-skeleton="" className="flex max-w-3xl flex-col gap-2">{[70, 60, 50].map((w) => <Skeleton key={w} shape="text" width={`${w}%`} />)}</div>;
 
-function Workspace({ bridge, workspaceId, readOnly = null, touch = false }: ComplianceBodyProps) {
+function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpenFile, ask }: ComplianceBodyProps) {
     const host = useCompliance(bridge, workspaceId);
     const { reading } = host;
     if (reading.state === 'reading') {
@@ -95,7 +95,7 @@ function Workspace({ bridge, workspaceId, readOnly = null, touch = false }: Comp
     return (
         <div data-compliance-ready={workspaceId} className="flex max-w-3xl flex-col gap-4">
             {host.unsaved ? <NotSaved what={host.unsaved} host={host} touch={touch} /> : null}
-            {scope.profile.state === 'not_known' ? <NotKnown reason={scope.profile.reason} host={host} touch={touch} /> : <Scoped host={host} scope={scope} readOnly={readOnly} touch={touch} />}
+            {scope.profile.state === 'not_known' ? <NotKnown reason={scope.profile.reason} host={host} touch={touch} onOpenFile={onOpenFile} ask={readOnly === null ? ask : undefined} /> : <Scoped host={host} scope={scope} readOnly={readOnly} touch={touch} />}
         </div>
     );
 }
@@ -284,13 +284,20 @@ const Actions = ({ children }: { children: ReactNode }) => <div className="mt-2 
 const ReadAgain = ({ host, touch }: { host: Compliance; touch: boolean }) => <Button size={touch ? 'md' : 'xs'} type="button" icon="refresh-cw" data-action="read-again" onClick={host.readAgain} className={thumb(touch)}>Read again</Button>;
 
 /** The file is there and cannot be read: what applies is not known, so nothing is listed as if it were. */
-function NotKnown({ reason, host, touch }: { reason: string; host: Compliance; touch: boolean }) {
+function NotKnown({ reason, host, touch, onOpenFile, ask }: { reason: string; host: Compliance; touch: boolean } & Pick<ComplianceBodyProps, 'onOpenFile' | 'ask'>) {
+    const help = helpFor(reason);
+    const size = touch ? 'md' : 'xs';
     return (
         <Callout color="amber" icon={<Icon name="triangle-alert" size="sm" />} role="status" data-compliance-not-known="">
             <p className="font-medium">The answers here cannot be read</p>
             <p className="text-[13px]">{reason}</p>
-            <p className="text-[13px]">Genie left the file as it is: <span className="font-mono">{PROFILE_PATH}</span>. Mend it, then read again.</p>
-            <Actions><ReadAgain host={host} touch={touch} /></Actions>
+            {help === 'conflict' ? <p className="text-[13px]">Usually that is a merge conflict: two sets of answers in one file.</p> : null}
+            <p className="text-[13px]">Genie left the file as it is: <span className="break-all font-mono">{PROFILE_PATH}</span></p>
+            <Actions>
+                {ask && help !== 'none' ? <Button size={size} type="button" icon="bot" data-action="ask-agent" title="Puts the request in its chat. You send it." onClick={() => ask.run(mendWords(reason))} className={thumb(touch)}>{`Ask ${ask.name}`}</Button> : null}
+                {onOpenFile && help !== 'none' ? <Button size={size} type="button" icon="file-text" data-action="open-file" onClick={() => onOpenFile(PROFILE_PATH)} className={thumb(touch)}>Open the file</Button> : null}
+                <ReadAgain host={host} touch={touch} />
+            </Actions>
         </Callout>
     );
 }

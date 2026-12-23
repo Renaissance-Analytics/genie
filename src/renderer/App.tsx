@@ -1076,7 +1076,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
         const only = remote.state?.readonly === true ? 'This link only reads.' : remote.state?.viewOnly === true ? 'This phone only watches.' : null;
         return (
             <MobileCompliance workspaceName={ws?.name ?? view.workspaceId} reconnecting={reconnecting} onBack={() => { window.history.back(); }}>
-                <ComplianceBody bridge={bridge.compliance} workspaceId={view.workspaceId} readOnly={only} touch />
+                <ComplianceBody bridge={bridge.compliance} workspaceId={view.workspaceId} readOnly={only} touch onOpenFile={(path) => go({ kind: 'files', workspaceId: view.workspaceId, path, file: true })} />
             </MobileCompliance>
         );
     }

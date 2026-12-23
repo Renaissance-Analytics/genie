@@ -1,6 +1,6 @@
 import { readOnlyTerminals } from './read-only-terminals.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
-import { routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
+import { chatSubjectInScope, routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { useActivityFeeds } from './use-activity-feeds.js';
 import type { TynnTabHost } from '../core/tynn-pages.js';
@@ -269,9 +269,9 @@ export interface ShellProps {
     loadToolOutput?: ((agentId: string, toolCallId: string) => Promise<ToolOutputReply>) | undefined;
     /** Read one image a sent message kept, from the host (Tynn #642): the chat's pills (messages are drawn only in the chat). */
     loadAttachment?: ((agentId: string, attachmentId: string) => Promise<AttachmentReply>) | undefined;
-    /** The Tynn tab's door to Tynn (genie#1295); absent = no Tynn tab in this window. */
     /** What applies in a workspace (Tynn #518): the host's, in this window or another machine's. */
     compliance?: GenieBridge['compliance'] | undefined;
+    /** The Tynn tab's door to Tynn (genie#1295); absent = no Tynn tab in this window. */
     tynnBoard?: TynnTabHost | undefined;
     /** The Tynn tab's Issues (genie#1295 I1); absent = the tab has no Issues page in this window. */
     tynnIssues?: TynnIssuesHost | undefined;
@@ -587,6 +587,10 @@ export function Shell({
     const visited = parsed.surface === 'compliance' ? parsed.workspaceId : routeWorkspace(route, snapshot.agents);
     const lastVisited = useRef<string | null>(null);
     useEffect(() => { if (visited !== null) lastVisited.current = visited; }, [visited]);
+    const complianceId = parsed.surface === 'compliance' ? complianceWorkspace(parsed.workspaceId, lastVisited.current, awake ?? []) : null;
+    // Whom it can ask: the agent the chat is with when it is of that workspace, else the workspace's default, else its first.
+    const complianceAgent = complianceId === null ? undefined
+        : snapshot.agents.find((a) => a.id === chatSubjectInScope(chatThread?.agentId ?? null, { kind: 'workspace', workspaceId: complianceId, readonly: false }, snapshot.agents, snapshot.workspaces));
     // The open workspace's agents' activity feeds, kept live by the host's pushes — its Dashboard's lanes.
     const activityFeeds = useActivityFeeds(activity, parsed.surface === 'workspace' ? parsed.workspaceId : null);
     const updateState = useUpdateState(updates);
@@ -699,6 +703,12 @@ export function Shell({
         insertSeq.current += 1;
         setChatInsert(planStepInsert(agentId, step, insertSeq.current));
         if (chatThread?.agentId !== agentId && !(parsed.surface === 'agent' && parsed.agentId === agentId)) onNavigate(`genie://agent/${encodeURIComponent(agentId)}`);
+    };
+    /** Compliance asks the workspace's own agent (Tynn #518): the words go into its draft, as a plan step does, and the person sends them. */
+    const askAgent = (agentId: string, text: string, label: string): void => {
+        insertSeq.current += 1;
+        setChatInsert({ agentId, seq: insertSeq.current, pill: { id: `ask-${insertSeq.current}`, text, label }, focus: true });
+        onChatAgent(agentId);
     };
     const onInserted = useCallback((seq: number) => setChatInsert((now) => (now?.seq === seq ? null : now)), []);
     // The SAVED width (the person's), and the width it is DRAWN at: derived from it and the window on every paint and resize,
@@ -1055,7 +1065,9 @@ export function Shell({
                             <ComplianceSurface
                                 bridge={compliance}
                                 workspaces={awake}
-                                workspaceId={complianceWorkspace(parsed.workspaceId, lastVisited.current, awake ?? [])}
+                                workspaceId={complianceId}
+                                ask={complianceAgent ? { name: complianceAgent.name, run: (text) => askAgent(complianceAgent.id, text, 'Mend the compliance profile') } : undefined}
+                                onOpenFile={complianceId === null ? undefined : (path) => onNavigate(openFileRoute(complianceId, path))}
                                 readOnly={readOnly ? 'This link only reads.' : remote?.viewOnly === true ? 'This window only watches.' : null}
                                 onPickWorkspace={(workspaceId) => onNavigate(formatRoute({ ...parsed, workspaceId }))}
                             />

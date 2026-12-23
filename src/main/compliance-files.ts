@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { existsSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
-import { COMPLIANCE_DIR } from '../core/compliance/profile.js';
+import { COMPLIANCE_DIR, FOLDER_AWAY } from '../core/compliance/profile.js';
 import { resolveProgram } from '../core/program-lookup.js';
 import { gitIgnoredOver, type GitIgnoreAnswer } from './dotenv-sync.js';
 import { writeJsonAtomic } from './store.js';
@@ -55,7 +55,7 @@ export class ComplianceFiles {
     /** One of its files. Only no file is `missing`; everything else that is not text is `unreadable`, with why. */
     async read(folder: string, name: string): Promise<FoundText> {
         // A folder that is not there now (a drive that is away) says nothing about what is in it.
-        if (!isFolder(folder)) return unreadable('the workspace\'s folder is not there');
+        if (!isFolder(folder)) return unreadable(FOLDER_AWAY);
         let path: string;
         try {
             path = this.#path(folder, name);

@@ -1,4 +1,4 @@
-import type { YesNo } from './compliance/profile.js';
+import { PROFILE_PATH, type YesNo } from './compliance/profile.js';
 import type { ComplianceScope, ObligationStanding, RuledOut, ScopedRecord } from './compliance/scope.js';
 import type { IsoDate } from './compliance/types.js';
 
@@ -78,6 +78,9 @@ export function complianceView(scope: ComplianceScope): ComplianceView {
         leftOut: [...groups.values()],
     };
 }
+
+/** What an agent is asked about a profile that does not read. It mends the file; the answers stay the person's. */
+export const mendWords = (reason: string): string => `Mend ${PROFILE_PATH} so that Genie can read it again. Genie says: "${reason}" Keep every answer that is in it. Where two versions disagree, ask me which one is right; do not answer for me.`;
 
 /** The question to ask now: the first that was not skipped; when all were, the first again. */
 export function nextQuestion(questions: readonly AskedQuestion[], skipped: ReadonlySet<string>): AskedQuestion | null {
