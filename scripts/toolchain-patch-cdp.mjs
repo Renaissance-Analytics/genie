@@ -19,12 +19,12 @@
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { availableParallelism, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 if (process.env.GENIE_TEST_MACHINE !== '1' && !['genie'].includes(process.env.USERNAME ?? process.env.USER ?? '')) {
     console.error('refusing: this starts Electron and installs PHP; test machines only (GENIE_TEST_MACHINE=1)');
@@ -65,6 +65,21 @@ const env = {
 };
 for (const key of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', 'GENIE_HOME']) delete env[key];
 const electron = createRequire(import.meta.url)('electron');
+
+// A PHP site is served by Genie's own Caddy. The row fetches the pinned one (scripts/fetch-caddy.ts writes build/runtime/); it is
+// put beside this tree's Electron, where an unpackaged app looks (process.resourcesPath/runtime), and taken out at the end. On
+// Linux :443 is made bindable without root, as in scripts/dashboard-notices-cdp.mjs.
+const fetchedCaddy = join('build', 'runtime', WIN ? 'caddy.exe' : 'caddy');
+if (!existsSync(fetchedCaddy)) { console.log(`### toolchain-patch caddy-is-there=FAIL  none at ${fetchedCaddy}`); console.log('### toolchain-patch=FAIL  failed: caddy-is-there'); process.exit(1); }
+const caddyDir = join(dirname(electron), 'resources', 'runtime');
+const placedCaddy = join(caddyDir, WIN ? 'caddy.exe' : 'caddy');
+mkdirSync(caddyDir, { recursive: true });
+copyFileSync(fetchedCaddy, placedCaddy);
+if (!WIN) {
+    chmodSync(placedCaddy, 0o755);
+    const ports = spawnSync('sudo', ['-n', 'sysctl', '-w', 'net.ipv4.ip_unprivileged_port_start=0'], { encoding: 'utf8' });
+    note(`ports: ${(ports.stdout || ports.stderr || '').trim()}`);
+}
 
 function launch() {
     const out = openSync(log, 'a');
@@ -364,6 +379,7 @@ try {
     const life = join(runtime, 'lifecycle.log');
     if (existsSync(life)) for (const line of readFileSync(life, 'utf8').split(/\r?\n/).filter((l) => /older patches/.test(l))) note(`log: ${line}`);
     await stop(app);
+    try { rmSync(placedCaddy, { force: true, maxRetries: 10, retryDelay: 500 }); } catch (error) { problems.push(`its Caddy is still in use: ${String(error)}`); }
     for (const p of problems) check(false, 'ended-what-it-started', p);
     if (failures.length > 0 && existsSync(log)) console.log(readFileSync(log, 'utf8').slice(-3000));
     try { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch { /* the runner cleans up */ }
