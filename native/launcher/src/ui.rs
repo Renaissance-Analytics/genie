@@ -349,9 +349,9 @@ enum Resident {
     /// L6: the Updates window opened (or brought forward).
     ShowUpdates(std::sync::Arc<crate::control::Context>),
     /// L6: what the open Updates window shows now.
+    UpdatesView(Value),
     /// A VM row's click on the Updates window's page.
     ClickUpdates(String),
-    UpdatesView(Value),
     /// #1514: the tray panel opened for a click at this point (physical; the pointer when `None`), or closed when open.
     ShowPanel(std::sync::Arc<crate::control::Context>, Value, Option<(i32, i32)>),
     /// #1515: the launch pad opened (or brought forward).
