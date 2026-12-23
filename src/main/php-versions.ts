@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { phpAdvisoryText } from '../core/php-advisories.js';
 import { catalogLine, catalogVersions, currentPhpCatalog } from '../core/php-releases.js';
 import {
-    PHP_VERSION,
+    PHP_PIN,
     compareVersionsDesc,
     vcRuntimeFor,
     VC_RUNTIME_FOR_TOOLSET,
@@ -207,7 +207,7 @@ export function resolvePhpCgi(pin: string | undefined, ports: PhpCgiPorts): { ok
         if (dir === null || !ports.toolchainPhp) return { ok: true, command: 'php-cgi' };
         return { ok: true, command: [`${dir}\\php-cgi.exe`, ...toolchainOpcacheFlags(dir, ports.toolchainPhp.cacheDir)].map(commandWord).join(' ') };
     }
-    if (!PHP_VERSION.test(pin)) return { ok: false, reason: `this site is pinned to "${pin}", which is not a PHP version (8, 8.3 or 8.3.35)` };
+    if (!PHP_PIN.test(pin)) return { ok: false, reason: `this site is pinned to "${pin}", which is not a PHP version (8, 8.3 or 8.3.35)` };
     const managed = managedPhp(ports);
     const found = pickPinned(managed, pin);
     if (!found) return { ok: false, reason: missingPinReason(pin, managed, ports.platform) };
@@ -226,7 +226,7 @@ export function refreshManagedIni(pin: string | undefined, ports: PhpCgiPorts): 
         if (ports.toolchainPhp && toolchainCgiDir(ports) !== null) ports.fs.mkdirp(ports.toolchainPhp.cacheDir);
         return;
     }
-    if (!PHP_VERSION.test(pin)) return;
+    if (!PHP_PIN.test(pin)) return;
     const found = pickPinned(managedPhp(ports), pin);
     if (!found) return;
     ports.fs.writeText(join(found.dir, 'php.ini'), managedIniText(found.dir, ports.platform, ports, ports.ca?.current() ?? null));
