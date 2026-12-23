@@ -1,5 +1,5 @@
 import { LANG_LABEL } from '../core/toolchain-defaults.js';
-import type { RepairOutcome, ToolStatus } from '../core/toolchain.js';
+import { updateTarget, type RepairOutcome, type ToolStatus } from '../core/toolchain.js';
 import { updateRisk } from '../core/toolchain-risk.js';
 import { DOCKER_DAEMON_WORDS } from '../core/docker-engine.js';
 import type { FeatureAction, ToolchainRefusal, ToolchainSection } from '../renderer/features.js';
@@ -7,7 +7,7 @@ import type { FeaturePorts, FeatureState } from './feature-ipc.js';
 import { sitePins, type HostingFeatureServices } from './feature-hosting.js';
 import type { SitePin } from './php-versions.js';
 import { vcRuntimeOutcomeText } from '../core/php-versions.js';
-import { shouldCheckUpdates } from './toolchain-prober.js';
+import { shouldCheckUpdates } from '../core/toolchain-indexes.js';
 import type { InstallOutcome } from './toolchain-ops.js';
 import type { SystemUpdateOffer } from '../core/pacman.js';
 
@@ -233,7 +233,7 @@ type CheckRows = Record<string, NonNullable<ToolchainSection['checkRun']>['rows'
 /** What one tool's fresh status says for its row: the five states of the check. */
 function checkStateOf(status: ToolStatus): CheckRows[string] {
     if (status.tone === 'up-to-date') return { state: 'up-to-date' };
-    if (status.tone === 'update-available' || status.tone === 'security-update') return { state: 'update-available' };
+    if (updateTarget(status) !== null || status.tone === 'update-available' || status.tone === 'security-update') return { state: 'update-available' };
     if (status.tone === 'broken') return { state: 'failed', reason: status.problem ?? 'it could not run' };
     if (status.tone === 'not-installed') return { state: 'failed', reason: 'it did not answer' };
     return { state: 'failed', reason: 'no source could name its newest version' };
@@ -302,7 +302,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             checkControl.stop = false;
             const rows: CheckRows = {};
             let statuses = [...(state.toolStatuses ?? [])];
-            const targets = statuses.filter((t) => t.installed !== null).map((t) => t.tool);
+            const targets = statuses.filter((t) => t.installed !== null && (action.tool === undefined || t.tool === action.tool)).map((t) => t.tool);
             for (const tool of targets) rows[tool] = { state: 'waiting' };
             const publish = (running: boolean) => {
                 next.toolchainCheckRun = { running, rows: { ...rows } };
@@ -333,7 +333,8 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 checkControl.stop = false;
             }
             next.toolStatuses = statuses;
-            if (!stopped) next.toolchainCheckedAt = tc.now();
+            // One row's Check now (Tynn #1241) is not a check of them all.
+            if (!stopped && action.tool === undefined) next.toolchainCheckedAt = tc.now();
             publish(false);
             break;
         }

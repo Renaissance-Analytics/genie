@@ -1,9 +1,11 @@
 import { Avatar, Badge, Button, Callout, Icon, Popover, Progress } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState } from 'react';
+import { switchingWords, type MoveAfter } from '../../core/account-move.js';
 import { activeAccountOf, chooseWords, type AccountView, type AccountWindowRow, type ProviderAccountsView } from '../../core/accounts-view.js';
 import { shortDateTime } from '../../core/clock-words.js';
 import { limitLevel, usedPct, usedWords, resetsIn, windowWords, type LimitLevel, type WindowReading } from '../../core/headroom.js';
 import { offerWords, targetWords, type SwitchOffer } from '../../core/switch-offer.js';
+import { planName } from '../../core/plan-name.js';
 import { rankSwitchNext } from '../../core/switch-next.js';
 import { AccountFailure } from './AccountFailure.js';
 import { SettingsLeftBehind } from './AccountSettingsFollow.js';
@@ -198,21 +200,16 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                     ) : null}
                     {view.stillOn && view.stillOn.length > 0 ? (
                         /*
-                         * AGENTS NOT YET ON THE ACTIVE ACCOUNT (Tynn #1084). One that moves at its next idle says so, and Restart moves it
-                         * now on its conversation. One whose conversation cannot move STAYS, and says why; its Restart starts it fresh
-                         * on the active account, a new conversation, asked first.
+                         * AGENTS NOT YET ON THE ACTIVE ACCOUNT (Tynn #1084). One that moves does so by itself, within moments (Tynn #1248):
+                         * said, with nothing to press. One whose chat Genie could not look for STAYS, and says why; its Restart starts it fresh
+                         * on the active account, a new chat, asked first.
                          */
                         <Callout color="amber" icon={<Icon name="info" size="sm" />} data-accounts-still-on="">
-                            {view.stillOn.filter((s) => s.stays === undefined).map((s) => <p key={`${s.accountId}|moves`}>{`${s.count} ${s.count === 1 ? 'agent' : 'agents'} still on ${s.label} until idle`}</p>)}
+                            {[undefined, 'answer', 'message', 'account'].map((after) => { const n = view.stillOn!.filter((s) => s.stays === undefined && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
                             {view.stillOn.filter((s) => s.stays !== undefined).map((s) => <p key={`${s.accountId}|${s.stays}`}>{`${s.count} ${s.count === 1 ? 'agent stays' : 'agents stay'} on ${s.label}: ${s.stays}`}</p>)}
-                            {onAccountsAct ? (
+                            {onAccountsAct && view.stillOn.some((s) => s.stays !== undefined) ? (
                                 <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                    {view.stillOn.some((s) => s.stays === undefined)
-                                        ? <Button type="button" size="xs" icon="rotate-cw" data-action="move-now" onClick={() => { void onAccountsAct({ kind: 'move-now', provider }); }}>{`Restart on ${active.label} now`}</Button>
-                                        : null}
-                                    {view.stillOn.some((s) => s.stays !== undefined)
-                                        ? <Button type="button" size="xs" icon="rotate-cw" data-action="move-now" data-fresh="true" onClick={() => setAskFresh(true)}>{`Restart on ${active.label} now`}</Button>
-                                        : null}
+                                    <Button type="button" size="xs" icon="rotate-cw" data-action="move-now" data-fresh="true" onClick={() => setAskFresh(true)}>{`Restart on ${active.label} now`}</Button>
                                 </div>
                             ) : null}
                             {askFresh && onAccountsAct ? (
@@ -269,8 +266,10 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
 const canSignIn = (a: AccountView): boolean => (a.ownDirectory === true ? a.live?.signedIn !== true : a.provider === 'codex' && a.live?.signedIn === false);
 
 /** The plan chip, only when the plan is known (Tynn #988: a chip reading "unknown" told the person nothing). */
-function PlanChip({ plan }: { plan: string | null }) {
-    return plan ? <Badge size="sm" variant="soft" color="violet" data-account-plan="">{plan}</Badge> : null;
+export function PlanChip({ plan }: { plan: string | null }) {
+    // Named here too (Tynn #1236): a host of an older version sends the raw value.
+    const name = planName(plan);
+    return name ? <Badge size="sm" variant="soft" color="violet" data-account-plan="">{name}</Badge> : null;
 }
 
 /** THE LEFT PANE: the account the chip names, large, with who it is and every window it reported. */

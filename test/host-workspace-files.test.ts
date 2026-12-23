@@ -17,6 +17,7 @@ function rig(start: { id: string; path: string; project?: string }[], signedIn =
     const registryListeners = new Set<() => void>();
     const tynnListeners = new Set<() => void>();
     const mcpListeners = new Set<() => void>();
+    const mayListeners = new Set<(id: string) => void>();
     const fail = new Set<string>();
     const ports: WorkspaceFilesSyncPorts = {
         workspaces: () => workspaces,
@@ -24,6 +25,7 @@ function rig(start: { id: string; path: string; project?: string }[], signedIn =
         tynnSignedIn: () => tynn,
         onTynnChanged: (listener) => { tynnListeners.add(listener); return () => { tynnListeners.delete(listener); }; },
         onMcpServing: (listener) => { mcpListeners.add(listener); return () => { mcpListeners.delete(listener); }; },
+        onMayWrite: (listener) => { mayListeners.add(listener); return () => { mayListeners.delete(listener); }; },
         tynnProject: (id) => workspaces.find((w) => w.id === id)?.project ?? null,
         syncAgentDocs: async (path) => { calls.push(`docs ${path}`); if (fail.has(`docs ${path}`)) throw new Error('disk full'); },
         syncConfig: async (path) => {
@@ -40,7 +42,8 @@ function rig(start: { id: string; path: string; project?: string }[], signedIn =
         touch: () => { for (const l of [...registryListeners]) l(); },
         tynn: (on: boolean) => { tynn = on; for (const l of [...tynnListeners]) l(); },
         serving: () => { for (const l of [...mcpListeners]) l(); },
-        listening: () => registryListeners.size + tynnListeners.size + mcpListeners.size,
+        mayWrite: (id: string) => { for (const l of [...mayListeners]) l(id); },
+        listening: () => registryListeners.size + tynnListeners.size + mcpListeners.size + mayListeners.size,
     };
 }
 
@@ -113,11 +116,22 @@ describe('genie-host keeps every workspace\'s agent files (step 2e-2)', () => {
         expect(r.calls.sort()).toEqual(['config /w/genie', 'config /w/tynn']);
     });
 
+    it('Genie may write into a workspace it wrote nothing into: that one’s protocol and config are written then, and no other’s (Tynn #1231)', async () => {
+        const r = rig([{ id: 'tynn', path: '/w/tynn' }, { id: 'genie', path: '/w/genie' }]);
+        syncWorkspaceFiles(r.ports);
+        await r.settle();
+        r.calls.length = 0;
+        r.mayWrite('genie');
+        r.mayWrite('gone');
+        await r.settle();
+        expect(r.calls.sort()).toEqual(['config /w/genie', 'docs /w/genie']);
+    });
+
     it('stopped, it listens to nothing and writes nothing more', async () => {
         const r = rig([{ id: 'tynn', path: '/w/tynn', project: 'p1' }]);
         const stop = syncWorkspaceFiles(r.ports);
         await r.settle();
-        expect(r.listening()).toBe(3);
+        expect(r.listening()).toBe(4);
         stop();
         expect(r.listening()).toBe(0);
         r.calls.length = 0;

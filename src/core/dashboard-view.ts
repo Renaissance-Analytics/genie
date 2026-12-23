@@ -1,3 +1,4 @@
+import { accountLine, type MoveAfter } from './account-move.js';
 import type { AccountPause } from './account-pause.js';
 import { minutesWords, type StalledTurn } from './hung-call.js';
 import { fullPlanView, type ChatPlanView } from './chat-plan.js';
@@ -79,8 +80,8 @@ export interface AgentRow {
     accountPaused?: AccountPause | null | undefined;
     /** Waiting on the Claude Design login (#1081): said while it is idle. Absent = not waiting. */
     designLogin?: boolean | undefined;
-    /** Tynn #1084: the account it is on, and the one it moves to at its next idle. Absent = not known. */
-    account?: { readonly label: string; readonly movesTo?: string; readonly stays?: string } | undefined;
+    /** Tynn #1084: the account it is on, and the one it moves to (core/account-move.ts). Absent = not known. */
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly restarting?: true; readonly stays?: string } | undefined;
     /** Background shells and tasks still running after its turn ended: it reads Working, not Idle. */
     background?: number | null | undefined;
     id: string;
@@ -438,8 +439,8 @@ export function dashboardGridTemplate(columns: readonly DashboardColumn[]): stri
 export function accountWords(account: AgentRow['account']): { words: string; warn: boolean } | null {
     if (!account) return null;
     if (account.stays) return { words: `Stays on ${account.label}: ${account.stays}`, warn: true };
-    if (account.movesTo) return { words: `On ${account.label} until idle, then ${account.movesTo}`, warn: true };
-    return { words: `On ${account.label}`, warn: false };
+    const { words, warn } = accountLine(account);
+    return { words, warn };
 }
 
 /** What occupies the "current target" column — they are mutually exclusive. */

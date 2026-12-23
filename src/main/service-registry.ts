@@ -8,7 +8,7 @@ import { chooseEngines, containerNameOf, CUSTOM_KINDS, dataVolumeOf, engineKindO
 import { renderSockudoConfig, websocketAppOf } from '../core/websockets.js';
 import { workspaceDnsName, workspaceSqlIdentifier } from '../core/v1-services.js';
 import { runtimeDir } from './paths.js';
-import type { ContainerState, ServiceDriver } from './service-driver.js';
+import type { ContainerState, LeftoverMail, ServiceDriver } from './service-driver.js';
 import { makePrivate, PRIVATE_FILE, readJson, writeJsonAtomic } from './store.js';
 
 /**
@@ -236,11 +236,33 @@ export class ServiceRegistry {
      * same major, with its own container and volume.
      */
     async add(input: { engine: string; major: string; scope: ServiceScope; consent: boolean; workspaceId?: string; custom?: CustomEngineSpec; variant?: string }): Promise<AddResult> {
+        return this.#queued(input);
+    }
+
+    /**
+     * GENIE'S OWN SHARED MAILPIT, THERE AND RUNNING (Tynn #1242): made when it is missing, made again on its kept data when
+     * its container is gone from Docker, started when it is stopped. For the person's Inbox, and for no workspace: it is
+     * recorded with workspaces' slices and none in them, so it is a choice for a workspace only once that workspace adds
+     * or uses it (core/services.ts `chooseEngines`). No env changes, and a Mailpit taken over from Genie 1 is left alone.
+     */
+    async ensureMail(onStep: (step: 'download' | 'start') => void = () => {}): Promise<void> {
+        const major = SERVICE_CATALOG.find((e) => e.engine === 'mailpit')!.majors[0]!;
+        if (!this.#sharedMail()) await this.#queued({ engine: 'mailpit', major, scope: { kind: 'shared' }, consent: true }, { onStep });
+        const mail = this.#sharedMail()!;
+        const now = await this.status(mail.id);
+        if (now.state === 'running') return;
+        if (now.state === 'unknown') throw new Error(now.reason);
+        onStep('start');
+        if (now.state === 'absent') await this.#createMail(mail);
+        await this.start(mail.id);
+    }
+
+    async #queued(input: Parameters<ServiceRegistry['add']>[0], forInbox?: { readonly onStep: (step: 'download' | 'start') => void }): Promise<AddResult> {
         // ONE ADD PER ENGINE AT A TIME (hosting fixes 3.1): two at once both passed the "already there" check below and made
         // one container with two records. The second now runs after the first, and finds it.
         const key = JSON.stringify([input.engine, input.major, input.variant ?? null, input.scope.kind, input.scope.kind === 'dedicated' ? input.scope.workspaceId : null]);
         const ahead = this.#adding.get(key) ?? Promise.resolve();
-        const mine = ahead.catch(() => {}).then(() => this.#add(input));
+        const mine = ahead.catch(() => {}).then(() => this.#add(input, forInbox));
         this.#adding.set(key, mine);
         try {
             return await mine;
@@ -251,7 +273,7 @@ export class ServiceRegistry {
 
     readonly #adding = new Map<string, Promise<AddResult>>();
 
-    async #add(input: { engine: string; major: string; scope: ServiceScope; consent: boolean; workspaceId?: string; custom?: CustomEngineSpec; variant?: string }): Promise<AddResult> {
+    async #add(input: Parameters<ServiceRegistry['add']>[0], forInbox?: { readonly onStep: (step: 'download' | 'start') => void }): Promise<AddResult> {
         const def = SERVICE_CATALOG.find((e) => e.engine === input.engine);
         if (!def) throw new Error(`${input.engine} is not an engine Genie manages`);
         if (def.sharing === 'shared-only' && input.scope.kind !== 'shared') throw new Error(`${input.engine} is a shared service — one per workstation, never per workspace${def.sharedBecause ? `. ${def.sharedBecause}` : ''}`);
@@ -261,17 +283,23 @@ export class ServiceRegistry {
         if (input.custom?.kind !== undefined && !CUSTOM_KINDS.includes(input.custom.kind)) throw new Error(`a custom image cannot be a ${JSON.stringify(input.custom.kind)} (${CUSTOM_KINDS.join(', ')})`);
 
         // BEFORE the adopt-only refusal: asking for the MinIO Genie 1 left is answered with it, not refused.
-        const existing = this.#data.instances.find((i) => i.engine === input.engine && i.version === input.major && (i.variant ?? null) === (input.variant ?? null) && sameScope(i.scope, input.scope));
+        // Two of one name (Genie 1's shared Mailpit and Genie's own, Tynn #1242): the one the workspace is on already, else Genie's own.
+        const same = this.#data.instances.filter((i) => i.engine === input.engine && i.version === input.major && (i.variant ?? null) === (input.variant ?? null) && sameScope(i.scope, input.scope));
+        const own = same.find((i) => i.adopted !== 'v1');
+        const existing = forInbox ? own : (input.workspaceId === undefined ? undefined : same.find((i) => i.slices?.[input.workspaceId!])) ?? own ?? same[0];
         if (existing) return { kind: 'exists', instance: input.workspaceId !== undefined ? await this.#useSlice(existing.id, input.workspaceId) : existing };
         if (def.adoptOnly) throw new Error(`${input.engine} can only be taken over from Genie 1, not added: its images are no longer published`);
 
         await this.#deps.dockerReady?.();
-        const image = await this.#driver.ensureImage(input.custom ? input.custom.image : imageFor(def, input.major, input.variant), { consent: input.consent });
+        const image = await this.#driver.ensureImage(input.custom ? input.custom.image : imageFor(def, input.major, input.variant), { consent: input.consent, ...(forInbox ? { onPull: () => forInbox.onStep('download') } : {}) });
         if (image.kind === 'needs-consent') return { kind: 'needs-consent', image: image.image, note: image.note ?? '' };
 
-        // The ports this name had before it was removed, if nothing else holds them now; else new ones.
         const name = containerNameOf({ scope: input.scope, engine: input.engine, version: input.major, ...(input.variant ? { variant: input.variant } : {}) });
-        const remembered = await this.#rememberedPorts(name, def.surfaces?.map((s) => s.name) ?? []);
+        // Genie Mail G5: a NEW shared Mailpit reads the inbox book from the start (an empty book asks no one for credentials).
+        const mailAuthDir = input.engine === 'mailpit' && input.scope.kind === 'shared' ? this.#deps.mail?.authDir : undefined;
+        const left = mailAuthDir ? await this.#leftoverMail(input.major, mailAuthDir) : null;
+        // The ports this name had before it was removed, if nothing else holds them now; else new ones.
+        const remembered = left ?? await this.#rememberedPorts(name, def.surfaces?.map((s) => s.name) ?? []);
         const publishedPort = remembered?.port ?? this.#deps.allocatePort();
         // Each surface beside the primary gets its own loopback port — Mailpit's web inbox.
         const surfacePorts: Record<string, number> = {};
@@ -283,7 +311,7 @@ export class ServiceRegistry {
         // 2026-10-16 — a new random password could not open the kept volume: "password authentication failed").
         const kept = def.custom ? undefined : this.#data.kept?.[name];
         const admin: EngineAdmin | undefined = tenancy ? (kept?.admin ?? { user: tenancy.adminUser, password: this.#deps.randomPassword() }) : undefined;
-        const credentials: Credentials = kept && !admin ? { ...kept.credentials } : admin || def.config || def.custom
+        const credentials: Credentials = left ? { ...left.credentials } : kept && !admin ? { ...kept.credentials } : admin || def.config || def.custom
             ? {}
             // Redis's `--requirepass`; Meilisearch's master key (its only credential — namespace isolation, as Genie 1's).
             : def.engine === 'redis' || def.engine === 'meilisearch'
@@ -298,8 +326,7 @@ export class ServiceRegistry {
             configFile = this.#configPath(name);
             await this.#files.writeText(configFile, renderSockudoConfig({ port: def.internalPort, apps: Object.values(appSlices).map(websocketAppOf) }));
         }
-        // Genie Mail G5: a NEW shared Mailpit reads the inbox book from the start (an empty book asks no one for credentials).
-        const mailAuthDir = input.engine === 'mailpit' && input.scope.kind === 'shared' ? this.#deps.mail?.authDir : undefined;
+        forInbox?.onStep('start');
         const created = await this.#driver.create({
             engine: input.engine, major: input.major, scope: input.scope, publishedPort, credentials,
             ...(mailAuthDir ? { smtpAuthDir: mailAuthDir } : {}),
@@ -322,11 +349,13 @@ export class ServiceRegistry {
             scope: input.scope,
             publishedPort,
             credentials,
-            active: siblings.length === 0,
+            active: siblings.length === 0 && !forInbox,
             ...(input.variant ? { variant: input.variant } : {}),
             // A kept shared engine's slices are roles in that same data: back with it, never made a second time.
             ...(admin ? { admin, slices: kept?.slices ? { ...kept.slices } : {} } : {}),
             ...(appSlices ? { slices: appSlices } : {}),
+            // Nobody's yet (`ensureMail`): each workspace that comes to it gets a slice, and no other is given its env.
+            ...(forInbox ? { slices: {} } : {}),
             ...(def.surfaces ? { publishedPorts: surfacePorts } : {}),
             ...(mailAuthDir ? { mailAuth: true } : {}),
             ...(input.custom ? { image: input.custom.image, internalPort: input.custom.internalPort, env: { ...input.custom.env }, ...(input.custom.kind !== undefined ? { kind: input.custom.kind } : {}) } : {}),
@@ -340,6 +369,20 @@ export class ServiceRegistry {
         for (const l of this.#startedListeners) l(instance.id);
         if (admin && input.workspaceId !== undefined) return { kind: 'added', instance: await this.#useSlice(instance.id, input.workspaceId) };
         return { kind: 'added', instance };
+    }
+
+    /**
+     * A shared Mailpit this Genie made and was cut off before recording (Tynn #1242). One that ran may hold mail: taken up as
+     * it was made. One that never started held none: it is removed, its volume left, and made anew. `null`: nothing to take
+     * up, and what is not this Genie's, or cannot be had as it is, is left to the driver's `create` to refuse by name.
+     */
+    async #leftoverMail(major: string, smtpAuthDir: string): Promise<NonNullable<LeftoverMail['made']> | null> {
+        const left = await this.#driver.leftoverMail({ major, smtpAuthDir });
+        if (!left) return null;
+        if (!left.ran) { await this.#driver.remove(left.id, { deleteData: false }); return null; }
+        // Held by an engine that is recorded; the ports remembered for this very name are its own.
+        const taken = new Set(this.#data.instances.flatMap((i) => [i.publishedPort, ...Object.values(i.publishedPorts ?? {})]));
+        return left.made && ![left.made.port, ...Object.values(left.made.surfaces)].some((p) => taken.has(p)) ? left.made : null;
     }
 
     /**
@@ -600,16 +643,22 @@ export class ServiceRegistry {
         const name = this.#nameOf(shared.id);
         const running = (await this.#driver.status(name)).state === 'running';
         await this.#driver.remove(name, { deleteData: false, volume: dataVolumeOf(shared) });
-        const created = await this.#driver.create({
-            engine: shared.engine, major: shared.version, scope: shared.scope, publishedPort: shared.publishedPort, credentials: shared.credentials,
-            ...(shared.publishedPorts ? { surfacePorts: shared.publishedPorts } : {}),
-            smtpAuthDir: authDir,
-        });
-        if (!created.ok) throw new Error(`${shared.engine} ${shared.version}: wiring it to the inbox book failed: ${created.reason}`);
-        if (running) await this.#driver.start(created.name);
+        await this.#createMail({ ...shared, mailAuth: true }, 'wiring it to the inbox book failed');
+        if (running) await this.#driver.start(name);
         this.#data = { ...this.#data, instances: this.#data.instances.map((i) => (i.id === shared.id ? { ...i, mailAuth: true } : i)) };
         await this.#flush();
         return true;
+    }
+
+    /** The shared Mailpit's container, from its record: its name, ports, credentials and data; not started. */
+    async #createMail(shared: ServiceInstance, failed = 'its container could not be made again'): Promise<void> {
+        const authDir = shared.mailAuth === true ? this.#deps.mail?.authDir : undefined;
+        const created = await this.#driver.create({
+            engine: shared.engine, major: shared.version, scope: shared.scope, publishedPort: shared.publishedPort, credentials: shared.credentials,
+            ...(shared.publishedPorts ? { surfacePorts: shared.publishedPorts } : {}),
+            ...(authDir ? { smtpAuthDir: authDir } : {}),
+        });
+        if (!created.ok) throw new Error(`${shared.engine} ${shared.version}: ${failed}: ${created.reason}`);
     }
 
     /** Restart Genie's shared Mailpit so it reads the inbox book again (G1's finding 7). A stopped one reads it when started. */

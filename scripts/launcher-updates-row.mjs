@@ -51,6 +51,12 @@
  *   on Linux ~/.local/bin/genie points at <code root>/launcher/<NEW>/genie, on Windows Genie.exe holds the NEW bytes and
  *   Genie.exe.old is cleared. The tray after the handover is photographed (tray-after-handover-<os>.png).
  *
+ * launcher-first  (Tynn #1234) With 14 agents. The feed offers all four NEW, the launcher the second one above. The Updates window's
+ *   own Update all is clicked, once (its page's button, through launcher.uiProbe). Then: a new launcher answers and says that it
+ *   goes on with what the old one was asked; the Updates window is back (launcher-first-taken-over-<os>.png); launcher, client,
+ *   browser and host all end at NEW with nothing else asked; every agent came back once. The list before the click, the host's
+ *   update and the end are photographed too (launcher-first-{ready,host,done}-<os>.png).
+ *
  * version-skew  (Tynn #1058 L8: "the previous published client against the new host and the reverse, as real processes").
  *   The feed offers client and host NEW. The client NEW is applied alone; the INSTALLED client program of NEW
  *   (<code root>/client/<NEW>/genie-client, by its own path, its debugger port and page probe on) is run against the host OLD
@@ -114,7 +120,7 @@ import { dirname, join, resolve } from 'node:path';
  *                              never serves: the launcher ends it and goes back. Three agents, a kept process and a site must
  *                              all run again, with no safe mode, and the screen says each agent's real state.
  */
-const ROWS = ['client-only-update', 'host-update', 'host-update-rollback', 'host-update-slow-tools', 'host-update-rollback-hung', 'launcher-self-update', 'version-skew'];
+const ROWS = ['client-only-update', 'host-update', 'host-update-rollback', 'host-update-slow-tools', 'host-update-rollback-hung', 'launcher-self-update', 'launcher-first', 'version-skew'];
 /** How the NEW host fails: it exits at once, or it never serves. */
 const HOST_BREAKS = { 'host-update-rollback': 'exit', 'host-update-rollback-hung': 'hang' };
 const ROW = (() => { const i = process.argv.indexOf('--row'); return i > 0 ? process.argv[i + 1] : null; })();
@@ -150,9 +156,10 @@ step('0.4', `the run's throwaway signing key (${KEY_DIR}) is the one the launche
 if (!PEM || !PUB) refuse(`no throwaway key in ${KEY_DIR} (the package-tracks row writes it)`);
 try { if (publicKeyOf(PEM) !== PUB) refuse(`the signing key in ${KEY_DIR} is not the public key beside it`); } catch (e) { refuse(`the throwaway key cannot sign: ${e.message}`); }
 const NEW_LAUNCHER = process.env.LAUNCHER_ROW_NEW_LAUNCHER ? resolve(process.env.LAUNCHER_ROW_NEW_LAUNCHER) : null;
-if (ROW === 'launcher-self-update') {
+const LAUNCHER_MOVES = ROW === 'launcher-self-update' || ROW === 'launcher-first';
+if (LAUNCHER_MOVES) {
     step('0.5', `the second launcher (${NEW_LAUNCHER}) says it is build ${NEW}`);
-    if (!NEW_LAUNCHER || !existsSync(NEW_LAUNCHER)) refuse(`launcher-self-update needs LAUNCHER_ROW_NEW_LAUNCHER, a launcher built with GENIE_TRACK_BUILD=${NEW} (${NEW_LAUNCHER})`);
+    if (!NEW_LAUNCHER || !existsSync(NEW_LAUNCHER)) refuse(`${ROW} needs LAUNCHER_ROW_NEW_LAUNCHER, a launcher built with GENIE_TRACK_BUILD=${NEW} (${NEW_LAUNCHER})`);
     const said = spawnSync(NEW_LAUNCHER, ['version'], { encoding: 'utf8', timeout: SYNC_MS, windowsHide: true });
     if (String(said.stdout ?? '').trim() !== NEW) refuse(`${NEW_LAUNCHER} says it is build ${JSON.stringify(String(said.stdout ?? '').trim())}, not ${NEW}: it was not built for this row`);
 }
@@ -171,7 +178,7 @@ const LAUNCHER_LOG = join(OUT, 'launcher.log');
 const LAUNCHER_TREE = join(TREES, 'launcher', WIN ? 'Genie.exe' : 'genie');
 const STUB = join(process.cwd(), 'scripts', 'stub-codex.mjs');
 const TICKER = join(tmpdir(), 'genie-stub-codex-ticker');
-const AGENTS = 3;
+const AGENTS = ROW === 'launcher-first' ? 14 : 3;
 let PORT = Number(process.env.CDP_PORT ?? 9401);
 const DEADLINE_MS = Number(process.env.LAUNCHER_ROW_DEADLINE_MS ?? 1_200_000);
 /** The phases in which the Updates window says "Updating the host" (updates.html `busy`). */
@@ -349,6 +356,7 @@ function finish() {
         'host-update-slow-tools': `a launcher that waits a minute in all took the host ${OLD} -> ${NEW} with a 90 s tool update due; the agents started once it had ended, each once`,
         'host-update-rollback-hung': `a host ${NEW} that never served was ended and Genie went back to ${OLD}, not in safe mode; the agents, the kept process and the site all run again`,
         'launcher-self-update': `the launcher ${OLD} handed its endpoint to ${NEW}; the host and every provider kept their pids`,
+        'launcher-first': `one click on Update all took the launcher ${OLD} -> ${NEW} first, and the new one took the client, the browser and the host there; ${AGENTS} agents came back once`,
         'version-skew': `the installed client ${NEW} ran against the installed host ${OLD}, and the client ${OLD} against the host ${NEW}, a turn streamed both ways in each`,
     }[ROW];
     console.log(`\n[${since()}] ${ROW.toUpperCase()} (LAUNCHER L6) — measured: ${words}.`);
@@ -421,6 +429,7 @@ try {
         await offer('host', await brokenHostPackage());
     } else {
         await offer('launcher', await newLauncherPackage());
+        if (ROW === 'launcher-first') for (const track of ['client', 'browser', 'host']) await offer(track, await newPackage(track));
     }
 } catch (error) {
     refuse(`the NEW packages could not be made: ${String(error?.message ?? error).slice(0, 400)}`);
@@ -512,7 +521,7 @@ function controls(session) {
     check(alive(hostPid) && /host\.js/.test(commandLine(hostPid)), '5. CONTROL: host.json names a LIVE genie-host process', `pid ${hostPid}: ${commandLine(hostPid).slice(0, 160)}`);
     check(hostPid === ensured.value.pid, '6. CONTROL: it is the host the launcher started', `${ensured.value.pid} / ${hostPid}`);
     const pids = agents.map((ag) => ag.pid);
-    check(new Set(pids).size === AGENTS, '7. CONTROL: three DIFFERENT provider pids', JSON.stringify(pids));
+    check(new Set(pids).size === AGENTS, `7. CONTROL: ${AGENTS} DIFFERENT provider pids`, JSON.stringify(pids));
     for (const ag of agents) check(alive(ag.pid) && /stub-codex/.test(commandLine(ag.pid)), `8. CONTROL: ${ag.name}'s provider pid ${ag.pid} is a LIVE stub-codex process`, commandLine(ag.pid).slice(0, 120));
     check(alive(session.app.pid), '9. CONTROL: the client process is alive', `pid ${session.app.pid}`);
 }
@@ -1093,6 +1102,74 @@ async function launcherSelfUpdate() {
     check(menu.ok, '15. the new launcher answers its tray probe', menu.reason ?? (menu.value?.items ?? []).join(' | '));
 }
 
+/** Tynn #1234: one click on Update all, and all four end at NEW, the launcher first. */
+async function launcherFirst() {
+    const shownIn = (text) => (text.match(/the Updates window is shown/g) ?? []).length;
+    step('10', 'launcher.check: all four made READY (≤ 600 s)');
+    const checked = await wireCall(RUNTIME, 'launcher.check', [{ tools: false }], 600_000);
+    const all = ['launcher', 'host', 'client', 'browser'];
+    check(checked.ok && all.every((t) => trackRow(checked.value, t)?.state === 'ready' && trackRow(checked.value, t)?.offer?.build === NEW), `10. launcher, host, client and browser ${NEW} are READY`, checked.reason ?? JSON.stringify(checked.value?.tracks));
+    check(checked.value?.tracks?.[0]?.track === 'launcher', '10a. the launcher is at the top of the list', JSON.stringify((checked.value?.tracks ?? []).map((t) => t.track)));
+
+    step('11', "the tray's Updates: the launcher's Updates window (photographed)");
+    const opened = shownIn(readOr(LAUNCHER_LOG));
+    await wireCall(RUNTIME, 'launcher.trayAct', [{ action: 'updates' }], 15_000);
+    check(await until(() => (shownIn(readOr(LAUNCHER_LOG)) > opened ? true : null), 30_000) === true, '11. the Updates window is open', readOr(LAUNCHER_LOG).slice(-300));
+    await sleep(2_000);
+    shot(`launcher-first-ready-${OS}.png`);
+
+    step('12', "one click on the window's own Update all");
+    const oldLauncher = launcherPid();
+    const everyBefore = new Set(((await processesNamed('stub-codex')) ?? []).map((p) => p.key));
+    const ownLogAt = readOr(LAUNCHER_OWN_LOG).length;
+    const watch = watchUpdate();
+    const click = await wireCall(RUNTIME, 'launcher.uiProbe', [{ surface: 'updates', click: 'all' }], 15_000);
+    check(click.ok && click.value?.clicked === true, '12. Update all was clicked', click.reason ?? JSON.stringify(click.value));
+
+    step('13', 'a new launcher answers, and goes on with what the old one was asked (≤ 90 s)');
+    const next = await until(() => { const p = launcherPid(); return p && p !== oldLauncher && alive(p) ? p : null; }, 90_000, 100);
+    if (next) launcherPids.add(next);
+    check(next !== null, '13a. the launcher moved', `${oldLauncher} → ${launcherPid()}`);
+    const own = () => readOr(LAUNCHER_OWN_LOG).slice(ownLogAt);
+    const goesOn = `going on with what the launcher ${oldLauncher} was asked: client, browser, host`;
+    check(await until(() => (own().includes(goesOn) ? true : null), 60_000, 200) === true, '13b. the NEW launcher had the client, the browser and the host still to do: it was first', own().split('\n').slice(-8).join(' | '));
+    check(await until(() => (shownIn(own()) > 0 ? true : null), 60_000, 200) === true, '13c. the Updates window is back', own().split('\n').slice(-8).join(' | '));
+    await sleep(1_500);
+    shot(`launcher-first-taken-over-${OS}.png`);
+    const during = await until(() => (BUSY.includes(watch.last()?.phase) ? watch.last() : null), 90_000, 200);
+    check(during !== null && during.to === NEW, `13d. the host's update is under way (${during?.phase})`, JSON.stringify(watch.last()));
+    await sleep(1_500);
+    shot(`launcher-first-host-${OS}.png`);
+
+    step('14', 'the host update ends (≤ 540 s), with nothing else asked');
+    const ended = await until(() => (['done', 'rolled-back', 'failed'].includes(watch.last()?.phase) ? watch.last() : null), 540_000, 1_000);
+    check(ended?.phase === 'done', '14a. the host update ended done', JSON.stringify(ended));
+    const rec = await until(() => { const r = hostRecord(); return r && r.pid !== hostPid && alive(r.pid) ? r : null; }, 60_000) ?? hostRecord();
+    if (Number.isInteger(rec?.pid)) hostPids.add(rec.pid);
+    check(rec?.build === NEW && hostPids.gone(hostPid), `14b. a new host runs ${NEW}, the old one is gone`, JSON.stringify(rec));
+    const st = state();
+    check(all.every((t) => st[t]?.current === NEW), `14c. launcher, host, client and browser are all at ${NEW} after one click`, JSON.stringify(st));
+    check(launcherPid() === next, '14d. the launcher that took over is the one that did it', `${next} / ${launcherPid()}`);
+    check(!existsSync(join(RUNTIME, 'update-asked.json')), '14e. nothing is left asked');
+
+    step('15', `every agent back ONCE: ${AGENTS} providers under the new host (≤ 180 s), then 10 s for a second start to show`);
+    const underNew = async () => { const m = parents(); return providerStarts(((await processesNamed('stub-codex')) ?? []).filter((p) => !everyBefore.has(p.key) && descends(p.pid, rec?.pid ?? -1, m)), new Set([...hostPids, ...spawnHostPids(readOr(HOST_LOG))])).providers; };
+    await until(async () => ((await underNew()).length >= AGENTS ? true : null), 180_000, 2_000);
+    await sleep(10_000);
+    const now = await underNew();
+    for (const p of now) restoredPids.add(p.pid);
+    await watch.stop();
+    check(now.length === AGENTS, `15a. exactly ${AGENTS} new providers run under the new host: one per agent`, `${now.length}: ${JSON.stringify(now.map((p) => p.pid))}`);
+
+    step('16', 'the Updates window at the end (photographed), over the window Genie opened again');
+    const reopened = /Genie opened again after the host's update \((\{.*\})\)/.exec(own());
+    const pid = (() => { try { return reopened ? JSON.parse(reopened[1]).pid : null; } catch { return null; } })();
+    if (Number.isInteger(pid)) installedClientPids.add(pid);
+    await wireCall(RUNTIME, 'launcher.trayAct', [{ action: 'updates' }], 15_000);
+    await sleep(3_000);
+    shot(`launcher-first-done-${OS}.png`);
+}
+
 try {
     a = await openClient({ label: 'first', id: 1, port: PORT, launcherExe: LAUNCHER, hostBuild: OLD });
     keep(a);
@@ -1111,6 +1188,7 @@ try {
     else if (ROW === 'host-update' || ROW === 'host-update-slow-tools') await hostUpdate(null);
     else if (HOST_BREAKS[ROW]) await hostUpdate(HOST_BREAKS[ROW]);
     else if (ROW === 'version-skew') await versionSkew();
+    else if (ROW === 'launcher-first') await launcherFirst();
     else await launcherSelfUpdate();
 } catch (error) {
     check(false, `the run stopped in step ${run.current}`, String(error?.stack ?? error?.message ?? error).split('\n').slice(0, 3).join(' | '));

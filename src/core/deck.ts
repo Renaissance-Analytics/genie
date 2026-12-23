@@ -162,12 +162,13 @@ export function deckCopyText(item: DeckItem, optionId: string): string | null {
  * Why a question's agent no longer waits for it: only its removal from the roster (Tynn #1085). "session ended" and
  * "asked by an earlier run" were reasons until beta.66.1, and closed the owner's open windows at every restart.
  */
-export type StaleReason = 'agent-gone';
+export type StaleReason = 'agent-gone' | 'no-longer-asked';
 
 /** The words a person reads for each reason. */
 export function staleLabel(reason: StaleReason): string {
     switch (reason) {
         case 'agent-gone': return 'agent gone';
+        case 'no-longer-asked': return 'no longer asked';
     }
 }
 
@@ -177,7 +178,8 @@ export function isStale(item: DeckItem): boolean {
 
 /** What "Dismiss all stale" removes: the dismissable questions nobody waits for any more. */
 export function dismissableStale(items: readonly DeckItem[]): readonly DeckItem[] {
-    return items.filter((i) => isDismissable(i) && isStale(i));
+    // One no longer asked has nothing to dismiss: it is here for what the person wrote (Tynn #1250).
+    return items.filter((i) => isDismissable(i) && isStale(i) && i.stale !== 'no-longer-asked');
 }
 
 /** A day, in ms — "Dismiss all older than 1 day" on the Deck's questions band. */
@@ -287,7 +289,7 @@ export function isDismissable(item: DeckItem): boolean {
 
 /** The dismissable questions asked more than `ms` before `now` — what "Dismiss all older than 1 day" would remove. */
 export function dismissableOlderThan(items: readonly DeckItem[], now: number, ms: number): readonly DeckItem[] {
-    return items.filter((i) => isDismissable(i) && now - i.at > ms);
+    return items.filter((i) => isDismissable(i) && now - i.at > ms && i.stale !== 'no-longer-asked');
 }
 
 /** `just now` / `5 min ago` / `2 h ago` / `3 d ago` — how long a question has waited, said the way a person reads it. */

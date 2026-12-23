@@ -52,6 +52,7 @@ import { Workspace, type WorkspaceOpsProps } from './components/Workspace.js';
 import { PanelHostContext } from './components/PluginPane.js';
 import { useArtboardWaiting } from './artboard-waiting.js';
 import { rememberGone } from '../core/waiting.js';
+import { answerGoing, useWithLeftAnswers } from './kept-answers.js';
 import { WorkspaceTabs } from './components/WorkspaceTabs.js';
 import { readPlanOpen, writePlanOpen } from '../core/plan-column.js';
 import { addTab, agentTabsOf, parseTabs, serializeTabs, workspaceViewRoute } from '../core/workspace-tabs.js';
@@ -70,6 +71,7 @@ import { InboxFlyout } from './components/InboxFlyout.js';
 import { GenieMailInbox } from './components/PersonInbox.js';
 import { isPersonInbox, PERSON_INBOX } from '../core/person-inbox.js';
 import { EMPTY_FEATURES, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
+import { pressMailSetup } from './mail-setup.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
 import { TynnTooOldContext, useTynnTooOldFocusRecheck, type TynnTooOldView } from './components/TynnTooOldNotice.js';
 import type { ProviderStatus } from './components/FeatureSurfaces.js';
@@ -181,6 +183,8 @@ export interface ShellProps {
     chatThread: ChatThread | null;
     /** How many lines of the thread the chat shows (core/chat-window.ts), so only those are derived. */
     onChatWindowLines?: ((lines: number) => void) | undefined;
+    /** Ask again for the older messages that could not be read (Tynn #1252). */
+    onChatRetryEarlier?: (() => void) | undefined;
     /** The agents you last chatted with, newest first (`rememberThread`): a workspace's chat opens on the latest there. */
     openedThreads?: readonly string[] | undefined;
     /** The chat subject's session (§4.4): its approval is answered where the composer is; its running turn gets `[Stop]`. */
@@ -470,6 +474,7 @@ export function Shell({
     selectedRowId,
     chatThread,
     onChatWindowLines,
+    onChatRetryEarlier,
     openedThreads,
     chatSession = null, chatRefusal = null,
     onNavigate,
@@ -624,14 +629,23 @@ export function Shell({
     // `installing` progress fills it in. A refused or failed install brings the window back.
     // A DECK ACTION IS NEVER A SILENT NO-OP (Tynn #600): a refused dismiss is said on its item, "Dismiss all" under the header.
     const [deckRefusal, setDeckRefusal] = useState<{ itemId: string; reason: string } | null>(null);
-    const deckAct = (itemId: string, action: FeatureAction): void => {
+    const deckAct = (itemId: string, action: FeatureAction, went?: (ok: boolean) => void): void => {
         setDeckRefusal(null);
-        void Promise.resolve(onFeature(action)).then((outcome) => { if (outcome && !outcome.ok) setDeckRefusal({ itemId, reason: outcome.reason }); });
+        void Promise.resolve(onFeature(action)).then((outcome) => {
+            if (outcome && !outcome.ok) setDeckRefusal({ itemId, reason: outcome.reason });
+            went?.(!outcome || outcome.ok);
+        });
     };
+    // A question's Dismiss, or the words left in one no longer asked, sent by the person: what they wrote is let go only once
+    // it went (Tynn #1250, kept-answers.ts).
+    const dismissQuestion = (item: DeckItem, notes: string[]): void => deckAct(item.id, { kind: 'deck.dismiss', item, notes }, answerGoing(item.id));
+    const tellAgent = (item: DeckItem, text: string): void => { if (item.agentId !== null) deckAct(item.id, { kind: 'inbox.send', to: item.agentId, text }, answerGoing(item.id)); };
     // WHAT THE HOST SAYS IS GONE LEAVES THE DASHBOARD (Tynn issue #770): an answer or Dismiss refused as "no longer waiting"
     // drops the item from the window's list, instead of keeping it on screen with that line in red; it is forgotten once
     // the host's own list no longer carries it.
     const deckItemsNow = snapshot.deckItems ?? NO_DECK_ITEMS;
+    // And one that left while the person was writing in it stays, saying so, until they close it (Tynn #1250).
+    const withLeft = useWithLeftAnswers(snapshot.deckItems);
     const [deckGone, setDeckGone] = useState<ReadonlySet<string>>(() => new Set());
     useEffect(() => {
         setDeckGone((prev) => rememberGone(rememberGone(prev, deckRefusal, deckItemsNow), deckFormRefusal ?? null, deckItemsNow));
@@ -1060,7 +1074,7 @@ export function Shell({
                             onChat={() => onNavigate(formatRoute({ ...parsed, chat: 'genie' }))}
                             // WHAT WAITS ON YOU (Tynn #730): the Deck merged into this board - badges on each agent's row, items under it.
                             waiting={{
-                                items: snapshot.deckItems ?? NO_DECK_ITEMS,
+                                items: withLeft ?? NO_DECK_ITEMS,
                                 signals: { ...snapshot.signals, update: updateState },
                                 answering: answeringApproval,
                                 toastIds,
@@ -1068,12 +1082,13 @@ export function Shell({
                                 onAnswer: (item, optionId, note) => onAnswerDeckItem(item, optionId, note),
                                 onTrustWorkspace: (workspaceId) => trustFromCard(workspaceId)?.() ?? Promise.resolve({ ok: false, reason: 'Genie does not have that workspace here.' }),
                                 onAnswerForm: onAnswerDeckForm,
+                                onTell: tellAgent,
                                 formRefusal: deckRefusal ?? deckFormRefusal ?? null,
                                 gone: deckGone,
                                 busy: deckBusy,
                                 // Dismiss without an answer - one (with the notes written in its form), every stale one shown, or
                                 // every question older than a day; the agents are told (main).
-                                onDismiss: (item, notes) => deckAct(item.id, { kind: 'deck.dismiss', item, notes }),
+                                onDismiss: dismissQuestion,
                                 onDismissStale: (ids) => deckAct('deck:stale', { kind: 'deck.dismissStale', ids }),
                                 onDismissOlder: (olderThanMs) => deckAct('deck:older', { kind: 'deck.dismissOlder', olderThanMs }),
                                 onOpenItem: openItem,
@@ -1347,7 +1362,7 @@ export function Shell({
                         onAnswerForm: onAnswerDeckForm, formRefusal: deckRefusal ?? deckFormRefusal ?? null,
                         // The door `genie://deck?item=<id>` marks the item it names wherever it is: a notice is in its toast now.
                         focusId: parsed.surface === 'dashboard' ? parsed.item ?? null : null, focusRef: noticeFocus, now: Date.now(), busy: deckBusy,
-                        onDismiss: (item, notes) => deckAct(item.id, { kind: 'deck.dismiss', item, notes }),
+                        onDismiss: dismissQuestion,
                         onTrustWorkspace: (workspaceId) => trustFromCard(workspaceId)?.() ?? Promise.resolve({ ok: false, reason: 'Genie does not have that workspace here.' }),
                     }}
                 />
@@ -1386,6 +1401,8 @@ export function Shell({
                         open={personOpen}
                         changed={features.mail?.changed ?? 0}
                         list={() => featureAsk({ kind: 'mail.list' }).then((d) => d.mail?.list ?? { items: [], total: 0, problem: 'Genie Mail is not running here.' })}
+                        setup={features.mail?.setup ?? null}
+                        onSetup={(setup) => pressMailSetup(setup, featureAsk, onNavigate)}
                         read={(id) => featureAsk({ kind: 'mail.read', id }).then((d) => { if (!d.mail?.message) throw new Error('Genie Mail did not answer with that message'); return d.mail.message; })}
                         onClose={() => openInbox(null)}
                     />
@@ -1408,6 +1425,7 @@ export function Shell({
                         insert={chatInsert}
                         onInserted={onInserted}
                         onWindowLines={onChatWindowLines}
+                        onRetryEarlier={onChatRetryEarlier}
                         dockWidth={chatDockDrawn}
                         onDockWidth={setChatDockWidth}
                         contextUsage={chatThread ? composerMeter(chatSession) : null}
@@ -1445,7 +1463,6 @@ export function Shell({
                         onSaveChat={scoped || readOnly ? undefined : onSaveChat}
                         onAccountRetry={chatThread && onAccountRetry && !scoped && chatSession?.accountPaused ? () => onAccountRetry(chatThread.agentId) : undefined}
                         onDesignLogin={chatThread && onDesignLogin && !scoped && chatSession?.designLogin ? () => onDesignLogin(chatThread.agentId) : undefined}
-                        onMoveNow={chatThread && onMoveNow && !scoped && chatSession?.account?.movesTo ? () => onMoveNow(chatThread.agentId) : undefined}
                         onSendAllKept={readOnly ? undefined : onSendAllKept}
                         sending={sendAll ?? null}
                         onSwitchAccount={scoped || readOnly ? undefined : onSwitchToAccount}

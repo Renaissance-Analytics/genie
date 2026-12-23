@@ -23,6 +23,7 @@ export interface DeckOnDashboardProps {
     onNavigate?: ((route: string) => void) | undefined;
     onSignalAction?: ((action: SignalAction) => void) | undefined;
     onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[]) => void) | undefined;
+    onTell?: ((item: DeckItem, text: string) => void) | undefined;
     formRefusal?: { itemId: string; reason: string } | null | undefined;
     focusId?: string | null | undefined;
     onDismiss?: ((item: DeckItem, notes: string[]) => void) | undefined;

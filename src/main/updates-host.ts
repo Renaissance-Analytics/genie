@@ -71,6 +71,8 @@ export interface UpdatesCaller {
      * passed on): it may install with no window open, as the person's own action there.
      */
     readonly launcher?: boolean;
+    /** With `launcher`: a person asked through this host (`host.update`), so the launcher has not updated itself for it yet (Tynn #1234). */
+    readonly launcherFirst?: boolean;
     /**
      * A remote client asked through genie-host's own answers (Tynn #898 step 2d-2b). It may install, or proceed with a drain,
      * on the terms it always had when a window answered for it: while a Genie window is open on this host.
@@ -219,6 +221,8 @@ export class UpdatesService {
     /** Every local window linked now, by its link, with its pid (Tynn #898): each is spared by the teardown and waited for. */
     readonly #windows = new Map<string, number>();
     #failed: UpdateFailedRecord | null;
+    /** The launcher's own update, being waited for before an install. */
+    #first: Promise<void> | null = null;
 
     constructor(options: UpdatesServiceOptions) {
         this.#options = options;
@@ -344,6 +348,8 @@ export class UpdatesService {
                 // answered once the install has STARTED: the drain can take minutes, and ends in the launcher's own swap
                 // (`launcher.apply {track: host, afterPid}`), which is how the launcher hears how it went.
                 if (caller.launcher === true) {
+                    const own = caller.launcherFirst === true ? this.#launcherFirst() : null;
+                    if (own) await own;
                     if (this.#host.state().phase !== 'downloaded') {
                         const checked = await this.#host.check();
                         if (checked.phase !== 'available' && checked.phase !== 'downloaded') throw new Error('There is no update to install.');
@@ -354,6 +360,8 @@ export class UpdatesService {
                     void started;
                     return { installing: true, version: this.#host.state().version };
                 }
+                const own = this.#launcherFirst();
+                if (own) await own;
                 const pid = args[0];
                 this.#windowPids = caller.window && typeof pid === 'number' && Number.isInteger(pid) && pid > 0 ? [pid] : [];
                 return this.#host.install();
@@ -361,6 +369,19 @@ export class UpdatesService {
             default:
                 throw new Error(`Genie’s updater has no ${method}`);
         }
+    }
+
+    /**
+     * THE LAUNCHER FIRST (Tynn #1234), before this host says `installing`: from then on the launcher puts its own update off. Not
+     * for an update of the window alone, which the launcher has nothing to swap for. Two asks at once wait for the same one. `null`: nothing to wait for.
+     */
+    #launcherFirst(): Promise<void> | null {
+        const first = this.#options.port?.launcherFirst;
+        if (first === undefined || this.#host.clientOnly() || this.#host.state().phase === 'installing') return null;
+        this.#first ??= first()
+            .catch((error: unknown) => { this.#log(`updater: the launcher's own update: ${error instanceof Error ? error.message : String(error)}`); })
+            .finally(() => { this.#first = null; });
+        return this.#first;
     }
 
     /** A window's link closed: it is no longer spared, waited for, or counted as a window open here. */

@@ -637,8 +637,11 @@ export class ThreadStore extends FileSessionStore {
     }
 }
 
-/** A file's complete lines, NEWEST FIRST, a chunk at a time. A torn last line is not a line. Nothing when there is no file. */
-export async function* linesFromEndOf(path: string): AsyncGenerator<Buffer[]> {
+/**
+ * A file's complete lines, NEWEST FIRST, a chunk at a time. A torn last line is not a line. Nothing when there is no file.
+ * `upTo`: only the lines before this byte, where one begins (core/thread-pages.ts).
+ */
+export async function* linesFromEndOf(path: string, upTo = Number.POSITIVE_INFINITY): AsyncGenerator<Buffer[]> {
     {
         let handle: FileHandle;
         try {
@@ -649,7 +652,7 @@ export async function* linesFromEndOf(path: string): AsyncGenerator<Buffer[]> {
         }
         try {
             const { size } = await handle.stat();
-            let end = size;
+            let end = Math.min(size, upTo);
             let carry: Buffer | null = null;
             let tornCut = false;
             while (end > 0) {
@@ -902,7 +905,7 @@ function rowBytes(row: HistoryRow): number {
 }
 
 /** One stored message as a history row, or `null` when the read leaves it out (see {@link readHistory}). */
-function historyRow(m: { position: number; message: unknown; recordedAt: string }, options: HistoryOptions): HistoryRow | null {
+export function historyRow(m: { position: number; message: unknown; recordedAt: string }, options: HistoryOptions): HistoryRow | null {
     const at = Date.parse(m.recordedAt);
     const { [RUN_FIELD]: writtenBy, ...message } = m.message as Record<string, unknown>;
     if (typeof writtenBy === 'string') {

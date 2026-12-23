@@ -1,5 +1,7 @@
 import { bcryptHash } from './mail-bcrypt.js';
 import { MailService, type MailServicePorts } from './mail-service.js';
+import { MailSetup } from './mail-setup.js';
+import { dockerHow } from '../core/genie-mail-inbox.js';
 import { mailToolPort, type MailPort } from './mcp-tools-mail.js';
 import { phpWorkerEnvWithTrust } from './php-trust-host.js';
 import { randomBytes } from 'node:crypto';
@@ -9,12 +11,12 @@ import { join } from 'node:path';
 import { asleepOnlyEngine, enginesToRelease, enginesToResume } from '../core/hibernate-engines.js';
 import { DockerKeeper } from '../core/docker-keeper.js';
 import type { DockerApp } from './docker-desktop.js';
-import { DEFAULT_READINESS, engineStatuses as engineStatusesOf, readinessHandshake, reconcileEngines, unusedAdopted, type ReadinessBound, type ReconcileReport } from '../core/engine-reconcile.js';
+import { DEFAULT_READINESS, engineStatuses as engineStatusesOf, mailForInboxOnly, readinessHandshake, reconcileEngines, unusedAdopted, type ReadinessBound, type ReconcileReport } from '../core/engine-reconcile.js';
 import { PortAllocator } from '../core/port-allocator.js';
 import { commandWord } from '../core/php-versions.js';
 import type { ServiceInstance } from '../core/services.js';
 import { websocketRoutes } from './websocket-front-door.js';
-import { mailpitRoutes } from '../core/mailpit-name.js';
+import { mailpitNameLeadsTo, mailpitRoutes } from '../core/mailpit-name.js';
 import type { DeckItem } from '../core/deck.js';
 import type { GenRoute } from '../core/gen-router.js';
 import { frontDoorCaddyfile, hostsFilePath, type FrontDoorTls } from '../core/front-door-caddy.js';
@@ -31,7 +33,7 @@ import { HostsSync, type HostsIo, type HostsSyncResult } from './hosts-file.js';
 import { runtimeDir } from './paths.js';
 import type { SupervisorApi } from './process-supervisor.js';
 import { loopbackAnswers, loopbackPortFree } from './port-probe.js';
-import { ServiceDriver, dockerRunnerOver, type DockerEventsPort, type DockerRunner } from './service-driver.js';
+import { DOCKER_NOT_INSTALLED, ServiceDriver, dockerRunnerOver, type DockerEventsPort, type DockerRunner } from './service-driver.js';
 import { ServiceRegistry } from './service-registry.js';
 import { DotEnvSync, envFileSites, gitIgnoredOver, type DotEnvSyncPorts } from './dotenv-sync.js';
 import { ownTrust, type TrustApi } from './hosting-trust.js';
@@ -205,6 +207,8 @@ export interface HostingStack extends HostingApi {
     readonly trust: TrustApi;
     /** Genie Mail's inboxes and the shared Mailpit, for the agents' `mail` tool (G6); null where there is no inbox book. */
     readonly mail: MailPort | null;
+    /** Genie's own shared Mailpit made and started for the person's Inbox (Tynn #1242); null where there is no inbox book. */
+    readonly mailSetup: MailSetup | null;
     /** Something Genie runs outside this hosting's supervisor ended (an agent, a terminal): Docker going with it is brought back (Tynn #1156). */
     processEnded(): void;
     /** Nothing more is started or synced: the hosts sync and the port probe, the docker watch, the workspace watch. */
@@ -670,7 +674,7 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
         },
     );
     // At this host's start Docker is started only for an engine that wants to run (Tynn #1156), and waited for.
-    wanted = () => engines.list().some((i) => !engineStopped.has(i.id) && !asleepOnlyEngine(i, useNow()) && !unusedAdopted(i));
+    wanted = () => engines.list().some((i) => !engineStopped.has(i.id) && !asleepOnlyEngine(i, useNow()) && !unusedAdopted(i) && !mailForInboxOnly(i));
     const engineReconcile = runReconcile(() => (wanted() ? keeper.ensure('boot') : driver.available()));
     // Docker is back after being down: the same look again, after the one in flight. Nothing asks Docker to start here.
     let looking: Promise<unknown> = engineReconcile;
@@ -828,6 +832,7 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
     }) ?? (() => {});
     const quiesce = () => {
         stopWatchingWorkspaces();
+        mailSetup?.close();
         keeper.close();
         stopHearingEnds();
         driver.unwatch();
@@ -855,13 +860,34 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
     };
     let down: Promise<void> | null = null;
 
-    const mailPort = mail ? mailToolPort({ service: mail, envFor: (ws) => engines.envFor(ws), apiUrl: () => engines.mailApiUrl() }) : null;
+    const ownMail = () => engines.list().find((i) => i.engine === 'mailpit' && i.scope.kind === 'shared' && i.adopted !== 'v1');
+    const mailPort = mail ? mailToolPort({
+        service: mail, envFor: (ws) => engines.envFor(ws), apiUrl: () => engines.mailApiUrl(),
+        webInbox: () => { const own = ownMail(); return own !== undefined && mailpitNameLeadsTo(own, engines.list()); },
+    }) : null;
+    // GENIE'S OWN MAILPIT FOR THE INBOX (Tynn #1242): made and started when the person opens it and there is none to read.
+    const mailSetup = mailPort ? new MailSetup({
+        personStopped: () => { const own = ownMail(); return own !== undefined && engineStopped.has(own.id); },
+        forgetStopped: async () => { const own = ownMail(); if (own && engineStopped.delete(own.id)) await saveEngineStopped(); },
+        ensureMail: (onStep) => engines.ensureMail(onStep),
+        answers: async () => { const reader = mailPort.reader(); if (!reader) return false; await reader.page({ start: 0, limit: 1 }); return true; },
+        docker: {
+            look: () => keeper.look(),
+            view: () => keeper.view(),
+            onChange: (listener) => keeper.onChange(listener),
+            how: ({ canStart, reason }) => dockerHow({ canStart, installed: reason !== DOCKER_NOT_INSTALLED, platform: process.platform }),
+        },
+        now: Date.now,
+        sleep: wait,
+        log: (line) => console.error(`[genie] ${line}`),
+    }) : null;
 
     return {
         sites,
         envelopeSites,
         engines,
         mail: mailPort,
+        mailSetup,
         engineReconcile,
         envFiles,
         engineStatuses: () => engineStatusesOf(enginePorts),

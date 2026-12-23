@@ -19,6 +19,7 @@ import { PROVIDER_TOOL } from '../core/cli-repair.js';
 import { featureWorkspaceFiles } from './feature-workspace-files.js';
 import { syncWorkspaceFiles } from './host-workspace-files.js';
 import { AgentFilesHealth } from '../core/agent-files-health.js';
+import { filesTrust, trustWithoutHosting } from './agent-files-trust.js';
 import { GENIE_MCP, heldForMcp, holdForMcp } from './mcp-listening.js';
 import { IssueWatchReplica } from './issue-watch-replica.js';
 import { hostIssueWatchTools, sayIssueWatchSounds } from './issue-watch-tools.js';
@@ -71,6 +72,7 @@ import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN,
 import { accountStartRefusal, removeCodexAccountDir } from './codex-account-dirs.js';
 import { describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexAccount } from './codex-accounts.js';
 import { removeAccountDir, signInFolderRefusal } from './claude-account-dirs.js';
+import { AgentChats } from './agent-chats.js';
 import { HostRegistryStore } from './agent-stores-replica.js';
 import { ProviderModelCache } from '../core/provider-models.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
@@ -89,6 +91,7 @@ import { DesignAuthBook } from '../core/design-auth.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
 import { TrustVerdicts } from './trust-verdict.js';
 import { setGitReadPolicy, trustAwarePolicy } from './git-read-policy.js';
+import { claudeLaunchSettingsFile } from './claude-launch-settings.js';
 import { writeGenieInstructions } from './genie-instructions.js';
 import { SpawnLedger } from './spawn-ledger.js';
 import { startSpawnRelay, type SpawnRelay } from './spawn-relay.js';
@@ -260,8 +263,10 @@ import { PLAYWRIGHT_AUTO_INSTALL_ENV, autoInstallEnabled } from '../core/playwri
 import { applyPlaywrightEnv, nodeToolchainFs, processEnv } from './toolchain-ops.js';
 import { playwrightServerPort } from './playwright-server.js';
 import { nodePhpVersionsFs } from './php-versions.js';
+import { toolchainTrash } from './tree-trash.js';
 import { checkProviderHealth, ProviderHealthBook, realProviderHealthPorts } from './provider-health.js';
 import { AccountIdentityReader } from './account-identity.js';
+import { claudePlanDisplay, withPlanDisplay } from './claude-plan-display.js';
 import { headroomArrival, IdentityWatch, identityReadHooks } from './identity-watch.js';
 import type { AccountRecord } from '../core/accounts.js';
 import { afterSignedIn, LoginHost, statusCommandFor } from './login-host.js';
@@ -566,6 +571,12 @@ async function main(): Promise<void> {
     accounts.syncClaudeDirs();
     // Every Codex one too: its conversations still the main account's (Tynn #1190).
     for (const line of accounts.syncCodexDirs()) say(`accounts: ${line}`);
+    // Chats are the machine's (Tynn #1244): what a start, a move and Take Over do before they look for one.
+    const agentChats = new AgentChats({
+        places: (provider) => accounts.chatPlaces(provider),
+        join: (account, free) => { if (account.configDir !== undefined) (account.provider === 'codex' ? accounts.prepareCodexDir(account.configDir, free) : accounts.prepareClaudeDir(account.configDir, free)); },
+        log: (line) => { say(line); },
+    });
     // The person's settings that follow a switch (Tynn #1182): each account's folder matched to the choice, now and before each launch.
     const settingsFollow = new SettingsFollow({
         main: (provider) => (isAcpProvider(provider) ? legacyProviderHomes()[provider] : null),
@@ -886,10 +897,6 @@ async function main(): Promise<void> {
      * workspace the registry does not have, none starts (workspace-verdict.ts).
      */
     const { armed: hostTrustState, unarmed: hostUnarmedTrust } = workspaceVerdicts({ trust: hostingStack?.trust ?? null, known: (id) => hostRegistry.workspace(id) !== null });
-    /** A registered workspace's folder takes Genie's files only once trusted; with no hosting, none is. */
-    const hostMayWriteInto = (folder: string): Promise<boolean> => (hostingStack
-        ? hostingStack.trust.mayWriteInto(folder)
-        : Promise.resolve(!hostRegistry.workspaceStates().some((w) => w.path === folder)));
     /*
      * THE TERMINALS (P3.3e): the `terminals` spawn-host child is this host's own now — its shells (and their scrollback)
      * outlive the window, and an agent's `manageTerminals` works with none. Windows drive them through the service.
@@ -903,6 +910,8 @@ async function main(): Promise<void> {
         if (account.provider !== 'codex' || account.configDir === undefined) return;
         try { if (accounts.trustInCodexDir(account.configDir, cwd) === 'left') say(`accounts: ${account.label}: its config.toml was left as it is, so the workspace's trust was not added to it`); } catch (error) { say(`accounts: ${account.label}: the workspace's trust could not be added: ${error instanceof Error ? error.message : String(error)}`); }
     };
+    /** Nothing runs in that account's folder but, perhaps, agents (their session host knows): no Take Over, no sign-in. */
+    const chatFolderFree = (account: AccountRecord): boolean => account.configDir !== undefined && takeOverHost.openIn(account.configDir) === 0 && !claudeSignIns.busy(account.configDir) && !codexSignIns.busy(account.configDir) && (logins?.openIn(account.configDir) ?? 0) === 0;
     // TAKE OVER'S ONE OWNER (Tynn #553, P5d.5c): who has a TUI open. This host opens no window; whoever clicked opens its own.
     const takeOverHost = new TakeOverHost({
         accountFor: record => accounts.activeFor(record.provider),
@@ -915,6 +924,8 @@ async function main(): Promise<void> {
             trustForLaunch(account, cwd);
             return null;
         },
+        claudeSettings: () => claudeLaunchSettingsFile(join(runtime, 'claude-launch'), (line) => lifecycleLog(line)),
+        chatReady: (record) => { const account = accounts.activeFor(record.provider); agentChats.ready(record, account, chatFolderFree(account) && account.configDir !== undefined && host.runningIn(account.configDir) === 0); },
         terminals: terminalHost,
         openWindow: () => {},
         mcp: () => { const e = mcp?.endpoint() ?? null; return e ? { mcpUrl: e.url, token: e.token } : null; },
@@ -1681,7 +1692,7 @@ async function main(): Promise<void> {
     // Each Claude account's live state, asked of Claude Code in its own directory (Tynn #1011, prism-acp `describe`/`compare`).
     const claudeLive = new ClaudeAccountsLive({
         accounts: () => accounts.list(),
-        describe: (dir) => cliReadings.run('claude', () => realDescribeClaude(dir)),
+        describe: async (dir) => withPlanDisplay(await cliReadings.run('claude', () => realDescribeClaude(dir)), dir, { home: userHome() }),
         defaultDir: () => claudeLaunchConfigDir({}),
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
         // Who is signed in decides which account the active-out rule may switch to (Tynn #1160): it looks again.
@@ -1854,7 +1865,7 @@ async function main(): Promise<void> {
             else if (action.kind === 'follow') { await settingsFollow.choose(action.provider, action.mode, action.parts); accountsChangedNow?.(); }
             else if (action.kind === 'dismiss-left') { await settingsFollow.dismiss(action.provider, action.key); accountsChangedNow?.(); }
             else if (action.kind === 'set-active') {
-                // SWITCH = CHOOSE (Tynn #1011): the account becomes the active one; every agent draws on it from its next clean idle,
+                // SWITCH = CHOOSE (Tynn #1011): the account becomes the active one; every agent moves to it within moments (Tynn #1248),
                 // on the same thread (SessionHost.accountChanged). Readings from then on are this account's.
                 const target = accounts.get(action.id);
                 if (!target) throw new Error('Genie does not know that account.');
@@ -1910,7 +1921,7 @@ async function main(): Promise<void> {
         offer: (provider, room, stamp) => { if (stamp) offerReadingNow?.(provider, room, stamp); },
         changed: () => { accountsChangedNow?.(); },
         read: (provider) => { identityWatch.read(provider); },
-    }));
+    }), (email) => claudePlanDisplay(claudeLaunchConfigDir({}), email, { home: userHome() }));
     const readIdentity = (provider: AcpProvider): Promise<void> => cliReadings.run(provider, () => accountIdentity.refreshProvider(provider));
     for (const provider of ACP_PROVIDERS) void readIdentity(provider);
     // The idle backstop (#854): a provider whose identity was not read for five minutes is read again; checked every minute.
@@ -2098,6 +2109,10 @@ async function main(): Promise<void> {
     // After the host is up, not during it: a download competes with nothing the person is waiting for.
     const playwrightAtLaunch = setTimeout(() => { void playwrightInstaller.ensureAtLaunch(); }, 20_000);
     playwrightAtLaunch.unref();
+    // What a removed version left on disk (a crash, a file held) goes now (Tynn #1240), in the background as every removal's files do.
+    toolchainTrash.log = (line) => { say(line); lifecycleLog(line); };
+    const trashAtLaunch = setTimeout(() => { void toolchainTrash.sweep(join(home, 'genie2-toolchain')).then((found) => { if (found > 0) say(`toolchain: ${found} removed folder${found === 1 ? '' : 's'} from an earlier run deleted in the background`); }); }, 30_000);
+    trashAtLaunch.unref();
     // GENIE'S PLAYWRIGHT (Tynn #604): the browsers path is Genie's own environment; the server and a workspace's endpoint are made here, on demand.
     const playwrightHost = new PlaywrightHost({
         toolchainDir: join(home, 'genie2-toolchain'),
@@ -2253,14 +2268,14 @@ async function main(): Promise<void> {
         later: (run, ms) => { const timer = setTimeout(run, ms); timer.unref?.(); return () => clearTimeout(timer); },
     });
     const host = new SessionHost({
-        // The active account, and where a start looks for a conversation the active account's history lacks (Tynn #1131): the
-        // same lookup doctor mode's loaded agent gets (session-accounts.ts, Tynn #1142).
+        // The active account: the same lookup doctor mode's loaded agent gets (session-accounts.ts, Tynn #1142).
         ...sessionAccountsOf(accounts),
         // Nothing launches in a folder a sign-in is running in (prism-acp: one process per folder; Tynn #1011).
         launchBlocked: (account) => (account.configDir !== undefined && (claudeSignIns.busy(account.configDir) || codexSignIns.busy(account.configDir)) ? 'That account is signing in; it starts once the sign-in is over.' : null),
         // Nor on a CLI this start may be replacing (Tynn #1153): held, and shown as progress (Tynn #1159).
         // Nor without Genie's own MCP (Tynn #1230).
         launchHeld: (provider) => providerHold.words(provider) ?? mcpHold.words(GENIE_MCP),
+        chatReady: (record, account, free) => { agentChats.ready(record, account, free && chatFolderFree(account)); },
         prepareAccount: (account) => { settingsFollow.prepare(account); },
         accountReady: (account) => accountStartRefusal(account, (dir) => accounts.prepareCodexDir(dir)),
         trustedLaunch: (account, cwd) => { trustForLaunch(account, cwd); },
@@ -2621,11 +2636,17 @@ async function main(): Promise<void> {
         },
     });
     const phoneCwd = (record: AgentRecord): string => hostRegistry.workspace(record.workspaceId)?.path ?? osaHome;
-    const featureFilesHealth = new AgentFilesHealth();
-    const featureFiles = featureWorkspaceFiles({ mayWriteInto: hostMayWriteInto, settings, health: featureFilesHealth,
+    // Each record is told to every window: one of Genie's own at start, or of a sync that failed, has no answer to bring it (Tynn #1233).
+    const featureFilesHealth = new AgentFilesHealth(() => featureChanged());
+    // A registered workspace's folder takes Genie's files only once trusted; a no is said on its Settings, and is not the last
+    // word (Tynn #1231). With no hosting, the person's yeses are read from their record alone.
+    const withoutHosting = hostingStack ? null : trustWithoutHosting({ recordFile: join(home, 'runtime', 'workspace-trust.json'), workspaces: () => hostRegistry.workspaceStates() });
+    if (withoutHosting) workspacesListeners.add(() => withoutHosting.workspacesChanged());
+    const agentFilesTrust = filesTrust({ workspaces: () => hostRegistry.workspaceStates(), trust: hostingStack?.trust ?? withoutHosting!.trust, hosting: hostingStack !== null, health: featureFilesHealth });
+    const featureFiles = featureWorkspaceFiles({ mayWriteInto: (folder, source) => agentFilesTrust.may(folder, 'docs', source), settings, health: featureFilesHealth,
         tools: () => mcp?.status().tools ?? [], tracking: () => tynnAccountNow?.status().signedIn ? 'tynn' : 'files' });
     const featureConfig = async (workspacePath: string, source: import('../core/agent-files-health.js').SyncSource = 'start') => {
-        if (!await hostMayWriteInto(workspacePath)) return [];
+        if (!await agentFilesTrust.may(workspacePath, 'config', source)) return [];
         const endpoint = mcp?.endpoint();
         if (!endpoint) {
             const reason = 'Genie’s own MCP server is still starting; Genie writes this by itself once it serves';
@@ -2810,7 +2831,7 @@ async function main(): Promise<void> {
         mailRefusal: address => hostRegistry.mailRefusal(address), workspaceIds: () => hostRegistry.listWorkspaces().map(w => w.id),
         runFlow: id => hostFlows.runNow(id), stopFlow: id => hostFlows.stopRun(id), resumeAgentLimit: id => { const record = hostRegistry.find(id); if (record) host.resumeLimit(record.provider, host.probe(id as AgentId)?.account?.id); }, refreshPlugins: async () => { await pluginsService.call('refresh', []); }, applyRemote: () => remoteSwitch.apply(),
         // THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135): the `mail` tool's own port — the shared Mailpit, every workspace's inboxes.
-        ...(hostingStack?.mail ? { mail: personMailPort(hostingStack.mail, () => hostRegistry.listWorkspaces().map((w) => ({ id: w.id, name: workspaceNameFor(w.path) }))) } : {}),
+        ...(hostingStack?.mail ? { mail: personMailPort(hostingStack.mail, () => hostRegistry.listWorkspaces().map((w) => ({ id: w.id, name: workspaceNameFor(w.path) })), hostingStack.mailSetup) } : {}),
         ...(hostingStack ? { hosting: { api: hostingStack, supervisor: processSupervisor, processes: hostBook,
             processScheduler: { runNow: id => hostBook.runNow(id) }, workspaceVisible: id => !hiddenWorkspaces().includes(id) } } : {}),
         machine: {
@@ -3599,7 +3620,7 @@ async function main(): Promise<void> {
     {
         let stopWorkspaceFiles: (() => void) | null = null;
         let stopped = false;
-        clocks.push({ stop: () => { stopped = true; stopWorkspaceFiles?.(); } });
+        clocks.push({ stop: () => { stopped = true; stopWorkspaceFiles?.(); agentFilesTrust.close(); void withoutHosting?.close(); } });
         void mcp.ready().then(() => {
             if (stopped) return;
             stopWorkspaceFiles = syncWorkspaceFiles({
@@ -3612,6 +3633,7 @@ async function main(): Promise<void> {
                     return () => { done = true; off?.(); };
                 },
                 onMcpServing: (listener) => { onMcpServing.add(listener); return () => { onMcpServing.delete(listener); }; },
+                onMayWrite: (listener) => agentFilesTrust.onMayWrite(listener),
                 // The same registry the loop lists and follows (phoneRegistry), so a workspace it was told of is found here.
                 tynnProject: (workspaceId) => { const w = phoneRegistry.workspace(workspaceId); return w ? tynnProjectOf(w.path) : null; },
                 syncAgentDocs: (path) => featureFiles.syncAgentDocs(path),

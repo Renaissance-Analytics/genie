@@ -4,7 +4,8 @@ import { ACP_PROVIDERS, isAcpProvider, type AcpProvider } from '../core/engine.j
 import { accountIdentityOf, accountLabel, accountLabelOf, legacyAccountId, unknownAccountIdentity, type AccountIdentity, type AccountRecord } from '../core/accounts.js';
 import { forgetRefusal } from '../core/account-settings.js';
 import { isClaudeLoginMethod } from '../core/claude-accounts.js';
-import { prepareAccountDir, syncCleanupPeriod, type PreparedAccountDir } from './claude-account-dirs.js';
+import { CHAT_FOLDERS, joinChats, type ChatProvider } from './agent-chats.js';
+import { prepareAccountDir, setAsideIn, syncCleanupPeriod, type PreparedAccountDir } from './claude-account-dirs.js';
 import { type LinkFolder, prepareCodexAccountDir, removeCodexAccountDir, trustFolderInCodexAccount } from './codex-account-dirs.js';
 import { runtimeDir } from './paths.js';
 import { readJson, writeJsonAtomic } from './store.js';
@@ -167,18 +168,39 @@ export class AccountsHost {
                 return detached(account);
             } catch (error) {
                 // A folder that belongs to no account would keep its link to the main account's conversations: taken back.
-                const removed = removeCodexAccountDir(configDir, dirname(configDir));
+                const removed = await removeCodexAccountDir(configDir, dirname(configDir));
                 if (removed.ok) throw error;
                 throw new Error(`${error instanceof Error ? error.message : String(error)} The folder made for it is still there: ${removed.reason}`);
             }
         });
     }
 
-    /** One Codex account's folder made ready again, before a sign-in runs in it: as `prepareClaudeDir`, and as strict. */
-    prepareCodexDir(configDir: string): PreparedAccountDir {
+    /**
+     * ONE ACCOUNT'S FOLDER JOINED TO THE MACHINE'S CHATS AGAIN (Tynn #1244), by `prepareClaudeDir` and `prepareCodexDir` when
+     * nothing runs in it: what is in the way of the link is set aside whole. One that cannot be is left, and says so as before.
+     */
+    #join(provider: ChatProvider, configDir: string): void {
+        const home = this.#options.legacyHomes[provider];
+        const stores = provider === 'claude' ? { projects: this.#sharedStore() } : Object.fromEntries(CHAT_FOLDERS.codex.map((name) => [name, join(home, name)]));
+        try { joinChats(configDir, resolve(this.#options.root, 'accounts', provider), stores); } catch { /* the caller's own look says what is wrong */ }
+    }
+
+    /** The machine's chats of a provider, and every other folder an agent's chat may have been left in (Tynn #1244, agent-chats.ts). */
+    chatPlaces(provider: ChatProvider): { readonly store: string; readonly others: readonly string[] } {
+        const name = CHAT_FOLDERS[provider][0]!;
+        const dirs = this.#accounts.flatMap((a) => (a.provider === provider && a.configDir !== undefined ? [a.configDir] : []));
+        return {
+            store: provider === 'claude' ? this.#sharedStore() : join(this.#options.legacyHomes.codex, name),
+            others: dirs.flatMap((dir) => [join(dir, name), ...setAsideIn(dir, name)]),
+        };
+    }
+
+    /** One Codex account's folder made ready again, before a sign-in runs in it: as `prepareClaudeDir`, and as strict. `free`: nothing runs in it. */
+    prepareCodexDir(configDir: string, free = false): PreparedAccountDir {
         if (!this.#accounts.some((a) => a.provider === 'codex' && a.configDir === configDir)) {
             return { ok: false, code: 'unknown', reason: 'That is not the folder of an account Genie knows, so Genie leaves it as it is.' };
         }
+        if (free) this.#join('codex', configDir);
         return prepareCodexAccountDir(configDir, this.#options.legacyHomes.codex);
     }
 
@@ -192,31 +214,32 @@ export class AccountsHost {
     syncCodexDirs(): string[] {
         return this.#accounts.flatMap((a) => {
             if (a.provider !== 'codex' || a.configDir === undefined) return [];
-            const prepared = this.prepareCodexDir(a.configDir);
+            const prepared = this.prepareCodexDir(a.configDir, true);
             return prepared.ok ? [] : [`${a.label}: ${prepared.reason}`];
         });
     }
 
     /**
      * KEEP EVERY DIRECTORY GENIE MADE IN STEP (at the host's start): its history still shared, and its `cleanupPeriodDays` the
-     * default account's, so no account prunes the shared store sooner than the default does. A directory that refuses is left
-     * as it is; its account still works on its own history.
+     * default account's, so no account prunes the shared store sooner than the default does. Nothing runs yet, so one that leads
+     * anywhere else is joined again (Tynn #1244).
      */
     syncClaudeDirs(): void {
         // At the host's start only, before any sign-in can be running in one of them.
-        for (const a of this.#accounts) if (a.provider === 'claude' && a.configDir !== undefined) this.prepareClaudeDir(a.configDir);
+        for (const a of this.#accounts) if (a.provider === 'claude' && a.configDir !== undefined) this.prepareClaudeDir(a.configDir, true);
     }
 
     /**
      * ONE ACCOUNT'S DIRECTORY MADE READY AGAIN: before a sign-in runs in it (the review of #2139), so a folder whose removal
-     * stopped half-way has its shared-history link back and the account never grows a history of its own. Only the directory
-     * of an account in this book; anything else is refused and nothing is made. Never throws: a refusal comes back in words.
+     * stopped half-way has its link to the machine's chats back. Only the directory of an account in this book; anything else is
+     * refused and nothing is made. Never throws: a refusal comes back in words. `free`: nothing runs in it.
      */
-    prepareClaudeDir(configDir: string): PreparedAccountDir {
+    prepareClaudeDir(configDir: string, free = false): PreparedAccountDir {
         if (!this.#accounts.some((a) => a.provider === 'claude' && a.configDir === configDir)) {
             return { ok: false, code: 'unknown', reason: 'That is not the folder of an account Genie knows, so Genie leaves it as it is.' };
         }
         try {
+            if (free) this.#join('claude', configDir);
             const prepared = prepareAccountDir(configDir, this.#sharedStore());
             // Its cleanup period follows the default account's either way (a directory that is not there is left alone).
             try { syncCleanupPeriod(configDir, this.#options.legacyHomes.claude); } catch { /* left as it is */ }

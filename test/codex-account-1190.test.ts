@@ -97,50 +97,50 @@ describe('removing it: the links go as links first, and nothing of the main acco
         put(join(own, 'log', 'deep', 'own.log'), 'its own');
     });
 
-    it('the folder goes, the main account keeps every conversation', () => {
-        expect(removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
+    it('the folder goes, the main account keeps every conversation', async () => {
+        expect(await removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
         expect(existsSync(own)).toBe(false);
         expect(mainHas()).toEqual(history);
         // Again: nothing left to do.
-        expect(removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
+        expect(await removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
     });
 
-    it('a link that did not come off: nothing at all is deleted, and it can be finished later', () => {
+    it('a link that did not come off: nothing at all is deleted, and it can be finished later', async () => {
         const tried: string[] = [];
-        expect(removeCodexAccountDir(own, accounts(), (path) => { tried.push(path); })).toMatchObject({ ok: false, partial: true });
+        expect(await removeCodexAccountDir(own, accounts(), (path) => { tried.push(path); })).toMatchObject({ ok: false, partial: true });
         expect(tried).toEqual([join(own, 'sessions'), join(own, 'archived_sessions')]);
         expect(readFileSync(join(own, 'log', 'deep', 'own.log'), 'utf8')).toBe('its own');
         expect(mainHas()).toEqual(history);
-        expect(removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
+        expect(await removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
     });
 
-    it.each(['sessions', 'archived_sessions'])('its own conversations in %s are the person\'s: the folder stays, both links too', (name) => {
+    it.each(['sessions', 'archived_sessions'])('its own conversations in %s are the person\'s: the folder stays, both links too', async (name) => {
         rmSync(join(own, name)); put(join(own, name, 'mine.jsonl'), 'mine');
         const other = name === 'sessions' ? 'archived_sessions' : 'sessions';
-        const answer = removeCodexAccountDir(own, accounts());
-        expect(answer).toMatchObject({ ok: false, reason: expect.stringMatching(/own conversations/) });
+        const answer = await removeCodexAccountDir(own, accounts());
+        expect(answer).toMatchObject({ ok: false, reason: expect.stringMatching(/^There are chats in this account's folder that are nowhere else/) });
         expect(answer).not.toHaveProperty('partial');
         expect(readFileSync(join(own, name, 'mine.jsonl'), 'utf8')).toBe('mine');
         expect(lstatSync(join(own, other)).isSymbolicLink()).toBe(true);
         expect(mainHas()).toEqual(history);
     });
 
-    it('any other link in it goes as a link', () => {
+    it('any other link in it goes as a link', async () => {
         put(join(dir, 'elsewhere', 'kept.txt'), 'kept');
         symlinkSync(join(dir, 'elsewhere'), join(own, 'log', 'elsewhere'), WINDOWS ? 'junction' : 'dir');
-        expect(removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
+        expect(await removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
         expect(readFileSync(join(dir, 'elsewhere', 'kept.txt'), 'utf8')).toBe('kept');
     });
 
-    it('a folder Genie did not make is never touched: the main one, another place, or a link', () => {
+    it('a folder Genie did not make is never touched: the main one, another place, or a link', async () => {
         for (const place of [main, join(dir, 'accounts', 'codex', 'mine'), join(dir, `account_${'1'.repeat(32)}`)]) {
             put(join(place, 'x.txt'), 'x');
-            const answer = removeCodexAccountDir(place, accounts());
+            const answer = await removeCodexAccountDir(place, accounts());
             expect(answer).toMatchObject({ ok: false, reason: expect.stringMatching(/not a folder Genie made/) });
             expect(readFileSync(join(place, 'x.txt'), 'utf8')).toBe('x');
         }
         const alias = join(accounts(), `account_${'2'.repeat(32)}`); symlinkSync(main, alias, WINDOWS ? 'junction' : 'dir');
-        expect(removeCodexAccountDir(alias, accounts())).toMatchObject({ ok: false, reason: expect.stringMatching(/not a plain folder/) });
+        expect(await removeCodexAccountDir(alias, accounts())).toMatchObject({ ok: false, reason: expect.stringMatching(/not a plain folder/) });
         expect(mainHas()).toEqual(history);
     });
 });
@@ -425,7 +425,7 @@ describe('nothing starts on an account that no longer shares the conversations',
         const r = await rig();
         break_(r.home);
         const started = r.host.start(r.record, dir);
-        expect(started).toMatchObject({ ok: false, reason: expect.stringMatching(/^Second: .*its own conversations.*Switch to another Codex account, then start this agent again\.$/) });
+        expect(started).toMatchObject({ ok: false, reason: expect.stringMatching(/^Second: .*this account's folder has some of its own.*Switch to another Codex account, then start this agent again\.$/) });
         expect(r.host.refusals.get(r.record.id)).toBe((started as { reason: string }).reason);
         await new Promise((done) => setTimeout(done, 100));
         expect(r.spawned()).toBe(0);

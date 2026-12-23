@@ -57,6 +57,7 @@ import type { Published, RemoteChoice } from '../core/agi-remote.js';
 import type { RepoListing } from '../core/github.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { AttachmentReply } from '../core/thread-store.js';
+import type { OlderAsk, OlderReply } from '../core/older-chat.js';
 import type { SourceRead } from '../main/envelope-wizard-host.js';
 import type { CloneOffer } from '../core/clone-offers.js';
 import type { SaveChoices, SavePreviewReply, SaveReply } from '../core/workspace-save.js';
@@ -220,6 +221,8 @@ export interface GenieBridge {
         /** This Take Over window's ticket, read once; `null` when there is none (or it was read already). */
         takeOverTicket?(): Promise<string | null>;
     };
+    /** What the person has written in a question on the Dashboard and not sent, kept on this device (Tynn #1250; main/question-draft-store.ts). */
+    questionAnswers?: import('./kept-answers.js').AnswersPort;
     /**
      * THE CONNECTED MACHINE'S QUESTIONS IN THIS MACHINE'S QUESTION WINDOW (Tynn #726; main/remote-questions.ts). `report`:
      * this window drives `host`, whose Deck is `items` (an empty list takes it back). `onAct`: answer or Dismiss one through
@@ -519,6 +522,8 @@ export interface GenieBridge {
          * asks — never with the thread. Named by the message row's `attachmentRefs`.
          */
         attachment(agentId: string, attachmentId: string): Promise<AttachmentReply>;
+        /** A page of the agent's messages from before its ledger (Tynn #1252), when the chat scrolls back to them. Optional: an older host has none. */
+        olderMessages?(agentId: string, ask: OlderAsk): Promise<OlderReply>;
         /** What this window's composer on an agent holds now (Tynn #730): relayed to the other windows on it. Optional: an older host has none. */
         typing?(agentId: string, text: string, source: string): Promise<unknown>;
         /** What another window on an agent is typing (Tynn #730, core/typing-mirror.ts). */

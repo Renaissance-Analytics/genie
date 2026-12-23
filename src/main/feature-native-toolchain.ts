@@ -8,7 +8,7 @@ import { execFileRunner, probeToolLive, probeToolsLive, execFileText } from './t
 import { latestIndex, runUpdate, type CommandRunner, type LanguageUpdatePorts } from './toolchain-prober.js';
 import { pacmanDbPath, pacmanSync, withPacmanLatest } from './pacman.js';
 import { planInstall, withProviderHealth, type PackageManager, type Platform } from '../core/toolchain.js';
-import { applyPlaywrightEnv, checkAndRepair, detectPackageManager, ensurePhpCaBundle, installTool, nodeToolchainFs, phpCaBundleNow, phpWorkerEnv, preferGenieNode, processEnv, refreshPersistedPath, restoreToolchainEnv, toolchainPaths, type ToolchainOpsPorts } from './toolchain-ops.js';
+import { applyPlaywrightEnv, checkAndRepair, detectPackageManager, rememberedPackageManager, ensurePhpCaBundle, installTool, nodeToolchainFs, phpCaBundleNow, phpWorkerEnv, preferGenieNode, processEnv, refreshPersistedPath, restoreToolchainEnv, toolchainPaths, type ToolchainOpsPorts } from './toolchain-ops.js';
 import { listDefaults, nodeLinkFs, restoreDefaultsEnv, setDefault } from './toolchain-defaults.js';
 import { applyMachinePath, machinePathStatus, nodeMachinePathFs, removeMachinePath, type MachinePathPorts } from './machine-path.js';
 import { defaultPathEntries } from '../core/toolchain-defaults.js';
@@ -59,12 +59,11 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         : statuses;
     const toolchainDataDir = () => join(deps.home, 'genie2-toolchain');
     const httpFetch = httpFetchOver(url => deps.download(url));
-    let detectedPackageManager: Promise<PackageManager | null> | null = null;
-    const packageManager = () => (detectedPackageManager ??= detectPackageManager(process.platform as Platform, execFileRunner));
+    const packageManager = rememberedPackageManager(() => detectPackageManager(process.platform as Platform, execFileRunner));
     // Arch's sync databases, Genie's own copy (Tynn #968): one for the cards' "latest" and the installs' check.
     const pacman = pacmanSync({ run: (binary, args, options) => execFileRunner(binary, args, { timeoutMs: 120_000, ...(options?.env ? { env: options.env } : {}) }), dbPath: pacmanDbPath(toolchainDataDir()) });
-    const latestFor = withPacmanLatest(latestIndex({ run: execFileRunner, fetchJson: async url => (await deps.download(url)).json(), platform: process.platform as Platform }), { packageManager, sync: pacman });
-    const longRunner: CommandRunner = (binary, args, options) => execFileRunner(binary, args, { timeoutMs: 30 * 60_000, ...(options?.env ? { env: options.env } : {}) });
+    const latestFor = withPacmanLatest(latestIndex({ run: execFileRunner, fetchJson: async url => (await deps.download(url)).json(), fetchText: async url => (await deps.download(url)).text(), platform: process.platform as Platform, packageManager }), { packageManager, sync: pacman });
+    const longRunner: CommandRunner = (binary, args, options) => execFileRunner(binary, args, { timeoutMs: options?.timeoutMs ?? 30 * 60_000, ...(options?.env ? { env: options.env } : {}) });
     const phpCaPorts = () => ({ platform: process.platform as Platform, fs: nodeToolchainFs(), dataDir: toolchainDataDir(), run: ((binary, args) => execFileRunner(binary, args, { timeoutMs: 120_000 })) as CommandRunner });
     const phpCa: PhpCaPort = { current: () => phpCaBundleNow(phpCaPorts()), ensure: () => ensurePhpCaBundle(phpCaPorts()) };
     const phpVersionsBase = (): Pick<PhpVersionsPorts, 'platform' | 'root' | 'fs' | 'ca'> => ({ platform: process.platform as PhpVersionsPorts['platform'], root: phpVersionsRoot(toolchainDataDir()), fs: nodePhpVersionsFs(), ca: phpCa });
@@ -217,6 +216,9 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         return outcome;
     };
     const busyLine = (step: string | null) => deps.busy(step);
+    // Tynn #1238: said before anything is taken away. It stands until the action has answered, the list read again included
+    // (features-host.ts ends an action's busy line with the action).
+    const removing = (name: string, version: string): void => { deps.busy(`Removing ${name} ${version}`); };
     /**
      * UPDATING A LANGUAGE (genie#1306): Genie's own installer for it — the same one "Install" runs, checksum-verified, into
      * Genie's toolchain — then its default moved to the new version. Never a package manager: on the owner's machine every
@@ -309,7 +311,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                     return listPhpVersions(phpVersionsPorts(), pins);
                 },
                 install: async (version, consent) => { await phpFeed.refresh(); return installPhpVersion(version, consent, phpVersionsPorts()); },
-                remove: (version, pins) => removePhpVersion(version, pins, phpVersionsBase()),
+                remove: (version, pins) => { removing('PHP', version); return removePhpVersion(version, pins, phpVersionsBase()); },
                 // Tynn #1066: the runtime a version's build needs, installed by the person's click (asks for administrator).
                 installVcRuntime: async (version) => {
                     const toolset = catalogLine(currentPhpCatalog(), version.split('.').slice(0, 2).join('.'))?.toolset;
@@ -354,7 +356,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                     if (outcome.kind === 'installed' && process.platform === 'win32') preferGenieNode(toolchainOps(), outcome.dir);
                     return outcome;
                 },
-                remove: (version) => removeNodeVersion(version, nodeVersionsPorts()),
+                remove: (version) => { removing('Node', version); return removeNodeVersion(version, nodeVersionsPorts()); },
             },
             // The machine's own PATH (the owner's decision 3): the fixed `current` entries, once, with consent.
             machinePath: (() => {
@@ -375,31 +377,31 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             go: {
                 list: () => listGoVersions(goVersionsPorts()),
                 install: (version, consent) => installGoVersion(version, consent, goVersionsPorts()),
-                remove: (version) => removeGoVersion(version, goVersionsPorts()),
+                remove: (version) => { removing('Go', version); return removeGoVersion(version, goVersionsPorts()); },
             },
             // Genie's own Python (main/python-versions.ts) — same busy line. Windows now; macOS/Linux are TC4b.
             python: {
                 list: () => listPythonVersions(pythonVersionsPorts()),
                 install: (version, consent) => installPythonVersion(version, consent, pythonVersionsPorts()),
-                remove: (version) => removePythonVersion(version, pythonVersionsPorts()),
+                remove: (version) => { removing('Python', version); return removePythonVersion(version, pythonVersionsPorts()); },
             },
             // Genie's own .NET SDKs (main/dotnet-versions.ts) — same busy line.
             dotnet: {
                 list: () => listDotnetVersions(dotnetVersionsPorts()),
                 install: (version, consent) => installDotnetVersion(version, consent, dotnetVersionsPorts()),
-                remove: (version) => removeDotnetVersion(version, dotnetVersionsPorts()),
+                remove: (version) => { removing('.NET SDK', version); return removeDotnetVersion(version, dotnetVersionsPorts()); },
             },
             // Genie's own Rust (main/rust-versions.ts) — same busy line.
             rust: {
                 list: () => listRustVersions(rustVersionsPorts()),
                 install: (version, consent) => installRustVersion(version, consent, rustVersionsPorts()),
-                remove: (version) => removeRustVersion(version, rustVersionsPorts()),
+                remove: (version) => { removing('Rust', version); return removeRustVersion(version, rustVersionsPorts()); },
             },
             // Genie's own Ruby (main/ruby-versions.ts) — same busy line. Linux; Windows and macOS wait on the owner.
             ruby: {
                 list: () => listRubyVersions(rubyVersionsPorts()),
                 install: (version, consent) => installRubyVersion(version, consent, rubyVersionsPorts()),
-                remove: (version) => removeRubyVersion(version, rubyVersionsPorts()),
+                remove: (version) => { removing('Ruby', version); return removeRubyVersion(version, rubyVersionsPorts()); },
             },
             // Genie's one Playwright browser install (main/playwright-browsers.ts, Tynn #604) — same busy line.
             playwright: {
@@ -415,7 +417,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             java: {
                 list: () => listJavaVersions(javaVersionsPorts()),
                 install: (version, consent) => installJavaVersion(version, consent, javaVersionsPorts()),
-                remove: (version) => removeJavaVersion(version, javaVersionsPorts()),
+                remove: (version) => { removing('Java', version); return removeJavaVersion(version, javaVersionsPorts()); },
             },
         };
 }

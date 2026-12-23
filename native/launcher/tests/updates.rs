@@ -614,6 +614,12 @@ fn a_new_launcher_that_does_not_take_the_pipe_is_ended_and_the_old_one_kept() {
 
 /// A host update and a launcher update ready at once: the launcher as installed, the old host draining slowly.
 fn host_and_launcher_ready(name: &str, host_mode: &str) -> (PathBuf, Roots, Feed, Launcher, Wire, u32, u32) {
+    let me = std::fs::read(env!("CARGO_BIN_EXE_genie")).unwrap();
+    everything_ready(name, host_mode, me, &[])
+}
+
+/// The same, with the new launcher's program and what the old one is started with.
+fn everything_ready(name: &str, host_mode: &str, new_launcher: Vec<u8>, extra: &[(&str, &str)]) -> (PathBuf, Roots, Feed, Launcher, Wire, u32, u32) {
     let (base, r, key) = setup(name);
     if cfg!(windows) {
         install_fakes(&r, &key, &base);
@@ -621,14 +627,13 @@ fn host_and_launcher_ready(name: &str, host_mode: &str) -> (PathBuf, Roots, Feed
     let exe = installed_launcher(&base, &r, &key);
     std::fs::write(r.data.join(format!("fake-host-mode-{OLD}.txt")), host_mode).unwrap();
     let feed = Feed::start(&base.join("feed"));
-    let me = std::fs::read(env!("CARGO_BIN_EXE_genie")).unwrap();
-    write_package(&feed.dir, &key, &Package::new("launcher", NEW, vec![(launcher_executable_name().into(), me)]));
+    write_package(&feed.dir, &key, &Package::new("launcher", NEW, vec![(launcher_executable_name().into(), new_launcher)]));
     feed.publish("launcher", NEW, false);
     write_package(&feed.dir, &key, &fake_host_package(NEW));
     feed.publish("host", NEW, false);
     write_package(&feed.dir, &key, &fake_client_package(NEW));
     feed.publish("client", NEW, false);
-    let mut c = launcher_reading(&r, &key, &feed, Some(&exe), &[]);
+    let mut c = launcher_reading(&r, &key, &feed, Some(&exe), extra);
     c.env("HOME", base.join("home")).env_remove("XDG_DATA_HOME");
     let l = start_with(&r, &key, c);
     let old_launcher = l.child.id();
@@ -645,9 +650,10 @@ fn host_and_launcher_ready(name: &str, host_mode: &str) -> (PathBuf, Roots, Feed
 fn a_launcher_update_asked_while_the_host_drains_waits_for_the_hosts_swap_and_both_end_new() {
     let _one = one_at_a_time();
     let (_base, r, _feed, mut l, mut w, old_launcher, old_host) = host_and_launcher_ready("u-host-then-self", "slow-drain");
-    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    // Asked of the host itself, as a Genie window's own update does it (the launcher asks for its own update first, Tynn #1234).
+    genie_launcher::host::call(&r, "engine.updates", json!(["install", [{"from": "window"}]]), Duration::from_secs(30)).expect("the host took the update");
     wait_for("the host drains", 15, || verbs(&r).iter().any(|v| v == "drain"));
-    // "Update all" asks for the launcher next, at once (src/ui.rs updates_act): the host is still draining.
+    // The launcher's own is asked for now: the host is still draining.
     let asked = w.call("launcher.apply", json!([{"track": "launcher"}]));
     ok(&asked);
     std::thread::sleep(Duration::from_millis(1500));
@@ -927,4 +933,207 @@ fn a_window_that_takes_a_moment_to_leave_is_waited_for_and_then_opened_again() {
     std::thread::sleep(Duration::from_secs(1));
     kill(window);
     wait_for("Genie was opened again", 30, || std::fs::read_to_string(r.data.join("client-env.txt")).map(|t| t.lines().count() >= 2).unwrap_or(false));
+}
+
+// --- Tynn #1232: a newer update is offered, not the last failed one's screen -----------------------------------------------
+
+const NEWER: &str = "2026.11.27-1";
+
+#[test]
+fn after_a_rollback_a_newer_host_build_is_offered_and_the_old_failure_is_a_line_on_the_hosts_row() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, _l, mut w, _old) = host_update_ready("u-back-newer", &[("GENIE_LAUNCHER_HOST_READY_MS", "4000")], Some("hang"));
+    assert_eq!(swapped(&mut w)["phase"], "rolled-back");
+    let v = ok(&w.call("launcher.updates", json!([]))).clone();
+    assert_eq!(v["hostUpdate"]["newer"], false, "nothing newer than the one that failed: {v}");
+    assert_eq!(row(&v, "host")["applyFailed"]["build"], NEW, "the row says it, with Retry: {v}");
+    for p in [fake_host_package(NEWER), fake_client_package(NEWER)] {
+        write_package(&feed.dir, &key, &p);
+    }
+    feed.publish("host", NEWER, false);
+    feed.publish("client", NEWER, false);
+    ok(&w.call("launcher.check", json!([])));
+    let v = ok(&w.call("launcher.updates", json!([]))).clone();
+    let host = row(&v, "host");
+    assert_eq!((host["state"].as_str(), host["offer"]["build"].as_str()), (Some("ready"), Some(NEWER)), "{v}");
+    assert_eq!(v["hostUpdate"]["newer"], true, "{v}");
+    assert_eq!(host["earlier"]["build"], NEW, "the old failure is about the old update: {v}");
+    assert!(host["applyFailed"].is_null(), "and no reason to say Retry of the new one: {v}");
+    assert_eq!(host_build(&r).as_deref(), Some(OLD));
+}
+
+#[test]
+fn the_went_back_screen_is_dismissed_once_for_every_launcher_after() {
+    let (_base, r, _key) = setup("u-back-dismissed");
+    std::fs::create_dir_all(r.runtime_dir()).unwrap();
+    std::fs::create_dir_all(r.state_file().parent().unwrap()).unwrap();
+    let mut st = genie_launcher::state::State::default();
+    st.point("host", OLD, "stable");
+    genie_launcher::state::write_atomic(&r.state_file(), &st).unwrap();
+    let file = r.runtime_dir().join("host-update.json");
+    let back = |failed: Value| std::fs::write(&file, json!({"hostUpdate": {"phase": "rolled-back", "from": OLD, "to": NEW, "said": "went back", "at": 7}, "failed": failed}).to_string()).unwrap();
+    let start = || {
+        let shared = genie_launcher::updates::Shared::default();
+        shared.keep_in(&r);
+        genie_launcher::updates::restore(&shared, &r);
+        shared
+    };
+    // Not seen yet: the next launcher shows it, and the one after, until a person has dismissed it.
+    back(json!("went back"));
+    for _ in 0..2 {
+        let v = genie_launcher::updates::view_tracks(&start(), &r);
+        assert_eq!((v["hostUpdate"]["phase"].as_str(), v["hostUpdate"]["dismissed"].as_bool()), (Some("rolled-back"), None), "{v}");
+    }
+    start().dismiss_back();
+    for _ in 0..2 {
+        let v = genie_launcher::updates::view_tracks(&start(), &r);
+        assert_eq!((v["hostUpdate"]["phase"].as_str(), v["hostUpdate"]["dismissed"].as_bool()), (Some("rolled-back"), Some(true)), "{v}");
+    }
+    // Written by a launcher from before, which kept no `failed` of it and showed it at every opening: it was seen.
+    back(Value::Null);
+    let v = genie_launcher::updates::view_tracks(&start(), &r);
+    assert_eq!(v["hostUpdate"]["dismissed"], true, "{v}");
+}
+
+// --- Tynn #1234: the launcher always updates first, and the new one does the rest of the one click ---------------------------
+
+/// A new launcher answers, and at that moment the host is still the old one: the launcher was first. (The old host drains for
+/// 4 s; in the old order the launcher's update waited for the whole of the host's.)
+fn the_launcher_went_first(r: &Roots, l: &mut Launcher, old_launcher: u32) -> u32 {
+    wait_for("a new launcher answers", 40, || launcher_pid(r).map_or(false, |p| p != old_launcher && pid_alive(p)));
+    assert_eq!(current(r, "host"), OLD, "the host's update had not been done by the old launcher: {:?}", journal(r));
+    wait_for("the old launcher exited", 30, || matches!(l.child.try_wait(), Ok(Some(_))));
+    launcher_pid(r).expect("the new launcher")
+}
+
+fn asked_file(r: &Roots) -> PathBuf {
+    r.runtime_dir().join("update-asked.json")
+}
+
+#[test]
+fn update_all_asked_once_updates_the_launcher_first_and_the_new_one_does_the_rest() {
+    let _one = one_at_a_time();
+    let (_base, r, _feed, mut l, mut w, old_launcher, old_host) = host_and_launcher_ready("u-all-first", "slow-drain");
+    let asked = w.call("launcher.apply", json!([{"all": true}]));
+    ok(&asked);
+    let new = the_launcher_went_first(&r, &mut l, old_launcher);
+    wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
+    for track in ["launcher", "client", "host"] {
+        assert_eq!(current(&r, track), NEW, "{track} ended on the new build after one ask");
+    }
+    let j = journal(&r);
+    assert_eq!(j.iter().filter(|(v, _, _)| v == "drain").count(), 1, "the host was asked once: {j:?}");
+    assert!(j.iter().any(|(v, pid, rest)| v == "apply-asked" && *pid == old_host && rest.ends_with("ok")), "and swapped by the launcher that was there: {j:?}");
+    assert_eq!(launcher_pid(&r), Some(new), "the launcher that took over did the rest");
+    assert!(!asked_file(&r).exists(), "nothing is left asked");
+    assert_eq!(asked["value"]["launcherFirst"], NEW, "{asked}");
+}
+
+#[test]
+fn an_update_of_the_host_alone_is_the_launchers_first_too() {
+    let _one = one_at_a_time();
+    let (_base, r, _feed, mut l, mut w, old_launcher, _old_host) = host_and_launcher_ready("u-host-first", "slow-drain");
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    the_launcher_went_first(&r, &mut l, old_launcher);
+    wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
+    assert_eq!((current(&r, "launcher"), current(&r, "client")), (json!(NEW), json!(NEW)));
+}
+
+#[test]
+fn update_host_in_the_tray_is_the_launchers_first_too() {
+    let _one = one_at_a_time();
+    let me = std::fs::read(env!("CARGO_BIN_EXE_genie")).unwrap();
+    let (_base, r, _feed, mut l, mut w, old_launcher, _old_host) = everything_ready("u-tray-first", "slow-drain", me, &[("GENIE_LAUNCHER_TRAY_PROBE", "1")]);
+    ok(&w.call("launcher.trayAct", json!([{"action": "installHostUpdate"}])));
+    the_launcher_went_first(&r, &mut l, old_launcher);
+    wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
+}
+
+#[test]
+fn a_launcher_update_that_fails_is_said_on_its_row_and_the_rest_still_updates() {
+    // The new launcher never takes the pipe (the fake's --handover): it is ended, and the old one does the rest itself.
+    let _one = one_at_a_time();
+    let (_base, r, _feed, mut l, mut w, old_launcher, _old_host) = everything_ready("u-first-fails", "", fake_bytes(), &[("GENIE_LAUNCHER_HANDOVER_MS", "3000")]);
+    ok(&w.call("launcher.apply", json!([{"all": true}])));
+    wait_for("the new launcher was tried", 20, || r.data.join("handover-pid.txt").is_file());
+    assert_eq!(current(&r, "host"), OLD, "it was tried before the host");
+    wait_for("the new host runs", 90, || host_build(&r).as_deref() == Some(NEW));
+    assert!(matches!(l.child.try_wait(), Ok(None)), "the old launcher is still the one");
+    assert_eq!(launcher_pid(&r), Some(old_launcher));
+    assert_eq!(current(&r, "client"), NEW);
+    let v = ok(&Wire::hello(&r).call("launcher.updates", json!([]))).clone();
+    let own = row(&v, "launcher");
+    assert_eq!((own["state"].as_str(), own["applyFailed"]["build"].as_str()), (Some("ready"), Some(NEW)), "its row offers it again, with why: {v}");
+    assert!(own["applyFailed"]["why"].as_str().unwrap_or("").contains("did not take over"), "{v}");
+    assert!(!asked_file(&r).exists(), "nothing is left half asked");
+    let new: u32 = std::fs::read_to_string(r.data.join("handover-pid.txt")).unwrap().trim().parse().unwrap();
+    assert!(!pid_alive(new), "the launcher that did not take over is ended");
+}
+
+#[test]
+fn a_launcher_started_without_a_hand_over_does_nothing_of_what_was_left_asked() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, mut l, _w, old_host) = host_update_ready("u-asked-left", &[], None);
+    genie_launcher::asked::write(&r, l.child.id(), &genie_launcher::asked::Asked { tracks: vec![genie_launcher::layout::Track::Host], window: false }).unwrap();
+    assert!(asked_file(&r).is_file());
+    let (_again, mut w) = launcher_again(&mut l, &r, &key, &feed);
+    assert!(!asked_file(&r).exists(), "it is removed before the launcher answers");
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!((host_pid(&r), current(&r, "host")), (Some(old_host), json!(OLD)), "no host is stopped without a click: {:?}", journal(&r));
+    assert_eq!(row(ok(&w.call("launcher.updates", json!([]))), "host")["state"], "ready", "it is still on offer");
+}
+
+#[test]
+fn what_was_asked_is_only_names_for_the_launcher_that_took_over_and_only_once() {
+    use genie_launcher::asked::{read, take, write, Asked, MAX_AGE};
+    use genie_launcher::layout::Track;
+    let (_base, r, _key) = setup("u-asked-file");
+    std::fs::create_dir_all(r.runtime_dir()).unwrap();
+    let host_and_client = Asked { tracks: vec![Track::Host, Track::Client], window: true };
+    write(&r, 7, &host_and_client).unwrap();
+    // The client first, then the host, whatever the order asked; removed as it is taken.
+    assert_eq!(take(&r, 7), Some(Asked { tracks: vec![Track::Client, Track::Host], window: true }));
+    assert!(!asked_file(&r).exists());
+    assert_eq!(take(&r, 7), None, "once");
+    // Another launcher's: not done, and removed all the same.
+    write(&r, 7, &host_and_client).unwrap();
+    assert_eq!(take(&r, 8), None);
+    assert!(!asked_file(&r).exists());
+    // Its age, and a clock that went back.
+    let text = |at: u64, tracks: Value| json!({"id": "x", "from": 7, "at": at, "tracks": tracks, "window": false}).to_string();
+    let old = MAX_AGE.as_secs();
+    assert!(read(&text(1000, json!(["host"])), 7, 1000 + old).is_some());
+    assert_eq!(read(&text(1000, json!(["host"])), 7, 1001 + old), None, "too old");
+    assert_eq!(read(&text(1001, json!(["host"])), 7, 1000), None, "from the future");
+    // Names of tracks and nothing else: no launcher again, no build, no path, no unknown name.
+    let got = read(&text(1000, json!(["launcher", "host", "../host", {"track": "client", "build": "2026.01.01-1", "path": "/tmp/x"}, 3])), 7, 1000);
+    assert_eq!(got, Some(Asked { tracks: vec![Track::Host], window: false }));
+    assert_eq!(read("not json", 7, 1000), None);
+}
+
+#[test]
+fn an_ask_that_comes_during_the_hand_over_is_kept_with_the_rest() {
+    use genie_launcher::asked::take;
+    use genie_launcher::layout::Track;
+    let (_base, r, _key) = setup("u-asked-joins");
+    std::fs::create_dir_all(r.runtime_dir()).unwrap();
+    let shared = genie_launcher::updates::Shared::default();
+    assert!(shared.ask(&r, &[Track::Client], false), "nobody is at it");
+    shared.keep_asked(&r, false).unwrap();
+    assert!(!shared.ask(&r, &[Track::Host], false), "the first is still at it");
+    assert_eq!(take(&r, std::process::id()).map(|a| a.tracks), Some(vec![Track::Client, Track::Host]));
+    // Kept after all: both are this launcher's to do, each once, and the next ask starts afresh.
+    shared.unkeep_asked(&r);
+    assert_eq!([shared.next_asked(), shared.next_asked(), shared.next_asked()], [Some(Track::Client), Some(Track::Host), None]);
+    assert!(shared.ask(&r, &[Track::Host], false));
+    assert!(!asked_file(&r).exists(), "with no hand-over nothing is written");
+}
+
+#[test]
+fn the_launchers_own_check_updates_the_launcher_before_the_rest() {
+    let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/control.rs")).unwrap().replace("\r\n", "\n");
+    let at = src.find("fn auto_check(").expect("auto_check");
+    let body = &src[at..at + src[at..].find("\n}\n").unwrap()];
+    let (own, rest) = (body.find("self_update(").expect("the launcher's own"), body.find("apply_window(").expect("the client and the browser"));
+    assert!(own < rest, "the launcher first");
 }
