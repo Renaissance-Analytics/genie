@@ -86,7 +86,13 @@ export class McpListening {
             try {
                 const { url } = await this.#ports.open(otherPort);
                 opened = true;
-                const answer = await this.#ports.check();
+                let answer = await this.#ports.check();
+                // Out of time says nothing about the port: this same process answers, and it may have stalled. Its port is in
+                // every synced file, so it is asked once more before another is taken. A refusal or a wrong answer is not.
+                if (!answer.ok && answer.timedOut && !this.#stopped) {
+                    this.#ports.log(`mcp: ${url} has not answered yet (${answer.reason}); asking again on the same port`);
+                    answer = await this.#ports.check();
+                }
                 if (this.#stopped) return;
                 this.#verified = answer;
                 if (answer.ok) { this.#serving = true; this.#failed = 0; this.#words = null; return; }

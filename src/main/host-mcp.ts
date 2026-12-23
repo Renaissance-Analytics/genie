@@ -11,7 +11,7 @@ import { CallerBook, genieMcpServers, sessionCallerOf } from './mcp-callers.js';
 import { allGenieTools } from './mcp-registrations.js';
 import type { GenieMcpWait } from '../core/genie-mcp-wait.js';
 import { McpListening } from './mcp-listening.js';
-import { genieMcpServer, type GenieMcpServer, type Verification } from './mcp-server.js';
+import { genieMcpServer, registrable, type GenieMcpServer, type Verification } from './mcp-server.js';
 import { hostRegistrations, type ForwardedToolCall } from './mcp-host-tools.js';
 import { withActionSignal } from './mcp-signal.js';
 import type { McpToolResult } from '@particle-academy/prism-mcp';
@@ -224,7 +224,13 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
         const all = withActionSignal(tools0, resolveCaller, (agentId, kind, tool) => ports.signal({ kind: 'action', agentId, action: kind, tool }));
         // The plugins' tools run HERE (ADF A3): the host has their plugins, so nothing of theirs is forwarded to a window.
         const pluginNames = new Set((ports.plugins?.tools() ?? []).map((ref) => `${ref.pluginId}.${ref.tool.name}`));
-        const servedAll = hostRegistrations(all, { native: (name) => pluginNames.has(name), resolveCaller, window: ports.window, openFileLater: ports.openFileLater, ...(ports.capabilities ? { capabilities: ports.capabilities } : {}), ...(ports.forwardedCalls ? { forwardedCalls: ports.forwardedCalls } : {}) });
+        const offered = hostRegistrations(all, { native: (name) => pluginNames.has(name), resolveCaller, window: ports.window, openFileLater: ports.openFileLater, ...(ports.capabilities ? { capabilities: ports.capabilities } : {}), ...(ports.forwardedCalls ? { forwardedCalls: ports.forwardedCalls } : {}) });
+        // One plugin's tool must not stop every agent (Tynn #1230): what cannot be registered is left out, by name, and the rest is served.
+        const reasons = new Map<string, string>();
+        const servedAll = registrable(offered, (name) => pluginNames.has(name), (name, reason) => { reasons.set(name, reason); });
+        for (const name of pluginNames) {
+            if (!servedAll.some((r) => r.definition.name === name)) ports.log(`mcp: the plugin tool ${name} was left out: ${reasons.get(name) ?? 'its plugin does not fit Genie’s catalog'}`);
+        }
         // Every call this server answers is the calling agent's to have ended by its Interrupt (Tynn #702), forwarded ones too.
         const served = ports.toolCalls ? withInterruptibleCalls(servedAll, resolveCaller, ports.toolCalls) : servedAll;
         tools = served.map((r) => describeMcpTool(r.definition.name, r.definition.description ?? '', r.visible !== undefined));

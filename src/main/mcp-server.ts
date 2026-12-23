@@ -67,17 +67,41 @@ const CHECK_TIMEOUT_MS = 10_000;
 /** A tool set's Server answers through `handle`; only the one door below ever listens. */
 const NEVER_LISTENS: ServerTransport = { listen: async () => { throw new Error('this Server is answered through its door'); }, close: async () => {} };
 
+/** The self-check's limit passed with no answer. */
+class OutOfTime extends Error {}
+
+/**
+ * The registrations an MCP server takes. prism refuses a tool whose `x-mcp-header` parameters it cannot send (the name of
+ * Genie's own `terminalId` header, a name no header may have, a list or an object), and an installed plugin's manifest can
+ * say any of these (Tynn #1230). A tool `mayLeaveOut` allows is then left out by name; one of Genie's own is a fault and throws.
+ */
+export function registrable(registrations: readonly Registration[], mayLeaveOut: (name: string) => boolean, leftOut: (name: string, reason: string) => void): Registration[] {
+    const trial = new Server({ server: 'genie', transport: NEVER_LISTENS });
+    return registrations.filter((r) => {
+        try {
+            trial.register(r.definition, r.handler as never);
+            return true;
+        } catch (error) {
+            if (!mayLeaveOut(r.definition.name)) throw error;
+            leftOut(r.definition.name, error instanceof Error ? error.message : String(error));
+            return false;
+        }
+    });
+}
+
 /** One POST to this server's own door, straight to 127.0.0.1: never through a proxy, and never waited on for ever (Tynn #1230). */
 function askLoopback(endpoint: { url: string; token: string }, body: string, timeoutMs: number): Promise<{ status: number; text: string }> {
     return new Promise((resolve, reject) => {
-        const req = httpRequest(endpoint.url, { method: 'POST', agent: false, signal: AbortSignal.timeout(timeoutMs),
+        const limit = AbortSignal.timeout(timeoutMs);
+        const failed = (error: Error) => reject(limit.aborted ? new OutOfTime(`no answer in ${timeoutMs / 1000} s`) : error);
+        const req = httpRequest(endpoint.url, { method: 'POST', agent: false, signal: limit,
             headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), authorization: `Bearer ${endpoint.token}` } }, (res) => {
             const parts: Buffer[] = [];
             res.on('data', (part: Buffer) => parts.push(part));
-            res.once('error', reject);
+            res.once('error', failed);
             res.once('end', () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(parts).toString('utf8') }));
         });
-        req.once('error', (error) => reject(error.name === 'TimeoutError' || error.name === 'AbortError' ? new Error(`no answer in ${timeoutMs / 1000} s`) : error));
+        req.once('error', failed);
         req.end(body);
     });
 }
@@ -166,7 +190,7 @@ export function genieMcpServer(input: GenieMcpServerInput): GenieMcpServer {
                 const versions = Array.isArray(result.supportedVersions) ? result.supportedVersions.filter((v): v is string => typeof v === 'string') : [];
                 return versions.length > 0 ? { ok: true, versions } : { ok: false, reason: 'server/discover named no protocol version' };
             } catch (error) {
-                return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+                return { ok: false, reason: error instanceof Error ? error.message : String(error), ...(error instanceof OutOfTime ? { timedOut: true as const } : {}) };
             }
         },
     };
