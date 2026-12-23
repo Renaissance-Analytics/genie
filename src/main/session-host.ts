@@ -1265,14 +1265,15 @@ export class SessionHost {
         // host, so the final restore record cannot drop it. Its work remains held by mayTakeWork.
         if (this.#shutdownPending && !this.#shutdownAgents.has(record.id)) return { ok: false, reason: 'Genie is shutting down; new agent sessions wait for restart.' };
 
+        // Changing accounts (Tynn #1190): the move itself starts the new run, and what is sent meanwhile is kept for it.
+        if (this.#moving.has(record.id) && how.why !== 'account-move') return { ok: true };
+
         /*
          * ONE PROVIDER PER AGENT, IN-PROCESS, AT ALL TIMES (hosting plan 1.3; Tynn #796). A run that is still stopping,
          * or whose stop left processes running, is not over: a second provider beside it is two Claudes on one
          * conversation. The leftovers are looked at again now — gone since, and the start goes ahead.
          */
         if (this.#ending.has(record.id)) {
-            // Changing accounts (Tynn #1190): the move starts it by itself, and a message sent meanwhile is kept for that run.
-            if (this.#moving.has(record.id)) return { ok: true };
             const reason = `"${record.name}" is still stopping; it starts once its previous run has ended.`;
             this.refusals.set(record.id, reason);
             this.#emit(record.id);
