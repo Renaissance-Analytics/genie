@@ -211,6 +211,31 @@ describe('who a proposal is put to', () => {
         expect(await gate.a(PROPOSAL)).toMatchObject({ state: 'awaiting_owner', ...who });
     });
 
+    it('WHERE NOBODY ELSE WAS ASKED, the answers say so: a vote of one’s own then decides at once', async () => {
+        const r = await rig({ members: [{ agent: 'agent-a', subjects: { ui: ['style'] } }, { agent: 'agent-b', subjects: { ui: ['icons'] } }] });
+        const said = await r.a(PROPOSAL);
+        expect(said).toMatchObject({ state: 'round_open', must_vote: ['agent-a'], asked: [], only_you: expect.stringMatching(/Nobody else was asked/) });
+        const { proposal } = await r.a({ action: 'get', ref: said.ref });
+        const voted = await r.a({ action: 'vote', ref: said.ref, round: 1, digest: proposal.digest, verdict: 'approve' });
+        expect(voted).toMatchObject({ state: 'approved', only_you: expect.stringMatching(/Nobody else was asked/) });
+        const again = await r.a(PROPOSAL);
+        const now = await r.a({ action: 'get', ref: again.ref });
+        await r.a({ action: 'vote', ref: again.ref, round: 1, digest: now.proposal.digest, verdict: 'object', impacts: BLOCKER });
+        expect(await r.a({ action: 'revise', ref: again.ref, approach: 'Tabs in new files.' })).toMatchObject({ only_you: expect.stringMatching(/Nobody else was asked/) });
+    });
+
+    it.each([
+        ['another must vote', { subjects: { ui: ['style'] } }], ['another only watches', { watches: { ui: ['style'] } }],
+    ])('and say nothing of it where %s', async (_name, names) => {
+        const r = await rig({ members: [{ agent: 'agent-a', subjects: { ui: ['style'] } }, { agent: 'agent-b', ...names }] });
+        const said = await r.a(PROPOSAL);
+        expect(said).toMatchObject({ ok: true, state: 'round_open' });
+        const { proposal } = await r.a({ action: 'get', ref: said.ref });
+        const voted = await r.a({ action: 'vote', ref: said.ref, round: 1, digest: proposal.digest, verdict: 'approve' });
+        expect(voted).toMatchObject({ ok: true, state: 'round_open' });
+        for (const answer of [said, voted]) expect(answer).not.toHaveProperty('only_you');
+    });
+
     it('a known subject nobody is behind is said at once, and the workflow’s unopposed rule decides it', async () => {
         const r = await rig({ subjects: ['style', 'legal'], workflow: { unopposed_rule: 'approve' } });
         const said = await r.a({ ...PROPOSAL, subjects: ['legal'] });

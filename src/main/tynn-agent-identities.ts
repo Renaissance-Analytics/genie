@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { isAcpProvider } from '../core/engine.js';
 import type { AgentRecord } from '../core/identity.js';
 import { TYNN_HOST } from '../core/tynn.js';
+import { TYNN_AGENT_KEY } from '../core/tynn-agent-key.js';
 import type { TynnAgentToken, TynnSessionPort } from './tynn-agent-token.js';
 import type { KeychainRead, KeychainResult, SecretName } from './keychain.js';
 import type { MigrationSource, OldRead } from './keychain-migration.js';
@@ -66,7 +67,7 @@ interface RemoteAgent {
 }
 const agentEntry = (publicId: string): SecretName => `tynn/agent/${publicId}`;
 const MCP_URL = `${TYNN_HOST}/mcp/tynn`;
-const RPK = /^rpk_([0-9A-HJKMNP-TV-Z]{26})\.[a-f0-9]{64}$/i;
+const RPK = new RegExp(`^${TYNN_AGENT_KEY}$`, 'i');
 const object = (value: unknown): Record<string, unknown> | null => typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
 /** What of Tynn's config this agent takes: only values Genie knows, and a model only for the provider it names. */
 function settingsFrom(config: unknown, agent: AgentRecord): TynnAgentSettings {
