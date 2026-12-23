@@ -20,6 +20,7 @@ import { SitePanel } from './SitePanel.js';
 import { siteWebviewLayerFor, tabsChanged, type SeenTabs } from '../site-webview-layer.js';
 import { TerminalCell } from './TerminalCell.js';
 import { TrustStep } from './TrustStep.js';
+import { AgentFilesCard } from './AgentFilesCard.js';
 import type { ActOutcome, FeatureAction, TrustStepView } from '../features.js';
 import type { StorageView } from '../../core/workspace-storage.js';
 import { StoragePanel } from './StoragePanel.js';
@@ -38,7 +39,7 @@ import {
 import { closeCancelled, closeRequested, codeClosed, codeOpened, OUTPUT_CAP, pluginClosed, pluginOpened, terminalHidden, terminalShown, terminalSuspended } from '../../core/workspace-view.js';
 import { outputBatch } from '../terminal-output-batch.js';
 import { Badge, Button, Dropdown, Icon, MultiSwitch, Select, Switch } from '@particle-academy/react-fancy';
-import { agentFilesLine, agentFilesWhen, type AgentFilesReport } from '../../core/agent-files-health.js';
+import { FILES_HOLD_WORDS, type AgentFilesReport } from '../../core/agent-files-health.js';
 import type { SyncResult } from '../../core/integrations.js';
 import type { GenieBridge } from '../bridge.js';
 import type { RepoEntry } from '../../core/repo-registry.js';
@@ -161,6 +162,10 @@ export interface WorkspaceOpsProps {
     readonly agentFiles?: {
         readonly report: AgentFilesReport | null;
         readonly results: readonly SyncResult[] | null;
+        /** Sync now was clicked and has not answered yet (Tynn #1238). */
+        readonly syncing: boolean;
+        /** Why the last Sync now did not run; null = it ran, or none was asked. */
+        readonly problem: string | null;
         readonly onSync: () => void;
     } | undefined;
     /**
@@ -890,37 +895,7 @@ export function Workspace({ onOpenCompliance, trustStep, onTrust, onUntrust, wor
             {onScreen === 'settings' && ops?.move ? <MoveWorkspaceCard workspaceId={workspace.id} workspaceName={workspace.name ?? workspace.id} path={workspace.path} ops={ops.move} /> : null}
             {onScreen === 'settings' && onUntrust && !trustStep ? <UntrustCard workspaceId={workspace.id} onUntrust={onUntrust} /> : null}
             {onScreen === 'settings' && ops?.agentFiles ? (
-                <section data-ws-agent-files="" data-ws-card="agent-files" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
-                    <div className="flex items-center gap-3">
-                        <h2 className="text-sm font-semibold">Agent files</h2>
-                        <span className="text-[var(--fg-4)]">Genie’s instructions for agents here, and its MCP endpoint in this workspace’s Claude Code, Cursor and Codex configs; Genie syncs them when it starts</span>
-                        <span className="ml-auto" />
-                        <Button data-action="ws-sync-agent-files" size="sm" onClick={ops.agentFiles.onSync}>Sync now</Button>
-                    </div>
-                    {ops.agentFiles.report === null ? (
-                        <p data-ws-agent-files-state="none" className="mt-1 text-[var(--fg-3)]">Not synced since Genie started.</p>
-                    ) : (() => {
-                        const r = ops.agentFiles.report;
-                        const state = r.failed.length > 0 ? 'failed' : r.changed.length > 0 ? 'upgraded' : 'current';
-                        return (
-                            <p data-ws-agent-files-state={state} className="mt-1 flex flex-wrap items-center gap-2">
-                                <span className={state === 'failed' ? 'text-[var(--danger)]' : 'text-[var(--fg-2)]'}>{agentFilesLine(r)}</span>
-                                <span className="text-[var(--fg-4)]">{agentFilesWhen(r)}</span>
-                            </p>
-                        );
-                    })()}
-                    {ops.agentFiles.results ? (
-                        <ul className="mt-1 divide-y divide-[var(--border-1)]">
-                            {ops.agentFiles.results.map((r) => (
-                                <li key={r.id} data-sync-result={r.id} data-ok={r.ok ? 'true' : 'false'} className="flex items-center gap-3 py-1">
-                                    <span>{r.label}</span>
-                                    <Badge variant="soft" size="sm">{r.ok ? 'written' : 'failed'}</Badge>
-                                    {r.error ? <span className="text-[var(--danger)]">{r.error}</span> : null}
-                                </li>
-                            ))}
-                        </ul>
-                    ) : null}
-                </section>
+                <AgentFilesCard {...ops.agentFiles} held={trustStep ? FILES_HOLD_WORDS.untrusted : ops.asleep ? FILES_HOLD_WORDS.asleep : null} />
             ) : null}
             {onScreen === 'settings' && ops?.governs ? (
                 <section data-governs data-ws-card="governs" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">

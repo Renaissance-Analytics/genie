@@ -135,7 +135,7 @@ describe('before the newest rows a phone holds', () => {
         vi.spyOn(host, 'ledgerFor').mockReturnValue([row(`${id}:h1`, said('you', 'the question')), row(`${id}:h2`, said('agent', 'the answer')), ...Array.from({ length: 3000 }, (_, i) => row(`${id}:${i}`, tool(i)))]);
         const reply = await host.olderMessages(id, { before: `${id}:2800`, ...PHONE_PAGE });
         expect(reply).toMatchObject({ ok: true, before: null });
-        expect(texts((reply as { rows: TimedEvent[] }).rows)).toEqual(['the question', 'the answer']);
+        expect(texts((reply as { rows: readonly TimedEvent[] }).rows)).toEqual(['the question', 'the answer']);
     });
 
     it('a ledger from its first row is whole: the page before a row ends the conversation', () => {

@@ -68,6 +68,11 @@ const bridge: PreloadBridge = {
             return () => { ipcRenderer.removeListener('genie:remote-reconnect', handler); };
         },
     },
+    // What is written in a question on the Dashboard and not sent, kept on this device (Tynn #1250).
+    questionAnswers: {
+        load: () => ipcRenderer.invoke('genie:question-answers') as Promise<never>,
+        save: (host, id, draft) => { ipcRenderer.send('genie:question-answer', host, id, draft); },
+    },
     // The connected machine's questions in THIS machine's question window (Tynn #726): reported while driving it; an
     // answer main sends back is put to the host here, and how it went is said to main.
     remoteQuestions: {

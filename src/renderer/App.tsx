@@ -11,7 +11,7 @@ import { parsePromptLibrary, promptForPress, promptPaletteItems, promptTarget, t
 import { FTQ_NUDGE_TEXT, bindingsFrom, hotkeyAction } from '../core/hotkeys.js';
 import { sendKeyFrom } from '../core/send-key.js';
 import { setSendKey } from './send-key-store.js';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import { goneKeys, withoutAbout } from './alert-list.js';
 import { useAlerts, useAlertToasts } from './use-alerts.js';
 import { TERMINAL_NEEDS_YOU, showTerminalRoute } from '../core/terminal-surface.js';
@@ -52,7 +52,8 @@ import { copyToClipboard } from './clipboard.js';
 import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, SERVABLE, pageBridge, tynnBoardHostOf, tynnIssuesHostOf, type AgentDetail, type GenieBridge, type GenieSnapshot } from './bridge.js';
 import { setDashboardFilter } from './dashboard-filter.js';
 import { useHostHome, withPickerStart } from './host-home.js';
-import { fixStart } from './start-fix.js';
+import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from '../core/not-saved.js';
+import { fixStart, phoneStartFixes } from './start-fix.js';
 import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type FeatureAction, type FeatureData } from './features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
@@ -115,6 +116,8 @@ import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobi
 import { useAskOnce } from './use-councils.js';
 import { offerKeep, phonePlatform } from '../core/pairing-guide.js';
 import { answerDeckForm, answerWaiting } from './deck-answer.js';
+import { answerGoing, answersOf, keepAnswersWith, useWithLeftAnswers } from './kept-answers.js';
+import { deviceAnswers } from './kept-answers-device.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
 import { waitingHere } from '../core/compliance-view.js';
@@ -136,6 +139,7 @@ import { comingOf, workspaceFault, type WorkspaceFault } from '../core/dashboard
 import { useFilesPopped } from './use-files-popped.js';
 import { moveFilePanel } from './file-window-action.js';
 import { useAppInboxView } from './use-app-inbox-view.js';
+import { useAgentFiles } from './use-agent-files.js';
 import { useShareView } from './use-share-view.js';
 import { forgetPairedHost } from './forget-paired-host.js';
 import { workspaceLabel } from '../core/workspace-label.js';
@@ -770,6 +774,8 @@ export function App({ bridge }: AppProps) {
     const [entry] = useState<MobileEntry>(() =>
         typeof window === 'undefined' ? { kind: 'desktop' } : mobileEntry(window.location, (bridge ?? window.genie) !== undefined),
     );
+    // What is written in a question is kept on this device, whichever app this is (Tynn #1250).
+    useEffect(() => { const device = deviceAnswers(); if (device) void keepAnswersWith(device).catch((error: unknown) => { console.warn('[genie] what was written in questions could not be read:', error); }); }, []);
     return entry.kind === 'mobile' ? <MobileApp entry={entry} /> : <DesktopApp bridge={bridge} />;
 }
 
@@ -920,6 +926,8 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     if (connected && remote.client) lastBridge.current = remote.client.bridge;
     const bridge = lastBridge.current;
     const snapshot = useSnapshot(bridge);
+    // What waits on the person, and a question that left while they were writing in it (Tynn #1250).
+    const deckItems = useWithLeftAnswers(snapshot.deckItems);
     const [inFlight, setInFlight] = useState<string | null>(null);
     const [note, setNote] = useState<string | null>(null);
     const [hash, setHash] = useState(() => (typeof window === 'undefined' ? '' : window.location.hash));
@@ -980,9 +988,18 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const answerForm = (item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]): void => {
         setNote(null);
         setInFlight(item.id);
+        const went = answerGoing(item.id);
         void answerDeckForm(bridge.features, item, selections, notes, images)
+            .then(() => went(true), (error: unknown) => { went(false); throw error; })
             .catch((error: unknown) => setNote((error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')))
             .finally(() => setInFlight(null));
+    };
+    // What was written in a question no longer asked, to its agent as a message (Tynn #1250).
+    const tellAgent = (item: DeckItem, text: string): void => {
+        if (item.agentId === null) return;
+        setNote(null);
+        const went = answerGoing(item.id);
+        void bridge.features.act({ kind: 'inbox.send', to: item.agentId, text }).then(() => went(true), (error: unknown) => { went(false); setNote((error as Error).message); });
     };
     const agentList = { rows: snapshot.workspaces === null ? null : snapshot.agents.filter((a) => !snapshot.workspaces?.some((w) => w.id === a.workspaceId && w.asleep === true)), onOpen: (id: string) => go({ kind: 'agent', agentId: id }) };
 
@@ -997,6 +1014,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 agents={agentList}
                 workspaces={snapshot.workspaces}
                 onAnswerForm={answerForm}
+                onTell={tellAgent}
                 loadToolOutput={toolOutput}
                 loadAttachment={attachment}
                 older={older}
@@ -1004,7 +1022,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 reconnecting={reconnecting}
                 draft={councilAsk.draftFor(agentId)}
                 onDraftTaken={councilAsk.taken}
-                needs={(snapshot.deckItems ?? []).filter((i) => i.agentId === agentId)}
+                needs={(deckItems ?? []).filter((i) => i.agentId === agentId)}
                 answering={inFlight}
                 onAnswer={answer}
                 sendRefusal={sendRefusal ?? note}
@@ -1027,6 +1045,9 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 }}
                 // The phone's Start is the one restart too (genie#1238).
                 onStart={() => { void bridge.agents.restart(agentId, 'graceful'); }}
+                onFixStart={(fix) => fixStart(agentId, fix, phoneStartFixes(bridge, host))}
+                hostName={host}
+                readOnly={remote.state?.readonly === true || remote.state?.viewOnly === true}
                 onResumeLimit={() => { void bridge!.resumeLimit(agentId); }}
             />
         );
@@ -1056,10 +1077,11 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
             refusal={note ?? remote.refusal}
             reconnecting={reconnecting}
             keep={keep}
-            items={snapshot.deckItems}
+            items={deckItems}
             answering={inFlight}
             onAnswer={answer}
             onAnswerForm={answerForm}
+            onTell={tellAgent}
             onDisconnect={remote.disconnect}
             workspaces={snapshot.workspaces}
             selectedWorkspace={view.kind === 'home' ? view.workspaceId : null}
@@ -1177,6 +1199,9 @@ function DesktopApp({ bridge }: AppProps) {
     const ownBridge = bridge ?? (typeof window === 'undefined' || window.genie === undefined ? undefined : pageBridge(window.genie));
     const resolvedBridge = windowBridge({ bound: remote.bound, connected: remote.state?.connected === true, remote: remote.client?.bridge ?? null,
         local: ownBridge });
+    // What is written in a host's questions is that host's: another one's questions are not these gone (kept-answers.ts).
+    const answersAt = resolvedBridge === ownBridge ? '' : remote.state?.host ?? 'another host';
+    useLayoutEffect(() => { answersOf(answersAt); }, [answersAt]);
     const local = resolvedBridge?.localProtocol;
     const localState = useSyncExternalStore(local?.onState ?? noLocalSubscription, local?.state ?? noLocalState, local?.state ?? noLocalState);
     const localRevision = localState?.revision ?? 0;
@@ -1719,12 +1744,14 @@ function DesktopApp({ bridge }: AppProps) {
         };
         attempt();
     };
+    const agentFiles = useAgentFiles(resolvedBridge?.features, features, setFeatures, workspaceRow);
     const workspaceOps: WorkspaceOpsProps | undefined = resolvedBridge && workspaceId && workspaceRow
         ? {
               asleep: workspaceRow.asleep === true,
               agentCount: snapshot.agents.filter((a) => a.workspaceId === workspaceId).length,
               removePreview: wsView.removePreview,
               lastOutcome: wsView.lastOutcome,
+              agentFiles,
               settings: {
                   values: wsSettings?.values ?? null,
                   overridden: wsSettings?.overridden ?? [],
@@ -2193,7 +2220,7 @@ function DesktopApp({ bridge }: AppProps) {
     // chatTailStart) — the flyout says how many, and asks for more when the person pages into earlier history.
     const [chatLines, setChatLines] = useState(CHAT_LIVE_LINES);
     // And the messages from before the ledger, read from the log as the chat needs them (Tynn #1252).
-    const olderChat = useOlderChat(resolvedBridge, chatDetail, chatLines);
+    const olderChat = useOlderChat(resolvedBridge ?? null, chatDetail, chatLines);
     // NOT ON EVERY ESTATE SNAPSHOT (genie#1340): the thread reads only the agents' ids, names and fidelity, and the
     // snapshot changes whenever any agent's status does — twenty times a second with eleven at work. Keyed on what it
     // reads, the list it is given changes only when one of those does.
@@ -2545,7 +2572,9 @@ function DesktopApp({ bridge }: AppProps) {
                 // no overall note. A refusal (a question with neither an option nor a note, a label that is not an
                 // option) comes back as the reason and is said beside the Answer button, never only in the console.
                 setDeckFormRefusal(null);
-                void answerDeckForm(resolvedBridge?.features ?? NO_FEATURES, item, selections, notes, images).then(setFeatures).catch((error: unknown) => {
+                const went = answerGoing(item.id);
+                void answerDeckForm(resolvedBridge?.features ?? NO_FEATURES, item, selections, notes, images).then((data) => { went(true); setFeatures(data); }).catch((error: unknown) => {
+                    went(false);
                     // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
                     const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
                     console.error('[genie] deck form refused:', reason);
@@ -2689,9 +2718,16 @@ function DesktopApp({ bridge }: AppProps) {
                 signIn: (id) => resolvedBridge ? resolvedBridge.providerLogin(id).then((r) => { if (r.ok) openCompanion(r, 'Log in'); return r; }) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
                 act: (action) => (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => { setFeatures(data); return data; }),
             })}
+            // The notice's own answer (Tynn #1251): one button in two places, one way to do it.
+            onSaveChat={async (agentId) => {
+                const item = (snapshot.deckItems ?? []).find((i) => i.id === `${NOT_SAVED_DECK_PREFIX}${agentId}`);
+                if (!resolvedBridge || !item) return { ok: false, reason: resolvedBridge ? 'Try again in a moment.' : 'Genie is not connected.' };
+                await resolvedBridge.features.act({ kind: 'deck.answer', item, optionId: SAVE_CHAT_OPTION });
+                return { ok: true };
+            }}
             onAccountRetry={(agentId) => { void resolvedBridge?.accountRetry?.(agentId); }}
             onDesignLogin={(agentId) => { void resolvedBridge?.designLogin?.(agentId).then((r) => { if (r.ok) openCompanion(r, 'Design sign-in'); else showAlert({ title: 'Design sign-in', body: r.reason }); }, () => {}); }}
-            onMoveNow={(agentId, options) => { void accountsAct({ kind: 'move-now', provider: 'claude', agentId, ...(options?.fresh ? { fresh: true as const } : {}) }).then((r) => { if (!r.ok) showAlert({ title: 'Restart on the active account', body: r.reason }); }, () => {}); }}
+            onMoveNow={(agentId, options) => { void accountsAct({ kind: 'move-now', provider: chatAgents.find((a) => a.id === agentId)?.provider ?? 'claude', agentId, ...(options?.fresh ? { fresh: true as const } : {}) }).then((r) => { if (!r.ok) showAlert({ title: 'Restart on the active account', body: r.reason }); }, () => {}); }}
             onChooseProviderProgram={chooseProviderProgram ?? undefined}
             onStartAgent={(agentId) => { void restartOne(agentId).then((r) => { if (!r.ok) setDockNotice(r.held ? { kind: 'held', reason: r.reason, agentId } : { kind: 'refused', reason: r.reason, workspaceId: null }); }, (error: unknown) => setDockNotice({ kind: 'refused', reason: error instanceof Error ? error.message : String(error), workspaceId: null })); }}
             onSafeModeStartAgent={restartOne}

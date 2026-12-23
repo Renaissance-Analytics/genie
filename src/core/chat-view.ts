@@ -1,3 +1,4 @@
+import type { MoveAfter } from './account-move.js';
 import { limitTitle, limitWords } from './limit-words.js';
 import { chatPlanView, type ChatPlanView } from './chat-plan.js';
 import { planSteps } from './agent-view.js';
@@ -15,6 +16,7 @@ import { promptDeliveries } from './prompt-delivery.js';
 import { messageLines } from './chat-window.js';
 import { ledgerCut, type OlderPages } from './older-chat.js';
 import { UNNAMED_AGENT } from './inbox.js';
+import { continuesReply } from './whole-replies.js';
 
 /**
  * THE CHAT FLYOUT'S THREAD, derived — no React in sight.
@@ -194,8 +196,8 @@ export interface ChatThreadView {
     beginning?: boolean;
     /** The message still arriving ({@link arrivingMessageId}), drawn progressively; `null` = every message is finished. */
     arriving: string | null;
-    /** Tynn #1084: the account the agent is really on, and the active one it moves to at its next idle. Absent = not known. */
-    account?: { readonly label: string; readonly movesTo?: string; readonly stays?: string };
+    /** Tynn #1084: the account the agent is really on, and the active one it moves to (core/account-move.ts). Absent = not known. */
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly restarting?: true; readonly stays?: string };
     /** Tynn #1089: the active account ran out — its line, and the account `Switch to` names (Ask me). */
     activeOut?: import('./active-out.js').ActiveOutView;
 }
@@ -239,7 +241,8 @@ export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): Ch
         return { text: `Broken · ${s.failure.reason}`, tone: 'bad', ...(stop ? { stop: providerStopView(stop) } : {}) };
     }
     // COMING UP (q_04ce323c): its first message waits for the start, and the line says why.
-    if (s.running && s.starting === true && s.turnState !== 'working') return { text: 'Starting', tone: 'muted' };
+    // A move to another account (Tynn #1248): between its two processes it is coming up, not stopped.
+    if ((s.running || s.account?.restarting === true) && s.starting === true && s.turnState !== 'working') return { text: 'Starting', tone: 'muted' };
     if (s.running && s.turnState === 'working') {
         if (!s.plan) return { text: 'Working', tone: 'ok' };
         const planView = chatPlanView(s.planSteps && s.planSteps.length > 0 ? s.planSteps : planSteps(detail.rows));
@@ -277,6 +280,8 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
     let lastWasThink = false;
     // The row before, debug notices aside: a compaction repeating it is the same compaction (genie#1249).
     let previous: StreamEvent | undefined;
+    // The agent's reply newest in this turn: a row that continues it puts its whole text there (Tynn #1235, core/whole-replies.ts).
+    let reply = -1;
     // The agent's last sign of life: any row that is not the person's own message (Tynn #699).
     let lastOutputAt: number | null = null;
     for (const row of detail.rows) if (!(row.event.kind === 'message' && row.event.speaker === 'you') && row.at !== null && (lastOutputAt === null || row.at > lastOutputAt)) lastOutputAt = row.at;
@@ -292,6 +297,11 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         // What a provider switch carried into this turn: a marker, never the person's words (Tynn story #380).
         if (e.kind === 'notice' && e.carried) {
             out.push({ id: row.id, who: 'system', from: '', text: e.message, delivered: true, at: row.at, carried: e.carried.text });
+            continue;
+        }
+        // Said by Genie in the chat itself (Tynn #1248): the steps of an account move.
+        if (e.kind === 'notice' && e.chat === true) {
+            out.push({ id: row.id, who: 'system', from: '', text: e.message, delivered: true, at: row.at });
             continue;
         }
         if (e.kind === 'divider' && e.variant === 'compaction') {
@@ -312,7 +322,13 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             continue;
         }
         lastWasThink = false;
+        if (e.kind === 'turn') reply = -1;
         if (e.kind !== 'message') continue;
+        if (reply >= 0 && continuesReply(e, out[reply]!.text)) {
+            out[reply] = { ...out[reply]!, text: e.text };
+            continue;
+        }
+        if (e.speaker === 'agent') reply = out.length;
         const delivery = e.pending ? deliveries.get(e.pending.id) : undefined;
         if (delivery === 'discarded') continue;
         if (inboxNotice(e)) continue;
@@ -405,9 +421,13 @@ export function waitingMessages(ledger: readonly TimedEvent[]): Map<string, Chat
  * message, AND the last message growing as the agent writes it. Keyed on the count alone, a reply streamed below the
  * fold of a chat that did not move, and was seen only when the next message arrived ("when the message closes").
  */
-export function chatFollowKey(agentId: string | null, messages: readonly { readonly id: string; readonly text: string }[]): string {
+export function chatFollowKey(agentId: string | null, messages: readonly { readonly id: string; readonly text: string; readonly who?: ChatWho }[]): string {
     const last = messages[messages.length - 1];
-    return `${agentId ?? ''}:${messages.length}:${last ? `${last.id}:${last.text.length}` : ''}`;
+    // A reply can grow above the person's own message or a mail card (Tynn #1235): it moves the end too.
+    let above = messages.length - 1;
+    while (above >= 0 && messages[above]!.who !== 'agent') above -= 1;
+    const reply = above >= 0 && above < messages.length - 1 ? messages[above] : undefined;
+    return `${agentId ?? ''}:${messages.length}:${last ? `${last.id}:${last.text.length}` : ''}${reply ? `:${reply.id}:${reply.text.length}` : ''}`;
 }
 
 /** Rows after which nothing earlier changes a chat message: each resets the waiting state, and starts a fresh run of thoughts. */
@@ -479,7 +499,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         ...(pages?.paged && !more && start === 0 ? { beginning: true } : {}),
         arriving: conversation ? arrivingMessageId(conversation, messages) : null,
         ...(detail?.session?.activeOut ? { activeOut: detail.session.activeOut } : {}),
-        ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
+        ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label, ...(detail.session.account.movesTo.after ? { after: detail.session.account.movesTo.after } : {}) } : {}), ...(detail.session.account.restarting ? { restarting: true as const } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
     };
 }
 
@@ -505,6 +525,8 @@ export function arrivingMessageId(detail: ChatDetail, messages: readonly ChatMes
     if (!last) return null;
     const e = last.event;
     const id = last.id;
+    // More of a reply that stands above the row it was interrupted by: that reply is the one arriving (Tynn #1235).
+    if (continuesReply(e)) return messages.findLast((m) => m.who === 'agent')?.id ?? null;
     if (e.kind === 'message' && e.speaker === 'agent') return messages.some((m) => m.id === id && m.who === 'agent') ? id : null;
     if (e.kind === 'think') {
         // Thoughts in a row are one message, under the first one's id: the thinking row last in the thread holds it.

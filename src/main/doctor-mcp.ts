@@ -3,6 +3,7 @@ import type { OsaFacts } from '../core/osa-home.js';
 import type { AgentId } from '../core/identity.js';
 import type { LiveSession } from '../core/roster.js';
 import type { TimedEvent } from '../core/stream-view.js';
+import { wholeReplies } from '../core/whole-replies.js';
 import type { Registration } from './mcp-tools.js';
 
 /**
@@ -96,7 +97,7 @@ export function askAndWait(host: OsaHostLike, agentId: AgentId | string, text: s
             const finished = host.turnsEndedThisRun(id);
             if (from === null && finished >= turnN - 1) from = Math.max(mine + 1, host.rowsFor(id).length);
             if (finished < turnN || from === null) return;
-            const reply = host.rowsFor(id).slice(from).flatMap((r) => (r.event.kind === 'message' && r.event.speaker === 'agent' ? [r.event.text] : [])).join('\n\n');
+            const reply = wholeReplies(host.rowsFor(id).slice(from)).flatMap((r) => (r.event.kind === 'message' && r.event.speaker === 'agent' ? [r.event.text] : [])).join('\n\n');
             finish({ ok: true, reply });
         };
         const off = host.subscribe((changed) => { if (changed === id) check(); });

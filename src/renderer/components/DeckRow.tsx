@@ -2,6 +2,8 @@ import { Badge, Button, Icon } from '@particle-academy/react-fancy';
 import type { QuestionImageDraft } from '../../core/question-images.js';
 import { useState, type ReactNode, type RefObject } from 'react';
 import { QuestionForm } from './QuestionForm.js';
+import { draftWritten, questionRead } from '../../core/question-drafts.js';
+import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { personText } from '../../core/person-text.js';
 import { answeringFor, type ApprovalAnswering } from '../../core/approval-answering.js';
@@ -46,6 +48,8 @@ export interface RowProps {
     onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
     onOpenItem: (item: DeckItem) => void;
     onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
+    /** What was written in a question no longer asked goes to its agent as a message (Tynn #1250). Absent = only to copy. */
+    onTell?: ((item: DeckItem, text: string) => void) | undefined;
     formRefusal: { itemId: string; reason: string } | null;
     focusId: string | null;
     focusRef: RefObject<HTMLDivElement | null>;
@@ -67,23 +71,27 @@ export interface RowProps {
 }
 
 
-export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, formRefusal, focusId, focusRef, onDismiss, now, initiallyExpanded, busy, onTrustWorkspace, toastIds, stacked = false }: RowProps & { item: DeckItem }) {
+export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, onTell, formRefusal, focusId, focusRef, onDismiss, now, initiallyExpanded, busy, onTrustWorkspace, toastIds, stacked = false }: RowProps & { item: DeckItem }) {
     // A stale question's form is folded away until the person chooses to answer it anyway — its agent is not waiting.
     const [opened, setOpened] = useState(false);
     // A long to-do or message shows its first line; a click opens the whole text (the owner, 2026-10-18).
     const [expanded, setExpanded] = useState(initiallyExpanded?.includes(item.id) === true);
     const stale = item.stale;
-    const questions = item.answer.kind === 'form' ? (item.answer.questions ?? null) : null;
+    // What the person has written in it, and with it the version they are reading (Tynn #1250). Held by the window, so a
+    // folded row, another page or a row redrawn costs nothing.
+    const draft = useKeptAnswer(item.id);
+    const read = questionRead(item, draft);
+    const questions = read.answer.kind === 'form' ? (read.answer.questions ?? null) : null;
     const dismissable = onDismiss !== undefined && isDismissable(item);
     const focused = item.id === focusId;
-    const showForm = item.answer.kind === 'form' && questions !== null && (stale === undefined || opened);
+    const showForm = item.answer.kind === 'form' && questions !== null && (stale === undefined || opened || draftWritten(draft));
     // THE QUESTION MAXIMIZED (Tynn #1019): it fills the window below the title bar; Esc (taken first) or its button restores it.
     const max = usePreviewFull();
     // This row's own flight: an agent parks one approval at a time, so the agent is the identity (core/approval-answering.ts).
     // Any other row stays live — one answer used to grey every row in the window for good.
     const answeringHere = answeringFor(answering, item.agentId ?? '', null);
     // The title as the person reads it (Tynn #696): no internal id. An approval's own card still shows its command whole.
-    const title = personText(item.title);
+    const title = personText(read.title);
     return (
         <div
             ref={focused ? focusRef : undefined}
@@ -194,10 +202,10 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, f
 
             {/*
              * An agent's questions: the body IS the form — each question rendered from its Markdown, its options, its
-             * note, Answer and Dismiss (which carries the notes too). Keyed by the revision, so a question its agent
-             * updated starts a clean draft. A stale one is folded behind "Answer anyway".
+             * note, Answer and Dismiss (which carries the notes too). Keyed by the question, never its revision: one its
+             * agent updated keeps the form and what is typed in it (Tynn #1250). A stale one is folded behind "Answer anyway".
              */}
-            {item.answer.kind === 'form' && questions && stale && !opened ? (
+            {item.answer.kind === 'form' && questions && stale && !showForm ? (
                 <div className="mt-2">
                     <Button size="xs" type="button" data-action="deck-answer-anyway" data-deck-answer-anyway={item.id} onClick={() => setOpened(true)} className="rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]">
                         Answer
@@ -217,12 +225,16 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, f
                         <MaximizeButton maximized={max.full} onToggle={max.toggle} action="deck-question-maximize" className="shrink-0" />
                     </div>
                     <QuestionForm
-                        key={`${item.id}:${item.revision ?? 0}`}
+                        key={item.id}
                         item={item}
                         answering={answeringHere}
                         refusal={formRefusal?.itemId === item.id ? formRefusal.reason : null}
-                        onSubmit={(selections, notes, images) => (images ? onAnswerForm?.(item, selections, notes, images) : onAnswerForm?.(item, selections, notes))}
-                        onDismiss={dismissable ? (notes) => onDismiss?.(item, notes) : undefined}
+                        {...(draft ? { initial: draft } : {})}
+                        onDraft={(d) => keepAnswer(item.id, d)}
+                        onSubmit={(selections, notes, images, older) => (images ? onAnswerForm?.(older ?? item, selections, notes, images) : onAnswerForm?.(older ?? item, selections, notes))}
+                        onDismiss={dismissable ? (notes, older) => onDismiss?.(older ?? item, notes) : undefined}
+                        onTell={onTell && item.agentId !== null ? (text) => onTell(item, text) : undefined}
+                        onLetGo={() => letAnswerGo(item.id)}
                         showHeaders={questions.length > 1}
                         wide={max.full}
                     />

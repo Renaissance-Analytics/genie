@@ -595,6 +595,8 @@ export interface DashboardWaiting {
     /** Open the item's agent (its chat). */
     onOpenItem: (item: DeckItem) => void;
     onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
+    /** What was written in a question no longer asked goes to its agent as a message (Tynn #1250). */
+    onTell?: ((item: DeckItem, text: string) => void) | undefined;
     /** The last refused action, said beside THAT item (or under the header for the two bulk dismissals). */
     formRefusal?: { itemId: string; reason: string } | null | undefined;
     /** Items the host answered as no longer waiting (core/waiting.ts `rememberGone`, Tynn issue #770): not drawn. */
@@ -747,7 +749,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const focusRef = useRef<HTMLDivElement | null>(null);
     useEffect(() => { focusRef.current?.scrollIntoView?.({ block: 'center' }); }, [focusItem]);
     const rowProps: RowProps | null = waiting ? {
-        answering: waiting.answering, onAnswer: waiting.onAnswer, onOpenItem: waiting.onOpenItem, onAnswerForm: waiting.onAnswerForm,
+        answering: waiting.answering, onAnswer: waiting.onAnswer, onOpenItem: waiting.onOpenItem, onAnswerForm: waiting.onAnswerForm, onTell: waiting.onTell,
         formRefusal: waiting.formRefusal ?? null, focusId: focusItem, focusRef: focusRef as RefObject<HTMLDivElement | null>,
         onDismiss: waiting.onDismiss, now: waiting.now ?? Date.now(), busy: waiting.busy, onTrustWorkspace: waiting.onTrustWorkspace, toastIds: waiting.toastIds, initiallyExpanded: waiting.initiallyExpanded,
     } : null;

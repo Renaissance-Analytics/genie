@@ -2,6 +2,8 @@ import type { SessionModelState } from '@particle-academy/prism-acp';
 import type { JsonObject, SessionStore } from '@particle-academy/prism-harness';
 import type { CommandRunRef } from './command-run.js';
 import { openAgentThread, readHistory, RUN_FIELD, ThreadStore } from './thread-store.js';
+import { lostWords, type NotSaved } from './not-saved.js';
+import { unsavedRowsOf, type UnsavedRows } from './unsaved-chat.js';
 import { boundToolEvent, utf8Bytes } from './tool-row-bound.js';
 import { approvalFrom, type Approval } from './approval.js';
 import { approvalNoteText } from './approval-note.js';
@@ -563,8 +565,8 @@ export class AgentSession {
     #sleepingCancel: (() => void) | null = null;
     #turnState: TurnState = 'idle';
     #options: AgentSessionOptions;
-    /** Rows that failed to persist. Kept so a storage fault is reportable, never silent. */
-    #unpersisted = 0;
+    /** Rows the thread could not take, kept until it can (core/unsaved-chat.ts, Tynn #1251). */
+    readonly #unsaved: UnsavedRows;
     /** Whether this run has said in its ledger that its history is not being saved (`#sayNotSaved`). */
     #notSavedSaid = false;
     /** Completed turns, failed ones included — a failed turn still happened and still cost. */
@@ -600,7 +602,9 @@ export class AgentSession {
      */
     #inTurn = false;
     /** The calls of the turn in flight that have not finished, by id (Tynn #855): what `runningCall` reads. */
-    readonly #calls = new Map<string, { label: string | null; command: string | null; since: number; open: boolean }>();
+    readonly #calls = new Map<string, { label: string | null; command: string | null; since: number; open: boolean; edit: boolean; sub: boolean }>();
+    /** The provider has begun the turn in flight (its first word, thought or call): its prompt is in the conversation (Tynn #1248). */
+    #begun = false;
     /** When the provider last sent anything (Genie's own stamp; prism G-314's `lastFrameAt` is the same fact from the wire). */
     #lastEventAt: number | null = null;
     /** The last turn Genie ended as stalled (Tynn #855); cleared when a turn starts again. */
@@ -742,6 +746,12 @@ export class AgentSession {
      * reached the screen.
      */
     #heldBeside: StreamEvent[] = [];
+    /**
+     * THE REPLY A ROW OF GENIE'S OWN ARRIVED IN THE MIDDLE OF (Tynn #1235): its text so far is a row already, shown and
+     * written, and its next words carry it on (`#carriesOn`). `answered`: a prompt reached the agent since, so without the
+     * provider's id nothing says whether the next words are this reply or the answer to that prompt.
+     */
+    #setAside: { event: Extract<StreamEvent, { kind: 'message' }>; messageId: string | null; answered: boolean } | null = null;
     /** A subagent's calls not yet answered, and the call that spawned each: a row of one is known as theirs even if it comes without the mark. */
     #subagentCalls = new Map<string, string>();
     /** The carry-over waiting for the next prompt, and the one sent with the turn now running (Tynn story #380). */
@@ -762,7 +772,7 @@ export class AgentSession {
      * Rows waiting for the next write on the chain (Tynn #550): rows emitted together go to the thread together, as one
      * `record`, in order — one lock, one append, one sync — never one each.
      */
-    #pendingRows: Array<{ event: StreamEvent; whole: string | null; images: readonly KeptImage[] }> = [];
+    #pendingRows: PendingRow[] = [];
     /** The chained write that will take `#pendingRows`, while it has not started. */
     #pendingWrite: Promise<void> | null = null;
     /**
@@ -780,6 +790,8 @@ export class AgentSession {
     constructor(options: AgentSessionOptions) {
         this.#options = options;
         this.agentId = options.agentId;
+        this.#unsaved = unsavedRowsOf(options.store, options.agentId);
+        this.#unsaved.listen((state, lost) => { this.#sayNotSaved(state, lost); });
         this.#carryOver = options.carryOver ?? null;
         this.#redockAt = options.redockAt ?? null;
         if (options.turnsBefore !== undefined && options.turnsBefore >= 0) { this.#turns = options.turnsBefore; this.#marked = options.turnsBefore; }
@@ -1088,12 +1100,18 @@ export class AgentSession {
         return this.#driver.running ?? this.#alive;
     }
 
+    /** Rows of this agent's that are not in its thread: waiting to be written, or gone past the bound (Tynn #1251). */
     get unpersistedEvents(): number {
-        return this.#unpersisted;
+        return this.#unsaved.unsaved;
+    }
+
+    /** This chat is not being saved: why, and the button. `null` = it is. */
+    get notSaved(): NotSaved | null {
+        return this.#unsaved.state;
     }
 
     /**
-     * Resolves once every row this session has queued for its thread has been written — or counted as unpersisted.
+     * Resolves once every row this session has queued for its thread has been written — or is kept for later, after one more try.
      *
      * A row reaches the ledger SYNCHRONOUSLY and the thread LATER (`#emitRow`, `#enqueue`): the screen is never kept
      * waiting on a disk. So "the row is on screen" says nothing about "the row is on disk", and before this there was no
@@ -1111,6 +1129,7 @@ export class AgentSession {
             tail = this.#writes;
             await tail;
         } while (tail !== this.#writes);
+        if (this.#unsaved.waiting) await this.#unsaved.flush();
     }
 
     /** Turns this session has completed. The Budget panel's count comes from here. */
@@ -1125,6 +1144,7 @@ export class AgentSession {
 
     /** The next turn's number, taken now: one past every turn started or ended. */
     #nextTurn(): number {
+        this.#begun = false;
         this.#marked = Math.max(this.#marked, this.#turns) + 1;
         return this.#marked;
     }
@@ -1972,6 +1992,11 @@ export class AgentSession {
         this.#heldShownAs = shownAs;
     }
 
+    /** What the next prompt carries above its words, when it is known only after the start (Tynn #1244); as `carryOver` in the options. */
+    carry(carryOver: CarryOver): void {
+        this.#carryOver = carryOver;
+    }
+
     /** Work is held (`mayTakeWork`, a limit, a start). */
     get workWaiting(): boolean {
         return this.#afterTurn.length > 0;
@@ -2346,6 +2371,41 @@ export class AgentSession {
         return this.#stalled;
     }
 
+    /**
+     * WHAT IS RUNNING NOW, for a move that would end it (Tynn #1248): the turn's own calls, in the order they started. A call inside
+     * a foreground subagent is not listed: the subagent's own call is, and it is open for as long.
+     */
+    get openCalls(): readonly { readonly label: string; readonly command: string | null }[] {
+        if (!this.#inTurn) return [];
+        return [...this.#calls.values()].filter((c) => c.open && !c.sub && c.label !== null).map((c) => ({ label: c.label!, command: c.command }));
+    }
+
+    /** A file edit is under way, the agent's own or a subagent's: ending the process now could leave a file half written. */
+    get editing(): boolean {
+        for (const c of this.#calls.values()) if (c.open && c.edit) return true;
+        return false;
+    }
+
+    /** The provider has begun the turn in flight, so the prompt that opened it is in the conversation. */
+    get turnBegun(): boolean {
+        return this.#inTurn && this.#begun;
+    }
+
+    /** Prompts Claude took mid-turn and has not answered for: it may or may not have read them, and they end with its process. */
+    get takenMidTurn(): readonly { readonly by: string | null; readonly text: string }[] {
+        return this.#queued.map((p) => ({ by: p.by, text: p.text }));
+    }
+
+    /** The person's Stop is on its way to the provider, and the turn has not ended yet. */
+    get stopAskedByYou(): boolean {
+        return this.#inTurn && this.#stopAskedBy === 'you';
+    }
+
+    /** The limit cut its turn, and it is told to carry on once it can (never the OS agent, Tynn #543). */
+    get limitCutTurn(): boolean {
+        return this.#held && this.#options.limitNudge !== false && (this.#cutByLimit || (this.#inTurn && this.#limitThisTurn));
+    }
+
     #trackCall(event: Extract<StreamEvent, { kind: 'tool' }>): void {
         const c = this.#calls.get(event.toolCallId);
         const input = event.rawInput;
@@ -2357,6 +2417,8 @@ export class AgentSession {
             command: c?.command ?? command,
             since: c?.since ?? this.#now(),
             open,
+            edit: c?.edit === true || event.toolKind === 'edit',
+            sub: event.parentToolCallId !== undefined,
         });
     }
 
@@ -2438,9 +2500,10 @@ export class AgentSession {
         return true;
     }
 
-    /** A warning Genie says in this agent's chat (the plan keepalive's stop, core/plan-keepalive.ts). Not a prompt. */
-    notice(message: string): void {
-        void this.#emitRow({ kind: 'notice', level: 'warning', message });
+    /** A warning Genie says about this agent, in its Stream (the plan keepalive's stop, core/plan-keepalive.ts). Not a prompt.
+     * `chat`: also a line in the agent's chat (Tynn #1248), where the person looks; `level`: `info` when nothing is wrong. */
+    notice(message: string, how: { readonly level?: 'info' | 'warning'; readonly chat?: boolean } = {}): void {
+        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.chat === true ? { chat: true } : {}) });
         this.#changed();
     }
 
@@ -2614,6 +2677,7 @@ export class AgentSession {
      * What was held beside it follows it, in the order it came.
      */
     #closeMessage(): void {
+        this.#setAside = null;
         const open = this.#openMessage;
         this.#openMessage = null;
         this.#enqueue(open);
@@ -2621,6 +2685,32 @@ export class AgentSession {
         const held = this.#heldBeside;
         this.#heldBeside = [];
         for (const event of held) void this.#wireRow(event);
+    }
+
+    /**
+     * A ROW OF GENIE'S OWN LANDS IN THE MIDDLE OF A REPLY, and does not end it (Tynn #1235: the owner's "Nothing new for you
+     * y" | a mail card | "et. The tests…"). It is shown and written at once, so nothing waits in memory for the reply to end.
+     * The words before it are written as they stand and stay their own row; the reply's next words open a row that carries
+     * ALL of its text, marked `continues`, and every reader puts that in the first one's place (core/whole-replies.ts).
+     *
+     * Why not let the reply grow where it stands: everything after the session relies on only the NEWEST row ever changing
+     * (the host's `replacesLast`, the push's patch, the phone's cursor, an append-only thread), and all of it still holds.
+     */
+    #interruptMessage(by: StreamEvent): void {
+        const open = this.#openMessage;
+        const cut = open && open.event.kind === 'message' && open.event.speaker === 'agent'
+            ? { event: open.event, messageId: open.messageId ?? null, answered: false }
+            : this.#setAside;
+        this.#closeMessage();
+        const reachedTheAgent = (by.kind === 'message' && by.pending === undefined) || (by.kind === 'prompt_delivery' && by.status === 'sent');
+        this.#setAside = cut === null ? null : { ...cut, answered: cut.answered || reachedTheAgent };
+    }
+
+    /** Whether these words are more of the reply set aside: the provider's id says so; without one, only while no prompt came between. */
+    #carriesOn(messageId: string | null): boolean {
+        const cut = this.#setAside;
+        if (this.#openMessage !== null || cut === null) return false;
+        return cut.messageId !== null && messageId !== null ? cut.messageId === messageId : !cut.answered;
     }
 
     /**
@@ -2634,8 +2724,7 @@ export class AgentSession {
      * separate two of them.
      */
     #besideTheOpen(event: StreamEvent): boolean {
-        const subagent = event.kind === 'tool' && event.parentToolCallId !== undefined;
-        return this.#openMessage !== null && (subagent || event.kind === 'notice');
+        return this.#openMessage !== null && besideReply(event);
     }
 
     /**
@@ -2679,14 +2768,15 @@ export class AgentSession {
      * — measured on genie-test-windows with the real store: a lock held past one write's wait cost the first turn's
      * marker. A held lock clears (its holder finishes, or its TTL runs out and the next waiter reclaims it), and so does
      * Windows' EPERM/EBUSY/EACCES on a file another process has open (prism-harness reads the same three as "held"). So
-     * such a write is tried again after `WRITE_RETRY_MS`, bounded, still in order. Any other fault is final at once.
+     * such a write is tried again after `WRITE_RETRY_MS`, bounded, still in order. What still cannot be written is KEPT, whatever the
+     * fault, and written once it can be, in order (core/unsaved-chat.ts, Tynn #1251: it used to be dropped here, for weeks).
      *
-     * A rejected write never breaks the chain: the next write runs whether this one failed or not. A row that still
-     * cannot be saved is counted (`unpersistedEvents`) AND said in the ledger, once per run (`#sayNotSaved`).
+     * A rejected write never breaks the chain. A row that waits is counted (`unpersistedEvents`), and the chat says that it is not
+     * being saved, why, and offers the one button (`notSaved`); the ledger says it once per run (`#sayNotSaved`).
      */
     /** `whole`: a tool's output that did not fit its row's preview, kept beside the ledger first (Tynn story #386). */
     #record(event: StreamEvent, whole: string | null = null, images: readonly KeptImage[] = []): Promise<void> {
-        this.#pendingRows.push({ event, whole, images });
+        this.#pendingRows.push({ event, whole, images, at: new Date().toISOString() });
         // A write already waiting on the chain takes this row too; otherwise one is chained for it.
         if (this.#pendingWrite !== null) return this.#pendingWrite;
         const write = async (): Promise<void> => {
@@ -2711,7 +2801,7 @@ export class AgentSession {
     }
 
     /** One batch of rows to the thread, in order, as ONE record — retried as a row was (genie#1315). */
-    async #writeBatch(rows: ReadonlyArray<{ event: StreamEvent; whole: string | null; images: readonly KeptImage[] }>): Promise<void> {
+    async #writeBatch(rows: readonly PendingRow[]): Promise<void> {
         const store = this.#options.store;
         for (const { event, whole, images } of rows) {
             // Before the row that names them, as a tool's whole output is. An image that cannot be kept leaves the row: its
@@ -2727,10 +2817,13 @@ export class AgentSession {
                 try { await store.writeToolOutput(threadKeyFor(this.agentId), event.toolCallId, whole); } catch { /* the preview stands */ }
             }
         }
+        const messages = rows.map(({ event }) => persistable(event, this.#options.runId));
+        const late = messages.map((message, n) => ({ message, at: rows[n]!.at }));
+        // Rows from before still wait: these go behind them, never past them.
+        if (this.#unsaved.waiting) return this.#unsaved.add(late);
         for (let attempt = 0; ; attempt += 1) {
             try {
-                const thread = openAgentThread(store, this.agentId);
-                await thread.record(rows.map(({ event }) => persistable(event, this.#options.runId)));
+                await openAgentThread(store, this.agentId).record(messages);
                 return;
             } catch (error) {
                 const wait = WRITE_RETRY_MS[attempt];
@@ -2738,8 +2831,7 @@ export class AgentSession {
                     await new Promise((r) => setTimeout(r, wait));
                     continue;
                 }
-                this.#unpersisted += rows.length;
-                this.#sayNotSaved(error);
+                await this.#unsaved.add(late, error);
                 return;
             }
         }
@@ -2747,14 +2839,18 @@ export class AgentSession {
 
     /**
      * A ROW THAT COULD NOT BE SAVED IS SAID, not only counted: nothing read `unpersistedEvents`, so a conversation whose
-     * history had stopped being written looked exactly like one being kept. One notice per run, in the ledger only — it
-     * is about the thread, so it cannot be written to it.
+     * history had stopped being written looked exactly like one being kept. One notice each time it stops, and one when it is saved
+     * again, in the ledger only — it is about the thread, so it cannot be written to it.
      */
-    #sayNotSaved(error: unknown): void {
-        if (this.#notSavedSaid) return;
-        this.#notSavedSaid = true;
-        const reason = error instanceof Error ? error.message : String(error);
-        this.#options.onEvent?.({ kind: 'notice', level: 'error', message: `This conversation is not being saved: a row could not be written to its history (${reason}). What is shown now may be missing after a restart.` }, { replacesLast: false });
+    #sayNotSaved(state: NotSaved | null, lost: number): void {
+        const say = (level: 'error' | 'info', message: string): void => { this.#options.onEvent?.({ kind: 'notice', level, message }, { replacesLast: false }); };
+        if (state === null) {
+            if (this.#notSavedSaid) say('info', ['This chat is being saved again.', lostWords(lost)].filter((words) => words !== null).join(' '));
+            this.#notSavedSaid = false;
+        } else if (!this.#notSavedSaid) {
+            this.#notSavedSaid = true;
+            say('error', state.words);
+        }
         this.#changed();
     }
 
@@ -3130,6 +3226,8 @@ export class AgentSession {
             }
         }
 
+        if (activity && this.#inTurn && !(event.kind === 'tool' && event.parentToolCallId !== undefined)) this.#begun = true;
+
         if (this.#besideTheOpen(event)) {
             this.#heldBeside.push(event);
             return;
@@ -3162,6 +3260,17 @@ export class AgentSession {
                 return; // Written to the thread once, when it closes.
             }
 
+            // MORE OF THE REPLY a row of Genie's own arrived in the middle of (Tynn #1235): the whole of it, in a new row.
+            const cut = this.#setAside;
+            if (cut !== null && event.speaker === 'agent' && this.#carriesOn(messageId)) {
+                if (event.text.length === 0) return;
+                const whole = { ...cut.event, text: cut.event.text + event.text, continues: true as const };
+                this.#closeMessage();
+                this.#openMessage = { event: whole, persisted: false, messageId: cut.messageId ?? messageId };
+                this.#options.onEvent?.(whole, { replacesLast: false });
+                return;
+            }
+
             // A different speaker: the previous message is finished, and must reach the thread
             // before this one does.
             this.#closeMessage();
@@ -3183,7 +3292,10 @@ export class AgentSession {
 
     /** A row off the wire that is not a message chunk, arriving now or held until now: emitted, and what it says acted on. */
     #wireRow(event: StreamEvent): Promise<void> {
-        const written = this.#emitRow(event);
+        // A subagent's row or a notice beside a reply set aside does not end that either.
+        if (besideReply(event)) this.#interruptMessage(event);
+        else this.#closeMessage();
+        const written = this.#writeRow(event);
         // The machine's Design authorization (Tynn #480): only the host decides what this proves.
         const auth = this.#options.onDesignAuth ? this.#designOps.track(event) : null;
         if (auth) this.#options.onDesignAuth?.(auth);
@@ -3216,12 +3328,17 @@ export class AgentSession {
     }
 
     /**
-     * One row that is not a message chunk — from the wire or minted here (a turn marker): closes the open message,
-     * reaches the renderer synchronously, and is written to the thread after the message it closed.
+     * One row GENIE writes itself (a turn marker, a prompt, a notice): it ends the reply being written, or stands beside
+     * it ({@link GENIE_ROWS}); then it is shown and written.
      */
-    async #emitRow(raw: StreamEvent, images: readonly KeptImage[] = []): Promise<void> {
-        this.#closeMessage();
+    #emitRow(row: GenieRow, images: readonly KeptImage[] = []): Promise<void> {
+        if (GENIE_ROWS[row.kind] === 'beside') this.#interruptMessage(row);
+        else this.#closeMessage();
+        return this.#writeRow(row, images);
+    }
 
+    /** One row that is not a message chunk: reaches the renderer synchronously, and is written to the thread after the message before it. */
+    async #writeRow(raw: StreamEvent, images: readonly KeptImage[] = []): Promise<void> {
         /*
          * BOUNDED BEFORE ANYONE HOLDS IT (Tynn story #386): a tool row carries at most a 16 KB preview of its input and
          * output, and an unfinished call none — in this session's rows, the window's, and the ledger. The whole output
@@ -3236,6 +3353,28 @@ export class AgentSession {
         // take the turn down with it — and must not vanish either (`#record`).
         await this.#record(event, whole, images);
     }
+}
+
+/**
+ * WHAT EACH ROW GENIE WRITES ITSELF DOES TO THE REPLY BEING WRITTEN (Tynn #1235). `ends`: the turn it belongs to began or
+ * ended. `beside`: it says nothing about what the agent is saying, however it lands, so the reply goes on. A new kind of
+ * row does not compile until it is decided here, and `test/reply-whole-1235.test.ts` lists them.
+ */
+export const GENIE_ROWS = {
+    turn: 'ends',
+    stopped: 'ends',
+    finished: 'ends',
+    message: 'beside',
+    prompt_delivery: 'beside',
+    notice: 'beside',
+    plan: 'beside',
+    approval: 'beside',
+} as const satisfies Partial<Record<StreamEvent['kind'], 'ends' | 'beside'>>;
+type GenieRow = Extract<StreamEvent, { kind: keyof typeof GENIE_ROWS }>;
+
+/** Off the wire, a subagent's call and a notice say nothing about the agent's own reply (`#besideTheOpen`). */
+function besideReply(event: StreamEvent): boolean {
+    return event.kind === 'notice' || (event.kind === 'tool' && event.parentToolCallId !== undefined);
 }
 
 /** An image a message sent, to be kept under the id its row names (Tynn #642). */
@@ -3284,11 +3423,11 @@ function replayOf(update: Record<string, unknown>): { summary: string | null } |
 }
 
 /** The small row that a provider command ran (Tynn #702): a notice, not a message of yours. */
-function commandRow(text: string): StreamEvent {
+function commandRow(text: string): GenieRow {
     return { kind: 'notice', level: 'info', message: `Ran ${text.trim()}` };
 }
 
-function promptRow(text: string, by: string | null, sent: { attachments: readonly string[] } | null, context: PromptContext, kept: readonly AttachmentRef[] = []): StreamEvent {
+function promptRow(text: string, by: string | null, sent: { attachments: readonly string[] } | null, context: PromptContext, kept: readonly AttachmentRef[] = []): GenieRow {
     const attachments = sent && sent.attachments.length > 0 ? { attachments: sent.attachments, ...(kept.length > 0 ? { attachmentRefs: kept } : {}) } : {};
     const mail = context.mail && context.mail.length > 0 ? { mail: context.mail } : {};
     return by === null || by === 'you'
@@ -3302,6 +3441,8 @@ function promptRow(text: string, by: string | null, sent: { attachments: readonl
  * off mid-way is reclaimed by the second attempt. Bounded, so a store that never frees costs a row ~20 s, not forever.
  */
 const WRITE_RETRY_MS: readonly number[] = [250, 1000, 2000];
+/** A row on its way to the thread, with what is kept beside it and when it was said. */
+type PendingRow = { readonly event: StreamEvent; readonly whole: string | null; readonly images: readonly KeptImage[]; readonly at: string };
 /** The most rows, and about the most bytes, one thread write takes at once (Tynn #550). */
 const WRITE_BATCH_ROWS = 256;
 const WRITE_BATCH_BYTES = 2 * 1024 * 1024;

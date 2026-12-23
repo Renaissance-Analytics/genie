@@ -13,7 +13,7 @@ describe('Genie wires it', () => {
         expect(main.match(/new QuestionWindow\(\{/g) ?? []).toHaveLength(1);
         // genie-host's Deck (deck.watch, Tynn #941 2f-2), and the questions of the machine a window here drives (Tynn #726).
         expect(main.match(/items:\s*\(\)\s*=>\s*\[\.\.\.hostDeckNow,\s*\.\.\.remoteQuestions\.items\(\)\]/g) ?? []).toHaveLength(1);
-        expect(main).toMatch(/ownProtocol\.watchDeck\(\(items\) => \{\s*hostDeckNow = items;\s*questionWindow\?\.changed\(\);/);
+        expect(main).toMatch(/ownProtocol\.watchDeck\(\(items\) => \{\s*hostDeckNow = items;\s*hostDeckKnown = true;\s*questionWindow\?\.changed\(\);/);
     });
     it('the window’s page and preload are built', () => {
         expect(strip('../vite.config.ts')).toMatch(/question:\s*'question\.html'/);

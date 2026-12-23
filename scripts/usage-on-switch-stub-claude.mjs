@@ -10,7 +10,8 @@
  *    A folder whose entry names `fail` (a Claude Code assistant `error`, e.g. "oauth_org_not_allowed", Tynn #789) reports no
  *    limit: its probe turn ends with that error, as the real CLI's does when the account may not be used;
  *  - the same without it: an agent. Its first turn reports the folder's limit; a prompt that asks for "a long piece of work"
- *    then stays open for HOLD_MS (the agent is busy, so it cannot move at a clean idle); any other turn ends at once.
+ *    then runs one Bash call that takes HOLD_MS (the agent is busy: a switch ends the call after 30 seconds, Tynn #1248); any other
+ *    turn ends at once. What an agent is sent is a line in `said.jsonl` beside this file.
  * Every launch is written to `calls.jsonl` beside this file (its arguments and folder), which is how the row proves the probe
  * ran in the right folder with the right flags. prism-acp hands the child a filtered environment, so the place is beside the
  * file, never a variable.
@@ -73,12 +74,16 @@ async function answer(n, long) {
     if (reported) send({ type: 'rate_limit_event', rate_limit_info: reported, session_id: SESSION });
     event({ type: 'message_start', message: { id, usage: { input_tokens: 5, output_tokens: 1 } } });
     event({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
-    const words = !probe && long ? Math.ceil(HOLD_MS / 1000) : 1;
-    for (let i = 0; i < words; i++) {
-        event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `${i === 0 ? '' : ' '}${probe ? 'OK' : `working${i}`}` } });
-        if (words > 1) await sleep(1000);
-    }
+    const words = 1;
+    event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: probe ? 'OK' : 'working' } });
     event({ type: 'content_block_stop', index: 0 });
+    if (!probe && long) {
+        event({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: `toolu_${n}`, name: 'Bash', input: {} } });
+        event({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command: 'npm run build', description: 'Build it' }) } });
+        event({ type: 'content_block_stop', index: 1 });
+        await sleep(HOLD_MS);
+        send({ type: 'user', session_id: SESSION, parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${n}`, content: 'built' }] } });
+    }
     event({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: words } });
     event({ type: 'message_stop' });
     send({ type: 'assistant', session_id: SESSION, parent_tool_use_id: null, message: { id, model: 'claude-opus-5-5', content: [{ type: 'text', text: probe ? 'OK' : `turn ${n} done` }], usage: { input_tokens: 5, output_tokens: words } } });
@@ -97,6 +102,7 @@ function handle(frame) {
         const content = frame.message?.content;
         const said = typeof content === 'string' ? content : Array.isArray(content) ? content.map((b) => (b && b.type === 'text' ? b.text : '')).join(' ') : '';
         const long = said.includes('long piece of work');
+        if (!probe) appendFileSync(join(HERE, 'said.jsonl'), `${JSON.stringify({ at: Date.now(), dir, text: said })}\n`);
         chain = chain.then(() => answer(n, long)).catch((e) => process.stderr.write(`[1084-stub] turn failed: ${e?.message ?? e}\n`));
     }
 }
