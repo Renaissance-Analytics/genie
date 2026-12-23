@@ -45,14 +45,15 @@ function MemberRow({ member: m, council: c, state }: { member: MemberFace; counc
         if (answer.ok) { setTyped(null); setSaved(weight); }
     };
     return (
-        <li data-council-member={m.id} title={m.suspended ? `Suspended: ${m.suspended}` : undefined} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-sm">
-            <span className={`min-w-32 flex-1 ${m.suspended === null ? '' : 'opacity-50'}`}><Name face={m} /></span>
+        <li data-council-member={m.id} title={m.suspended ? `Suspended: ${m.suspended}` : undefined} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-1 text-sm">
+            <span title={m.name} className={`min-w-32 flex-1 ${m.suspended === null ? '' : 'opacity-50'}`}><Name face={m} /></span>
+            {/* The word only on who is it: with it on all of them a row took two lines at 1280. */}
             {may ? (
-                <Button type="button" size="xs" icon="star" data-council-steward={m.id} aria-pressed={m.steward} title={m.steward ? 'It is the steward: it is told of everything. Press to end that' : 'Make it the steward, who is told of everything'} className={m.steward ? ON : ''} loading={state.busy === actionKey({ kind: 'set-steward', council: c.id, member: m.steward ? null : m.id })} disabled={busy}
-                    onClick={() => { void state.act({ kind: 'set-steward', council: c.id, member: m.steward ? null : m.id }); }}>Steward</Button>
+                <Button type="button" size="xs" icon="star" data-council-steward={m.id} aria-pressed={m.steward} aria-label={`Steward: ${m.name}`} title={m.steward ? 'It is the steward: it is told of everything. Press to end that' : 'Make it the steward, who is told of everything'} className={m.steward ? ON : ''} loading={state.busy === actionKey({ kind: 'set-steward', council: c.id, member: m.steward ? null : m.id })} disabled={busy}
+                    onClick={() => { void state.act({ kind: 'set-steward', council: c.id, member: m.steward ? null : m.id }); }}>{m.steward ? 'Steward' : null}</Button>
             ) : m.steward ? <span className="text-xs text-[var(--fg-3)]">Steward</span> : null}
             {may ? (
-                <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+                <form className="flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); void save(); }}>
                     <span aria-hidden="true" className="whitespace-nowrap text-xs text-[var(--fg-3)]">Vote weight</span>
                     <span className="w-20"><Input aria-label={`Vote weight of ${m.name}`} aria-invalid={weight === null} name={`weight-${c.members.indexOf(m)}`} inputMode="numeric" value={text} onValueChange={(next) => { setSaved(null); setTyped({ over: m.weight, text: next }); }} /></span>
                     {/* Room for it is there before it is: the box stays where it is typed in. */}
