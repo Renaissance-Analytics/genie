@@ -167,6 +167,9 @@ export interface ToolStatus {
     readonly upgrade?: string;
     /** `broken` only (Tynn #698): what the health check found, in words. */
     readonly problem?: string;
+    /** An agent CLI whose program is here though no version is known (Tynn #1229), and one that did not answer in time. */
+    readonly present?: boolean;
+    readonly unanswered?: boolean;
     /** An agent CLI that runs and says it is signed out (Tynn #698): "Not signed in" and Log in, never Broken. */
     readonly signedOut?: boolean;
     /** An agent CLI with several copies on this machine (Tynn #1155): which one Genie runs, and the others. */

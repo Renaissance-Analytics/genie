@@ -26,6 +26,8 @@ export type ProviderFault =
     | 'wrong-arch'
     /** It is there and does not answer its version. */
     | 'not-runnable'
+    /** It is there and did not answer in time (Tynn #1229). */
+    | 'no-answer'
     /** It runs; its own status call says it is not signed in. */
     | 'signed-out';
 
@@ -117,6 +119,8 @@ export const providerName = (provider: string): string => NAMES[provider] ?? pro
 const VERSION = /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)/;
 /** The first line that says something, trimmed and bounded, for words. */
 const firstLine = (text: string): string => (text.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '').slice(0, 200);
+
+export const cliAnswers = (health: Pick<ProviderHealth, 'installed' | 'fault'>): boolean => health.installed;
 
 /** The verdict, from what was measured. Never claims what was not measured: an unanswered status call is `signedIn: null`. */
 export function judgeProviderHealth(input: ProviderHealthInput): ProviderHealth {

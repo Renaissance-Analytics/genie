@@ -161,6 +161,7 @@ export interface DiagnoseInput {
     readonly lastUsedAt: string | null;
     readonly session: { state: 'starting'; sinceMs: number } | { state: 'running' } | { state: 'crashed'; exitCode: number | null } | null;
     readonly providerInstalled: boolean;
+    readonly providerProblem?: string | null;
     readonly signedIn: boolean;
     readonly provider?: string;
 }

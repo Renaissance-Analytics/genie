@@ -35,6 +35,8 @@ export interface ProviderHealthPorts {
     /** The program the person chose for this provider (Tynn #577), or `null`. */
     readonly chosen: (provider: string) => string | null;
     readonly now: () => number;
+    readonly names?: (dir: string) => readonly string[];
+    readonly refreshPath?: () => Promise<void>;
     readonly run: (binary: string, args: readonly string[], options?: { readonly timeoutMs?: number; readonly env?: Readonly<Record<string, string>>; readonly input?: string; readonly endInputOnOutput?: string }) => Promise<{ readonly exitCode: number; readonly stdout: string; readonly streams?: { readonly stdout: string; readonly stderr: string } }>;
 }
 
@@ -172,6 +174,12 @@ export class ProviderHealthBook {
     signedIn(provider: string): boolean {
         return this.#latest.get(provider)?.signedIn !== false;
     }
+
+    async problem(_provider: string): Promise<string | null> {
+        return null;
+    }
+
+    outdated(_provider: string): void {}
 
     /** Measure one provider now (one check at a time per provider). */
     refresh(provider: string): Promise<ProviderHealth | null> {

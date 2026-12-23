@@ -70,6 +70,11 @@ function* onPath(provider: string, ports: ProviderProgramPorts): Generator<strin
     }
 }
 
+/** Whether `<provider>` by its bare name would open Claude desktop (Tynn #1229): not told yet. */
+export function opensDesktopApp(_provider: string, _ports: Pick<ProviderProgramPorts, 'platform' | 'env' | 'isFile'>): boolean {
+    return false;
+}
+
 function firstOnPath(provider: string, ports: ProviderProgramPorts): string | null {
     for (const file of onPath(provider, ports)) return file;
     return null;
