@@ -122,6 +122,13 @@ describe('an account corrects itself at the next check, with no new sign-in', ()
         expect((await check(known, status({ email: 'next@example.test' }))).recorded[0]![1].plan).toBe('Max or Ultra');
         expect((await check(known, status({ subscriptionType: 'pro' }))).recorded[0]![1].plan).toBe('Pro');
     });
+    it('and an older spelling of it is put right all the same: "max 20x" is Ultra', async () => {
+        for (const [old, name] of [['max 20x', 'Ultra'], ['max_5x', 'Max']] as const) {
+            expect((await check(record({ identity: { name: null, email: EMAIL, plan: old } }), status())).recorded).toEqual([[OWN, { name: null, email: EMAIL, plan: name }]]);
+        }
+        // CONTROL: "max" tells no more than the check does.
+        expect((await check(record({ identity: { name: null, email: EMAIL, plan: 'max' } }), status())).recorded[0]![1].plan).toBe('Max or Ultra');
+    });
     it('a right name is not written again', async () => {
         expect((await check(record({ identity: { name: null, email: EMAIL, plan: 'Ultra' } }), status({ planDisplayName: 'Ultra' }))).recorded).toEqual([]);
     });
