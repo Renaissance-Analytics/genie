@@ -122,6 +122,12 @@ export interface RemoteClient {
 
 type Result = { ok: true; value: unknown } | { ok: false; reason: string; code?: ResultCode };
 
+/** What the browser says of the machine whose sites it shows (Tynn #1261): its name, and why it opens none. */
+export interface BrowseAbout {
+    readonly machine?: string;
+    readonly notice?: string;
+}
+
 /**
  * What this machine lends a remote window. `browse`: Genie's browser on THIS machine, which main points at the host's
  * sites over the window's own relay connection (browser rebuild step 4) — given only where main can (a Tynn relay
@@ -129,7 +135,7 @@ type Result = { ok: true; value: unknown } | { ok: false; reason: string; code?:
  */
 export interface RemoteOptions {
     /** `about`: that machine's name, and why none of its sites opens, for the browser to show (Tynn #1261). */
-    readonly browse?: (address: string | undefined, hosts: readonly string[], about?: { readonly machine?: string; readonly notice?: string }) => Promise<{ ok: true } | { ok: false; error: string }>;
+    readonly browse?: (address: string | undefined, hosts: readonly string[], about?: BrowseAbout) => Promise<{ ok: true } | { ok: false; error: string }>;
     /**
      * A PHONE (genie#1346): hello as `mobile`, so the host sends the snapshot and the agents this screen watches — as a
      * window of the ledger, then patches — and never terminal bytes. Files read through the host and upload in chunks; a

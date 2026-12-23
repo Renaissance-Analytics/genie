@@ -330,7 +330,7 @@ describe('the window no longer reaches another machine off the one protocol', ()
 
     it('a relay window opens its workstation’s browser over its own session, never main', () => {
         const app = code(src('src/renderer/App.tsx'));
-        expect(app).toMatch(/browse: \(address: string \| undefined, hosts: readonly string\[\]\) => net\.openBrowser!\(opened\.channel, address \?\? null, hosts, browserView\(\)\)/);
+        expect(app).toMatch(/browse: \(address: string \| undefined, hosts: readonly string\[\], about\?: BrowseAbout\) => net\.openBrowser!\(opened\.channel, address \?\? null, hosts, \{ \.\.\.browserView\(\), \.\.\.about \}\)/);
     });
 });
 

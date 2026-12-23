@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { SharedSitesAnswer } from '../src/core/shared-sites.js';
@@ -48,8 +49,15 @@ describe('what a row offers a guest', () => {
 });
 
 const data = (sites: readonly HostedSite[]) => ({ ...EMPTY_FEATURES, hosting: { sites, processes: [], adding: null, frontDoor: { running: false, reason: 'port 443 is taken', blocked: true } } }) as unknown as FeatureData;
+/** The window's own content: a Modal draws into the page's body, which static markup does not have. */
+function inside(node: ReactNode): string {
+    if (Array.isArray(node)) return node.map(inside).join('');
+    if (!isValidElement(node)) return typeof node === 'string' ? node : '';
+    const el = node as ReactElement<Record<string, unknown>>;
+    return el.props['data-workspace-runtime'] !== undefined ? renderToStaticMarkup(el) : inside(el.props.children as ReactNode);
+}
 const modal = (o: { guest?: SiteGuest; shared?: { sites: readonly HostedSite[]; refusal: string | null }; sites?: readonly HostedSite[] }) =>
-    renderToStaticMarkup(<WorkspaceRuntimeModal kind="sites" workspace={{ id: 'shared', path: '/w/shared', name: 'shared' }} data={o.sites ? data(o.sites) : EMPTY_FEATURES} onAction={() => {}} onClose={() => {}} guest={o.guest} shared={o.shared} />);
+    inside(WorkspaceRuntimeModal({ kind: 'sites', workspace: { id: 'shared', path: '/w/shared', name: 'shared' }, data: o.sites ? data(o.sites) : EMPTY_FEATURES, onAction: () => {}, onClose: () => {}, guest: o.guest, shared: o.shared }));
 const page = (guest?: SiteGuest) => renderToStaticMarkup(<HostingSurface data={data(STATES)} onAction={() => {}} onNavigate={() => {}} workspaces={[{ id: 'shared', path: '/w/shared' }]} guest={guest} />);
 
 describe('the Sites window and page of a guest', () => {
@@ -108,8 +116,8 @@ describe('who is a guest', () => {
     });
 });
 
+const SITES = [{ id: 's1', host: 'tracker.gen' }];
 describe('Open, in a window onto another machine', () => {
-    const SITES = [{ id: 's1', host: 'tracker.gen' }];
     it('opens the site’s address in this machine’s Genie browser; the other machine is not asked to', async () => {
         const asked: unknown[] = [];
         const browser = { open: async (a?: string) => { asked.push(a); return { ok: true as const }; } };

@@ -183,6 +183,6 @@ describe('the Electron half, from source', () => {
     it('the preload carries the host’s site names; the relay window’s bridge is given the browser (the direct one is not)', () => {
         expect(preload).toMatch(/ipcRenderer\.invoke\('genie:browser-window-open', address, hosts\)/);
         expect(count(app, /connectRemote\([^\n]*browse/g)).toBe(1);
-        expect(app).toMatch(/connectRemote\(transport, \{ kind: 'relay'[^\n]*browse: \(address: string \| undefined, hosts: readonly string\[\]\) => net\.openBrowser!/);
+        expect(app).toMatch(/connectRemote\(transport, \{ kind: 'relay'[^\n]*browse: \(address: string \| undefined, hosts: readonly string\[\], about\?: BrowseAbout\) => net\.openBrowser!/);
     });
 });

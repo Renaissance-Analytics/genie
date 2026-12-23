@@ -60,7 +60,8 @@ describe('the reason goes to the browser beside the connection', () => {
         await c.ask('tracker.gen');
         await settle();
         expect(c.toBrowser.filter((e) => e.kind === 'remoteRefused')).toEqual([{ kind: 'remoteRefused', key: 'relay:ws_a', host: 'tracker.gen', reason: 'studio set wren to view only' }]);
-        expect(c.toWindow).toEqual([]);
+        // It heard only that it connects.
+        expect(c.toWindow).toEqual([{ type: 'step', workstationId: 'ws_a', step: 'relay' }]);
     });
 
     it('a site that opened says nothing', async () => {

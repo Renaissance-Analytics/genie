@@ -96,6 +96,8 @@ let revoked = false;
 let later = 0;
 let dialGate: Promise<void> | null = null;
 let dials: string[] = [];
+/** Every action that reached this machine's Genie. */
+let acts: unknown[][] = [];
 const closers: Array<() => void> = [];
 
 const siteChanged = () => { for (const l of [...siteListeners]) l(); };
@@ -109,6 +111,7 @@ beforeEach(async () => {
     later = 0;
     dialGate = null;
     dials = [];
+    acts = [];
     relay = fakeRelay(() => WS_ID);
     front = frontDoor();
     const port = await listen(front.server);
@@ -131,7 +134,7 @@ beforeEach(async () => {
     });
     const api = hostRemoteApi({
         hostName: 'studio',
-        own: { snapshot: async () => ({ agents: [], workspaces: [{ id: 'shared', path: '/w/shared' }, { id: 'other', path: '/w/other' }], deckItems: [], signals: {} }), 'features.act': async () => ({ done: true }) },
+        own: { snapshot: async () => ({ agents: [], workspaces: [{ id: 'shared', path: '/w/shared' }, { id: 'other', path: '/w/other' }], deckItems: [], signals: {} }), 'features.act': async (...args: unknown[]) => { acts.push(args); return { done: true }; } },
         workspaceOfAgent: () => null,
     });
     host = await RemoteAccessHost.open({ home, hostName: 'studio', api, transport: link, now: () => Date.now() });
@@ -230,9 +233,17 @@ describe('a control link to one workspace', () => {
 
     it('starts and stops nothing: features.act is refused before it reaches this machine’s Genie', async () => {
         const v = await viewer(ONE);
+        // It drives, so what refuses it is what its link shares and nothing else.
+        expect((await v.call('baton.take')).ok).toBe(true);
         const r = await v.call('features.act', { kind: 'hosting.stopSite', siteId: 's1' });
         expect(r.ok).toBe(false);
         expect(r.reason).not.toMatch(/baton/);
+        expect(acts).toEqual([]);
+        // CONTROL: the owner's own link reaches it.
+        const owner = await viewer(OWNER);
+        expect((await owner.call('baton.take')).ok).toBe(true);
+        expect((await owner.call('features.act', { kind: 'hosting.stopSite', siteId: 's1' })).ok).toBe(true);
+        expect(acts).toHaveLength(1);
     });
 
     it('its own site that is stopped: said, not dialled', async () => {
