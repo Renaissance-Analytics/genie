@@ -301,7 +301,8 @@ describe('files git already has (Tynn #519)', () => {
         await writeFile(at('shop.txt'), 'three');
         const g = run({ 'example/shop': false });
         await g.host.answer('shop', NO, 'person');
-        expect(g.held.items()[0]!.why).toContain('Earlier commits still have them');
+        // What it does somewhere else, before the click: a pull is not only git forgetting them.
+        for (const said of ['They stay on this machine', 'deletes them from other people\'s copies', 'Earlier commits still have them']) expect(g.held.items()[0]!.why).toContain(said);
         await g.press('untrack');
         expect(g.held.items()).toEqual([]);
         expect(JSON.parse(await readFile(at(PROFILE), 'utf8')).answers['Q-CARD-DATA'].answer).toBe('no');

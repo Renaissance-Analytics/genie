@@ -169,9 +169,10 @@ describe('what the person chooses, Genie does', () => {
         await page();
         await warned();
         expect(options()).toEqual(['Take out of git', 'Write anyway', 'Don’t save']);
+        expect(warning()!.textContent).toContain('deletes them from other people\'s copies');
         await click(option('untrack'));
         await until('it is saved', () => at('[data-compliance-settled="untrack"]') !== null);
-        expect(at('[data-compliance-settled]')!.textContent).toContain('earlier commits still have them');
+        for (const said of ['stay on this machine', 'next commit is yours to make', 'deletes them from other people\'s copies', 'earlier commits still have them']) expect(at('[data-compliance-settled]')!.textContent).toContain(said);
         expect([git('ls-files'), saved()]).toEqual(['', 1]);
     });
 
