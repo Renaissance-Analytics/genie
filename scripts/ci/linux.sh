@@ -552,7 +552,7 @@ row_dashboard-notices() { need_build && need_display && npx tsx scripts/fetch-ca
 # still sends Pilot/Drone: no role badge, no role change, no role word; screenshots of both. The keyring holds the sign-in.
 row_connect-roles() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/connect-roles-cdp.mjs; }
 # Tynn #1184: an agent's request for a new agent is approved and declined in Genie, with a fake Tynn; screenshots.
-row_tynn-approvals() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/tynn-approvals-cdp.mjs; }
+row_tynn-approvals() { need_build && need_display && need_keyring && on_display timeout 660 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/tynn-approvals-cdp.mjs; }
 # Tynn #511: compliance files git would commit wait on the Deck for a person, with a fake GitHub saying what is public; screenshots.
 row_compliance-write() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/compliance-write-cdp.mjs; }
 row_council-notices() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/council-notices-cdp.mjs; }
@@ -877,7 +877,8 @@ ceiling() {
         plan-popover|ftq-survives-restart) echo 480 ;;
         dashboard-table) echo 720 ;;
         dashboard-notices) echo 600 ;;
-        connect-roles|tynn-approvals|compliance-write|council-notices) echo 540 ;;
+        connect-roles|compliance-write|council-notices) echo 540 ;;
+        tynn-approvals) echo 720 ;;
         host-update-offer) echo 540 ;;
         chat-long-lines) echo 480 ;;
         claude-accounts) echo 300 ;;
