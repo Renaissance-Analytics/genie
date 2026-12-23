@@ -1,5 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
 import { relative } from 'node:path';
+import { withoutComments } from '../core/comments-in.js';
 import type { LookUp } from '../core/compliance/review-steps.js';
 import { confinePathSync } from './workspace-confine.js';
 
@@ -12,8 +13,11 @@ const MAX_BYTES = 2_000_000;
 /** Shorter ones ("});") stand anywhere. */
 const LEAST = 6;
 
-/** A line that is a comment from its start, in the languages there are. */
-const COMMENT = /^(?:\/\/|\/\*|\*(?:\s|\/|$)|#\s|<!--|--\s)/;
+/** Whether a word of these stands outside a comment on that line, once at least. */
+function doesSomething(code: string, line: string, words: string): boolean {
+    for (let at = line.indexOf(words); at >= 0; at = line.indexOf(words, at + 1)) if (/[\p{L}\p{N}]/u.test(code.slice(at, at + words.length))) return true;
+    return false;
+}
 
 const squeeze = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
@@ -35,6 +39,6 @@ export function repoPlaces(folder: string | null): LookUp {
         if (lines === null) return null;
         const having = lines.flatMap((line, i) => (line.includes(want) ? [i + 1] : [])), asNamed = Number(named[2]);
         const n = having.includes(asNamed) ? asNamed : having.length === 1 ? having[0]! : null;
-        return n === null ? null : { where: `${name}:${n}`, comment: COMMENT.test(lines[n - 1]!) };
+        return n === null ? null : { where: `${name}:${n}`, comment: !doesSomething(withoutComments(name, lines)[n - 1]!, lines[n - 1]!, want) };
     };
 }

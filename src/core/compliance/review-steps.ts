@@ -33,7 +33,7 @@ export type LookUp = (where: string, words: string) => Promise<FoundPlace | null
 export interface FoundPlace {
     /** The file and the line where they really stand ("src/orders.ts:12"). */
     readonly where: string;
-    /** The line is a comment: it does nothing. */
+    /** The words stand in a comment: they do nothing. */
     readonly comment: boolean;
 }
 
