@@ -179,6 +179,8 @@ const LAUNCHER_TREE = join(TREES, 'launcher', WIN ? 'Genie.exe' : 'genie');
 const STUB = join(process.cwd(), 'scripts', 'stub-codex.mjs');
 const TICKER = join(tmpdir(), 'genie-stub-codex-ticker');
 const AGENTS = ROW === 'launcher-first' ? 14 : 3;
+/** The setting's own choice that holds them (core/settings.ts `agent_cap`: 1, 2, 4, 8 or 16; 8 unless changed). */
+const AGENT_CAP = '16';
 let PORT = Number(process.env.CDP_PORT ?? 9401);
 const DEADLINE_MS = Number(process.env.LAUNCHER_ROW_DEADLINE_MS ?? 1_200_000);
 /** The phases in which the Updates window says "Updating the host" (updates.html `busy`). */
@@ -489,6 +491,17 @@ async function startAgents(session) {
     const snap = await session.cdp.evaluate('window.genieTest.snapshot()', 15_000);
     const workspaceId = snap.workspaces?.[0]?.id ?? null;
     if (typeof workspaceId !== 'string') throw new Error('no workspace in the seed (smoke-seed.mjs)');
+    // A fixed function of the page with its values (cdp-call.mjs), its answer in words when it threw.
+    const inPage = async (fn, ...values) => {
+        const frame = await callFunction((method, params) => session.cdp.send(method, params, 30_000), fn, values);
+        return frame?.result?.result?.value ?? { ok: false, reason: JSON.stringify(frame?.error ?? frame?.result?.exceptionDetails ?? frame).slice(0, 300) };
+    };
+    // A workspace runs 8 agents at most unless the person raises its "Running agents cap": raised here as Settings does it.
+    if (AGENTS > 8) {
+        step('1c', `the workspace's Running agents cap raised to ${AGENT_CAP}, for ${AGENTS} agents`);
+        const raised = await inPage((id, cap) => window.genieTest.workspaces.setSetting(id, 'agent_cap', cap).then((r) => ({ ok: r?.ok === true, reason: r?.reason ?? null })), workspaceId, AGENT_CAP);
+        if (!check(raised.ok, `1c. the workspace may run ${AGENT_CAP} agents at once`, raised.reason ?? '')) throw new Error(`the cap could not be raised: ${raised.reason}`);
+    }
     for (let i = 1; i <= AGENTS; i++) {
         const name = `ticker-${i}-${process.pid}`;
         step(`1.${i}`, `adding the codex agent ${name}`);
@@ -498,9 +511,14 @@ async function startAgents(session) {
     for (const ag of agents) {
         step('2', `starting ${ag.name} (≤ 30 s to running)`);
         await waitForPageProbe(session.cdp);
-        await session.cdp.evaluate(`window.genieTest.agents.restart(${JSON.stringify(ag.id)}, "graceful"); true`, 15_000);
+        // The start's own answer is kept beside the page, for the reason when it does not run.
+        await inPage((id) => { window.__rowStart = null; void window.genieTest.agents.restart(id, 'graceful').then((r) => { window.__rowStart = r; }, (e) => { window.__rowStart = { ok: false, reason: String(e?.message ?? e) }; }); return { ok: true }; }, ag.id);
         const running = await until(() => session.cdp.evaluate(`window.genieTest.agentDetail(${JSON.stringify(ag.id)}).then((d) => d?.session?.running === true)`, 5_000), 30_000);
-        check(running === true, `2. ${ag.name}'s session is running`);
+        // The first one that does not start ends the set-up: every check after it would only say so again, half a minute each.
+        if (!check(running === true, `2. ${ag.name}'s session is running`)) {
+            const why = await inPage((id) => window.genieTest.agentDetail(id).then((d) => ({ start: window.__rowStart, refusal: d?.refusal ?? null, failure: d?.session?.failure ?? null })), ag.id);
+            throw new Error(`the set-up stops: agent ${agents.indexOf(ag) + 1} of ${AGENTS}, ${ag.name}, did not start: ${JSON.stringify(why)}`);
+        }
         step('3', `prompting ${ag.name}`);
         const sent = await session.cdp.evaluate(`(window.genieTest ?? window.genie).prompt(${JSON.stringify(ag.id)}, 'Stream ticks until stopped.')`, 15_000);
         check(sent?.ok === true, `3. ${ag.name} took the prompt`, sent?.reason ?? '');
