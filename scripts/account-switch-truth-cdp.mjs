@@ -16,6 +16,7 @@
  *   T5 Roomy is signed out too: no switch, no sign-in, and the line says which account is not signed in (shot 05)
  *   T6 Roomy is signed in again: Genie switches, and says it only once the account book has Roomy active (shot 06)
  *   T6e the person's own Switch to Metered says who is billed and for how many agents, and Cancel changes nothing (shot 07; Tynn #1205)
+ *   T6j all that time nothing read Metered's usage, though Roomy's was read by itself; its own button says it costs a little and reads it once (shot 08)
  *   T7 Take Over on atlas: Claude Code opens in Roomy's own folder, the active account's (Tynn #1183)
  */
 import { callFunction } from './cdp-call.mjs';
@@ -252,6 +253,16 @@ try {
     check('T6h', await press(`${ASK} [data-action="per-use-cancel"]`) && Boolean(await maybe('the question gone', async () => !(await there(ASK)), 5_000)), 'Cancel takes a click');
     await sleep(1_500);
     check('T6i', active() === ROOMY, 'Roomy is still the active account', active());
+    // T6j: its usage is a turn somebody pays for, so only the person asks for one (Tynn #1205). Roomy's own is the control: the same gauge.
+    const turnsOn = (dir) => calls().filter((c) => c.probe && c.dir === dir).length;
+    check('T6j', turnsOn(roomyDir) > 0 && turnsOn(meteredDir) === 0, 'the open panel read Roomy by itself, and never Metered', { Roomy: turnsOn(roomyDir), Metered: turnsOn(meteredDir) });
+    const PAID = `${POP} [data-account="${METERED}"] [data-account-usage-paid]`;
+    check('T6k', /^Paid per use: read only when you ask/.test((await text(PAID)) ?? '') && /costs a little/.test((await text(`${PAID} [data-action="check-usage"]`)) ?? ''), 'Metered says it is read only when asked for, and what that costs', await text(PAID));
+    await page.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'center' }), PAID);
+    await sleep(300); await shot('08-paid-per-use-usage');
+    check('T6l', await press(`${PAID} [data-action="check-usage"]`) && Boolean(await maybe('Metered read', async () => turnsOn(meteredDir) === 1, 30_000)), 'its button reads it');
+    await sleep(3_000);
+    check('T6m', turnsOn(meteredDir) === 1, 'once', turnsOn(meteredDir));
     await closePopover();
 
     // T7: the TUI of a Take Over is the active account's too. The stand-in logs each launch with its folder; only a TUI has no arguments.

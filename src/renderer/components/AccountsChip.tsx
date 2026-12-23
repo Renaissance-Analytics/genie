@@ -13,7 +13,7 @@ import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
 import { DesignAuthRow } from './DesignAuthRow.js';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { MoveFreshConfirm } from './MoveFreshConfirm.js';
-import { PerUseBadge, PerUseConfirm } from './PerUseConfirm.js';
+import { PaidUsageRead, PerUseBadge, PerUseConfirm, usageReadPaid } from './PerUseConfirm.js';
 import { confirmedAction, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import type { DesignAuthView } from '../../core/design-auth.js';
@@ -353,21 +353,22 @@ function BillingChip({ account }: { account: AccountView }) {
 
 /**
  * AN ACCOUNT'S USAGE READ (Tynn #1084): being read now ("Reading usage…"), why the last read failed, or never read; and, on
- * every card, "Check usage now", which reads THAT account at once.
+ * every card, "Check usage now", which reads THAT account at once. One whose read is paid for by use says so instead (Tynn #1205).
  */
 function UsageState({ account, onCheck }: { account: AccountView; onCheck?: (() => void) | undefined }) {
-    const reading = account.usage?.state === 'reading';
+    const reading = account.usage?.state === 'reading', paid = usageReadPaid(account);
     // Being read replaces "not read yet"; a read that failed says why, under "Usage unknown" when the account was never read.
     return (
         <>
             {reading
                 // Never read: still "unknown" (#1070), and being read now.
                 ? <div data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})} className="flex items-center gap-2 text-[11px] text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" /><span>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span></div>
-                : account.read === false ? <UsageUnknown /> : null}
+                : account.read === false && !paid ? <UsageUnknown /> : null}
             {!reading && account.usage?.state === 'failed'
                 ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} />
                 : null}
-            {onCheck ? <Button type="button" size="xs" variant="ghost" icon="refresh-cw" data-action="check-usage" className="self-start" disabled={reading} onClick={onCheck}>Check usage now</Button> : null}
+            {paid ? <PaidUsageRead unread={account.read === false} reading={reading} onCheck={onCheck} />
+                : onCheck ? <Button type="button" size="xs" variant="ghost" icon="refresh-cw" data-action="check-usage" className="self-start" disabled={reading} onClick={onCheck}>Check usage now</Button> : null}
         </>
     );
 }

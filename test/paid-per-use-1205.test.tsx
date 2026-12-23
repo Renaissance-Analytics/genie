@@ -278,9 +278,9 @@ describe('reading its usage is a turn somebody pays for: only the person asks fo
         expect([await w.p.request(team), w.read]).toEqual(['read', [B]]);
     });
     it('CONTROL: a subscription is read by itself, once in 15 minutes however many ask, and at once after a sign-in', async () => {
-        const w = probes(async () => false);
+        let found = 0; const w = probes(async () => { found += 1; return false; });
         await Promise.all([w.p.request(team), w.p.request(team)]);
-        expect([await w.p.request(team), w.read]).toEqual(['skipped', [B]]);
+        expect([await w.p.request(team), w.read, found]).toEqual(['skipped', [B], 1]);
         expect([await w.p.request(team, { atOnce: true }), w.read]).toEqual(['read', [B, B]]);
     });
     it('the person asking while Genie is finding out makes one read, not two', async () => {

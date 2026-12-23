@@ -84,7 +84,7 @@ import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, type 
 import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
 import { DesignAuthBook } from '../core/design-auth.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
-import { accountPayment } from '../core/account-payment.js';
+import { accountPayment, usageReadCosts } from '../core/account-payment.js';
 import { TrustVerdicts } from './trust-verdict.js';
 import { setGitReadPolicy, trustAwarePolicy } from './git-read-policy.js';
 import { writeGenieInstructions } from './genie-instructions.js';
@@ -1696,6 +1696,8 @@ async function main(): Promise<void> {
                 ? { code: USAGE_FAILURE.homeOtherAccount, detail: "Claude Code's default home is signed in to another account now" }
                 : { code: USAGE_FAILURE.signedOut, detail: 'Claude Code says this account is not signed in' };
         },
+        // A Claude read is a small turn: on an account paid per use, or not known not to be, only the person asks for it (Tynn #1205).
+        costs: async (account) => usageReadCosts(account.provider, (await paymentOf(account.id, true)).payment),
         lastReadingAt: (id) => headroomFeedNow?.readingAt(accounts.get(id)?.provider ?? 'claude', id) ?? null,
         offer: (account, room) => { offerReadingNow?.(account.provider, room, { accountId: account.id, runId: 'usage-probe', fresh: true }); },
         changed: () => { accountsChangedNow?.(); },
@@ -1746,7 +1748,7 @@ async function main(): Promise<void> {
         // The folder is free: the launches the sign-in refused start, and a move that waited on it is asked again.
         ended: () => { host.launchUnblocked(); },
         // What its last usage read said ("This account isn't signed in…") is over: asked again at once (Tynn #1181).
-        signedIn: (id) => { const account = accounts.get(id); if (account) void usageProbes.request(account, { manual: true }); },
+        signedIn: (id) => { const account = accounts.get(id); if (account) void usageProbes.request(account, { atOnce: true }); },
         // The account every agent runs on has just been signed in: read again, and its signed-out agents come back.
         signedInActive: claudeSignedInActive({
             attribution: (provider) => { readingAttribution.signedIn(provider); },

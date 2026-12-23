@@ -2,7 +2,7 @@ import { Avatar, Badge, Button, Input, MultiSwitch } from '@particle-academy/rea
 import { useEffect, useRef, useState } from 'react';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { chooseWords, type AccountView, type AccountsSnapshot, type AccountWindowRow } from '../../core/accounts-view.js';
-import { PerUseBadge, PerUseConfirm } from './PerUseConfirm.js';
+import { PaidUsageRead, PerUseBadge, PerUseConfirm, usageReadPaid } from './PerUseConfirm.js';
 import type { PerUseQuestion } from '../../core/account-payment.js';
 import { confirmedAction, forgetRefusal, SWITCH_OFFER_WINDOW_CHOICES, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
@@ -161,7 +161,8 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
     const menu: readonly RowAction[] = [
         ...(again ? [{ id: 'sign-in', label: signInWords(account), icon: 'log-in', acts: [] }] : []),
         { id: 'rename', label: 'Rename', icon: 'pencil', acts: [] },
-        ...(onAct ? [{ id: 'check-usage', label: 'Check usage now', icon: 'refresh-cw', acts: [], disabled: account.usage?.state === 'reading' }] : []),
+        // One whose read is paid for by use has its own button in the row, which says so (Tynn #1205).
+        ...(onAct && !usageReadPaid(account) ? [{ id: 'check-usage', label: 'Check usage now', icon: 'refresh-cw', acts: [], disabled: account.usage?.state === 'reading' }] : []),
         { id: 'forget', label: 'Forget', icon: 'user-minus', acts: [] },
         // SIGN OUT AND REMOVE (Tynn #1011): prism-acp's logout() for an account with a folder of its own, not the one every
         // agent uses; then the account and its folder go. No window, no terminal.
@@ -209,7 +210,8 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
                 {/* Tynn #1084: being read now, or why it could not be; "Check usage now" reads it at once. */}
                 {account.usage?.state === 'reading'
                     ? <span data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})}>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span>
-                    : account.read === false ? <span data-account-usage-unknown="">Usage unknown: not read yet</span> : null}
+                    : account.read === false && !usageReadPaid(account) ? <span data-account-usage-unknown="">Usage unknown: not read yet</span> : null}
+                {usageReadPaid(account) ? <PaidUsageRead unread={account.read === false} reading={account.usage?.state === 'reading'} onCheck={onAct ? () => run('check-usage') : undefined} /> : null}
                 {/* Signed out is why it could not be read, and the line above says that. */}
                 {account.usage?.state === 'failed' && !signedOut ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} /> : null}
                 {account.windows.map((w) => <span key={w.window} data-account-usage={w.window}><span className="text-[var(--fg-2)]">{w.window}</span> {usageWords(w, now)}</span>)}

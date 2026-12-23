@@ -58,11 +58,14 @@ export type UsageProbeOutcome = 'read' | 'skipped' | 'failed';
  *  - no account is asked twice in 15 min, whichever triggers asked and whether the last read worked;
  *  - one read at a time per account: triggers that arrive together share it.
  * "Check usage now" (`manual`) asks at once, whatever the 15-min rules say; it still shares a read under way.
+ * WHERE A READ IS PAID FOR BY USE (Tynn #1205) none of the triggers reads it: only `manual`, which is the person's own click.
  */
 export class UsageProbes {
     readonly #p: UsageProbePorts;
     readonly #running = new Map<string, Promise<UsageProbeOutcome>>();
     readonly #askedAt = new Map<string, number>();
+    /** Asked by Genie, and being found out whether that would cost: triggers that arrive together share the answer. */
+    readonly #deciding = new Map<string, Promise<UsageProbeOutcome>>();
     readonly #failed = new Map<string, { code: string; reason: string; at: number }>();
 
     constructor(ports: UsageProbePorts) { this.#p = ports; }
@@ -70,14 +73,32 @@ export class UsageProbes {
     request(account: AccountRecord, options: UsageProbeAsk = {}): Promise<UsageProbeOutcome> {
         const under = this.#running.get(account.id);
         if (under) return under;
-        const now = this.#p.now();
-        if (options.manual !== true) {
-            const last = this.#p.lastReadingAt(account.id);
+        if (options.manual === true) return this.#start(account);
+        if (options.atOnce !== true) {
+            const now = this.#p.now(), last = this.#p.lastReadingAt(account.id);
             if (last !== null && now - last < PROBE_STALE_MS) return Promise.resolve('skipped');
             const asked = this.#askedAt.get(account.id);
             if (asked !== undefined && now - asked < PROBE_STALE_MS) return Promise.resolve('skipped');
         }
-        this.#askedAt.set(account.id, now);
+        const { costs } = this.#p;
+        if (!costs) return this.#start(account);
+        const deciding = this.#deciding.get(account.id) ?? this.#unasked(account, costs).finally(() => { this.#deciding.delete(account.id); });
+        this.#deciding.set(account.id, deciding);
+        return deciding;
+    }
+
+    /** Genie's own asking: nothing is read, noted or shown when it would cost, or when that cannot be told. */
+    async #unasked(account: AccountRecord, costs: (account: AccountRecord) => Promise<boolean>): Promise<UsageProbeOutcome> {
+        const before = this.#askedAt.get(account.id);
+        try { if (await costs(account)) return 'skipped'; } catch { return 'skipped'; }
+        // The person may have asked meanwhile: that read is shared, or was this one.
+        const under = this.#running.get(account.id);
+        if (under) return under;
+        return this.#askedAt.get(account.id) === before ? this.#start(account) : 'skipped';
+    }
+
+    #start(account: AccountRecord): Promise<UsageProbeOutcome> {
+        this.#askedAt.set(account.id, this.#p.now());
         const run = this.#read(account).finally(() => { this.#running.delete(account.id); this.#p.changed(); });
         this.#running.set(account.id, run);
         this.#p.changed();
