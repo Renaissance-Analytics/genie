@@ -301,6 +301,19 @@ describe('another agent checks it, with nothing but the key Genie has', () => {
         expect(await r.store().check(signed({ override: null }))).toMatchObject({ fault: expect.stringContaining('without the members') });
         expect(await r.store().check(signed({ proposal: { ...bare, digest: approachDigest('something else') } }))).toMatchObject({ fault: expect.stringContaining('another approach') });
     });
+
+    it('signed by this workstation, but ON A PROPOSAL GENIE DOES NOT HAVE, it is nobody’s word', async () => {
+        const { r, ruling } = await approved();
+        const { key_id: _k, signature: _s, ...body } = ruling;
+        const secret = [...r.kept.entries()].find(([name]) => name.startsWith('council/key/'))![1];
+        for (const over of [{ proposal: { ...ruling.proposal, ref: 'ui-kit-0099' } }, { council: { ...ruling.council, id: 'another-council' } }]) {
+            const record = signRecord('ruling', { ...body, ...over }, secret);
+            // Its signature is good: only the proposal is not here.
+            expect(verifyRecord('ruling', record, [await key(r)])).toMatchObject({ ok: true });
+            expect(await r.store().check(record)).toEqual({ ruling: null, fault: 'Genie does not have the proposal it is on', stands: null });
+            expect(await tool(r)('d', { action: 'ruling', record })).toEqual({ ok: true, isError: false, verified: false, because: 'Genie does not have the proposal it is on' });
+        }
+    });
 });
 
 describe('no agent, flow, app or command makes one', () => {
