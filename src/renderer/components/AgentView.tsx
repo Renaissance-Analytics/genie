@@ -586,6 +586,7 @@ function AgentViewBody({
     // THE INDEX COLUMN (the board): Turns / Files touched, counted from the rows; absent without turn markers.
     const shells = useMemo(() => agentShells(rows), [rows]);
     const index = active === 'stream' ? agentIndex(rows, session, workspace?.path ?? null, selectedId) : null;
+    const turnsOpen = index !== null && !indexCollapsed;
     // THE CHIPS ROW (the board); the Lanes drawer behind `L`.
     // The activity the Stream shows (replies live in the chat): the find and the lanes read the same rows.
     // The same array while the rows are unchanged, so the Stream's own derivations (keyed on it) are not run again.
@@ -1015,6 +1016,51 @@ function AgentViewBody({
                 </form>
             ) : null}
 
+            {/* THE NOTICES OF THE STREAM (Tynn #1251), over the full width: in the work stream's own column, between Turns and the Active
+                plan, one had 66 px at a 1280 px window with the chat open: a letter to a line, its button cut off. A tall one scrolls here. */}
+            {active === 'stream' ? (
+                <div data-view-notices="" className="max-h-[60%] shrink-0 overflow-y-auto border-b border-[var(--border-1)] empty:hidden">
+                    {heldWords ? <StartHeld words={heldWords} retry={heldRetry} className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
+                        : <ProviderStartRefusal reason={startRefusal} {...(ops?.onChooseProviderProgram ? { onChoose: (provider: string) => ops.onChooseProviderProgram!(provider).then((r) => { if (r.ok) onStart?.(agent.id); return r; }) } : {})} />}
+                    {session?.notSaved ? (
+                        <div data-stream-not-saved="" className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2">
+                            <ChatNotSaved key={agent.id} state={session.notSaved} onSave={onSaveChat ? () => onSaveChat(agent.id) : undefined} />
+                        </div>
+                    ) : null}
+                    {/* THE ERROR CARD (the board): the turn did not finish, and nothing after the break was received. */}
+                    {session?.failure?.start ? (
+                        <div data-stream-error="" className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2">
+                            <StartFailureCard key={agent.id} failure={session.failure.start} onFix={onFixStart ? (fix) => onFixStart(agent.id, fix) : undefined} />
+                        </div>
+                    ) : session?.failure ? (
+                        <div data-stream-error="" className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-[12px]">
+                            <div className="flex items-center gap-2 font-mono text-[12px] text-[var(--danger)]">
+                                <Icon name="circle-alert" size="xs" />
+                                <span>{session.failure.reason}</span>
+                                {session.providerStop?.code === session.failure.reason && session.providerStop.count > 1 ? <span data-stream-stop-count="">{session.providerStop.count} times</span> : null}
+                            </div>
+                            <p className="mt-1 text-[var(--fg-3)]">{session.providerStop?.code === session.failure.reason ? session.providerStop.words : 'The turn did not finish. The last tool call has no result.'}</p>
+                            {session.providerStop?.code === session.failure.reason ? <ProviderQuote message={session.providerStop.providerMessage} details={session.providerStop.providerDetails} /> : null}
+                        </div>
+                    ) : null}
+
+                    {/* The question it stopped at. The bar does not scroll with the ledger, so it is never parked out of sight. */}
+                    {approval && placement === 'stream' ? (
+                        <ApprovalCard
+                            approval={approval}
+                            answering={answeringApproval ?? null}
+                            refusal={approvalRefusal ?? null}
+                            onAnswer={(id, note) => onAnswerApproval?.(id, note)}
+                            agentName={agent.name}
+                            onTrustWorkspace={onTrustWorkspace}
+                        />
+                    ) : null}
+
+                    {approval && placement === 'chat' ? <ApprovalMarker where="the chat" /> : null}
+                    {approval && placement === 'toast' ? <ApprovalMarker where="the toast at the bottom left" /> : null}
+                </div>
+            ) : null}
+
             {/* A container: the Active plan column yields when the view itself is narrow (Tynn #1062). */}
             <div className="@container flex min-h-0 flex-1">
                 {index && indexCollapsed ? (
@@ -1100,52 +1146,6 @@ function AgentViewBody({
                                 />
                                 )}
                             </div>
-
-                            {/*
-                             * THE ERROR CARD (the board): the turn did not finish. The last tool call has no result,
-                             * and nothing after the break was received. Inline, at the end — where the reader is.
-                             */}
-                            {heldWords ? <StartHeld words={heldWords} retry={heldRetry} className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
-                                : <ProviderStartRefusal reason={startRefusal} {...(ops?.onChooseProviderProgram ? { onChoose: (provider: string) => ops.onChooseProviderProgram!(provider).then((r) => { if (r.ok) onStart?.(agent.id); return r; }) } : {})} />}
-                            {session?.notSaved ? (
-                                <div data-stream-not-saved="" className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2">
-                                    <ChatNotSaved key={agent.id} state={session.notSaved} onSave={onSaveChat ? () => onSaveChat(agent.id) : undefined} />
-                                </div>
-                            ) : null}
-                            {session?.failure?.start ? (
-                                <div data-stream-error="" className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2">
-                                    <StartFailureCard key={agent.id} failure={session.failure.start} onFix={onFixStart ? (fix) => onFixStart(agent.id, fix) : undefined} />
-                                </div>
-                            ) : session?.failure ? (
-                                <div data-stream-error="" className="mx-5 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-[12px]">
-                                    <div className="flex items-center gap-2 font-mono text-[12px] text-[var(--danger)]">
-                                        <Icon name="circle-alert" size="xs" />
-                                        <span>{session.failure.reason}</span>
-                                        {session.providerStop?.code === session.failure.reason && session.providerStop.count > 1 ? <span data-stream-stop-count="">{session.providerStop.count} times</span> : null}
-                                    </div>
-                                    <p className="mt-1 text-[var(--fg-3)]">{session.providerStop?.code === session.failure.reason ? session.providerStop.words : 'The turn did not finish. The last tool call has no result.'}</p>
-                                    {session.providerStop?.code === session.failure.reason ? <ProviderQuote message={session.providerStop.providerMessage} details={session.providerStop.providerDetails} /> : null}
-                                </div>
-                            ) : null}
-
-                            {/*
-                             * Inline, at the END of the stream — where the reader already is
-                             * when the agent stops. A question parked at the top of a long
-                             * ledger is a question nobody sees.
-                             */}
-                            {approval && placement === 'stream' ? (
-                                <ApprovalCard
-                                    approval={approval}
-                                    answering={answeringApproval ?? null}
-                                    refusal={approvalRefusal ?? null}
-                                    onAnswer={(id, note) => onAnswerApproval?.(id, note)}
-                                    agentName={agent.name}
-                                    onTrustWorkspace={onTrustWorkspace}
-                                />
-                            ) : null}
-
-                            {approval && placement === 'chat' ? <ApprovalMarker where="the chat" /> : null}
-                            {approval && placement === 'toast' ? <ApprovalMarker where="the toast at the bottom left" /> : null}
                         </>
                     ) : null}
 
@@ -1722,8 +1722,10 @@ function AgentViewBody({
                  */}
                 {/* Tynn #1062: at the owner's 1050 px window with the chat open the view had 322 px, and this column took
                     260 of them, leaving the agent's own settings about 60. Below 520 px of the view's width it yields. */}
+                {/* Beside the open Turns column (216 px) it needs more: 760 px leaves the work stream 280 or so. Below it the person
+                    folds Turns to its numbers, and the plan is back (Tynn #1251). */}
                 {agent.fidelity !== 'observed' && planOpen ? (
-                    <div data-plan-fold="" className="hidden min-h-0 @min-[520px]:flex">
+                    <div data-plan-fold={turnsOpen ? 'turns-open' : ''} className={`hidden min-h-0 ${turnsOpen ? '@min-[760px]:flex' : '@min-[520px]:flex'}`}>
                         <PlanColumn name={agent.name} plan={plan} steps={steps} storage={planStorage} onCollapse={onPlanCollapse} onDiscuss={onDiscussStep} />
                     </div>
                 ) : null}
