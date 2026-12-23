@@ -118,6 +118,15 @@
       "licence": "Unicode-3.0",
       "reason": "Its text is below."
     },
+    "npm:@particle-academy/fancy-auto-common@0.2.0": {
+      "licence": "MIT",
+      "reason": "This version came without its licence text; it is below as its publisher put it in its repository, added after version 0.2.0.",
+      "upstream": {
+        "file": "fancy-auto-common.txt",
+        "from": "https://github.com/Particle-Academy/fancy-auto-common/blob/9896def487011fa3f2563dd9ac78fa134a207adf/LICENSE",
+        "sha256": "9c194b64f52c76e677eb84a3e30f369c82727ea58abe50670d5de3f9ccd23270"
+      }
+    },
     "npm:@particle-academy/fancy-diff@0.5.1": {
       "licence": "MIT",
       "reason": "This version came without its licence text; it is below as its publisher put it in version 0.7.0.",
@@ -148,6 +157,17 @@
     "npm:argparse@2.0.1": {
       "licence": "Python-2.0",
       "reason": "Its text is below."
+    },
+    "npm:lazy-val@1.0.5": {
+      "licence": "MIT",
+      "declared": {
+        "packageJson": "a5096f95098452cf6fe5c8ac9be8f13f59ab7c9f605ba5ef92c91b2c505744f0",
+        "standard": {
+          "file": "spdx-MIT.txt",
+          "from": "https://raw.githubusercontent.com/spdx/license-list-data/31ba1a50e5397e00a304dbadc76531740e89ee48/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+        }
+      }
     },
     "npm:sax@1.6.1": {
       "licence": "BlueOak-1.0.0",

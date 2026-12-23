@@ -15,6 +15,10 @@
  * under and the reason, which is written in the file. That licence is then good for that part alone. One that brings no text
  * needs its publisher's own, from that version's commit where there is one, kept in scripts/third-party-licences and held by its hash.
  *
+ * WHERE A PUBLISHER DECLARES A LICENCE AND PUBLISHES NO TEXT ANYWHERE, a person may accept that instead (`declared`): one exact
+ * version, a licence of the allowed list, and the hash of the package.json it was read from. The file then says just that, and
+ * shows the standard text of the licence, marked as such. When a text turns up, the build stops: the acceptance is out of date.
+ *
  * THE SAME COMMIT GIVES THE SAME BYTES on Windows and Linux: sorted by code point, LF alone, no path and no date, and
  * a package that is only for one system is listed on all of them. The file counts in the tracks' fingerprints.
  */
@@ -166,17 +170,33 @@ const textsOf = (part, rules) => {
     return upstream ? [{ file: 'LICENSE', text: upstream.text }, ...part.texts.filter((t) => !LICENCE.test(t.file))] : part.texts;
 };
 
+/** Why a part is not to be taken with its licence and its text. */
+function whyNot(part, rules, accepted) {
+    const licence = licenceOf(part);
+    const why = [];
+    if (!licence) why.push('names no licence');
+    else if (!satisfied(licence, [...rules.allowed, ...(accepted ? [accepted.licence] : [])])) why.push(`its licence, ${licence}, is not on the allowed list${accepted ? `, and it is accepted under ${accepted.licence}` : ''}`);
+    if (!textsOf(part, rules).some((t) => LICENCE.test(t.file))) why.push('brings no licence text');
+    else if (why.length === 0 && !accepted && !satisfied(licence, kindsOf(part).filter((k) => rules.allowed.includes(k)))) why.push(`its licence text is not whole (${licence})`);
+    return why;
+}
+
+/** Why a part accepted as "licence declared, no text published" is no longer that. */
+function whyNotDeclared(part, rules, accepted) {
+    const why = [];
+    if (part.licence !== accepted.licence) why.push(`it declares ${part.licence ?? 'no licence'}, and it is accepted as declaring ${accepted.licence}`);
+    if (!rules.allowed.includes(accepted.licence)) why.push(`${accepted.licence} is not on the allowed list, so it needs its publisher's text`);
+    if (part.manifest?.sha256 !== accepted.declared.packageJson) why.push('its package.json is not the one it was accepted from');
+    if (accepted.upstream || part.texts.some((t) => LICENCE.test(t.file) || kindsIn(t.text).length > 0)) why.push('there is a licence text now, so its acceptance without one is out of date');
+    return why;
+}
+
 /** Everything that stops the build, a line per part; empty when every part's licence is allowed and its text is there. */
 export function problemsOf(parts, rules) {
     const out = [];
     for (const part of parts) {
         const accepted = rules.accepted[keyOf(part)];
-        const licence = licenceOf(part);
-        const why = [];
-        if (!licence) why.push('names no licence');
-        else if (!satisfied(licence, [...rules.allowed, ...(accepted ? [accepted.licence] : [])])) why.push(`its licence, ${licence}, is not on the allowed list${accepted ? `, and it is accepted under ${accepted.licence}` : ''}`);
-        if (!textsOf(part, rules).some((t) => LICENCE.test(t.file))) why.push('brings no licence text');
-        else if (why.length === 0 && !accepted && !satisfied(licence, kindsOf(part).filter((k) => rules.allowed.includes(k)))) why.push(`its licence text is not whole (${licence})`);
+        const why = (accepted?.declared ? whyNotDeclared : whyNot)(part, rules, accepted);
         if (why.length) out.push(`${keyOf(part)}: ${why.join('; ')}`);
     }
     return out;
@@ -188,15 +208,19 @@ const byName = (a, b) => compare(a.name, b.name) || compare(a.version, b.version
 const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const declared = (p) => (typeof p.license === 'string' && p.license) || (typeof p.license?.type === 'string' && p.license.type) || (Array.isArray(p.licenses) && p.licenses.map((l) => l.type ?? l).join(' OR ')) || null;
 
-/** The committed decisions, each upstream text read and held to its hash. */
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+/** The committed decisions, each kept text read and held to its hash. */
 export function readRules(root) {
     const rules = read(join(root, RULES));
     const problems = [];
-    for (const [key, { upstream }] of Object.entries(rules.accepted)) {
-        if (!upstream) continue;
-        const bytes = readFileSync(join(root, KEPT, upstream.file));
-        if (createHash('sha256').update(bytes).digest('hex') !== upstream.sha256) problems.push(`${key}: ${KEPT}/${upstream.file} is not the file of ${upstream.from}`);
-        upstream.text = plain(bytes.toString('utf8'));
+    for (const [key, { licence, upstream, declared: without }] of Object.entries(rules.accepted)) {
+        for (const kept of [upstream, without?.standard].filter(Boolean)) {
+            const bytes = readFileSync(join(root, KEPT, kept.file));
+            if (sha256(bytes) !== kept.sha256) problems.push(`${key}: ${KEPT}/${kept.file} is not the file of ${kept.from}`);
+            kept.text = plain(bytes.toString('utf8'));
+        }
+        if (without && !kindsIn(without.standard.text).includes(licence)) problems.push(`${key}: ${KEPT}/${without.standard.file} is not the ${licence} text`);
     }
     return { rules, problems };
 }
@@ -211,11 +235,12 @@ export function npmParts({ root, bundles }) {
     const parts = new Map();
     const add = (part) => parts.set(`${part.name}@${part.version}`, part);
     for (const [dir, helper] of dirs) {
-        const p = read(join(root, dir, 'package.json'));
+        const bytes = readFileSync(join(root, dir, 'package.json'));
+        const p = JSON.parse(bytes.toString('utf8'));
         let texts = textsIn(join(root, dir));
         // Of the bundler only a small helper of its own is in the bundle, not the packages it is itself built with.
         if (helper) texts = texts.filter((t) => LICENCE.test(t.file)).map((t) => ({ ...t, text: t.text.split(/^# Licenses of bundled dependencies$/m)[0].trim() }));
-        add({ from: 'npm', name: p.name, version: p.version, licence: declared(p), texts });
+        add({ from: 'npm', name: p.name, version: p.version, licence: declared(p), texts, manifest: { sha256: sha256(bytes), author: p.author, repository: p.repository } });
     }
     // The packages made for one system: only this system's is installed, so they are read from the lockfile, all of them, under
     // the package that asks for them.
@@ -253,13 +278,29 @@ export function crateParts(metadatas) {
 
 const RULE = '='.repeat(72);
 
+const withoutText = (licence) => `Its publisher declares the ${licence} licence and publishes no licence text.`;
+/** A value of a package.json as it stands there. */
+const asWritten = (value) => (typeof value === 'string' ? value : JSON.stringify(value));
+
+/** A part accepted without a text: what is so, and the standard text, never grouped with the texts that packages bring. */
+function declaredSection(part, { licence, declared: { standard } }) {
+    const { author, repository } = part.manifest ?? {};
+    return [
+        `${RULE}\n${part.name} ${part.version}\n${RULE}\n`,
+        ...(author === undefined ? [] : [`Author: ${asWritten(author)}`]),
+        ...(repository === undefined ? [] : [`Repository: ${asWritten(repository)}`]),
+        withoutText(licence),
+        `\nThis is the standard ${licence} text from SPDX, not the package's own:\n${standard.from}\n\n${standard.text}`,
+    ].join('\n');
+}
+
 /** The whole file: what is in it and under what, then each licence text once, with the parts it came with. */
 export function noticesText({ parts, rules, whose, source, also }) {
     const sorted = [...parts].sort(byName);
     const line = (part) => {
         const accepted = rules.accepted[keyOf(part)];
         const licence = part.licence ?? (licenceOf(part) ? `${licenceOf(part)} (by its licence text)` : 'no licence named');
-        return `${part.name} ${part.version}: ${licence}${part.of ? ` (for one system; its licence is that of ${part.of})` : ''}${accepted ? `. ${accepted.reason}` : ''}`;
+        return `${part.name} ${part.version}: ${licence}${part.of ? ` (for one system; its licence is that of ${part.of})` : ''}${accepted ? `. ${accepted.declared ? withoutText(accepted.licence) : accepted.reason}` : ''}`;
     };
     const groups = new Map();
     for (const part of sorted) {
@@ -273,7 +314,8 @@ export function noticesText({ parts, rules, whose, source, also }) {
         }
     }
     const sections = [...groups.values()].map((g) => `${RULE}\n${[...g.names].join('\n')}\n${RULE}\n\n${g.text}`);
-    return `${[`Third-party notices\n\n${whose}\nEach part stays under its own licence. ${source}${also ? `\n${also}` : ''}`, `${RULE}\nWhat others made\n${RULE}\n\n${sorted.map(line).join('\n')}`, ...sections].join('\n\n')}\n`;
+    const without = sorted.filter((p) => rules.accepted[keyOf(p)]?.declared).map((p) => declaredSection(p, rules.accepted[keyOf(p)]));
+    return `${[`Third-party notices\n\n${whose}\nEach part stays under its own licence. ${source}${also ? `\n${also}` : ''}`, `${RULE}\nWhat others made\n${RULE}\n\n${sorted.map(line).join('\n')}`, ...sections, ...without].join('\n\n')}\n`;
 }
 
 /** The packages under a `node_modules` folder that `notices` does not name. */
