@@ -1,3 +1,4 @@
+import { breather } from './breath.js';
 import { utf8Bytes } from './tool-row-bound.js';
 import type { StreamEvent } from './stream-event.js';
 import { linesFromEndOf } from './thread-store.js';
@@ -138,9 +139,12 @@ export function saidIn(provider: ProviderWithChats, line: Buffer): Said | null {
 /** Everything said in the file after `since` (`null` = all of it), oldest first. `cut`: older ones were left out for the bound. */
 export async function readSaid(provider: ProviderWithChats, path: string, since: number | null): Promise<{ readonly said: readonly Said[]; readonly cut: boolean }> {
     const newestFirst: Said[] = [];
+    const breath = breather();
     let bytes = 0;
     for await (const lines of linesFromEndOf(path)) {
         for (const line of lines) {
+            const pause = breath();
+            if (pause !== null) await pause;
             const one = saidIn(provider, line);
             if (one === null) continue;
             if (since !== null && one.at <= since) return { said: newestFirst.reverse(), cut: false };

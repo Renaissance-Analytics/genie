@@ -1,4 +1,5 @@
 import { renameOver } from './atomic-rename.js';
+import { breather } from './breath.js';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, mkdir, open, readFile, rename, stat, truncate, unlink, writeFile, type FileHandle } from 'node:fs/promises';
@@ -511,89 +512,109 @@ export class ThreadStore extends FileSessionStore {
      * ROWS PUT IN BETWEEN TWO THAT ARE THERE (Tynn #1251): `rows` by the position they follow. No stored row is changed, moved or
      * numbered again: every line of the file is written again as it is, with the new ones between, beside it, and the whole takes its
      * place at once. Their positions are fractions between their neighbours', so positions still only grow. After the last row they are
-     * ordinary rows. Under the chat's lock, so no write lands meanwhile; a position that is nowhere puts nothing in.
+     * ordinary rows.
+     *
+     * THE CHAT GOES ON MEANWHILE: a file is copied without the chat's lock, and only what was written since is added under it, before the
+     * copy takes the file's place. `false` = a place was not found, or the file was another one each time.
      */
-    async putIn(key: string, rows: ReadonlyMap<number, readonly PutRow[]>): Promise<void> {
+    async putIn(key: string, rows: ReadonlyMap<number, readonly PutRow[]>): Promise<boolean> {
+        const want = new Map(rows);
         await this.indexing(key);
-        await this.withLock(key, async () => {
-            const want = new Map(rows);
-            const active = this.logFile(key), list = await this.#index(key);
-            await this.#repairTail(key, active);
-            let newest = true;
-            for (const [path, segment] of [[active, null] as const, ...[...list].reverse().map((seg) => [join(this.#directory, seg.file), seg] as const)]) {
+        const end = await this.#lastPosition(key), after = end === null ? undefined : want.get(end);
+        if (after !== undefined && await this.#putAtEnd(key, end!, after)) want.delete(end!);
+        for (let tries = 0; want.size > 0 && tries < PUT_IN_TRIES; tries += 1) {
+            let moved = false;
+            const files: Array<readonly [string, Segment | null]> = [[this.logFile(key), null], ...[...(await this.#index(key))].reverse().map((seg) => [join(this.#directory, seg.file), seg] as const)];
+            for (const [path, segment] of files) {
                 if (want.size === 0) break;
-                const here = new Map<number, readonly PutRow[]>();
-                let last: number | null = null;
-                for await (const lines of linesFromEndOf(path)) {
-                    for (const line of lines) {
-                        const at = recordedLine(line)?.position;
-                        if (at === undefined) continue;
-                        last ??= at;
-                        const mine = want.get(at);
-                        if (mine !== undefined) { here.set(at, mine); want.delete(at); }
-                    }
-                    if (want.size === 0) break;
-                }
-                const after = newest && last !== null ? here.get(last) : undefined;
-                if (after !== undefined) here.delete(last!);
-                if (last !== null) newest = false;
-                if (here.size > 0) await this.#putInFile(key, path, segment, here);
-                if (after !== undefined) {
-                    const length = (await this.logLength(key)) ?? 0;
-                    await this.appendLog(key, after.map((row, n) => ({ position: length + n + 1, message: row.message, run_id: null, recorded_at: row.at })));
-                }
+                const here = await this.#placesIn(path, want);
+                if (here.size === 0) continue;
+                if (!(await this.#putInFile(key, path, segment, here))) { moved = true; break; }
+                for (const position of here.keys()) want.delete(position);
             }
-        });
+            if (!moved) break;
+        }
         if ((await this.#index(key)).some((seg) => seg.summary === null)) this.#summarise(key);
+        return want.size === 0;
     }
 
-    async #putInFile(key: string, path: string, segment: Segment | null, rows: ReadonlyMap<number, readonly PutRow[]>): Promise<void> {
-        // One name: what a Genie that was killed left half written is written over by the next.
-        const temp = `${path}.put-back.tmp`, { mode } = await stat(path);
-        const between = (from: number, to: number, fresh: readonly PutRow[]): Buffer =>
-            Buffer.from(fresh.map((row, n) => `${JSON.stringify({ position: from + ((to - from) * (n + 1)) / (fresh.length + 1), message: row.message, run_id: null, recorded_at: row.at })}\n`).join(''), 'utf8');
-        const out = await open(temp, 'w', mode);
-        let added = 0, bytes = 0;
-        try {
-            let held: Buffer[] = [], size = 0;
-            const write = async (data: Buffer, now = false): Promise<void> => {
-                held.push(data); size += data.length; bytes += data.length;
-                if (size < CHUNK_BYTES && !now) return;
-                await out.writeFile(Buffer.concat(held));
-                held = []; size = 0;
-            };
-            let waits: { readonly after: number; readonly rows: readonly PutRow[] } | null = null;
-            for await (const line of wholeLines(path)) {
-                const at = recordedLine(line.at(-1) === 0x0a ? line.subarray(0, -1) : line)?.position;
-                if (waits !== null && at !== undefined) { await write(between(waits.after, at > waits.after ? at : Math.floor(waits.after) + 1, waits.rows)); waits = null; }
-                await write(line);
-                const mine = at === undefined ? undefined : rows.get(at);
-                if (mine !== undefined && at !== undefined) { waits = { after: at, rows: mine }; added += mine.length; }
+    /** The newest row's position, wherever it is; `null` = no row. */
+    async #lastPosition(key: string): Promise<number | null> {
+        for await (const lines of this.linesFromEnd(key)) for (const line of lines) { const at = recordedLine(line)?.position; if (at !== undefined) return at; }
+        return null;
+    }
+
+    /** Those of `want` whose row is in this file. */
+    async #placesIn(path: string, want: ReadonlyMap<number, readonly PutRow[]>): Promise<Map<number, readonly PutRow[]>> {
+        const here = new Map<number, readonly PutRow[]>(), breath = breather();
+        for await (const lines of linesFromEndOf(path)) {
+            for (const line of lines) {
+                const pause = breath();
+                if (pause !== null) await pause;
+                const at = recordedLine(line)?.position, mine = at === undefined ? undefined : want.get(at);
+                if (mine !== undefined) here.set(at!, mine);
             }
-            // The last row of an older segment: the next one's first follows it.
-            if (waits !== null) await write(between(waits.after, Math.floor(waits.after) + 1, waits.rows));
-            await write(Buffer.alloc(0), true);
-            await out.sync();
-        } catch (error) {
-            await out.close();
-            await unlink(temp).catch(() => undefined);
-            throw error;
+            if (here.size === want.size) break;
         }
-        await out.close();
-        const before = segment === null ? null : { ...segment };
-        if (segment !== null) {
-            // Its count first: one that is too high only leaves positions out, one too low would give a position twice.
-            Object.assign(segment, { lines: segment.lines + added, bytes, summary: null });
-            await this.#saveIndex(key, await this.#index(key));
-        }
+        return here;
+    }
+
+    /** Ordinary rows after the newest one, a batch at a time; `false` = another row is the newest by now. */
+    #putAtEnd(key: string, end: number, rows: readonly PutRow[]): Promise<boolean> {
+        return this.withLock(key, async () => {
+            if ((await this.#lastPosition(key)) !== end) return false;
+            for (let from = 0; from < rows.length;) {
+                let to = from, bytes = 0;
+                while (to < rows.length && to - from < PUT_IN_ROWS && bytes < CHUNK_BYTES) { bytes += JSON.stringify(rows[to]!.message).length; to += 1; }
+                const length = (await this.logLength(key)) ?? 0;
+                await this.appendLog(key, rows.slice(from, to).map((row, n) => ({ position: length + n + 1, message: row.message, run_id: null, recorded_at: row.at })));
+                from = to;
+            }
+            return true;
+        });
+    }
+
+    async #putInFile(key: string, path: string, segment: Segment | null, rows: ReadonlyMap<number, readonly PutRow[]>): Promise<boolean> {
+        const was = await stat(path, { bigint: true }).catch(() => null);
+        if (was === null) return false;
+        // One name: what a Genie that was killed left half written goes first. Made new, so two Genies never write one copy.
+        const temp = `${path}.put-back.tmp`;
+        await unlink(temp).catch(() => undefined);
+        const out = await open(temp, 'wx', Number(was.mode) & 0o777);
+        let placed = false, closed = false;
+        const close = async (): Promise<void> => { if (!closed) { closed = true; await out.close(); } };
         try {
-            await renameOver(temp, path);
-        } catch (error) {
-            if (segment !== null && before !== null) { Object.assign(segment, before); await this.#saveIndex(key, await this.#index(key)).catch(() => undefined); }
-            throw error;
+            const copy = await this.#timed('put-in-copy', key, async () => { const made = await copyWith(path, out, rows, segment !== null); await out.sync(); return made; });
+            if (copy === null) return false;
+            const own = (await out.stat({ bigint: true })).ino;
+            await this.withLock(key, async () => {
+                // The file that was copied, only longer; and the copy that was made.
+                const now = await stat(path, { bigint: true }).catch(() => null), made = await stat(temp, { bigint: true }).catch(() => null);
+                if (now === null || made === null || now.ino !== was.ino || made.ino !== own || Number(now.size) < copy.read || (segment !== null && Number(now.size) !== copy.read)) return;
+                if (Number(now.size) > copy.read) { await appendFrom(path, copy.read, Number(now.size), out); await out.sync(); }
+                await close();
+                const list = await this.#index(key), before = segment === null ? null : { ...segment };
+                if (segment !== null) {
+                    if (!list.includes(segment)) return;
+                    // Its count first: one that is too high only leaves positions out, one too low would give a position twice.
+                    Object.assign(segment, { lines: segment.lines + copy.added, bytes: copy.wrote, summary: null });
+                    await this.#timed('put-in-count', key, () => this.#saveIndex(key, list));
+                }
+                try {
+                    await this.#timed('put-in-swap', key, () => renameOver(temp, path));
+                } catch (error) {
+                    if (segment !== null && before !== null) { Object.assign(segment, before); await this.#saveIndex(key, list).catch(() => undefined); }
+                    throw error;
+                }
+                placed = true;
+                await unlink(`${path}${LOG_SIDECAR}`).catch(() => undefined);
+                if (segment === null) this.#counts.delete(key);
+            });
+            return placed;
+        } finally {
+            await close().catch(() => undefined);
+            if (!placed) await unlink(temp).catch(() => undefined);
         }
-        await unlink(`${path}${LOG_SIDECAR}`).catch(() => undefined);
-        if (segment === null) this.#counts.delete(key);
     }
 
     /** Every line, oldest first, across the segments and the active log: the WHOLE read (`Thread.messages`). */
@@ -836,6 +857,53 @@ export function recordedLine(line: Buffer): { readonly position: number; readonl
     const position = entry?.position, message = entry?.message, when = Date.parse(String(entry?.recorded_at));
     if (typeof position !== 'number' || !Number.isFinite(when)) return null;
     return { position, at: when, said: says(message?.['kind']) && message?.['unserialisable'] !== true ? (message as unknown as StreamEvent) : null };
+}
+
+/** How often a put-in that found another file in its place begins again, and the most rows one write of it adds. */
+const PUT_IN_TRIES = 3;
+const PUT_IN_ROWS = 500;
+
+/**
+ * A log's complete lines written again as they are, each of `rows` after the row it follows. `read`: up to where; what a write in flight
+ * left without its newline is not copied. `null` = a place is the file's last row and more is to come (`whole` = nothing is).
+ */
+async function copyWith(path: string, out: FileHandle, rows: ReadonlyMap<number, readonly PutRow[]>, whole: boolean): Promise<{ readonly read: number; readonly wrote: number; readonly added: number } | null> {
+    const breath = breather();
+    let held: Buffer[] = [], size = 0, read = 0, wrote = 0, added = 0;
+    const flush = async (): Promise<void> => { if (size > 0) await out.writeFile(Buffer.concat(held)); held = []; size = 0; };
+    const write = async (data: Buffer): Promise<void> => { held.push(data); size += data.length; wrote += data.length; if (size >= CHUNK_BYTES) await flush(); };
+    const between = async (from: number, to: number, fresh: readonly PutRow[]): Promise<void> => {
+        for (const [n, row] of fresh.entries()) {
+            const pause = breath();
+            if (pause !== null) await pause;
+            await write(Buffer.from(`${JSON.stringify({ position: from + ((to - from) * (n + 1)) / (fresh.length + 1), message: row.message, run_id: null, recorded_at: row.at })}\n`, 'utf8'));
+        }
+        added += fresh.length;
+    };
+    let waits: { readonly after: number; readonly rows: readonly PutRow[] } | null = null;
+    for await (const line of wholeLines(path)) {
+        if (line.at(-1) !== 0x0a) break;
+        const pause = breath();
+        if (pause !== null) await pause;
+        const at = recordedLine(line.subarray(0, -1))?.position;
+        if (waits !== null && at !== undefined) { await between(waits.after, at > waits.after ? at : Math.floor(waits.after) + 1, waits.rows); waits = null; }
+        await write(line);
+        read += line.length;
+        const mine = at === undefined ? undefined : rows.get(at);
+        if (mine !== undefined) waits = { after: at!, rows: mine };
+    }
+    if (waits !== null) {
+        if (!whole) return null;
+        // The last row of an older segment: the next one's first follows it.
+        await between(waits.after, Math.floor(waits.after) + 1, waits.rows);
+    }
+    await flush();
+    return { read, wrote, added };
+}
+
+/** The bytes of `path` from `from` up to `to`, added to `out` as they are. */
+async function appendFrom(path: string, from: number, to: number, out: FileHandle): Promise<void> {
+    for await (const chunk of createReadStream(path, { start: from, end: to - 1, highWaterMark: CHUNK_BYTES }) as AsyncIterable<Buffer>) await out.writeFile(chunk);
 }
 
 /** A file's lines, oldest first, each with its newline: what is written again is byte for byte what was read. */

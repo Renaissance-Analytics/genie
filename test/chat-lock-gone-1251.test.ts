@@ -234,6 +234,13 @@ describe('no race with a live owner', () => {
         expect(await tries(store)).toBe('written');
     });
 
+    // The harness takes an empty folder over by itself on Linux; Windows renames nothing onto a folder, so there it would be held for ever.
+    it('a folder left empty is removed by Genie itself, not left for the harness', async () => {
+        await mkdir(lockOf());
+        expect(await new ThreadStore(dir).clearGoneLocks()).toBe(1);
+        expect(await names()).toEqual([]);
+    });
+
     it('sixteen writers find the same dead lock: every row is there once', async () => {
         await lock(ownerOf(dead, 'earlier'));
         const texts = Array.from({ length: 16 }, (_, n) => `row ${n}`);

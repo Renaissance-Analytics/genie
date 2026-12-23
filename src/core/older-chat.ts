@@ -56,6 +56,12 @@ export function holdsLines(rows: readonly TimedEvent[], lines: number): boolean 
     return lines <= 0;
 }
 
+/** The position a recorded row's id names (`<agent>:h<position>`), or `null`. A row that was put back has one between two whole ones (Tynn #1251). */
+export function positionIn(id: string): number | null {
+    const at = /:h(\d+(?:\.\d+)?)$/.exec(id);
+    return at === null ? null : Number(at[1]);
+}
+
 /**
  * WHERE A LEDGER WAS CUT: its first row says older ones were left out (`session-host.ts` `ledgerFor`), and the first
  * recorded row after it says from which position. `before: null` = it holds no recorded row at all (the read failed), so
@@ -63,8 +69,7 @@ export function holdsLines(rows: readonly TimedEvent[], lines: number): boolean 
  */
 export function ledgerCut(rows: readonly TimedEvent[]): { readonly before: number | null } | null {
     if (rows[0]?.event.kind !== 'earlier') return null;
-    const at = /:h(\d+)$/.exec(rows[1]?.id ?? '');
-    return { before: at === null ? null : Number(at[1]) };
+    return { before: positionIn(rows[1]?.id ?? '') };
 }
 
 /** What the window holds of the log before an agent's ledger (renderer/older-chat.ts). */

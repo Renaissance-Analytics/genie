@@ -1,4 +1,5 @@
 import type { JsonObject } from '@particle-academy/prism-harness';
+import { breather } from './breath.js';
 import { threadKeyFor, type AgentId } from './identity.js';
 import { readSaid, type ProviderWithChats, type Said } from './provider-chat.js';
 import type { StreamEvent } from './stream-event.js';
@@ -42,9 +43,12 @@ interface Recorded { readonly gaps: readonly Gap[]; readonly told: ReadonlyArray
 /** The record, from its end back to before `first`: its gaps long enough to matter, and what it has that was said. */
 async function recordedSince(store: ThreadStore, key: string, first: number, until: number): Promise<Recorded> {
     const gaps: Gap[] = [], told: Array<{ at: number; event: StreamEvent }> = [];
+    const breath = breather();
     let later = until;
     for await (const lines of store.linesFromEnd(key)) {
         for (const line of lines) {
+            const pause = breath();
+            if (pause !== null) await pause;
             const row = recordedLine(line);
             if (row === null) continue;
             if (row.at < later) {
@@ -59,12 +63,16 @@ async function recordedSince(store: ThreadStore, key: string, first: number, unt
 }
 
 /** What each gap misses, oldest first; the gaps that miss nothing are not in it. */
-export function missing(said: readonly Said[], recorded: Recorded, until: number): Array<{ readonly after: number; readonly said: readonly Said[] }> {
+export async function missing(said: readonly Said[], recorded: Recorded, until: number): Promise<Array<{ readonly after: number; readonly said: readonly Said[] }>> {
+    const breath = breather();
     // By the time they were said, so a long record is not looked through once per message.
     const near = new Map<number, Array<{ readonly at: number; readonly who: string; readonly words: string }>>();
     for (const { at, event } of recorded.told) {
-        const what = wordsOf(event), slot = Math.floor(at / SAME_MS);
-        if (what !== null) near.set(slot, [...(near.get(slot) ?? []), { at, ...what }]);
+        const pause = breath();
+        if (pause !== null) await pause;
+        const what = wordsOf(event), slot = Math.floor(at / SAME_MS), there = near.get(slot);
+        if (what === null) continue;
+        if (there === undefined) near.set(slot, [{ at, ...what }]); else there.push({ at, ...what });
     }
     /** Each recorded message answers for one said. The provider's words may have Genie's ahead of them. */
     const isThere = (one: Said): boolean => {
@@ -76,7 +84,13 @@ export function missing(said: readonly Said[], recorded: Recorded, until: number
         }
         return false;
     };
-    const absent = said.filter((one) => !isThere(one)).sort((a, b) => a.at - b.at);
+    const absent: Said[] = [];
+    for (const one of said) {
+        const pause = breath();
+        if (pause !== null) await pause;
+        if (!isThere(one)) absent.push(one);
+    }
+    absent.sort((a, b) => a.at - b.at);
     let from = 0;
     return [...recorded.gaps].sort((a, b) => a.from - b.from).flatMap((gap) => {
         while (from < absent.length && absent[from]!.at <= gap.from) from += 1;
@@ -98,7 +112,7 @@ function rowsOf(one: Said, provider: ProviderWithChats): LateRow[] {
 
 /**
  * Compare this agent's record with the provider's file of the same conversation, and put back what the record misses. `null`: not now
- * (rows still wait to be written, and go first). It remembers how far it has compared, so the next look reads only what is new.
+ * (rows still wait to be written, and go first; or the chat changed under it). It remembers how far it has compared, so the next look reads only what is new.
  */
 export async function putBackMissed(store: ThreadStore, agentId: AgentId, chat: { readonly provider: ProviderWithChats; readonly threadId: string; readonly file: string }, now = Date.now()): Promise<PutBackAnswer | null> {
     if (unsavedRowsOf(store, agentId).waiting) return null;
@@ -107,9 +121,20 @@ export async function putBackMissed(store: ThreadStore, agentId: AgentId, chat: 
     const settled = said.filter((one) => one.at <= until);
     let rows = 0;
     if (settled.length > 0) {
-        const gaps = missing(settled, await recordedSince(store, key, settled[0]!.at, until), until);
+        const gaps = await missing(settled, await recordedSince(store, key, settled[0]!.at, until), until);
         rows = gaps.reduce((n, gap) => n + gap.said.length, 0);
-        if (rows > 0) await store.putIn(key, new Map(gaps.map((gap) => [gap.after, gap.said.flatMap((one) => rowsOf(one, chat.provider))])));
+        const back = new Map<number, LateRow[]>(), breath = breather();
+        for (const gap of gaps) {
+            const these: LateRow[] = [];
+            for (const one of gap.said) {
+                const pause = breath();
+                if (pause !== null) await pause;
+                these.push(...rowsOf(one, chat.provider));
+            }
+            back.set(gap.after, these);
+        }
+        // Not all of it (the chat was cleared, or changed under every try): it is looked at again, and what is there by then is not put there twice.
+        if (rows > 0 && !(await store.putIn(key, back))) return null;
     }
     await store.setComparedUpTo(key, chat.threadId, until);
     return { rows, cut };

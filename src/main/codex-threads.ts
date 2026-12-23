@@ -12,7 +12,7 @@ export type ReadFolder = (dir: string) => Dirent[];
 const readFolder: ReadFolder = (dir) => readdirSync(dir, { withFileTypes: true });
 
 /** The day folders a conversation's id points at: Codex's ids begin with when they were made. The days beside it too, for the time zone. */
-function daysOf(id: string): string[] {
+export function daysOf(id: string): string[] {
     if (id[14] !== '7') return [];
     const made = new Date(Number.parseInt(id.slice(0, 8) + id.slice(9, 13), 16));
     return [0, 1, -1].map((days) => {
