@@ -156,3 +156,15 @@ fn every_way_of_closing_the_updates_window_dismisses_the_went_back_screen() {
         assert!(src[at..].lines().take(2).any(|l| l.contains("dismiss_back()")), "{kind} dismisses it");
     }
 }
+
+/// Update all, and Update on the host's row, are asked through `control::update`: the launcher first (Tynn #1234).
+#[test]
+fn the_updates_window_asks_for_the_launcher_first() {
+    let src = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui.rs")).unwrap().replace("\r\n", "\n");
+    let at = src.find("fn updates_act(").expect("updates_act");
+    let act = &src[at..at + src[at..].find("\n}\n").unwrap()];
+    let arm = |kind: &str| { let a = act.find(kind).unwrap_or_else(|| panic!("{kind}")); &act[a..a + act[a..].find("\n            }\n").unwrap()] };
+    assert!(arm("\"applyAll\" =>").contains("control::update(&ctx, &rest, true)"), "Update all");
+    let one = arm("\"apply\" =>");
+    assert!(one.contains("== \"host\"") && one.contains("control::update(&ctx, &[Track::Host], true)"), "Update on the host");
+}

@@ -117,6 +117,8 @@ pub struct Connection {
     pub host_swap: Option<u32>,
     /// L6: the launcher's own update, once answered: the build to hand over to.
     pub self_update: Option<String>,
+    /// `{all: true}` (Tynn #1234), once answered.
+    pub update_all: bool,
 }
 
 /// The event every attached client closes its UI on.
@@ -455,6 +457,11 @@ pub fn handle_line(ctx: &Context, conn: &mut Connection, line: &str) -> Vec<Valu
         }
         "launcher.check" => if crate::updates::wants_tools(&args) { crate::updates::check_with_tools(&ctx.updates, roots) } else { crate::updates::check_now(&ctx.updates, roots) },
         "launcher.channel" => crate::updates::set_channel(roots, args.first().unwrap_or(&Value::Null)),
+        // Update all as the Updates window does it (Tynn #1234; a stub: the old order, the launcher last).
+        "launcher.apply" if args.first().map_or(false, |a| a["all"] == true) => {
+            conn.update_all = true;
+            Ok(json!({"asked": [], "launcherFirst": null}))
+        }
         "launcher.apply" => apply(ctx, conn, args.first().cloned().unwrap_or(Value::Null)),
         other => return vec![unsupported(&id, other)],
     };
@@ -749,6 +756,15 @@ fn serve_connection(ctx: &Arc<Context>, stream: LocalStream) {
         }
         if let Some(build) = conn.self_update.take() {
             self_update(ctx, &build);
+        }
+        if conn.update_all {
+            conn.update_all = false;
+            let ctx = Arc::clone(ctx);
+            std::thread::spawn(move || {
+                for track in [Track::Client, Track::Browser, Track::Host, Track::Launcher] {
+                    let _ = apply_track(&ctx, track);
+                }
+            });
         }
         // An attached client's link is kept for the launcher's events and no longer read: on Windows a pipe handle opened
         // for synchronous I/O serializes its reads and writes, so a read waiting here would hold every event back.

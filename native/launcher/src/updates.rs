@@ -203,6 +203,17 @@ impl Shared {
         }
         self.keep();
     }
+    /// Stubs (Tynn #1234): nothing is remembered.
+    pub fn ask(&self, _roots: &Roots, _tracks: &[Track], _window: bool) -> bool {
+        true
+    }
+    pub fn next_asked(&self) -> Option<Track> {
+        None
+    }
+    pub fn keep_asked(&self, _roots: &Roots, _window: bool) -> Result<(), String> {
+        Ok(())
+    }
+    pub fn unkeep_asked(&self, _roots: &Roots) {}
     pub fn set_launcher_why(&self, why: Option<String>) {
         *self.launcher_why.lock().unwrap_or_else(|p| p.into_inner()) = why;
     }
