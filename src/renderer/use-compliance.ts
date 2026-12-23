@@ -17,7 +17,8 @@ export interface Answering {
 export type ComplianceReading =
     | { readonly state: 'reading' }
     | { readonly state: 'failed'; readonly reason: string }
-    | { readonly state: 'ready'; readonly scope: ComplianceScope };
+    /** `you`: what this person's answers are written down as; undefined = the host does not say. */
+    | { readonly state: 'ready'; readonly scope: ComplianceScope; readonly you: 'person' | 'guest' | undefined };
 
 /** An answer that is not saved, and why. `held`: it waits for something about the repo, and may go through later. */
 export interface Unsaved extends Answering {
@@ -54,7 +55,7 @@ export function useCompliance(bridge: ComplianceBridge | undefined, workspaceId:
         const mine = ++turn.current;
         if (!bridge) { setReading({ state: 'failed', reason: NOT_THERE }); return; }
         const got = await bridge.scope(workspaceId).catch((error: unknown) => ({ ok: false as const, reason: wordsOf(error) }));
-        if (turn.current === mine) setReading(got.ok ? { state: 'ready', scope: got.scope } : { state: 'failed', reason: saidOf(got.reason) });
+        if (turn.current === mine) setReading(got.ok ? { state: 'ready', scope: got.scope, you: got.you } : { state: 'failed', reason: saidOf(got.reason) });
     }, [bridge, workspaceId]);
 
     useEffect(() => {

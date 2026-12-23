@@ -11,7 +11,8 @@ import type { IsoDate } from './compliance/types.js';
 
 type Refused = { readonly ok: false; readonly reason: string };
 
-export type ScopeReply = { readonly ok: true; readonly scope: ComplianceScope } | Refused;
+/** `you`: what an answer given here is written down as. The host's word for its caller (compliance-protocol.ts). */
+export type ScopeReply = { readonly ok: true; readonly scope: ComplianceScope; readonly you?: 'person' | 'guest' } | Refused;
 export type RecordReply = ({ readonly ok: true } & ScopedRecord) | Refused;
 /** `held`: nothing is wrong with the answer; it waits for something to be settled about the repo. */
 export type AnswerReply = { readonly ok: true; readonly changed: boolean } | (Refused & { readonly held?: string });

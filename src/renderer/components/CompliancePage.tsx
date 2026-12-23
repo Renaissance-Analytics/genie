@@ -46,7 +46,9 @@ export interface ComplianceSurfaceProps extends Omit<ComplianceBodyProps, 'works
 }
 
 const NATURE: Readonly<Record<ObligationNature, string>> = { law: 'Law', contract: 'By contract', attestation: 'Report', certification: 'Certificate', voluntary: 'By choice' };
-const WHO: Readonly<Record<AnsweredBy, string>> = { person: 'a person', agent: 'an agent' };
+const BY_GUEST = 'Answered by a guest';
+const WHO: Readonly<Record<AnsweredBy, string>> = { person: 'a person', guest: BY_GUEST, agent: 'an agent' };
+const WHO_ICON: Readonly<Record<AnsweredBy, string>> = { person: 'user', guest: 'user-plus', agent: 'bot' };
 const WORD: Readonly<Record<YesNo, string>> = { yes: 'Yes', no: 'No' };
 const STALE = 'May be out of date';
 const MUTED = 'text-xs text-[var(--fg-3)]';
@@ -58,6 +60,8 @@ interface Offer {
     readonly saving: Answering | null;
     readonly give: (what: Answering) => void;
     readonly touch: boolean;
+    /** What this person's answers are written down as. */
+    readonly you: 'person' | 'guest' | undefined;
 }
 
 export function ComplianceSurface({ workspaceId, workspaces, onPickWorkspace, ...body }: ComplianceSurfaceProps) {
@@ -118,7 +122,7 @@ function Scoped({ host, scope, readOnly, touch }: { host: Compliance; scope: Ext
     const view = complianceView(scope);
     const profile = scope.profile.state === 'known' ? scope.profile : null;
     const given = new Map<string, AnsweredQuestion>(profile?.answers.map((a) => [a.question_id, a] as const) ?? []);
-    const offer: Offer | null = readOnly === null ? { saving: host.saving, give: host.answer, touch } : null;
+    const offer: Offer | null = readOnly === null ? { saving: host.saving, give: host.answer, touch, you: host.reading.state === 'ready' ? host.reading.you : undefined } : null;
     const next = offer ? nextQuestion(view.questions, skipped) : null;
     const standing = (list: readonly ObligationStanding[]) => list.map((o) => <OneObligation key={o.id} standing={o} given={given} offer={offer} record={host.record} />);
     return (
@@ -225,7 +229,8 @@ function OneObligation({ standing: o, given, offer, record }: { standing: Obliga
                     <Badge size="sm" variant="outline" color="zinc">{NATURE[o.nature]}</Badge>
                     {o.may_be_out_of_date ? <span className="ml-auto flex shrink-0 items-center gap-1 text-xs text-[var(--warning)]"><Icon name="clock" size="xs" />{STALE}</span> : null}
                 </Button>
-                {o.because.length > 0 ? <Because because={o.because} /> : null}
+                {/* Opened, each answer is below with its buttons. */}
+                {o.because.length > 0 ? <Because because={o.because} offer={open ? null : offer} /> : null}
                 {o.open.map((q) => (
                     <div key={q.question_id} data-open-question={q.question_id} className="flex flex-wrap items-center gap-2 pl-6">
                         <p className="min-w-60 flex-1 text-[13px] text-[var(--fg-2)]">{q.ask}</p>
@@ -238,7 +243,38 @@ function OneObligation({ standing: o, given, offer, record }: { standing: Obliga
     );
 }
 
-const Because = ({ because }: { because: readonly RuledOut[] }) => <>{[...new Set(because.map((b) => b.no_means))].map((why) => <p key={why} className="pl-6 text-[13px] text-[var(--fg-2)]">{why}</p>)}</>;
+/** Each reason once; beside it, whether a guest gave the answer behind it (Tynn #1198). */
+function Because({ because, offer = null }: { because: readonly RuledOut[]; offer?: Offer | null }) {
+    return <>{[...new Set(because.map((b) => b.no_means))].map((why) => {
+        const guests = [...new Map(because.filter((b) => b.no_means === why && b.answered_by === 'guest').map((b) => [b.question_id, b] as const)).values()];
+        return (
+            <div key={why} className="flex flex-wrap items-center gap-2 pl-6 text-[13px] text-[var(--fg-2)]">
+                <p className={guests.length > 0 ? 'min-w-60 flex-1' : ''}>
+                    {why}
+                    {guests.length > 0 ? <span role="img" aria-label={BY_GUEST} title={BY_GUEST} className="ml-1.5 inline-flex align-middle text-[var(--fg-3)]"><Icon name="user-plus" size="xs" /></span> : null}
+                </p>
+                {guests.map((g) => <ConfirmOrChange key={g.question_id} question={{ id: g.question_id, ask: g.ask }} answer="no" offer={offer} />)}
+            </div>
+        );
+    })}</>;
+}
+
+/** For the owner, beside a guest's answer: one click makes it theirs, or gives the other one. */
+function ConfirmOrChange({ question, answer, offer }: { question: { readonly id: string; readonly ask: string }; answer: YesNo; offer: Offer | null }) {
+    if (offer?.you !== 'person') return null;
+    const { saving, touch, give } = offer;
+    const other: YesNo = answer === 'yes' ? 'no' : 'yes';
+    const button = (gives: YesNo, action: string, label: string, said: string) => (
+        <Button size={touch ? 'md' : 'xs'} type="button" data-action={action} aria-label={`${said}: ${question.ask}`} disabled={saving !== null} loading={saving?.question.id === question.id && saving.answer === gives}
+            onClick={(e: MouseEvent) => { if (e.detail <= 1) give({ question, answer: gives }); }} className={thumb(touch)}>{label}</Button>
+    );
+    return (
+        <span className="flex gap-2">
+            {button(answer, 'confirm-answer', 'Confirm', `Confirm ${WORD[answer]}`)}
+            {button(other, 'change-answer', `Change to ${WORD[other]}`, `Change to ${WORD[other]}`)}
+        </span>
+    );
+}
 
 /** Behind a row: what it is, and the answers it stands on. */
 function Details({ id, given, offer, record }: { id: string; given: ReadonlyMap<string, AnsweredQuestion>; offer: Offer | null; record: Compliance['record'] }) {
@@ -263,11 +299,13 @@ function Details({ id, given, offer, record }: { id: string; given: ReadonlyMap<
                             <p className="text-[var(--fg-2)]">{a.ask}</p>
                             <p className="flex items-center gap-1.5">
                                 <span className="font-medium">{WORD[a.answer]}</span>
-                                <Icon name={a.by === 'agent' ? 'bot' : 'user'} size="xs" className="text-[var(--fg-3)]" />
+                                <Icon name={WHO_ICON[a.by]} size="xs" className="text-[var(--fg-3)]" />
                                 <span className={MUTED}>{`${WHO[a.by]}, ${a.on}`}</span>
                             </p>
                         </div>
-                        {offer ? (
+                        {a.by === 'guest' ? <ConfirmOrChange question={{ id: a.question_id, ask: a.ask }} answer={a.answer} offer={offer} /> : null}
+                        {/* The host refuses a guest who takes back what a person answered. */}
+                        {offer && !(offer.you === 'guest' && a.by === 'person') ? (
                             <Button size={offer.touch ? 'md' : 'xs'} type="button" icon="rotate-ccw" data-action="take-back" aria-label={`Take back: ${a.ask}`} disabled={busy !== null} loading={busy?.question.id === a.question_id && busy.answer === null}
                                 onClick={() => offer.give({ question: { id: a.question_id, ask: a.ask }, answer: null })} className={thumb(offer.touch)}>Take back</Button>
                         ) : null}
