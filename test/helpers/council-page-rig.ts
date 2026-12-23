@@ -7,6 +7,7 @@ import type { CallContext } from '../../src/core/remote-protocol.js';
 import { CouncilPage } from '../../src/main/council-page.js';
 import type { CouncilOwner, NewCharter, NewWorkflow } from '../../src/main/council-store.js';
 import { HostCouncils } from '../../src/main/host-councils.js';
+import type { OwnerCheck } from '../../src/main/owner-proof.js';
 import type { KeychainRead, KeychainResult, SecretName } from '../../src/main/keychain.js';
 
 /** The councils page over the real store and desk (Tynn #867). The clock, the keychain, the agents and the sign-in are the test's. */
@@ -27,7 +28,7 @@ export function endCouncilRigs(): void {
     for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }
 
-export async function councilPageRig(over: { charter?: Partial<NewCharter>; workflow?: Partial<NewWorkflow>; empty?: true } = {}) {
+export async function councilPageRig(over: { charter?: Partial<NewCharter>; workflow?: Partial<NewWorkflow>; empty?: true; check?: OwnerCheck } = {}) {
     const home = mkdtempSync(join(tmpdir(), 'genie-council-page-'));
     dirs.push(home);
     const kept = new Map<string, string>();
@@ -37,7 +38,7 @@ export async function councilPageRig(over: { charter?: Partial<NewCharter>; work
         env: async (_workspace: string): Promise<readonly (readonly [string, string])[]> => [],
     };
     const councils = new HostCouncils({
-        home, registered: (id) => world.agents.has(id), owner: () => world.owner, now: () => world.now, log: () => {}, env: (workspace) => world.env(workspace),
+        home, ...(over.check ? { ownerCheck: over.check } : {}), registered: (id) => world.agents.has(id), owner: () => world.owner, now: () => world.now, log: () => {}, env: (workspace) => world.env(workspace),
         keychain: {
             get: async (name: SecretName): Promise<KeychainRead> => (kept.has(name) ? { kind: 'value', value: kept.get(name)! } : { kind: 'missing' }),
             set: async (name: SecretName, value: string): Promise<KeychainResult> => { kept.set(name, value); return { ok: true }; },
@@ -46,7 +47,8 @@ export async function councilPageRig(over: { charter?: Partial<NewCharter>; work
     });
     running.push(councils);
     const page = new CouncilPage({
-        store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, owner: () => world.owner, stopped: () => world.stopped, check: async () => { world.checked += 1; },
+        store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, proofs: councils.proofs, owner: () => world.owner, stopped: () => world.stopped, check: async () => { world.checked += 1; world.stopped = null; },
+        saveCopy: () => councils.saveCopy(), setAside: () => councils.setAside(),
         agent: (id) => world.agents.get(id) ?? null, agents: () => [...world.agents.values()], workspaces: () => [{ id: 'ws-a', slug: 'ui' }, { id: 'ws-b', slug: 'api' }, { id: 'ws-c', slug: 'docs' }], env: (workspace) => world.env(workspace),
     });
     const store = () => councils.store();
@@ -75,5 +77,5 @@ export async function councilPageRig(over: { charter?: Partial<NewCharter>; work
         const v = await see(ref);
         return { kind, council: council!.id, ref, shown: { round: v.round?.round ?? null, digest: v.round?.digest ?? null }, acknowledged: kind === 'approve' ? v.votes.filter((x) => x.blocking).map((x) => x.ballot_id!) : [], reason: 'I have read it.', ...more };
     };
-    return { world, councils, page, store, council: council!, propose, vote, blocked, see, decision, act: (action: unknown, who = caller()) => page.act(who, action) };
+    return { home, kept, world, councils, page, store, council: council!, propose, vote, blocked, see, decision, act: (action: unknown, who = caller()) => page.act(who, action) };
 }

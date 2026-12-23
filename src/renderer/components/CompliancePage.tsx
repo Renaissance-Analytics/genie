@@ -11,6 +11,7 @@ import { ComplianceFindingsTab, ComplianceGuidesTab, ComplianceRunsTab } from '.
 import type { Drafts } from './ComplianceTables.js';
 import { Actions, Failed, MUTED, ReadAgainButton, Reading, ROW, STALE, thumb, WHO, WHO_ICON } from './compliance-parts.js';
 import type { WaitingAnswered } from '../deck-answer.js';
+import { useOnPage } from '../on-page.js';
 import { useCompliance, type Answering, type Compliance, type Unsaved } from '../use-compliance.js';
 
 /**
@@ -112,7 +113,7 @@ function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpen
                 </Tabs.List>
             </Tabs>
             {/* What waits for a person is above every tab: a report waits as an answer does. */}
-            <Waits asked={asked} unsaved={host.unsaved} touch={touch} />
+            <Waits waiting={waiting} asked={asked} unsaved={host.unsaved} touch={touch} />
             {tab === 'workspace' ? (
                 reading.state === 'reading' ? <Reading />
                 : reading.state === 'failed' ? <Failed data-compliance-failed="" reason={reading.reason} onAgain={host.readAgain} touch={touch} />
@@ -437,7 +438,9 @@ const ELSEWHERE = 'This was already answered somewhere else, so your choice chan
 const ALREADY = 'This was already answered. The page shows what holds now.';
 
 /** The host's warning, in its words and with its options. */
-function Waits({ asked, unsaved, touch }: { asked: Asked; unsaved: Unsaved | null; touch: boolean }) {
+function Waits({ waiting, asked, unsaved, touch }: { waiting: DeckItem | null; asked: Asked; unsaved: Unsaved | null; touch: boolean }) {
+    // From the first look to what became of it, and no card has it meanwhile.
+    useOnPage(waiting === null ? [] : [waiting]);
     const { item, give, busy, failed, done } = asked;
     const size = touch ? 'md' : 'xs';
     if (item === null) {

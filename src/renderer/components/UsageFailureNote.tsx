@@ -6,8 +6,8 @@ import { usageFailureWords } from '../../core/usage-failure.js';
  * Everything may shrink and wraps inside its card: the raw detail is often one unbreakable run of JSON, which used to run
  * off the card's edge and give the whole popover a sideways scrollbar.
  */
-export function UsageFailureNote({ code, reason, className = '' }: { code: string; reason: string; className?: string }) {
-    const { words, next } = usageFailureWords(code);
+export function UsageFailureNote({ code, reason, provider, className = '' }: { code: string; reason: string; provider?: string; className?: string }) {
+    const { words, next } = usageFailureWords(code, provider);
     return (
         <div data-account-usage-failed="" data-usage-failure={code} className={`flex min-w-0 flex-col gap-1 text-[11px] ${className}`.trim()}>
             <div className="flex min-w-0 items-start gap-2 text-[var(--warning)]">

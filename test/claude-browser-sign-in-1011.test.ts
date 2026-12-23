@@ -218,14 +218,13 @@ describe('no terminal for Claude anywhere', () => {
         const login = new LoginHost({ terminals: { open: (o: unknown) => { opened.push(o); return { id: 't' } as never; }, onExit: () => () => {}, close: () => {} } as never,
             openWindow: () => {}, runStatus: async () => 0, onSignedIn: () => {}, scratch: () => '/tmp' });
         expect(login.start('claude').ok).toBe(false);
-        expect(login.startSwitch('claude').ok).toBe(false);
         expect(opened).toEqual([]);
     });
 
     it('an agent\'s Log in, Use another account and a switch by signing in again all go to the browser sign-in for Claude', async () => {
         const browser = vi.fn(async () => ({ ok: true as const }));
         const terminal = vi.fn(() => ({ ok: true as const, terminalId: 't' }));
-        const api = hostSignIns({ login: terminal, switchLogin: terminal, providerOf: () => 'claude', cancel: () => {}, openWindow: () => true, claudeBrowser: browser });
+        const api = hostSignIns({ login: terminal, providerOf: () => 'claude', cancel: () => {}, openWindow: () => true, claudeBrowser: browser });
         for (const r of [await api.providerLogin('agent_a', ctx as never), await api.loginFor('claude', ctx as never), await api.switchAccount('claude', 'someone@example.invalid', ctx as never)]) expect(r).toEqual({ ok: true, browser: true });
         expect(terminal).not.toHaveBeenCalled();
         expect(browser.mock.calls.map((c) => (c as unknown[])[0])).toEqual([undefined, undefined, 'someone@example.invalid']);

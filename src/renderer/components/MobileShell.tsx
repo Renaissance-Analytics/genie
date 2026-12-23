@@ -223,7 +223,7 @@ function NeedsYou({ item, onOpenCouncils, host, answering, onAnswer, onAnswerFor
                 <span className="font-mono">{personLine(workspace)}</span>
             </div>
             {item.answer.kind === 'inline' ? (
-                <ApprovalCard noNote={item.noNote} approval={{ question: item.title, options: item.answer.options, why: item.why ?? null }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
+                <ApprovalCard noNote={item.noNote} noteHint={item.noteHint} approval={{ question: item.title, options: item.answer.options, why: item.why ?? null }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
             ) : (
                 <p className="mt-1 text-[13px]">{personLine(item.title)}</p>
             )}
@@ -339,6 +339,10 @@ export function MobileAgentList({ rows, onOpen, workspaces, current = null }: { 
 export interface MobileAgentProps {
     /** `null` while the host has not answered. */
     detail: AgentDetail | null;
+    /** What is in the box when it opens: written for the person, who sends it (Tynn #867). */
+    draft?: string | undefined;
+    /** The draft is in the box, which keeps it from here on. */
+    onDraftTaken?: (() => void) | undefined;
     /** What the host will do with it while it does not run, from its row (Tynn #1164). */
     coming?: ComingAgent | null | undefined;
     sending: boolean;
@@ -428,13 +432,16 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onResumeLimit, needs = [], answering = null, onAnswer, onAnswerForm, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment }: MobileAgentProps) {
+export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onResumeLimit, needs = [], answering = null, onAnswer, onAnswerForm, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
     // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
     // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
     // `started` once it was seen down and then up (what the phone shows can lag the host's answer).
-    const [text, setText] = useState('');
-    const [unsent, setUnsent] = useState(false);
+    const [text, setText] = useState(draft);
+    const [unsent, setUnsent] = useState(draft !== '');
+    // Once, as it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => { if (draft !== '') onDraftTaken?.(); }, []);
     const [heldSend, setHeldSend] = useState<{ reason: string; down: boolean; started: boolean } | null>(null);
     const up = detail !== null && detail.session !== null;
     useEffect(() => { setHeldSend((h) => (h === null || h.started || h.down !== up ? h : up ? { ...h, started: true } : { ...h, down: true })); }, [up, heldSend]);

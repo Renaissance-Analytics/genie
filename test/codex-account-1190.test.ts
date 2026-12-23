@@ -596,7 +596,7 @@ it('the host is wired to it', () => {
     expect(host).toMatch(/accounts\.syncCodexDirs\(\)/);
     expect(host).toMatch(/cli: CODEX_SIGN_IN,\s+addClaude: \(\{ label \}\) => accounts\.addCodex/);
     expect(host).toMatch(/claudeSignIns\.busy\(account\.configDir\) \|\| codexSignIns\.busy\(account\.configDir\)/);
-    expect(host).toMatch(/account\.provider === 'codex' \? readCodexUsage\(account\.configDir!/);
+    expect(host).toMatch(/account\.provider === 'codex' \? readCodexUsage\(account\.configDir \?\? legacyProviderHomes\(\)\.codex/);
     expect(host).toMatch(/removeDir: \(configDir\) => removeCodexAccountDir\(configDir, join\(home, 'accounts', 'codex'\)\)/);
     expect(host).toMatch(/accountReady: \(account\) => accountStartRefusal\(account, \(dir\) => accounts\.prepareCodexDir\(dir\)\)/);
     // Every Codex account's actions go to Codex's sign-ins, the main one's too: switching back to it is one of them.
