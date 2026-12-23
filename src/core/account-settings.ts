@@ -39,6 +39,7 @@ export type AccountsAction =
     | { readonly kind: 'move-now'; readonly provider: string; readonly agentId?: string; readonly fresh?: true }
     /** Tynn #1182: which of the person's settings follow a switch, for every account of the provider; `parts` with `choose`. */
     | { readonly kind: 'follow'; readonly provider: string; readonly mode: FollowMode; readonly parts?: readonly FollowPartId[] }
+    | { readonly kind: 'plugin-server'; readonly provider: string; readonly id: string; readonly on: boolean }
     /** Tynn #1182: the notice about what stayed behind, put away until something else stays. */
     | { readonly kind: 'dismiss-left'; readonly provider: string; readonly key: string };
 

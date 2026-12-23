@@ -122,3 +122,8 @@ export function withTrustedFolder(text: string, folder: string, windows: boolean
     const before = text === '' ? '' : text.endsWith('\n') ? `${text}\n` : `${text}\n\n`;
     return { text: `${before}[projects.${JSON.stringify(folder)}]\ntrust_level = "trusted"\n` };
 }
+
+export type TomlValue = string | boolean | readonly string[];
+export const tomlReader = (_text: string): ((path: readonly string[]) => TomlValue | null | undefined) | null => () => undefined;
+export const tomlNames = (_text: string, _under: readonly string[]): string[] => [];
+export const withTomlValue = (text: string, _path: readonly string[], _value: TomlValue | undefined): string | null => text;

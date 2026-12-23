@@ -70,6 +70,8 @@ export class SettingsFollow {
         this.prepareAll(provider);
     }
 
+    async pluginServer(_provider: string, _id: string, _on: boolean): Promise<void> { /* stub */ }
+
     async dismiss(provider: string, key: string): Promise<void> {
         await this.#p.save(ACCOUNT_SETTINGS_LEFT_SETTING, withLeftSeen(this.#p.setting(ACCOUNT_SETTINGS_LEFT_SETTING), provider, key));
     }

@@ -110,6 +110,9 @@ export interface FollowFound {
     readonly heldMode: boolean;
     /** Of the hooks and status line, those that stay behind even when that part follows, for the same reason. */
     readonly keyedHooks: number;
+    readonly keyedInstructions?: boolean;
+    readonly uncheckedPlugins?: number;
+    readonly servers?: ReadonlyArray<{ readonly plugin: string; readonly server: string }>;
 }
 
 /** What the windows draw of it: the choice, what was found, and what stayed behind after a switch. */
@@ -120,6 +123,7 @@ export interface AccountSettingsFollowView {
     readonly parts: ReadonlyArray<{ readonly id: FollowPartId; readonly on: boolean; readonly found: string }>;
     /** What the other accounts are not kept from, while permission rules follow: said in Settings for as long as it is so. */
     readonly missing?: string | undefined;
+    readonly servers?: ReadonlyArray<{ readonly id: string; readonly plugin: string; readonly server: string; readonly on: boolean }>;
     readonly left?: { readonly key: string; readonly words: string } | undefined;
 }
 
@@ -165,3 +169,6 @@ export function leftBehind(input: { readonly choice: FollowChoice; readonly foun
     const key = [...(list ? [list] : []), ...(stops === null ? [] : [`${found.keyedDeny} deny, ${found.keyedAsk} ask, ${found.heldAllow} allow${found.heldMode ? ', mode' : ''}`])].join('; ');
     return { key, words: [lacks, stops].filter(Boolean).join(' ') };
 }
+
+export const pluginServersOn = (_raw: unknown, _provider: string): string[] => [];
+export const withPluginServer = (_raw: unknown, _provider: string, _id: string, _on: boolean): string => '{}';
