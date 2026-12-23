@@ -8,7 +8,7 @@ import type { DeckItem } from '../core/deck.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import type { AgentId } from '../core/identity.js';
 import { secretIn, type EnvValues } from '../core/secret-scan.js';
-import { flagsIn, wordsIn, wordsOf } from './council-desk.js';
+import { flagsIn, heldBack, wordsIn, wordsOf } from './council-desk.js';
 import type { InboxStore } from './inbox-store.js';
 import type { CouncilOwner, CouncilStore, News, Owed, SaidVote } from './council-store.js';
 
@@ -52,7 +52,8 @@ export interface CouncilNoticePorts {
 }
 
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-const REASONS: Readonly<Record<TallyReason, string>> = {
+/** Why a round went to the person. */
+export const REASONS: Readonly<Record<TallyReason, string>> = {
     approved: 'It was approved.', unopposed: 'Nobody has to vote on it, and this council asks you then.', stale_declarations: 'Nobody has to vote on it, and what its members said they depend on is too old to rely on.',
     blocking_objections: 'There are objections that stop it, and no round is left to answer them.', not_enough_approval: 'Too few approved it, and no round is left.',
     silence: 'A member who must vote did not, also not in the extra time.', no_quorum: 'Too few of those who must vote did.',
@@ -90,6 +91,8 @@ export class CouncilNotices {
         const owner = this.#p.owner();
         return owner.kind === 'person' && owner.id === this.#readFor;
     }
+    /** Why the councils stand still, or null (council-page.ts). */
+    stoppedBy(): string | null { return this.#stop?.why ?? null; }
     stop(): void { this.#stopped = true; }
 
     /** One pass, and one more when something changed during it. */
@@ -213,13 +216,7 @@ export class CouncilNotices {
 
     /** Why what `who` wrote is shown to nobody, or null. */
     async #held(who: string, said: unknown): Promise<string | null> {
-        const workspace = this.#p.agent(who)?.workspaceId ?? null;
-        let env: EnvValues = [];
-        try {
-            if (workspace !== null) env = await this.#p.env(workspace);
-        } catch { return 'its workspace’s env could not be read, so Genie cannot tell whether this holds a secret'; }
-        const rule = secretIn(said, env);
-        return rule === null ? null : `it holds what looks like ${rule.replace('in your workspace’s', 'in its workspace’s')}`;
+        return heldBack(this.#p.agent(who)?.workspaceId ?? null, said, (workspace) => this.#p.env(workspace));
     }
 
     async #mail(news: News, role: MailRole, agent: string): Promise<CouncilMail> {
@@ -275,7 +272,7 @@ export class CouncilNotices {
 
     async #input(owed: Owed): Promise<CouncilItemInput> {
         const about = owed.kind === 'member' ? owed.member : owed.proposal.initiator;
-        const base = { key: this.#keyOf(owed), council: owed.council.name, agent: { id: about, name: this.#name(about) }, cannot: owed.cannot, at: Date.parse(owed.at) };
+        const base = { key: this.#keyOf(owed), council: owed.council.name, slug: owed.council.slug, agent: { id: about, name: this.#name(about) }, cannot: owed.cannot, at: Date.parse(owed.at) };
         if (owed.kind === 'member') {
             const subjects = owed.subjects.map(([project, names]) => `${names.join(', ')} in ${project}`).join('; ');
             return { ...base, ref: null, words: [], ask: { kind: 'member', member: owed.member, because: `${owed.because[0]!.toUpperCase()}${owed.because.slice(1)}.`, subjects, waiting: owed.waiting } };

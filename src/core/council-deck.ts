@@ -1,4 +1,5 @@
 import type { ApprovalOption } from './approval.js';
+import { councilRoute } from './council-page.js';
 import type { DeckItem, DeckLine } from './deck.js';
 
 /**
@@ -51,9 +52,11 @@ export interface CouncilItemInput {
     /** Names it, without the prefix: the same for as long as the same thing is asked. */
     readonly key: string;
     readonly council: string;
+    /** Its name in an address: Open leads to it (Tynn #867). */
+    readonly slug: string;
     readonly ref: string | null;
     readonly ask: CouncilAsk;
-    /** The agent it is about, whose page its Open opens: who started the proposal, or the suspended member. */
+    /** The agent it is about: who started the proposal, or the suspended member. */
     readonly agent: { readonly id: string; readonly name: string };
     /** The proposal's words, then each vote's. */
     readonly words: readonly Words[];
@@ -125,7 +128,7 @@ export function councilDeckItem(input: CouncilItemInput): DeckItem {
         // None: a guest of the agent's workspace is shown that workspace's items, and this holds other agents' votes.
         workspaceId: null,
         title, lines: [...says, ...words], blocking: input.ask.kind !== 'below', priority: 'high', at: input.at,
-        answer: { kind: 'inline', options: open }, forwardedFrom: null, link: `genie://agent/${input.agent.id}`,
+        answer: { kind: 'inline', options: open }, forwardedFrom: null, link: councilRoute(input.slug, input.ref),
         ...(why ? { why } : {}),
         ...(input.ask.kind === 'member' ? { noNote: true } : {}),
     };
